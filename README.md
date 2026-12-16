@@ -151,6 +151,11 @@ func main() {
     if err != nil {
         log.Fatal(err)
     }
+    // NewHandler не ходить у мережу: ключ завантажиться на першому POST.
+    // Warm завантажує його одразу, щоб не стартувати без доступу до банку.
+    if err := h.Warm(context.Background()); err != nil {
+        log.Fatal(err)
+    }
 
     http.Handle("/webhook", h)
     log.Fatal(http.ListenAndServe(":8080", nil))
@@ -160,12 +165,13 @@ func main() {
 Підписатись на URL — один раз: `personal.New(token).SetWebHook(ctx, "https://you/webhook")`.
 
 `webhook.Handler` сам:
-- завантажує ключ через `Keys.ServerKey` на старті й автоматично рефрешить
-  при ротації (`X-Key-Id` у заголовку перестав збігатися),
+- завантажує ключ через `Keys.ServerKey` на першому POST, якому він
+  потрібен (або у `Warm`), і автоматично рефрешить при ротації (`X-Key-Id`
+  у заголовку перестав збігатися); поки ключ недоступний, відповідає 503,
 - перевіряє ECDSA-підпис у `X-Sign`,
 - парсить payload у типізований `Response`,
 - консультується з `Deduper`, щоб Mono-ретраї не виконали ваш callback двічі,
-- повертає 200/400/500 відповідно до результату.
+- повертає 200/400/401/500/503 відповідно до результату.
 
 ## Швидкий старт: Corporate API (ECDSA)
 
@@ -538,7 +544,16 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `Parse(body)` → `*Response` з типізованими полями (transaction, mcc,
   amount, balance, opAmount, currencyCode, hold тощо).
 - `NewHandler(ctx, Options)` — готовий `http.Handler`: верифікація,
-  парсинг, дедуп, авторефреш ключа.
+  парсинг, дедуп, авторефреш ключа. Сам конструктор не ходить у мережу:
+  ключ завантажується на першому POST, якому він потрібен.
+- `Handler.Warm(ctx)` — завантажити ключ одразу й отримати помилку, якщо
+  банк недоступний (`NewHandler`, тоді `Warm`).
+- `Options.DedupContext` (`ContextDeduper`) — дедуп для сховищ із
+  контекстом і помилками (Redis, SQL). Помилка `Has` → 500 без виклику
+  `OnEvent`; помилка `Add` після успішного `OnEvent` → 200 і `OnError`.
+  Mono повторює вебхук через 60 і 600 с, а тоді вимикає його, тож збій
+  сховища на ~11 хвилин і довше може вимкнути вебхук. Разом із `Dedup`
+  задавати не можна (`ErrDedupConflict`).
 - `NewMemoryDeduper(n)` — LRU-set на `Data.Transaction.ID` (id транзакції
   з payload-у); підставте власну реалізацію `Deduper` для Redis/SQL —
   in-memory deduper втрачає стан при рестарті, що дозволяє replay
@@ -562,6 +577,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 // 1. Готовий http.Handler для acquiring-webhook-ів (аналог webhook.NewHandler,
 //    але для еквайрингу): верифікація → freshness → парсинг → dedup → колбек.
 //    Dedup за (invoiceId, modifiedDate); ключ авторефрешиться при поганому підписі.
+//    Ключ завантажується на першому POST; h.Warm(ctx) — одразу.
 h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys:   cli,                              // *acquiring.Client (PubKeyProvider)
     Dedup:  acquiring.NewMemoryDeduper(4096), // у проді — persistent (Redis/SQL)
@@ -609,6 +625,10 @@ case acquiring.HealthActive:       // ок
   запит ключа, черга для одночасних доставок одного стану, `MaxBodyBytes`
   (дефолт 1 MiB), `OnError`-хук, ack-200 для GET-пінгу підписки.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU за `DedupKey(inv)` = `invoiceId|modifiedDate`.
+  `DedupContext` (`ContextDeduper`) — для Redis/SQL: помилка `Has` → 500 без
+  `OnEvent`, помилка `Add` → 200 і `OnError`.
+- `NewWebhookHandler` не ходить у мережу; `WebhookHandler.Warm(ctx)` завантажує
+  ключ одразу й повертає помилку, якщо його не отримати.
 - `InvoiceStatus.IsTerminal()` і `PollOptions.TreatHoldAsTerminal` — для
   auth-then-capture, де цільовий стан саме `hold`.
 - `AsAPIError` / `Code` / `Is{BadRequest,Forbidden,NotFound,TooManyRequests,InternalError}`

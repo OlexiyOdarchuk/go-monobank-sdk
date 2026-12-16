@@ -94,7 +94,10 @@ verifies `X-Sign` over the raw bytes, parses the event, filters out repeated del
 when the caller configured a deduper, and calls the caller's function. The public key
 comes from a provider the caller passes in; the handler caches it and throttles
 refetching (30 s after a success, 5 s after a failure), so forged requests cannot be
-amplified into calls to the bank. Concurrent requests share one fetch, which is not tied
+amplified into calls to the bank. The constructors do no I/O: the key is loaded on the
+first `POST` that needs it, or when the caller calls `Warm` (for example to fail at
+startup). A `GET`, another method, an oversized body or a missing `X-Sign` is answered
+without it; while it cannot be fetched, a `POST` gets 503. Concurrent requests share one fetch, which is not tied
 to the request that started it and is bounded by 3 s, inside monobank's 5 s budget for
 the whole response. Both handlers share this logic through `internal/keycache`.
 
@@ -102,7 +105,11 @@ With a deduper, deliveries with the same dedup key are serialized within the pro
 (`internal/keylock`): a repeat that arrives while the first is still in the caller's
 function waits and then finds the event recorded. If its request ends while it waits,
 it is answered 503, so monobank delivers it again. This does not cover several replicas;
-the godoc of `Dedup` says so.
+the godoc of `Dedup` says so. A deduper whose store can fail
+(`DedupContext`) fails closed: an error from its check is answered with 500 without
+calling the caller's function, because a later redelivery is better than a second
+payment; an error when recording after the function succeeded is reported and still
+answered with 200.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:

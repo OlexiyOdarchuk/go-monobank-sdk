@@ -150,6 +150,12 @@ func ExampleNewWebhookHandler() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// NewWebhookHandler does no network I/O. To fail at startup when the
+	// merchant key cannot be fetched, load it now instead of on the
+	// first POST.
+	if err := h.Warm(context.Background()); err != nil {
+		log.Fatal(err)
+	}
 	http.Handle("/mono/webhook", h)
 }
 

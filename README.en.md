@@ -150,6 +150,11 @@ func main() {
     if err != nil {
         log.Fatal(err)
     }
+    // NewHandler does no network I/O: the key is loaded on the first POST.
+    // Warm loads it now, so the server does not start without the bank.
+    if err := h.Warm(context.Background()); err != nil {
+        log.Fatal(err)
+    }
 
     http.Handle("/webhook", h)
     log.Fatal(http.ListenAndServe(":8080", nil))
@@ -159,12 +164,13 @@ func main() {
 Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://you/webhook")`.
 
 `webhook.Handler` automatically:
-- loads the public key via `Keys.ServerKey` on startup and refreshes it
-  when `X-Key-Id` rotates,
+- loads the public key via `Keys.ServerKey` on the first POST that needs
+  it (or in `Warm`) and refreshes it when `X-Key-Id` rotates; while the
+  key is unavailable it answers 503,
 - verifies the ECDSA signature in `X-Sign`,
 - parses the payload into a typed `Response`,
 - consults `Deduper` so monobank retries don't run your callback twice,
-- returns 200/400/500 according to the result.
+- returns 200/400/401/500/503 according to the result.
 
 ## Quick start: Corporate API (ECDSA)
 
@@ -541,7 +547,16 @@ Other useful sentinel errors:
 - `Parse(body)` → `*Response` with typed fields (transaction, mcc,
   amount, balance, opAmount, currencyCode, hold, etc.).
 - `NewHandler(ctx, Options)` — drop-in `http.Handler`: verification,
-  parsing, dedup, key auto-refresh.
+  parsing, dedup, key auto-refresh. The constructor does no network I/O:
+  the key is loaded on the first POST that needs it.
+- `Handler.Warm(ctx)` — load the key now and get an error if the bank is
+  unreachable (`NewHandler`, then `Warm`).
+- `Options.DedupContext` (`ContextDeduper`) — dedup for stores that take
+  a context and can fail (Redis, SQL). A `Has` error → 500 without
+  calling `OnEvent`; an `Add` error after `OnEvent` succeeded → 200 and
+  `OnError`. Mono retries after 60 s and 600 s and then disables the
+  webhook, so a store outage of about 11 minutes or more can switch it
+  off. Cannot be combined with `Dedup` (`ErrDedupConflict`).
 - `NewMemoryDeduper(n)` — LRU set keyed on `Data.Transaction.ID` (the
   transaction id inside the payload). Swap in your own `Deduper` for
   Redis/SQL — the in-memory variant loses state on restart, which makes
@@ -566,6 +581,7 @@ production tasks:
 // 1. A drop-in http.Handler for acquiring webhooks (the acquiring twin of
 //    webhook.NewHandler): verify → freshness → parse → dedup → callback.
 //    Dedup by (invoiceId, modifiedDate); the key auto-refreshes on a bad sig.
+//    The key is loaded on the first POST; h.Warm(ctx) loads it now.
 h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys:   cli,                              // *acquiring.Client (PubKeyProvider)
     Dedup:  acquiring.NewMemoryDeduper(4096), // use a persistent one in prod
@@ -614,7 +630,11 @@ case acquiring.HealthActive:       // ok
   `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the GET
   subscription ping.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU keyed on `DedupKey(inv)` =
-  `invoiceId|modifiedDate`.
+  `invoiceId|modifiedDate`. `DedupContext` (`ContextDeduper`) for
+  Redis/SQL: a `Has` error → 500 without `OnEvent`, an `Add` error → 200
+  and `OnError`.
+- `NewWebhookHandler` does no network I/O; `WebhookHandler.Warm(ctx)`
+  loads the key now and returns an error if it cannot be fetched.
 - `InvoiceStatus.IsTerminal()` and `PollOptions.TreatHoldAsTerminal` — for
   auth-then-capture, where the target state is `hold`.
 - `AsAPIError` / `Code` / `Is{BadRequest,Forbidden,NotFound,TooManyRequests,InternalError}`
