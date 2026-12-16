@@ -154,6 +154,10 @@ type KeyedLimiter struct {
 type keyedBucket struct {
 	lim        *Limiter
 	lastAccess time.Time
+	// waiters counts the WaitKey calls using lim right now. A bucket
+	// with a waiter is not evicted: a caller arriving meanwhile would
+	// get a fresh bucket and skip the waiter's limit.
+	waiters int
 }
 
 // NewKeyedLimiter returns a limiter that, for each unique key, creates
@@ -161,7 +165,10 @@ type keyedBucket struct {
 //
 // idleTTL > 0 starts a background sweeper that removes buckets not
 // touched for longer than idleTTL (guards against memory leaks with a
-// large number of unique keys). idleTTL <= 0 disables eviction; fine
+// large number of unique keys). A bucket is removed only once it has
+// refilled and nobody is waiting on it, so eviction never lets a
+// request skip the limit; with a short idleTTL a bucket simply lives
+// until it is full again. idleTTL <= 0 disables eviction; fine
 // for short-lived CLI utilities, but long-running processes should
 // always pass a reasonable value (for example, 10× every).
 //
@@ -214,17 +221,36 @@ func (k *KeyedLimiter) evictIdle(now time.Time) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	for key, b := range k.limiters {
-		if now.Sub(b.lastAccess) > k.idleTTL {
+		// Only a full bucket goes: a new one is full too, so the next
+		// caller sees no difference. Evicting a bucket that has not
+		// refilled would hand that caller tokens the limit has not
+		// given yet.
+		if b.waiters == 0 && now.Sub(b.lastAccess) > k.idleTTL && b.lim.fullAt(now) {
 			delete(k.limiters, key)
 		}
 	}
+}
+
+// fullAt reports whether the bucket holds burst tokens at now.
+func (l *Limiter) fullAt(now time.Time) bool {
+	if l.every <= 0 {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	tokens := l.tokens + float64(now.Sub(l.last))/float64(l.every)
+
+	return tokens >= float64(l.burst)
 }
 
 // WaitKey blocks until a token is available in the bucket for key.
 // Handy when the caller does not want to thread the key through the
 // context.
 func (k *KeyedLimiter) WaitKey(ctx context.Context, key string) error {
-	return k.bucket(key).Wait(ctx)
+	b := k.acquire(key)
+	defer k.release(b)
+
+	return b.lim.Wait(ctx)
 }
 
 // Wait implements [RateLimiter]. It extracts the key from the
@@ -234,7 +260,9 @@ func (k *KeyedLimiter) Wait(ctx context.Context) error {
 	return k.WaitKey(ctx, limiterKeyFrom(ctx))
 }
 
-func (k *KeyedLimiter) bucket(key string) *Limiter {
+// acquire returns the bucket for key, creating it if needed, and
+// registers the caller as its waiter until [KeyedLimiter.release].
+func (k *KeyedLimiter) acquire(key string) *keyedBucket {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	b, ok := k.limiters[key]
@@ -242,6 +270,15 @@ func (k *KeyedLimiter) bucket(key string) *Limiter {
 		b = &keyedBucket{lim: NewLimiter(k.every, k.burst)}
 		k.limiters[key] = b
 	}
+	b.waiters++
 	b.lastAccess = time.Now()
-	return b.lim
+
+	return b
+}
+
+func (k *KeyedLimiter) release(b *keyedBucket) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	b.waiters--
+	b.lastAccess = time.Now()
 }
