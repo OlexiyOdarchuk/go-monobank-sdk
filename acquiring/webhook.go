@@ -27,11 +27,9 @@ var (
 	// a valid ECDSA public key.
 	ErrInvalidPubKey = errors.New("acquiring: invalid public key")
 	// ErrWebhookStale is returned by [VerifyWebhookFresh] when the
-	// modifiedDate of the payload is older than maxAge. This is a
-	// freshness-check on top of the signature check: the signature
-	// being valid only proves the body came from Mono, not when. A
-	// reasonably tight maxAge (a few minutes) makes replaying an old
-	// captured webhook far less useful to an attacker.
+	// modifiedDate of the payload is older than maxAge. modifiedDate is
+	// when the invoice last changed, not when the webhook was sent, so
+	// a genuine delivery that arrives late is stale too.
 	ErrWebhookStale = errors.New("acquiring: webhook modifiedDate is older than maxAge")
 	// ErrWebhookNoTimestamp is returned by [VerifyWebhookFresh] when
 	// modifiedDate is absent or cannot be parsed.
@@ -110,13 +108,15 @@ func (k *ServerKey) Public() (*ecdsa.PublicKey, error) {
 //	}
 //
 // IMPORTANT: a valid signature only proves the body came from Mono
-// — not when. Mono itself re-sends a webhook up to three more times
-// when the receiver does not answer HTTP 200 OK (the docs give no
-// timing). To guard against replay, the caller MUST persistently
-// deduplicate by (invoiceId, modifiedDate) across process restarts. The signature does not encode a
-// timestamp; nothing in this signature check prevents an attacker
-// from re-submitting an old captured (body, X-Sign) pair. See
-// [VerifyWebhookFresh] for a freshness-bounded variant.
+// — not when. Mono re-sends a webhook that was not answered with
+// HTTP 200 OK; its docs say "up to 3" on one page and "up to 3
+// retries" on another and give no timing, so the same body can arrive
+// more than once. The signature does not encode a timestamp, so
+// deduplicate persistently and, in the consumer, never let a state with
+// an older modifiedDate overwrite a newer one. With the body at hand,
+// key on the invoiceId and the SHA-256 of the verified body, as
+// [WebhookHandler] does: a redelivery repeats the body byte for byte.
+// [DedupKey] is for code that has only the parsed state.
 func VerifyWebhook(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	if pub == nil {
 		return ErrMissingPubKey
@@ -153,21 +153,21 @@ func parseModifiedDate(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%w: %q", ErrWebhookNoTimestamp, s)
 }
 
-// VerifyWebhookFresh is VerifyWebhook plus a freshness check on the
-// payload's modifiedDate. It rejects bodies whose timestamp is more
-// than maxAge in the past — a cheap mitigation against replay of an
-// old captured (body, X-Sign) pair.
+// VerifyWebhookFresh is VerifyWebhook plus a check that the payload's
+// modifiedDate is no more than maxAge in the past.
 //
 // Tradeoffs:
-//   - The signature check still runs first; an attacker cannot use
-//     this entry point as a partial-trust oracle.
-//   - maxAge needs slack for legitimate retries: Mono re-sends up to
-//     three times on any non-200 answer, and the docs do not say how
-//     far apart. A maxAge of ~15 minutes is a starting point, not a
-//     documented bound — widen it if you see stale rejections of
-//     genuine retries.
-//   - This is NOT a substitute for persistent dedup on (invoiceId,
-//     modifiedDate) — within maxAge a duplicate is still a duplicate.
+//   - The signature check still runs first; an unsigned body never
+//     reaches the timestamp check.
+//   - modifiedDate is when the invoice last changed, not when the
+//     webhook was sent. A delivery delayed by an outage on either
+//     side fails this check, and so does every redelivery of it.
+//     Mono's docs do not say how many redeliveries there are (up to
+//     3, or up to 3 retries) or how far apart, so no maxAge can be
+//     derived from them. An event rejected here has to be recovered
+//     with [Client.InvoiceStatus].
+//   - It does not replace persistent deduplication and ordering by
+//     modifiedDate: within maxAge a duplicate is still a duplicate.
 //
 // Returns [ErrBadSignature] / [ErrBadSignatureEncoding] /
 // [ErrMissingPubKey] for crypto failures, [ErrWebhookNoTimestamp]

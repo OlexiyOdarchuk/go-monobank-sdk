@@ -3,18 +3,22 @@ package acquiring
 import (
 	"container/list"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"sync"
 )
 
 // Deduper is the memory of webhook deliveries the handler has already
 // processed, so Mono's redeliveries can be short-acknowledged.
 //
-// Unlike the personal API (which carries a unique transaction ID),
-// acquiring webhooks identify a state by the pair (invoiceId,
-// modifiedDate): the same invoice produces several webhooks over its
-// life (created → processing → success), and each retry of one state
-// repeats the same modifiedDate. [DedupKey] builds the composite key
-// from an [InvoiceStatusResponse].
+// Unlike the personal API (which carries a unique transaction ID), an
+// acquiring webhook has no delivery id: one invoice produces several
+// webhooks over its life (created → processing → success, card token
+// updates, refunds), and a redelivery repeats the same signed body.
+// [WebhookHandler] therefore keys a delivery by the invoiceId and the
+// SHA-256 of the verified body ("<invoiceId>|<hex sha256>"). [DedupKey]
+// builds a key from a parsed [InvoiceStatusResponse] for code that has
+// no body.
 //
 // Deduplication does not order events: the docs warn that webhooks
 // may arrive out of order and that the one with the larger
@@ -42,7 +46,7 @@ type Deduper interface {
 // take a context and can fail, such as Redis or SQL. Plug it in via
 // [WebhookHandlerOptions.DedupContext]; the handler uses it in the
 // same order as Deduper: Has before OnEvent, Add only after OnEvent
-// succeeded. Keys are built by [DedupKey].
+// succeeded, with the same keys.
 //
 // See [WebhookHandlerOptions.DedupContext] for how the handler answers
 // when Has or Add fails.
@@ -53,6 +57,85 @@ type ContextDeduper interface {
 	// must be safe.
 	Add(ctx context.Context, key string) error
 }
+
+// ClaimState is what [ClaimDeduper.Claim] found for a key.
+type ClaimState int
+
+const (
+	// ClaimAcquired means the caller now holds the key and runs
+	// OnEvent; the handler then calls Complete or Release.
+	ClaimAcquired ClaimState = iota + 1
+	// ClaimDone means the key was completed earlier: the delivery is
+	// acknowledged without running OnEvent.
+	ClaimDone
+	// ClaimBusy means someone else (usually another replica) holds the
+	// key and has neither completed nor released it. The handler
+	// answers 503, so Mono delivers the body again later.
+	ClaimBusy
+)
+
+// ClaimDeduper is a deduper whose check and record are one atomic
+// step, for several replicas that share one store. Plug it in via
+// [WebhookHandlerOptions.DedupClaim]. Keys are the same as for
+// [Deduper].
+//
+// Claim must be atomic for everyone sharing the store: of several
+// concurrent Claims of an absent key exactly one returns
+// ClaimAcquired (for example Redis SET key value NX PX lease, or SQL
+// INSERT … ON CONFLICT DO NOTHING). A claim that is neither completed
+// nor released should expire after a lease, so a replica that stopped
+// inside OnEvent does not hold the key forever. Make the lease longer
+// than OnEvent can take: a delivery that finds the claim expired runs
+// OnEvent again. Complete marks the key done for as long as
+// redeliveries are possible; Release drops the claim so that the next
+// delivery runs OnEvent.
+//
+// The handler calls Complete or Release only for a key it acquired,
+// once, on a context that the request ending does not cancel, bounded
+// by 2 s. Within one handler a key is held by one request at a time,
+// so an implementation that must not complete or drop a claim that
+// expired and was acquired by someone else can keep a per-key token
+// from Claim until Complete or Release.
+//
+// Keep the lease short, tens of seconds: while it runs, redeliveries
+// of a key whose holder stopped get 503, and Mono redelivers only a few
+// times. A Claim that returns an error may still have taken the key in
+// the store (for example when the reply was lost); the key then stays
+// held until the lease ends. A delivery lost to either case can be
+// recovered with [Client.InvoiceStatus].
+//
+// See [WebhookHandlerOptions.DedupClaim] for how the handler answers
+// when a call fails.
+type ClaimDeduper interface {
+	// Claim acquires key, or reports that it is done or held by
+	// someone else.
+	Claim(ctx context.Context, key string) (ClaimState, error)
+	// Complete marks an acquired key as processed.
+	Complete(ctx context.Context, key string) error
+	// Release drops an acquired key without marking it processed.
+	Release(ctx context.Context, key string) error
+}
+
+// recordOnly adapts a [ContextDeduper] to [ClaimDeduper] so the
+// handler has a single code path: a key it has not recorded is always
+// acquired, and there is nothing to release.
+type recordOnly struct{ d ContextDeduper }
+
+func (r recordOnly) Claim(ctx context.Context, key string) (ClaimState, error) {
+	seen, err := r.d.Has(ctx, key)
+	switch {
+	case err != nil:
+		return 0, err
+	case seen:
+		return ClaimDone, nil
+	default:
+		return ClaimAcquired, nil
+	}
+}
+
+func (r recordOnly) Complete(ctx context.Context, key string) error { return r.d.Add(ctx, key) }
+
+func (recordOnly) Release(context.Context, string) error { return nil }
 
 // legacyDeduper adapts a [Deduper] to [ContextDeduper] so the handler
 // has a single code path.
@@ -66,28 +149,34 @@ func (l legacyDeduper) Add(_ context.Context, key string) error {
 	return nil
 }
 
-// DedupKey is the canonical dedup key for an acquiring webhook:
-// invoiceId joined with modifiedDate. Two deliveries that share both
-// describe the same state transition and should run OnEvent once.
-// When modifiedDate is empty (rare, older payloads) the key degrades
-// to invoiceId alone — distinct states then collapse, which is safer
-// than treating every retry as new.
+// DedupKey builds a dedup key from a parsed invoice state, for code
+// that deduplicates webhooks without the raw body: invoiceId,
+// modifiedDate, status and walletData.status joined with "|". It
+// returns "" for a nil state or an empty invoiceId.
 //
-// Known gap: invoices created with SaveCardData also get a webhook
-// when the tokenized card's status changes. The docs do not say
-// whether modifiedDate changes for that event; if it does not, such a
-// webhook shares the key of the earlier one and is acknowledged
-// without reaching OnEvent. If you rely on WalletData updates, check
-// [Client.InvoiceStatus] or build your own key that includes
-// WalletData.Status.
+// Two states that differ only in fields outside the key share it. When
+// you have the verified body, key on it instead, as [WebhookHandler]
+// does: a redelivery repeats the body byte for byte.
 func DedupKey(inv *InvoiceStatusResponse) string {
-	if inv == nil {
+	if inv == nil || inv.InvoiceID == "" {
 		return ""
 	}
-	if inv.ModifiedDate == "" {
-		return inv.InvoiceID
+	var wallet WalletStatus
+	if inv.WalletData != nil {
+		wallet = inv.WalletData.Status
 	}
-	return inv.InvoiceID + "|" + inv.ModifiedDate
+
+	return inv.InvoiceID + "|" + inv.ModifiedDate + "|" + string(inv.Status) + "|" + string(wallet)
+}
+
+// deliveryKey is the key [WebhookHandler] dedups on. A redelivery
+// repeats the signed body, and two different states of an invoice
+// differ somewhere in it even when their modifiedDate is equal. The
+// invoiceId prefix keeps keys readable in a store.
+func deliveryKey(invoiceID string, body []byte) string {
+	sum := sha256.Sum256(body)
+
+	return invoiceID + "|" + hex.EncodeToString(sum[:])
 }
 
 // NewMemoryDeduper returns an in-memory LRU [Deduper] with the given

@@ -94,8 +94,8 @@ func serveAsync(h http.Handler, r *http.Request) <-chan int {
 func nopOnEvent(context.Context, *InvoiceStatusResponse) error { return nil }
 
 // While the key provider keeps failing, refreshes after bad
-// signatures must still be throttled: 5 s after a failure, 30 s after
-// a success.
+// signatures must still be throttled: one fetch per interval after a
+// failure or a success.
 func TestWebhookHandler_failedRefreshIsThrottled(t *testing.T) {
 	old := monobanktest.NewAcquiringWebhookSigner(t)
 	other := monobanktest.NewAcquiringWebhookSigner(t)
@@ -170,11 +170,12 @@ func TestWebhookHandler_refreshIsBounded(t *testing.T) {
 	h.keys.Timeout = 20 * time.Millisecond
 
 	body := testBody(t, other)
-	assert.Equal(t, http.StatusUnauthorized, recv(t, serveAsync(h, other.Request(t, http.MethodPost, "/webhook", body))))
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, serveAsync(h, other.Request(t, http.MethodPost, "/webhook", body))))
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, errs, 1)
+	require.Len(t, errs, 2)
 	assert.ErrorIs(t, errs[0], context.DeadlineExceeded)
+	assert.ErrorIs(t, errs[1], ErrBadSignature)
 }
 
 // The request that started a key fetch going away must not fail the
@@ -217,7 +218,7 @@ func TestWebhookHandler_refreshSurvivesInitiatorCancel(t *testing.T) {
 	recv(t, waiting)
 
 	cancelA()
-	assert.Equal(t, http.StatusUnauthorized, recv(t, doneA), "A stopped waiting and used the cached key")
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, doneA), "A stopped waiting; the cached key alone does not settle it")
 	close(release)
 	assert.Equal(t, http.StatusOK, recv(t, doneB), "B got the key fetched for A")
 	assert.Equal(t, int32(2), calls.Load())

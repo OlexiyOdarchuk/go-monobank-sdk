@@ -139,9 +139,8 @@ func ExampleNewWebhookHandler() {
 	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
 	h, err := acquiring.NewWebhookHandler(context.Background(), acquiring.WebhookHandlerOptions{
-		Keys:   cli,
-		Dedup:  acquiring.NewMemoryDeduper(4096), // у проді — persistent
-		MaxAge: 15 * time.Minute,                 // anti-replay
+		Keys:  cli,
+		Dedup: acquiring.NewMemoryDeduper(4096), // у проді — persistent
 		OnEvent: func(_ context.Context, inv *acquiring.InvoiceStatusResponse) error {
 			fmt.Println("invoice", inv.InvoiceID, "→", inv.Status)
 			return nil // помилка → 500 → Mono ретраїть

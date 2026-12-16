@@ -110,7 +110,7 @@ func validPOST() *http.Request {
 }
 
 // While the key provider keeps failing, refreshes must still be
-// throttled: 5 s after a failure, 30 s after a success.
+// throttled: one fetch per interval after a failure or a success.
 func TestHandler_failedRefreshIsThrottled(t *testing.T) {
 	pub := testServerPubKey(t)
 	prov := &fakeKeyProvider{key: &bank.ServerKey{ID: "stale", PubKey: pub}}
@@ -174,11 +174,12 @@ func TestHandler_refreshIsBounded(t *testing.T) {
 	useFakeClock(h)
 	h.keys.Timeout = 20 * time.Millisecond
 
-	assert.Equal(t, http.StatusUnauthorized, recv(t, serveAsync(h, validPOST())))
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, serveAsync(h, validPOST())))
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, errs, 1)
+	require.Len(t, errs, 2)
 	assert.ErrorIs(t, errs[0], context.DeadlineExceeded)
+	assert.ErrorIs(t, errs[1], ErrBadSignature)
 	assert.Equal(t, "stale", h.KeyID(), "cached key kept")
 }
 
@@ -222,7 +223,7 @@ func TestHandler_refreshSurvivesInitiatorCancel(t *testing.T) {
 	recv(t, waiting)
 
 	cancelA()
-	assert.Equal(t, http.StatusUnauthorized, recv(t, doneA), "A stopped waiting and used the cached key")
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, doneA), "A stopped waiting; the cached key alone does not settle it")
 	close(release)
 	assert.Equal(t, http.StatusOK, recv(t, doneB), "B got the key fetched for A")
 	assert.Equal(t, int32(2), calls.Load())
