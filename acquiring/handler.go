@@ -55,8 +55,9 @@ type WebhookHandlerOptions struct {
 
 	// OnEvent is required. It receives the verified, parsed invoice
 	// state (the same shape as [Client.InvoiceStatus]). Returning a
-	// non-nil error makes the handler respond 500 so Mono retries (up
-	// to three more times; the docs give no timing); nil → 200 (ack).
+	// non-nil error makes the handler respond 500 so Mono delivers the
+	// event again (a few times at most, see [WebhookHandler]); nil →
+	// 200 (ack).
 	// Events may arrive out of order — compare modifiedDate with what
 	// you stored before applying a state (see [ParseWebhook]).
 	OnEvent func(ctx context.Context, inv *InvoiceStatusResponse) error
@@ -98,16 +99,22 @@ type WebhookHandlerOptions struct {
 	// without running OnEvent. Other processes, and this one after a
 	// restart, only see the store and may run OnEvent for it again.
 	//
-	// The cost of failing closed: Mono retries an acquiring webhook up
-	// to three more times (the docs give no timing) and then stops, so
-	// a store outage that outlasts those retries loses the delivery;
+	// The cost of failing closed: Mono redelivers an acquiring webhook
+	// only a few times (see [WebhookHandler]) and then stops, so a
+	// store outage that outlasts those redeliveries loses the delivery;
 	// reconcile with [Client.InvoiceStatus] afterwards.
 	DedupContext ContextDeduper
 
 	// MaxAge, when > 0, rejects payloads whose modifiedDate is older
-	// than MaxAge (via [VerifyWebhookFresh]) — a cheap replay
-	// mitigation. Leave room for Mono's own retries, whose timing is
-	// undocumented; ~15 minutes is a starting point. Zero disables the
+	// than MaxAge (via [VerifyWebhookFresh]) with 401. Zero, the
+	// default, disables the check and is recommended.
+	//
+	// modifiedDate is when the invoice last changed, not when the
+	// webhook was sent, so a genuine delivery that arrives late (an
+	// outage on either side) is rejected, and so is every redelivery
+	// of it; once Mono stops redelivering, the event has to be
+	// recovered with [Client.InvoiceStatus]. A repeated body is handled
+	// by Dedup and by ordering on modifiedDate in OnEvent, not by this
 	// check.
 	MaxAge time.Duration
 
@@ -143,8 +150,9 @@ type WebhookHandlerOptions struct {
 // recommended: it fails early when the key cannot be fetched, and it
 // keeps the key fetch out of the first delivery.
 //
-// Mono retries any non-200 answer up to three more times, so every
-// rejection above is followed by redeliveries of the same body.
+// Mono redelivers the same body after any non-200 answer. Its docs say
+// "up to 3" on one page and "up to 3 retries" on another and give no
+// timing, so do not rely on a particular number or schedule.
 //
 // It is a plain http.Handler — mount it on net/http, chi, gin, etc.
 // The zero value answers POST with 503; build handlers with
