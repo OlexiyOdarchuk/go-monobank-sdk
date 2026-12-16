@@ -2,7 +2,6 @@ package monobank
 
 import (
 	"cmp"
-	"errors"
 	"net/url"
 	"regexp"
 	"slices"
@@ -123,78 +122,144 @@ func withoutQuery(u *url.URL) string {
 	return u.Scheme + "://" + u.Host + u.EscapedPath()
 }
 
-// templateURLError returns err with the URL of a top-level *url.Error
-// replaced by its template. net/http wraps every transport failure in
-// one, so this covers the errors of the default client. The copy keeps
-// Op and Err, so errors.As, errors.Is and Timeout still work.
-func templateURLError(err error) error {
-	ue, ok := err.(*url.Error) //nolint:errorlint // only the top level is rebuilt
-	if !ok {
-		return err
-	}
-
-	return &url.Error{Op: ue.Op, URL: templateURLString(ue.URL), Err: ue.Err}
-}
-
-// redactedPart replaces a path or query in a logged error.
+// redactedPart replaces a query that appears on its own in an error.
 const redactedPart = "[redacted]"
 
-// redactLogError returns err with every form of the request URL's path
-// and query removed from its text, for the Warn record. It goes further
-// than [templateURLError]: an error from a custom HTTPDoer,
-// RoundTripper or CheckRedirect may put the URL in any wording, and
-// such an error is returned to the caller as it is.
-func redactLogError(err error, reqURL *url.URL) error {
-	type replacement struct{ old, new string }
-	var reps []replacement
-	add := func(u *url.URL, full string) {
-		if u.RawQuery == "" && routeTemplate(u.Path) == u.Path {
-			return // holds no request values, for example an earlier template
-		}
-		if u.Host != "" {
-			reps = append(reps, replacement{full, templateURL(u)})
-		} else {
-			reps = append(reps, replacement{full, routeTemplate(u.Path)})
-		}
-		for _, part := range []string{u.RequestURI(), u.EscapedPath(), u.Path, u.RawQuery} {
-			// "/" alone carries nothing and would mangle the rest of the text.
-			if len(part) > 1 {
-				reps = append(reps, replacement{part, redactedPart})
-			}
-		}
-		for _, vals := range u.Query() {
-			for _, v := range vals {
-				// Short values ("1", "uk") match too much unrelated text;
-				// identifiers are longer.
-				if len(v) >= 4 {
-					reps = append(reps, replacement{v, redactedPart})
-				}
-			}
-		}
-	}
+// redactedError is an error whose text has the request values removed.
+// Unwrap returns the original, so errors.Is and errors.As reach it,
+// together with fields such as url.Error.URL that keep the values for
+// code that asks for them.
+type redactedError struct {
+	msg string
+	err error
+}
 
+func (e *redactedError) Error() string { return e.msg }
+
+func (e *redactedError) Unwrap() error { return e.err }
+
+// Timeout reports what the original error reports, so that
+// err.(net.Error).Timeout() gives the same answer as before.
+func (e *redactedError) Timeout() bool {
+	t, ok := e.err.(interface{ Timeout() bool }) //nolint:errorlint // mirrors the method of the original, as url.Error does
+
+	return ok && t.Timeout()
+}
+
+// Temporary reports what the original error reports; see Timeout.
+func (e *redactedError) Temporary() bool {
+	t, ok := e.err.(interface{ Temporary() bool }) //nolint:errorlint // mirrors the method of the original, as url.Error does
+
+	return ok && t.Temporary()
+}
+
+// redactError returns err with the values of the request URL removed
+// from its text: the URL itself becomes its template, a path or query
+// on its own becomes the template or [redactedPart], and each path
+// segment or query value of at least 4 bytes is replaced on its own.
+// Shorter ones match too much unrelated text.
+//
+// The text is scrubbed rather than rebuilt from *url.Error because a
+// custom HTTPDoer, RoundTripper or CheckRedirect may put the URL in any
+// wording. The URL of every *url.Error in the chain is scrubbed too:
+// after a redirect it names the new target. An error whose text holds
+// none of these is returned as it is.
+//
+// otelmonobank has the same function; keep both in sync.
+func redactError(err error, reqURL *url.URL) error {
+	if err == nil {
+		return nil
+	}
+	var r replacer
 	if reqURL != nil {
-		add(reqURL, reqURL.String())
+		r.addURL(reqURL, reqURL.String())
 	}
 	for _, raw := range urlErrorURLs(err, nil) {
 		if u, perr := url.Parse(raw); perr == nil {
-			add(u, raw)
-		} else if raw != "" {
-			reps = append(reps, replacement{raw, redactedPart})
+			r.addURL(u, raw)
+		} else {
+			r.add(raw, redactedPart)
 		}
 	}
-
-	// Longest first, so the full URL is reduced to its origin before
-	// its path alone is matched.
-	slices.SortStableFunc(reps, func(a, b replacement) int {
-		return cmp.Compare(len(b.old), len(a.old))
-	})
-	msg := err.Error()
-	for _, r := range reps {
-		msg = strings.ReplaceAll(msg, r.old, r.new)
+	orig := err.Error()
+	msg := r.apply(orig)
+	if msg == orig {
+		return err
 	}
 
-	return errors.New(msg)
+	return &redactedError{msg: msg, err: err}
+}
+
+// replacer collects the text replacements of [redactError].
+type replacer struct {
+	reps []replacement
+}
+
+type replacement struct{ from, to string }
+
+func (r *replacer) add(from, to string) {
+	// "/" alone carries nothing and would mangle the rest of the text.
+	if len(from) > 1 && from != to {
+		r.reps = append(r.reps, replacement{from, to})
+	}
+}
+
+// addURL adds the replacements for u, which appears in the text as full.
+func (r *replacer) addURL(u *url.URL, full string) {
+	tmpl := routeTemplate(u.Path)
+	pathHasValues := tmpl != u.Path
+	if !pathHasValues && u.RawQuery == "" {
+		return // holds no request values, for example an earlier template
+	}
+	if u.Host != "" {
+		r.add(full, templateURL(u))
+	} else {
+		r.add(full, tmpl)
+	}
+	if u.RawQuery != "" {
+		r.add(u.RequestURI(), tmpl)
+		r.add(u.RawQuery, redactedPart)
+	}
+	if pathHasValues {
+		r.add(u.EscapedPath(), tmpl)
+		r.add(u.Path, tmpl)
+		r.addSegments(u.Path, tmpl)
+	}
+	for _, vals := range u.Query() {
+		for _, v := range vals {
+			if len(v) >= 4 {
+				r.add(v, redactedPart)
+				r.add(url.QueryEscape(v), redactedPart)
+			}
+		}
+	}
+}
+
+// addSegments adds each segment of path that tmpl replaces with a
+// placeholder, if it is at least 4 bytes long.
+func (r *replacer) addSegments(path, tmpl string) {
+	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	tsegs := strings.Split(strings.TrimPrefix(tmpl, "/"), "/")
+	for i := range min(len(segs), len(tsegs)) {
+		if segs[i] != tsegs[i] && len(segs[i]) >= 4 {
+			r.add(segs[i], tsegs[i])
+			r.add(url.PathEscape(segs[i]), tsegs[i])
+		}
+	}
+}
+
+// apply makes the replacements in msg, longest first, so that a full
+// URL is reduced to its template before its path or a segment alone is
+// matched.
+func (r *replacer) apply(msg string) string {
+	slices.SortStableFunc(r.reps, func(a, b replacement) int {
+		return cmp.Compare(len(b.from), len(a.from))
+	})
+	for _, rp := range r.reps {
+		msg = strings.ReplaceAll(msg, rp.from, rp.to)
+	}
+
+	return msg
 }
 
 // urlErrorURLs appends the URL of every *url.Error in err's chain.

@@ -2,6 +2,7 @@ package acquiring
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -29,9 +30,9 @@ func TestErrors_doNotContainRequestValues(t *testing.T) {
 	ctx := context.Background()
 	calls := map[string]func(c *Client) error{
 		"DeleteCard":    func(c *Client) error { return c.DeleteCard(ctx, cardToken) },
-		"Receipt":       func(c *Client) error { _, err := c.Receipt(ctx, invoiceID, email); return err },
-		"Wallet":        func(c *Client) error { _, err := c.Wallet(ctx, walletID); return err },
-		"InvoiceStatus": func(c *Client) error { _, err := c.InvoiceStatus(ctx, invoiceID); return err },
+		"Receipt":       func(c *Client) error { return errOf(c.Receipt(ctx, invoiceID, email)) },
+		"Wallet":        func(c *Client) error { return errOf(c.Wallet(ctx, walletID)) },
+		"InvoiceStatus": func(c *Client) error { return errOf(c.InvoiceStatus(ctx, invoiceID)) },
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -42,6 +43,14 @@ func TestErrors_doNotContainRequestValues(t *testing.T) {
 	clients := map[string]*Client{
 		"status":    New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client())),
 		"transport": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"), monobank.WithRetry(1, time.Millisecond, time.Millisecond)),
+		"round tripper": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"),
+			monobank.WithRoundTripper(rtFunc(func(r *http.Request) (*http.Response, error) {
+				return nil, fmt.Errorf("%s %s giving up after 3 attempt(s)", r.Method, r.URL)
+			}))),
+		"doer": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"),
+			monobank.WithHTTPDoer(doerFn(func(r *http.Request) (*http.Response, error) {
+				return nil, fmt.Errorf("proxy refused: %s", r.URL)
+			}))),
 	}
 
 	for cname, c := range clients {
@@ -56,3 +65,11 @@ func TestErrors_doNotContainRequestValues(t *testing.T) {
 		}
 	}
 }
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type doerFn func(*http.Request) (*http.Response, error)
+
+func (f doerFn) Do(r *http.Request) (*http.Response, error) { return f(r) }

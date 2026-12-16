@@ -434,7 +434,7 @@ func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) err
 	start := time.Now()
 	resp, rawErr := c.http.Do(req)
 	dur := time.Since(start)
-	err := templateURLError(rawErr)
+	err := redactError(rawErr, req.URL)
 
 	if c.onResp != nil {
 		c.onResp(resp, err)
@@ -445,7 +445,7 @@ func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) err
 				slog.String("method", req.Method),
 				slog.String("url", templateURL(req.URL)),
 				slog.Duration("duration", dur),
-				slog.Any("err", redactLogError(rawErr, req.URL)))
+				slog.Any("err", err))
 		} else {
 			c.logger.Debug("monobank: http response",
 				slog.String("method", req.Method),

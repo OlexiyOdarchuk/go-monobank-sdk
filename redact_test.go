@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,6 +180,92 @@ func TestWithLogger_debugOmitsQuery(t *testing.T) {
 	assert.Contains(t, out, "monobank: sending request")
 	assert.Contains(t, out, markAccount, "Debug keeps the path, as documented")
 	assert.NotContains(t, out, markQuery)
+}
+
+// The returned error has no request values whatever the transport or
+// doer put in its text, and errors.Is / errors.As still reach the
+// original error.
+func TestDo_returnedErrorOmitsRequestValues(t *testing.T) {
+	cases := []struct {
+		name string
+		opt  Option
+	}{
+		{"round tripper names the URL", WithRoundTripper(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("%s %s giving up after 3 attempt(s)", r.Method, r.URL)
+		}))},
+		{"doer names the URL", WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("proxy refused: %s", r.URL)
+		}))},
+		{"doer wraps a url.Error", WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("proxy: %w", &url.Error{Op: "Get", URL: r.URL.String(), Err: context.DeadlineExceeded})
+		}))},
+		{"doer names one path segment", WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("account %s rejected", strings.Split(r.URL.Path, "/")[3])
+		}))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := New(WithBaseURL("http://127.0.0.1:1"), WithRetry(1, time.Millisecond, time.Millisecond), tc.opt)
+			req, _ := http.NewRequest(http.MethodGet, markPath, http.NoBody)
+			err := c.Do(req, nil)
+			require.Error(t, err)
+			assertNoMarks(t, err.Error())
+		})
+	}
+
+	t.Run("errors.Is and errors.As reach the original", func(t *testing.T) {
+		c := New(WithBaseURL("http://127.0.0.1:1"), WithRetry(1, time.Millisecond, time.Millisecond), cases[2].opt)
+		req, _ := http.NewRequest(http.MethodGet, markPath, http.NoBody)
+		err := c.Do(req, nil)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		var ue *url.Error
+		require.ErrorAs(t, err, &ue)
+		assert.Contains(t, ue.URL, markAccount, "the original error keeps the URL for code that asks for it")
+	})
+}
+
+func TestDo_returnedErrorKeepsTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+	}))
+	defer srv.Close()
+
+	hc := srv.Client()
+	hc.Timeout = 20 * time.Millisecond
+	c := New(WithBaseURL(srv.URL), WithHTTPClient(hc), WithRetry(1, time.Millisecond, time.Millisecond))
+	req, _ := http.NewRequest(http.MethodGet, markPath, http.NoBody)
+	err := c.Do(req, nil)
+	require.Error(t, err)
+	assertNoMarks(t, err.Error())
+
+	te, ok := err.(interface{ Timeout() bool }) //nolint:errorlint // the top-level method is what is checked
+	require.True(t, ok)
+	assert.True(t, te.Timeout())
+	var ne net.Error
+	require.ErrorAs(t, err, &ne)
+	assert.True(t, ne.Timeout())
+	var ue *url.Error
+	require.ErrorAs(t, err, &ue)
+}
+
+// A route with values only in the query keeps its endpoint name.
+func TestDo_queryOnlyRouteKeepsEndpointName(t *testing.T) {
+	const invoice = "inv-MARK-9"
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	c := New(WithBaseURL("http://127.0.0.1:1"), WithRetry(1, time.Millisecond, time.Millisecond), WithLogger(logger))
+	req, _ := http.NewRequest(http.MethodGet, "/api/merchant/invoice/status?invoiceId="+invoice, http.NoBody)
+	err := c.Do(req, nil)
+	require.Error(t, err)
+
+	for _, text := range []string{err.Error(), buf.String()} {
+		assert.Contains(t, text, "http://127.0.0.1:1/api/merchant/invoice/status")
+		assert.NotContains(t, text, invoice)
+		assert.NotContains(t, text, redactedPart)
+	}
 }
 
 type doerFunc func(*http.Request) (*http.Response, error)

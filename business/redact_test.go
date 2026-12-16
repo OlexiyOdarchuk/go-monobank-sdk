@@ -2,6 +2,7 @@ package business
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -33,27 +34,23 @@ func TestErrors_doNotContainRequestValues(t *testing.T) {
 
 	ctx := context.Background()
 	calls := map[string]func(c *Client) error{
-		"Account": func(c *Client) error { _, err := c.Account(ctx, iban); return err },
+		"Account": func(c *Client) error { return errOf(c.Account(ctx, iban)) },
 		"AccountBalances": func(c *Client) error {
-			_, err := c.AccountBalances(ctx, iban, "2026-01-01", "2026-01-31")
-			return err
+			return errOf(c.AccountBalances(ctx, iban, "2026-01-01", "2026-01-31"))
 		},
-		"Statement":    func(c *Client) error { _, err := c.Statement(ctx, iban, from, to, "", 0); return err },
-		"PayslipPDF":   func(c *Client) error { _, err := c.PayslipPDF(ctx, taxID, "2026-01"); return err },
-		"ImportStatus": func(c *Client) error { _, err := c.ImportStatus(ctx, "2026-01"); return err },
+		"Statement":    func(c *Client) error { return errOf(c.Statement(ctx, iban, from, to, "", 0)) },
+		"PayslipPDF":   func(c *Client) error { return errOf(c.PayslipPDF(ctx, taxID, "2026-01")) },
+		"ImportStatus": func(c *Client) error { return errOf(c.ImportStatus(ctx, "2026-01")) },
 		"SearchContacts": func(c *Client) error {
-			_, err := c.SearchContacts(ctx, query, 10, 0)
-			return err
+			return errOf(c.SearchContacts(ctx, query, 10, 0))
 		},
-		"ContactByID":  func(c *Client) error { _, err := c.ContactByID(ctx, contact); return err },
-		"PaymentState": func(c *Client) error { _, err := c.PaymentState(ctx, payID); return err },
+		"ContactByID":  func(c *Client) error { return errOf(c.ContactByID(ctx, contact)) },
+		"PaymentState": func(c *Client) error { return errOf(c.PaymentState(ctx, payID)) },
 		"PaymentStateByReference": func(c *Client) error {
-			_, err := c.PaymentStateByReference(ctx, extRef)
-			return err
+			return errOf(c.PaymentStateByReference(ctx, extRef))
 		},
 		"SalaryRegistryStatus": func(c *Client) error {
-			_, err := c.SalaryRegistryStatus(ctx, regID)
-			return err
+			return errOf(c.SalaryRegistryStatus(ctx, regID))
 		},
 	}
 
@@ -65,6 +62,14 @@ func TestErrors_doNotContainRequestValues(t *testing.T) {
 	clients := map[string]*Client{
 		"status":    New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client())),
 		"transport": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"), monobank.WithRetry(1, time.Millisecond, time.Millisecond)),
+		"round tripper": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"),
+			monobank.WithRoundTripper(rtFunc(func(r *http.Request) (*http.Response, error) {
+				return nil, fmt.Errorf("%s %s giving up after 3 attempt(s)", r.Method, r.URL)
+			}))),
+		"doer": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"),
+			monobank.WithHTTPDoer(doerFn(func(r *http.Request) (*http.Response, error) {
+				return nil, fmt.Errorf("proxy refused: %s", r.URL)
+			}))),
 	}
 
 	for cname, c := range clients {
@@ -79,3 +84,11 @@ func TestErrors_doNotContainRequestValues(t *testing.T) {
 		}
 	}
 }
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type doerFn func(*http.Request) (*http.Response, error)
+
+func (f doerFn) Do(r *http.Request) (*http.Response, error) { return f(r) }
