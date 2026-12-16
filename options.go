@@ -32,9 +32,7 @@ func WithHTTPClient(httpClient *http.Client) Option {
 		if httpClient == nil {
 			return
 		}
-		cp := *httpClient
-		cp.CheckRedirect = noRedirect
-		c.http = &cp
+		c.http = noRedirectCopy(httpClient)
 	}
 }
 
@@ -43,16 +41,35 @@ func WithHTTPClient(httpClient *http.Client) Option {
 // answer.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
+// noRedirectCopy returns a copy of h with CheckRedirect set to
+// [noRedirect]; h itself is not modified.
+func noRedirectCopy(h *http.Client) *http.Client {
+	cp := *h
+	cp.CheckRedirect = noRedirect
+
+	return &cp
+}
+
 // WithHTTPDoer accepts any [HTTPDoer]. Useful for plugging in
 // middleware (circuit breakers, custom transports, test fakes).
 // nil is ignored.
 //
-// The SDK cannot set a redirect policy on an arbitrary HTTPDoer. If d
-// wraps an *http.Client, give it a CheckRedirect that returns
-// [http.ErrUseLastResponse], as [WithHTTPClient] does.
+// An *http.Client passed here is treated as by [WithHTTPClient]: the
+// SDK keeps a copy that does not follow redirects. For any other
+// HTTPDoer the redirect policy is the caller's: if d wraps an
+// *http.Client, give it a CheckRedirect that returns
+// [http.ErrUseLastResponse].
 func WithHTTPDoer(d HTTPDoer) Option {
 	return func(c *Client) {
 		if d == nil {
+			return
+		}
+		if hc, ok := d.(*http.Client); ok {
+			if hc == nil {
+				return
+			}
+			c.http = noRedirectCopy(hc)
+
 			return
 		}
 		c.http = d
@@ -61,7 +78,8 @@ func WithHTTPDoer(d HTTPDoer) Option {
 
 // WithRoundTripper installs a custom [http.RoundTripper] without
 // touching the rest of the embedded *http.Client settings (timeout,
-// Cookie jar, redirect policy). This is the standard middleware
+// Cookie jar). The client still does not follow redirects, as with
+// [WithHTTPClient]. This is the standard middleware
 // slot: OpenTelemetry / Datadog / Prometheus / custom auth-refresh
 // or circuit-breaker logic that does not require rewriting the whole
 // HTTP stack.
@@ -91,10 +109,11 @@ func WithRoundTripper(rt http.RoundTripper) Option {
 		// If c.http is a standard *http.Client, clone it and replace
 		// Transport. Otherwise build a new client with the default
 		// timeout.
-		if hc, ok := c.http.(*http.Client); ok {
-			cloned := *hc
+		if hc, ok := c.http.(*http.Client); ok && hc != nil {
+			cloned := noRedirectCopy(hc)
 			cloned.Transport = rt
-			c.http = &cloned
+			c.http = cloned
+
 			return
 		}
 		c.http = &http.Client{Transport: rt, CheckRedirect: noRedirect}

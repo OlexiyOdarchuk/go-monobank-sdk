@@ -45,6 +45,26 @@ func TestDo_doesNotFollowRedirects(t *testing.T) {
 		"WithRoundTripper": func(*httptest.Server) []Option {
 			return []Option{WithHTTPDoer(doerOnly{}), WithRoundTripper(rt)}
 		},
+		"WithHTTPDoer with *http.Client": func(*httptest.Server) []Option {
+			return []Option{WithHTTPDoer(&http.Client{})}
+		},
+		"WithHTTPDoer then WithRoundTripper": func(*httptest.Server) []Option {
+			return []Option{WithHTTPDoer(&http.Client{}), WithRoundTripper(rt)}
+		},
+		"WithRoundTripper then WithHTTPDoer": func(*httptest.Server) []Option {
+			return []Option{WithRoundTripper(rt), WithHTTPDoer(&http.Client{})}
+		},
+		"WithHTTPClient then WithHTTPDoer(http.DefaultClient)": func(srv *httptest.Server) []Option {
+			return []Option{WithHTTPClient(srv.Client()), WithHTTPDoer(http.DefaultClient)}
+		},
+		"WithHTTPDoer(http.DefaultClient) then WithHTTPClient": func(srv *httptest.Server) []Option {
+			return []Option{WithHTTPDoer(http.DefaultClient), WithHTTPClient(srv.Client())}
+		},
+		"WithRoundTripper on a client with its own CheckRedirect": func(*httptest.Server) []Option {
+			follow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return nil }}
+
+			return []Option{withRawHTTP(follow), WithRoundTripper(rt)}
+		},
 	}
 	for name, cfg := range configs {
 		for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
@@ -79,6 +99,32 @@ func TestWithHTTPClient_leavesCallerClientUnchanged(t *testing.T) {
 	assert.Equal(t, 7*time.Second, hc.Timeout)
 	assert.NotNil(t, hc.CheckRedirect)
 }
+
+func TestWithHTTPDoer_httpClientLeftUnchanged(t *testing.T) {
+	custom := &http.Client{Timeout: 7 * time.Second}
+	c := New(WithHTTPDoer(custom))
+
+	assert.Nil(t, custom.CheckRedirect, "the caller's client is not modified")
+	hc, ok := c.http.(*http.Client)
+	require.True(t, ok)
+	assert.NotSame(t, custom, hc)
+	assert.Equal(t, 7*time.Second, hc.Timeout)
+	assert.NotNil(t, hc.CheckRedirect)
+}
+
+func TestWithHTTPDoer_typedNilClientIgnored(t *testing.T) {
+	var nilClient *http.Client
+	c := New(WithHTTPDoer(nilClient))
+
+	hc, ok := c.http.(*http.Client)
+	require.True(t, ok)
+	require.NotNil(t, hc, "a typed nil must not replace the default client")
+	assert.NotNil(t, hc.CheckRedirect)
+}
+
+// withRawHTTP sets c.http as it is, bypassing the options' copy, so
+// that WithRoundTripper can be tested on a client with any policy.
+func withRawHTTP(h *http.Client) Option { return func(c *Client) { c.http = h } }
 
 // doerOnly is an HTTPDoer that is not an *http.Client, so that
 // WithRoundTripper has to build a client of its own.

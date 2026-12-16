@@ -24,10 +24,8 @@ func TestClient_doesNotFollowRedirects(t *testing.T) {
 		"WithHTTPClient": func(srv *httptest.Server) []monobank.Option {
 			return []monobank.Option{monobank.WithHTTPClient(srv.Client())}
 		},
-		// WithHTTPDoer keeps the client as it is, so this checks the
-		// policy of NewMTLSHTTPClient itself.
 		"NewMTLSHTTPClient": func(*httptest.Server) []monobank.Option {
-			return []monobank.Option{monobank.WithHTTPDoer(mtls)}
+			return []monobank.Option{monobank.WithHTTPClient(mtls)}
 		},
 	}
 	for name, cfg := range configs {
@@ -43,6 +41,23 @@ func TestClient_doesNotFollowRedirects(t *testing.T) {
 			assert.False(t, reached.Load(), "the redirect target must not be contacted")
 		})
 	}
+}
+
+// The client from NewMTLSHTTPClient stops at a 3xx on its own, also
+// when used without monobank.Client.
+func TestNewMTLSHTTPClient_doesNotFollowRedirects(t *testing.T) {
+	certPEM, keyPEM := selfSignedPEM(t)
+	mtls, err := NewMTLSHTTPClient(MTLSConfig{CertPEM: certPEM, KeyPEM: keyPEM})
+	require.NoError(t, err)
+	srv, reached := redirectingServer(t)
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL, strings.NewReader(`{}`))
+	require.NoError(t, err)
+	resp, err := mtls.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
+	assert.False(t, reached.Load(), "the redirect target must not be contacted")
 }
 
 // redirectingServer answers every request with a 307 to another host
