@@ -7,7 +7,8 @@ import (
 
 // GuaranteeLetterPDF returns the PDF bytes of the guarantee letter
 // for an order. The invoice (number + date) in the request is
-// optional.
+// optional. A PDF longer than [MaxPDFResponseBytes] is
+// [ErrResponseTooLarge].
 //
 // POST /api/order/guarantee/letter  (200 → application/pdf)
 func (c *Client) GuaranteeLetterPDF(ctx context.Context, in *OrderDataRequest) ([]byte, error) {

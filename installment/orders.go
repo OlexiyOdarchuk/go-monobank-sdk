@@ -2,6 +2,7 @@ package installment
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 )
 
@@ -13,6 +14,14 @@ import (
 // An order with the same store_order_id is idempotent — repeating
 // the call returns the same order_id instead of creating a new one.
 //
+// An [*APIError] with a 4xx status means the bank refused the order.
+// After any other error from the request the outcome is unknown, and
+// the order may exist. That includes a timeout,
+// [ErrIncompleteResponse] (a 201 without an order_id is one) and an
+// *APIError with a 5xx status, which a gateway can return after the
+// bank has done the work. Repeat the call with the same store_order_id
+// to get the order_id.
+//
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
 	if in == nil {
@@ -22,24 +31,40 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	if err := c.doJSON(ctx, "/api/order/create", in, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
+	if out.OrderID == "" {
+		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
+	}
+
 	return &out, nil
 }
 
 // OrderState returns the order's current state.
 // IN_PROCESS/WAITING_FOR_STORE_CONFIRM is the moment to call
 // [Client.ConfirmOrder] after handing over the goods. All FAIL/*
-// states are terminal.
+// states are terminal. A response without a state is
+// [ErrIncompleteResponse], here and in [Client.ConfirmOrder] and
+// [Client.RejectOrder].
 //
 // POST /api/order/state  (200 → OrderStateInfo)
 func (c *Client) OrderState(ctx context.Context, orderID string) (*OrderStateInfo, error) {
+	return c.stateCall(ctx, "/api/order/state", orderID)
+}
+
+// stateCall is the shared body of the three endpoints that answer with
+// an [OrderStateInfo].
+func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderStateInfo, error) {
 	if orderID == "" {
 		return nil, ErrEmptyOrderID
 	}
 	var out OrderStateInfo
-	if err := c.doJSON(ctx, "/api/order/state",
+	if err := c.doJSON(ctx, path,
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if out.State == "" {
+		return nil, fmt.Errorf("%w: no state", ErrIncompleteResponse)
+	}
+
 	return &out, nil
 }
 
@@ -47,39 +72,45 @@ func (c *Client) OrderState(ctx context.Context, orderID string) (*OrderStateInf
 // activates the installment plan. Call in response to a
 // WAITING_FOR_STORE_CONFIRM state.
 //
+// An [*APIError] with a 4xx status means the bank refused the call.
+// After any other error from the request the outcome is unknown, and
+// the plan may already be active. That includes a timeout,
+// [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
+// gateway can return after the bank has done the work. Check the order
+// with [Client.OrderState].
+//
 // POST /api/order/confirm  (200 → OrderStateInfo)
 func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	if orderID == "" {
-		return nil, ErrEmptyOrderID
-	}
-	var out OrderStateInfo
-	if err := c.doJSON(ctx, "/api/order/confirm",
-		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return c.stateCall(ctx, "/api/order/confirm", orderID)
 }
 
 // RejectOrder cancels the order from the merchant's side (for
 // example, the goods are out of stock). Allowed before the goods are
 // handed over.
 //
+// An [*APIError] with a 4xx status means the bank refused the call.
+// After any other error from the request the outcome is unknown, and
+// the order may already be cancelled. That includes a timeout,
+// [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
+// gateway can return after the bank has done the work. Check the order
+// with [Client.OrderState].
+//
 // POST /api/order/reject  (200 → OrderStateInfo)
 func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	if orderID == "" {
-		return nil, ErrEmptyOrderID
-	}
-	var out OrderStateInfo
-	if err := c.doJSON(ctx, "/api/order/reject",
-		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return c.stateCall(ctx, "/api/order/reject", orderID)
 }
 
 // ReturnOrder records a return of goods (full or partial).
 // ReturnMoneyToCard: true sends the money back to the client's card;
 // false means the client collects cash at the store.
+//
+// An [*APIError] with a 4xx status means the bank refused the return.
+// After any other error from the request the outcome is unknown, and
+// the return may already have been made. That includes a timeout,
+// [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
+// gateway can return after the bank has done the work. Check the
+// order's returns with [Client.OrderData] (OrderShortInfo.ReverseList)
+// before repeating the call: a repeat may refund twice.
 //
 // POST /api/order/return  (200 → ReturnResponse)
 func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnResponse, error) {

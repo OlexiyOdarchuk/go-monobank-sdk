@@ -483,7 +483,11 @@ func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatu
 	err := redactError(rawErr, req.URL)
 
 	if c.onResp != nil {
-		c.onResp(resp, err)
+		hookErr := err
+		if err != nil {
+			hookErr = &attemptError{err: err, req: req}
+		}
+		c.onResp(resp, hookErr)
 	}
 	if c.logger != nil {
 		if err != nil {
@@ -669,3 +673,18 @@ func (c *Client) authorize(req *http.Request, route *url.URL) error {
 func isTransientStatus(code int) bool {
 	return code == http.StatusTooManyRequests || (code >= 500 && code <= 599)
 }
+
+// attemptError is what response hooks get on a transport failure. The
+// hook has no response to read the request from, and integrations that
+// hook several requests at once (otelmonobank) need to know whose
+// failure it is. Only the hooks see this type; Do returns err itself.
+type attemptError struct {
+	err error
+	req *http.Request
+}
+
+func (e *attemptError) Error() string { return e.err.Error() }
+func (e *attemptError) Unwrap() error { return e.err }
+
+// Request returns the request of the attempt that failed.
+func (e *attemptError) Request() *http.Request { return e.req }

@@ -21,9 +21,10 @@
 package otelmonobank
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/url"
-	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -49,12 +50,21 @@ import (
 //     SetStatus. Its text shows any URL in it as scheme, host and
 //     route template, without the query.
 //
-// The span is closed in the response-hook regardless of outcome,
-// including transport failures where resp == nil — without that the
-// previous implementation leaked entries in its internal map.
-// Retries are handled correctly: when a request-hook fires for a
-// retry, any in-flight span from the previous attempt is closed
-// first.
+// The span of an attempt is put in the request's context: the hook
+// replaces the context of the *http.Request passed to [monobank.Client.Do]
+// with one that has the span. After Do returns, req.Context() of the
+// caller holds the span of the last attempt, already ended; a span
+// started from that context is a child of it. Retries are traced per
+// attempt, each as a sibling span.
+//
+// The response hook finds the span through resp.Request, so it also ends
+// when the *http.Client has a Timeout (it sends a copy of the request)
+// or the HTTPDoer answers with another request. On a transport failure
+// it finds the request through the error, which needs a root module
+// version whose response hooks get it (see [monobank.WithResponseHook]);
+// with an older one, spans of transport failures do not end. An attempt
+// whose response hook never runs (a panic in the HTTPDoer) leaves only
+// its own span open.
 //
 // If tracer == nil the option is a no-op.
 //
@@ -67,152 +77,84 @@ func WithTracer(tracer trace.Tracer) monobank.Option {
 		return func(*monobank.Client) {}
 	}
 
-	// store holds the in-flight span per *http.Request. Mono's
-	// Client.Do does not propagate request-context values into the
-	// response hook, and we cannot rewrite the Request's context
-	// from inside the hook either — so we keep an indexed
-	// side-table. Each entry is guaranteed to be removed either by
-	// the response-hook or by a retry firing its request-hook
-	// again (the latter closes the stale span before storing a new
-	// one), so the map never grows unbounded.
-	store := newSpanStore()
+	// Each WithTracer has its own key, so two of them on one client
+	// keep their spans apart.
+	key := &ctxKey{}
 
 	requestHook := func(r *http.Request) {
-		// Retry: if a span already exists for this *http.Request,
-		// close it before opening a new one — otherwise the previous
-		// span would leak (its response-hook never fired because the
-		// retry replaced it).
-		if prev, ok := store.pop(r); ok {
-			prev.span.End()
+		parent := r.Context()
+		if prev, ok := parent.Value(key).(*attempt); ok {
+			// A retry of the same request: its span is a sibling of the
+			// previous attempt's, not a child.
+			parent = prev.parent
 		}
-		_, span := tracer.Start(r.Context(), "monobank HTTP "+r.Method,
+		ctx, span := tracer.Start(parent, "monobank HTTP "+r.Method,
 			trace.WithAttributes(
 				attribute.String("http.method", r.Method),
 				attribute.String("http.url", templateURL(r.URL)),
 				attribute.String("http.target", routeTemplate(r.URL.Path)),
 			),
 		)
-		store.set(r, inflight{span: span, url: r.URL})
+		a := &attempt{span: span, url: r.URL, parent: parent}
+		// The hook may change the request in place, and the SDK sends
+		// this same *http.Request; a copy made by the HTTP client keeps
+		// the context.
+		*r = *r.WithContext(context.WithValue(ctx, key, a))
 	}
 
 	responseHook := func(resp *http.Response, err error) {
-		// resp.Request is nil on transport errors, so we cannot key
-		// off it there. Fall back to "close every span that has no
-		// pending response" — actually a simpler and correct
-		// approach is: keep the *http.Request reference in a
-		// goroutine-local slot. But Mono passes the original
-		// *http.Request as resp.Request when resp != nil and
-		// guarantees the response-hook runs once per request — so we
-		// can pop by resp.Request when available.
-		//
-		// When resp == nil (transport error) we use the most recent
-		// span — the spanStore exposes popAny() for that case. This
-		// is correct because Mono's Client.Do is sequential per
-		// goroutine: at most one in-flight request per call.
-		var in inflight
-		var ok bool
-		if resp != nil && resp.Request != nil {
-			in, ok = store.pop(resp.Request)
+		var req *http.Request
+		if resp != nil {
+			req = resp.Request
 		} else {
-			in, ok = store.popAny()
+			var failed interface{ Request() *http.Request }
+			if errors.As(err, &failed) {
+				req = failed.Request()
+			}
 		}
+		if req == nil {
+			return
+		}
+		a, ok := req.Context().Value(key).(*attempt)
 		if !ok {
 			return
 		}
-		span := in.span
-		defer span.End()
-
-		if err != nil {
-			safe := redactError(err, in.url)
-			span.RecordError(safe)
-			span.SetStatus(codes.Error, safe.Error())
-			return
-		}
-		if resp != nil {
-			span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
-			if resp.StatusCode >= 400 {
-				span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
-			} else {
-				span.SetStatus(codes.Ok, "")
-			}
-		}
+		a.finish(resp, err)
 	}
 
 	return func(c *monobank.Client) {
-		// Chain on top of whatever hooks already exist. We cannot
-		// read them off the Client (no getter), so we wrap by
-		// applying the OTel option AFTER any earlier hook was
-		// installed — that means OTel runs second. To preserve
-		// order strictly, also install hooks that re-run the
-		// previously-installed pair via a captured closure. Mono
-		// stores a single onReq/onResp; we therefore use a tiny
-		// shared-state wrapper that calls "current" first, then
-		// OTel.
 		c.ChainRequestHook(requestHook)
 		c.ChainResponseHook(responseHook)
 	}
 }
 
-// spanStore is the in-flight span side-table. The previous version
-// of this file kept the type in a separate file with a public-ish
-// API; consolidated here so the OTel option owns its state outright.
-type spanStore struct {
-	mu     sync.Mutex
-	m      map[*http.Request]inflight
-	recent []*http.Request // FIFO of currently-stored requests, for popAny
+// ctxKey is not empty: pointers to distinct zero-size values may be
+// equal.
+type ctxKey struct{ _ byte }
+
+// attempt is one traced HTTP attempt. url is kept for redacting the
+// error text; parent is the context the span was started from.
+type attempt struct {
+	span   trace.Span
+	url    *url.URL
+	parent context.Context
 }
 
-// inflight is a started span and the URL of its request: on a
-// transport error the response hook gets no request to read it from.
-type inflight struct {
-	span trace.Span
-	url  *url.URL
-}
+func (a *attempt) finish(resp *http.Response, err error) {
+	span := a.span
+	defer span.End()
 
-func newSpanStore() *spanStore {
-	return &spanStore{m: make(map[*http.Request]inflight)}
-}
+	if err != nil {
+		safe := redactError(err, a.url)
+		span.RecordError(safe)
+		span.SetStatus(codes.Error, safe.Error())
 
-func (s *spanStore) set(r *http.Request, in inflight) {
-	s.mu.Lock()
-	if _, exists := s.m[r]; !exists {
-		s.recent = append(s.recent, r)
+		return
 	}
-	s.m[r] = in
-	s.mu.Unlock()
-}
-
-func (s *spanStore) pop(r *http.Request) (inflight, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	in, ok := s.m[r]
-	if ok {
-		delete(s.m, r)
-		for i, p := range s.recent {
-			if p == r {
-				s.recent = append(s.recent[:i], s.recent[i+1:]...)
-				break
-			}
-		}
+	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
+	if resp.StatusCode >= 400 {
+		span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
+	} else {
+		span.SetStatus(codes.Ok, "")
 	}
-
-	return in, ok
-}
-
-// popAny pops the most-recently-stored span, used when the response
-// hook fires with resp == nil (transport error) — there is no
-// *http.Request handle to key off. Safe because monobank.Client.Do
-// is single-flight per goroutine.
-func (s *spanStore) popAny() (inflight, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.recent) == 0 {
-		return inflight{}, false
-	}
-	r := s.recent[len(s.recent)-1]
-	s.recent = s.recent[:len(s.recent)-1]
-	in := s.m[r]
-	delete(s.m, r)
-
-	return in, true
 }
