@@ -163,8 +163,9 @@ For a session that splits the work between agents.
    author agent. A second review only after serious fixes.
 6. The line about the independent review in the pull request description is added by the
    orchestrating session, after the review. The author agent does not write it.
-7. The full check ("Commands" above) runs once, at the end of a branch. Merge only after
-   every CI job has passed, and say "CI is green" only after checking all of them.
+7. The full check ("Commands" above) runs once, at the end of a branch. A pull request is
+   merged (by the maintainer, or by a session the maintainer told to merge) only after
+   every CI job has passed. Say "CI is green" only after checking all of them.
 8. A review finding that needs a maintainer decision (public API, wire behavior, security,
    scope) goes to the maintainer as options with a recommendation. A problem outside the
    pull request's scope becomes its own issue, except a security problem, which follows
