@@ -657,6 +657,7 @@ inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
 }) // → термінальний стан або acquiring.ErrPollTimeout
 stmt, _ := cli.Statement(ctx, from, time.Time{}, "")
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
+// LocalPayment.Refunded (може бути нульова сума) вмикає звірку повернень із cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket-білдер із валідацією (найчастіша помилка — відсутній code або

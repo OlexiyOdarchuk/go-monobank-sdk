@@ -659,6 +659,7 @@ inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
 }) // → terminal state or acquiring.ErrPollTimeout
 stmt, _ := cli.Statement(ctx, from, time.Time{}, "")
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
+// Set LocalPayment.Refunded (a zero amount counts) to check refunds against cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket builder with validation (the classic mistakes: missing code, or

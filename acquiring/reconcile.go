@@ -144,22 +144,41 @@ func pollDone(ctx context.Context, last *InvoiceStatusResponse, cause error) err
 
 // LocalPayment is the merchant-side record of an invoice, used by
 // [ReconcileStatement] to find rows that drifted from the bank's
-// view. Status is optional: leave it "" to compare amounts only.
+// view.
 type LocalPayment struct {
+	// Amount is the original payment amount. Its currency is compared
+	// with the statement row when Code is set; a zero Code compares
+	// minor units only.
 	Amount money.Money
+	// Status is optional: leave it "" to skip the status check.
 	Status ProcessingStatus
+	// Refunded is the total the merchant knows was refunded on this
+	// invoice, in minor units of the payment's currency. When it is
+	// set, it is compared with the sum of the row's CancelList, so a
+	// refund made outside your system (in the web cabinet, or by the
+	// bank) shows up as a "refund" mismatch. Point it at a zero amount
+	// for an invoice with no known refunds; nil skips the check.
+	Refunded *money.Money
 }
 
 // Mismatch is one invoice whose local record disagrees with the bank
 // statement. Exactly one kind of disagreement is described per
-// Mismatch (amount or status); the Reason names which.
+// Mismatch; the Reason names which:
+//   - "currency": LocalAmount and RemoteAmount carry different
+//     currency codes (the amounts are then not compared);
+//   - "amount": the original amounts differ;
+//   - "status": LocalStatus and RemoteStatus differ;
+//   - "refund": LocalRefunded and RemoteRefunded (the sum of the
+//     row's CancelList) differ.
 type Mismatch struct {
-	InvoiceID    string
-	Reason       string // "amount" or "status"
-	LocalAmount  money.Money
-	RemoteAmount money.Money
-	LocalStatus  ProcessingStatus
-	RemoteStatus ProcessingStatus
+	InvoiceID      string
+	Reason         string
+	LocalAmount    money.Money
+	RemoteAmount   money.Money
+	LocalStatus    ProcessingStatus
+	RemoteStatus   ProcessingStatus
+	LocalRefunded  money.Money
+	RemoteRefunded money.Money
 }
 
 // Reconciliation is the result of comparing a bank statement against
@@ -191,10 +210,12 @@ func (r *Reconciliation) Clean() bool {
 //
 // For each invoiceId it reports: present only in the statement
 // (OnlyRemote), present only locally (OnlyLocal), or present on both
-// with a different amount or status (Mismatches). Status is compared
-// only when the local record sets a non-empty Status. Amount is
-// compared on the minor-unit value; currency is taken from the
-// statement row.
+// with a different currency, amount, status or refunded total
+// (Mismatches). Currency is compared only when the local Amount has a
+// Code, Status only when the local record sets one, and refunds only
+// when the local record sets Refunded (see [LocalPayment]). The
+// statement's refund entries carry no status, so every entry in
+// CancelList counts as refunded.
 //
 //	local := map[string]acquiring.LocalPayment{
 //	    "inv-1": {Amount: money.UAH(149.99), Status: acquiring.StatusSuccess},
@@ -212,12 +233,25 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 			rec.OnlyRemote = append(rec.OnlyRemote, row)
 			continue
 		}
-		if lp.Amount.Minor != row.Amount.Minor {
+		remoteCcy := row.Currency
+		if remoteCcy == 0 {
+			remoteCcy = row.Amount.Code
+		}
+		remoteAmount := money.New(row.Amount.Minor, remoteCcy)
+		switch {
+		case lp.Amount.Code != 0 && lp.Amount.Code != remoteCcy:
+			rec.Mismatches = append(rec.Mismatches, Mismatch{
+				InvoiceID:    row.InvoiceID,
+				Reason:       "currency",
+				LocalAmount:  lp.Amount,
+				RemoteAmount: remoteAmount,
+			})
+		case lp.Amount.Minor != row.Amount.Minor:
 			rec.Mismatches = append(rec.Mismatches, Mismatch{
 				InvoiceID:    row.InvoiceID,
 				Reason:       "amount",
 				LocalAmount:  lp.Amount,
-				RemoteAmount: row.Amount,
+				RemoteAmount: remoteAmount,
 			})
 		}
 		if lp.Status != "" && lp.Status != row.Status {
@@ -227,6 +261,20 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 				LocalStatus:  lp.Status,
 				RemoteStatus: row.Status,
 			})
+		}
+		if lp.Refunded != nil {
+			var refunded int64
+			for _, r := range row.CancelList {
+				refunded += r.Amount.Minor
+			}
+			if lp.Refunded.Minor != refunded {
+				rec.Mismatches = append(rec.Mismatches, Mismatch{
+					InvoiceID:      row.InvoiceID,
+					Reason:         "refund",
+					LocalRefunded:  *lp.Refunded,
+					RemoteRefunded: money.New(refunded, remoteCcy),
+				})
+			}
 		}
 	}
 
