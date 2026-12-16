@@ -83,3 +83,42 @@ func TestCache_lateResultDiscarded(t *testing.T) {
 	<-returned
 	assert.Nil(t, c.Get(), "a result after the timeout is not cached")
 }
+
+func TestCache_refreshThrottleAndJoin(t *testing.T) {
+	now := time.Unix(1000, 0)
+	c := Cache[key]{Now: func() time.Time { return now }}
+	var calls atomic.Int32
+	release := make(chan struct{})
+	slow := func(context.Context) (*key, error) {
+		calls.Add(1)
+		<-release
+
+		return &key{"b"}, nil
+	}
+
+	waiting := make(chan struct{}, 2)
+	c.OnWait = func() { waiting <- struct{}{} }
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { errs <- c.Refresh(context.Background(), slow) }()
+	}
+	<-waiting
+	<-waiting
+	close(release)
+	require.NoError(t, <-errs)
+	require.NoError(t, <-errs)
+	assert.Equal(t, int32(1), calls.Load(), "the second caller joined the first fetch")
+	assert.Equal(t, "b", c.Get().id)
+
+	require.NoError(t, c.Refresh(context.Background(), slow))
+	assert.Equal(t, int32(1), calls.Load(), "throttled right after a success")
+	now = now.Add(RefreshInterval)
+	c.OnWait = nil
+	require.NoError(t, c.Refresh(context.Background(), func(context.Context) (*key, error) {
+		calls.Add(1)
+
+		return &key{"c"}, nil
+	}))
+	assert.Equal(t, int32(2), calls.Load())
+	assert.Equal(t, "c", c.Get().id)
+}
