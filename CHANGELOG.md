@@ -147,10 +147,19 @@
   обгортає `installment.ErrIncompleteResponse`. Так само `null`, порожній
   PDF, відповідь `CreateOrder` без `order_id`, `CreateQRCartWithResponse`
   без `id` та `OrderState`, `ConfirmOrder`, `RejectOrder` без `state`.
-  Статус при цьому успішний, тож банк міг уже виконати запит: після
-  такої помилки не вважайте, що підтвердження чи повернення не відбулося.
-  `CancelQRCart` і застарілий `CreateQRCart` на тіло, як і раніше, не
-  зважають.
+  `CancelQRCart` і застарілий `CreateQRCart` на вміст тіла, як і раніше,
+  не зважають.
+
+  `ErrIncompleteResponse` обгортає кожну помилку, що сталася після
+  очікуваного статусу, зокрема обірване тіло, помилку читання, JSON, який
+  не розбирається, завелике тіло (`ErrResponseTooLarge`) і хибну суму
+  (`ErrInvalidMoney`); причина лишається доступною для `errors.Is` та
+  `errors.As`. Банк у цих випадках міг уже виконати запит. Міг і після
+  таймауту чи відповіді 5xx, де цієї помилки немає: відмова — це лише
+  `installment.APIError` зі статусом 4xx. Що робити з невідомим
+  результатом, описано в godoc `CreateOrder`, `ConfirmOrder`,
+  `RejectOrder`, `ReturnOrder` і `CreateQRCartWithResponse`; зокрема,
+  повторний `ReturnOrder` може повернути гроші двічі.
 - **Відповідь `installment`, довша за межу, — помилка
   `installment.ErrResponseTooLarge`.** Раніше `GuaranteeLetterPDF`
   повертав перші 50 МіБ як успішний результат, а довший за 1 МіБ JSON
@@ -233,8 +242,8 @@
   та `0 × ±Inf`.
 
 - **`installment.ErrIncompleteResponse` і `installment.ErrResponseTooLarge`**
-  — sentinel-помилки для порожньої чи неповної відповіді та для
-  відповіді, довшої за межу.
+  — sentinel-помилки: перша для відповіді з очікуваним статусом, з якої
+  не вдалося отримати результат, друга для відповіді, довшої за межу.
 
 ### Fixed
 
