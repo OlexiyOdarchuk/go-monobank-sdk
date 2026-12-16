@@ -102,15 +102,17 @@ func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
 
 	cases := []struct {
 		name string
-		want string
+		want string // alternatives separated by "|"
 		call call
 	}{
 		{"personal statement", "/personal/statement/{account}/{from}/{to}", persCall(func(c *personal.Client) error {
 			return errOf(c.Transactions(ctx, accID, from, to))
 		})},
-		{"personal statement open-ended", "/personal/statement/{account}/{from}", persCall(func(c *personal.Client) error {
-			return errOf(c.Transactions(ctx, accID, from, time.Time{}))
-		})},
+		// Root module versions before 2.3.0 send a to segment here too.
+		{"personal statement open-ended",
+			"/personal/statement/{account}/{from}|/personal/statement/{account}/{from}/{to}", persCall(func(c *personal.Client) error {
+				return errOf(c.Transactions(ctx, accID, from, time.Time{}))
+			})},
 		{"business statement", "/ext/v1/statement/{account}/{from}/{to}", bizCall(func(c *business.Client) error {
 			return errOf(c.Statement(ctx, accID, from, to, "", 0))
 		})},
@@ -176,8 +178,10 @@ func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
 			require.Error(t, tc.call(tr)) // the fake server answers 404
 			spans := tr.recorded()
 			require.Len(t, spans, 1)
-			assert.Equal(t, tc.want, attr(spans[0], "http.target"))
-			assert.Equal(t, srv.URL+tc.want, attr(spans[0], "http.url"))
+			wants := strings.Split(tc.want, "|")
+			target := attr(spans[0], "http.target")
+			assert.Contains(t, wants, target)
+			assert.Equal(t, srv.URL+target, attr(spans[0], "http.url"))
 			assertNoIdentifiers(t, spans[0])
 		})
 	}
@@ -243,6 +247,44 @@ func TestWithTracer_errorTextOmitsPathAndQuery(t *testing.T) {
 
 // errOf drops a call's result, for test cases that only need the span.
 func errOf[T any](_ T, err error) error { return err }
+
+// A route with values only in the query keeps its endpoint name, and a
+// value named on its own in an error is removed too.
+func TestWithTracer_errorTextKeepsEndpointName(t *testing.T) {
+	cases := []struct {
+		name, path, want, wantInErr string
+		doer                        func(r *http.Request) error
+	}{
+		{"query-only route", "/api/merchant/invoice/status?invoiceId=" + payID, "/api/merchant/invoice/status",
+			"http://127.0.0.1:1/api/merchant/invoice/status",
+			func(r *http.Request) error { return fmt.Errorf("refused %s", r.URL) }},
+		{"path segment on its own", "/personal/statement/" + accID + "/1700000000", "/personal/statement/{account}/{from}",
+			"{account}",
+			func(r *http.Request) error {
+				return fmt.Errorf("account %s rejected", strings.Split(r.URL.Path, "/")[3])
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &recordingTracer{}
+			c := monobank.New(
+				monobank.WithBaseURL("http://127.0.0.1:1"),
+				monobank.WithRetry(1, time.Millisecond, time.Millisecond),
+				monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) { return nil, tc.doer(r) })),
+				otelmonobank.WithTracer(tr),
+			)
+			req, _ := http.NewRequest(http.MethodGet, tc.path, http.NoBody)
+			require.Error(t, c.Do(req, nil))
+
+			spans := tr.recorded()
+			require.Len(t, spans, 1)
+			require.Error(t, spans[0].err)
+			assert.Equal(t, tc.want, attr(spans[0], "http.target"))
+			assertNoIdentifiers(t, spans[0])
+			assert.Contains(t, spans[0].err.Error(), tc.wantInErr)
+		})
+	}
+}
 
 type doerFunc func(*http.Request) (*http.Response, error)
 
