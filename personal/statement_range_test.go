@@ -109,3 +109,25 @@ func TestTransactionsRange_toBeforeFromFetchesNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, out)
 }
+
+// C6: the iterator stored "now" into its captured to on the first
+// range, so a later range over the same iter.Seq2 reused the old now
+// and missed the newer transactions.
+func TestTransactionsRangeIter_zeroToIsNowOnEveryRange(t *testing.T) {
+	b := &statementBank{}
+	c := newTestClient(t, b.handle(t))
+	now := time.Unix(rangeT0, 0)
+	c.now = func() time.Time { return now }
+
+	seq := c.TransactionsRangeIter(context.Background(), "0", now.Add(-10_000*time.Second), time.Time{})
+	for _, err := range seq {
+		require.NoError(t, err)
+	}
+	now = now.Add(time.Hour)
+	for _, err := range seq {
+		require.NoError(t, err)
+	}
+	require.Len(t, b.requests, 2)
+	assert.Equal(t, "/personal/statement/0/1699990000/1700000000", b.requests[0])
+	assert.Equal(t, "/personal/statement/0/1699990000/1700003600", b.requests[1])
+}

@@ -27,17 +27,22 @@ import (
 // ([monobank.WithStatementPacing]); transactions already yielded stay
 // with the caller when a later request fails.
 //
-// A zero to means "until now". Bounds are counted as in
+// A zero to means "until now", read from the clock when each range
+// over the sequence starts and fixed for that range. Bounds are counted as in
 // [Client.TransactionsRange]; if to is before from, the iterator yields
 // nothing and stops without an error.
 func (c *Client) TransactionsRangeIter(ctx context.Context, accountID string,
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
 	return func(yield func(bank.Transaction, error) bool) {
-		if to.IsZero() {
-			to = c.clock()
+		// A local, so every range over the returned sequence reads the
+		// clock again; assigning to the captured to would keep the
+		// first range's now for good.
+		end := to
+		if end.IsZero() {
+			end = c.clock()
 		}
-		_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, accountID),
+		_, err := statement.Range(ctx, from, end, c.statementFetcher(ctx, accountID),
 			func(tx bank.Transaction) bool { return yield(tx, nil) })
 		if err != nil {
 			_ = yield(bank.Transaction{}, err)
