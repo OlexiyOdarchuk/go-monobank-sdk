@@ -16,6 +16,11 @@ import (
 // is passed.
 var ErrNilRequest = errors.New("request body is nil")
 
+// ErrInvalidAmount is returned by [Client.CancelInvoice] and
+// [Client.FinalizeInvoice], before any request is sent, when Amount is
+// negative. Nothing was refunded or captured.
+var ErrInvalidAmount = errors.New("acquiring: amount must not be negative")
+
 // CreateInvoice creates a new invoice and returns its id and the URL
 // to show the client (Mono's checkout page). PaymentType selects the
 // scenario: PaymentDebit captures immediately, PaymentHold
@@ -69,13 +74,27 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 }
 
 // CancelInvoice cancels (or partially refunds) a paid invoice. Pass
-// Amount < the original amount for a partial refund; an empty
-// Amount is a full refund. ExtRef is an optional identifier in your
-// system (it ends up in the operation status).
+// Amount < the original amount for a partial refund. A zero Amount is
+// left off the wire, which the docs define as a full refund: when you
+// compute a partial amount, check that it is positive before the call,
+// or a bug that yields 0 refunds everything. ExtRef is an optional
+// identifier in your system (it ends up in the operation status).
+//
+// [ErrNilRequest] and [ErrInvalidAmount] (a negative Amount) are
+// returned before anything is sent. An [*monobank.APIError] with a 4xx
+// status means the bank refused the refund; WRONG_CANCEL_AMOUNT also
+// covers a payment that was already cancelled. After any other error,
+// a timeout or a 5xx included, the refund may have been made: look for
+// your ExtRef in the CancelList of [Client.InvoiceStatus] before
+// sending it again. A response with Status processing means the refund
+// was accepted and is not finished yet.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
 func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if in.Amount < 0 {
+		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -100,10 +119,20 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 // finalization). The current docs mark Amount as required; see
 // [FinalizeRequest.Amount]. Items are needed for fiscalization when
 // the finalized amount differs from the original payment.
+//
+// [ErrNilRequest] and [ErrInvalidAmount] (a negative Amount) are
+// returned before anything is sent. An [*monobank.APIError] with a 4xx
+// status means the bank refused to finalize. After any other error, a
+// timeout or a 5xx included, the hold may have been captured: check
+// [Client.InvoiceStatus] before sending it again; an invoice still in
+// status hold was not finalized.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
 func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*FinalizeResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if in.Amount < 0 {
+		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
