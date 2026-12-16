@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 // ErrNilRequest is returned from mutating endpoints when a nil body
@@ -168,6 +170,15 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // Receipt returns the base64-encoded PDF receipt for an invoice. If
 // email is non-empty, the bank also sends a copy by email. The docs
 // note that this method does not work with a test token.
+//
+// With an email the request is sent once, without the client's
+// automatic retries: it is a GET, but it makes the bank send a letter,
+// and a retry after a 5xx the bank had already acted on would send the
+// customer a second one. An [*monobank.APIError] with a 4xx status
+// means no letter was sent. After any other error, a timeout or a 5xx
+// included, the letter may have been sent; call again without email to
+// get the PDF, and repeat the email only if a second letter is
+// acceptable. Without an email the call is retried as usual.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--receipt
 func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*ReceiptResponse, error) {
 	if invoiceID == "" {
@@ -183,11 +194,26 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	do := c.c.Do
+	if email != "" {
+		do = c.doOnce
+	}
 	var out ReceiptResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// doOnce sends req like c.c.Do but never retries it, for a GET with a
+// side effect: the root client decides retries by HTTP method alone.
+// It works on a copy of the client, which shares the transport,
+// limiter and hooks, so the caller's client keeps its retry policy.
+func (c *Client) doOnce(req *http.Request, v any, expectedStatusCodes ...int) error {
+	once := c.c
+	monobank.WithRetry(1, 0, 0)(&once)
+
+	return once.Do(req, v, expectedStatusCodes...)
 }
 
 // PaymentDirect charges a card by its raw details (raw PAN/exp/CVV).
