@@ -31,7 +31,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
-| `internal/` | Shared by the `webhook` and `acquiring` handlers: key cache (`keycache`), per-key lock (`keylock`). |
+| `internal/` | Shared by the `webhook` and `acquiring` handlers: key cache (`keycache`), per-key lock (`keylock`). Masking rules for logs and `fmt` (`redact`). |
 | `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
 | `examples/` | Runnable programs, part of the root module. |
 | `scripts/check-spec-drift.py` | Compares monobank's published specs with the hashes in `testdata/spec-checksums.json`. |
@@ -78,7 +78,9 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
   decode.
 - Verify a webhook or callback signature over the raw body before trusting the body.
 - Never add tokens, keys or personal data to logs. Types that hold them implement
-  `slog.LogValuer` and mask them; a new such type or field does too.
+  `slog.LogValuer` and mask them, and `Format` calling `redact.Format` with that
+  `LogValue`; a new such type or field does too. Do not add `MarshalJSON` to a request
+  or response type: its JSON is the wire format.
 - Godoc and code comments are in English. An endpoint method links the official docs.
   Comments say why, not what.
 - A new public method has a happy-path and an error-path test. A bug fix has a test that

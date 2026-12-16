@@ -414,28 +414,52 @@ optional — without it, poll `CheckAuth`, where pending is a 401, see
 `corporate.IsAuthPending`). Each package has
 its own `WithInsecureBaseURL` / `AllowInsecureCallback` for opt-out.
 
-### Token redaction in logs
+### Masking tokens and personal data
 
-`auth.Personal`, `business.TokenAuth`, `acquiring.TokenAuth`,
-`auth.CorpAuthMaker`, `installment.Client` implement
-`slog.LogValuer` and render as `***` in slog output:
+Types that hold a token, a key or personal data implement
+`slog.LogValuer` and `fmt.Formatter` with the same mask:
 
 ```go
 slog.Info("auth", "creds", auth.NewPersonal(token))
 // → ... creds=auth.Personal{token:***}
+fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 ```
 
-Protects against accidental token leaks in DEBUG logs via
-`slog.Info("token", token)`. If you log the token explicitly via
-`slog.String("token", token)` — that's on you.
+What is covered:
 
-The SDK also redacts PII in logs: `bank.ClientInfo` (Name → first
-letter + `***`, WebHookURL path → `***`), `bank.Account` (IBAN →
-country + last4, card masks → `****` + last4), and
-`installment.ClientInfo` (full name / INN). All via `LogValue` —
-the raw struct still behaves normally, but
-`slog.Info("info", info)` never spills the customer's name into a
-log aggregator.
+- **Secrets.** `auth.Personal`, `auth.CorpAuthMaker`,
+  `business.TokenAuth`, `acquiring.TokenAuth`, `*installment.Client`,
+  `openbanking.MTLSConfig`: in slog and in `fmt` with any verb (`%v`,
+  `%+v`, `%#v`, `%s`…). `json.Marshal` gives `{"Token":"***"}` for both
+  `TokenAuth` types and leaves `KeyPEM` out of `MTLSConfig`. Clients
+  (a `monobank.Client` with any authorizer from `monobank.WithAuth`,
+  and the `personal`, `business`, `acquiring`, `corporate` and
+  `installment` clients) do not show the token or key when printed
+  either.
+- **Personal and card data.** Types with `LogValue` in `bank`,
+  `business`, `acquiring`, `openbanking`, `installment`, `corporate`
+  and `webhook`: an IBAN keeps its country code and last 4, a card
+  number its first 6 and last 4, a name its first letter; tax and
+  company numbers, document numbers, `clientId`, CVV, expiry dates and
+  card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments) is reduced to whether it
+  is set. A webhook event (`webhook.Response`,
+  `acquiring.InvoiceStatusResponse`) and responses such as
+  `bank.ClientInfo` are masked as a whole. The full list is the types
+  with a `LogValue` method in the godoc.
+
+What the mask does not do:
+
+- `json.Marshal` of a DTO is not masked: JSON is the wire format. So
+  `slog.NewJSONHandler` masks a value passed to slog directly, but not a
+  DTO nested in a struct of your own. Pass the DTO itself to slog.
+- `fmt` does not call methods on unexported fields, so a DTO in an
+  unexported field of your struct prints as is. The SDK stores tokens
+  and keys so that they do not show there either.
+- Masking covers `fmt` and slog. Tools that read fields through
+  reflection and bypass methods (dumpers such as `go-spew`, debuggers)
+  see the values as they are.
+- A field you log explicitly (`slog.String("iban", acc.IBAN)`) is not
+  masked.
 
 ### Rate limits
 

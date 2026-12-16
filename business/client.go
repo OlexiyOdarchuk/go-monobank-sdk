@@ -40,10 +40,14 @@
 package business
 
 import (
+	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // BaseURL is the default corp-api.monobank.ua host. Override via
@@ -67,7 +71,7 @@ type Client struct {
 func New(token string, opts ...monobank.Option) *Client {
 	base := []monobank.Option{
 		monobank.WithBaseURL(BaseURL),
-		monobank.WithAuth(TokenAuth{Token: token}),
+		monobank.WithAuth(heldToken{token: &token}),
 	}
 	return &Client{c: monobank.New(append(base, opts...)...)}
 }
@@ -99,5 +103,32 @@ func (a TokenAuth) SetAuth(r *http.Request) error {
 
 // LogValue hides the token in slog output.
 func (a TokenAuth) LogValue() slog.Value {
-	return slog.StringValue("business.TokenAuth{Token:***}")
+	return slog.StringValue(a.String())
+}
+
+// heldToken is the Authorizer [New] installs. The client keeps it in
+// an unexported field, where fmt does not call methods, so the token
+// sits behind a pointer to a string: fmt prints that as an address
+// for every verb, whereas a pointer to a struct can be dereferenced
+// and its fields printed.
+type heldToken struct{ token *string }
+
+func (h heldToken) SetAuth(r *http.Request) error { return TokenAuth{Token: *h.token}.SetAuth(r) }
+
+// String returns the masked form, without the token. An empty token
+// prints as empty, so a missing setting stays visible.
+func (a TokenAuth) String() string {
+	return "business.TokenAuth{Token:" + redact.Secret(a.Token) + "}"
+}
+
+// GoString returns the same masked form as [TokenAuth.String].
+func (a TokenAuth) GoString() string { return a.String() }
+
+// Format prints the masked form for every verb.
+func (a TokenAuth) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
+
+// MarshalJSON writes the token masked, so a TokenAuth that ends up in
+// a JSON dump of a configuration does not carry it.
+func (a TokenAuth) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct{ Token string }{redact.Secret(a.Token)})
 }

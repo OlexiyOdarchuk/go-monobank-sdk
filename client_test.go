@@ -115,7 +115,7 @@ func TestClient_Do_rawBytes(t *testing.T) {
 
 func TestNew_defaultsToPublicAuth(t *testing.T) {
 	c := New()
-	_, ok := c.auth.(auth.Public)
+	_, ok := (*c.auth).(auth.Public)
 	assert.True(t, ok, "default auth must be auth.Public")
 }
 

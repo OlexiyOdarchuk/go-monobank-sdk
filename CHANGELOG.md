@@ -83,6 +83,54 @@
   `ErrUnauthorized` тощо працюють як раніше. Проксі чи captive portal
   перед API більше не може змусити клієнт тримати в памʼяті сторінку
   будь-якого розміру.
+- **`fmt` друкує типи з токенами, ключами й персональними даними
+  замаскованими.** Кожен тип, що має `LogValue`, тепер має й `Format`:
+  `%v`, `%+v`, `%#v`, `%s` та інші дієслова друкують те саме, що slog.
+  Отже `fmt.Printf("%+v", x)` для `bank.Account`, `bank.Transaction`,
+  DTO `business`, `openbanking` тощо показує маски замість IBAN, імен
+  і РНОКПП. JSON цих типів не змінився.
+  - `auth.Personal`, `business.TokenAuth`, `acquiring.TokenAuth`,
+    `openbanking.MTLSConfig` і `*installment.Client` мають `String`,
+    `GoString` і `Format`. `monobank.Client` з будь-яким авторизатором
+    із `monobank.WithAuth` і клієнти `personal`, `business`,
+    `acquiring`, `corporate`, `installment` при друку теж не показують
+    токен чи ключ.
+  - **Увага:** `json.Marshal` для `business.TokenAuth` і
+    `acquiring.TokenAuth` дає `{"Token":"***"}`, а для
+    `openbanking.MTLSConfig` пропускає `KeyPEM`. Токен чи ключ,
+    збережений у JSON і прочитаний назад, втрачається: зберігайте їх
+    окремо. Читання `Token` і `KeyPEM` з JSON працює як раніше.
+  - Два значення `auth.NewPersonal` з тим самим токеном більше не рівні
+    через `==` і не збігаються як ключі map.
+  - Нові `LogValue` і `Format`: картки й токени в `acquiring`
+    (`CardData`, `SyncCardData`, `ApplePayPayload`, `GooglePayPayload`,
+    `WalletData`, `WalletCard`, `SubscriptionWalletData`, запити
+    `PaymentDirectRequest`, `SyncPaymentRequest`,
+    `WalletPaymentRequest`, відповіді `InvoiceStatusResponse`,
+    `SubscriptionStatusResponse`): номер картки лишає перші 6 і останні
+    4 цифри, термін дії, CVV, криптограми й токени приховано; підписанти
+    й заявка на реєстрацію в `corporate`; відповіді й гарантійний лист
+    в `installment` (а також телефон у `ValidateClientRequest` і
+    `CreateOrderRequest`); `business.SalaryRegistryStatus`
+    (`DeclineReason` — лише ознака й довжина); подія вебхука
+    `webhook.Response` і `webhook.Data` (id рахунку — `***`,
+    транзакція — як `bank.Transaction`).
+  - `installment.ClientInfo` більше не показує останні 4 цифри ІНН і
+    маскує імена так само, як решта SDK.
+  - `clientId` у `bank.ClientInfo` і `bank.ManagedClient` тепер `***`
+    (раніше показувався); `sendId` і id квитанцій, як і раніше, не
+    показуються.
+  - Тіла запитів не маскуються: це формат обміну з банком. Не
+    серіалізуйте їх ні для чого, крім надсилання.
+- **`jar.APIError.Error()` не містить сирого тіла відповіді.** Текст
+  помилки — статус, код і текст помилки від банку; тіло лишається в
+  полі `Body`. Помилки мережі з `ByLongID` містять адресу з
+  `/bank/jar/***` замість id банки; `errors.As` до `*url.Error` і
+  `errors.Is` працюють як раніше.
+- **`installment.APIError.Message` містить лише поле `message`
+  відповіді.** Для JSON без нього `Message` порожнє, для відповіді не в
+  JSON (сторінка шлюзу) — перші 64 байти одним рядком. Поля
+  `StatusCode` і `TraceID` більше не беруться з тіла.
 
 - **`Retry-After`, довший за `maxDelay`, зупиняє повтори.** Раніше
   `WithRetry` спав `maxDelay` (типово 30 с) і повторював запит, хоч

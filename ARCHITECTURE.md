@@ -12,19 +12,20 @@ what each imports from this module, not counting the value types.
 
 ```text
 monobank (root)        HTTP client: options, retries, rate limits, errors    auth
-auth                   Authorizer interface, personal token, corporate ECDSA
+auth                   Authorizer interface, personal token, corporate ECDSA  internal
 
-bank                   rates, bank key, models of personal and corporate     monobank
+bank                   rates, bank key, models of personal and corporate     monobank, internal
 personal               Personal Open API (X-Token)                           monobank, auth, bank
-corporate              Corporate Open API (signed requests), monoKEP         monobank, auth, bank
-business               corp-api for legal entities (X-Token, own host)       monobank
+corporate              Corporate Open API (signed requests), monoKEP         monobank, auth, bank, internal
+business               corp-api for legal entities (X-Token, own host)       monobank, internal
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
-openbanking            PSD2 (client certificate)                             monobank
-installment            Покупка частинами (HMAC-SHA256), own HTTP client      -
+openbanking            PSD2 (client certificate)                             monobank, internal
+installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
 jar                    public jar lookups, own HTTP client                   -
 webhook                personal webhooks                                     bank, internal
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/keylock       per-key lock for webhook deduplication                -
+internal/redact        masking rules; renders a masked value for fmt         -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -88,8 +89,19 @@ also wait between their own requests, because the bank allows one statement call
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types.
-- Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them.
-  The optional request logger writes method, URL, status and duration, and a URL can
+- Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
+  and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
+  `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
+  struct with `LogValue` has `Format` and that none inherits one by embedding. slog does
+  not consult the `LogValue` of a nested field, so a type that holds such data masks
+  itself as a whole. JSON is the wire format and is not masked, except for the types
+  that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
+  unexported fields, and for a verb that does not fit it dereferences a pointer to a
+  struct. So `monobank.Client` keeps its authorizer behind a pointer to the interface,
+  and `installment` and the authorizers keep a token or secret behind a pointer to a
+  string; fmt prints both as an address for every verb (the corporate key's scalar is
+  itself a pointer). Reflection-based dumpers that bypass methods are not covered. The
+  optional request logger writes method, URL, status and duration, and a URL can
   contain an account id.
 
 ## Webhooks and callbacks

@@ -45,7 +45,7 @@ func main() {
 		// — safer than %.2f, which silently truncates for JPY and
 		// underflows for 3-decimal currencies.
 		_ = currency.Code(a.Currency) // keep currency import in case of future use
-		fmt.Printf("  %s · balance %s\n", a.IBAN, a.BalanceMoney().String())
+		fmt.Printf("  %s · balance %s\n", maskIBAN(a.IBAN), a.BalanceMoney().String())
 	}
 
 	if len(accs) == 0 {
@@ -62,10 +62,20 @@ func main() {
 		log.Fatalf("Statement: %s", safeErr)
 	}
 	fmt.Println()
-	fmt.Println("# Recent operations on", accs[0].IBAN)
+	fmt.Println("# Recent operations on", maskIBAN(accs[0].IBAN))
 	for _, op := range items {
 		fmt.Printf("  %s · %+8s · %-9s · %s\n",
 			time.Unix(op.Time.Unix(), 0).Format(time.RFC3339),
 			op.Amount, op.Status, op.Description)
 	}
+}
+
+// maskIBAN keeps the country code and the last four characters, so
+// output that is copied into a ticket or a log does not carry the
+// whole account number.
+func maskIBAN(iban string) string {
+	if len(iban) <= 6 {
+		return "***"
+	}
+	return iban[:2] + "***" + iban[len(iban)-4:]
 }

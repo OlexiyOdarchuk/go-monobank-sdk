@@ -91,6 +91,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -99,6 +100,7 @@ import (
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // Base URLs of the three environments the spec publishes. Production
@@ -285,6 +287,10 @@ func (a RequestIDAuth) LogValue() slog.Value {
 	return slog.StringValue("openbanking.RequestIDAuth{}")
 }
 
+// Format prints, for every verb, the masked view that
+// [RequestIDAuth.LogValue] gives slog.
+func (a RequestIDAuth) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
+
 // newUUIDv4 formats 16 random bytes as a version-4 UUID. The SDK
 // carries no UUID dependency, and this is the only place that needs
 // one.
@@ -345,6 +351,27 @@ func (c MTLSConfig) LogValue() slog.Value {
 		slog.Bool("customRootCAs", len(c.RootCAsPEM) > 0),
 		slog.Duration("timeout", c.Timeout),
 	)
+}
+
+// String returns the masked form of [MTLSConfig.LogValue]: sizes and
+// presence, never the key.
+func (c MTLSConfig) String() string { return redact.String(c.LogValue()) }
+
+// GoString returns the same masked form as [MTLSConfig.String].
+func (c MTLSConfig) GoString() string { return c.String() }
+
+// Format prints the masked form of [MTLSConfig.String] for every verb.
+func (c MTLSConfig) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
+
+// MarshalJSON leaves KeyPEM out, so a JSON dump of a configuration
+// does not carry the private key. Decoding is unchanged: a KeyPEM in
+// the input is still read.
+func (c MTLSConfig) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		CertPEM    []byte
+		RootCAsPEM []byte
+		Timeout    time.Duration
+	}{c.CertPEM, c.RootCAsPEM, c.Timeout})
 }
 
 // DefaultTimeout is the request timeout [NewMTLSHTTPClient] applies

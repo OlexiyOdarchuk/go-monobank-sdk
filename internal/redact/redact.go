@@ -1,0 +1,190 @@
+// Package redact holds the masking rules shared by the SDK's packages
+// and renders a masked [slog.Value] as text.
+//
+// A type that holds a secret or personal data implements
+// [slog.LogValuer]. fmt does not consult LogValue, so such a type also
+// implements [fmt.Formatter] by calling [Format] with its LogValue:
+// every verb (%v, %+v, %#v, %s, …) then prints the same masked view
+// slog does.
+package redact
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+)
+
+// Mask is what a hidden value is replaced with.
+const Mask = "***"
+
+// Format writes the text form of v to f, whatever the verb and flags.
+// It is meant to be the body of a Format method.
+func Format(f fmt.State, _ rune, v slog.Value) {
+	_, _ = io.WriteString(f, String(v))
+}
+
+// String renders v the way %+v renders a struct: a group as
+// {key:value key:value}, a list as [a b].
+func String(v slog.Value) string {
+	var b strings.Builder
+	write(&b, v)
+
+	return b.String()
+}
+
+func write(b *strings.Builder, v slog.Value) {
+	v = v.Resolve()
+	switch v.Kind() {
+	case slog.KindGroup:
+		b.WriteByte('{')
+		for i, a := range v.Group() {
+			if i > 0 {
+				b.WriteByte(' ')
+			}
+			b.WriteString(a.Key)
+			b.WriteByte(':')
+			write(b, a.Value)
+		}
+		b.WriteByte('}')
+	case slog.KindAny:
+		if vs, ok := v.Any().([]slog.Value); ok {
+			b.WriteByte('[')
+			for i, e := range vs {
+				if i > 0 {
+					b.WriteByte(' ')
+				}
+				write(b, e)
+			}
+			b.WriteByte(']')
+
+			return
+		}
+		fmt.Fprint(b, v.Any())
+	default:
+		b.WriteString(v.String())
+	}
+}
+
+// Secret hides s entirely. An empty value stays empty, so a missing
+// setting is still visible.
+func Secret(s string) string {
+	if s == "" {
+		return ""
+	}
+
+	return Mask
+}
+
+// Name keeps the first letter and replaces every other one with a
+// star, so the length stays visible without naming the person.
+func Name(name string) string {
+	if name == "" {
+		return ""
+	}
+	n := utf8.RuneCountInString(name)
+	if n <= 1 {
+		return "*"
+	}
+	r, _ := utf8.DecodeRuneInString(name)
+
+	return string(r) + strings.Repeat("*", n-1)
+}
+
+// ID hides a taxpayer number (РНОКПП), a company code (ЄДРПОУ) or a
+// document number entirely: these are bare identifiers, and any digits
+// kept would narrow the search enough to identify the holder.
+func ID(id string) string { return Secret(id) }
+
+// IBAN keeps the country code and the last four characters.
+func IBAN(iban string) string {
+	if iban == "" {
+		return ""
+	}
+	if len(iban) <= 6 {
+		return Mask
+	}
+
+	return iban[:2] + Mask + iban[len(iban)-4:]
+}
+
+// PAN keeps the first six and the last four digits of a card number,
+// the most PCI DSS allows to be displayed.
+func PAN(pan string) string {
+	if pan == "" {
+		return ""
+	}
+	if len(pan) < 13 {
+		return Mask
+	}
+
+	return pan[:6] + Mask + pan[len(pan)-4:]
+}
+
+// Phone keeps the last two digits.
+func Phone(phone string) string {
+	if phone == "" {
+		return ""
+	}
+	if len(phone) <= 4 {
+		return Mask
+	}
+
+	return Mask + phone[len(phone)-2:]
+}
+
+// Email keeps the first letter of the local part and the domain.
+func Email(email string) string {
+	if email == "" {
+		return ""
+	}
+	at := strings.LastIndexByte(email, '@')
+	if at <= 0 {
+		return Mask
+	}
+	r, _ := utf8.DecodeRuneInString(email)
+
+	return string(r) + Mask + email[at:]
+}
+
+// URL keeps the scheme and host and hides the path, query and user
+// information, which can carry a per-tenant secret or an identifier.
+func URL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return Mask
+	}
+	out := u.Scheme + "://" + u.Host
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		out += "/" + Mask
+	}
+
+	return out
+}
+
+// Snippet returns at most n bytes of b as valid UTF-8 on one line,
+// marking a cut with an ellipsis.
+func Snippet(b []byte, n int) string {
+	cut := len(b) > n
+	if cut {
+		b = b[:n]
+	}
+	// ToValidUTF8 also drops a rune the cut split in half.
+	s := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+
+		return r
+	}, strings.ToValidUTF8(string(b), ""))
+	if cut {
+		s += "…"
+	}
+
+	return s
+}

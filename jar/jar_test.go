@@ -172,7 +172,10 @@ func TestByLongID_nonJSONError(t *testing.T) {
 	var apiErr *jar.APIError
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
-	assert.Contains(t, err.Error(), "bad gateway")
+	// The body stays on the error for a caller who reads it; the
+	// error text carries the status only.
+	assert.Equal(t, `<html>bad gateway</html>`, string(apiErr.Body))
+	assert.Equal(t, "jar: 502", err.Error())
 }
 
 func TestAPIError_Error(t *testing.T) {

@@ -73,7 +73,7 @@ func TestWithHTTPClient_nilIgnored(t *testing.T) {
 func TestWithAuth_nilIgnored(t *testing.T) {
 	c := New(WithAuth(nil))
 	// Default auth.Public stays in place.
-	_, ok := c.auth.(auth.Public)
+	_, ok := (*c.auth).(auth.Public)
 	assert.True(t, ok)
 }
 

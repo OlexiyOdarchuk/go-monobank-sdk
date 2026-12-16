@@ -139,7 +139,7 @@ func WithAuth(a auth.Authorizer) Option {
 		if a == nil {
 			return
 		}
-		c.auth = a
+		c.auth = &a
 	}
 }
 
@@ -448,6 +448,14 @@ func WithStatementPacing(every time.Duration) Option {
 	}
 }
 
+// publicAuth returns the default authorizer, behind a pointer as
+// [Client] stores it.
+func publicAuth() *auth.Authorizer {
+	var a auth.Authorizer = auth.Public{}
+
+	return &a
+}
+
 // New returns the base [Client] assembled from the supplied options.
 // Without [WithAuth] the client uses [auth.Public] (no-op) — fine for
 // the public bank endpoints via the bank sub-package, but not for
@@ -468,7 +476,7 @@ func New(opts ...Option) Client {
 	base, _ := url.Parse(defaultBaseURL)
 	c := Client{
 		http:    &http.Client{CheckRedirect: noRedirect, Timeout: defaultTimeout},
-		auth:    auth.Public{},
+		auth:    publicAuth(),
 		baseURL: base,
 	}
 	// First pass: discover allowInsecureBaseURL on a throwaway probe

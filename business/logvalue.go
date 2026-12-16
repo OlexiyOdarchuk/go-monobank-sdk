@@ -1,8 +1,11 @@
 package business
 
 import (
+	"fmt"
 	"log/slog"
 	"strings"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // corp-api is the payroll surface of the SDK, which makes it the one
@@ -66,6 +69,10 @@ func (a Account) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [Account.LogValue] gives slog.
+func (a Account) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
+
 // Accounts is the result of [Client.Accounts].
 type Accounts []Account
 
@@ -95,6 +102,10 @@ func (c Contact) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [Contact.LogValue] gives slog.
+func (c Contact) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
+
 // Contacts is a list of payroll contacts.
 type Contacts []Contact
 
@@ -115,6 +126,10 @@ func (p ContactsPage) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [ContactsPage.LogValue] gives slog.
+func (p ContactsPage) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogValue()) }
+
 // LogValue implements [slog.LogValuer]. This is a request body, but it
 // is the same personal data as [Contact] on the way in.
 func (r CreateContactRequest) LogValue() slog.Value {
@@ -130,6 +145,10 @@ func (r CreateContactRequest) LogValue() slog.Value {
 		slog.Bool("panSet", r.PAN != ""),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [CreateContactRequest.LogValue] gives slog.
+func (r CreateContactRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. Amount stays readable: on its
 // own, with the person masked, it is a figure rather than a salary
@@ -147,6 +166,10 @@ func (r SalaryRecipient) LogValue() slog.Value {
 		slog.Bool("additionalPurposeSet", r.AdditionalPurpose != ""),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [SalaryRecipient.LogValue] gives slog.
+func (r SalaryRecipient) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // SalaryRecipients is the roster of a salary registry.
 type SalaryRecipients []SalaryRecipient
@@ -169,6 +192,12 @@ func (r CreateSalaryRegistryRequest) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [CreateSalaryRegistryRequest.LogValue] gives slog.
+func (r CreateSalaryRegistryRequest) Format(f fmt.State, verb rune) {
+	redact.Format(f, verb, r.LogValue())
+}
+
 // LogValue implements [slog.LogValuer]. Like a whole registry, a
 // batch is logged by shape only.
 func (r SubmitSalaryRegistryBatchRequest) LogValue() slog.Value {
@@ -177,6 +206,12 @@ func (r SubmitSalaryRegistryBatchRequest) LogValue() slog.Value {
 		slog.String("senderIban", redactIBAN(r.SenderIBAN)),
 		slog.Int("recipients", len(r.Recipients)),
 	)
+}
+
+// Format prints, for every verb, the masked view that
+// [SubmitSalaryRegistryBatchRequest.LogValue] gives slog.
+func (r SubmitSalaryRegistryBatchRequest) Format(f fmt.State, verb rune) {
+	redact.Format(f, verb, r.LogValue())
 }
 
 // LogValue implements [slog.LogValuer], hiding the counterparty and
@@ -198,6 +233,10 @@ func (s StatementItem) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [StatementItem.LogValue] gives slog.
+func (s StatementItem) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue()) }
+
 // StatementItems is a page of statement entries.
 type StatementItems []StatementItem
 
@@ -218,6 +257,10 @@ func (u UltimateDebit) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [UltimateDebit.LogValue] gives slog.
+func (u UltimateDebit) Format(f fmt.State, verb rune) { redact.Format(f, verb, u.LogValue()) }
+
 // LogValue implements [slog.LogValuer].
 func (u StatementUltimateDebit) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -225,6 +268,10 @@ func (u StatementUltimateDebit) LogValue() slog.Value {
 		slog.String("name", maskName(u.Name)),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [StatementUltimateDebit.LogValue] gives slog.
+func (u StatementUltimateDebit) Format(f fmt.State, verb rune) { redact.Format(f, verb, u.LogValue()) }
 
 // LogValue implements [slog.LogValuer].
 func (r PaymentReceiver) LogValue() slog.Value {
@@ -234,6 +281,10 @@ func (r PaymentReceiver) LogValue() slog.Value {
 		slog.String("name", maskName(r.Name)),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [PaymentReceiver.LogValue] gives slog.
+func (r PaymentReceiver) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. Destination is the payment
 // purpose — free text that routinely names a person or a contract.
@@ -249,6 +300,10 @@ func (r PaymentRequest) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [PaymentRequest.LogValue] gives slog.
+func (r PaymentRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
 // LogValue implements [slog.LogValuer]. A payslip attribute is a line
 // of someone's pay slip — the name of the line is harmless, its value
 // is not.
@@ -259,6 +314,10 @@ func (a BatchAttribute) LogValue() slog.Value {
 		slog.Int("sortOrder", a.SortOrder),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [BatchAttribute.LogValue] gives slog.
+func (a BatchAttribute) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
 
 // BatchAttributes is the set of lines on one payslip.
 type BatchAttributes []BatchAttribute
@@ -281,6 +340,10 @@ func (e BatchEmployee) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [BatchEmployee.LogValue] gives slog.
+func (e BatchEmployee) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
+
 // BatchEmployees is the roster of a payslip batch.
 type BatchEmployees []BatchEmployee
 
@@ -301,6 +364,10 @@ func (r BatchPayslipRequest) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [BatchPayslipRequest.LogValue] gives slog.
+func (r BatchPayslipRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
 // LogValue implements [slog.LogValuer]. Identifications is a list of
 // tax numbers, so only its length is logged.
 func (r DeletePayslipsRequest) LogValue() slog.Value {
@@ -310,6 +377,10 @@ func (r DeletePayslipsRequest) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [DeletePayslipsRequest.LogValue] gives slog.
+func (r DeletePayslipsRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
 // LogValue implements [slog.LogValuer].
 func (e FailedEmployee) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -317,6 +388,10 @@ func (e FailedEmployee) LogValue() slog.Value {
 		slog.String("reason", string(e.Reason)),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [FailedEmployee.LogValue] gives slog.
+func (e FailedEmployee) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
 
 // FailedEmployees lists the rows that did not make it into a batch.
 type FailedEmployees []FailedEmployee
@@ -344,6 +419,10 @@ func (r BatchPayslipResponse) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [BatchPayslipResponse.LogValue] gives slog.
+func (r BatchPayslipResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
 // LogValue implements [slog.LogValuer], for the same reason as
 // [BatchPayslipResponse.LogValue].
 func (r ImportStatusResponse) LogValue() slog.Value {
@@ -356,3 +435,23 @@ func (r ImportStatusResponse) LogValue() slog.Value {
 		slog.Int("failedEmployees", len(r.FailedEmployees)),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [ImportStatusResponse.LogValue] gives slog.
+func (r ImportStatusResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
+// LogValue implements [slog.LogValuer]. DeclineReason is free text
+// from the bank and can name an employee, so only whether it is set
+// and its length are logged.
+func (s SalaryRegistryStatus) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("status", string(s.Status)),
+		slog.String("updatedAt", s.UpdatedAt),
+		slog.Bool("declineReasonSet", s.DeclineReason != ""),
+		slog.Int("declineReasonLen", len([]rune(s.DeclineReason))),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [SalaryRegistryStatus.LogValue] gives slog.
+func (s SalaryRegistryStatus) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue()) }

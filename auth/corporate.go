@@ -19,6 +19,8 @@ import (
 	"time"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // Permission represents the permissions for corporate authorization.
@@ -145,6 +147,10 @@ func (c *CorpAuthMaker) LogValue() slog.Value {
 		slog.String("privateKey", "***"),
 	)
 }
+
+// Format prints the same masked view as [CorpAuthMaker.LogValue] for
+// every verb.
+func (c *CorpAuthMaker) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
 // New returns a [Corp] authorizer bound to the given requestID. An
 // empty requestID is used for endpoints signed without one (for

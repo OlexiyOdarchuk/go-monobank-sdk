@@ -1,0 +1,114 @@
+package corporate
+
+import (
+	"fmt"
+	"log/slog"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+)
+
+// monoKEP signers and registration applicants are people, so the types
+// that carry their names, tax numbers, phones and e-mails implement
+// [slog.LogValuer] and [fmt.Formatter] with the same masked view.
+// slog does not consult the LogValue of a nested field, so the types
+// that hold documents mask themselves as a whole too.
+//
+// Their JSON is the wire format and is not masked.
+
+// LogValue implements [slog.LogValuer]. The tax number, the company
+// code and the certificate serial identify the signer and are hidden;
+// the signature is logged as its length.
+func (s Signer) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("name", redact.Name(s.Name)),
+		slog.String("tin", redact.ID(s.TIN)),
+		slog.String("certSerial", redact.Secret(s.CertSerial)),
+		slog.Int("signatureLen", len(s.Signature)),
+		slog.String("date", s.Date),
+		slog.String("edrpou", redact.ID(s.EDRPOU)),
+		slog.String("company", s.Company),
+		slog.Bool("postSet", s.Post != ""),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [Signer.LogValue] gives slog.
+func (s Signer) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue()) }
+
+// LogValue implements [slog.LogValuer]. A document name often carries
+// the name of a party, and a link can carry an access token in its
+// path, so both are masked.
+func (d Document) LogValue() slog.Value {
+	signers := make([]slog.Value, len(d.Signers))
+	for i := range d.Signers {
+		signers[i] = d.Signers[i].LogValue()
+	}
+
+	return slog.GroupValue(
+		slog.String("name", redact.Name(d.Name)),
+		slog.String("hash", d.Hash),
+		slog.String("hashType", string(d.HashType)),
+		slog.String("type", d.Type),
+		slog.String("link", redact.URL(d.Link)),
+		slog.String("status", string(d.Status)),
+		slog.Any("signers", signers),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [Document.LogValue] gives slog.
+func (d Document) Format(f fmt.State, verb rune) { redact.Format(f, verb, d.LogValue()) }
+
+func documentValues(docs []Document) []slog.Value {
+	vals := make([]slog.Value, len(docs))
+	for i := range docs {
+		vals[i] = docs[i].LogValue()
+	}
+
+	return vals
+}
+
+// LogValue implements [slog.LogValuer].
+func (r SignatureCreateRequest) LogValue() slog.Value {
+	attrs := []slog.Attr{slog.Any("documents", documentValues(r.Documents))}
+	if r.OneSigner != nil {
+		attrs = append(attrs, slog.Bool("oneSigner", *r.OneSigner))
+	}
+
+	return slog.GroupValue(append(attrs, slog.String("callbackUrl", redact.URL(r.CallbackURL)))...)
+}
+
+// Format prints, for every verb, the masked view that
+// [SignatureCreateRequest.LogValue] gives slog.
+func (r SignatureCreateRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
+// LogValue implements [slog.LogValuer].
+func (r SignatureStatusResponse) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("requestId", r.RequestID),
+		slog.Any("documents", documentValues(r.Documents)),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [SignatureStatusResponse.LogValue] gives slog.
+func (r SignatureStatusResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
+// LogValue implements [slog.LogValuer]. The contact person, phone and
+// e-mail are masked; the public key and the logo are logged as their
+// length.
+func (r RegistrationRequest) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("pubkeyBytes", len(r.Pubkey)),
+		slog.String("name", r.Name),
+		slog.Bool("descriptionSet", r.Description != ""),
+		slog.String("contactPerson", redact.Name(r.ContactPerson)),
+		slog.String("phone", redact.Phone(r.Phone)),
+		slog.String("email", redact.Email(r.Email)),
+		slog.Int("logoBytes", len(r.Logo)),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [RegistrationRequest.LogValue] gives slog.
+func (r RegistrationRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }

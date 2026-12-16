@@ -1,6 +1,11 @@
 package installment
 
-import "log/slog"
+import (
+	"fmt"
+	"log/slog"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+)
 
 // OrderState is the overall state of an order (the state field in
 // the callback and in [OrderStateInfo]).
@@ -242,34 +247,20 @@ type ClientInfo struct {
 
 // LogValue redacts the personal data on a ClientInfo so a
 // Debug-level slog.Info call does not leak full name / INN into
-// the log aggregator. The first letter of each name is kept as a
-// visual anchor; the INN keeps only its last 4 digits.
+// the log aggregator. Each name keeps its first letter; the INN is
+// dropped entirely, as everywhere in the SDK.
 func (c ClientInfo) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("first_name", maskNameInitial(c.FirstName)),
-		slog.String("last_name", maskNameInitial(c.LastName)),
-		slog.String("middle_name", maskNameInitial(c.MiddleName)),
-		slog.String("inn", maskINN(c.INN)),
+		slog.String("first_name", redact.Name(c.FirstName)),
+		slog.String("last_name", redact.Name(c.LastName)),
+		slog.String("middle_name", redact.Name(c.MiddleName)),
+		slog.String("inn", redact.ID(c.INN)),
 	)
 }
 
-func maskNameInitial(s string) string {
-	if s == "" {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) == 1 {
-		return "*"
-	}
-	return string(r[0]) + "***"
-}
-
-func maskINN(inn string) string {
-	if len(inn) <= 4 {
-		return "***"
-	}
-	return "***" + inn[len(inn)-4:]
-}
+// Format prints, for every verb, the masked view that
+// [ClientInfo.LogValue] gives slog.
+func (c ClientInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
 // ValidateClientSimpleResponse is the response of
 // /api/v2/client/validate (the new endpoint, only the found flag).
