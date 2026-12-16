@@ -26,9 +26,10 @@ func main() {
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
 		Keys: keys,
 		OnEvent: func(_ context.Context, event *webhook.Response) error {
-			t := event.Data.Transaction
-			log.Printf("account=%s amount=%d %q hold=%v",
-				event.Data.AccountID, t.Amount, t.Description, t.Hold)
+			// bank.Transaction prints masked: the amount and ids stay,
+			// the description, comment and counterparty do not. Do not
+			// log the account id or the description yourself.
+			log.Printf("transaction %v", event.Data.Transaction)
 			return nil
 		},
 		OnError: func(err error) { log.Printf("webhook: %s", sanitizeForLog(err.Error())) },
