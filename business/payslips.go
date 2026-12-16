@@ -37,7 +37,12 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 
 // DeletePayslips removes uploaded payslips for a period for specific
 // employees (by INN or passport number). For full removal of the
-// period's import use [Client.DeleteImport].
+// period's import use [Client.DeleteImport]. The spec says
+// identifications that are not in the import are ignored.
+//
+// With retries on ([monobank.WithRetry]), a 404 on a repeated attempt
+// is success: the payslips are not in the import either way. A 404 on
+// the first attempt is returned as an error.
 // https://corp-api.monobank.ua/docs/#operation/batchDeletePayslips
 func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) error {
 	if in == nil {
@@ -55,7 +60,7 @@ func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) 
 	// The spec documents 204 here, not 200. StatusOK is accepted too:
 	// this endpoint returns no body either way, so a server that
 	// answers 200 is still a success and there is nothing to decode.
-	return c.c.Do(req, nil, http.StatusNoContent, http.StatusOK)
+	return c.doDelete(req, http.StatusNoContent, http.StatusOK)
 }
 
 // ImportStatus returns the cumulative state of the payslip import
@@ -80,6 +85,10 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 // DeleteImport fully removes the payslip import for a period. Unlike
 // [Client.DeletePayslips], it wipes everything for the given YYYY-MM,
 // not just individual employees.
+//
+// With retries on ([monobank.WithRetry]), a 404 on a repeated attempt
+// is success: an earlier attempt that got a 5xx deleted the import. A
+// 404 on the first attempt is returned as an error.
 // https://corp-api.monobank.ua/docs/#operation/deleteImport
 func (c *Client) DeleteImport(ctx context.Context, period string) error {
 	q := url.Values{}
@@ -91,7 +100,7 @@ func (c *Client) DeleteImport(ctx context.Context, period string) error {
 	}
 	// 204 per the spec; see [Client.DeletePayslips] on why 200 is
 	// accepted as well.
-	return c.c.Do(req, nil, http.StatusNoContent, http.StatusOK)
+	return c.doDelete(req, http.StatusNoContent, http.StatusOK)
 }
 
 // SendPayslipsToMobile makes the period's payslips available to
