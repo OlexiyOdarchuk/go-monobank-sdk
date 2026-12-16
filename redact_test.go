@@ -213,14 +213,14 @@ func TestDo_returnedErrorOmitsRequestValues(t *testing.T) {
 		})
 	}
 
-	t.Run("errors.Is and errors.As reach the original", func(t *testing.T) {
+	t.Run("errors.Is and errors.As reach the chain", func(t *testing.T) {
 		c := New(WithBaseURL("http://127.0.0.1:1"), WithRetry(1, time.Millisecond, time.Millisecond), cases[2].opt)
 		req, _ := http.NewRequest(http.MethodGet, markPath, http.NoBody)
 		err := c.Do(req, nil)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		var ue *url.Error
 		require.ErrorAs(t, err, &ue)
-		assert.Contains(t, ue.URL, markAccount, "the original error keeps the URL for code that asks for it")
+		assert.Equal(t, "http://127.0.0.1:1"+wantRoute, ue.URL)
 	})
 }
 
@@ -266,6 +266,85 @@ func TestDo_queryOnlyRouteKeepsEndpointName(t *testing.T) {
 		assert.NotContains(t, text, invoice)
 		assert.NotContains(t, text, redactedPart)
 	}
+}
+
+// walkChain calls fn on err and on every error it unwraps to.
+func walkChain(err error, fn func(error)) {
+	if err == nil {
+		return
+	}
+	fn(err)
+	switch x := err.(type) { //nolint:errorlint // walks the chain by hand
+	case interface{ Unwrap() []error }:
+		for _, e := range x.Unwrap() {
+			walkChain(e, fn)
+		}
+	case interface{ Unwrap() error }:
+		walkChain(x.Unwrap(), fn)
+	}
+}
+
+// No error anywhere in the returned chain has request values: error
+// trackers report the text of each one.
+func TestDo_errorChainOmitsRequestValues(t *testing.T) {
+	cases := []struct {
+		name string
+		opt  Option
+	}{
+		{"default transport", WithHTTPClient(&http.Client{Timeout: time.Second})},
+		{"round tripper", WithRoundTripper(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("%s %s giving up after 3 attempt(s)", r.Method, r.URL)
+		}))},
+		{"doer wraps a url.Error", WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			inner := fmt.Errorf("dial for %s: %w", r.URL.Path, context.DeadlineExceeded)
+			return nil, fmt.Errorf("proxy: %w", &url.Error{Op: "Get", URL: r.URL.String(), Err: inner})
+		}))},
+		{"doer joins errors", WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, errors.Join(fmt.Errorf("first try %s", r.URL), &url.Error{Op: "Get", URL: r.URL.String(), Err: context.Canceled})
+		}))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := New(WithBaseURL("http://127.0.0.1:1"), WithRetry(1, time.Millisecond, time.Millisecond), tc.opt)
+			req, _ := http.NewRequest(http.MethodGet, markPath, http.NoBody)
+			err := c.Do(req, nil)
+			require.Error(t, err)
+			levels := 0
+			walkChain(err, func(e error) {
+				levels++
+				assertNoMarks(t, e.Error())
+				if ue, ok := e.(*url.Error); ok { //nolint:errorlint // each level is checked
+					assertNoMarks(t, ue.URL)
+				}
+			})
+			assert.Greater(t, levels, 1)
+		})
+	}
+}
+
+// The default transport's error stays a *url.Error at the top, with
+// its *net.OpError below.
+func TestDo_transportErrorKeepsTypes(t *testing.T) {
+	c := New(WithBaseURL("http://127.0.0.1:1"), WithHTTPClient(&http.Client{Timeout: time.Second}),
+		WithRetry(1, time.Millisecond, time.Millisecond))
+	req, _ := http.NewRequest(http.MethodGet, markPath, http.NoBody)
+	err := c.Do(req, nil)
+	require.Error(t, err)
+
+	ue, ok := err.(*url.Error) //nolint:errorlint // the top-level type is what is checked
+	require.True(t, ok, "got %T", err)
+	assert.Equal(t, "http://127.0.0.1:1"+wantRoute, ue.URL)
+	var oe *net.OpError
+	require.ErrorAs(t, err, &oe)
+}
+
+// Replacements happen in one pass: a value that also occurs inside an
+// inserted placeholder does not change it.
+func TestRedactError_onePass(t *testing.T) {
+	u, err := url.Parse("http://h/personal/statement/acc-MARK-42/1700000000?x=account")
+	require.NoError(t, err)
+	got := redactError(errors.New("id acc-MARK-42, x=account"), u)
+	assert.Equal(t, "id {account}, [redacted]", got.Error())
 }
 
 type doerFunc func(*http.Request) (*http.Response, error)

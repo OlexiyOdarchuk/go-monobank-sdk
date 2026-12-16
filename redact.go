@@ -125,45 +125,67 @@ func withoutQuery(u *url.URL) string {
 // redactedPart replaces a query that appears on its own in an error.
 const redactedPart = "[redacted]"
 
-// redactedError is an error whose text has the request values removed.
-// Unwrap returns the original, so errors.Is and errors.As reach it,
-// together with fields such as url.Error.URL that keep the values for
-// code that asks for them.
-type redactedError struct {
-	msg string
-	err error
+// redactedBase is the part shared by [redactedError] and
+// [redactedErrors]: they stand in for an error whose text holds request
+// values.
+type redactedBase struct {
+	msg  string
+	orig error // only for Timeout and Temporary; never unwrapped to
 }
 
-func (e *redactedError) Error() string { return e.msg }
+func (e *redactedBase) Error() string { return e.msg }
 
-func (e *redactedError) Unwrap() error { return e.err }
-
-// Timeout reports what the original error reports, so that
+// Timeout reports what the replaced error reports, so that
 // err.(net.Error).Timeout() gives the same answer as before.
-func (e *redactedError) Timeout() bool {
-	t, ok := e.err.(interface{ Timeout() bool }) //nolint:errorlint // mirrors the method of the original, as url.Error does
+func (e *redactedBase) Timeout() bool {
+	t, ok := e.orig.(interface{ Timeout() bool }) //nolint:errorlint // mirrors the method of the replaced error, as url.Error does
 
 	return ok && t.Timeout()
 }
 
-// Temporary reports what the original error reports; see Timeout.
-func (e *redactedError) Temporary() bool {
-	t, ok := e.err.(interface{ Temporary() bool }) //nolint:errorlint // mirrors the method of the original, as url.Error does
+// Temporary reports what the replaced error reports; see Timeout.
+func (e *redactedBase) Temporary() bool {
+	t, ok := e.orig.(interface{ Temporary() bool }) //nolint:errorlint // mirrors the method of the replaced error, as url.Error does
 
 	return ok && t.Temporary()
 }
 
-// redactError returns err with the values of the request URL removed
-// from its text: the URL itself becomes its template, a path or query
-// on its own becomes the template or [redactedPart], and each path
-// segment or query value of at least 4 bytes is replaced on its own.
-// Shorter ones match too much unrelated text.
+// redactedError replaces an error that wraps at most one error; Unwrap
+// returns the scrubbed copy of it.
+type redactedError struct {
+	redactedBase
+	inner error
+}
+
+func (e *redactedError) Unwrap() error { return e.inner }
+
+// redactedErrors replaces an error that wraps several, as errors.Join
+// does; Unwrap returns their scrubbed copies.
+type redactedErrors struct {
+	redactedBase
+	inner []error
+}
+
+func (e *redactedErrors) Unwrap() []error { return e.inner }
+
+// redactError returns a copy of err's chain without the values of the
+// request URL: the URL becomes its template, a path or query on its own
+// becomes the template or [redactedPart], and each path segment or query
+// value of at least 4 bytes is replaced on its own. Shorter ones match
+// too much unrelated text.
 //
-// The text is scrubbed rather than rebuilt from *url.Error because a
-// custom HTTPDoer, RoundTripper or CheckRedirect may put the URL in any
-// wording. The URL of every *url.Error in the chain is scrubbed too:
-// after a redirect it names the new target. An error whose text holds
-// none of these is returned as it is.
+// Every level of the chain is scrubbed, because error trackers report
+// the text of each one. A *url.Error is rebuilt with the template URL
+// and a scrubbed Err, so it stays a *url.Error. Another error whose text
+// holds values is replaced by a [redactedError] or [redactedErrors]. An
+// error whose chain holds none is kept as it is, so errors.Is on context
+// errors and errors.As for *net.OpError still work. errors.As no longer
+// reaches a custom error type that holds the URL in its own text.
+//
+// The text is scrubbed rather than rebuilt because a custom HTTPDoer,
+// RoundTripper or CheckRedirect may put the URL in any wording. The URL
+// of every *url.Error in the chain is scrubbed too: after a redirect it
+// names the new target.
 //
 // otelmonobank has the same function; keep both in sync.
 func redactError(err error, reqURL *url.URL) error {
@@ -181,18 +203,14 @@ func redactError(err error, reqURL *url.URL) error {
 			r.add(raw, redactedPart)
 		}
 	}
-	orig := err.Error()
-	msg := r.apply(orig)
-	if msg == orig {
-		return err
-	}
 
-	return &redactedError{msg: msg, err: err}
+	return r.scrub(err)
 }
 
 // replacer collects the text replacements of [redactError].
 type replacer struct {
 	reps []replacement
+	rp   *strings.Replacer // built on first use, after every add
 }
 
 type replacement struct{ from, to string }
@@ -248,18 +266,74 @@ func (r *replacer) addSegments(path, tmpl string) {
 	}
 }
 
-// apply makes the replacements in msg, longest first, so that a full
-// URL is reduced to its template before its path or a segment alone is
-// matched.
-func (r *replacer) apply(msg string) string {
-	slices.SortStableFunc(r.reps, func(a, b replacement) int {
-		return cmp.Compare(len(b.from), len(a.from))
-	})
-	for _, rp := range r.reps {
-		msg = strings.ReplaceAll(msg, rp.from, rp.to)
+// apply makes the replacements in s in one pass. At each position the
+// longest match wins, so a full URL is reduced to its template rather
+// than its path or a segment alone, and text that a replacement inserts
+// is not matched again.
+func (r *replacer) apply(s string) string {
+	if r.rp == nil {
+		slices.SortStableFunc(r.reps, func(a, b replacement) int {
+			return cmp.Compare(len(b.from), len(a.from))
+		})
+		pairs := make([]string, 0, 2*len(r.reps))
+		for _, rp := range r.reps {
+			pairs = append(pairs, rp.from, rp.to)
+		}
+		r.rp = strings.NewReplacer(pairs...)
 	}
 
-	return msg
+	return r.rp.Replace(s)
+}
+
+// clean reports whether no error in err's chain, and no *url.Error URL
+// in it, has text that the replacements change.
+func (r *replacer) clean(err error) bool {
+	if err == nil {
+		return true
+	}
+	if s := err.Error(); r.apply(s) != s {
+		return false
+	}
+	if ue, ok := err.(*url.Error); ok && r.apply(ue.URL) != ue.URL { //nolint:errorlint // each level is checked
+		return false
+	}
+	switch x := err.(type) { //nolint:errorlint // walks the chain by hand
+	case interface{ Unwrap() []error }:
+		for _, e := range x.Unwrap() {
+			if !r.clean(e) {
+				return false
+			}
+		}
+	case interface{ Unwrap() error }:
+		return r.clean(x.Unwrap())
+	}
+
+	return true
+}
+
+// scrub returns err's chain with every level that holds values
+// replaced; see [redactError].
+func (r *replacer) scrub(err error) error {
+	if r.clean(err) {
+		return err
+	}
+	base := redactedBase{msg: r.apply(err.Error()), orig: err}
+	switch x := err.(type) { //nolint:errorlint // rebuilds the chain level by level
+	case *url.Error:
+		return &url.Error{Op: x.Op, URL: r.apply(x.URL), Err: r.scrub(x.Err)}
+	case interface{ Unwrap() []error }:
+		inner := x.Unwrap()
+		out := make([]error, len(inner))
+		for i, e := range inner {
+			out[i] = r.scrub(e)
+		}
+
+		return &redactedErrors{redactedBase: base, inner: out}
+	case interface{ Unwrap() error }:
+		return &redactedError{redactedBase: base, inner: r.scrub(x.Unwrap())}
+	default:
+		return &redactedError{redactedBase: base}
+	}
 }
 
 // urlErrorURLs appends the URL of every *url.Error in err's chain.

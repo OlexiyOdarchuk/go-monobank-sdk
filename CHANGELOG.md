@@ -111,11 +111,15 @@
   `APIError.Error()`, помилки транспорту з `Client.Do` і запис Warn
   `monobank: http error` містять шаблон, наприклад
   `/personal/statement/{account}/{from}/{to}`, без query. Це стосується
-  й тексту помилок від власного `RoundTripper` чи `HTTPDoer`. Повний
-  URL лишається в полі `APIError.URL`: якщо ваш код розбирав текст
-  `Error()`, беріть URL звідти. Початкова помилка доступна через
-  `errors.As` / `errors.Unwrap`, а `errors.Is` і `Timeout()` працюють
-  як раніше. Записи Debug мають шлях, але не query.
+  й тексту помилок від власного `RoundTripper` чи `HTTPDoer`, на
+  кожному рівні ланцюжка помилки. Повний URL лишається в полі
+  `APIError.URL`: якщо ваш код розбирав текст `Error()`, беріть URL
+  звідти. Помилка транспорту й далі `*url.Error` (з шаблоном у полі
+  `URL`), а `errors.Is` для помилок контексту, `errors.As` для
+  `*net.OpError` і `Timeout()` працюють як раніше. Власний тип помилки,
+  текст якого містить URL запиту, замінюється в ланцюжку копією з
+  очищеним текстом, тож `errors.As` до нього більше не доходить.
+  Записи Debug мають шлях, але не query.
 - **`otelmonobank`: span-и містять шаблон маршруту.** `http.url` і
   `http.target` мають шаблон шляху без query, а текст для
   `RecordError` і `SetStatus` показує URL так само.

@@ -27,6 +27,22 @@ func TestRedactError(t *testing.T) {
 	got = redactError(errors.New("refused /api/merchant/invoice/status?invoiceId=inv-MARK-3"), inv)
 	assert.Equal(t, "refused /api/merchant/invoice/status", got.Error())
 
+	// One pass: "account" in the query does not change "{account}".
+	stmt2, err := url.Parse("http://h/personal/statement/acc-MARK-42/1700000000?x=account")
+	require.NoError(t, err)
+	assert.Equal(t, "id {account}, [redacted]", redactError(errors.New("id acc-MARK-42, x=account"), stmt2).Error())
+
+	// No level of the chain keeps the values.
+	wrapped := fmt.Errorf("proxy: %w", &url.Error{Op: "Get", URL: stmt.String(), Err: fmt.Errorf("dial %s: %w", stmt.Path, context.Canceled)})
+	got = redactError(wrapped, stmt)
+	for e := got; e != nil; e = errors.Unwrap(e) {
+		assert.NotContains(t, e.Error(), "MARK")
+		if ue, ok := e.(*url.Error); ok { //nolint:errorlint // each level is checked
+			assert.NotContains(t, ue.URL, "MARK")
+		}
+	}
+	assert.True(t, errors.Is(got, context.Canceled))
+
 	plain := errors.New("connection reset")
 	assert.Same(t, plain, redactError(plain, inv), "an error without request values is returned as it is")
 }
