@@ -32,11 +32,13 @@
      - додати `[X.Y.Z]: …compare/v(prev)...vX.Y.Z`;
      - оновити `[Unreleased]` на `…compare/vX.Y.Z...HEAD`.
 
-2. **README sync**:
+2. **README і SECURITY.md**:
    - перевірити, що жоден код-блок у `README.md` / `README.en.md` не
      посилається на видалені/перейменовані символи;
    - якщо додано опцію/функцію — переконатися, що вона згадана хоча б
-     в одній з: `README`, `doc.go`, `Example*` тест.
+     в одній з: `README`, `doc.go`, `Example*` тест;
+   - якщо виходить новий minor — оновити таблицю підтримуваних версій
+     у `SECURITY.md`.
 
 3. **Локальні перевірки** (фейл — стоп):
 
@@ -134,10 +136,26 @@
 формату `otelmonobank/vX.Y.Z`. Випускати окремо лише коли в submodule
 є зміни — або разом із основним релізом для зручності.
 
-```bash
-git tag -a otelmonobank/vX.Y.Z -m "otelmonobank vX.Y.Z"
-git push origin otelmonobank/vX.Y.Z
-```
+1. Підняти в `otelmonobank/go.mod` вимогу кореневого модуля до
+   останнього релізу. Локально її ховає `replace`, а користувачі
+   отримують саме ту версію, що записана в `require`.
+
+   ```bash
+   (cd otelmonobank &&
+     GOWORK=off go mod edit -require=github.com/OlexiyOdarchuk/go-monobank-sdk/v2@v2.Y.Z &&
+     GOWORK=off go mod tidy)
+   ```
+
+2. Провести зміну через PR і дочекатися зеленого CI на merge-коміті,
+   як у кроках 6 і 7.
+
+3. Поставити тег на цей merge-коміт:
+
+   ```bash
+   git fetch origin
+   git tag -a otelmonobank/vX.Y.Z -m "otelmonobank vX.Y.Z" "$sha"
+   git push origin otelmonobank/vX.Y.Z
+   ```
 
 ## Якщо тег виявився поламаний
 
