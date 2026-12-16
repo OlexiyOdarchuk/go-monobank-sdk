@@ -818,8 +818,8 @@ the API itself uses them.
 
 ## Compatibility
 
-- Go: 1.25+ (`iter.Seq2` paginators; `otelmonobank` pins 1.25 via OpenTelemetry).
-- Verified on 1.25.x – 1.26.x in CI.
+- Go: 1.26+ for both modules, the root one and `otelmonobank`.
+- Verified on 1.26.x in CI.
 - Race-clean — `go test -race ./...` passes.
 
 ## Relation to vtopc/go-monobank

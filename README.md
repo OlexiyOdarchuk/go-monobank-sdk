@@ -811,8 +811,8 @@ Wire-ідентифікатори (HTTP-заголовки, JSON-ключі) л�
 
 ## Сумісність
 
-- Go: 1.25+ (`iter.Seq2`-пагінатори; `otelmonobank` пінить 1.25 через OpenTelemetry).
-- Перевірено на 1.25.x – 1.26.x у CI.
+- Go: 1.26+ для обох модулів — кореневого та `otelmonobank`.
+- Перевірено на 1.26.x у CI.
 - Race-clean — `go test -race ./...` проходить.
 
 ## Зв'язок з vtopc/go-monobank
