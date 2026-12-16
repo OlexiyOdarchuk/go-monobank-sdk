@@ -44,7 +44,7 @@ func TestTransactionsRangeIter_breakStopsEarly(t *testing.T) {
 	var hits atomic.Int32
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
-		_, _ = w.Write([]byte(`[{"id":"a","time":1,"amount":1},{"id":"b","time":2,"amount":2}]`))
+		_, _ = w.Write([]byte(`[{"id":"a","time":1700000001,"amount":1},{"id":"b","time":1700000002,"amount":2}]`))
 	})
 
 	from := time.Unix(1_700_000_000, 0)
