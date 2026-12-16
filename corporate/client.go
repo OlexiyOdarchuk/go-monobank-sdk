@@ -89,11 +89,13 @@ func New(authMaker auth.CorpAuthMakerAPI, opts ...monobank.Option) (*Client, err
 // [monobank.Client.Close]).
 func (c *Client) Close() error { return c.c.Close() }
 
-// do applies the given per-request authorizer to req and then dispatches
-// it through the base client (whose own auth is auth.Public — a no-op).
+// do dispatches req through a copy of the base client that signs with
+// the given per-request authorizer. The base client calls it on every
+// attempt, after the limiter wait, so each attempt carries a fresh
+// X-Time; signing once here would send retries with the first one.
 func (c *Client) do(req *http.Request, a auth.Authorizer, v any, statuses ...int) error {
-	if err := a.SetAuth(req); err != nil {
-		return err
-	}
-	return c.c.Do(req, v, statuses...)
+	signed := c.c
+	monobank.WithAuth(a)(&signed)
+
+	return signed.Do(req, v, statuses...)
 }

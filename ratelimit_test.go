@@ -189,7 +189,8 @@ func TestKeyedLimiter_LazyCreation(t *testing.T) {
 }
 
 func TestKeyedLimiter_EvictsIdle(t *testing.T) {
-	klim := NewKeyedLimiter(time.Hour, 1, 50*time.Millisecond)
+	// every is short so the buckets refill: only full buckets go.
+	klim := NewKeyedLimiter(10*time.Millisecond, 1, 50*time.Millisecond)
 	defer klim.Stop()
 
 	require.NoError(t, klim.WaitKey(context.Background(), "x"))

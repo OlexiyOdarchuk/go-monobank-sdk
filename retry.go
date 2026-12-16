@@ -25,7 +25,27 @@ type retryPolicy struct {
 	maxAttempts int           // total attempts including the first; 0 or 1 means no retry
 	baseDelay   time.Duration // initial backoff
 	maxDelay    time.Duration // upper bound for any single sleep
+
+	// sleep waits between attempts; nil means sleepCtx. Tests replace
+	// it to see the pauses without waiting for them.
+	sleep func(ctx context.Context, d time.Duration) error
 }
+
+// sleepCtx waits for d or until ctx ends, whichever comes first.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// minRetryPause is the shortest pause between two attempts, whatever
+// the server's hint says.
+const minRetryPause = minBackoffFloor
 
 // defaultRetry is the recipe applied by [WithRetry] when no overrides given.
 var defaultRetry = retryPolicy{
@@ -61,21 +81,32 @@ func (rp retryPolicy) run(ctx context.Context, fn func() error) error {
 		var delay time.Duration
 		switch {
 		case ts.retryAfter > 0:
+			// Retrying sooner than the server asked only earns the same
+			// answer and spends the attempts; the caller gets the wait in
+			// APIError.RetryAfter instead.
+			if rp.maxDelay > 0 && ts.retryAfter > rp.maxDelay {
+				return lastErr
+			}
 			delay = ts.retryAfter
 		case ts.retryAfter == 0:
-			// Server explicitly said "retry now" (Retry-After: 0).
+			// "Retry-After: 0" or a past date; minRetryPause below keeps
+			// a server that says so on every 503 from getting
+			// back-to-back requests.
 			delay = 0
 		default: // noRetryAfter — header absent
 			delay = backoff(rp.baseDelay, rp.maxDelay, i)
 		}
+		delay = max(delay, minRetryPause)
 		if delay > rp.maxDelay && rp.maxDelay > 0 {
 			delay = rp.maxDelay
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(delay):
+		sleep := rp.sleep
+		if sleep == nil {
+			sleep = sleepCtx
+		}
+		if err := sleep(ctx, delay); err != nil {
+			return err
 		}
 	}
 	return lastErr

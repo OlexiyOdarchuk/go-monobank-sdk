@@ -59,13 +59,18 @@ decode.
 ## Retries and rate limits
 
 Nothing is retried until the caller passes `monobank.WithRetry`. Then 429 and 5xx are
-retried with backoff, `Retry-After` is honored and every wait is capped. `POST` and
+retried with backoff and every backoff is capped. A `Retry-After` within the cap is
+slept; a longer one ends the retries, and the error carries the wait
+(`APIError.RetryAfter`). `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
 second payment.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
-attempt, retries included.
+attempt, retries included. Each attempt is authorized after its limiter wait, so a
+corporate signature and its `X-Time` are never older than that attempt; `corporate`
+passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
+evicted only when it is full again and has no waiter, so eviction does not reset a limit.
 
 Statements have no cursor. The range helpers of `personal` and `corporate` split a range
 into 31-day windows and drain responses that hit the 500-row cap (`bank.DrainWindow`; the

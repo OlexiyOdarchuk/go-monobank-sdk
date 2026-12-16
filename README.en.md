@@ -444,10 +444,12 @@ Mono throttles most endpoints — for example, `/personal/client-info` and
 60 секунд" (at most once per 60 seconds). The spec does not say whether
 the statement limit counts per token or per account. Past the limit the
 server returns `429`; a `Retry-After` header is not documented for the
-personal API, but if one arrives `WithRetry` honors it (each sleep is
-capped at `maxDelay`, 30 s by default, so a retry alone will not wait
-out 60 seconds). corp-api sends `X-Rate-Limit-Retry-After-Seconds`; it
-is honored the same way.
+personal API, but if one arrives `WithRetry` honors it. A wait longer
+than `maxDelay` (30 s by default) is not slept: the retries stop, the
+error comes back at once, and the wait is in `APIError.RetryAfter`.
+Without the header each sleep is capped at `maxDelay` too, so a retry
+alone will not wait out 60 seconds. corp-api sends
+`X-Rate-Limit-Retry-After-Seconds`; it is honored the same way.
 
 `personal.Client.TransactionsRange` / `TransactionsRangeIter` pause
 between their own requests (`WithStatementPacing`, 60 s by default);
@@ -503,7 +505,8 @@ for _, acc := range info.Accounts {
 
 Pass `idleTTL <= 0` to disable eviction (fine for short-lived CLIs;
 long-running services should always pass a sensible TTL, e.g. ~10× the
-`every` interval).
+`every` interval). A bucket is removed only once it is full again and
+nobody waits on it, so eviction never lets a request skip the limit.
 
 ### Structured errors
 

@@ -103,6 +103,12 @@ type APIError struct {
 	// a captive portal in front of the API can answer with a page of
 	// any size.
 	Body []byte
+	// RetryAfter is the wait the server asked for, in Retry-After or in
+	// corp-api's X-Rate-Limit-Retry-After-Seconds, or 0 if it gave none
+	// (or asked for none). With [WithRetry], a wait longer than the
+	// retry's maxDelay is not slept: the error is returned at once, and
+	// the caller decides whether to come back after RetryAfter.
+	RetryAfter time.Duration
 }
 
 // maxErrorBodySize bounds the body read for an [APIError]. monobank's
@@ -373,7 +379,8 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	// prefix, added after authorization (see addPathPrefix).
 	host := *c.baseURL
 	host.Path, host.RawPath = "", ""
-	req.URL = host.ResolveReference(target)
+	route := host.ResolveReference(target)
+	req.URL = route
 	if req.Header.Get("Content-Type") == "" && req.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -383,15 +390,6 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 			ua = UserAgent()
 		}
 		req.Header.Set("User-Agent", ua)
-	}
-
-	if c.auth != nil {
-		if err := c.auth.SetAuth(req); err != nil {
-			return fmt.Errorf("SetAuth: %w", err)
-		}
-	}
-	if err := addPathPrefix(req.URL, c.baseURL); err != nil {
-		return err
 	}
 
 	// Read the body once and set GetBody so retries can re-read it.
@@ -423,7 +421,8 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 				return err
 			}
 		}
-		return c.attempt(req, v, expectedStatusCodes)
+
+		return c.attempt(req, route, v, expectedStatusCodes)
 	}
 	if !c.shouldRetry(req) {
 		return attemptFn()
@@ -434,8 +433,9 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 // shouldRetry reports whether req may be automatically retried on a
 // transient failure. GET/HEAD/PUT/DELETE/OPTIONS are always retried
 // (idempotent per HTTP semantics). POST/PATCH only when the caller
-// explicitly set Idempotency-Key (the bank deduplicates) or via
-// [WithUnsafeRetries].
+// explicitly set Idempotency-Key or via [WithUnsafeRetries]. The header
+// is the caller's statement that the endpoint deduplicates by it; only
+// corp-api documents one (see [WithUnsafeRetries]).
 func (c Client) shouldRetry(req *http.Request) bool {
 	switch req.Method {
 	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
@@ -447,7 +447,9 @@ func (c Client) shouldRetry(req *http.Request) bool {
 	}
 }
 
-func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) error {
+// attempt sends req once. route is the request URL without the base
+// URL's path prefix.
+func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
 	// Reset the body before each attempt — http.Transport fully
 	// consumes Body during the previous Do.
 	if req.GetBody != nil {
@@ -456,6 +458,10 @@ func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) err
 			return fmt.Errorf("get request body: %w", err)
 		}
 		req.Body = body
+	}
+
+	if err := c.authorize(req, route); err != nil {
+		return err
 	}
 
 	if c.onReq != nil {
@@ -502,6 +508,7 @@ func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) err
 		// and retries of 5xx and 429 keep working behind a proxy page.
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 		parsed := parseErrorBody(body)
+		retryAfter := parseRetryAfter(resp.Header)
 		apiErr := &APIError{
 			Method:              req.Method,
 			URL:                 req.URL.String(),
@@ -511,16 +518,25 @@ func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) err
 			ErrorCode:           parsed.ErrorCode,
 			Body:                body,
 		}
+		if retryAfter > 0 {
+			apiErr.RetryAfter = retryAfter
+		}
 		if isTransientStatus(resp.StatusCode) {
 			return &transientStatus{
 				code:       resp.StatusCode,
-				retryAfter: parseRetryAfter(resp.Header),
+				retryAfter: retryAfter,
 				cause:      apiErr,
 			}
 		}
 		return apiErr
 	}
 
+	return c.readBody(req, resp, v)
+}
+
+// readBody reads the body of a response with an expected status into v
+// (see [Client.Do] for the modes).
+func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 	limit := c.maxResponseSize()
 	body := &limitedReader{r: resp.Body, left: limit, limit: limit}
 	// Draining lets net/http reuse the connection. It goes through the
@@ -625,6 +641,24 @@ func addPathPrefix(u, base *url.URL) error {
 	u.Path, u.RawPath = p, escaped
 
 	return nil
+}
+
+// authorize sets req.URL from route and authorizes req for one attempt.
+// It runs on every attempt, after the limiter wait and the backoff that
+// came before it: the corporate signature carries X-Time, and the bank
+// refuses one that is too old. The authorizer sees the path without the
+// base URL's prefix; the prefix goes on afterwards, onto a fresh copy
+// of route, so a retry does not add it twice.
+func (c *Client) authorize(req *http.Request, route *url.URL) error {
+	u := *route
+	req.URL = &u
+	if c.auth != nil {
+		if err := c.auth.SetAuth(req); err != nil {
+			return fmt.Errorf("SetAuth: %w", err)
+		}
+	}
+
+	return addPathPrefix(req.URL, c.baseURL)
 }
 
 // isTransientStatus reports whether an HTTP status code is worth retrying.

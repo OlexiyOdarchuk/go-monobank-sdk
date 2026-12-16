@@ -301,11 +301,16 @@ func isInsecureBaseURL(uri string) bool {
 // back as [APIError] without a retry, because they are genuine
 // client-side errors.
 //
-// Every sleep, including one requested by Retry-After, is capped at
-// maxDelay. With the default 30 s cap a retry cannot outlast Mono's
-// 60-second limit on /personal/statement and /personal/client-info,
-// and the personal spec documents no Retry-After header for those
-// endpoints; pass maxDelay >= time.Minute, or avoid the 429 with
+// maxDelay caps every backoff sleep. When the server asks for a wait in
+// Retry-After (or corp-api's X-Rate-Limit-Retry-After-Seconds), that
+// wait is slept if it is at most maxDelay; a longer one ends the
+// retries and the error is returned at once, with the wait in
+// [APIError.RetryAfter], since retrying sooner would only get the same
+// answer. "Retry-After: 0" or a past date still waits at least 50 ms.
+// Without a hint, the default 30 s cap cannot outlast Mono's 60-second
+// limit on /personal/statement and /personal/client-info, and the
+// personal spec documents no Retry-After header for those endpoints;
+// pass maxDelay >= time.Minute, or avoid the 429 with
 // [WithRateLimiter] / [WithStatementPacing].
 func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 	return func(c *Client) {
@@ -352,12 +357,17 @@ func WithUserAgent(ua string) Option {
 // duplicate operation (for example, two invoices via
 // [acquiring.Client.CreateInvoice]).
 //
-// Mono accepts Idempotency-Key for every mutating endpoint where it
-// makes sense (see [business.NewIdempotencyKey], which is set
-// automatically in [business.Client.PreparePayment] /
-// [business.Client.CreateSalaryRegistry]). For the remaining POST
-// methods, if you are sure the endpoint is idempotent on Mono's side
-// or are happy to live with duplicates, set WithUnsafeRetries(true).
+// Of the APIs the SDK covers, only corp-api documents Idempotency-Key,
+// on [business.Client.PreparePayment],
+// [business.Client.CreateSalaryRegistry] and
+// [business.Client.SubmitSalaryRegistryBatch], which set it (see
+// [business.NewIdempotencyKey]). The header is not a general switch:
+// on an endpoint that does not document it, acquiring included, the
+// bank does not deduplicate, so a request built by hand for
+// [Client.Do] with the header is retried without that protection. For
+// the remaining POST methods, if you are sure the endpoint is
+// idempotent on Mono's side or are happy to live with duplicates, set
+// WithUnsafeRetries(true).
 //
 // Weigh that per client, not per application: a duplicated invoice is
 // an annoyance, but the same switch also covers
