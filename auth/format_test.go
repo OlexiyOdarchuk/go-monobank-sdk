@@ -15,7 +15,8 @@ const testToken = "uTestPersonalToken0123456789"
 func printed(v any) string {
 	return strings.Join([]string{
 		fmt.Sprintf("%v", v), fmt.Sprintf("%+v", v), fmt.Sprintf("%#v", v),
-		fmt.Sprintf("%s", v), fmt.Sprint(v),
+		fmt.Sprintf("%s", v), fmt.Sprintf("%q", v), fmt.Sprintf("%d", v),
+		fmt.Sprintf("%x", v), fmt.Sprint(v),
 	}, "\n")
 }
 
