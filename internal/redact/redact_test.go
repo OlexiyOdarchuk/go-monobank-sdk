@@ -1,0 +1,68 @@
+package redact_test
+
+import (
+	"fmt"
+	"log/slog"
+	"testing"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+)
+
+type masked struct{ secret string }
+
+func (m masked) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("secret", redact.Secret(m.secret)),
+		slog.Any("list", []slog.Value{slog.IntValue(1), slog.GroupValue(slog.Bool("ok", true))}),
+		slog.Any("masks", []string{"****1234"}),
+	)
+}
+
+func (m masked) Format(f fmt.State, verb rune) { redact.Format(f, verb, m.LogValue()) }
+
+func TestFormatPrintsLogValueForEveryVerb(t *testing.T) {
+	m := masked{secret: "TOP-SECRET"}
+	want := "{secret:*** list:[1 {ok:true}] masks:[****1234]}"
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x", "%10v"} {
+		if got := fmt.Sprintf(verb, m); got != want {
+			t.Errorf("%s: got %q, want %q", verb, got, want)
+		}
+		if got := fmt.Sprintf(verb, &m); got != want {
+			t.Errorf("%s of a pointer: got %q, want %q", verb, got, want)
+		}
+	}
+	if got := fmt.Sprint([]masked{m}); got != "["+want+"]" {
+		t.Errorf("slice: got %q", got)
+	}
+}
+
+func TestMasks(t *testing.T) {
+	cases := []struct {
+		name, got, want string
+	}{
+		{"secret", redact.Secret("abc"), "***"},
+		{"secret empty", redact.Secret(""), ""},
+		{"name", redact.Name("Олена"), "О****"},
+		{"name one rune", redact.Name("Я"), "*"},
+		{"name empty", redact.Name(""), ""},
+		{"id", redact.ID("1234567890"), "***"},
+		{"iban", redact.IBAN("UA213223130000026007233566001"), "UA***6001"},
+		{"iban short", redact.IBAN("UA12"), "***"},
+		{"pan", redact.PAN("4111111111111111"), "411111***1111"},
+		{"pan short", redact.PAN("411111"), "***"},
+		{"phone", redact.Phone("+380671234567"), "***67"},
+		{"phone short", redact.Phone("123"), "***"},
+		{"email", redact.Email("olena@example.com"), "o***@example.com"},
+		{"email no at", redact.Email("olena"), "***"},
+		{"url", redact.URL("https://user:pw@example.com/hook/abc?x=1"), "https://example.com/***"},
+		{"url root", redact.URL("https://example.com/"), "https://example.com"},
+		{"url bad", redact.URL("not a url"), "***"},
+		{"snippet", redact.Snippet([]byte("line1\nline2"), 100), "line1 line2"},
+		{"snippet cut", redact.Snippet([]byte("абв"), 3), "а…"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, c.got, c.want)
+		}
+	}
+}
