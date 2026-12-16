@@ -345,6 +345,18 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
 
 - `monobank.New(opts...)` — `*http.Client`, `HTTPDoer`, base URL, retry,
   auth, slog-логер, request/response hooks, клієнтський rate limiter.
+- Вбудований `*http.Client` має таймаут 60 с на кожну спробу. Власний
+  клієнт із `WithHTTPClient` зберігає свій таймаут; змінити лише таймаут:
+  `monobank.WithHTTPClient(&http.Client{Timeout: d})`.
+- `WithBaseURL(uri)` — шлях у `uri` стає префіксом кожного запиту
+  (`https://proxy.example/mono` → `.../mono/personal/client-info`), для
+  reverse proxy, що маршрутизує за префіксом і знімає його. Підпис
+  `corporate` покриває шлях без префікса. Для самих API передавайте
+  лише схему й хост.
+- `WithMaxResponseSize(n)` — найбільше тіло відповіді (типово 64 МіБ);
+  довше дає `ErrResponseTooLarge`. З тіла помилки `APIError.Body`
+  читаються перші 64 КіБ. Порожнє тіло там, де очікується JSON, дає
+  `ErrEmptyResponse` (204 і методи без тіла відповіді — без змін).
 - `WithRetry(attempts, base, max)` — експонентний бекоф з full jitter,
   повага до `Retry-After`, ретраїться лише на 5xx/429.
 - `WithRateLimiter(RateLimiter)` — клієнтський throttle (див. розділ
@@ -525,7 +537,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 Інші локальні sentinel-помилки, які варто знати:
 
-- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL}`
+- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrNilRequest}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`

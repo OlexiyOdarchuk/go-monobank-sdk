@@ -85,6 +85,10 @@ func (c *Client) Submerchants(ctx context.Context) ([]Submerchant, error) {
 // now". code (optional) filters by submerchant. Each row carries
 // CancelList — the refund history for a specific invoice — and, for
 // split payments, SplitReceiverList.
+//
+// The endpoint is not paginated: a very large range may need a higher
+// [monobank.WithMaxResponseSize] than the default 64 MiB and a longer
+// timeout than the default 60 s, through [monobank.WithHTTPClient].
 // https://monobank.ua/api-docs/acquiring/methods/split/get--api--merchant--statement
 func (c *Client) Statement(ctx context.Context, from, to time.Time, code string) ([]StatementInvoice, error) {
 	q := url.Values{}

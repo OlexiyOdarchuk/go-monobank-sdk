@@ -48,6 +48,14 @@ Clients are configured with functional options. A plain `http://` base URL is re
 unless the host is loopback or the caller opts in: requests carry tokens and signatures,
 and responses carry balances.
 
+The path of a base URL is a prefix for a reverse proxy that routes by it and removes it.
+The request is authorized before the prefix is added, so a corporate signature covers the
+path the bank receives. Without the caller's own `*http.Client`, each attempt is bounded
+by 60 s. A response body with an expected status is read up to 64 MiB
+(`WithMaxResponseSize`), an error body up to 64 KiB. Where `Client.Do` decodes JSON, an
+empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
+decode.
+
 ## Retries and rate limits
 
 Nothing is retried until the caller passes `monobank.WithRetry`. Then 429 and 5xx are

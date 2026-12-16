@@ -47,6 +47,43 @@
   Для `monobank.WithHTTPDoer` з іншим типом, ніж `*http.Client`,
   політику переадресацій задає той, хто його передає.
 
+- **Увага: порожнє тіло там, де очікується JSON, тепер помилка.**
+  Раніше `Client.Do` на очікуваний статус (200, 201) з
+  `Content-Length: 0` повертав `nil` і структуру з нульовими полями:
+  наприклад, `business.Client.PreparePayment` повертав `&{ID:}` без
+  помилки, а `openbanking.Client.CreatePayment` — порожню відповідь.
+  Те саме порожнє тіло без `Content-Length` давало `io.EOF`. Тепер
+  обидва випадки — помилка, що обгортає `monobank.ErrEmptyResponse`.
+  Без змін: 204, відповідь на `HEAD`, методи без тіла відповіді
+  (`v == nil`), а також режими `*[]byte` і `io.Writer`. У режимі
+  `*[]byte` порожнє тіло тепер завжди записує порожній зріз; раніше з
+  `Content-Length: 0` значення лишалося попереднім.
+- **Шлях у базовому URL більше не відкидається.**
+  `monobank.WithBaseURL("https://proxy.example/mono")` надсилає запит
+  на `https://proxy.example/mono/personal/client-info`, а не на
+  `https://proxy.example/personal/client-info`. Це для reverse proxy,
+  що маршрутизує за префіксом і знімає його. `auth.Authorizer` бачить
+  шлях без префікса, тож корпоративний підпис покриває той шлях, який
+  отримує банк. Базовий URL без шляху чи зі шляхом `/` працює як
+  раніше. Якщо ви передавали базовий URL зі шляхом, який досі
+  ігнорувався (наприклад, `https://openbanking.mono.bank/ext` зі
+  специфікації Open Banking), приберіть шлях: інакше `/ext`
+  повториться двічі.
+- **Вбудований HTTP-клієнт має таймаут 60 с на кожну спробу** (зʼєднання,
+  запит і читання всієї відповіді). Раніше без дедлайну в контексті
+  завислий запит чекав вічно. Власний `*http.Client` із
+  `WithHTTPClient` чи `WithHTTPDoer` зберігає свій таймаут, зокрема
+  нульовий; змінити лише таймаут:
+  `monobank.WithHTTPClient(&http.Client{Timeout: d})`.
+  `WithRoundTripper` теж отримує 60 с, якщо будує клієнт сам.
+- **Тіло відповіді має межу.** Тіло з очікуваним статусом довше за
+  64 МіБ — помилка, що обгортає `monobank.ErrResponseTooLarge`; межу
+  змінює `WithMaxResponseSize`. З тіла помилки (`APIError.Body`)
+  читаються перші 64 КіБ, а статус і `errors.Is` проти
+  `ErrUnauthorized` тощо працюють як раніше. Проксі чи captive portal
+  перед API більше не може змусити клієнт тримати в памʼяті сторінку
+  будь-якого розміру.
+
 ### Added
 
 - **`Handler.Warm(ctx)` / `WebhookHandler.Warm(ctx)`** завантажують
@@ -80,6 +117,10 @@
   знімати саме після оренди (lease) — рекомендовано десятки секунд. Більше ніж одне з `Dedup`,
   `DedupContext`, `DedupClaim` — помилка `ErrDedupConflict` (текст
   помилки змінено).
+
+- **`monobank.WithMaxResponseSize(n)`** — найбільше тіло відповіді в
+  байтах (типово 64 МіБ), і sentinel-помилки
+  **`monobank.ErrResponseTooLarge`** та **`monobank.ErrEmptyResponse`**.
 
 ### Fixed
 

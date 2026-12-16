@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
@@ -29,6 +30,14 @@ var (
 	// or a custom localhost proxy, use a loopback host or opt in via
 	// [WithInsecureBaseURL].
 	ErrInsecureBaseURL = errors.New("base URL must be https for non-loopback hosts")
+	// ErrEmptyResponse indicates that a response with an expected status
+	// had no body where [Client.Do] was asked to decode JSON. A
+	// Content-Length: 0 body and an empty chunked one both give it.
+	ErrEmptyResponse = errors.New("monobank: empty response body")
+	// ErrResponseTooLarge indicates that a response body with an
+	// expected status was longer than the limit set by
+	// [WithMaxResponseSize].
+	ErrResponseTooLarge = errors.New("monobank: response body too large")
 )
 
 // Sentinel errors for the common HTTP statuses. [APIError.Is]
@@ -90,8 +99,16 @@ type APIError struct {
 	// JSON body, when present. Of the APIs on this error format only
 	// corp-api (package business) documents it.
 	ErrorCode string
-	Body      []byte
+	// Body is the response body, at most its first 64 KiB: a proxy or
+	// a captive portal in front of the API can answer with a page of
+	// any size.
+	Body []byte
 }
+
+// maxErrorBodySize bounds the body read for an [APIError]. monobank's
+// error bodies are a few hundred bytes; the rest of a longer one is not
+// read.
+const maxErrorBodySize = 64 << 10
 
 func (e *APIError) Error() string {
 	detail := e.ErrorDescription
@@ -174,6 +191,10 @@ type Client struct {
 	// set (otherwise a retry loop after 502/504 can create a duplicate
 	// operation).
 	unsafeRetries bool
+
+	// maxBody is set by [WithMaxResponseSize]; 0 means
+	// defaultMaxResponseSize.
+	maxBody int64
 
 	// allowInsecureBaseURL is the bypass for [WithInsecureBaseURL]. By
 	// default, an http:// URL pointing at a non-loopback host is
@@ -301,10 +322,18 @@ func (c Client) StatementPacing() time.Duration {
 // [*APIError].
 //
 // The type of v selects the decoding mode:
-//   - nil — the body is simply read and discarded;
+//   - nil — the body is discarded;
 //   - *[]byte — the raw body bytes are written into v;
 //   - io.Writer — the body is copied to the Writer;
-//   - otherwise — decoded as JSON into v.
+//   - otherwise — decoded as JSON into v. An empty body is then an
+//     error wrapping [ErrEmptyResponse], except for 204 No Content and
+//     HEAD, which have no body by definition. Endpoints that document
+//     no body pass nil.
+//
+// A body with an expected status that is longer than the limit of
+// [WithMaxResponseSize] is an error wrapping [ErrResponseTooLarge]; in
+// io.Writer mode the Writer has by then received the bytes up to the
+// limit.
 //
 // Transient failures (5xx, 429) are retried per [WithRetry]
 // (honoring Retry-After). Context cancellation exits immediately.
@@ -312,8 +341,8 @@ func (c Client) StatementPacing() time.Duration {
 // The method is exported so sub-packages (bank, personal, corporate,
 // business, acquiring) share one HTTP plumbing (retry, base-URL
 // resolution, error mapping) instead of reimplementing it. Pass an
-// *http.Request with a path-only URL — it is resolved against the
-// configured base URL.
+// *http.Request with a path-only URL: it is appended to the path of the
+// configured base URL (see [WithBaseURL]).
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	if c.optErr != nil {
 		return c.optErr
@@ -340,7 +369,11 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	if target.IsAbs() {
 		return fmt.Errorf("%w: req.URL must be path-only, got %q", ErrInvalidURL, templateURL(target))
 	}
-	req.URL = c.baseURL.ResolveReference(target)
+	// Resolve against scheme and host only: the base URL's path is a
+	// prefix, added after authorization (see addPathPrefix).
+	host := *c.baseURL
+	host.Path, host.RawPath = "", ""
+	req.URL = host.ResolveReference(target)
 	if req.Header.Get("Content-Type") == "" && req.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -356,6 +389,9 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 		if err := c.auth.SetAuth(req); err != nil {
 			return fmt.Errorf("SetAuth: %w", err)
 		}
+	}
+	if err := addPathPrefix(req.URL, c.baseURL); err != nil {
+		return err
 	}
 
 	// Read the body once and set GetBody so retries can re-read it.
@@ -461,7 +497,10 @@ func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) err
 	defer resp.Body.Close()
 
 	if !slices.Contains(expectedStatusCodes, resp.StatusCode) {
-		body, _ := io.ReadAll(resp.Body)
+		// The status is what matters here, so a longer body is cut, not
+		// turned into a different error: errors.Is against the sentinels
+		// and retries of 5xx and 429 keep working behind a proxy page.
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 		parsed := parseErrorBody(body)
 		apiErr := &APIError{
 			Method:              req.Method,
@@ -482,43 +521,110 @@ func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) err
 		return apiErr
 	}
 
-	// Empty body (204 No Content or Content-Length: 0) — do not try to
-	// JSON-decode, because json.Decoder.Decode on an empty stream
-	// returns io.EOF. For DELETE methods this is a valid success
-	// response.
-	if resp.StatusCode == http.StatusNoContent || resp.ContentLength == 0 {
-		_, _ = io.Copy(io.Discard, resp.Body)
+	limit := c.maxResponseSize()
+	body := &limitedReader{r: resp.Body, left: limit, limit: limit}
+	// Draining lets net/http reuse the connection. It goes through the
+	// limit too, so a body that never ends cannot keep the call busy.
+	drain := func() { _, _ = io.Copy(io.Discard, body) }
+
+	// 204 and the answer to HEAD have no body by definition.
+	if resp.StatusCode == http.StatusNoContent || req.Method == http.MethodHead {
+		drain()
 		return nil
 	}
 
 	switch out := v.(type) {
 	case nil:
-		_, _ = io.Copy(io.Discard, resp.Body)
+		drain()
 		return nil
 	case *[]byte:
-		body, err := io.ReadAll(resp.Body)
+		b, err := io.ReadAll(body)
 		if err != nil {
 			return fmt.Errorf("read response body: %w", err)
 		}
-		*out = body
+		*out = b
 		return nil
 	case io.Writer:
-		if _, err := io.Copy(out, resp.Body); err != nil {
+		if _, err := io.Copy(out, body); err != nil {
 			return fmt.Errorf("copy response body: %w", err)
 		}
 		return nil
 	default:
-		if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		// Decode gives io.EOF only when the body has no JSON value at
+		// all; a value cut short is io.ErrUnexpectedEOF. Content-Length:
+		// 0 and an empty chunked body thus end up here alike.
+		if err := json.NewDecoder(body).Decode(v); err != nil {
+			if errors.Is(err, io.EOF) {
+				return fmt.Errorf("decode response: %w", ErrEmptyResponse)
+			}
 			return fmt.Errorf("decode response: %w", err)
 		}
-		// json.Decoder.Decode stops at the end of the first JSON
-		// value but may leave trailing bytes (whitespace, an extra
-		// newline, a sneaky proxy footer). Drain them so net/http
-		// can return the underlying TCP connection to the pool
-		// instead of closing it — measurable win on hot endpoints.
-		_, _ = io.Copy(io.Discard, resp.Body)
+		drain()
 		return nil
 	}
+}
+
+// defaultMaxResponseSize is the limit of [WithMaxResponseSize] when the
+// option is not used. It is far above any statement page or PDF the
+// APIs return and still keeps a runaway answer from taking the
+// process's memory.
+const defaultMaxResponseSize = 64 << 20
+
+// maxResponseSize returns the limit set by [WithMaxResponseSize], or
+// defaultMaxResponseSize.
+func (c *Client) maxResponseSize() int64 {
+	if c.maxBody <= 0 {
+		return defaultMaxResponseSize
+	}
+
+	return c.maxBody
+}
+
+// limitedReader reads at most limit bytes from r and then fails with
+// [ErrResponseTooLarge] if r has more. Unlike [io.LimitReader] it tells
+// a body of exactly limit bytes from a longer one.
+type limitedReader struct {
+	r     io.Reader
+	left  int64
+	limit int64
+}
+
+func (l *limitedReader) Read(p []byte) (int, error) {
+	if l.left <= 0 {
+		var probe [1]byte
+		n, err := l.r.Read(probe[:])
+		if n > 0 {
+			return 0, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, l.limit)
+		}
+
+		return 0, err
+	}
+	if int64(len(p)) > l.left {
+		p = p[:l.left]
+	}
+	n, err := l.r.Read(p)
+	l.left -= int64(n)
+
+	return n, err
+}
+
+// addPathPrefix puts the path of base in front of the path of u, which
+// was resolved against the scheme and host of base. Escaping is kept,
+// so an id escaped with url.PathEscape still reaches the server as one
+// segment.
+func addPathPrefix(u, base *url.URL) error {
+	prefix := strings.TrimSuffix(base.EscapedPath(), "/")
+	if prefix == "" {
+		return nil
+	}
+	escaped := prefix + u.EscapedPath()
+	p, err := url.PathUnescape(escaped)
+	if err != nil {
+		return fmt.Errorf("%w: base URL path: %v", ErrInvalidURL, err)
+	}
+	u.Path, u.RawPath = p, escaped
+
+	return nil
 }
 
 // isTransientStatus reports whether an HTTP status code is worth retrying.
