@@ -36,6 +36,17 @@
   Аргумент `ctx` конструкторів лишився для сумісності й не
   використовується. `KeyID()` до завантаження ключа повертає `""`.
 
+- **SDK не виконує переадресацій.** Endpoint-и monobank не
+  переадресовують, тож відповідь 3xx тепер повертається як помилка:
+  `monobank.APIError` (в `installment` — `installment.APIError`) зі
+  статусом 3xx. `monobank.WithHTTPClient`, `installment.WithHTTPClient`
+  і `monobank.WithHTTPDoer` з `*http.Client` зберігають копію
+  переданого клієнта з власним `CheckRedirect`; сам клієнт не
+  змінюється. `monobank.WithRoundTripper` теж не вмикає переадресацій.
+  `openbanking.NewMTLSHTTPClient` повертає клієнт без переадресацій.
+  Для `monobank.WithHTTPDoer` з іншим типом, ніж `*http.Client`,
+  політику переадресацій задає той, хто його передає.
+
 ### Added
 
 - **`Handler.Warm(ctx)` / `WebhookHandler.Warm(ctx)`** завантажують

@@ -142,8 +142,26 @@ func WithInsecureBaseURL(allow bool) Option {
 	return func(c *Client) { c.allowInsecureBaseURL = allow }
 }
 
-// WithHTTPClient installs a custom http.Client.
-func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.h = h } }
+// WithHTTPClient installs a custom http.Client. The client keeps a
+// copy of h with CheckRedirect replaced, and leaves h unchanged: the
+// API does not redirect, so the client does not follow redirects, and
+// a 3xx answer is returned as an [*APIError].
+func WithHTTPClient(h *http.Client) Option {
+	return func(c *Client) {
+		if h == nil {
+			c.h = nil
+
+			return
+		}
+		cp := *h
+		cp.CheckRedirect = noRedirect
+		c.h = &cp
+	}
+}
+
+// noRedirect is the CheckRedirect of the client's *http.Client: the
+// API does not redirect, so a request stops at the first answer.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // Client is the installment API client. Build one via [New].
 type Client struct {
@@ -180,7 +198,7 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 		return nil, ErrEmptySecret
 	}
 	c := &Client{
-		h:       &http.Client{Timeout: 30 * time.Second},
+		h:       &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
 		baseURL: BaseURLProduction,
 		storeID: storeID,
 		secret:  []byte(secret),

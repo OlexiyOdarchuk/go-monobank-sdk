@@ -353,7 +353,9 @@ const DefaultTimeout = 30 * time.Second
 
 // NewMTLSHTTPClient builds the *http.Client this API requires: one
 // that presents the QWAC client certificate during the TLS
-// handshake. Pass the result to [monobank.WithHTTPClient].
+// handshake. Pass the result to [monobank.WithHTTPClient]. The client
+// does not follow redirects; a 3xx answer comes back as a
+// [monobank.APIError].
 //
 // Authentication is the handshake — there is no token and no
 // Authorization header. A missing, expired or revoked certificate is
@@ -398,8 +400,13 @@ func NewMTLSHTTPClient(cfg MTLSConfig) (*http.Client, error) {
 		timeout = DefaultTimeout
 	}
 
-	return &http.Client{Transport: tr, Timeout: timeout}, nil
+	return &http.Client{Transport: tr, Timeout: timeout, CheckRedirect: noRedirect}, nil
 }
+
+// noRedirect is the CheckRedirect of the client [NewMTLSHTTPClient]
+// builds: the API does not redirect, so a request stops at the first
+// answer, which [monobank.Client] reports as an [monobank.APIError].
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // NewMTLSHTTPClientFromFiles is [NewMTLSHTTPClient] reading the PEMs
 // off disk. caFile may be empty, in which case the system trust store
