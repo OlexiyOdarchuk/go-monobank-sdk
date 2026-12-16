@@ -777,9 +777,11 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
   пауз: corporate-специфікація ліміту на виписку не задає).
 - `business.Client.ContactsAll` / `SearchContactsAll` — зарплатні
   контакти.
-- `business.Client.StatementAll` — виписка з курсором по часу; працює
-  за будь-якого порядку сторінок (специфікація описує `direction`
-  інакше, ніж спостерігалось раніше, і позначає його застарілим).
+- `business.Client.StatementAll` — виписка з курсором по часу від
+  старих операцій до нових (`direction=DOWN`, як у специфікації);
+  секунду, що не вмістилась у сторінку, дочитує однією сторінкою на 500,
+  а про секунду з 500 операціями й більше повідомляє помилкою
+  `business.ErrStatementOverflow`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
   списки підписок та їх платежів.
 
