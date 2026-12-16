@@ -366,3 +366,43 @@ func TestHandler_DedupContext_concurrentDuplicateRunsOnce(t *testing.T) {
 	assert.Equal(t, http.StatusOK, <-doneB)
 	assert.Equal(t, int32(1), d.count.Load())
 }
+
+// A failed Add must not let a waiting or later duplicate run OnEvent
+// again in this process.
+func TestHandler_DedupContext_addFailureDoesNotRerun(t *testing.T) {
+	cd := newCtxDeduper()
+	cd.addErr = errors.New("store down")
+	d := newDupHarnessWith(t, func() error { return nil }, cd)
+	doneA := d.serve(validPOST())
+	recv(t, d.entered)
+	doneB := d.serve(validPOST())
+	recv(t, d.waiting)
+	close(d.release)
+
+	assert.Equal(t, http.StatusOK, recv(t, doneA))
+	assert.Equal(t, http.StatusOK, recv(t, doneB))
+	assert.Equal(t, http.StatusOK, recv(t, d.serve(validPOST())), "a later delivery")
+	assert.Equal(t, int32(1), d.count.Load())
+}
+
+// Warm bounds its fetch by the caller's deadline, not by the 3 s of
+// the request path.
+func TestHandler_WarmUsesCallerDeadline(t *testing.T) {
+	got := make(chan time.Time, 1)
+	prov := funcKeyProvider(func(ctx context.Context) (*bank.ServerKey, error) {
+		d, _ := ctx.Deadline()
+		got <- d
+
+		return realKey(t), nil
+	})
+	h, err := NewHandler(context.Background(), Options{
+		Keys:    prov,
+		OnEvent: func(context.Context, *Response) error { return nil },
+	})
+	require.NoError(t, err)
+	want := time.Now().Add(time.Minute)
+	ctx, cancel := context.WithDeadline(context.Background(), want)
+	defer cancel()
+	require.NoError(t, h.Warm(ctx))
+	assert.True(t, want.Equal(recv(t, got)))
+}

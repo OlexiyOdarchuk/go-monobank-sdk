@@ -366,3 +366,41 @@ func TestWebhookHandler_DedupContext_concurrentDuplicateRunsOnce(t *testing.T) {
 	assert.Equal(t, http.StatusOK, <-doneB)
 	assert.Equal(t, int32(1), d.count.Load())
 }
+
+// A failed Add must not let a waiting or later duplicate run OnEvent
+// again in this process.
+func TestWebhookHandler_DedupContext_addFailureDoesNotRerun(t *testing.T) {
+	cd := newCtxDeduper()
+	cd.addErr = errors.New("store down")
+	d := newDupHarnessWith(t, func() error { return nil }, cd)
+	doneA := d.serve(d.request(t))
+	recv(t, d.entered)
+	doneB := d.serve(d.request(t))
+	recv(t, d.waiting)
+	close(d.release)
+
+	assert.Equal(t, http.StatusOK, recv(t, doneA))
+	assert.Equal(t, http.StatusOK, recv(t, doneB))
+	assert.Equal(t, http.StatusOK, recv(t, d.serve(d.request(t))), "a later delivery")
+	assert.Equal(t, int32(1), d.count.Load())
+}
+
+// Warm bounds its fetch by the caller's deadline, not by the 3 s of
+// the request path.
+func TestWebhookHandler_WarmUsesCallerDeadline(t *testing.T) {
+	signer := monobanktest.NewAcquiringWebhookSigner(t)
+	got := make(chan time.Time, 1)
+	prov := funcPubKeyProvider(func(ctx context.Context) (*ServerKey, error) {
+		d, _ := ctx.Deadline()
+		got <- d
+
+		return keyOf(signer), nil
+	})
+	h, err := NewWebhookHandler(context.Background(), WebhookHandlerOptions{Keys: prov, OnEvent: nopOnEvent})
+	require.NoError(t, err)
+	want := time.Now().Add(time.Minute)
+	ctx, cancel := context.WithDeadline(context.Background(), want)
+	defer cancel()
+	require.NoError(t, h.Warm(ctx))
+	assert.True(t, want.Equal(recv(t, got)))
+}

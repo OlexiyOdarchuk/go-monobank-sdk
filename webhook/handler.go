@@ -25,6 +25,12 @@ const DefaultMaxBodyBytes = 1 << 20
 // store from holding the request (and Mono's 5 s budget) indefinitely.
 const dedupAddTimeout = 2 * time.Second
 
+// unrecordedCapacity bounds the in-memory set of keys whose OnEvent
+// succeeded but whose DedupContext.Add failed. It only has to bridge
+// redeliveries to this process until the store records the key again,
+// so a small LRU is enough.
+const unrecordedCapacity = 1024
+
 // KeyProvider is anything that knows how to return the bank's current
 // public key. [bank.Client] implements it; in tests, plug in a fake.
 type KeyProvider interface {
@@ -105,6 +111,12 @@ type Options struct {
 	// and reports the error. Add runs on a context that the request
 	// ending does not cancel, bounded by 2 s.
 	//
+	// After a failed Add the handler remembers the key in memory (the
+	// last 1024 such keys), so later deliveries of it to this handler,
+	// including one already waiting for the first, are acknowledged
+	// without running OnEvent. Other processes, and this one after a
+	// restart, only see the store and may run OnEvent for it again.
+	//
 	// The cost of failing closed: Mono retries a personal webhook
 	// after 60 s and 600 s and then disables it, so a store outage of
 	// roughly 11 minutes or more can switch the webhook off; it then
@@ -136,8 +148,9 @@ type Options struct {
 // The key is loaded lazily: [NewHandler] does no network I/O, and the
 // first POST that needs the key fetches it (one fetch for concurrent
 // first requests, bounded by 3 s, retried no sooner than 5 s after a
-// failure). Call [Handler.Warm] to load it up front, for example to
-// fail at startup when the bank is unreachable.
+// failure). Calling [Handler.Warm] at startup is recommended: it fails
+// early when the bank is unreachable, and it keeps the key fetch out of
+// the first delivery's 5 s.
 //
 // Any answer other than 200 within 5 s counts as a failed delivery.
 // Per the spec Mono retries after 60 and 600 s, and if the third
@@ -153,6 +166,10 @@ type Handler struct {
 	opts         Options
 	maxBodyBytes int64
 	dedup        ContextDeduper // Dedup or DedupContext, nil if neither
+	// unrecorded holds ids whose OnEvent succeeded but whose
+	// DedupContext.Add failed, so this process does not run OnEvent
+	// for them again. Nil unless DedupContext is set.
+	unrecorded *MemoryDeduper
 
 	keys keycache.Cache[bank.ServerKey]
 	// inflight serializes deliveries that share a transaction id, so
@@ -175,8 +192,9 @@ var (
 // I/O: the bank key is fetched on the first POST that needs it. ctx is
 // not used and is kept for source compatibility.
 //
-// To fail at startup when the key cannot be fetched, call
-// [Handler.Warm] right after:
+// Calling [Handler.Warm] right after is recommended: it fails at
+// startup when the key cannot be fetched, and it keeps the fetch out of
+// the 5 s Mono gives the first delivery:
 //
 //	h, err := webhook.NewHandler(ctx, opts)
 //	if err != nil {
@@ -200,6 +218,9 @@ func NewHandler(_ context.Context, opts Options) (*Handler, error) {
 		maxBody = DefaultMaxBodyBytes
 	}
 	h := &Handler{opts: opts, maxBodyBytes: maxBody, dedup: opts.DedupContext}
+	if opts.DedupContext != nil {
+		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
+	}
 	if opts.Dedup != nil {
 		h.dedup = legacyDeduper{opts.Dedup}
 	}
@@ -210,8 +231,11 @@ func NewHandler(_ context.Context, opts Options) (*Handler, error) {
 // Warm loads the bank key if it is not loaded yet and returns the
 // fetch error, if any. It is a no-op once a key is cached. Unlike the
 // request path, Warm is not held back by the 5 s pause after a failed
-// fetch: it is an explicit call and always tries. The fetch itself is
-// bounded by 3 s; ctx can shorten the wait further.
+// fetch: it is an explicit call and always tries. Warm usually runs
+// at startup, outside any webhook's 5 s budget, so its fetch is bounded
+// by ctx's deadline, or by 10 s when ctx has none. A webhook request
+// that arrives meanwhile shares the fetch but waits for it no longer
+// than 3 s.
 func (h *Handler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
 		return ErrNilKeyProvider
@@ -328,8 +352,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // around it. With a deduper, deliveries that share a transaction id
 // are serialized within this process: a duplicate that arrives while
 // the first is still in OnEvent waits, then sees the id recorded and
-// acks without running OnEvent; if the first failed, the duplicate
-// runs it.
+// acks without running OnEvent. If the first one's OnEvent failed,
+// the duplicate runs it; if only recording the id failed, the
+// duplicate still acks without running it (see unrecorded).
 func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Response) {
 	id := event.Data.Transaction.ID
 	dedup := h.dedup
@@ -354,6 +379,12 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 		}
 		// Deferred so a panicking OnEvent still releases the id.
 		defer unlock()
+		if h.unrecorded != nil && h.unrecorded.Has(id) {
+			// OnEvent already succeeded here; only the store missed it.
+			w.WriteHeader(http.StatusOK)
+
+			return
+		}
 		seen, err := dedup.Has(r.Context(), id)
 		if err != nil {
 			// Fail closed: a retry from Mono later is better than a
@@ -386,6 +417,9 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 		cancel()
 		if err != nil {
 			h.reportError(fmt.Errorf("Dedup.Add: %w", err))
+			if h.unrecorded != nil {
+				h.unrecorded.Add(id)
+			}
 		}
 	}
 	w.WriteHeader(http.StatusOK)

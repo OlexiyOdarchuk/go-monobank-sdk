@@ -25,6 +25,12 @@ const DefaultMaxBodyBytes = 1 << 20
 // store from holding the request indefinitely.
 const dedupAddTimeout = 2 * time.Second
 
+// unrecordedCapacity bounds the in-memory set of keys whose OnEvent
+// succeeded but whose DedupContext.Add failed. It only has to bridge
+// redeliveries to this process until the store records the key again,
+// so a small LRU is enough.
+const unrecordedCapacity = 1024
+
 // PubKeyProvider is anything that can return the merchant's current
 // acquiring public key (the response of GET /api/merchant/pubkey).
 // *[Client] implements it; tests can plug in a fake.
@@ -86,6 +92,12 @@ type WebhookHandlerOptions struct {
 	// and reports the error. Add runs on a context that the request
 	// ending does not cancel, bounded by 2 s.
 	//
+	// After a failed Add the handler remembers the key in memory (the
+	// last 1024 such keys), so later deliveries of it to this handler,
+	// including one already waiting for the first, are acknowledged
+	// without running OnEvent. Other processes, and this one after a
+	// restart, only see the store and may run OnEvent for it again.
+	//
 	// The cost of failing closed: Mono retries an acquiring webhook up
 	// to three more times (the docs give no timing) and then stops, so
 	// a store outage that outlasts those retries loses the delivery;
@@ -127,9 +139,9 @@ type WebhookHandlerOptions struct {
 // The key is loaded lazily: [NewWebhookHandler] does no network I/O,
 // and the first POST that needs the key fetches it (one fetch for
 // concurrent first requests, bounded by 3 s, retried no sooner than
-// 5 s after a failure). Call [WebhookHandler.Warm] to load it up
-// front, for example to fail at startup when the key cannot be
-// fetched.
+// 5 s after a failure). Calling [WebhookHandler.Warm] at startup is
+// recommended: it fails early when the key cannot be fetched, and it
+// keeps the key fetch out of the first delivery.
 //
 // Mono retries any non-200 answer up to three more times, so every
 // rejection above is followed by redeliveries of the same body.
@@ -141,6 +153,10 @@ type WebhookHandler struct {
 	opts         WebhookHandlerOptions
 	maxBodyBytes int64
 	dedup        ContextDeduper // Dedup or DedupContext, nil if neither
+	// unrecorded holds keys whose OnEvent succeeded but whose
+	// DedupContext.Add failed, so this process does not run OnEvent
+	// for them again. Nil unless DedupContext is set.
+	unrecorded *MemoryDeduper
 
 	keys keycache.Cache[ecdsa.PublicKey]
 	// inflight serializes deliveries that share a DedupKey, so the
@@ -163,8 +179,9 @@ var (
 // does no network I/O: the merchant key is fetched on the first POST
 // that needs it. ctx is not used and is kept for source compatibility.
 //
-// To fail at startup when the key cannot be fetched, call
-// [WebhookHandler.Warm] right after:
+// Calling [WebhookHandler.Warm] right after is recommended: it fails
+// at startup when the key cannot be fetched, and it keeps the fetch
+// out of the first delivery:
 //
 //	h, err := acquiring.NewWebhookHandler(ctx, opts)
 //	if err != nil {
@@ -188,6 +205,9 @@ func NewWebhookHandler(_ context.Context, opts WebhookHandlerOptions) (*WebhookH
 		maxBody = DefaultMaxBodyBytes
 	}
 	h := &WebhookHandler{opts: opts, maxBodyBytes: maxBody, dedup: opts.DedupContext}
+	if opts.DedupContext != nil {
+		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
+	}
 	if opts.Dedup != nil {
 		h.dedup = legacyDeduper{opts.Dedup}
 	}
@@ -198,8 +218,11 @@ func NewWebhookHandler(_ context.Context, opts WebhookHandlerOptions) (*WebhookH
 // Warm loads the merchant key if it is not loaded yet and returns the
 // fetch error, if any. It is a no-op once a key is cached. Unlike the
 // request path, Warm is not held back by the 5 s pause after a failed
-// fetch: it is an explicit call and always tries. The fetch itself is
-// bounded by 3 s; ctx can shorten the wait further.
+// fetch: it is an explicit call and always tries. Warm usually runs
+// at startup, outside any webhook request, so its fetch is bounded
+// by ctx's deadline, or by 10 s when ctx has none. A webhook request
+// that arrives meanwhile shares the fetch but waits for it no longer
+// than 3 s.
 func (h *WebhookHandler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
 		return ErrNilKeyProvider
@@ -298,7 +321,9 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // around it. With a deduper, deliveries that share a [DedupKey] are
 // serialized within this process: a duplicate that arrives while the
 // first is still in OnEvent waits, then sees the key recorded and acks
-// without running OnEvent; if the first failed, the duplicate runs it.
+// without running OnEvent. If the first one's OnEvent failed, the
+// duplicate runs it; if only recording the key failed, the duplicate
+// still acks without running it (see unrecorded).
 func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *InvoiceStatusResponse) {
 	dkey := DedupKey(inv)
 	dedup := h.dedup
@@ -317,6 +342,12 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 		}
 		// Deferred so a panicking OnEvent still releases the key.
 		defer unlock()
+		if h.unrecorded != nil && h.unrecorded.Has(dkey) {
+			// OnEvent already succeeded here; only the store missed it.
+			w.WriteHeader(http.StatusOK)
+
+			return
+		}
 		seen, err := dedup.Has(r.Context(), dkey)
 		if err != nil {
 			// Fail closed: a retry from Mono later is better than a
@@ -348,6 +379,9 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 		cancel()
 		if err != nil {
 			h.reportError(fmt.Errorf("acquiring: Dedup.Add: %w", err))
+			if h.unrecorded != nil {
+				h.unrecorded.Add(dkey)
+			}
 		}
 	}
 	w.WriteHeader(http.StatusOK)
