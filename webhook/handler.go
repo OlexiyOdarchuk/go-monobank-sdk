@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sync"
-	"time"
-
-	"golang.org/x/sync/singleflight"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 )
 
 // DefaultMaxBodyBytes is the cap on webhook body size used when
@@ -19,12 +17,6 @@ import (
 // KB; 1 MiB leaves headroom and guards against OOM when an attacker
 // posts a gigabyte body to your webhook URL.
 const DefaultMaxBodyBytes = 1 << 20
-
-// minRefreshInterval is the minimum pause between calls to
-// /bank/sync to refresh the server key. Guards against DoS
-// amplification when an attacker floods the handler with POSTs that
-// have a random X-Key-Id.
-const minRefreshInterval = 30 * time.Second
 
 // KeyProvider is anything that knows how to return the bank's current
 // public key. [bank.Client] implements it; in tests, plug in a fake.
@@ -38,6 +30,13 @@ type Options struct {
 	// to load the current bank public key, and again whenever an
 	// incoming X-Key-Id stops matching the cached one (i.e. Mono
 	// rotated the key).
+	//
+	// Refreshes are coalesced (one call for a burst of concurrent
+	// requests) and throttled: after a successful call the next one
+	// may start 30 s later, after a failed one 5 s later. Each call is
+	// bounded by 3 s and is not cancelled when the request that
+	// started it goes away; a request stops waiting for it when the
+	// request's own context ends.
 	Keys KeyProvider
 
 	// OnEvent is required. It receives the verified and parsed
@@ -73,6 +72,15 @@ type Options struct {
 	// validly signed webhook once can re-send it after your
 	// restart, because Mono does not include a freshness token in
 	// the payload.
+	//
+	// Concurrent deliveries of the same transaction id are serialized
+	// within this Handler: the second waits (until its request context
+	// ends) for the first to finish, then checks Has again, so OnEvent
+	// runs once. This does not extend across processes: with several
+	// replicas behind a load balancer, two of them can still receive
+	// the same event at once and both run OnEvent. Make OnEvent
+	// idempotent, or use a deduper that can claim an id atomically
+	// across replicas, if that matters.
 	Dedup Deduper
 
 	// MaxBodyBytes is the upper bound on the webhook request body.
@@ -108,13 +116,10 @@ type Handler struct {
 	opts         Options
 	maxBodyBytes int64
 
-	mu  sync.RWMutex
-	key *bank.ServerKey
-
-	refreshGroup singleflight.Group
-
-	refreshMu     sync.Mutex
-	lastRefreshAt time.Time
+	keys keycache.Cache[bank.ServerKey]
+	// inflight serializes deliveries that share a transaction id, so
+	// the Dedup check, OnEvent and the Dedup record run as a unit.
+	inflight keylock.Map
 }
 
 // Handler configuration errors.
@@ -126,9 +131,9 @@ var (
 )
 
 // NewHandler validates opts and warms the key cache (it
-// synchronously fetches the server key via Keys.ServerKey). Pass a
-// non-cancelable context if you have no need to bound startup time
-// — the handler is not usable without the initial key.
+// synchronously fetches the server key via Keys.ServerKey). The fetch
+// is bounded by 3 s; ctx can shorten the wait further. The handler is
+// not usable without the initial key.
 func NewHandler(ctx context.Context, opts Options) (*Handler, error) {
 	if opts.Keys == nil {
 		return nil, ErrNilKeyProvider
@@ -141,7 +146,7 @@ func NewHandler(ctx context.Context, opts Options) (*Handler, error) {
 		maxBody = DefaultMaxBodyBytes
 	}
 	h := &Handler{opts: opts, maxBodyBytes: maxBody}
-	if err := h.refresh(ctx); err != nil {
+	if err := h.keys.Warm(ctx, h.fetchKey); err != nil {
 		return nil, fmt.Errorf("initial ServerKey fetch: %w", err)
 	}
 	return h, nil
@@ -150,67 +155,19 @@ func NewHandler(ctx context.Context, opts Options) (*Handler, error) {
 // KeyID returns the cached server-key identifier. Handy for
 // diagnostics/metrics (to see how often the key rotates).
 func (h *Handler) KeyID() string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if h.key == nil {
-		return ""
+	if k := h.keys.Get(); k != nil {
+		return k.ID
 	}
-	return h.key.ID
+
+	return ""
 }
 
-func (h *Handler) refresh(ctx context.Context) error {
-	sk, err := h.opts.Keys.ServerKey(ctx)
-	if err != nil {
-		return err
-	}
-	h.mu.Lock()
-	h.key = sk
-	h.mu.Unlock()
-	return nil
-}
-
-// refreshCoalesced runs refresh, coalescing parallel calls via
-// singleflight (one hit to /bank/sync per burst of concurrent
-// requests) and throttling the frequency to [minRefreshInterval]
-// (guards against DoS amplification when an attacker posts with a
-// random X-Key-Id).
-//
-// The internal double-check on lastRefreshAt protects against a
-// race: when singleflight finishes one Do function and a second
-// wave of goroutines has already cleared the outer throttle check
-// and entered Do, the second fn notices lastRefreshAt is fresh and
-// exits immediately without another call to ServerKey().
-func (h *Handler) refreshCoalesced(ctx context.Context) error {
-	h.refreshMu.Lock()
-	if time.Since(h.lastRefreshAt) < minRefreshInterval {
-		h.refreshMu.Unlock()
-		return nil
-	}
-	h.refreshMu.Unlock()
-
-	_, err, _ := h.refreshGroup.Do("refresh", func() (any, error) {
-		h.refreshMu.Lock()
-		if time.Since(h.lastRefreshAt) < minRefreshInterval {
-			h.refreshMu.Unlock()
-			return nil, nil
-		}
-		h.refreshMu.Unlock()
-
-		if e := h.refresh(ctx); e != nil {
-			return nil, e
-		}
-		h.refreshMu.Lock()
-		h.lastRefreshAt = time.Now()
-		h.refreshMu.Unlock()
-		return nil, nil
-	})
-	return err
+func (h *Handler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
+	return h.opts.Keys.ServerKey(ctx)
 }
 
 func (h *Handler) currentKey() *bank.ServerKey {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.key
+	return h.keys.Get()
 }
 
 // ServeHTTP implements http.Handler — the full webhook-ingest logic:
@@ -251,8 +208,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if incomingKeyID := r.Header.Get("X-Key-Id"); incomingKeyID != "" && incomingKeyID != key.ID {
-		if err := h.refreshCoalesced(r.Context()); err != nil {
-			h.reportError(fmt.Errorf("refresh ServerKey on X-Key-Id mismatch: %w", err))
+		if rerr := h.keys.Refresh(r.Context(), h.fetchKey); rerr != nil {
+			h.reportError(fmt.Errorf("refresh ServerKey on X-Key-Id mismatch: %w", rerr))
 		} else if k := h.currentKey(); k != nil {
 			key = k
 		}
@@ -277,7 +234,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.deliver(w, r, event)
+}
+
+// deliver runs OnEvent for a verified event, consulting Dedup around
+// it. With a deduper, deliveries that share a transaction id are
+// serialized within this process: a duplicate that arrives while the
+// first is still in OnEvent waits, then sees the id recorded and acks
+// without running OnEvent; if the first failed, the duplicate runs it.
+func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Response) {
 	id := event.Data.Transaction.ID
+	dedup := h.opts.Dedup
 	if id == "" {
 		// The spec gives every statement item an id, but nothing
 		// guarantees it is non-empty on the wire. Without an ID dedup
@@ -286,9 +253,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// write to a fallback dedup key based on a hash of the body —
 		// and continue as for any other event.
 		h.reportError(errors.New("webhook: empty Transaction.ID, dedup skipped"))
-	} else if h.opts.Dedup != nil && h.opts.Dedup.Has(id) {
-		w.WriteHeader(http.StatusOK)
-		return
+		dedup = nil
+	}
+
+	if dedup != nil {
+		unlock, err := h.inflight.Lock(r.Context(), id)
+		if err != nil {
+			h.reportError(fmt.Errorf("wait for a concurrent delivery of the same event: %w", err))
+			http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)
+
+			return
+		}
+		// Deferred so a panicking OnEvent still releases the id.
+		defer unlock()
+		if dedup.Has(id) {
+			w.WriteHeader(http.StatusOK)
+
+			return
+		}
 	}
 
 	if err := h.opts.OnEvent(r.Context(), event); err != nil {
@@ -299,8 +281,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "callback failed", http.StatusInternalServerError)
 		return
 	}
-	if h.opts.Dedup != nil {
-		h.opts.Dedup.Add(id)
+	if dedup != nil {
+		dedup.Add(id)
 	}
 	w.WriteHeader(http.StatusOK)
 }

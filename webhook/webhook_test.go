@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 )
 
 // Test vector captured from a real mono personal-API webhook (a jar top-up).
@@ -372,6 +373,7 @@ func TestHandler_keyRotation(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
+	useFakeClock(h) // the constructor's fetch opened a throttle window
 	assert.Equal(t, int32(1), prov.calls.Load())
 	assert.Equal(t, "stale", h.KeyID())
 
@@ -459,6 +461,7 @@ func TestHandler_refreshSingleflight(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
+	useFakeClock(h) // the constructor's fetch opened a throttle window
 	require.Equal(t, int32(1), prov.calls.Load())
 
 	prov.key = &bank.ServerKey{ID: testServerKeyID, PubKey: pub}
@@ -483,7 +486,7 @@ func TestHandler_refreshSingleflight(t *testing.T) {
 }
 
 // повторні запити з невідомим X-Key-Id у короткому вікні
-// мають дросселюватися (minRefreshInterval).
+// мають дросселюватися (keycache.RefreshInterval).
 func TestHandler_refreshThrottled(t *testing.T) {
 	pub := testServerPubKey(t)
 	prov := &fakeKeyProvider{key: &bank.ServerKey{ID: "stale", PubKey: pub}}
@@ -492,6 +495,7 @@ func TestHandler_refreshThrottled(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
+	useFakeClock(h) // the constructor's fetch opened a throttle window
 	// initial = 1
 	prov.key = &bank.ServerKey{ID: testServerKeyID, PubKey: pub}
 
@@ -503,11 +507,11 @@ func TestHandler_refreshThrottled(t *testing.T) {
 	callsAfterFirst := prov.calls.Load()
 
 	// Immediate second mismatch with a different bogus id — must be
-	// throttled (lastRefreshAt < minRefreshInterval).
+	// throttled (lastRefreshAt < keycache.RefreshInterval).
 	w2 := httptest.NewRecorder()
 	h.ServeHTTP(w2, signedPOST(testWebhookBody, testWebhookSign, "yet-another-id"))
 	assert.Equal(t, callsAfterFirst, prov.calls.Load(),
-		"second mismatch within %s must be throttled", minRefreshInterval)
+		"second mismatch within %s must be throttled", keycache.RefreshInterval)
 }
 
 // Handler{} без NewHandler (nil-key) не повинен NPE-ити; має
