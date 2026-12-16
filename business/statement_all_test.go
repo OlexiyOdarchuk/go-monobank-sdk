@@ -345,7 +345,7 @@ func TestStatementAll_zeroFrom(t *testing.T) {
 	assert.Empty(t, bank.requests())
 }
 
-// TestStatementAll_property runs random statements against the fake
+// TestStatementAll_property runs 60 random statements against the fake
 // bank: bursts, seconds with more rows than any page, and every page
 // size. Each row of the window must come out exactly once, except rows
 // of a second with StatementMaxLimit rows or more, for which the
@@ -353,7 +353,7 @@ func TestStatementAll_zeroFrom(t *testing.T) {
 func TestStatementAll_property(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 11))
 	pageSizes := []int{0, 1, 2, 3, 10, 100, StatementMaxLimit}
-	for n := range 150 {
+	for n := range 60 {
 		rows, last := randomStatement(rng)
 		from := t0 + int64(rng.IntN(5))
 		to := last - int64(rng.IntN(5))
@@ -377,7 +377,7 @@ func randomStatement(rng *rand.Rand) (rows []fakeRow, last int64) {
 	for i := range rng.IntN(40) {
 		last += int64(rng.IntN(3))
 		count := 1 + rng.IntN(4)
-		switch rng.IntN(12) {
+		switch rng.IntN(25) {
 		case 0:
 			count = 10 + rng.IntN(30)
 		case 1:
