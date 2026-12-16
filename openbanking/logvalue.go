@@ -1,8 +1,11 @@
 package openbanking
 
 import (
+	"fmt"
 	"log/slog"
 	"strings"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // Open Banking payloads are made almost entirely of other people's
@@ -71,6 +74,10 @@ func (p PSU) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [PSU.LogValue] gives slog.
+func (p PSU) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogValue()) }
+
 // LogValue implements [slog.LogValuer], hiding the IBAN.
 func (a AccountReference) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -80,6 +87,10 @@ func (a AccountReference) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [AccountReference.LogValue] gives slog.
+func (a AccountReference) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
+
 // LogValue implements [slog.LogValuer], hiding the IBAN.
 func (a PaymentAccountReference) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -87,6 +98,10 @@ func (a PaymentAccountReference) LogValue() slog.Value {
 		slog.String("currency", a.Currency),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [PaymentAccountReference.LogValue] gives slog.
+func (a PaymentAccountReference) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
 
 // LogValue implements [slog.LogValuer], hiding the IBAN. ResourceID
 // is an opaque bank-side handle, so it stays readable — it is what
@@ -101,10 +116,18 @@ func (a AccountDetails) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [AccountDetails.LogValue] gives slog.
+func (a AccountDetails) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
+
 // LogValue implements [slog.LogValuer], masking the counterparty.
 func (p Party) LogValue() slog.Value {
 	return slog.GroupValue(slog.String("name", maskName(p.Name)))
 }
+
+// Format prints, for every verb, the masked view that
+// [Party.LogValue] gives slog.
+func (p Party) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. Both the beneficiary's name
 // and their taxpayer/company id identify a real party.
@@ -115,6 +138,10 @@ func (c Creditor) LogValue() slog.Value {
 		slog.String("creditorIdType", string(c.CreditorIDType)),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [Creditor.LogValue] gives slog.
+func (c Creditor) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. The counterparties go through
 // their own redaction and the payment purpose is reduced to its
@@ -141,6 +168,10 @@ func (t Transaction) LogValue() slog.Value {
 	}
 	return slog.GroupValue(attrs...)
 }
+
+// Format prints, for every verb, the masked view that
+// [Transaction.LogValue] gives slog.
+func (t Transaction) Format(f fmt.State, verb rune) { redact.Format(f, verb, t.LogValue()) }
 
 // AccountList is the result of [Client.Accounts].
 type AccountList []AccountDetails
@@ -193,6 +224,10 @@ func (a Account) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [Account.LogValue] gives slog.
+func (a Account) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
+
 // LogValue implements [slog.LogValuer].
 func (a AccountAccessRights) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -200,6 +235,10 @@ func (a AccountAccessRights) LogValue() slog.Value {
 		slog.Any("rights", a.Rights),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [AccountAccessRights.LogValue] gives slog.
+func (a AccountAccessRights) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. Only how many accounts were
 // asked for in each family — the IBANs themselves add nothing to a
@@ -213,6 +252,10 @@ func (a AccountAccess) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [AccountAccess.LogValue] gives slog.
+func (a AccountAccess) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
+
 // LogValue implements [slog.LogValuer].
 func (r CreateConsentRequest) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -223,6 +266,10 @@ func (r CreateConsentRequest) LogValue() slog.Value {
 		slog.Int("frequencyPerDay", r.FrequencyPerDay),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [CreateConsentRequest.LogValue] gives slog.
+func (r CreateConsentRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // LogValue implements [slog.LogValuer].
 func (c Consent) LogValue() slog.Value {
@@ -235,6 +282,10 @@ func (c Consent) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [Consent.LogValue] gives slog.
+func (c Consent) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
+
 // LogValue implements [slog.LogValuer].
 func (o InitiationOptions) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -243,10 +294,18 @@ func (o InitiationOptions) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [InitiationOptions.LogValue] gives slog.
+func (o InitiationOptions) Format(f fmt.State, verb rune) { redact.Format(f, verb, o.LogValue()) }
+
 // LogValue implements [slog.LogValuer].
 func (r AccountsResponse) LogValue() slog.Value {
 	return slog.GroupValue(slog.Int("accounts", len(r.Accounts)))
 }
+
+// Format prints, for every verb, the masked view that
+// [AccountsResponse.LogValue] gives slog.
+func (r AccountsResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // LogValue implements [slog.LogValuer].
 func (r BalancesResponse) LogValue() slog.Value {
@@ -255,6 +314,10 @@ func (r BalancesResponse) LogValue() slog.Value {
 		slog.Int("balances", len(r.Balances)),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [BalancesResponse.LogValue] gives slog.
+func (r BalancesResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. Transactions is nil on a page
 // with no entries, so the count is read defensively.
@@ -269,10 +332,18 @@ func (r TransactionsResponse) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [TransactionsResponse.LogValue] gives slog.
+func (r TransactionsResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
 // LogValue implements [slog.LogValuer].
 func (r AccountReport) LogValue() slog.Value {
 	return slog.GroupValue(slog.Int("booked", len(r.Booked)))
 }
+
+// Format prints, for every verb, the masked view that
+// [AccountReport.LogValue] gives slog.
+func (r AccountReport) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // LogValue implements [slog.LogValuer].
 func (r CreatePaymentRequest) LogValue() slog.Value {
@@ -284,6 +355,10 @@ func (r CreatePaymentRequest) LogValue() slog.Value {
 		slog.String("currency", r.InstructedAmount.Currency),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [CreatePaymentRequest.LogValue] gives slog.
+func (r CreatePaymentRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // LogValue implements [slog.LogValuer].
 func (p Payment) LogValue() slog.Value {
@@ -297,6 +372,10 @@ func (p Payment) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [Payment.LogValue] gives slog.
+func (p Payment) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogValue()) }
+
 // LogValue implements [slog.LogValuer]. PSUIPAddress is the
 // customer's own IP — personal data in its own right — and it sits
 // here as a plain field rather than inside [PSU], so it needs its own
@@ -308,6 +387,10 @@ func (o AccountOptions) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [AccountOptions.LogValue] gives slog.
+func (o AccountOptions) Format(f fmt.State, verb rune) { redact.Format(f, verb, o.LogValue()) }
+
 // LogValue implements [slog.LogValuer].
 func (o AccountsOptions) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -315,6 +398,10 @@ func (o AccountsOptions) LogValue() slog.Value {
 		slog.Bool("withBalance", o.WithBalance),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [AccountsOptions.LogValue] gives slog.
+func (o AccountsOptions) Format(f fmt.State, verb rune) { redact.Format(f, verb, o.LogValue()) }
 
 // LogValue implements [slog.LogValuer].
 func (o TransactionsOptions) LogValue() slog.Value {
@@ -326,6 +413,10 @@ func (o TransactionsOptions) LogValue() slog.Value {
 		slog.Bool("pageIDSet", o.PageID != ""),
 	)
 }
+
+// Format prints, for every verb, the masked view that
+// [TransactionsOptions.LogValue] gives slog.
+func (o TransactionsOptions) Format(f fmt.State, verb rune) { redact.Format(f, verb, o.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. The request carries a named
 // contact person with their phone and email, plus the company code —
@@ -341,6 +432,10 @@ func (r CertificateRequest) LogValue() slog.Value {
 	)
 }
 
+// Format prints, for every verb, the masked view that
+// [CertificateRequest.LogValue] gives slog.
+func (r CertificateRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
 // LogValue implements [slog.LogValuer]. An SCA redirect URL may carry
 // a single-use authorisation parameter; whoever reads it from a log
 // could reach the confirmation screen before the customer does. The
@@ -348,6 +443,10 @@ func (r CertificateRequest) LogValue() slog.Value {
 func (h Href) LogValue() slog.Value {
 	return slog.GroupValue(slog.Bool("hrefSet", h.Href != ""))
 }
+
+// Format prints, for every verb, the masked view that
+// [Href.LogValue] gives slog.
+func (h Href) Format(f fmt.State, verb rune) { redact.Format(f, verb, h.LogValue()) }
 
 // LogValue implements [slog.LogValuer], keeping the SCA links out of
 // the log for the reason given on [Href.LogValue].
@@ -358,4 +457,10 @@ func (r StartAuthorisationResponse) LogValue() slog.Value {
 		slog.Bool("scaRedirectSet", r.Links.SCARedirect != nil),
 		slog.Bool("scaStatusLinkSet", r.Links.SCAStatus != nil),
 	)
+}
+
+// Format prints, for every verb, the masked view that
+// [StartAuthorisationResponse.LogValue] gives slog.
+func (r StartAuthorisationResponse) Format(f fmt.State, verb rune) {
+	redact.Format(f, verb, r.LogValue())
 }
