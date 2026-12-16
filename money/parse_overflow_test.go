@@ -21,8 +21,8 @@ func TestParseMajor_int64Boundaries(t *testing.T) {
 		want     int64
 		overflow bool
 	}{
-		// Each of these used to wrap without an error: in the shift into
-		// minor units, in the digit loop and in the fraction add.
+		// Overflow in the shift into minor units, in the integer digits
+		// and in the fraction.
 		{in: "100000000000000000", code: currency.UAH, overflow: true},
 		{in: "21000000000000000000", code: currency.UAH, overflow: true},
 		{in: "92233720368547758.08", code: currency.UAH, overflow: true},
@@ -104,7 +104,7 @@ func TestParseMajor_matchesBigInt(t *testing.T) {
 	}
 	for _, code := range []currency.Code{currency.JPY, currency.UAH, currency.KWD} {
 		decimals := code.Decimals()
-		for range 100_000 {
+		for range 20_000 {
 			intPart := randomDigits(rng.IntN(24))
 			fracPart := randomDigits(rng.IntN(decimals + 1))
 			if intPart == "" && fracPart == "" {

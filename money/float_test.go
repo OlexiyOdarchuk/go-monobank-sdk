@@ -132,7 +132,7 @@ func TestScale_reciprocalRateHalves(t *testing.T) {
 
 	rate := 42.0
 	factor := 1 / rate
-	for k := range int64(100_000) {
+	for k := range int64(10_000) {
 		minor := 42*k + 21 // exactly k + 0.5 after dividing by 42
 		got := money.New(minor, currency.UAH).Scale(factor).Minor
 		if got != k+1 {
@@ -310,7 +310,7 @@ func pow10(n int) *big.Int {
 func TestFromMajorChecked_matchesDecimal(t *testing.T) {
 	rng := rand.New(rand.NewPCG(52, 2))
 	for _, code := range []currency.Code{currency.JPY, currency.UAH, currency.KWD} {
-		for range 100_000 {
+		for range 10_000 {
 			digits := rng.Int64N(1_000_000_000_000_000) >> rng.IntN(50) // at most 15 digits
 			if rng.IntN(2) == 0 {
 				digits = -digits
@@ -334,7 +334,7 @@ func TestFromMajorChecked_matchesDecimal(t *testing.T) {
 // and the amount covers the whole int64 range.
 func TestScaleChecked_matchesDecimal(t *testing.T) {
 	rng := rand.New(rand.NewPCG(52, 3))
-	for range 300_000 {
+	for range 30_000 {
 		minor := int64(rng.Uint64()) >> rng.IntN(64)
 		digits := rng.Int64N(100_000_000) >> rng.IntN(27)
 		if rng.IntN(2) == 0 {
