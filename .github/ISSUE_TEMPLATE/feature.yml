@@ -1,0 +1,39 @@
+name: Пропозиція
+description: Нова можливість SDK або endpoint monobank, якого бракує.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Що і навіщо
+      description: >-
+        Що ви намагаєтеся зробити і чому наявний API цього не дозволяє. Конкретний
+        приклад корисніший за готове рішення.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Задум
+      description: >-
+        Необов'язково. Як це могло б працювати, як виглядав би виклик, які варіанти
+        ви розглянули і чому відкинули.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Критерії приймання
+      description: Необов'язково. За чим буде видно, що це зроблено.
+      placeholder: |
+        - [ ] ...
+  - type: textarea
+    id: where
+    attributes:
+      label: Де дивитися
+      description: >-
+        Необов'язково. Розділ документації monobank, пакет або файли в SDK, схожий
+        наявний метод.
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Залежності
+      description: Необов'язково. Номери issue, які мають бути зроблені раніше.

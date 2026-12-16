@@ -1,0 +1,58 @@
+name: Помилка
+description: Щось ламається або поводиться не так, як описано в документації.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Що сталося
+      description: >-
+        Який метод ви викликали, чого чекали і що сталося натомість. Спершу приберіть
+        токени, ключі, IBAN, імена та інші приватні дані. Вразливість не описуйте тут:
+        для неї є приватний звіт.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Як відтворити
+      description: >-
+        Мінімальний приклад коду, замість токенів і секретів - заглушки. Якщо проблема
+        в Покупці частинами, спробуйте відтворити її на sandbox
+        (`u2-demo-ext.mono.st4g3.com`).
+      render: go
+  - type: input
+    id: version
+    attributes:
+      label: Версії
+      description: Версія `go-monobank-sdk` з `go.mod` (або коміт), версія Go та ОС.
+      placeholder: v2.3.0, go1.26.2, linux/amd64
+    validations:
+      required: true
+  - type: dropdown
+    id: api
+    attributes:
+      label: API або пакет
+      options:
+        - personal
+        - corporate
+        - business
+        - acquiring
+        - installment
+        - openbanking
+        - jar
+        - bank
+        - webhook
+        - otelmonobank
+        - інше
+    validations:
+      required: true
+  - type: textarea
+    id: response
+    attributes:
+      label: Помилка, відповідь або логи
+      description: >-
+        Текст помилки і, якщо є, HTTP-відповідь. `monobank.WithLogger` на рівні Debug пише
+        метод, URL, статус і тривалість запиту; в URL може бути id рахунку. Приберіть
+        токени та приватні дані.
+      render: text

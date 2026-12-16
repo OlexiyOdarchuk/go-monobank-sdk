@@ -1,0 +1,183 @@
+# AGENTS.md
+
+Instructions for AI coding agents (Claude Code, Codex, Cursor and others) working in this
+repository. People should read [CONTRIBUTING.md](CONTRIBUTING.md) (in Ukrainian); it has
+the reasons. This file is the short, imperative version.
+
+The person who runs you owns the change. They must understand it, check it and be able to
+explain it. Work so that they can: small steps, plain code, honest reports.
+
+## What this is
+
+An unofficial Go SDK for the public monobank APIs: personal, corporate (providers,
+monoKEP), business (corp-api for legal entities), acquiring, Покупка частинами
+(installment), Open Banking and public jars, plus webhook verification. Go 1.26, module
+`github.com/OlexiyOdarchuk/go-monobank-sdk/v2`, licence MIT.
+
+## Project map
+
+| Path | What it is |
+|---|---|
+| `.` (package `monobank`) | Shared HTTP client: options, retries, rate limits, hooks, `APIError`. |
+| `auth/` | `Authorizer` interface, personal token, corporate ECDSA signing. |
+| `bank/` | Public rates and bank key; models and statement paging shared by personal and corporate. |
+| `personal/` | Personal Open API. |
+| `corporate/` | Corporate Open API, including monoKEP. |
+| `business/` | corp-api for legal entities. |
+| `acquiring/` | Acquiring (`/api/merchant/*`), its webhook handler, polling, reconciliation. |
+| `installment/` | Покупка частинами and its callback verification. Has its own HTTP client. |
+| `openbanking/` | Open Banking (PSD2) over mTLS. |
+| `jar/` | Public jar lookups. Has its own HTTP client. |
+| `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
+| `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
+| `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
+| `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
+| `examples/` | Runnable programs, part of the root module. |
+| `scripts/check-spec-drift.py` | Compares monobank's published specs with the hashes in `testdata/spec-checksums.json`. |
+
+## Before you write code
+
+1. Read the issue, then [ARCHITECTURE.md](ARCHITECTURE.md), then the godoc and tests of
+   the package you change. The godoc records where monobank's docs are silent or wrong
+   and what the SDK does about it; do not guess the design from names.
+2. The published spec is the contract. `SOURCES` in `scripts/check-spec-drift.py` has the
+   URL of each one. For acquiring also read <https://monobank.ua/api-docs/acquiring>: it
+   is newer than the pinned ReDoc page, and the script cannot watch it. `jar` has no
+   published spec.
+3. Copy exact names (paths, headers, JSON fields, enum values) from the spec, not from
+   memory. If the spec, the code and the issue disagree, say so in the pull request; do
+   not pick silently.
+4. To learn whether a spec has changed, run `python3 scripts/check-spec-drift.py`. It
+   needs the network, downloads each source, hashes it and compares the hash with
+   `testdata/spec-checksums.json`; exit code 1 means a spec changed or could not be
+   read. It does not save the specs. A weekly workflow runs it; pull request CI does not.
+   `--update` rewrites the pins: run it only after the affected package is checked
+   against the new spec, and read the diff, because a source that failed to download is
+   dropped from the file.
+
+## Rules
+
+- `v2` is published. Removing or renaming an exported identifier, or changing a
+  signature, breaks users: that is the maintainer's decision.
+- A new endpoint method also goes into the package's `API` interface (`api.go`, where the
+  package has one). That breaks users' own implementations of the interface, so say it
+  in the pull request and in `CHANGELOG.md`.
+- Methods that do I/O take `context.Context` first.
+- Return errors, do not panic. Wrap with `%w` and keep `errors.Is` / `errors.As` working
+  against `*monobank.APIError` and its sentinels.
+- HTTP goes through the embedded `monobank.Client` wherever the package has one. Escape
+  caller-supplied identifiers in URL paths.
+- Do not make a request retryable if repeating it is not safe: `POST` and `PATCH` are
+  retried only with an `Idempotency-Key` header or `WithUnsafeRetries`.
+- Amounts are integer minor units (`money.Money`; `installment.Money` in installment).
+  A decimal from the wire is converted once, at the boundary.
+- Values the bank may extend (statuses, types) are string types: a new value must still
+  decode.
+- Verify a webhook or callback signature over the raw body before trusting the body.
+- Never add tokens, keys or personal data to logs. Types that hold them implement
+  `slog.LogValuer` and mask them; a new such type or field does too.
+- Godoc and code comments are in English. An endpoint method links the official docs.
+  Comments say why, not what.
+- A new public method has a happy-path and an error-path test. A bug fix has a test that
+  fails without it. Unit tests use a fake server (`httptest` or `monobanktest`), never
+  the network.
+- Live tests have `//go:build integration`. Never set the opt-in variables of the tests
+  that move money or delete data (listed in
+  [CONTRIBUTING.md](CONTRIBUTING.md#інтеграційні-тести)). Never commit credentials.
+- A new dependency is agreed in the issue first.
+- A change users will notice gets a line in `CHANGELOG.md` under `[Unreleased]`, in
+  Ukrainian like the rest of the file.
+
+## Commands
+
+`otelmonobank/` is a separate module: `./...` from the root does not include it. CI tests
+each module with `GOWORK=off`, so do the same.
+
+While working, check only the packages you changed. For example, for `acquiring`:
+
+```sh
+gofmt -l acquiring
+GOWORK=off go vet ./acquiring/...
+GOWORK=off go test -race ./acquiring/...
+```
+
+For `otelmonobank`:
+
+```sh
+(cd otelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)
+```
+
+Once before you say you are done, everything CI runs:
+
+```sh
+gofmt -l .   # must print nothing
+GOWORK=off go vet ./...
+GOWORK=off go build ./examples/...
+GOWORK=off go test -race -coverprofile=coverage.txt ./...
+(cd otelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)
+GOWORK=off go test -count=10 -race -timeout=300s ./...   # job race-stress
+govulncheck ./... && (cd otelmonobank && govulncheck ./...)   # job govulncheck, allowed to fail
+```
+
+CodeQL also runs on every pull request, on GitHub only. `make ci` is a shorter check
+(gofmt, vet and race tests of the root module), not the whole list.
+
+golangci-lint is not part of CI, and `main` has old findings. To see only yours:
+`golangci-lint run --new-from-merge-base=origin/main`.
+
+If you could not run a check, say which one in your report. Never say a check passed that
+you did not run. Say "CI is green" only after every job of every workflow has passed.
+
+## How to work
+
+1. One issue, one branch, one pull request. Branch names start with the kind of work:
+   `fix/`, `feat/`, `docs/`, `ci/`.
+2. Commit subjects are imperative and at most 70 characters. No `Co-Authored-By` trailer:
+   AI use is stated in the pull request.
+3. Pull request description: the template's headings, a few hundred words at most. "AI
+   tools" names the tool, what it wrote, and how it was checked.
+4. An independent review is a separate agent or a new session reading the diff from a
+   clean checkout. The same agent rereading its own work, or a fork of it, is not one.
+5. Do not merge. The maintainer decides when a pull request is merged.
+6. A problem you find outside the issue: report it so it becomes its own issue; do not
+   fix it on the side. A security problem goes only the way [SECURITY.md](SECURITY.md)
+   says, never into a public issue or pull request.
+
+## Working with subagents
+
+For a session that splits the work between agents.
+
+1. A new project or a noticeable feature starts with a short design note agreed with the
+   maintainer, before any code.
+2. An agent does each branch in its own git worktree and opens a pull request. It does
+   not merge. Branches worked on in parallel must not touch the same files.
+3. Pick the model by the task:
+   - **Sonnet** for mechanical work: docs, merges and conflicts, fixes from a ready review
+     list, renames, tests from a list, small functions with a clear note.
+   - **Opus** for design notes, reviews and complex code: concurrency, security,
+     signature verification, protocols.
+4. A task brief copies exact names (APIs, fields, paths) from the agreed note or the spec,
+   never from memory.
+5. One independent review per branch: a separate Opus agent, from a clean clone,
+   read-only. Not the author agent and not a fork of it. Review fixes go back to the same
+   author agent. A second review only after serious fixes.
+6. The line about the independent review in the pull request description is added by the
+   orchestrating session, after the review. The author agent does not write it.
+7. The full check ("Commands" above) runs once, at the end of a branch. A pull request is
+   merged (by the maintainer, or by a session the maintainer told to merge) only after
+   every CI job has passed. Say "CI is green" only after checking all of them.
+8. A review finding that needs a maintainer decision (public API, wire behavior, security,
+   scope) goes to the maintainer as options with a recommendation. A problem outside the
+   pull request's scope becomes its own issue, except a security problem, which follows
+   [SECURITY.md](SECURITY.md).
+9. Design and architecture docs describe how things are now. Update them in the same
+   branch as the code.
+10. Commits have no `Co-Authored-By` trailer.
+
+## Finding work
+
+Start with issues labelled `good first issue` and `help wanted`. An issue is taken when it
+has an assignee or an open pull request that says `Fixes #N`. Never start an issue
+labelled `blocked`: it builds on issues that are not closed yet. Issues labelled
+`needs decision` wait for the maintainer; `feedback wanted` collects votes before anyone
+starts.
