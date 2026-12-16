@@ -110,8 +110,8 @@ func (c ClientInfo) LogValue() slog.Value {
 	)
 }
 
-// Format prints the same masked view as [ClientInfo.LogValue] for every
-// verb.
+// Format prints, for every verb, the masked view that
+// [ClientInfo.LogValue] gives slog.
 func (c ClientInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for a single ManagedClient.
@@ -126,8 +126,8 @@ func (m ManagedClient) LogValue() slog.Value {
 	)
 }
 
-// Format prints the same masked view as [ManagedClient.LogValue] for every
-// verb.
+// Format prints, for every verb, the masked view that
+// [ManagedClient.LogValue] gives slog.
 func (m ManagedClient) Format(f fmt.State, verb rune) { redact.Format(f, verb, m.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for a single Account, hiding
@@ -147,8 +147,8 @@ func (a Account) LogValue() slog.Value {
 	)
 }
 
-// Format prints the same masked view as [Account.LogValue] for every
-// verb.
+// Format prints, for every verb, the masked view that
+// [Account.LogValue] gives slog.
 func (a Account) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
 
 // maskName keeps the first character and turns the rest into stars,
@@ -339,8 +339,8 @@ func (t Transaction) LogValue() slog.Value {
 	)
 }
 
-// Format prints the same masked view as [Transaction.LogValue] for every
-// verb.
+// Format prints, for every verb, the masked view that
+// [Transaction.LogValue] gives slog.
 func (t Transaction) Format(f fmt.State, verb rune) { redact.Format(f, verb, t.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for the slice — see
@@ -367,8 +367,8 @@ func (j Jar) LogValue() slog.Value {
 	)
 }
 
-// Format prints the same masked view as [Jar.LogValue] for every
-// verb.
+// Format prints, for every verb, the masked view that
+// [Jar.LogValue] gives slog.
 func (j Jar) Format(f fmt.State, verb rune) { redact.Format(f, verb, j.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for the slice, for the same
