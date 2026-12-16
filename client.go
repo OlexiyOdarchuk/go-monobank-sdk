@@ -178,8 +178,12 @@ func truncate(b []byte, n int) string {
 // construct this type directly — use the sub-package factories
 // ([personal.New], [bank.New] etc.).
 type Client struct {
-	http    HTTPDoer
-	auth    auth.Authorizer
+	http HTTPDoer
+	// auth points to the interface rather than holding it: fmt does
+	// not call methods on unexported fields, and it prints a pointer
+	// to an interface as an address for every verb, so a client that
+	// is printed does not show the token or key the authorizer holds.
+	auth    *auth.Authorizer
 	baseURL *url.URL
 	retry   retryPolicy
 	limiter RateLimiter
@@ -652,8 +656,8 @@ func addPathPrefix(u, base *url.URL) error {
 func (c *Client) authorize(req *http.Request, route *url.URL) error {
 	u := *route
 	req.URL = &u
-	if c.auth != nil {
-		if err := c.auth.SetAuth(req); err != nil {
+	if c.auth != nil && *c.auth != nil {
+		if err := (*c.auth).SetAuth(req); err != nil {
 			return fmt.Errorf("SetAuth: %w", err)
 		}
 	}
