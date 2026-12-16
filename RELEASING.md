@@ -4,15 +4,17 @@
 
 ## SemVer
 
-- **patch** (`v0.1.x`) — багфікси, dependabot-апдейти, internal рефактор
-  без зміни публічного API.
-- **minor** (`v0.x.0`) — нові endpoint-и, нові опції, нові експортовані
-  типи. Не ламають існуючі підписи.
-- **major** (`v1.0.0`+) — зміни, що ламають існуючий код користувачів.
-  Для Go-модулів v2+ потребує `/v2` в шляху імпорту.
+Модуль — `github.com/OlexiyOdarchuk/go-monobank-sdk/v2`, теги `v2.Y.Z`.
 
-Поки `v0.x.x`: формально дозволено ламати API в мінорних, але SDK
-тримає сумісність — фактичні breaking-зміни підуть тільки з `v1.0.0`.
+- **patch** (`v2.Y.Z`) — багфікси, dependabot-апдейти, internal рефактор
+  без зміни публічного API.
+- **minor** (`v2.Y.0`) — нові endpoint-и, нові опції, нові експортовані
+  типи. Не ламають існуючі підписи. Новий метод в інтерфейсі `API`
+  пакета ламає власні реалізації цього інтерфейсу — це окремо
+  зазначається в `CHANGELOG.md`.
+- **major** (`v3.0.0`) — зміни, що ламають існуючий код користувачів
+  (видалений чи перейменований експортований ідентифікатор, змінений
+  підпис). Потребує шляху `/v3` у `go.mod` і в усіх імпортах.
 
 ## Чек-лист релізу
 
@@ -39,11 +41,13 @@
 3. **Локальні перевірки** (фейл — стоп):
 
    ```bash
-   make ci                                # fmt + vet + test-race
+   make ci                                # gofmt + vet + test-race кореневого модуля
+   GOWORK=off go build ./examples/...     # приклади
+   (cd otelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)
    env -u GOFLAGS go test -count=20 -race ./...   # race-stress
    make bench                             # нічого не сповільнилося
    make fuzz-all FUZZTIME=10s             # fuzz-прогін усіх цілей
-   govulncheck ./...                      # CVE-сканер
+   govulncheck ./... && (cd otelmonobank && govulncheck ./...)   # CVE-сканер
    python3 scripts/check-spec-drift.py    # чи не змінилися доки monobank
    ```
 
@@ -53,13 +57,14 @@
    оновити піни через `--update` у тому ж коміті.
 
 4. **README-приклади компілюються**: всі `examples/*` мають збиратися
-   через `make ci` (там є `go build ./examples/...`). Якщо додав
+   через `GOWORK=off go build ./examples/...` (`make ci` їх окремо не
+   збирає; у CI це крок `build examples`). Якщо додав
    новий блок коду в README — додай мінімальний `examples/<feature>`
    або `Example*`-тест, який цей блок повторює.
 
 5. **retract** старих версій (якщо актуально): якщо попередня
-   `v1.X.Y` має критичний баг або зламану документацію, додай
-   `retract v1.X.Y` у `go.mod` із коротким коментарем у тому ж
+   `v2.X.Y` має критичний баг або зламану документацію, додай
+   `retract v2.X.Y` у `go.mod` із коротким коментарем у тому ж
    commit-і, що готує реліз.
 
 ### Коміт і CI
@@ -73,8 +78,10 @@
    ```
 
 7. **Дочекатися зеленого CI на main**. **НЕ** тегати раніше — навіть
-   якщо тести проходять локально. CI має повну матрицю Go-версій,
-   яких у тебе локально немає.
+   якщо тести проходять локально. CI збирає кожен модуль окремо
+   (`GOWORK=off`) на найсвіжішому патчі Go 1.26.x і проганяє ще
+   race-stress (10×) та govulncheck; CodeQL — окремий workflow.
+   Дочекатися всіх job-ів, а не лише першого.
 
    ```bash
    gh run watch --exit-status
@@ -97,9 +104,9 @@
    `gh run list --workflow=release.yaml`.
 
 10. **pkg.go.dev**:
-    - відкрити <https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk@vX.Y.Z>;
+    - відкрити <https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2@vX.Y.Z>;
     - якщо нова версія не з'являється протягом 5-10 хв —
-      `GOPROXY=https://proxy.golang.org go list -m github.com/OlexiyOdarchuk/go-monobank-sdk@vX.Y.Z`
+      `GOPROXY=https://proxy.golang.org go list -m github.com/OlexiyOdarchuk/go-monobank-sdk/v2@vX.Y.Z`
       форсить індексацію.
 
 ### Якщо тег виявився поламаним
