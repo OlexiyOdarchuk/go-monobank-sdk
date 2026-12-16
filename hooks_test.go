@@ -220,3 +220,55 @@ var (
 	_                             = errors.New // unused-imports guard
 	_ context.Context             = context.Background()
 )
+
+// On a transport failure the response hook can tell which request
+// failed; the error Do returns and the retry decision stay as they
+// are.
+func TestWithResponseHook_transportErrorCarriesRequest(t *testing.T) {
+	cause := errors.New("boom")
+	var sent *http.Request
+	var hookErr error
+	var calls int
+	c := New(
+		WithBaseURL("http://127.0.0.1"),
+		WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+
+			return nil, cause
+		})),
+		WithRetry(3, 0, 0),
+		WithRequestHook(func(r *http.Request) { sent = r }),
+		WithResponseHook(func(_ *http.Response, err error) { hookErr = err }),
+	)
+	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
+	err := c.Do(req, nil)
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, cause)
+	var withReq interface{ Request() *http.Request }
+	assert.False(t, errors.As(err, &withReq), "Do returns the error without the hook's wrapper")
+	assert.Equal(t, 1, calls, "a plain error is not retried, as before")
+
+	require.Error(t, hookErr)
+	require.True(t, errors.As(hookErr, &withReq))
+	assert.Same(t, sent, withReq.Request())
+	assert.Same(t, req, withReq.Request())
+	assert.ErrorIs(t, hookErr, cause)
+	assert.Equal(t, err.Error(), hookErr.Error())
+}
+
+func TestWithResponseHook_noErrorStaysNil(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	hookErr := errors.New("not called")
+	c := New(
+		WithBaseURL(srv.URL),
+		WithHTTPClient(srv.Client()),
+		WithResponseHook(func(_ *http.Response, err error) { hookErr = err }),
+	)
+	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
+	require.NoError(t, c.Do(req, nil))
+	assert.NoError(t, hookErr)
+}
