@@ -546,9 +546,13 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `Options.MaxBodyBytes` — стеля на розмір тіла запиту (за дефолтом
   1 MiB через `DefaultMaxBodyBytes`). Захист від OOM на публічно
   доступному webhook-URL.
-- Refresh серверного ключа дроссельований до раз на 30 с і об'єднаний
-  через `singleflight` — атакуючий, що шле POST з випадковим
-  `X-Key-Id`, не амплифікує DoS на `/bank/sync`.
+- Запит серверного ключа спільний для конкурентних запитів і
+  дроселюється: наступний не раніше ніж через 30 с після успіху і через
+  5 с після невдачі, кожен обмежений 3 с. POST-и з випадковим
+  `X-Key-Id` не перетворюються на потік звернень до `/bank/sync`.
+- З `Deduper` одночасні доставки тієї самої транзакції виконуються по
+  черзі в межах процесу, тож `OnEvent` не запуститься двічі. Між
+  кількома репліками це не діє.
 
 ### `acquiring` — серверні helper-и та звірка
 
@@ -601,9 +605,9 @@ case acquiring.HealthActive:       // ок
 }
 ```
 
-- `NewWebhookHandler` дзеркалить `webhook.NewHandler`: `singleflight` + throttle
-  на рефреш ключа, `MaxBodyBytes` (дефолт 1 MiB), `OnError`-хук, ack-200 для
-  GET-пінгу підписки.
+- `NewWebhookHandler` дзеркалить `webhook.NewHandler`: спільний дроселюваний
+  запит ключа, черга для одночасних доставок одного стану, `MaxBodyBytes`
+  (дефолт 1 MiB), `OnError`-хук, ack-200 для GET-пінгу підписки.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU за `DedupKey(inv)` = `invoiceId|modifiedDate`.
 - `InvoiceStatus.IsTerminal()` і `PollOptions.TreatHoldAsTerminal` — для
   auth-then-capture, де цільовий стан саме `hold`.

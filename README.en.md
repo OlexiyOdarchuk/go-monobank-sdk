@@ -549,9 +549,13 @@ Other useful sentinel errors:
 - `Options.MaxBodyBytes` — request-body cap (default 1 MiB via
   `DefaultMaxBodyBytes`). Protects a publicly-exposed webhook URL from
   OOM by a hostile POST.
-- ServerKey refreshes are coalesced via `singleflight` and throttled to
-  once per 30 s — an attacker spamming POSTs with random `X-Key-Id`
-  cannot amplify a DoS against `/bank/sync`.
+- ServerKey fetches are shared by concurrent requests and throttled:
+  the next one starts no sooner than 30 s after a success and 5 s after
+  a failure, and each is bounded by 3 s. POSTs with random `X-Key-Id`
+  do not turn into a stream of calls to `/bank/sync`.
+- With a `Deduper`, concurrent deliveries of the same transaction run
+  one after another within the process, so `OnEvent` does not run
+  twice. This does not extend across replicas.
 
 ### `acquiring` — server-side helpers & reconciliation
 
@@ -605,9 +609,10 @@ case acquiring.HealthActive:       // ok
 }
 ```
 
-- `NewWebhookHandler` mirrors `webhook.NewHandler`: `singleflight` + throttle
-  on key refresh, `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200
-  for the GET subscription ping.
+- `NewWebhookHandler` mirrors `webhook.NewHandler`: a shared, throttled key
+  fetch, one-at-a-time handling of concurrent deliveries of the same state,
+  `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the GET
+  subscription ping.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU keyed on `DedupKey(inv)` =
   `invoiceId|modifiedDate`.
 - `InvoiceStatus.IsTerminal()` and `PollOptions.TreatHoldAsTerminal` — for
