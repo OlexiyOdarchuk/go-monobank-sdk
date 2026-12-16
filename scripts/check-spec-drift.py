@@ -28,6 +28,10 @@ POS or T2P endpoints), so acquiring needs a manual re-check against the
 portal.
 
 Usage:  check-spec-drift.py [--update]
+
+Exit code 1: a source could not be read or, without --update, a spec
+changed or a source has no pin yet. With --update, a source that could
+not be read keeps its old pin.
 """
 import hashlib
 import json
@@ -112,19 +116,26 @@ def digest(name: str) -> tuple[str, str]:
 def main() -> int:
     update = "--update" in sys.argv
     known = json.loads(CHECKSUMS.read_text()) if CHECKSUMS.exists() else {}
-    current, drifted = {}, []
+    current, drifted, unpinned, failed = {}, [], [], []
 
     for name in SOURCES:
         try:
             sha, version = digest(name)
         except Exception as exc:  # noqa: BLE001 — any failure is worth reporting
             print(f"{name:12} ERROR  {exc}")
-            drifted.append(name)
+            failed.append(name)
+            # A source that could not be read keeps its pin: dropping it
+            # would make the next check record whatever it gets as new.
+            if name in known:
+                current[name] = known[name]
             continue
         current[name] = {"sha256": sha, "version": version}
         was = known.get(name, {})
-        if update or not was:
+        if update:
             print(f"{name:12} recorded  {sha[:16]}  version={version or 'n/a'}")
+        elif not was:
+            print(f"{name:12} NEW       {sha[:16]}  version={version or 'n/a'}")
+            unpinned.append(name)
         elif was.get("sha256") != sha:
             print(f"{name:12} DRIFTED   {was.get('sha256', '')[:16]} -> {sha[:16]}"
                   f"  version {was.get('version') or 'n/a'} -> {version or 'n/a'}")
@@ -136,13 +147,20 @@ def main() -> int:
         CHECKSUMS.parent.mkdir(parents=True, exist_ok=True)
         CHECKSUMS.write_text(json.dumps(current, indent=2, ensure_ascii=False) + "\n")
         print(f"\nwrote {CHECKSUMS}")
-        return 0
 
+    if failed:
+        print(f"\nCould not read: {', '.join(failed)}.", end=" ")
+        if update:
+            print("Their previous pins are kept; run --update again once they load.")
+        else:
+            print("Run the check again later.")
+    if unpinned:
+        print(f"\nNo pin yet: {', '.join(unpinned)}. Check the package against the spec,")
+        print("then add the pin with: python3 scripts/check-spec-drift.py --update")
     if drifted:
         print("\nA published spec changed. Re-check the affected package against it,")
         print("then refresh the pins with: python3 scripts/check-spec-drift.py --update")
-        return 1
-    return 0
+    return 1 if failed or unpinned or drifted else 0
 
 
 if __name__ == "__main__":
