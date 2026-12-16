@@ -21,11 +21,11 @@ business               corp-api for legal entities (X-Token, own host)       mon
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
 openbanking            PSD2 (client certificate)                             monobank, internal
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
-jar                    public jar lookups, own HTTP client                   -
+jar                    public jar lookups, own HTTP client                   internal
 webhook                personal webhooks                                     bank, internal
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/keylock       per-key lock for webhook deduplication                -
-internal/redact        masking rules; renders a masked value for fmt         -
+internal/redact        masking rules; masked text for fmt and error chains   -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank

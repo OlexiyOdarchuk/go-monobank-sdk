@@ -22,6 +22,7 @@ package jar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
@@ -103,17 +106,66 @@ func (e *APIError) Error() string {
 	return msg
 }
 
-// withoutURL returns err with the URL of a *url.Error replaced by
-// safeURL. The jar id in the path is enough to look the jar up, a base
-// URL may carry userinfo, and error text tends to end up in logs. The
-// cause is kept, so errors.Is and errors.As, and url.Error.Timeout,
-// work as before.
-func withoutURL(err error, safeURL string) error {
-	if ue, ok := err.(*url.Error); ok {
-		return &url.Error{Op: ue.Op, URL: safeURL, Err: ue.Err}
+// scrubURL returns err's chain without the request URL, the jar id or
+// the userinfo of the base URL: a jar id is enough to look the jar up,
+// a base URL may carry userinfo, and error text tends to end up in
+// logs. The request URL, as built or as http.Client shows it, becomes
+// safeURL; the URL of a *url.Error for another request (a redirect
+// target, a nested client in a custom transport) keeps only scheme and
+// host. See [redact.Error] for what stays reachable with errors.Is and
+// errors.As.
+func scrubURL(err error, reqURL, safeURL string, secrets ...string) error {
+	if err == nil {
+		return nil
 	}
+	type replacement struct{ from, to string }
+	var reps []replacement
+	add := func(from, to string) {
+		// Shorter strings match too much unrelated text.
+		if len(from) >= 4 && from != to {
+			reps = append(reps, replacement{from, to})
+		}
+	}
+	req, reqErr := url.Parse(reqURL)
+	addURL := func(raw string) {
+		u, perr := url.Parse(raw)
+		if perr != nil {
+			add(raw, redact.URL(raw))
+			return
+		}
+		to := redact.URL(raw)
+		if raw == reqURL || (reqErr == nil && u.Host == req.Host && u.Path == req.Path) {
+			to = safeURL
+		}
+		add(raw, to)
+		add(u.String(), to)
+		add(u.Redacted(), to)
+		if u.User != nil {
+			add(u.User.String(), redact.Mask)
+			add(u.User.Username(), redact.Mask)
+			if p, ok := u.User.Password(); ok {
+				add(p, redact.Mask)
+			}
+		}
+	}
+	addURL(reqURL)
+	for _, raw := range redact.URLErrorURLs(err) {
+		addURL(raw)
+	}
+	for _, s := range secrets {
+		add(s, redact.Mask)
+		add(url.PathEscape(s), redact.Mask)
+	}
+	// At each position the longest match wins, so a full URL becomes
+	// safeURL rather than having only its parts masked.
+	slices.SortStableFunc(reps, func(a, b replacement) int { return cmp.Compare(len(b.from), len(a.from)) })
+	pairs := make([]string, 0, 2*len(reps))
+	for _, r := range reps {
+		pairs = append(pairs, r.from, r.to)
+	}
+	r := strings.NewReplacer(pairs...)
 
-	return err
+	return redact.Error(err, r.Replace)
 }
 
 // Info is the stable subset of fields from /bank/jar/{longJarId}.
@@ -297,12 +349,12 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 	safeURL := redact.URL(c.apiBase) + "/bank/jar/***"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("jar: build request: %w", withoutURL(err, safeURL))
+		return nil, fmt.Errorf("jar: build request: %w", scrubURL(err, u, safeURL, longJarID))
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jar: do request: %w", withoutURL(err, safeURL))
+		return nil, fmt.Errorf("jar: do request: %w", scrubURL(err, u, safeURL, longJarID))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
@@ -350,17 +402,17 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	if err != nil {
 		return nil, fmt.Errorf("jar: marshal: %w", err)
 	}
+	u := c.sendBase + "/api/handler"
 	safeURL := redact.URL(c.sendBase) + "/api/handler"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.sendBase+"/api/handler", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("jar: build request: %w", withoutURL(err, safeURL))
+		return nil, fmt.Errorf("jar: build request: %w", scrubURL(err, u, safeURL))
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jar: do request: %w", withoutURL(err, safeURL))
+		return nil, fmt.Errorf("jar: do request: %w", scrubURL(err, u, safeURL))
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
