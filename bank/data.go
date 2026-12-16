@@ -276,8 +276,9 @@ func (j *Jar) UnmarshalJSON(data []byte) error {
 // ManagedClient is a client that shared their FOP accounts with the
 // current client (an accountant). TIN is the РНОКПП (a personal
 // taxpayer ID). The spec types tin as a string but its example is the
-// unquoted number 1234567890; the SDK decodes a string and has not
-// seen the field arrive as a JSON number.
+// unquoted number 1234567890, so a JSON number is accepted too and
+// kept as written. A number cannot carry a leading zero; the SDK does
+// not add one back.
 //
 // Accounts reuses [Account]: Mono sends a subset of the usual account
 // fields here (no sendId, cashbackType or maskedPan), so those stay
@@ -289,6 +290,35 @@ type ManagedClient struct {
 	TIN      string   `json:"tin"`
 	Name     string   `json:"name"`
 	Accounts Accounts `json:"accounts"`
+}
+
+// UnmarshalJSON decodes ManagedClient, reading tin from a JSON string
+// or a JSON number (see [ManagedClient]).
+func (m *ManagedClient) UnmarshalJSON(data []byte) error {
+	type raw ManagedClient
+	var r struct {
+		raw
+		// Shallower than raw.TIN, so encoding/json fills this one.
+		TIN json.RawMessage `json:"tin"`
+	}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	*m = ManagedClient(r.raw)
+	switch tin := r.TIN; {
+	case len(tin) == 0 || string(tin) == "null":
+	case tin[0] == '"':
+		if err := json.Unmarshal(tin, &m.TIN); err != nil {
+			return fmt.Errorf("bank: managed client tin: %w", err)
+		}
+	default:
+		var n json.Number
+		if err := json.Unmarshal(tin, &n); err != nil {
+			return fmt.Errorf("bank: managed client tin: %w", err)
+		}
+		m.TIN = n.String()
+	}
+	return nil
 }
 
 // ManagedClients is a slice of [ManagedClient].
