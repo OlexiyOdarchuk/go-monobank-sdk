@@ -109,10 +109,14 @@ func main() {
     // A statement window > 31 days is paginated transparently.
     to := time.Now()
     from := to.Add(-90 * 24 * time.Hour)
-    for tx, err := range cli.TransactionsRangeIter(ctx, info.Accounts[0].AccountID, from, to) {
+    // A statement row does not carry the account currency: Amount and
+    // Balance take it from the account.
+    acc := info.Accounts[0]
+    for tx, err := range cli.TransactionsRangeIter(ctx, acc.AccountID, from, to) {
         if err != nil {
             log.Fatal(err)
         }
+        tx.SetAccountCurrency(acc.Currency)
         fmt.Println(tx.Time, tx.Description, tx.Amount, tx.MCCCode().Category())
     }
 }
@@ -142,8 +146,9 @@ func main() {
         Dedup: webhook.NewMemoryDeduper(1024),
         OnEvent: func(_ context.Context, e *webhook.Response) error {
             t := e.Data.Transaction
+            // The amount in the operation's currency; the account's is in client-info.
             log.Printf("%s · %s · %s",
-                e.Data.AccountID, t.Amount, t.MCCCode().Category())
+                e.Data.AccountID, t.OperationAmount, t.MCCCode().Category())
             return nil
         },
     })

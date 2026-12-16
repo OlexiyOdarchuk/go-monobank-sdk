@@ -63,7 +63,7 @@ func TestServer_WithStatement_prefixMatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, txs, 1)
 	assert.Equal(t, "tx-1", txs[0].ID)
-	assert.Equal(t, currency.UAH, txs[0].Amount.Code)
+	assert.Equal(t, currency.UAH, txs[0].OperationAmount.Code)
 }
 
 func TestServer_Error(t *testing.T) {

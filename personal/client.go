@@ -127,6 +127,9 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 // omits the {to} segment, which the spec defines as "until now". The
 // spec allows at most 31 days + 1 hour per call; for wider ranges use
 // [Client.TransactionsRange]. Rate limit: 1 call per 60 s.
+//
+// The rows do not carry the account currency, so Amount and Balance
+// come with a zero Code; see [bank.Transactions.SetAccountCurrency].
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
 	uri := "/personal/statement/" + url.PathEscape(accountID) +

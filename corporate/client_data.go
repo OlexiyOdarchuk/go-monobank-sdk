@@ -39,6 +39,9 @@ func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.Client
 // A zero to omits the {to} path segment; per the spec the bank then
 // uses the current time ("if not exist, will be using current
 // time").
+//
+// The rows do not carry the account currency, so Amount and Balance
+// come with a zero Code; see [bank.Transactions.SetAccountCurrency].
 // https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
 	uri := "/personal/statement/" + url.PathEscape(accountID) +

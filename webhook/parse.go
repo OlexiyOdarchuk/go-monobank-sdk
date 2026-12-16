@@ -29,7 +29,10 @@ type Response struct {
 
 // Data is the webhook payload. For TypeStatementItem, Transaction
 // holds the full transaction (as in /personal/statement) and
-// AccountID is the id of the account it happened on.
+// AccountID is the id of the account it happened on. The event does not
+// carry that account's currency, so Transaction.Amount and Balance come
+// with a zero Code: look the account up in client-info and call
+// [bank.Transaction.SetAccountCurrency].
 type Data struct {
 	AccountID   string           `json:"account"`
 	Transaction bank.Transaction `json:"statementItem"`

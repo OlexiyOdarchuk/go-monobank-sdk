@@ -169,6 +169,23 @@
   спрацює, використовуйте `errors.As`. Помилка, яку повертає
   `Client.Do`, і рішення про повтор не змінилися.
 
+- **Увага: у рядку виписки (`bank.Transaction`) валюту `currencyCode`
+  тепер має лише `OperationAmount`.** `currencyCode` — валюта операції
+  (перевірено на живому API 2026-12-16; специфікація каже «валюта
+  рахунку»), а `amount` і `balance` — у валюті рахунку, якої в рядку
+  немає. Раніше всі грошові поля отримували `currencyCode`, тож сума
+  валютної операції мала чужу валюту: оплата 1000 JPY з гривневої картки
+  (`amount` −27660) виглядала як −27660 JPY, а `Rates.Convert` перетворював
+  її приблизно на −7650 UAH замість −276.60. Тепер `Amount`, `Balance`,
+  `CashbackAmount` (гривні або милі) і `CommissionRate` (специфікація не
+  називає валюти) мають `Code` 0: `Convert` для них повертає
+  `bank.ErrNoRate`, а `String` друкує код як «0». Це стосується виписки
+  `personal` і `corporate` та вебхука. Щоб повернути валюту рахунку:
+
+  ```go
+  txs.SetAccountCurrency(account.Currency) // або tx.SetAccountCurrency(...)
+  ```
+
 ### Added
 
 - **`Handler.Warm(ctx)` / `WebhookHandler.Warm(ctx)`** завантажують
@@ -214,6 +231,9 @@
   `FromMajor` і `Scale`, але з помилкою замість обмеження результату:
   `ErrOverflow`, коли він не вміщується в int64, і окрема помилка для NaN
   та `0 × ±Inf`.
+- **`Transaction.SetAccountCurrency` і `Transactions.SetAccountCurrency`**
+  ставлять валюту рахунку в `Amount` і `Balance` рядків виписки (див.
+  «Changed»). Валюту беруть з `Account.Currency` у client-info.
 
 ### Fixed
 
