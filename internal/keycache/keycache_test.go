@@ -168,3 +168,69 @@ func TestCache_hungProviderCallsAreCapped(t *testing.T) {
 	assert.Equal(t, int32(MaxHungFetches+1), calls.Load(), "fetching resumed")
 	assert.Equal(t, "fresh", c.Get().id)
 }
+
+func TestCache_load(t *testing.T) {
+	now := time.Unix(1000, 0)
+	c := Cache[key]{Now: func() time.Time { return now }}
+	var calls atomic.Int32
+	failing := func(context.Context) (*key, error) {
+		calls.Add(1)
+
+		return nil, errors.New("down")
+	}
+	ok := func(context.Context) (*key, error) {
+		calls.Add(1)
+
+		return &key{"a"}, nil
+	}
+
+	_, err := c.Load(context.Background(), failing)
+	require.Error(t, err)
+	_, err = c.Load(context.Background(), ok)
+	require.ErrorIs(t, err, ErrBackoff)
+	assert.Equal(t, int32(1), calls.Load())
+
+	now = now.Add(FailureBackoff)
+	v, err := c.Load(context.Background(), ok)
+	require.NoError(t, err)
+	assert.Equal(t, "a", v.id)
+	v, err = c.Load(context.Background(), failing)
+	require.NoError(t, err, "cached key returned without fetching")
+	assert.Equal(t, "a", v.id)
+	assert.Equal(t, int32(2), calls.Load())
+
+	// The load opened the refresh window.
+	require.NoError(t, c.Refresh(context.Background(), ok))
+	assert.Equal(t, int32(2), calls.Load())
+}
+
+func TestCache_loadJoinsAndStopsOnOwnContext(t *testing.T) {
+	var c Cache[key]
+	release := make(chan struct{})
+	slow := func(context.Context) (*key, error) {
+		<-release
+
+		return &key{"a"}, nil
+	}
+	waiting := make(chan struct{}, 2)
+	c.OnWait = func() { waiting <- struct{}{} }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.Load(ctx, slow)
+		first <- err
+	}()
+	<-waiting
+	second := make(chan error, 1)
+	go func() {
+		_, err := c.Load(context.Background(), slow)
+		second <- err
+	}()
+	<-waiting
+	cancel()
+	require.ErrorIs(t, <-first, context.Canceled)
+	close(release)
+	require.NoError(t, <-second, "the fetch outlived the caller that started it")
+}
