@@ -255,10 +255,11 @@ if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil
     return
 }
 
-// Optional replay defence — reject webhooks older than 5 minutes by
-// modifiedDate. This is ON TOP OF the persistent (invoiceId,
-// modifiedDate) dedupe that you MUST keep (Mono retries on 60s/600s).
-if err := acquiring.VerifyWebhookFresh(pub, body, sig, 5*time.Minute); err != nil {
+// Optional: reject bodies whose modifiedDate is older than maxAge.
+// modifiedDate is when the invoice changed, not when the webhook was
+// sent, so a delivery that arrives late fails this on every retry;
+// keep a persistent dedup and order states by modifiedDate instead.
+if err := acquiring.VerifyWebhookFresh(pub, body, sig, 30*time.Minute); err != nil {
     // ErrWebhookStale / ErrWebhookNoTimestamp / ErrBadSignature
 }
 ```
@@ -573,7 +574,13 @@ Other useful sentinel errors:
   do not turn into a stream of calls to `/bank/sync`.
 - With `Dedup` or `DedupContext`, concurrent deliveries of the same
   transaction run one after another within the process, so `OnEvent`
-  does not run twice. This does not extend across replicas.
+  does not run twice. For several replicas use `DedupClaim`
+  (`ClaimDeduper`): an atomic `Claim` in the shared store, then
+  `Complete` or `Release`; a delivery held by another replica gets 503.
+- A signature that fails while `X-Key-Id` differs from the cached key is
+  answered 401 only after the key was fetched after the request arrived;
+  when that is not possible yet, the answer is 503 and Mono retries.
+  Every rejected POST is reported to `OnError`, without the body.
 
 ### `acquiring` — server-side helpers & reconciliation
 
@@ -582,13 +589,12 @@ production tasks:
 
 ```go
 // 1. A drop-in http.Handler for acquiring webhooks (the acquiring twin of
-//    webhook.NewHandler): verify → freshness → parse → dedup → callback.
-//    Dedup by (invoiceId, modifiedDate); the key auto-refreshes on a bad sig.
+//    webhook.NewHandler): verify → parse → dedup → callback.
+//    Dedup by invoiceId and the body hash; the key auto-refreshes on a bad sig.
 //    The key is loaded on the first POST; h.Warm(ctx) loads it now.
 h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
-    Keys:   cli,                              // *acquiring.Client (PubKeyProvider)
-    Dedup:  acquiring.NewMemoryDeduper(4096), // use a persistent one in prod
-    MaxAge: 15 * time.Minute,                 // anti-replay on top of dedup
+    Keys:  cli,                              // *acquiring.Client (PubKeyProvider)
+    Dedup: acquiring.NewMemoryDeduper(4096), // use a persistent one in prod
     OnEvent: func(ctx context.Context, inv *acquiring.InvoiceStatusResponse) error {
         return fulfil(ctx, inv) // error → 500 → Mono retries; nil → 200
     },
@@ -632,10 +638,15 @@ case acquiring.HealthActive:       // ok
   fetch, one-at-a-time handling of concurrent deliveries of the same state,
   `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the GET
   subscription ping.
-- `Deduper` / `NewMemoryDeduper(n)` — LRU keyed on `DedupKey(inv)` =
-  `invoiceId|modifiedDate`. `DedupContext` (`ContextDeduper`) for
-  Redis/SQL: a `Has` error → 500 without `OnEvent`, an `Add` error → 200
-  and `OnError`.
+- `Deduper` / `NewMemoryDeduper(n)` — LRU; the handler keys a delivery
+  as `invoiceId|sha256(body)`. `DedupKey(inv)` =
+  `invoiceId|modifiedDate|status|walletData.status` is for code without
+  the body. `DedupContext` (`ContextDeduper`) for Redis/SQL: a `Has`
+  error → 500 without `OnEvent`, an `Add` error → 200 and `OnError`.
+  `DedupClaim` (`ClaimDeduper`) for several replicas sharing a store.
+- `MaxAge` is off by default and best left off: it measures
+  `modifiedDate`, so a delivery that arrives late is rejected on every
+  retry.
 - `NewWebhookHandler` does no network I/O; `WebhookHandler.Warm(ctx)`
   loads the key now and returns an error if it cannot be fetched. Call it
   at startup so the key fetch is not part of the first delivery.

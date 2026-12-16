@@ -106,11 +106,26 @@ the caller's deadline or 10 s, but a request that joins its fetch still waits at
 handler stops calling it until one returns. Both handlers share this logic through
 `internal/keycache`.
 
+A signature is answered 401 only after it failed against a key fetched after the request
+arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check runs when
+`X-Key-Id` differs from the cached key). When the throttle allows no such fetch yet, or
+the fetch fails, the answer is 503, so monobank delivers the body again when a newer
+key can be fetched. Every rejected `POST` is reported to `OnError`, without the body.
+
+The dedup key of a personal webhook is the transaction id. An acquiring webhook has no
+delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a
+delivery by the invoice id and the SHA-256 of the verified body.
+
 With a deduper, deliveries with the same dedup key are serialized within the process
 (`internal/keylock`): a repeat that arrives while the first is still in the caller's
 function waits and then finds the event recorded. If its request ends while it waits,
 it is answered 503, so monobank delivers it again. This does not cover several
-replicas; the godoc of `Dedup` says so.
+replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
+(`ClaimDeduper`): checking and recording are one atomic `Claim` in the shared store,
+which answers acquired, done or busy. Busy is answered 503 without the caller's function;
+a failed function releases the claim, a successful one completes it. A claim that is
+never completed or released is the store's to expire after a lease. Internally every
+deduper goes through the same claim path; `Dedup` and `DedupContext` are adapted to it.
 
 A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
 answered with 500 without calling the caller's function, because a later redelivery is
@@ -124,7 +139,11 @@ again, but only a limited number of times:
 
 - personal: two more attempts, after 60 s and 600 s. If the third attempt fails too,
   monobank switches the webhook off and it has to be set again;
-- acquiring: up to three more attempts.
+- acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
+  retries" on another and give no timing, so nothing in the SDK depends on the number.
+  `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a
+  delivery that arrives late fails it on every attempt; its godoc recommends leaving it
+  off.
 
 ## Staying true to the API
 

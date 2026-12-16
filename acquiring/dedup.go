@@ -14,11 +14,11 @@ import (
 // Unlike the personal API (which carries a unique transaction ID), an
 // acquiring webhook has no delivery id: one invoice produces several
 // webhooks over its life (created → processing → success, card token
-// updates, refunds), several of them can carry the same modifiedDate,
-// and a redelivery repeats the same signed body. [WebhookHandler]
-// therefore keys a delivery by the invoiceId and the SHA-256 of the
-// verified body ("<invoiceId>|<hex sha256>"). [DedupKey] builds a key
-// from a parsed [InvoiceStatusResponse] for code that has no body.
+// updates, refunds), and a redelivery repeats the same signed body.
+// [WebhookHandler] therefore keys a delivery by the invoiceId and the
+// SHA-256 of the verified body ("<invoiceId>|<hex sha256>"). [DedupKey]
+// builds a key from a parsed [InvoiceStatusResponse] for code that has
+// no body.
 //
 // Deduplication does not order events: the docs warn that webhooks
 // may arrive out of order and that the one with the larger
@@ -147,16 +147,9 @@ func (l legacyDeduper) Add(_ context.Context, key string) error {
 // modifiedDate, status and walletData.status joined with "|". It
 // returns "" for a nil state or an empty invoiceId.
 //
-// modifiedDate has one-second precision and may be absent, so it does
-// not tell states apart on its own; status and walletData.status (a
-// card token update) do. Two states that differ only in other fields
-// (for example two refunds within one second) still share a key. When
+// Two states that differ only in fields outside the key share it. When
 // you have the verified body, key on it instead, as [WebhookHandler]
 // does: a redelivery repeats the body byte for byte.
-//
-// A duplicate that gets through is harmless when OnEvent orders states
-// by modifiedDate; a distinct state that is dropped is not, so a key
-// should err on the side of being distinct.
 func DedupKey(inv *InvoiceStatusResponse) string {
 	if inv == nil || inv.InvoiceID == "" {
 		return ""

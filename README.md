@@ -255,10 +255,12 @@ if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil
     return
 }
 
-// Опційно: захист від replay'а — відхилити webhook-и, modifiedDate яких
-// старший за 5 хвилин. Це поверх dedup-у за (invoiceId, modifiedDate),
-// який ви ОБОВ'ЯЗКОВО мусите тримати persistent (Mono ретраїть на 60s/600s).
-if err := acquiring.VerifyWebhookFresh(pub, body, sig, 5*time.Minute); err != nil {
+// Опційно: відхилити тіла, modifiedDate яких старший за maxAge.
+// modifiedDate — час зміни інвойсу, а не надсилання вебхука, тож
+// доставка, що прийшла із запізненням, не пройде цю перевірку й на
+// повторах; натомість тримайте persistent dedup і впорядковуйте стани
+// за modifiedDate.
+if err := acquiring.VerifyWebhookFresh(pub, body, sig, 30*time.Minute); err != nil {
     // ErrWebhookStale / ErrWebhookNoTimestamp / ErrBadSignature
 }
 ```
@@ -570,7 +572,13 @@ sentinels дозволяють security-телеметрії розрізнят�
   `X-Key-Id` не перетворюються на потік звернень до `/bank/sync`.
 - З `Dedup` чи `DedupContext` одночасні доставки тієї самої транзакції
   виконуються по черзі в межах процесу, тож `OnEvent` не запуститься
-  двічі. Між кількома репліками це не діє.
+  двічі. Для кількох реплік — `DedupClaim` (`ClaimDeduper`): атомарний
+  `Claim` у спільному сховищі, далі `Complete` чи `Release`; доставка,
+  яку тримає інша репліка, отримує 503.
+- Підпис, що не перевірився, коли `X-Key-Id` відрізняється від ключа в
+  кеші, отримує 401 лише після перевірки ключем, отриманим уже після
+  приходу запиту; поки такого ключа отримати не можна — 503, і Mono
+  повторить доставку. Кожен відхилений POST іде в `OnError` (без тіла).
 
 ### `acquiring` — серверні helper-и та звірка
 
@@ -578,13 +586,12 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 ```go
 // 1. Готовий http.Handler для acquiring-webhook-ів (аналог webhook.NewHandler,
-//    але для еквайрингу): верифікація → freshness → парсинг → dedup → колбек.
-//    Dedup за (invoiceId, modifiedDate); ключ авторефрешиться при поганому підписі.
+//    але для еквайрингу): верифікація → парсинг → dedup → колбек.
+//    Dedup за invoiceId і хешем тіла; ключ авторефрешиться при поганому підписі.
 //    Ключ завантажується на першому POST; h.Warm(ctx) — одразу.
 h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
-    Keys:   cli,                              // *acquiring.Client (PubKeyProvider)
-    Dedup:  acquiring.NewMemoryDeduper(4096), // у проді — persistent (Redis/SQL)
-    MaxAge: 15 * time.Minute,                 // anti-replay поверх dedup-у
+    Keys:  cli,                              // *acquiring.Client (PubKeyProvider)
+    Dedup: acquiring.NewMemoryDeduper(4096), // у проді — persistent (Redis/SQL)
     OnEvent: func(ctx context.Context, inv *acquiring.InvoiceStatusResponse) error {
         return fulfil(ctx, inv) // помилка → 500 → Mono ретраїть; nil → 200
     },
@@ -627,9 +634,14 @@ case acquiring.HealthActive:       // ок
 - `NewWebhookHandler` дзеркалить `webhook.NewHandler`: спільний дроселюваний
   запит ключа, черга для одночасних доставок одного стану, `MaxBodyBytes`
   (дефолт 1 MiB), `OnError`-хук, ack-200 для GET-пінгу підписки.
-- `Deduper` / `NewMemoryDeduper(n)` — LRU за `DedupKey(inv)` = `invoiceId|modifiedDate`.
+- `Deduper` / `NewMemoryDeduper(n)` — LRU; обробник ключує доставку як
+  `invoiceId|sha256(тіла)`. `DedupKey(inv)` =
+  `invoiceId|modifiedDate|status|walletData.status` — для коду без тіла.
   `DedupContext` (`ContextDeduper`) — для Redis/SQL: помилка `Has` → 500 без
-  `OnEvent`, помилка `Add` → 200 і `OnError`.
+  `OnEvent`, помилка `Add` → 200 і `OnError`. `DedupClaim` (`ClaimDeduper`) —
+  для кількох реплік зі спільним сховищем.
+- `MaxAge` типово вимкнений, і так краще лишити: він міряє `modifiedDate`,
+  тож доставку, що прийшла із запізненням, відхиляє на кожному повторі.
 - `NewWebhookHandler` не ходить у мережу; `WebhookHandler.Warm(ctx)` завантажує
   ключ одразу й повертає помилку, якщо його не отримати. Рекомендовано
   викликати на старті, щоб запит ключа не потрапив у першу доставку.
