@@ -1,11 +1,11 @@
-// Workspace covers the root module + the otelmonobank submodule so
-// `go test ./...` from anywhere in the repo sees both. Each module
-// keeps its own go.mod authoritative for external consumers; this file
-// only affects local development.
+// Workspace of the root module and the otelmonobank submodule, for
+// local development: editors see both modules, and a command run from
+// the repo root can name otelmonobank packages, for example
+// `go test ./... ./otelmonobank/...`. `./...` alone matches only the
+// root module, as it does with GOWORK=off. CI tests each module on its
+// own with GOWORK=off. Each go.mod stays authoritative for consumers.
 //
-// Pinned at 1.26 because golang.org/x/sync requires it; workspace
-// mode unifies on the highest. Devs on an older toolchain who only
-// need the root module can `GOWORK=off`.
+// go 1.26.0 matches the go directive of both modules.
 
 go 1.26.0
 
