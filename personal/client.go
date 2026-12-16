@@ -35,6 +35,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 )
 
 // Client is the Open API client with a personal token.
@@ -176,26 +177,11 @@ func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, 
 		return nil, nil
 	}
 
-	fetch := c.statementFetcher(ctx, accountID)
 	var all bank.Transactions
-	for cursor := from; !cursor.After(to); {
-		end := cursor.Add(bank.MaxStatementWindow)
-		if end.After(to) {
-			end = to
-		}
-		if _, err := bank.DrainWindow(cursor, end, fetch,
-			func(tx bank.Transaction) bool { all = append(all, tx); return true },
-		); err != nil {
-			return all, fmt.Errorf("range %s..%s: %w", cursor.Format(time.RFC3339), end.Format(time.RFC3339), err)
-		}
-		next := end.Add(time.Second)
-		if !next.After(cursor) {
-			// safety against int64 overflow on very large windows
-			break
-		}
-		cursor = next
-	}
-	return all, nil
+	_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, accountID),
+		func(tx bank.Transaction) bool { all = append(all, tx); return true })
+
+	return all, err
 }
 
 // webhookRequest is the body of POST /personal/webhook.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 )
 
 // TransactionsRangeIter is the streaming variant of
@@ -38,34 +39,10 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, accountID string,
 		if !to.After(from) {
 			return
 		}
-		fetch := c.statementFetcher(ctx, accountID)
-		for cursor := from; !cursor.After(to); {
-			if err := ctx.Err(); err != nil {
-				_ = yield(bank.Transaction{}, err)
-				return
-			}
-			end := cursor.Add(bank.MaxStatementWindow)
-			if end.After(to) {
-				end = to
-			}
-			cont, err := bank.DrainWindow(cursor, end, fetch,
-				func(tx bank.Transaction) bool { return yield(tx, nil) },
-			)
-			if err != nil {
-				_ = yield(bank.Transaction{}, err)
-				return
-			}
-			if !cont {
-				return
-			}
-			// Mono's /personal/statement is inclusive on both ends —
-			// the next window starts at end+1s to avoid yielding the
-			// boundary transaction twice.
-			next := end.Add(time.Second)
-			if !next.After(cursor) {
-				return
-			}
-			cursor = next
+		_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, accountID),
+			func(tx bank.Transaction) bool { return yield(tx, nil) })
+		if err != nil {
+			_ = yield(bank.Transaction{}, err)
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 )
 
 // ClientInfo returns the data of the client whose access was granted
@@ -82,24 +83,14 @@ func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID str
 		return nil, nil
 	}
 	var all bank.Transactions
-	for cursor := from; !cursor.After(to); {
-		end := cursor.Add(bank.MaxStatementWindow)
-		if end.After(to) {
-			end = to
-		}
-		if _, err := bank.DrainWindow(cursor, end,
-			func(f, t time.Time) (bank.Transactions, error) {
-				return c.Transactions(ctx, requestID, accountID, f, t)
-			},
-			func(tx bank.Transaction) bool { all = append(all, tx); return true },
-		); err != nil {
-			return all, fmt.Errorf("range %s..%s: %w", cursor.Format(time.RFC3339), end.Format(time.RFC3339), err)
-		}
-		next := end.Add(time.Second)
-		if !next.After(cursor) {
-			break
-		}
-		cursor = next
+	_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, requestID, accountID),
+		func(tx bank.Transaction) bool { all = append(all, tx); return true })
+
+	return all, err
+}
+
+func (c *Client) statementFetcher(ctx context.Context, requestID, accountID string) bank.StatementFetcher {
+	return func(from, to time.Time) (bank.Transactions, error) {
+		return c.Transactions(ctx, requestID, accountID, from, to)
 	}
-	return all, nil
 }
