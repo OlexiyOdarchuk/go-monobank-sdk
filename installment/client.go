@@ -83,18 +83,48 @@ var ErrEmptySecret = errors.New("installment: secret is empty")
 // (localhost / 127.0.0.1 / ::1) is allowed for tests.
 var ErrInsecureBaseURL = errors.New("installment: base URL must be https for non-loopback hosts")
 
+// ErrResponseTooLarge is returned when the bank answered with the
+// expected status but with a body longer than the client reads:
+// [MaxPDFResponseBytes] for a PDF, 32 MiB for [Client.DailyReport] and
+// [MaxJSONResponseBytes] for the other JSON responses. A body is never
+// cut to the limit and returned. The error also wraps
+// [ErrIncompleteResponse].
+var ErrResponseTooLarge = errors.New("installment: response body too large")
+
+// ErrIncompleteResponse is wrapped by every error that happens after
+// the bank answered with the expected status: the body could not be
+// read to the end, is empty where the API documents one, is too long,
+// does not decode, or has no order_id ([Client.CreateOrder]), no id
+// ([Client.CreateQRCartWithResponse]) or no state ([Client.OrderState],
+// [Client.ConfirmOrder], [Client.RejectOrder]). The cause is wrapped
+// too, so errors.Is also matches, for example, [ErrResponseTooLarge] or
+// [ErrInvalidMoney].
+//
+// The status says the bank accepted the request, so this error does
+// not mean that nothing happened. Its absence does not mean that
+// either: a request that timed out or got a 5xx may have been carried
+// out as well. The methods that change an order say what to do then.
+var ErrIncompleteResponse = errors.New("installment: incomplete response")
+
 // MaxJSONResponseBytes caps the JSON response size for installment
-// API calls. Mono's JSON envelopes for orders, validation, and
-// reports are well under 100 KiB in practice; a 1 MiB cap guards
-// against a malicious or glitched proxy returning gigabyte JSON
-// bodies into io.ReadAll without exhausting heap.
+// API calls, except [Client.DailyReport]. Mono's JSON envelopes for
+// orders and validation are well under 100 KiB in practice; a 1 MiB
+// cap keeps a malicious or glitched proxy returning gigabyte JSON
+// bodies from exhausting the heap. A longer response is
+// [ErrResponseTooLarge].
 const MaxJSONResponseBytes = 1 << 20
+
+// maxDailyReportResponseBytes caps the response of
+// [Client.DailyReport], which grows with the store's traffic: an
+// operation takes about 330 bytes, so this is about 100 000 a day.
+const maxDailyReportResponseBytes = 32 << 20
 
 // MaxPDFResponseBytes caps the PDF response size for installment
 // endpoints that return application/pdf (guarantee letters,
 // receipts). Guarantee letters typically run in the low MB; 50 MiB
 // is the same generous ceiling that used to apply to every response
-// — it is fine for binary, but is far too lax for JSON.
+// — it is fine for binary, but is far too lax for JSON. A longer
+// response is [ErrResponseTooLarge].
 const MaxPDFResponseBytes = 50 << 20
 
 // MaxResponseBytes preserved for backward compatibility — the
@@ -105,8 +135,9 @@ const MaxPDFResponseBytes = 50 << 20
 const MaxResponseBytes = MaxPDFResponseBytes
 
 // APIError is the server-error shape (response body
-// {"message": "..."}). Message holds that field only; for a JSON body
-// without it Message is empty, and for a body that is not JSON (a
+// {"message": "..."}). Message holds that field only, up to its first
+// 1024 bytes; for a JSON body without it, or one that cannot be
+// decoded, Message is empty, and for a body that is not JSON (a
 // gateway page) it holds the first 64 bytes on one line. TraceID is
 // the Trace-Id response header, the reference to give support.
 type APIError struct {
@@ -340,9 +371,16 @@ func ParseCallback(body []byte) (*OrderStateInfo, error) {
 }
 
 // doJSON performs a POST with a JSON body, signs it, checks the
-// expected status, and decodes the response into out (when
-// out != nil).
+// expected status, and decodes the response into out. With out == nil
+// the body is discarded. Every error after the expected status wraps
+// [ErrIncompleteResponse].
 func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatus int) error {
+	return c.doJSONLimit(ctx, path, in, out, wantStatus, MaxJSONResponseBytes)
+}
+
+// doJSONLimit is doJSON with its own cap on the body of a response
+// that has the expected status.
+func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, wantStatus int, limit int64) error {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return fmt.Errorf("installment: marshal: %w", err)
@@ -360,20 +398,50 @@ func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatu
 		return fmt.Errorf("installment: do request: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-	if err != nil {
-		return fmt.Errorf("installment: read response body: %w", err)
-	}
 	if resp.StatusCode != wantStatus {
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
+		if readErr != nil {
+			return fmt.Errorf("installment: read response body: %w", readErr)
+		}
+
 		return decodeAPIError(resp, respBody)
 	}
-	if out == nil || len(respBody) == 0 {
+	if out == nil {
+		// Nothing is read from the body, so its size is not a reason to fail.
+		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, limit)); copyErr != nil {
+			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, copyErr)
+		}
+
 		return nil
 	}
+	respBody, err := readResponse(resp.Body, limit)
+	if err != nil {
+		return err
+	}
+	// null would decode without an error and leave out empty.
+	if v := bytes.TrimSpace(respBody); len(v) == 0 || string(v) == "null" {
+		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+	}
 	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("installment: decode response: %w", err)
+		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
 	}
 	return nil
+}
+
+// readResponse reads the body of a response that has the expected
+// status, so its errors wrap [ErrIncompleteResponse]. It reads one byte
+// more than limit to tell a body of exactly limit bytes from a longer
+// one, which a bare io.LimitReader would return cut short.
+func readResponse(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, err)
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%w: %w: more than %d bytes", ErrIncompleteResponse, ErrResponseTooLarge, limit)
+	}
+
+	return b, nil
 }
 
 // doPDF performs a POST with a JSON body and returns the raw
@@ -398,22 +466,33 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 		return nil, fmt.Errorf("installment: do request: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxPDFResponseBytes))
-	if err != nil {
-		return nil, fmt.Errorf("installment: read response body: %w", err)
-	}
 	if resp.StatusCode != http.StatusOK {
-		// Error responses are JSON, even on PDF endpoints. Keep the
-		// PDF cap here because Mono never sends a multi-MB error
-		// payload — saving a per-path branch.
+		// An error answer is JSON or a gateway page, never a PDF.
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
+		if readErr != nil {
+			return nil, fmt.Errorf("installment: read response body: %w", readErr)
+		}
+
 		return nil, decodeAPIError(resp, respBody)
 	}
-	return respBody, nil
+
+	pdf, err := readResponse(resp.Body, MaxPDFResponseBytes)
+	if err != nil {
+		return nil, err
+	}
+	if len(pdf) == 0 {
+		return nil, fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+	}
+
+	return pdf, nil
 }
 
-// apiErrorSnippetBytes bounds the part of a non-JSON error body kept in
-// [APIError.Message].
-const apiErrorSnippetBytes = 64
+// How much of an error body [APIError.Message] keeps: of the message
+// field of a JSON body, and of a body that is not JSON.
+const (
+	apiErrorMessageBytes = 1024
+	apiErrorSnippetBytes = 64
+)
 
 // decodeAPIError keeps only the documented "message" of a JSON error
 // body: anything else in it can be request data the server echoed
@@ -421,14 +500,37 @@ const apiErrorSnippetBytes = 64
 // to a short single-line snippet.
 func decodeAPIError(resp *http.Response, body []byte) error {
 	e := &APIError{StatusCode: resp.StatusCode, TraceID: resp.Header.Get("Trace-Id")}
-	var parsed struct {
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(body, &parsed); err == nil {
-		e.Message = parsed.Message
+	if !looksLikeJSON(body) {
+		e.Message = redact.Snippet(body, apiErrorSnippetBytes)
 
 		return e
 	}
-	e.Message = redact.Snippet(body, apiErrorSnippetBytes)
+	var parsed struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return e
+	}
+	e.Message = parsed.Message
+	if len(e.Message) > apiErrorMessageBytes {
+		e.Message = redact.Snippet([]byte(e.Message), apiErrorMessageBytes)
+	}
+
 	return e
+}
+
+// looksLikeJSON reports whether body is JSON or begins like JSON. That
+// it decodes is not the test: a body cut short by a proxy or by the
+// read limit does not, and still holds the fields it echoes.
+func looksLikeJSON(body []byte) bool {
+	b := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")))
+	if len(b) == 0 {
+		return false
+	}
+	switch b[0] {
+	case '{', '[', '"':
+		return true
+	}
+
+	return json.Valid(b)
 }
