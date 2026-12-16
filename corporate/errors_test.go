@@ -27,21 +27,30 @@ func TestClientInfo_apiError(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
 }
 
-// CheckAuth returns nil only on 200. While waiting for approval the bank
-// returns 401 "Request is unauthorized yet"; IsAuthPending recognizes
-// it, and does not mistake 403 / 404 for pending.
-func TestCheckAuth_pendingIs401(t *testing.T) {
+// C2: CheckAuth returns nil only on 200. IsAuthPending is true only for
+// the 401 that means "not approved yet"; a client who declined, an
+// expired request and a description the spec does not list stop the
+// polling loop. AuthReasonOf reports which 401 it was.
+func TestCheckAuth_pendingOnlyForUnauthorized(t *testing.T) {
 	for _, tc := range []struct {
 		status  int
+		desc    string
 		pending bool
+		reason  AuthReason
 	}{
-		{http.StatusUnauthorized, true},
-		{http.StatusForbidden, false},
-		{http.StatusNotFound, false},
+		{http.StatusUnauthorized, "X-Request-Id unauthorized", true, AuthReasonPending},
+		{http.StatusUnauthorized, "Request is unauthorized yet", true, "Request is unauthorized yet"},
+		{http.StatusUnauthorized, "X-Request-Id rejected", false, AuthReasonRejected},
+		{http.StatusUnauthorized, "X-Request-Id expired", false, AuthReasonExpired},
+		{http.StatusUnauthorized, "X-Request-Id access period expired", false, AuthReasonAccessPeriodExpired},
+		{http.StatusUnauthorized, "Permission denied", false, AuthReasonPermissionDenied},
+		{http.StatusUnauthorized, "x", false, "x"},
+		{http.StatusForbidden, "X-Request-Id unauthorized", false, ""},
+		{http.StatusNotFound, "Request not found", false, ""},
 	} {
 		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(tc.status)
-			_, _ = w.Write([]byte(`{"errorDescription":"x"}`))
+			_, _ = w.Write([]byte(`{"errorDescription":"` + tc.desc + `"}`))
 		})
 
 		err := c.CheckAuth(context.Background(), "rq-1")
@@ -49,9 +58,11 @@ func TestCheckAuth_pendingIs401(t *testing.T) {
 		var apiErr *monobank.APIError
 		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, tc.status, apiErr.StatusCode)
-		assert.Equal(t, tc.pending, IsAuthPending(err), tc.status)
+		assert.Equal(t, tc.pending, IsAuthPending(err), "%d %s", tc.status, tc.desc)
+		assert.Equal(t, tc.reason, AuthReasonOf(err), "%d %s", tc.status, tc.desc)
 	}
 	assert.False(t, IsAuthPending(nil))
+	assert.Empty(t, AuthReasonOf(nil))
 }
 
 func TestTransactions_retriesOn5xx(t *testing.T) {

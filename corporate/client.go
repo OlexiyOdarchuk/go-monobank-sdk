@@ -18,8 +18,9 @@
 //     limited by permissions ([auth.PermSt], [auth.PermPI],
 //     [auth.PermFOP]). Show the returned AcceptURL to the client.
 //  4. [Client.CheckAuth] — poll periodically until the client
-//     approves (a 401 means still pending, see [IsAuthPending]), or
-//     wait for the bank's GET request to your X-Callback URL.
+//     approves (see [IsAuthPending]; a declined request is a 401 too,
+//     [AuthReasonOf] tells them apart), or wait for the bank's GET
+//     request to your X-Callback URL.
 //  5. [Client.ClientInfo] / [Client.Transactions] / [Client.SetWebHook]
 //     — call with the request-id from step 3.
 //

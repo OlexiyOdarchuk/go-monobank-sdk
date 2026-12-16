@@ -85,9 +85,14 @@ func main() {
 			break
 		}
 		if corporate.IsAuthPending(err) {
-			// 401 "Request is unauthorized yet": keep polling.
+			// 401 "X-Request-Id unauthorized": keep polling.
 			fmt.Print(".")
 			continue
+		}
+		// The bank sends no notice when the client declines: this 401 is
+		// the only sign of it, and the loop has to stop on it.
+		if corporate.AuthReasonOf(err) == corporate.AuthReasonRejected {
+			log.Fatal("the client declined access; create a new request")
 		}
 		safeErr := strings.ReplaceAll(err.Error(), "\n", "")
 		safeErr = strings.ReplaceAll(safeErr, "\r", "")

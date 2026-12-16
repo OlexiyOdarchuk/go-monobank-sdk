@@ -18,6 +18,7 @@ type API interface {
 	// Authorization and company settings.
 	Auth(ctx context.Context, callbackURL string, permissions ...auth.Permission) (*TokenRequest, error)
 	CheckAuth(ctx context.Context, requestID string) error
+	CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error)
 	Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error)
 	RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error)
 	GetSettings(ctx context.Context) (*Settings, error)

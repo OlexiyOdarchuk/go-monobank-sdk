@@ -7,6 +7,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
+	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
@@ -22,9 +25,16 @@ import (
 var ErrInsecureCallback = errors.New("corporate: X-Callback must be https for non-loopback hosts")
 
 // ErrInvalidCallback is returned by [Client.Auth] when a non-empty
-// callbackURL is missing a scheme or fails to parse. An empty
-// callbackURL is valid: it means "no callback, I will poll".
+// callbackURL fails to parse or is not an absolute http(s) URL with a
+// host. An empty callbackURL is valid: it means "no callback, I will
+// poll".
 var ErrInvalidCallback = errors.New("corporate: X-Callback is unparseable")
+
+// ErrInvalidPermissions is returned by [Client.Auth] for a permission
+// set the bank is documented to refuse with 400: "i" together with
+// other letters, or "j", which needs sendIds in the request body, and
+// Auth sends no body.
+var ErrInvalidPermissions = errors.New("corporate: invalid X-Permissions")
 
 // TokenRequest is the response from POST /personal/auth/request.
 // RequestID is the short-lived access-request identifier; AcceptURL
@@ -55,12 +65,12 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // header is sent and you learn about the approval by polling
 // [Client.CheckAuth].
 //
-// permissions are sent in the X-Permissions header (see
-// [auth.CorpAuthMaker.NewPermissions]). The current spec does not
-// list that header for this endpoint, so neither its effect nor the
-// meaning of an empty list is documented; pass a combination of
-// [auth.PermSt], [auth.PermPI], [auth.PermFOP] to state the scope
-// explicitly.
+// permissions are sent in the X-Permissions header, one letter per
+// permission (see [auth.Permission]). With none, no header is sent and
+// the bank requests every permission the company has. A letter given
+// twice is sent once. "i" together with other letters, and "j", return
+// [ErrInvalidPermissions] without a request: the bank refuses the first,
+// and the second needs sendIds in the body, which Auth does not send.
 //
 // SECURITY: a non-empty callbackURL must be https on non-loopback
 // hosts. Over plain http the requestID Mono sends in the callback can
@@ -70,6 +80,10 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) Auth(ctx context.Context, callbackURL string, permissions ...auth.Permission) (*TokenRequest, error) {
 	if err := validateCallbackURL(callbackURL, c.allowInsecureCallback); err != nil {
+		return nil, err
+	}
+	permissions, err := permissionLetters(permissions)
+	if err != nil {
 		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlPathAuth, http.NoBody)
@@ -87,16 +101,41 @@ func (c *Client) Auth(ctx context.Context, callbackURL string, permissions ...au
 	return &out, nil
 }
 
+// permissionLetters splits permissions into single letters, drops
+// repeats (the bank answers them with 400 "Duplicate values in
+// 'X-Permissions'") and refuses the sets the bank is documented to
+// refuse. Letters it does not know pass through: the bank may add more.
+func permissionLetters(permissions []auth.Permission) ([]auth.Permission, error) {
+	var letters []auth.Permission
+	for _, p := range permissions {
+		for _, l := range string(p) {
+			if !slices.Contains(letters, auth.Permission(l)) {
+				letters = append(letters, auth.Permission(l))
+			}
+		}
+	}
+	if slices.Contains(letters, "j") {
+		return nil, fmt.Errorf("%w: \"j\" needs sendIds, which Auth does not send", ErrInvalidPermissions)
+	}
+	if len(letters) > 1 && slices.Contains(letters, "i") {
+		return nil, fmt.Errorf("%w: \"i\" cannot be combined with other permissions", ErrInvalidPermissions)
+	}
+
+	return letters, nil
+}
+
 // validateCallbackURL accepts an empty URL (no callback), refuses
-// unparseable URLs and http:// on non-loopback hosts unless explicitly
-// allowed. Mirrors the loopback definition used by
-// [monobank.WithBaseURL].
+// anything but an absolute http(s) URL with a host, and http:// on
+// non-loopback hosts unless explicitly allowed. Mirrors the loopback
+// definition used by [monobank.WithBaseURL].
 func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 	if callbackURL == "" {
 		return nil
 	}
 	u, err := url.Parse(callbackURL)
-	if err != nil || u == nil || u.Scheme == "" {
+	// "https:host" and "https://" parse without a host; the bank has
+	// nowhere to send the GET.
+	if err != nil || u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
 		return fmt.Errorf("%w: %q", ErrInvalidCallback, callbackURL)
 	}
 	if u.Scheme == "https" {
@@ -117,10 +156,15 @@ func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 
 // CheckAuth checks the status of an access request by requestID. It
 // returns nil when the client has approved access. Otherwise it
-// returns a [monobank.APIError]; the spec documents 401 "Request is
-// unauthorized yet" (still pending — keep polling, see
-// [IsAuthPending]), 404 "Request is not exist" and 403 "Forbidden".
-// Polling every 3-5 seconds is a typical strategy.
+// returns a [monobank.APIError]. A 401 says why access is not given,
+// see [AuthReasonOf]: only [AuthReasonPending] means keep polling
+// ([IsAuthPending]); the bank sends no notice when the client declines,
+// so [AuthReasonRejected] here is the only sign of it. A 404 "Request
+// not found" means the request is unknown or was not approved within
+// 24 hours. Polling every 3-5 seconds is a typical strategy.
+//
+// CheckAuth ignores the body of the 200; [Client.CheckAuthStatus]
+// returns it.
 // https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuth(ctx context.Context, requestID string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
@@ -130,10 +174,96 @@ func (c *Client) CheckAuth(ctx context.Context, requestID string) error {
 	return c.do(req, c.authMaker.New(requestID), nil, http.StatusOK)
 }
 
+// ProlongStatus is the state of the bank's offer to the client to
+// prolong access. A string type: the bank may add values.
+type ProlongStatus string
+
+// ProlongWaitDecision means the client has been offered to prolong the
+// access and has not answered yet.
+const ProlongWaitDecision ProlongStatus = "waitDecision"
+
+// AccessStatus is the body of a 200 from GET /personal/auth/request:
+// access is granted.
+type AccessStatus struct {
+	// ValidUntil is when the access ends; zero for access without an
+	// end, for which the bank returns an empty object. Granted access
+	// lasts 90 days, and a day before the end the client is offered to
+	// prolong it.
+	ValidUntil time.Time `json:"validUntil,omitzero"`
+	// ProlongStatus is [ProlongWaitDecision] while the client has not
+	// answered the offer to prolong; empty otherwise.
+	ProlongStatus ProlongStatus `json:"prolongStatus,omitempty"`
+}
+
+// CheckAuthStatus is [Client.CheckAuth] that also returns the body of
+// the 200: until when the access is valid and whether the client has
+// been offered to prolong it. Errors are the same as for CheckAuth.
+// https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/get
+func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	var out AccessStatus
+	err = c.do(req, c.authMaker.New(requestID), &out, http.StatusOK)
+	// CheckAuth takes any 200 as granted, so an empty body is not an
+	// error here either.
+	if err != nil && !errors.Is(err, monobank.ErrEmptyResponse) {
+		return nil, err
+	}
+
+	return &out, nil
+}
+
+// AuthReason is the errorDescription of a 401 the bank returns for a
+// request-id from [Client.CheckAuth], [Client.ClientInfo] and
+// [Client.Transactions]. A string type: an undocumented description
+// comes back as it is.
+type AuthReason string
+
+// The 401 descriptions in the corporate spec (v261113).
+const (
+	// AuthReasonPending: the client has not approved the request yet.
+	// Keep polling; an unapproved request is deleted after 24 hours.
+	AuthReasonPending AuthReason = "X-Request-Id unauthorized"
+	// AuthReasonRejected: the client declined or revoked access, or a
+	// newer approval with the same permissions closed this request.
+	// Create a new request.
+	AuthReasonRejected AuthReason = "X-Request-Id rejected"
+	// AuthReasonExpired: the request expired. Create a new one.
+	AuthReasonExpired AuthReason = "X-Request-Id expired"
+	// AuthReasonAccessPeriodExpired: the 90 days of granted access are
+	// over. Create a new request.
+	AuthReasonAccessPeriodExpired AuthReason = "X-Request-Id access period expired"
+	// AuthReasonPermissionDenied: the statement of this account needs a
+	// permission the access does not have ("s", "f" or "j", by account
+	// type). Only [Client.Transactions] returns it.
+	AuthReasonPermissionDenied AuthReason = "Permission denied"
+)
+
+// legacyAuthPending is how an earlier spec worded
+// [AuthReasonPending]. It is still taken as pending, in case the bank
+// answers with it: polling should not stop on a change of wording.
+const legacyAuthPending = "Request is unauthorized yet"
+
+// AuthReasonOf returns the reason of a 401 in err, or "" if err holds
+// no [monobank.APIError] with status 401.
+func AuthReasonOf(err error) AuthReason {
+	var apiErr *monobank.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		return ""
+	}
+
+	return AuthReason(strings.TrimSpace(apiErr.ErrorDescription))
+}
+
 // IsAuthPending reports whether err from [Client.CheckAuth] means the
-// client has not approved the access request yet: the spec documents
-// that state as HTTP 401 "Request is unauthorized yet". Any other
-// error (404 unknown request, 403, transport failures) is not pending.
+// client has not approved the access request yet: a 401 with
+// [AuthReasonPending]. Any other 401 (rejected, expired, access period
+// over, or a description the spec does not list), 404, 403 and
+// transport failures are not pending, so a polling loop stops on them.
 func IsAuthPending(err error) bool {
-	return errors.Is(err, monobank.ErrUnauthorized)
+	r := AuthReasonOf(err)
+
+	return strings.EqualFold(string(r), string(AuthReasonPending)) || strings.EqualFold(string(r), legacyAuthPending)
 }
