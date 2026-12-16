@@ -46,6 +46,13 @@ func (s *Server) WithServerKey(payload any) *Server {
 //
 // Works identically for the Personal and Corporate Open API (the
 // path is the same).
+//
+// The rows go over the wire as JSON, which carries only Currency, so
+// the client decodes them by the rule in [bank.Transaction]: the Code
+// set on a fixture's Amount, Balance, CashbackAmount or CommissionRate
+// is not kept. Those fields come back tagged with Currency only when
+// Amount equals OperationAmount and is not zero, and with a zero Code
+// otherwise; OperationAmount always gets Currency.
 func (s *Server) WithStatement(account string, txs bank.Transactions) *Server {
 	s.HandlePrefix(http.MethodGet, "/personal/statement/"+account+"/", JSON(txs))
 	return s

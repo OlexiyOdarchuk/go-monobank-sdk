@@ -525,13 +525,17 @@ func (js Jars) ByID(id string) (*Jar, bool) {
 //     zero Code (unknown currency). Zero is excluded because a 0 USD
 //     card check on a UAH card would otherwise tag the UAH balance USD.
 //
-// The rule has a limit: a foreign operation whose two amounts happen to
-// coincide (1 euro cent from a USD account) is tagged with the
-// operation's currency. A same-currency row whose amounts differ (for
-// example, by a commission) is left untagged. When the account is
-// known, call [Transaction.SetAccountCurrency] or
-// [Transactions.SetAccountCurrency] with its [Account.Currency]; that
-// sets Amount and Balance in both cases.
+// The rule has limits both ways. A foreign operation whose two amounts
+// happen to coincide (1 euro cent from a USD account) is tagged with the
+// operation's currency. An ordinary same-currency row is left untagged
+// when its amounts are zero or differ (for example, by a commission),
+// so a UAH statement can mix tagged and untagged rows. Code that sums
+// tx.Amount into money.New(0, currency.UAH) then gets "money: cannot
+// add UAH + 0" from [money.Money.Add] on such a row; Sub fails the same
+// way, and Equal against a UAH value is false. Call
+// [Transactions.SetAccountCurrency] (or [Transaction.SetAccountCurrency]
+// for one row) with the [Account.Currency] of the account before
+// working with Amount or Balance; it sets them in every case.
 //
 // Up to v2.3.x every money field got Code from currencyCode, so the
 // account-currency amount of a cross-currency payment was tagged with
@@ -607,6 +611,11 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 // not decoding tagged them. Pass the [Account.Currency] of the account
 // the statement or webhook is for. The other money fields are left as
 // they are.
+//
+// The Code does not survive a JSON round trip: the wire format has no
+// account currency, so a Transaction encoded and decoded again is
+// tagged by the decoding rule in [Transaction], and SetAccountCurrency
+// has to be called again after decoding.
 func (t *Transaction) SetAccountCurrency(code currency.Code) {
 	t.Amount.Code = code
 	t.Balance.Code = code
