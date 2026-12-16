@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
+	"strconv"
 )
 
 // Basket-validation errors. All are wrapped with the offending
@@ -22,29 +24,57 @@ var (
 	// example, a free gift line) is accepted: the docs only require the
 	// field, without a lower bound.
 	ErrBasketSum = errors.New("acquiring: basket item sum must not be negative")
-	// ErrBasketTotal indicates Total != round(Qty * Sum).
+	// ErrBasketTotal indicates a line Total that is not Qty*Sum rounded
+	// to a whole minor unit (down or up), or, from [Basket.Build], line
+	// totals that do not add up to the invoice amount.
 	ErrBasketTotal = errors.New("acquiring: basket item total must equal qty*sum")
+	// ErrBasketOverflow indicates a line whose Qty*Sum, or a basket
+	// whose sum of line totals, does not fit in int64 minor units.
+	ErrBasketOverflow = errors.New("acquiring: basket total overflows int64")
 )
 
-// expectedTotal returns round(qty * sum) in minor units, the value
-// Mono expects in BasketItem.Total. Rounding is half-away-from-zero,
-// matching [money.Money.Scale], so fractional quantities (1.5 kg at
-// 2999/kg) land on a deterministic kopeck.
-func expectedTotal(qty float64, sum int64) int64 {
-	r := qty * float64(sum)
-	if r >= 0 {
-		return int64(r + 0.5)
+// lineTotal returns Qty*Sum in minor units rounded down (lo), rounded
+// up (hi) and rounded half-up (rounded). ok is false when qty is not a
+// positive finite number, sum is negative, or hi does not fit in int64.
+//
+// Qty is read as the shortest decimal that round-trips to the same
+// float64, the form encoding/json sends: 0.285 is 0.285, not the
+// binary 0.28499999999999998. The product is exact, so half-way cases
+// (0.285 kg at 100 kopecks) round up the way a person would.
+func lineTotal(qty float64, sum int64) (lo, hi, rounded int64, ok bool) {
+	if !(qty > 0) || math.IsInf(qty, 0) || sum < 0 {
+		return 0, 0, 0, false
 	}
-	return int64(r - 0.5)
+	q, ok := new(big.Rat).SetString(strconv.FormatFloat(qty, 'g', -1, 64))
+	if !ok {
+		return 0, 0, 0, false
+	}
+	q.Mul(q, new(big.Rat).SetInt64(sum))
+	floor, rem := new(big.Int).QuoRem(q.Num(), q.Denom(), new(big.Int))
+	ceil := new(big.Int).Set(floor)
+	if rem.Sign() != 0 {
+		ceil.Add(ceil, big.NewInt(1))
+	}
+	if !ceil.IsInt64() {
+		return 0, 0, 0, false
+	}
+	lo, hi = floor.Int64(), ceil.Int64()
+	if rem.Lsh(rem, 1).Cmp(q.Denom()) >= 0 {
+		return lo, hi, hi, true
+	}
+
+	return lo, hi, lo, true
 }
 
 // Validate checks a single [BasketItem]: Name and Code are present
 // (both required by the docs; code is needed for fiscalization), Qty
-// is positive, Sum is not negative, and — when Total is set — Total
-// equals round(Qty*Sum), following the docs' example (qty=2,
-// sum=2100, total=4200). A zero Total is treated as "not specified"
-// and is not cross-checked (use [BasketItem.Filled] to populate it).
-// Returns nil when the item is acceptable.
+// is positive, Sum is not negative, Qty*Sum fits in int64
+// ([ErrBasketOverflow]), and — when Total is set — Total equals
+// Qty*Sum, following the docs' example (qty=2, sum=2100, total=4200).
+// For a fractional product the docs state no rounding rule, so Total
+// may be rounded down or up. A zero Total is treated as "not
+// specified" and is not cross-checked (use [BasketItem.Filled] to
+// populate it). Returns nil when the item is acceptable.
 func (it BasketItem) Validate() error {
 	if it.Name == "" {
 		return ErrBasketName
@@ -58,27 +88,39 @@ func (it BasketItem) Validate() error {
 	if it.Sum < 0 {
 		return fmt.Errorf("%w (item %q): %d", ErrBasketSum, it.Name, it.Sum)
 	}
-	if it.Total != 0 {
-		if want := expectedTotal(it.Qty, it.Sum); it.Total != want {
-			return fmt.Errorf("%w (item %q): total=%d, qty*sum=%d", ErrBasketTotal, it.Name, it.Total, want)
+	lo, hi, _, ok := lineTotal(it.Qty, it.Sum)
+	if !ok {
+		return fmt.Errorf("%w (item %q): qty=%v, sum=%d", ErrBasketOverflow, it.Name, it.Qty, it.Sum)
+	}
+	if it.Total != 0 && it.Total != lo && it.Total != hi {
+		if lo == hi {
+			return fmt.Errorf("%w (item %q): total=%d, qty*sum=%d", ErrBasketTotal, it.Name, it.Total, lo)
 		}
+
+		return fmt.Errorf("%w (item %q): total=%d, qty*sum is between %d and %d",
+			ErrBasketTotal, it.Name, it.Total, lo, hi)
 	}
 	return nil
 }
 
-// Filled returns a copy of the item with Total set to round(Qty*Sum)
-// when it was left at zero. Handy right before sending so the wire
-// payload always carries an explicit, consistent Total.
+// Filled returns a copy of the item with Total set to Qty*Sum, rounded
+// half-up, when it was left at zero. Handy right before sending so the
+// wire payload always carries an explicit, consistent Total. An item
+// whose Qty or Sum is invalid, or whose product does not fit in int64,
+// is returned unchanged; [BasketItem.Validate] reports why.
 func (it BasketItem) Filled() BasketItem {
 	if it.Total == 0 {
-		it.Total = expectedTotal(it.Qty, it.Sum)
+		if _, _, rounded, ok := lineTotal(it.Qty, it.Sum); ok {
+			it.Total = rounded
+		}
 	}
 	return it
 }
 
 // NewBasketItem builds a validated [BasketItem] from the four fields
 // Mono always requires — name, code, qty, and per-unit sum (in minor
-// units) — computing Total as round(qty*sum). Use [BasketOption]
+// units) — computing Total as qty*sum rounded half-up (see
+// [BasketItem.Filled]). Use [BasketOption]
 // values for the optional fiscalization metadata (unit, barcode,
 // tax, ...). It returns an error instead of a half-built item when a
 // required field is missing or invalid (see [BasketItem.Validate]).
@@ -156,7 +198,22 @@ func (b *Basket) Add(it BasketItem) *Basket {
 		b.err = err
 		return b
 	}
-	b.items = append(b.items, it)
+
+	return b.push(&it)
+}
+
+// push appends a validated item unless it would take the basket's
+// total past int64, so [Basket.Total] cannot wrap. A validated Total
+// is never negative.
+func (b *Basket) push(it *BasketItem) *Basket {
+	if it.Total > math.MaxInt64-b.Total() {
+		b.err = fmt.Errorf("%w (item %q): basket total=%d, item total=%d",
+			ErrBasketOverflow, it.Name, b.Total(), it.Total)
+
+		return b
+	}
+	b.items = append(b.items, *it)
+
 	return b
 }
 
@@ -171,14 +228,15 @@ func (b *Basket) AddItem(name, code string, qty float64, unitSum int64, opts ...
 		b.err = err
 		return b
 	}
-	b.items = append(b.items, it)
-	return b
+
+	return b.push(&it)
 }
 
 // Total returns the sum of every line's Total in minor units. It is
 // meaningful only once the basket is error-free; on a basket that
 // already holds an error it returns the partial total accumulated so
-// far.
+// far. It cannot overflow: an item that would take it past int64 is
+// refused with [ErrBasketOverflow].
 func (b *Basket) Total() int64 {
 	var sum int64
 	for _, it := range b.items {

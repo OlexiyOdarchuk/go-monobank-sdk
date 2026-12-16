@@ -46,8 +46,8 @@ const (
 
 // ErrPollTimeout is returned by [Client.PollInvoice] when the invoice
 // did not reach a terminal state before Timeout / the context
-// deadline elapsed. The last observed status, if any, is wrapped for
-// context.
+// deadline elapsed. The last observed status, if any, is in the
+// message and is returned next to the error.
 var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal status before timeout")
 
 // PollInvoice polls [Client.InvoiceStatus] until the invoice reaches
@@ -60,11 +60,14 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //
 // It returns:
 //   - the terminal [InvoiceStatusResponse] and nil on success;
-//   - [ErrPollTimeout] (wrapping the last status) when Timeout / the
-//     context deadline elapses first;
-//   - ctx.Err() if the context is cancelled;
-//   - any non-transient API error from InvoiceStatus (transient ones
-//     are already retried by the underlying client).
+//   - the last observed status and an error wrapping [ErrPollTimeout]
+//     and [context.DeadlineExceeded] when Timeout or the context
+//     deadline elapses first, whether between polls or during a
+//     request; the status is nil if no poll had answered yet;
+//   - the last observed status and ctx.Err() if the context is
+//     cancelled;
+//   - nil and any non-transient API error from InvoiceStatus
+//     (transient ones are already retried by the underlying client).
 //
 // Example:
 //
@@ -100,16 +103,16 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 	for {
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) && last != nil {
-				return last, fmt.Errorf("%w (last status %q)", ErrPollTimeout, last.Status)
-			}
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return nil, ErrPollTimeout
-			}
-			return last, ctx.Err()
+			return last, pollDone(ctx, last, ctx.Err())
 		case <-timer.C:
 			inv, err := c.InvoiceStatus(ctx, invoiceID)
 			if err != nil {
+				// A deadline that fires while the request is in flight
+				// is the same timeout as one that fires in the sleep, so
+				// it gets the same answer.
+				if ctx.Err() != nil {
+					return last, pollDone(ctx, last, err)
+				}
 				return nil, err
 			}
 			last = inv
@@ -121,24 +124,61 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 	}
 }
 
+// pollDone builds PollInvoice's error once ctx is done. A deadline,
+// from Timeout or from the caller's context, is [ErrPollTimeout] and
+// also wraps cause, so errors.Is(err, context.DeadlineExceeded) keeps
+// working; cancellation is returned as ctx.Err().
+func pollDone(ctx context.Context, last *InvoiceStatusResponse, cause error) error {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ctx.Err()
+	}
+	if !errors.Is(cause, context.DeadlineExceeded) {
+		cause = fmt.Errorf("%w: %w", ctx.Err(), cause)
+	}
+	if last != nil {
+		return fmt.Errorf("%w (last status %q): %w", ErrPollTimeout, last.Status, cause)
+	}
+
+	return fmt.Errorf("%w: %w", ErrPollTimeout, cause)
+}
+
 // LocalPayment is the merchant-side record of an invoice, used by
 // [ReconcileStatement] to find rows that drifted from the bank's
-// view. Status is optional: leave it "" to compare amounts only.
+// view.
 type LocalPayment struct {
+	// Amount is the original payment amount. Its currency is compared
+	// with the statement row's when both codes are set; otherwise only
+	// minor units are compared.
 	Amount money.Money
+	// Status is optional: leave it "" to skip the status check.
 	Status ProcessingStatus
+	// Refunded is the total the merchant knows was refunded on this
+	// invoice, in minor units of the payment's currency. When it is
+	// set, it is compared with the sum of the row's CancelList, so a
+	// refund made outside your system (in the web cabinet, or by the
+	// bank) shows up as a "refund" mismatch. Point it at a zero amount
+	// for an invoice with no known refunds; nil skips the check.
+	Refunded *money.Money
 }
 
 // Mismatch is one invoice whose local record disagrees with the bank
 // statement. Exactly one kind of disagreement is described per
-// Mismatch (amount or status); the Reason names which.
+// Mismatch; the Reason names which:
+//   - "currency": LocalAmount and RemoteAmount carry different
+//     currency codes (the amounts are then not compared);
+//   - "amount": the original amounts differ;
+//   - "status": LocalStatus and RemoteStatus differ;
+//   - "refund": LocalRefunded and RemoteRefunded (the sum of the
+//     row's CancelList) differ.
 type Mismatch struct {
-	InvoiceID    string
-	Reason       string // "amount" or "status"
-	LocalAmount  money.Money
-	RemoteAmount money.Money
-	LocalStatus  ProcessingStatus
-	RemoteStatus ProcessingStatus
+	InvoiceID      string
+	Reason         string
+	LocalAmount    money.Money
+	RemoteAmount   money.Money
+	LocalStatus    ProcessingStatus
+	RemoteStatus   ProcessingStatus
+	LocalRefunded  money.Money
+	RemoteRefunded money.Money
 }
 
 // Reconciliation is the result of comparing a bank statement against
@@ -170,10 +210,13 @@ func (r *Reconciliation) Clean() bool {
 //
 // For each invoiceId it reports: present only in the statement
 // (OnlyRemote), present only locally (OnlyLocal), or present on both
-// with a different amount or status (Mismatches). Status is compared
-// only when the local record sets a non-empty Status. Amount is
-// compared on the minor-unit value; currency is taken from the
-// statement row.
+// with a different currency, amount, status or refunded total
+// (Mismatches). Currency is compared only when both the local Amount
+// and the row carry a currency code, Status only when the local record
+// sets one, and refunds only
+// when the local record sets Refunded (see [LocalPayment]). The
+// statement's refund entries carry no status, so every entry in
+// CancelList counts as refunded.
 //
 //	local := map[string]acquiring.LocalPayment{
 //	    "inv-1": {Amount: money.UAH(149.99), Status: acquiring.StatusSuccess},
@@ -191,12 +234,25 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 			rec.OnlyRemote = append(rec.OnlyRemote, row)
 			continue
 		}
-		if lp.Amount.Minor != row.Amount.Minor {
+		remoteCcy := row.Currency
+		if remoteCcy == 0 {
+			remoteCcy = row.Amount.Code
+		}
+		remoteAmount := money.New(row.Amount.Minor, remoteCcy)
+		switch {
+		case lp.Amount.Code != 0 && remoteCcy != 0 && lp.Amount.Code != remoteCcy:
+			rec.Mismatches = append(rec.Mismatches, Mismatch{
+				InvoiceID:    row.InvoiceID,
+				Reason:       "currency",
+				LocalAmount:  lp.Amount,
+				RemoteAmount: remoteAmount,
+			})
+		case lp.Amount.Minor != row.Amount.Minor:
 			rec.Mismatches = append(rec.Mismatches, Mismatch{
 				InvoiceID:    row.InvoiceID,
 				Reason:       "amount",
 				LocalAmount:  lp.Amount,
-				RemoteAmount: row.Amount,
+				RemoteAmount: remoteAmount,
 			})
 		}
 		if lp.Status != "" && lp.Status != row.Status {
@@ -206,6 +262,20 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 				LocalStatus:  lp.Status,
 				RemoteStatus: row.Status,
 			})
+		}
+		if lp.Refunded != nil {
+			var refunded int64
+			for _, r := range row.CancelList {
+				refunded += r.Amount.Minor
+			}
+			if lp.Refunded.Minor != refunded {
+				rec.Mismatches = append(rec.Mismatches, Mismatch{
+					InvoiceID:      row.InvoiceID,
+					Reason:         "refund",
+					LocalRefunded:  *lp.Refunded,
+					RemoteRefunded: money.New(refunded, remoteCcy),
+				})
+			}
 		}
 	}
 

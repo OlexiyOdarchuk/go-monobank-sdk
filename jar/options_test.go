@@ -29,3 +29,53 @@ func TestWithHTTPClient_isApplied(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "x", info.JarID)
 }
+
+func TestWithHTTPClient_nilKeepsDefault(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	c, errNew := jar.New(
+		jar.WithHTTPClient(nil),
+		jar.WithAPIBaseURL(srv.URL),
+		jar.WithSendBaseURL(srv.URL),
+	)
+	require.NoError(t, errNew)
+	require.NotPanics(t, func() {
+		_, err := c.ByLongID(context.Background(), "x")
+		assert.NoError(t, err)
+	})
+	require.NotPanics(t, func() {
+		_, err := c.ByShortID(context.Background(), "x")
+		assert.NoError(t, err)
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestWithHTTPClient_nilKeepsEarlierClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	calls := 0
+	custom := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	c, errNew := jar.New(
+		jar.WithHTTPClient(custom),
+		jar.WithHTTPClient(nil),
+		jar.WithAPIBaseURL(srv.URL),
+	)
+	require.NoError(t, errNew)
+	require.NotPanics(t, func() {
+		_, err := c.ByLongID(context.Background(), "x")
+		assert.NoError(t, err)
+	})
+	assert.Equal(t, 1, calls)
+}

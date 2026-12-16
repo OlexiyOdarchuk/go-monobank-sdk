@@ -2,6 +2,7 @@ package acquiring
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -80,9 +81,16 @@ func (c *Client) Submerchants(ctx context.Context) ([]Submerchant, error) {
 	return out.List, nil
 }
 
+// ErrInvalidPeriod is returned by [Client.Statement], before any
+// request is sent, when from is zero or before 1970 (the docs require
+// from as a Unix timestamp) or is after a non-zero to.
+var ErrInvalidPeriod = errors.New("acquiring: invalid statement period")
+
 // Statement returns the statement for the period for this merchant,
-// ordered from the newest date to the oldest. A zero to means "up to
-// now". code (optional) filters by submerchant. Each row carries
+// ordered from the newest date to the oldest. from is required; a zero
+// to means "up to now". A period the bank cannot accept is rejected
+// locally with [ErrInvalidPeriod]. code (optional) filters by
+// submerchant. Each row carries
 // CancelList — the refund history for a specific invoice — and, for
 // split payments, SplitReceiverList.
 //
@@ -91,6 +99,15 @@ func (c *Client) Submerchants(ctx context.Context) ([]Submerchant, error) {
 // timeout than the default 60 s, through [monobank.WithHTTPClient].
 // https://monobank.ua/api-docs/acquiring/methods/split/get--api--merchant--statement
 func (c *Client) Statement(ctx context.Context, from, to time.Time, code string) ([]StatementInvoice, error) {
+	switch {
+	case from.IsZero():
+		return nil, fmt.Errorf("%w: from is required", ErrInvalidPeriod)
+	case from.Unix() < 0:
+		return nil, fmt.Errorf("%w: from %s is before 1970", ErrInvalidPeriod, from.UTC().Format(time.RFC3339))
+	case !to.IsZero() && from.After(to):
+		return nil, fmt.Errorf("%w: from %s is after to %s", ErrInvalidPeriod,
+			from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+	}
 	q := url.Values{}
 	q.Set("from", strconv.FormatInt(from.Unix(), 10))
 	if !to.IsZero() {
