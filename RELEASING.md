@@ -133,12 +133,23 @@
 ## Реліз `otelmonobank` submodule
 
 `otelmonobank/` — окремий Go-модуль з власним `go.mod`. Його теги
-формату `otelmonobank/vX.Y.Z`. Випускати окремо лише коли в submodule
-є зміни — або разом із основним релізом для зручності.
+формату `otelmonobank/v1.Y.Z`: у шляху модуля немає `/v2`, тож дійсні
+лише версії v0 і v1. Нумерація своя, окрема від версій кореневого
+модуля. Випускати окремо лише коли в submodule є зміни — або разом із
+основним релізом для зручності.
 
-1. Підняти в `otelmonobank/go.mod` вимогу кореневого модуля до
-   останнього релізу. Локально її ховає `replace`, а користувачі
-   отримують саме ту версію, що записана в `require`.
+Користувачі отримують ту версію кореневого модуля, що записана в
+`require`. Але через `replace ../` і `go mod tidy`, і CI беруть
+кореневий модуль із робочого дерева, тож помилку в номері або ще не
+випущену версію вони не помітять.
+
+1. Якщо разом виходить кореневий модуль — спершу поставити й запушити
+   його тег (кроки 1–8).
+
+2. Підняти в `otelmonobank/go.mod` вимогу до тієї версії кореневого
+   модуля, яка виходить у цьому релізі (не просто до «останнього
+   релізу»). Якщо otelmonobank виходить окремо — до вже випущеної
+   версії, з якою він має працювати.
 
    ```bash
    (cd otelmonobank &&
@@ -146,15 +157,31 @@
      GOWORK=off go mod tidy)
    ```
 
-2. Провести зміну через PR і дочекатися зеленого CI на merge-коміті,
+3. Провести зміну через PR і дочекатися зеленого CI на merge-коміті,
    як у кроках 6 і 7.
 
-3. Поставити тег на цей merge-коміт:
+4. До тегу перевірити на тимчасовій копії без `replace`, що модуль
+   збирається з опублікованим кореневим модулем. `-mod=mod` потрібен,
+   бо через `replace` у `go.sum` немає запису для кореневого модуля.
 
    ```bash
    git fetch origin
-   git tag -a otelmonobank/vX.Y.Z -m "otelmonobank vX.Y.Z" "$sha"
-   git push origin otelmonobank/vX.Y.Z
+   sha=$(gh pr view N --json mergeCommit --jq .mergeCommit.oid)   # N — номер PR із кроку 3
+   tmp=$(mktemp -d)
+   git archive "$sha" otelmonobank | tar -x -C "$tmp"
+   (cd "$tmp/otelmonobank" &&
+     go mod edit -dropreplace=github.com/OlexiyOdarchuk/go-monobank-sdk/v2 &&
+     GOWORK=off go build -mod=mod ./...)
+   ```
+
+5. Лише якщо збірка пройшла — тег на merge-коміт PR із кроку 3. `sha`
+   задається тут знову: після кроку 7 у ньому лишається merge-коміт
+   релізу кореневого модуля.
+
+   ```bash
+   sha=$(gh pr view N --json mergeCommit --jq .mergeCommit.oid)   # N — номер PR із кроку 3
+   git tag -a otelmonobank/v1.Y.Z -m "otelmonobank v1.Y.Z" "$sha"
+   git push origin otelmonobank/v1.Y.Z
    ```
 
 ## Якщо тег виявився поламаний
