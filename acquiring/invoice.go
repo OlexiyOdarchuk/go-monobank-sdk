@@ -8,11 +8,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 // ErrNilRequest is returned from mutating endpoints when a nil body
 // is passed.
 var ErrNilRequest = errors.New("request body is nil")
+
+// ErrInvalidAmount is returned by [Client.CancelInvoice] and
+// [Client.FinalizeInvoice], before any request is sent, when Amount is
+// negative. Nothing was refunded or captured.
+var ErrInvalidAmount = errors.New("acquiring: amount must not be negative")
 
 // CreateInvoice creates a new invoice and returns its id and the URL
 // to show the client (Mono's checkout page). PaymentType selects the
@@ -67,13 +74,41 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 }
 
 // CancelInvoice cancels (or partially refunds) a paid invoice. Pass
-// Amount < the original amount for a partial refund; an empty
-// Amount is a full refund. ExtRef is an optional identifier in your
-// system (it ends up in the operation status).
+// Amount < the original amount for a partial refund. A zero Amount is
+// left off the wire, which the docs define as a full refund: when you
+// compute a partial amount, check that it is positive before the call,
+// or a bug that yields 0 refunds everything. ExtRef is optional on the
+// wire, but set a unique one on every refund: it is the only way to
+// find this refund in the CancelList of [Client.InvoiceStatus]. The
+// bank documents no deduplication by ExtRef, so sending the same
+// request twice can refund twice.
+//
+// What each outcome means:
+//   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
+//     nothing was sent.
+//   - nil error: read the response Status. processing means the refund
+//     was accepted and is not finished, success that it is done,
+//     failure that it failed.
+//   - an [*monobank.APIError] with a 4xx status: the bank refused;
+//     WRONG_CANCEL_AMOUNT also covers a payment that was already
+//     cancelled. This holds only when the request was not retried: with
+//     [monobank.WithUnsafeRetries] a 4xx can follow a 5xx the bank had
+//     already acted on.
+//   - any other error, a timeout or a 5xx included: the outcome is
+//     unknown. Do not resend automatically; a refund that is under way
+//     may not be listed yet. Wait, call [Client.InvoiceStatus] again,
+//     and read the Status of the CancelList entry with your ExtRef:
+//     processing or success means it is happening or done, failure
+//     means it is safe to send again, and no entry means the outcome is
+//     still unknown.
+//
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
 func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if in.Amount < 0 {
+		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -98,10 +133,29 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 // finalization). The current docs mark Amount as required; see
 // [FinalizeRequest.Amount]. Items are needed for fiscalization when
 // the finalized amount differs from the original payment.
+//
+// What each outcome means:
+//   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
+//     nothing was sent.
+//   - nil error: Status success means the bank accepted the request,
+//     not that the funds have been captured.
+//   - an [*monobank.APIError] with a 4xx status: the bank refused. This
+//     holds only when the request was not retried: with
+//     [monobank.WithUnsafeRetries] a 4xx can follow a 5xx the bank had
+//     already acted on.
+//   - any other error, a timeout or a 5xx included: the outcome is
+//     unknown. Do not resend automatically. An invoice still in status
+//     hold right after the error does not prove the request was lost,
+//     since an accepted request is processed later; wait and call
+//     [Client.InvoiceStatus] again before deciding.
+//
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
 func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*FinalizeResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if in.Amount < 0 {
+		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -168,6 +222,15 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // Receipt returns the base64-encoded PDF receipt for an invoice. If
 // email is non-empty, the bank also sends a copy by email. The docs
 // note that this method does not work with a test token.
+//
+// With an email the request is sent once, without the client's
+// automatic retries: it is a GET, but it makes the bank send a letter,
+// and a retry after a 5xx the bank had already acted on would send the
+// customer a second one. An [*monobank.APIError] with a 4xx status
+// means no letter was sent. After any other error, a timeout or a 5xx
+// included, the letter may have been sent; call again without email to
+// get the PDF, and repeat the email only if a second letter is
+// acceptable. Without an email the call is retried as usual.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--receipt
 func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*ReceiptResponse, error) {
 	if invoiceID == "" {
@@ -183,11 +246,26 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	do := c.c.Do
+	if email != "" {
+		do = c.doOnce
+	}
 	var out ReceiptResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// doOnce sends req like c.c.Do but never retries it, for a GET with a
+// side effect: the root client decides retries by HTTP method alone.
+// It works on a copy of the client, which shares the transport,
+// limiter and hooks, so the caller's client keeps its retry policy.
+func (c *Client) doOnce(req *http.Request, v any, expectedStatusCodes ...int) error {
+	once := c.c
+	monobank.WithRetry(1, 0, 0)(&once)
+
+	return once.Do(req, v, expectedStatusCodes...)
 }
 
 // PaymentDirect charges a card by its raw details (raw PAN/exp/CVV).

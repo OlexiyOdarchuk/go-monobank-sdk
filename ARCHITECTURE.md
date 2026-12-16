@@ -65,7 +65,9 @@ slept; a longer one ends the retries, and the error carries the wait
 (`APIError.RetryAfter`). `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment.
+second payment. `acquiring.Client.Receipt` with an email is a `GET` with a side effect (the
+bank sends a letter), so it is sent once whatever the retry policy: `acquiring` sends it
+through a copy of its client with retries off.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a

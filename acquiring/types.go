@@ -435,10 +435,14 @@ func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 
 // CancelRequest is the body of POST /api/merchant/invoice/cancel.
 type CancelRequest struct {
-	InvoiceID string       `json:"invoiceId"`
-	ExtRef    string       `json:"extRef,omitempty"`
-	Amount    int64        `json:"amount,omitempty"`
-	Items     []CancelItem `json:"items,omitempty"`
+	InvoiceID string `json:"invoiceId"`
+	ExtRef    string `json:"extRef,omitempty"`
+	// Amount is the amount to refund, in minor units, for a partial
+	// refund. Zero is left off the wire, and the bank then refunds the
+	// whole payment; a negative value is rejected with
+	// [ErrInvalidAmount] before sending.
+	Amount int64        `json:"amount,omitempty"`
+	Items  []CancelItem `json:"items,omitempty"`
 }
 
 // CancelResponse is the response to POST /api/merchant/invoice/cancel.
@@ -455,7 +459,8 @@ type FinalizeRequest struct {
 	// api-docs marks it required, while the older ReDoc spec makes it
 	// optional (finalizing the full held amount). The SDK leaves a zero
 	// Amount off the wire, which relies on the ReDoc behavior; set it
-	// explicitly to follow the current docs.
+	// explicitly to follow the current docs. A negative value is
+	// rejected with [ErrInvalidAmount] before sending.
 	Amount int64        `json:"amount,omitempty"`
 	Items  []CancelItem `json:"items,omitempty"`
 }
