@@ -70,7 +70,9 @@ const MaxResponseBytes = 1 << 20
 // send.monobank.ua has been seen to answer {errCode, errText}, while
 // api.monobank.ua's documented format is {errorDescription}. Whichever
 // fields the body carries are filled; Body always holds the raw
-// response (up to [MaxResponseBytes]).
+// response (up to [MaxResponseBytes]). [APIError.Error] never includes
+// Body: a proxy page or a partial answer can carry personal data, and
+// error text tends to end up in logs.
 type APIError struct {
 	StatusCode int
 	ErrCode    string `json:"errCode"`
@@ -82,30 +84,34 @@ type APIError struct {
 	Body []byte `json:"-"`
 }
 
-// Error implements error.
+// Error implements error. It holds the status, the error code and the
+// error text the bank sent, but not the raw body.
 func (e *APIError) Error() string {
 	detail := e.ErrText
 	if detail == "" {
 		detail = e.ErrorDescription
 	}
-	if detail == "" {
-		detail = truncateBody(e.Body, 256)
-	}
+	msg := fmt.Sprintf("jar: %d", e.StatusCode)
 	if e.ErrCode != "" {
-		return fmt.Sprintf("jar: %d %s: %s", e.StatusCode, e.ErrCode, detail)
+		msg += " " + e.ErrCode
+	}
+	if detail != "" {
+		msg += ": " + detail
 	}
 
-	return fmt.Sprintf("jar: %d: %s", e.StatusCode, detail)
+	return msg
 }
 
-// truncateBody returns at most n bytes of b as a string, marking the
-// cut with an ellipsis.
-func truncateBody(b []byte, n int) string {
-	if len(b) <= n {
-		return string(b)
+// withoutURL returns err with the URL of a *url.Error replaced by
+// safeURL. The jar id in the path is enough to look the jar up, and
+// error text tends to end up in logs. The cause is kept, so errors.Is
+// and errors.As, and url.Error.Timeout, work as before.
+func withoutURL(err error, safeURL string) error {
+	if ue, ok := err.(*url.Error); ok {
+		return &url.Error{Op: ue.Op, URL: safeURL, Err: ue.Err}
 	}
 
-	return string(b[:n]) + "…"
+	return err
 }
 
 // Info is the stable subset of fields from /bank/jar/{longJarId}.
@@ -270,14 +276,15 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 		return nil, ErrEmptyJarID
 	}
 	u := c.apiBase + "/bank/jar/" + url.PathEscape(longJarID)
+	safeURL := c.apiBase + "/bank/jar/***"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("jar: build request: %w", err)
+		return nil, fmt.Errorf("jar: build request: %w", withoutURL(err, safeURL))
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jar: do request: %w", err)
+		return nil, fmt.Errorf("jar: do request: %w", withoutURL(err, safeURL))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
