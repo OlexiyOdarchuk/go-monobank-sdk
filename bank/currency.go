@@ -3,6 +3,9 @@ package bank
 import (
 	"errors"
 	"fmt"
+	"math"
+	"math/big"
+	"strconv"
 
 	"github.com/vtopc/epoch"
 
@@ -53,12 +56,15 @@ var ErrNoRate = errors.New("bank: no rate for the requested currency pair")
 //   - If RateBuy/RateSell is zero (happens for less liquid pairs),
 //     fall back to RateCross.
 //
-// Rounded to the nearest minor unit (via [money.Money.Scale]). If the
-// pair is absent, returns [ErrNoRate].
+// A rate is the price of one major unit of A in major units of B. It
+// is used as the decimal number it is written as (41.52), the
+// arithmetic is exact, and the result is in the minor units of to (see
+// [currency.Code.Decimals]), rounded once, half away from zero: 1000
+// JPY at 0.2766 UAH is 27660 kopecks.
 //
-// Limitation: the formula assumes the same number of decimal places
-// in both currencies (2). For pairs with JPY/KRW (0 decimals) the
-// result is off by a factor of 100 — handle that manually.
+// If the pair is absent, returns [ErrNoRate]. If the result does not
+// fit in int64, returns an error that wraps [money.ErrOverflow]. A NaN
+// or infinite rate is an error as well.
 func (rs Rates) Convert(amount money.Money, to currency.Code) (money.Money, error) {
 	if amount.Code == to {
 		return amount, nil
@@ -78,9 +84,8 @@ func (rs Rates) Convert(amount money.Money, to currency.Code) (money.Money, erro
 			if rate == 0 {
 				continue
 			}
-			out := amount.Scale(rate)
-			out.Code = to
-			return out, nil
+
+			return convertAt(amount, to, rate, false)
 
 		case amount.Code == b && to == a:
 			// Conversion B → A: divide.
@@ -91,10 +96,38 @@ func (rs Rates) Convert(amount money.Money, to currency.Code) (money.Money, erro
 			if rate == 0 {
 				continue
 			}
-			out := amount.Scale(1.0 / rate)
-			out.Code = to
-			return out, nil
+
+			return convertAt(amount, to, rate, true)
 		}
 	}
 	return money.Money{}, fmt.Errorf("%w: %s → %s", ErrNoRate, amount.Code, to)
+}
+
+// convertAt multiplies amount by a non-zero rate, or divides it by the
+// rate, and returns the result in the minor units of to.
+func convertAt(amount money.Money, to currency.Code, rate float64, divide bool) (money.Money, error) {
+	if math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return money.Money{}, fmt.Errorf("bank: rate %v for %s → %s is not a finite number", rate, amount.Code, to)
+	}
+
+	// The shortest decimal form is the number the bank sent. Neither the
+	// float64 nearest to it nor the one nearest to 1/rate is exact, and
+	// either error is enough to round an exact half the wrong way.
+	// SetString accepts everything FormatFloat prints for a finite value.
+	exact, _ := new(big.Rat).SetString(strconv.FormatFloat(rate, 'g', -1, 64))
+	if divide {
+		exact.Inv(exact)
+	}
+	exact.Mul(exact, big.NewRat(to.MinorPerMajor(), amount.Code.MinorPerMajor()))
+	exact.Mul(exact, new(big.Rat).SetInt64(amount.Minor))
+
+	minor, rem := new(big.Int).QuoRem(exact.Num(), exact.Denom(), new(big.Int))
+	if rem.Abs(rem).Lsh(rem, 1).Cmp(exact.Denom()) >= 0 {
+		minor.Add(minor, big.NewInt(int64(exact.Sign())))
+	}
+	if !minor.IsInt64() {
+		return money.Money{}, fmt.Errorf("%w: %d %s → %s at rate %v", money.ErrOverflow, amount.Minor, amount.Code, to, rate)
+	}
+
+	return money.New(minor.Int64(), to), nil
 }

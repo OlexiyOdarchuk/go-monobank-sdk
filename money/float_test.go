@@ -116,8 +116,8 @@ func TestScale_decimalFactor(t *testing.T) {
 	}
 }
 
-// bank.Rates.Convert divides by calling Scale(1/rate). A reciprocal is not
-// exact in float64, and these halves must not round down because of it.
+// Callers divide by calling Scale(1/rate). A reciprocal is not exact in
+// float64, and these halves must not round down because of it.
 func TestScale_reciprocalRateHalves(t *testing.T) {
 	// In float64, 49 * (1/98) is one ulp below 0.5.
 	ninetyEight := 98.0
