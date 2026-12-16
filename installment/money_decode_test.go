@@ -131,7 +131,9 @@ func TestMoney_malformedAmountFailsTheCall(t *testing.T) {
 			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(c.body))
 			})
-			require.ErrorIs(t, c.call(cli), installment.ErrInvalidMoney)
+			err := c.call(cli)
+			require.ErrorIs(t, err, installment.ErrInvalidMoney)
+			require.ErrorIs(t, err, installment.ErrIncompleteResponse)
 		})
 	}
 }

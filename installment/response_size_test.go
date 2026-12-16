@@ -45,6 +45,7 @@ func TestGuaranteeLetterPDF_sizeLimit(t *testing.T) {
 		cli := clientAnswering(t, head, 'a', installment.MaxPDFResponseBytes-len(head)+1)
 		pdf, err := cli.GuaranteeLetterPDF(context.Background(), req)
 		require.ErrorIs(t, err, installment.ErrResponseTooLarge)
+		require.ErrorIs(t, err, installment.ErrIncompleteResponse)
 		assert.Nil(t, pdf)
 	})
 }
@@ -91,6 +92,7 @@ func TestDailyReport_sizeLimit(t *testing.T) {
 		cli := clientAnswering(t, head, ' ', limit-len(head)+1)
 		orders, err := cli.DailyReport(context.Background(), "2026-05-13")
 		require.ErrorIs(t, err, installment.ErrResponseTooLarge)
+		require.ErrorIs(t, err, installment.ErrIncompleteResponse)
 		assert.Nil(t, orders)
 	})
 }

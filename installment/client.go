@@ -87,19 +87,23 @@ var ErrInsecureBaseURL = errors.New("installment: base URL must be https for non
 // expected status but with a body longer than the client reads:
 // [MaxPDFResponseBytes] for a PDF, 32 MiB for [Client.DailyReport] and
 // [MaxJSONResponseBytes] for the other JSON responses. A body is never
-// cut to the limit and returned.
+// cut to the limit and returned. The error also wraps
+// [ErrIncompleteResponse].
 var ErrResponseTooLarge = errors.New("installment: response body too large")
 
-// ErrIncompleteResponse is returned when the bank answered with the
-// expected status but without what the call returns: the body is empty
-// where the API documents one, or it has no order_id
-// ([Client.CreateOrder]), no id ([Client.CreateQRCartWithResponse]) or
-// no state ([Client.OrderState], [Client.ConfirmOrder],
-// [Client.RejectOrder]).
+// ErrIncompleteResponse is wrapped by every error that happens after
+// the bank answered with the expected status: the body could not be
+// read to the end, is empty where the API documents one, is too long,
+// does not decode, or has no order_id ([Client.CreateOrder]), no id
+// ([Client.CreateQRCartWithResponse]) or no state ([Client.OrderState],
+// [Client.ConfirmOrder], [Client.RejectOrder]). The cause is wrapped
+// too, so errors.Is also matches, for example, [ErrResponseTooLarge] or
+// [ErrInvalidMoney].
 //
 // The status says the bank accepted the request, so this error does
-// not mean that nothing happened. After a call that changes an order,
-// find out what the bank did before treating the call as failed.
+// not mean that nothing happened. Its absence does not mean that
+// either: a request that timed out or got a 5xx may have been carried
+// out as well. The methods that change an order say what to do then.
 var ErrIncompleteResponse = errors.New("installment: incomplete response")
 
 // MaxJSONResponseBytes caps the JSON response size for installment
@@ -368,7 +372,7 @@ func ParseCallback(body []byte) (*OrderStateInfo, error) {
 
 // doJSON performs a POST with a JSON body, signs it, checks the
 // expected status, and decodes the response into out. With out == nil
-// the body is discarded; otherwise an empty body is
+// the body is discarded. Every error after the expected status wraps
 // [ErrIncompleteResponse].
 func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatus int) error {
 	return c.doJSONLimit(ctx, path, in, out, wantStatus, MaxJSONResponseBytes)
@@ -405,7 +409,7 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	if out == nil {
 		// Nothing is read from the body, so its size is not a reason to fail.
 		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, limit)); copyErr != nil {
-			return fmt.Errorf("installment: read response body: %w", copyErr)
+			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, copyErr)
 		}
 
 		return nil
@@ -419,21 +423,22 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("installment: decode response: %w", err)
+		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
 	}
 	return nil
 }
 
-// readResponse reads a body of at most limit bytes. It reads one byte
-// more to tell a body of exactly limit bytes from a longer one, which
-// a bare io.LimitReader would return cut short.
+// readResponse reads the body of a response that has the expected
+// status, so its errors wrap [ErrIncompleteResponse]. It reads one byte
+// more than limit to tell a body of exactly limit bytes from a longer
+// one, which a bare io.LimitReader would return cut short.
 func readResponse(r io.Reader, limit int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("installment: read response body: %w", err)
+		return nil, fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, err)
 	}
 	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+		return nil, fmt.Errorf("%w: %w: more than %d bytes", ErrIncompleteResponse, ErrResponseTooLarge, limit)
 	}
 
 	return b, nil
