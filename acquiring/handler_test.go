@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
 )
 
@@ -171,9 +172,62 @@ func TestMemoryDeduper(t *testing.T) {
 }
 
 func TestDedupKey(t *testing.T) {
-	assert.Equal(t, "p2_x|2099-01-01T00:00:00Z", acquiring.DedupKey(&acquiring.InvoiceStatusResponse{
-		InvoiceID: "p2_x", ModifiedDate: "2099-01-01T00:00:00Z",
+	const at = "2099-01-01T00:00:00Z"
+	assert.Equal(t, "p2_x|2099-01-01T00:00:00Z|success|", acquiring.DedupKey(&acquiring.InvoiceStatusResponse{
+		InvoiceID: "p2_x", ModifiedDate: at, Status: acquiring.InvoiceSuccess,
 	}))
-	assert.Equal(t, "p2_x", acquiring.DedupKey(&acquiring.InvoiceStatusResponse{InvoiceID: "p2_x"}))
 	assert.Equal(t, "", acquiring.DedupKey(nil))
+	assert.Equal(t, "", acquiring.DedupKey(&acquiring.InvoiceStatusResponse{ModifiedDate: at}))
+
+	// Every state that can share a modifiedDate, or have none, gets its
+	// own key.
+	states := []*acquiring.InvoiceStatusResponse{
+		{InvoiceID: "p2_x", ModifiedDate: at, Status: acquiring.InvoiceProcessing},
+		{InvoiceID: "p2_x", ModifiedDate: at, Status: acquiring.InvoiceSuccess},
+		{InvoiceID: "p2_x", ModifiedDate: at, Status: acquiring.InvoiceSuccess, WalletData: &acquiring.WalletData{Status: "new"}},
+		{InvoiceID: "p2_x", ModifiedDate: at, Status: acquiring.InvoiceSuccess, WalletData: &acquiring.WalletData{Status: "created"}},
+		{InvoiceID: "p2_x", Status: acquiring.InvoiceProcessing},
+		{InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess},
+	}
+	seen := map[string]bool{}
+	for _, inv := range states {
+		k := acquiring.DedupKey(inv)
+		assert.False(t, seen[k], "duplicate key %q", k)
+		assert.NotEqual(t, "p2_x", k)
+		seen[k] = true
+	}
+}
+
+// Each distinct signed body reaches OnEvent once, including states of
+// one invoice that share a modifiedDate or have none.
+func TestWebhookHandler_dedupDeliversEachState(t *testing.T) {
+	var got []string
+	h, signer := newSignedHandler(t, acquiring.WebhookHandlerOptions{
+		Dedup: acquiring.NewMemoryDeduper(16),
+		OnEvent: func(_ context.Context, inv *acquiring.InvoiceStatusResponse) error {
+			got = append(got, string(inv.Status)+"/"+inv.FinalAmount.String())
+			return nil
+		},
+	})
+	post := func(inv *acquiring.InvoiceStatusResponse) {
+		t.Helper()
+		inv.InvoiceID, inv.Currency = "p2_x", 980
+		body := signer.MarshalBody(t, inv)
+		for range 2 { // the second is a redelivery
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, signer.Request(t, http.MethodPost, "/webhook", body))
+			assert.Equal(t, http.StatusOK, rec.Code)
+		}
+	}
+	const at = "2099-01-01T00:00:01Z"
+	post(&acquiring.InvoiceStatusResponse{Status: acquiring.InvoiceProcessing, ModifiedDate: at})
+	post(&acquiring.InvoiceStatusResponse{Status: acquiring.InvoiceSuccess, ModifiedDate: at, FinalAmount: money.New(100, 980)})
+	post(&acquiring.InvoiceStatusResponse{Status: acquiring.InvoiceSuccess, ModifiedDate: at, FinalAmount: money.New(60, 980)})
+	post(&acquiring.InvoiceStatusResponse{Status: acquiring.InvoiceProcessing})
+	post(&acquiring.InvoiceStatusResponse{Status: acquiring.InvoiceSuccess, FinalAmount: money.New(100, 980)})
+
+	assert.Equal(t, []string{
+		"processing/0.00 UAH", "success/1.00 UAH", "success/0.60 UAH",
+		"processing/0.00 UAH", "success/1.00 UAH",
+	}, got)
 }

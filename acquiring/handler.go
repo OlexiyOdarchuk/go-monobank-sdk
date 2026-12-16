@@ -63,13 +63,14 @@ type WebhookHandlerOptions struct {
 	OnEvent func(ctx context.Context, inv *InvoiceStatusResponse) error
 
 	// Dedup is optional but strongly recommended. When set, the
-	// handler skips events whose [DedupKey] was already processed,
-	// acking 200 so Mono stops retrying. Use a PERSISTENT deduper in
+	// handler skips deliveries whose body was already processed for the
+	// same invoice (see [Deduper] for the key), acking 200 so Mono
+	// stops retrying. Use a PERSISTENT deduper in
 	// production; the in-memory [NewMemoryDeduper] loses state on
 	// restart and re-opens the replay window. Set at most one of
 	// Dedup and DedupContext.
 	//
-	// Concurrent deliveries with the same [DedupKey] are serialized
+	// Concurrent deliveries with the same key are serialized
 	// within this WebhookHandler: the second waits for the first to
 	// finish, then checks Has again, so OnEvent runs once. If the second
 	// request's context ends while it waits, it is answered 503 (and
@@ -83,8 +84,8 @@ type WebhookHandlerOptions struct {
 
 	// DedupContext is the alternative to Dedup for stores whose calls
 	// take a context and can fail (Redis, SQL). Setting both is an
-	// error ([ErrDedupConflict]). It is serialized per [DedupKey] in
-	// the same way as Dedup.
+	// error ([ErrDedupConflict]). It is serialized per key in the same
+	// way as Dedup.
 	//
 	// When Has fails, the handler responds 500 without running OnEvent
 	// and reports the error to OnError: Mono retries later, which is
@@ -173,7 +174,7 @@ type WebhookHandler struct {
 	unrecorded *MemoryDeduper
 
 	keys keycache.Cache[ecdsa.PublicKey]
-	// inflight serializes deliveries that share a DedupKey, so the
+	// inflight serializes deliveries that share a dedup key, so the
 	// Dedup check, OnEvent and the Dedup record run as a unit.
 	inflight keylock.Map
 }
@@ -332,20 +333,20 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.deliver(w, r, inv)
+	h.deliver(w, r, inv, body)
 }
 
 // deliver runs OnEvent for a verified invoice state, consulting Dedup
-// around it. With a deduper, deliveries that share a [DedupKey] are
+// around it. With a deduper, deliveries that share a dedup key are
 // serialized within this process: a duplicate that arrives while the
 // first is still in OnEvent waits, then sees the key recorded and acks
 // without running OnEvent. If the first one's OnEvent failed, the
 // duplicate runs it; if only recording the key failed, the duplicate
 // still acks without running it (see unrecorded).
-func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *InvoiceStatusResponse) {
-	dkey := DedupKey(inv)
+func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *InvoiceStatusResponse, body []byte) {
+	dkey := deliveryKey(inv.InvoiceID, body)
 	dedup := h.dedup
-	if dkey == "" {
+	if inv.InvoiceID == "" {
 		h.reportError(errors.New("acquiring: empty invoiceId, dedup skipped"))
 		dedup = nil
 	}
