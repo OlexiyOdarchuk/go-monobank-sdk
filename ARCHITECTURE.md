@@ -1,0 +1,112 @@
+# Architecture
+
+How this SDK is built and why. This is a living document: it describes the code as it is.
+When a change makes it wrong, update it in the same branch. Changing a *decision* written
+here (public API shape, wire behavior, security, scope) is agreed with the maintainer
+first.
+
+## Packages
+
+One package per monobank API, most of them on top of one shared HTTP client. On the right:
+what each imports from this module, not counting the value types.
+
+```text
+monobank (root)        HTTP client: options, retries, rate limits, errors    auth
+auth                   Authorizer interface, personal token, corporate ECDSA
+
+bank                   rates, bank key, models of personal and corporate     monobank
+personal               Personal Open API (X-Token)                           monobank, auth, bank
+corporate              Corporate Open API (signed requests), monoKEP         monobank, auth, bank
+business               corp-api for legal entities (X-Token, own host)       monobank
+acquiring              /api/merchant/* (X-Token) and its webhooks            monobank
+openbanking            PSD2 (client certificate)                             monobank
+installment            Покупка частинами (HMAC-SHA256), own HTTP client      -
+jar                    public jar lookups, own HTTP client                   -
+webhook                personal webhooks                                     bank
+
+money, currency, mcc   value types, no I/O
+monobanktest           fake server and helpers for users' tests              monobank, bank
+otelmonobank/          OpenTelemetry tracing, a separate Go module           monobank
+```
+
+## Requests
+
+Most API clients wrap `monobank.Client`, so base-URL resolution, retries, rate limiting,
+hooks, logging and error mapping are written once. What differs between the APIs is how a
+request is authorized, and that is an `auth.Authorizer`: an `X-Token` header for personal,
+business and acquiring; signature headers for corporate, chosen per call because they
+depend on the endpoint. For Open Banking the credential is the client certificate in the
+TLS handshake, and the authorizer only adds headers.
+
+`installment` and `jar` do not use it. Each is a small client on `net/http` with its own
+options and error type, so `monobank.Option`s (retries, hooks, tracing) do not apply to
+them.
+
+Clients are configured with functional options. A plain `http://` base URL is refused
+unless the host is loopback or the caller opts in: requests carry tokens and signatures,
+and responses carry balances.
+
+## Retries and rate limits
+
+Nothing is retried until the caller passes `monobank.WithRetry`. Then 429 and 5xx are
+retried with backoff, `Retry-After` is honored and every wait is capped. `POST` and
+`PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
+a 502 can arrive after the bank has already done the work, and a second attempt would be a
+second payment.
+
+Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
+attempt, retries included.
+
+Statements have no cursor. The range helpers of `personal` and `corporate` split a range
+into 31-day windows and drain responses that hit the 500-row cap (`bank.DrainWindow`; the
+cap and the newest-first order are observed behavior, not spec). The `personal` helpers
+also wait between their own requests, because the bank allows one statement call a minute.
+
+## Data and errors
+
+- Amounts are integer minor units. `money.Money` pairs them with an ISO 4217 code.
+  `installment` has its own `Money`, because its API sends hryvnias as a JSON decimal;
+  where corp-api sends a decimal balance, an accessor converts it to `money.Money`.
+- Values the bank may extend (statuses, types) are string types, so a new value from the
+  bank is not a decoding error.
+- An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
+  sentinels such as `monobank.ErrNotFound` or read with `errors.As`.
+  `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
+  have their own `APIError` types.
+- Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them.
+  The optional request logger writes method, URL, status and duration, and a URL can
+  contain an account id.
+
+## Webhooks and callbacks
+
+Each API signs differently, so each verifier lives with its API:
+
+- personal: ECDSA on secp256k1 against the bank's key, in `webhook` (the spec does not
+  document this signature; see the package godoc for the source);
+- acquiring: ECDSA on P-256 against the merchant's key, in `acquiring`;
+- Покупка частинами: HMAC-SHA256 of the body with the store secret, in
+  `installment.Client.VerifyCallback`.
+
+`webhook` and `acquiring` also ship an `http.Handler`. It reads a size-limited body,
+verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
+when the caller configured a deduper, and calls the caller's function. The public key
+comes from a provider the caller passes in; the handler caches it and throttles
+refetching, so forged requests cannot be amplified into calls to the bank. An error from
+the caller's function is answered with 500, so monobank delivers the event again.
+
+## Staying true to the API
+
+The SDK is written against monobank's published specs. Their hashes are pinned in
+`testdata/spec-checksums.json` and a weekly workflow reports when one changes. Where the
+docs are silent or wrong, the godoc says what is known and where it comes from, instead of
+presenting a guess as a contract.
+
+Unit tests run against fake servers. Tests against monobank itself are behind the
+`integration` build tag.
+
+## Modules
+
+The root module is `.../go-monobank-sdk/v2` and follows SemVer. `otelmonobank` is a module
+of its own, tagged `otelmonobank/vX.Y.Z`, so that users without OpenTelemetry do not get
+its dependencies. `go.work` is for local development; CI tests each module with
+`GOWORK=off`.
