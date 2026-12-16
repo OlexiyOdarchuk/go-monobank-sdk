@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sync"
 	"time"
 
-	"golang.org/x/sync/singleflight"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 )
 
 // DefaultMaxBodyBytes caps the webhook body when
@@ -18,12 +18,6 @@ import (
 // payloads are a few KB; 1 MiB leaves ample headroom and guards
 // against an attacker posting a giant body to the public webhook URL.
 const DefaultMaxBodyBytes = 1 << 20
-
-// minRefreshInterval throttles refetching the merchant public key.
-// Acquiring webhooks carry no key-id header, so the only refresh
-// trigger is a verification failure — without throttling, a flood of
-// bad-signature POSTs would amplify into a flood of /pubkey calls.
-const minRefreshInterval = 30 * time.Second
 
 // PubKeyProvider is anything that can return the merchant's current
 // acquiring public key (the response of GET /api/merchant/pubkey).
@@ -38,6 +32,13 @@ type WebhookHandlerOptions struct {
 	// load and parse the current key, and again (throttled) whenever a
 	// signature fails to verify — the documented way to pick up a
 	// rotated key.
+	//
+	// Refreshes are coalesced (one call for a burst of concurrent
+	// requests) and throttled: after a successful call the next one
+	// may start 30 s later, after a failed one 5 s later. Each call is
+	// bounded by 3 s and is not cancelled when the request that
+	// started it goes away; a request stops waiting for it when the
+	// request's own context ends.
 	Keys PubKeyProvider
 
 	// OnEvent is required. It receives the verified, parsed invoice
@@ -53,6 +54,17 @@ type WebhookHandlerOptions struct {
 	// acking 200 so Mono stops retrying. Use a PERSISTENT deduper in
 	// production; the in-memory [NewMemoryDeduper] loses state on
 	// restart and re-opens the replay window.
+	//
+	// Concurrent deliveries with the same [DedupKey] are serialized
+	// within this WebhookHandler: the second waits for the first to
+	// finish, then checks Has again, so OnEvent runs once. If the second
+	// request's context ends while it waits, it is answered 503 (and
+	// OnError is called), so Mono delivers it again later. This does
+	// not extend across processes: with
+	// several replicas, two of them can still receive the same event at
+	// once and both run OnEvent. Make OnEvent idempotent, or use a
+	// deduper that can claim a key atomically across replicas, if that
+	// matters.
 	Dedup Deduper
 
 	// MaxAge, when > 0, rejects payloads whose modifiedDate is older
@@ -92,12 +104,10 @@ type WebhookHandler struct {
 	opts         WebhookHandlerOptions
 	maxBodyBytes int64
 
-	mu  sync.RWMutex
-	key *ecdsa.PublicKey
-
-	refreshGroup  singleflight.Group
-	refreshMu     sync.Mutex
-	lastRefreshAt time.Time
+	keys keycache.Cache[ecdsa.PublicKey]
+	// inflight serializes deliveries that share a DedupKey, so the
+	// Dedup check, OnEvent and the Dedup record run as a unit.
+	inflight keylock.Map
 }
 
 // WebhookHandler configuration errors.
@@ -111,7 +121,8 @@ var (
 // NewWebhookHandler validates opts and warms the key cache by
 // synchronously fetching and parsing the merchant public key. The
 // handler is unusable without that key, so the initial fetch is part
-// of construction; pass a context with a timeout to bound startup.
+// of construction. The fetch is bounded by 3 s; ctx can shorten the
+// wait further.
 func NewWebhookHandler(ctx context.Context, opts WebhookHandlerOptions) (*WebhookHandler, error) {
 	if opts.Keys == nil {
 		return nil, ErrNilKeyProvider
@@ -124,63 +135,23 @@ func NewWebhookHandler(ctx context.Context, opts WebhookHandlerOptions) (*Webhoo
 		maxBody = DefaultMaxBodyBytes
 	}
 	h := &WebhookHandler{opts: opts, maxBodyBytes: maxBody}
-	if err := h.refresh(ctx); err != nil {
+	if err := h.keys.Warm(ctx, h.fetchKey); err != nil {
 		return nil, fmt.Errorf("initial PubKey fetch: %w", err)
 	}
 	return h, nil
 }
 
-func (h *WebhookHandler) refresh(ctx context.Context) error {
+func (h *WebhookHandler) fetchKey(ctx context.Context) (*ecdsa.PublicKey, error) {
 	sk, err := h.opts.Keys.PubKey(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	pub, err := sk.Public()
-	if err != nil {
-		return err
-	}
-	h.mu.Lock()
-	h.key = pub
-	h.mu.Unlock()
-	return nil
-}
 
-// refreshCoalesced refetches the key, coalescing concurrent callers
-// via singleflight and throttling to [minRefreshInterval]. The
-// double-check on lastRefreshAt closes the race where a second wave
-// of goroutines clears the outer throttle and enters Do after the
-// first refresh already completed.
-func (h *WebhookHandler) refreshCoalesced(ctx context.Context) error {
-	h.refreshMu.Lock()
-	if time.Since(h.lastRefreshAt) < minRefreshInterval {
-		h.refreshMu.Unlock()
-		return nil
-	}
-	h.refreshMu.Unlock()
-
-	_, err, _ := h.refreshGroup.Do("refresh", func() (any, error) {
-		h.refreshMu.Lock()
-		if time.Since(h.lastRefreshAt) < minRefreshInterval {
-			h.refreshMu.Unlock()
-			return nil, nil
-		}
-		h.refreshMu.Unlock()
-
-		if e := h.refresh(ctx); e != nil {
-			return nil, e
-		}
-		h.refreshMu.Lock()
-		h.lastRefreshAt = time.Now()
-		h.refreshMu.Unlock()
-		return nil, nil
-	})
-	return err
+	return sk.Public()
 }
 
 func (h *WebhookHandler) currentKey() *ecdsa.PublicKey {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.key
+	return h.keys.Get()
 }
 
 // ServeHTTP implements http.Handler.
@@ -234,12 +205,37 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.deliver(w, r, inv)
+}
+
+// deliver runs OnEvent for a verified invoice state, consulting Dedup
+// around it. With a deduper, deliveries that share a [DedupKey] are
+// serialized within this process: a duplicate that arrives while the
+// first is still in OnEvent waits, then sees the key recorded and acks
+// without running OnEvent; if the first failed, the duplicate runs it.
+func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *InvoiceStatusResponse) {
 	dkey := DedupKey(inv)
+	dedup := h.opts.Dedup
 	if dkey == "" {
 		h.reportError(errors.New("acquiring: empty invoiceId, dedup skipped"))
-	} else if h.opts.Dedup != nil && h.opts.Dedup.Has(dkey) {
-		w.WriteHeader(http.StatusOK)
-		return
+		dedup = nil
+	}
+
+	if dedup != nil {
+		unlock, err := h.inflight.Lock(r.Context(), dkey)
+		if err != nil {
+			h.reportError(fmt.Errorf("acquiring: wait for a concurrent delivery of the same event: %w", err))
+			http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)
+
+			return
+		}
+		// Deferred so a panicking OnEvent still releases the key.
+		defer unlock()
+		if dedup.Has(dkey) {
+			w.WriteHeader(http.StatusOK)
+
+			return
+		}
 	}
 
 	if err := h.opts.OnEvent(r.Context(), inv); err != nil {
@@ -249,8 +245,8 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "callback failed", http.StatusInternalServerError)
 		return
 	}
-	if h.opts.Dedup != nil && dkey != "" {
-		h.opts.Dedup.Add(dkey)
+	if dedup != nil {
+		dedup.Add(dkey)
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -263,7 +259,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *WebhookHandler) verify(ctx context.Context, key *ecdsa.PublicKey, body []byte, xSign string) error {
 	err := VerifyWebhook(key, body, xSign)
 	if errors.Is(err, ErrBadSignature) {
-		if rerr := h.refreshCoalesced(ctx); rerr != nil {
+		if rerr := h.keys.Refresh(ctx, h.fetchKey); rerr != nil {
 			h.reportError(fmt.Errorf("refresh PubKey after bad signature: %w", rerr))
 		} else if k := h.currentKey(); k != nil && k != key {
 			key, err = k, VerifyWebhook(k, body, xSign)

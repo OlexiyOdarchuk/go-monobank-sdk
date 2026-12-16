@@ -31,6 +31,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
+| `internal/` | Shared by the `webhook` and `acquiring` handlers: key cache (`keycache`), per-key lock (`keylock`). |
 | `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
 | `examples/` | Runnable programs, part of the root module. |
 | `scripts/check-spec-drift.py` | Compares monobank's published specs with the hashes in `testdata/spec-checksums.json`. |

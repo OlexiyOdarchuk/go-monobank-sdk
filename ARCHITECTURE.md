@@ -18,11 +18,13 @@ bank                   rates, bank key, models of personal and corporate     mon
 personal               Personal Open API (X-Token)                           monobank, auth, bank
 corporate              Corporate Open API (signed requests), monoKEP         monobank, auth, bank
 business               corp-api for legal entities (X-Token, own host)       monobank
-acquiring              /api/merchant/* (X-Token) and its webhooks            monobank
+acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
 openbanking            PSD2 (client certificate)                             monobank
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      -
 jar                    public jar lookups, own HTTP client                   -
-webhook                personal webhooks                                     bank
+webhook                personal webhooks                                     bank, internal
+internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
+internal/keylock       per-key lock for webhook deduplication                -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -91,7 +93,16 @@ Each API signs differently, so each verifier lives with its API:
 verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
 when the caller configured a deduper, and calls the caller's function. The public key
 comes from a provider the caller passes in; the handler caches it and throttles
-refetching, so forged requests cannot be amplified into calls to the bank.
+refetching (30 s after a success, 5 s after a failure), so forged requests cannot be
+amplified into calls to the bank. Concurrent requests share one fetch, which is not tied
+to the request that started it and is bounded by 3 s, inside monobank's 5 s budget for
+the whole response. Both handlers share this logic through `internal/keycache`.
+
+With a deduper, deliveries with the same dedup key are serialized within the process
+(`internal/keylock`): a repeat that arrives while the first is still in the caller's
+function waits and then finds the event recorded. If its request ends while it waits,
+it is answered 503, so monobank delivers it again. This does not cover several replicas;
+the godoc of `Dedup` says so.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
