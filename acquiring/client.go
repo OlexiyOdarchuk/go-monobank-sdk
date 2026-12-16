@@ -53,10 +53,11 @@
 // Beyond the raw endpoints, the package ships server-side batteries for
 // the common production tasks:
 //
-//   - [NewWebhookHandler] — a ready http.Handler that verifies X-Sign,
+//   - [NewWebhookHandler] — a ready http.Handler that loads the key on
+//     the first webhook (or in [WebhookHandler.Warm]), verifies X-Sign,
 //     refreshes the key on rotation, enforces freshness, deduplicates
-//     by (invoiceId, modifiedDate) via [Deduper], and runs your
-//     callback.
+//     by (invoiceId, modifiedDate) via [Deduper] or [ContextDeduper],
+//     and runs your callback.
 //   - [Client.PollInvoice] — poll to a terminal status when a webhook
 //     is missed (and the only way to observe "expired").
 //   - [ReconcileStatement] — diff a statement against local records.

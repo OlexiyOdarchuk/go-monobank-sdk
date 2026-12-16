@@ -69,7 +69,7 @@ func TestCache_waiterStopsOnOwnContext(t *testing.T) {
 }
 
 func TestCache_lateResultDiscarded(t *testing.T) {
-	c := Cache[key]{Timeout: 10 * time.Millisecond}
+	c := Cache[key]{WarmTimeout: 10 * time.Millisecond}
 	release := make(chan struct{})
 	returned := make(chan struct{})
 	err := c.Warm(context.Background(), func(context.Context) (*key, error) {
@@ -167,4 +167,148 @@ func TestCache_hungProviderCallsAreCapped(t *testing.T) {
 	}))
 	assert.Equal(t, int32(MaxHungFetches+1), calls.Load(), "fetching resumed")
 	assert.Equal(t, "fresh", c.Get().id)
+}
+
+func TestCache_load(t *testing.T) {
+	now := time.Unix(1000, 0)
+	c := Cache[key]{Now: func() time.Time { return now }}
+	var calls atomic.Int32
+	failing := func(context.Context) (*key, error) {
+		calls.Add(1)
+
+		return nil, errors.New("down")
+	}
+	ok := func(context.Context) (*key, error) {
+		calls.Add(1)
+
+		return &key{"a"}, nil
+	}
+
+	_, err := c.Load(context.Background(), failing)
+	require.Error(t, err)
+	_, err = c.Load(context.Background(), ok)
+	require.ErrorIs(t, err, ErrBackoff)
+	assert.Equal(t, int32(1), calls.Load())
+
+	now = now.Add(FailureBackoff)
+	v, err := c.Load(context.Background(), ok)
+	require.NoError(t, err)
+	assert.Equal(t, "a", v.id)
+	v, err = c.Load(context.Background(), failing)
+	require.NoError(t, err, "cached key returned without fetching")
+	assert.Equal(t, "a", v.id)
+	assert.Equal(t, int32(2), calls.Load())
+
+	// The load opened the refresh window.
+	require.NoError(t, c.Refresh(context.Background(), ok))
+	assert.Equal(t, int32(2), calls.Load())
+}
+
+func TestCache_loadJoinsAndStopsOnOwnContext(t *testing.T) {
+	var c Cache[key]
+	release := make(chan struct{})
+	slow := func(context.Context) (*key, error) {
+		<-release
+
+		return &key{"a"}, nil
+	}
+	waiting := make(chan struct{}, 2)
+	c.OnWait = func() { waiting <- struct{}{} }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first := make(chan error, 1)
+	go func() {
+		_, err := c.Load(ctx, slow)
+		first <- err
+	}()
+	<-waiting
+	second := make(chan error, 1)
+	go func() {
+		_, err := c.Load(context.Background(), slow)
+		second <- err
+	}()
+	<-waiting
+	cancel()
+	require.ErrorIs(t, <-first, context.Canceled)
+	close(release)
+	require.NoError(t, <-second, "the fetch outlived the caller that started it")
+}
+
+// deadlineOf returns a fetcher that records the deadline of the ctx it
+// is called with.
+func deadlineOf(got chan<- time.Time) Fetcher[key] {
+	return func(ctx context.Context) (*key, error) {
+		d, ok := ctx.Deadline()
+		if !ok {
+			d = time.Time{}
+		}
+		got <- d
+
+		return &key{"a"}, nil
+	}
+}
+
+func TestCache_fetchBounds(t *testing.T) {
+	got := make(chan time.Time, 1)
+
+	t.Run("Warm uses the caller's deadline", func(t *testing.T) {
+		var c Cache[key]
+		want := time.Now().Add(42 * time.Second)
+		ctx, cancel := context.WithDeadline(context.Background(), want)
+		defer cancel()
+		require.NoError(t, c.Warm(ctx, deadlineOf(got)))
+		assert.True(t, want.Equal(<-got))
+	})
+
+	t.Run("Warm without a deadline uses DefaultWarmTimeout", func(t *testing.T) {
+		var c Cache[key]
+		before := time.Now()
+		require.NoError(t, c.Warm(context.Background(), deadlineOf(got)))
+		d := <-got
+		assert.False(t, d.Before(before.Add(DefaultWarmTimeout)))
+		assert.False(t, d.After(time.Now().Add(DefaultWarmTimeout)))
+	})
+
+	t.Run("request path uses FetchTimeout even with a longer ctx", func(t *testing.T) {
+		var c Cache[key]
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+		before := time.Now()
+		_, err := c.Load(ctx, deadlineOf(got))
+		require.NoError(t, err)
+		d := <-got
+		assert.False(t, d.Before(before.Add(FetchTimeout)))
+		assert.False(t, d.After(time.Now().Add(FetchTimeout)))
+	})
+}
+
+// A request that joins a fetch started by Warm stops waiting after
+// the request bound, while Warm keeps waiting for the result.
+func TestCache_requestJoiningWarmIsBounded(t *testing.T) {
+	c := Cache[key]{Timeout: 20 * time.Millisecond}
+	release := make(chan struct{})
+	waiting := make(chan struct{}, 2)
+	c.OnWait = func() { waiting <- struct{}{} }
+	slow := func(context.Context) (*key, error) {
+		<-release
+
+		return &key{"a"}, nil
+	}
+
+	warmed := make(chan error, 1)
+	go func() { warmed <- c.Warm(context.Background(), slow) }()
+	<-waiting
+
+	_, err := c.Load(context.Background(), slow)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "the request gave up at its own bound")
+	select {
+	case err := <-warmed:
+		t.Fatalf("Warm returned early: %v", err)
+	default:
+	}
+
+	close(release)
+	require.NoError(t, <-warmed)
+	assert.Equal(t, "a", c.Get().id)
 }

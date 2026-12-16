@@ -111,6 +111,7 @@ func TestWebhookHandler_failedRefreshIsThrottled(t *testing.T) {
 	})
 	h, err := NewWebhookHandler(context.Background(), WebhookHandlerOptions{Keys: prov, OnEvent: nopOnEvent})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	clk := useFakeClock(h)
 	fail.Store(true)
 
@@ -164,6 +165,7 @@ func TestWebhookHandler_refreshIsBounded(t *testing.T) {
 		OnError: func(err error) { mu.Lock(); errs = append(errs, err); mu.Unlock() },
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h)
 	h.keys.Timeout = 20 * time.Millisecond
 
@@ -201,6 +203,7 @@ func TestWebhookHandler_refreshSurvivesInitiatorCancel(t *testing.T) {
 	})
 	h, err := NewWebhookHandler(context.Background(), WebhookHandlerOptions{Keys: prov, OnEvent: nopOnEvent})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h)
 	waiting := make(chan struct{}, 2)
 	h.keys.OnWait = func() { waiting <- struct{}{} }
@@ -235,6 +238,18 @@ type dupHarness struct {
 
 func newDupHarness(t *testing.T, first func() error) *dupHarness {
 	t.Helper()
+
+	return newDupHarnessWith(t, first, nil)
+}
+
+// newDupHarnessWith is newDupHarness with DedupContext set to cd
+// instead of an in-memory Dedup, when cd is non-nil.
+func newDupHarnessWith(t *testing.T, first func() error, cd ContextDeduper) *dupHarness {
+	t.Helper()
+	var legacy Deduper
+	if cd == nil {
+		legacy = NewMemoryDeduper(8)
+	}
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
 	d := &dupHarness{
 		signer:  signer,
@@ -244,8 +259,9 @@ func newDupHarness(t *testing.T, first func() error) *dupHarness {
 		waiting: make(chan struct{}, 1),
 	}
 	h, err := NewWebhookHandler(context.Background(), WebhookHandlerOptions{
-		Keys:  funcPubKeyProvider(func(context.Context) (*ServerKey, error) { return keyOf(signer), nil }),
-		Dedup: NewMemoryDeduper(8),
+		Keys:         funcPubKeyProvider(func(context.Context) (*ServerKey, error) { return keyOf(signer), nil }),
+		Dedup:        legacy,
+		DedupContext: cd,
 		OnEvent: func(context.Context, *InvoiceStatusResponse) error {
 			if d.count.Add(1) == 1 {
 				close(d.entered)
@@ -259,6 +275,7 @@ func newDupHarness(t *testing.T, first func() error) *dupHarness {
 		OnError: func(error) {},
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	h.inflight.OnWait = func(string) { d.waiting <- struct{}{} }
 	d.h = h
 

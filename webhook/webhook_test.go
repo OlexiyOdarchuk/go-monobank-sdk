@@ -232,6 +232,8 @@ func newTestHandler(t *testing.T, opts Options) (*Handler, *fakeKeyProvider) {
 	opts.Keys = prov
 	h, err := NewHandler(context.Background(), opts)
 	require.NoError(t, err)
+	require.Equal(t, int32(0), prov.calls.Load(), "NewHandler does no I/O")
+	require.NoError(t, h.Warm(context.Background()))
 	require.Equal(t, int32(1), prov.calls.Load())
 	return h, prov
 }
@@ -255,14 +257,17 @@ func TestNewHandler_validation(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNilOnEvent)
 }
 
-func TestNewHandler_initialFetchFails(t *testing.T) {
-	prov := &fakeKeyProvider{err: errors.New("boom")}
-	_, err := NewHandler(context.Background(), Options{
+func TestHandler_WarmFetchFails(t *testing.T) {
+	boom := errors.New("boom")
+	prov := &fakeKeyProvider{err: boom}
+	h, err := NewHandler(context.Background(), Options{
 		Keys:    prov,
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "initial ServerKey fetch")
+	require.NoError(t, err, "NewHandler does not fetch the key")
+	err = h.Warm(context.Background())
+	require.ErrorIs(t, err, boom)
+	assert.Equal(t, int32(1), prov.calls.Load())
 }
 
 func TestHandler_GET_returns200(t *testing.T) {
@@ -355,6 +360,7 @@ func TestHandler_unknownType_ackedButCallbackSkipped(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, signedPOST(unknown, signB64, "test"))
@@ -373,6 +379,7 @@ func TestHandler_keyRotation(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h) // the constructor's fetch opened a throttle window
 	assert.Equal(t, int32(1), prov.calls.Load())
 	assert.Equal(t, "stale", h.KeyID())
@@ -403,6 +410,7 @@ func TestHandler_failureLetsMonoRetryWithDedup(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 
 	w1 := httptest.NewRecorder()
 	h.ServeHTTP(w1, signedPOST(testWebhookBody, testWebhookSign, testServerKeyID))
@@ -461,6 +469,7 @@ func TestHandler_refreshSingleflight(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h) // the constructor's fetch opened a throttle window
 	require.Equal(t, int32(1), prov.calls.Load())
 
@@ -495,6 +504,7 @@ func TestHandler_refreshThrottled(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h) // the constructor's fetch opened a throttle window
 	// initial = 1
 	prov.key = &bank.ServerKey{ID: testServerKeyID, PubKey: pub}

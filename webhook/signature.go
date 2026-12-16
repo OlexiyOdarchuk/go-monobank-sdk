@@ -14,10 +14,11 @@
 // answers 401 to all of them and Mono switches the webhook off after
 // three failed deliveries (see [Handler]).
 //
-// For "batteries included" use [NewHandler] — it keeps the key in a
+// For "batteries included" use [NewHandler] — it loads the key on the
+// first webhook that needs it (or in [Handler.Warm]) and keeps it in a
 // cache, refetches it when X-Key-Id stops matching, verifies the
-// signature, parses the body, filters duplicates via Deduper, and
-// invokes your callback. If you integrate it into your own HTTP
+// signature, parses the body, filters duplicates via [Deduper] or
+// [ContextDeduper], and invokes your callback. If you integrate it into your own HTTP
 // framework with your own routing, use the lower-level [Verify] and
 // [Parse] directly.
 package webhook

@@ -11,6 +11,9 @@
 //	rates, _ := keys.Rates(ctx)
 //	h, _    := webhook.NewHandler(ctx, webhook.Options{Keys: keys, ...})
 //
+// The handler calls [Client.ServerKey] on the first webhook that needs
+// the key, or when you call its Warm method.
+//
 // [ClientInfo], [Account], [Jar] and [Transaction] are used
 // identically by the personal and corporate clients (each one only
 // adds its own authorization — the response shapes are identical).

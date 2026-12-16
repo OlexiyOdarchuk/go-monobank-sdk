@@ -119,6 +119,7 @@ func TestHandler_failedRefreshIsThrottled(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	clk := useFakeClock(h)
 	prov.err = errors.New("upstream down")
 
@@ -169,6 +170,7 @@ func TestHandler_refreshIsBounded(t *testing.T) {
 		OnError: func(err error) { mu.Lock(); errs = append(errs, err); mu.Unlock() },
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h)
 	h.keys.Timeout = 20 * time.Millisecond
 
@@ -207,6 +209,7 @@ func TestHandler_refreshSurvivesInitiatorCancel(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h)
 	waiting := make(chan struct{}, 2)
 	h.keys.OnWait = func() { waiting <- struct{}{} }
@@ -243,6 +246,7 @@ func TestHandler_refreshProviderPanics(t *testing.T) {
 		OnError: func(err error) { got = err },
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h)
 
 	assert.Equal(t, http.StatusOK, recv(t, serveAsync(h, validPOST())), "cached key still verifies")
@@ -275,6 +279,7 @@ func TestHandler_emptyIDNotAddedToDedup(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
+	require.NoError(t, h.Warm(context.Background()))
 
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, signedPOST(body, signWith(t, priv, body), "k"))
@@ -295,13 +300,26 @@ type dupHarness struct {
 
 func newDupHarness(t *testing.T, first func() error) *dupHarness {
 	t.Helper()
+
+	return newDupHarnessWith(t, first, nil)
+}
+
+// newDupHarnessWith is newDupHarness with DedupContext set to cd
+// instead of an in-memory Dedup, when cd is non-nil.
+func newDupHarnessWith(t *testing.T, first func() error, cd ContextDeduper) *dupHarness {
+	t.Helper()
+	var legacy Deduper
+	if cd == nil {
+		legacy = NewMemoryDeduper(8)
+	}
 	d := &dupHarness{
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 		waiting: make(chan struct{}, 1),
 	}
 	d.h, _ = newTestHandler(t, Options{
-		Dedup: NewMemoryDeduper(8),
+		Dedup:        legacy,
+		DedupContext: cd,
 		OnEvent: func(context.Context, *Response) error {
 			if d.count.Add(1) == 1 {
 				close(d.entered)

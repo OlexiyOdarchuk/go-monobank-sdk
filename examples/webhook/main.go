@@ -36,6 +36,13 @@ func main() {
 	if err != nil {
 		log.Fatal(sanitizeForLog(err.Error()))
 	}
+	// NewHandler does no network I/O; without this the key would be
+	// fetched on the first webhook. Warm fails fast at startup instead.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := h.Warm(ctx); err != nil {
+		log.Fatal(sanitizeForLog(err.Error()))
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/webhook", h)

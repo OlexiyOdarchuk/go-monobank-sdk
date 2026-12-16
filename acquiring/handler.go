@@ -19,6 +19,18 @@ import (
 // against an attacker posting a giant body to the public webhook URL.
 const DefaultMaxBodyBytes = 1 << 20
 
+// dedupAddTimeout bounds [ContextDeduper.Add] after OnEvent succeeded.
+// Add runs detached from the request, so a client that hangs up right
+// after OnEvent does not cancel the record; the bound keeps a stuck
+// store from holding the request indefinitely.
+const dedupAddTimeout = 2 * time.Second
+
+// unrecordedCapacity bounds the in-memory set of keys whose OnEvent
+// succeeded but whose DedupContext.Add failed. It only has to bridge
+// redeliveries to this process until the store records the key again,
+// so a small LRU is enough.
+const unrecordedCapacity = 1024
+
 // PubKeyProvider is anything that can return the merchant's current
 // acquiring public key (the response of GET /api/merchant/pubkey).
 // *[Client] implements it; tests can plug in a fake.
@@ -28,14 +40,14 @@ type PubKeyProvider interface {
 
 // WebhookHandlerOptions configures [NewWebhookHandler].
 type WebhookHandlerOptions struct {
-	// Keys is required. The handler calls Keys.PubKey at startup to
-	// load and parse the current key, and again (throttled) whenever a
-	// signature fails to verify — the documented way to pick up a
-	// rotated key.
+	// Keys is required. The handler calls Keys.PubKey on the first
+	// POST that needs the key (or in [WebhookHandler.Warm]) to load and
+	// parse the current key, and again (throttled) whenever a signature
+	// fails to verify — the documented way to pick up a rotated key.
 	//
-	// Refreshes are coalesced (one call for a burst of concurrent
-	// requests) and throttled: after a successful call the next one
-	// may start 30 s later, after a failed one 5 s later. Each call is
+	// Fetches are coalesced (one call for a burst of concurrent
+	// requests) and throttled: after a successful call the next
+	// refresh may start 30 s later, after a failed one 5 s later. Each call is
 	// bounded by 3 s and is not cancelled when the request that
 	// started it goes away; a request stops waiting for it when the
 	// request's own context ends.
@@ -53,7 +65,8 @@ type WebhookHandlerOptions struct {
 	// handler skips events whose [DedupKey] was already processed,
 	// acking 200 so Mono stops retrying. Use a PERSISTENT deduper in
 	// production; the in-memory [NewMemoryDeduper] loses state on
-	// restart and re-opens the replay window.
+	// restart and re-opens the replay window. Set at most one of
+	// Dedup and DedupContext.
 	//
 	// Concurrent deliveries with the same [DedupKey] are serialized
 	// within this WebhookHandler: the second waits for the first to
@@ -67,6 +80,30 @@ type WebhookHandlerOptions struct {
 	// matters.
 	Dedup Deduper
 
+	// DedupContext is the alternative to Dedup for stores whose calls
+	// take a context and can fail (Redis, SQL). Setting both is an
+	// error ([ErrDedupConflict]). It is serialized per [DedupKey] in
+	// the same way as Dedup.
+	//
+	// When Has fails, the handler responds 500 without running OnEvent
+	// and reports the error to OnError: Mono retries later, which is
+	// preferable to risking a second run of a payment event. When Add
+	// fails after OnEvent succeeded, the handler still responds 200
+	// and reports the error. Add runs on a context that the request
+	// ending does not cancel, bounded by 2 s.
+	//
+	// After a failed Add the handler remembers the key in memory (the
+	// last 1024 such keys), so later deliveries of it to this handler,
+	// including one already waiting for the first, are acknowledged
+	// without running OnEvent. Other processes, and this one after a
+	// restart, only see the store and may run OnEvent for it again.
+	//
+	// The cost of failing closed: Mono retries an acquiring webhook up
+	// to three more times (the docs give no timing) and then stops, so
+	// a store outage that outlasts those retries loses the delivery;
+	// reconcile with [Client.InvoiceStatus] afterwards.
+	DedupContext ContextDeduper
+
 	// MaxAge, when > 0, rejects payloads whose modifiedDate is older
 	// than MaxAge (via [VerifyWebhookFresh]) — a cheap replay
 	// mitigation. Leave room for Mono's own retries, whose timing is
@@ -75,7 +112,7 @@ type WebhookHandlerOptions struct {
 	MaxAge time.Duration
 
 	// OnError is optional. It receives internal failures the handler
-	// cannot surface in the HTTP response (key-refresh failure, parse
+	// cannot surface in the HTTP response (key-fetch failure, parse
 	// failure, an empty invoiceId). Use for logging/metrics.
 	OnError func(err error)
 
@@ -88,21 +125,38 @@ type WebhookHandlerOptions struct {
 //
 //   - GET returns 200. The acquiring docs describe no GET request to
 //     the webhook URL; this is a harmless convenience for health
-//     checks.
-//   - POST reads the body (size-capped), verifies X-Sign against the
-//     cached key (refetching the key once, throttled, if the first
-//     verify fails), optionally enforces freshness, parses the
-//     invoice state, filters duplicates via Dedup, and runs OnEvent.
-//     Bad signature → 401; stale → 401; malformed body → 400;
-//     oversized body → 413; OnEvent error → 500; otherwise 200.
+//     checks. Other methods than GET and POST get 405. Neither needs
+//     the merchant key.
+//   - POST reads the body (size-capped), rejects a missing X-Sign,
+//     loads the merchant key if it is not cached yet, verifies X-Sign
+//     (refetching the key once, throttled, if the first verify
+//     fails), optionally enforces freshness, parses the invoice
+//     state, filters duplicates via the deduper, and runs OnEvent.
+//     Missing or bad signature → 401; stale → 401; key unavailable →
+//     503; malformed body → 400; oversized body → 413; OnEvent error
+//     → 500; otherwise 200.
+//
+// The key is loaded lazily: [NewWebhookHandler] does no network I/O,
+// and the first POST that needs the key fetches it (one fetch for
+// concurrent first requests, bounded by 3 s, retried no sooner than
+// 5 s after a failure). Calling [WebhookHandler.Warm] at startup is
+// recommended: it fails early when the key cannot be fetched, and it
+// keeps the key fetch out of the first delivery.
 //
 // Mono retries any non-200 answer up to three more times, so every
 // rejection above is followed by redeliveries of the same body.
 //
 // It is a plain http.Handler — mount it on net/http, chi, gin, etc.
+// The zero value answers POST with 503; build handlers with
+// [NewWebhookHandler].
 type WebhookHandler struct {
 	opts         WebhookHandlerOptions
 	maxBodyBytes int64
+	dedup        ContextDeduper // Dedup or DedupContext, nil if neither
+	// unrecorded holds keys whose OnEvent succeeded but whose
+	// DedupContext.Add failed, so this process does not run OnEvent
+	// for them again. Nil unless DedupContext is set.
+	unrecorded *MemoryDeduper
 
 	keys keycache.Cache[ecdsa.PublicKey]
 	// inflight serializes deliveries that share a DedupKey, so the
@@ -116,29 +170,68 @@ var (
 	ErrNilKeyProvider = errors.New("acquiring: WebhookHandlerOptions.Keys is required")
 	// ErrNilOnEvent indicates that Options.OnEvent is not set.
 	ErrNilOnEvent = errors.New("acquiring: WebhookHandlerOptions.OnEvent is required")
+	// ErrDedupConflict indicates that both Options.Dedup and
+	// Options.DedupContext are set.
+	ErrDedupConflict = errors.New("acquiring: WebhookHandlerOptions: set Dedup or DedupContext, not both")
 )
 
-// NewWebhookHandler validates opts and warms the key cache by
-// synchronously fetching and parsing the merchant public key. The
-// handler is unusable without that key, so the initial fetch is part
-// of construction. The fetch is bounded by 3 s; ctx can shorten the
-// wait further.
-func NewWebhookHandler(ctx context.Context, opts WebhookHandlerOptions) (*WebhookHandler, error) {
+// NewWebhookHandler validates opts and returns a WebhookHandler. It
+// does no network I/O: the merchant key is fetched on the first POST
+// that needs it. ctx is not used and is kept for source compatibility.
+//
+// Calling [WebhookHandler.Warm] right after is recommended: it fails
+// at startup when the key cannot be fetched, and it keeps the fetch
+// out of the first delivery:
+//
+//	h, err := acquiring.NewWebhookHandler(ctx, opts)
+//	if err != nil {
+//	    return err
+//	}
+//	if err := h.Warm(ctx); err != nil {
+//	    return err
+//	}
+func NewWebhookHandler(_ context.Context, opts WebhookHandlerOptions) (*WebhookHandler, error) {
 	if opts.Keys == nil {
 		return nil, ErrNilKeyProvider
 	}
 	if opts.OnEvent == nil {
 		return nil, ErrNilOnEvent
 	}
+	if opts.Dedup != nil && opts.DedupContext != nil {
+		return nil, ErrDedupConflict
+	}
 	maxBody := opts.MaxBodyBytes
 	if maxBody <= 0 {
 		maxBody = DefaultMaxBodyBytes
 	}
-	h := &WebhookHandler{opts: opts, maxBodyBytes: maxBody}
-	if err := h.keys.Warm(ctx, h.fetchKey); err != nil {
-		return nil, fmt.Errorf("initial PubKey fetch: %w", err)
+	h := &WebhookHandler{opts: opts, maxBodyBytes: maxBody, dedup: opts.DedupContext}
+	if opts.DedupContext != nil {
+		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
 	}
+	if opts.Dedup != nil {
+		h.dedup = legacyDeduper{opts.Dedup}
+	}
+
 	return h, nil
+}
+
+// Warm loads the merchant key if it is not loaded yet and returns the
+// fetch error, if any. It is a no-op once a key is cached. Unlike the
+// request path, Warm is not held back by the 5 s pause after a failed
+// fetch: it is an explicit call and always tries. Warm usually runs
+// at startup, outside any webhook request, so its fetch is bounded
+// by ctx's deadline, or by 10 s when ctx has none. A webhook request
+// that arrives meanwhile shares the fetch but waits for it no longer
+// than 3 s.
+func (h *WebhookHandler) Warm(ctx context.Context) error {
+	if h.opts.Keys == nil {
+		return ErrNilKeyProvider
+	}
+	if err := h.keys.Warm(ctx, h.fetchKey); err != nil {
+		return fmt.Errorf("acquiring: fetch PubKey: %w", err)
+	}
+
+	return nil
 }
 
 func (h *WebhookHandler) fetchKey(ctx context.Context) (*ecdsa.PublicKey, error) {
@@ -167,6 +260,15 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.opts.Keys == nil {
+		// A WebhookHandler{} built without NewWebhookHandler has
+		// nothing to verify with.
+		h.reportError(errors.New("acquiring: WebhookHandler not initialized, use NewWebhookHandler"))
+		http.Error(w, "key not ready", http.StatusServiceUnavailable)
+
+		return
+	}
+
 	limited := http.MaxBytesReader(w, r.Body, h.maxBodyBytes)
 	body, err := io.ReadAll(limited)
 	if err != nil {
@@ -179,16 +281,23 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := h.currentKey()
-	if key == nil {
-		// Guard against a zero-value WebhookHandler{} built without
-		// NewWebhookHandler.
-		h.reportError(errors.New("acquiring: PubKey not loaded"))
-		http.Error(w, "key not ready", http.StatusServiceUnavailable)
+	// An unsigned request can never verify; reject it before it can
+	// cause a key fetch.
+	xSign := r.Header.Get("X-Sign")
+	if xSign == "" {
+		http.Error(w, "missing signature", http.StatusUnauthorized)
+
 		return
 	}
 
-	xSign := r.Header.Get("X-Sign")
+	key, err := h.keys.Load(r.Context(), h.fetchKey)
+	if err != nil {
+		h.reportError(fmt.Errorf("acquiring: load PubKey: %w", err))
+		http.Error(w, "key not ready", http.StatusServiceUnavailable)
+
+		return
+	}
+
 	if err := h.verify(r.Context(), key, body, xSign); err != nil {
 		if errors.Is(err, ErrWebhookStale) {
 			http.Error(w, "stale webhook", http.StatusUnauthorized)
@@ -212,10 +321,12 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // around it. With a deduper, deliveries that share a [DedupKey] are
 // serialized within this process: a duplicate that arrives while the
 // first is still in OnEvent waits, then sees the key recorded and acks
-// without running OnEvent; if the first failed, the duplicate runs it.
+// without running OnEvent. If the first one's OnEvent failed, the
+// duplicate runs it; if only recording the key failed, the duplicate
+// still acks without running it (see unrecorded).
 func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *InvoiceStatusResponse) {
 	dkey := DedupKey(inv)
-	dedup := h.opts.Dedup
+	dedup := h.dedup
 	if dkey == "" {
 		h.reportError(errors.New("acquiring: empty invoiceId, dedup skipped"))
 		dedup = nil
@@ -231,7 +342,22 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 		}
 		// Deferred so a panicking OnEvent still releases the key.
 		defer unlock()
-		if dedup.Has(dkey) {
+		if h.unrecorded != nil && h.unrecorded.Has(dkey) {
+			// OnEvent already succeeded here; only the store missed it.
+			w.WriteHeader(http.StatusOK)
+
+			return
+		}
+		seen, err := dedup.Has(r.Context(), dkey)
+		if err != nil {
+			// Fail closed: a retry from Mono later is better than a
+			// second run of a payment event.
+			h.reportError(fmt.Errorf("acquiring: Dedup.Has: %w", err))
+			http.Error(w, "dedup check failed", http.StatusInternalServerError)
+
+			return
+		}
+		if seen {
 			w.WriteHeader(http.StatusOK)
 
 			return
@@ -246,7 +372,17 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 		return
 	}
 	if dedup != nil {
-		dedup.Add(dkey)
+		// OnEvent has run; failing the response now would only make
+		// Mono deliver the event again.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), dedupAddTimeout)
+		err := dedup.Add(ctx, dkey)
+		cancel()
+		if err != nil {
+			h.reportError(fmt.Errorf("acquiring: Dedup.Add: %w", err))
+			if h.unrecorded != nil {
+				h.unrecorded.Add(dkey)
+			}
+		}
 	}
 	w.WriteHeader(http.StatusOK)
 }
@@ -254,8 +390,9 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 // verify checks the signature against the cached key; on failure it
 // refetches the key once (throttled) and retries — the docs advise
 // requesting a new key when verification with the current one stops
-// working. When MaxAge is set, it then enforces
-// freshness on the parsed modifiedDate.
+// working. A key loaded by this same request has just opened the
+// refresh window, so it is not refetched. When MaxAge is set, it then
+// enforces freshness on the parsed modifiedDate.
 func (h *WebhookHandler) verify(ctx context.Context, key *ecdsa.PublicKey, body []byte, xSign string) error {
 	err := VerifyWebhook(key, body, xSign)
 	if errors.Is(err, ErrBadSignature) {
