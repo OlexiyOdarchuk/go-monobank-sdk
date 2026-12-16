@@ -167,6 +167,7 @@ func TestWithTracer_concurrentTransportErrorStaysWithItsSpan(t *testing.T) {
 	assert.True(t, a.ended, "span of the failed request must end")
 	assert.Equal(t, codes.Error, a.status.code)
 	require.Error(t, a.err)
+	assert.Equal(t, "boom", a.err.Error())
 	assert.True(t, b.ended, "span of the successful request must end")
 	assert.Equal(t, codes.Ok, b.status.code)
 	assert.NoError(t, b.err, "the error of /a must not land on the span of /b")
@@ -244,11 +245,29 @@ func (g *gate) call(c monobank.Client, path string) <-chan error {
 	return done
 }
 
-// Two of three requests in flight fail in transport. Neither error can
-// be told apart from the other, so once the third request finishes,
-// both failed spans end with a generic error and the successful one
-// with Ok.
-func TestWithTracer_twoConcurrentTransportErrors(t *testing.T) {
+// assertFailed checks that the span of target has ended with exactly
+// the error want.
+func assertFailed(t *testing.T, tr *recordingTracer, target, want string) {
+	t.Helper()
+	s := spanByTarget(t, tr.recorded(), target)
+	assert.True(t, s.ended, "%s: span must end when its request fails", target)
+	assert.Equal(t, codes.Error, s.status.code, target)
+	if assert.Error(t, s.err, target) {
+		assert.Equal(t, want, s.err.Error(), target)
+	}
+}
+
+func assertOK(t *testing.T, tr *recordingTracer, target string) {
+	t.Helper()
+	s := spanByTarget(t, tr.recorded(), target)
+	assert.True(t, s.ended, target)
+	assert.Equal(t, codes.Ok, s.status.code, target)
+	assert.NoError(t, s.err, target)
+}
+
+// Several requests fail in transport while others are in flight. Each
+// span ends as soon as its request fails, with its own error.
+func TestWithTracer_concurrentFailuresEndAtOnce(t *testing.T) {
 	tr := &recordingTracer{}
 	g := newGate("/a", "/b", "/c")
 	c := monobank.New(
@@ -258,59 +277,23 @@ func TestWithTracer_twoConcurrentTransportErrors(t *testing.T) {
 	)
 	a, b, cc := g.call(c, "/a"), g.call(c, "/b"), g.call(c, "/c")
 
-	g.answer["/a"] <- errors.New("boom a")
-	require.Error(t, <-a)
 	g.answer["/b"] <- errors.New("boom b")
 	require.Error(t, <-b)
-	for _, s := range tr.recorded() {
-		assert.False(t, s.ended, "nothing can be attributed while /c is in flight")
-	}
+	assertFailed(t, tr, "/b", "boom b")
+
+	g.answer["/a"] <- errors.New("boom a")
+	require.Error(t, <-a)
+	assertFailed(t, tr, "/a", "boom a")
+	assert.False(t, spanByTarget(t, tr.recorded(), "/c").ended)
 
 	g.answer["/c"] <- nil
 	require.NoError(t, <-cc)
-
-	spans := tr.recorded()
-	require.Len(t, spans, 3)
-	for _, target := range []string{"/a", "/b"} {
-		s := spanByTarget(t, spans, target)
-		assert.True(t, s.ended, target)
-		assert.Equal(t, codes.Error, s.status.code, target)
-		assert.Equal(t, "transport error", s.status.desc, target)
-		assert.NoError(t, s.err, "%s: an error that may be another request's is not recorded", target)
-	}
-	s := spanByTarget(t, spans, "/c")
-	assert.True(t, s.ended)
-	assert.Equal(t, codes.Ok, s.status.code)
+	assertOK(t, tr, "/c")
 }
 
-// Two requests fail at once and nothing else is in flight: both spans
-// end at once, without waiting for anything.
-func TestWithTracer_allInFlightFail(t *testing.T) {
-	tr := &recordingTracer{}
-	g := newGate("/a", "/b")
-	c := monobank.New(
-		monobank.WithBaseURL("http://127.0.0.1"),
-		monobank.WithHTTPDoer(g),
-		otelmonobank.WithTracer(tr),
-	)
-	a, b := g.call(c, "/a"), g.call(c, "/b")
-	g.answer["/b"] <- errors.New("boom b")
-	require.Error(t, <-b)
-	g.answer["/a"] <- errors.New("boom a")
-	require.Error(t, <-a)
-
-	spans := tr.recorded()
-	require.Len(t, spans, 2)
-	for _, s := range spans {
-		assert.True(t, s.ended)
-		assert.Equal(t, codes.Error, s.status.code)
-	}
-}
-
-// A request fails while another is in flight, and new requests keep
-// starting. The error waits only for the requests that were in flight
-// when it came; the span gets that error and ends at the time of it.
-func TestWithTracer_failureWhileRequestsKeepArriving(t *testing.T) {
+// Requests keep starting and failing while one stays in flight; each
+// failure ends its own span at once.
+func TestWithTracer_failuresWhileRequestsKeepArriving(t *testing.T) {
 	tr := &recordingTracer{}
 	g := newGate("/a", "/b", "/c", "/d")
 	c := monobank.New(
@@ -321,32 +304,80 @@ func TestWithTracer_failureWhileRequestsKeepArriving(t *testing.T) {
 	a, b := g.call(c, "/a"), g.call(c, "/b")
 	g.answer["/a"] <- errors.New("boom a")
 	require.Error(t, <-a)
+	assertFailed(t, tr, "/a", "boom a")
 
-	cStart := time.Now()
-	cc := g.call(c, "/c")
-	g.answer["/b"] <- nil
-	require.NoError(t, <-b)
+	cc, d := g.call(c, "/c"), g.call(c, "/d")
+	g.answer["/d"] <- errors.New("boom d")
+	require.Error(t, <-d)
+	assertFailed(t, tr, "/d", "boom d")
 
-	sa := spanByTarget(t, tr.recorded(), "/a")
-	assert.True(t, sa.ended, "/a ends once /b, the other request in flight at the error, is over")
-	require.Error(t, sa.err)
-	assert.Contains(t, sa.err.Error(), "boom a")
-	assert.False(t, sa.endAt.After(cStart), "the span ends at the time of the error")
-
-	d := g.call(c, "/d")
 	g.answer["/c"] <- nil
 	require.NoError(t, <-cc)
-	g.answer["/d"] <- nil
-	require.NoError(t, <-d)
+	assertOK(t, tr, "/c")
+	g.answer["/b"] <- errors.New("boom b")
+	require.Error(t, <-b)
+	assertFailed(t, tr, "/b", "boom b")
+}
 
-	spans := tr.recorded()
-	require.Len(t, spans, 4)
-	for _, target := range []string{"/b", "/c", "/d"} {
-		s := spanByTarget(t, spans, target)
-		assert.True(t, s.ended, target)
-		assert.Equal(t, codes.Ok, s.status.code, target)
-		assert.NoError(t, s.err, target)
-	}
+// A request whose response hook never runs (the doer panicked and the
+// caller recovered) leaves only its own span open; later failures end
+// theirs.
+func TestWithTracer_recoveredPanicThenFailures(t *testing.T) {
+	tr := &recordingTracer{}
+	g := newGate("/a", "/b")
+	c := monobank.New(
+		monobank.WithBaseURL("http://127.0.0.1"),
+		monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/p" {
+				panic("doer")
+			}
+
+			return g.Do(r)
+		})),
+		otelmonobank.WithTracer(tr),
+	)
+	func() {
+		defer func() { assert.NotNil(t, recover()) }()
+		req, _ := http.NewRequest(http.MethodGet, "/p", http.NoBody)
+		_ = c.Do(req, nil)
+	}()
+
+	a, b := g.call(c, "/a"), g.call(c, "/b")
+	g.answer["/a"] <- errors.New("boom a")
+	require.Error(t, <-a)
+	assertFailed(t, tr, "/a", "boom a")
+	g.answer["/b"] <- errors.New("boom b")
+	require.Error(t, <-b)
+	assertFailed(t, tr, "/b", "boom b")
+
+	assert.False(t, spanByTarget(t, tr.recorded(), "/p").ended)
+}
+
+// A hung request does not hold up the spans of requests that fail or
+// succeed next to it.
+func TestWithTracer_hungRequestNextToFailures(t *testing.T) {
+	tr := &recordingTracer{}
+	g := newGate("/h", "/a", "/b")
+	c := monobank.New(
+		monobank.WithBaseURL("http://127.0.0.1"),
+		monobank.WithHTTPDoer(g),
+		otelmonobank.WithTracer(tr),
+	)
+	h := g.call(c, "/h")
+	t.Cleanup(func() {
+		g.answer["/h"] <- nil
+		<-h
+	})
+
+	a, b := g.call(c, "/a"), g.call(c, "/b")
+	g.answer["/a"] <- errors.New("boom a")
+	require.Error(t, <-a)
+	assertFailed(t, tr, "/a", "boom a")
+	g.answer["/b"] <- nil
+	require.NoError(t, <-b)
+	assertOK(t, tr, "/b")
+
+	assert.False(t, spanByTarget(t, tr.recorded(), "/h").ended)
 }
 
 // The transport sees the attempt's span in the request context, so its
