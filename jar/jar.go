@@ -22,6 +22,7 @@ package jar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,9 +31,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -102,16 +106,66 @@ func (e *APIError) Error() string {
 	return msg
 }
 
-// withoutURL returns err with the URL of a *url.Error replaced by
-// safeURL. The jar id in the path is enough to look the jar up, and
-// error text tends to end up in logs. The cause is kept, so errors.Is
-// and errors.As, and url.Error.Timeout, work as before.
-func withoutURL(err error, safeURL string) error {
-	if ue, ok := err.(*url.Error); ok {
-		return &url.Error{Op: ue.Op, URL: safeURL, Err: ue.Err}
+// scrubURL returns err's chain without the request URL, the jar id or
+// the userinfo of the base URL: a jar id is enough to look the jar up,
+// a base URL may carry userinfo, and error text tends to end up in
+// logs. The request URL, as built or as http.Client shows it, becomes
+// safeURL; the URL of a *url.Error for another request (a redirect
+// target, a nested client in a custom transport) keeps only scheme and
+// host. See [redact.Error] for what stays reachable with errors.Is and
+// errors.As.
+func scrubURL(err error, reqURL, safeURL string, secrets ...string) error {
+	if err == nil {
+		return nil
 	}
+	type replacement struct{ from, to string }
+	var reps []replacement
+	add := func(from, to string) {
+		// Shorter strings match too much unrelated text.
+		if len(from) >= 4 && from != to {
+			reps = append(reps, replacement{from, to})
+		}
+	}
+	req, reqErr := url.Parse(reqURL)
+	addURL := func(raw string) {
+		u, perr := url.Parse(raw)
+		if perr != nil {
+			add(raw, redact.URL(raw))
+			return
+		}
+		to := redact.URL(raw)
+		if raw == reqURL || (reqErr == nil && u.Host == req.Host && u.Path == req.Path) {
+			to = safeURL
+		}
+		add(raw, to)
+		add(u.String(), to)
+		add(u.Redacted(), to)
+		if u.User != nil {
+			add(u.User.String(), redact.Mask)
+			add(u.User.Username(), redact.Mask)
+			if p, ok := u.User.Password(); ok {
+				add(p, redact.Mask)
+			}
+		}
+	}
+	addURL(reqURL)
+	for _, raw := range redact.URLErrorURLs(err) {
+		addURL(raw)
+	}
+	for _, s := range secrets {
+		add(s, redact.Mask)
+		add(url.PathEscape(s), redact.Mask)
+	}
+	// At each position the longest match wins, so a full URL becomes
+	// safeURL rather than having only its parts masked.
+	slices.SortStableFunc(reps, func(a, b replacement) int { return cmp.Compare(len(b.from), len(a.from)) })
+	pairs := make([]string, 0, 2*len(reps))
+	for _, r := range reps {
+		pairs = append(pairs, r.from, r.to)
+	}
+	r := strings.NewReplacer(pairs...)
 
-	return err
+	return redact.Error(err, r.Replace)
 }
 
 // Info is the stable subset of fields from /bank/jar/{longJarId}.
@@ -187,15 +241,25 @@ type Option func(*Client)
 
 // WithHTTPClient installs a custom *http.Client (default is an
 // *http.Client with a 15-second timeout). A nil client is ignored, as
-// in [monobank.WithHTTPClient].
+// in [monobank.WithHTTPClient]. The client keeps a copy of h with
+// CheckRedirect replaced, and leaves h unchanged: the jar endpoints do
+// not redirect, so the client does not follow redirects, and a 3xx
+// answer is returned as an [*APIError].
 func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) {
 		if h == nil {
 			return
 		}
-		c.h = h
+		cp := *h
+		cp.CheckRedirect = noRedirect
+		c.h = &cp
 	}
 }
+
+// noRedirect is the CheckRedirect of the client's *http.Client: the
+// jar endpoints do not redirect, so a request stops at the first
+// answer, as in the other clients of the SDK.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // WithAPIBaseURL overrides the base URL for api.monobank.ua. Mainly
 // for tests via httptest.Server. The jar endpoint is public, but a
@@ -230,13 +294,13 @@ type Client struct {
 	allowInsecureBaseURL bool
 }
 
-// New returns a client with a 15-second default timeout. It returns
-// an error when [WithAPIBaseURL] / [WithSendBaseURL] were given an
-// http:// URL on a non-loopback host (override with
-// [WithInsecureBaseURL]).
+// New returns a client with a 15-second default timeout that does not
+// follow redirects. It returns an error when [WithAPIBaseURL] /
+// [WithSendBaseURL] were given an http:// URL on a non-loopback host
+// (override with [WithInsecureBaseURL]).
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
-		h:        &http.Client{Timeout: 15 * time.Second},
+		h:        &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
 		apiBase:  defaultAPIBaseURL,
 		sendBase: defaultSendBaseURL,
 	}
@@ -245,10 +309,10 @@ func New(opts ...Option) (*Client, error) {
 	}
 	if !c.allowInsecureBaseURL {
 		if isInsecureBaseURL(c.apiBase) {
-			return nil, fmt.Errorf("%w: apiBase=%q", ErrInsecureBaseURL, c.apiBase)
+			return nil, fmt.Errorf("%w: apiBase=%q", ErrInsecureBaseURL, redact.URL(c.apiBase))
 		}
 		if isInsecureBaseURL(c.sendBase) {
-			return nil, fmt.Errorf("%w: sendBase=%q", ErrInsecureBaseURL, c.sendBase)
+			return nil, fmt.Errorf("%w: sendBase=%q", ErrInsecureBaseURL, redact.URL(c.sendBase))
 		}
 	}
 	return c, nil
@@ -282,15 +346,15 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 		return nil, ErrEmptyJarID
 	}
 	u := c.apiBase + "/bank/jar/" + url.PathEscape(longJarID)
-	safeURL := c.apiBase + "/bank/jar/***"
+	safeURL := redact.URL(c.apiBase) + "/bank/jar/***"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
-		return nil, fmt.Errorf("jar: build request: %w", withoutURL(err, safeURL))
+		return nil, fmt.Errorf("jar: build request: %w", scrubURL(err, u, safeURL, longJarID))
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jar: do request: %w", withoutURL(err, safeURL))
+		return nil, fmt.Errorf("jar: do request: %w", scrubURL(err, u, safeURL, longJarID))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
@@ -338,16 +402,17 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	if err != nil {
 		return nil, fmt.Errorf("jar: marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.sendBase+"/api/handler", bytes.NewReader(body))
+	u := c.sendBase + "/api/handler"
+	safeURL := redact.URL(c.sendBase) + "/api/handler"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("jar: build request: %w", err)
+		return nil, fmt.Errorf("jar: build request: %w", scrubURL(err, u, safeURL))
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jar: do request: %w", err)
+		return nil, fmt.Errorf("jar: do request: %w", scrubURL(err, u, safeURL))
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))

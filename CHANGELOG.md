@@ -38,11 +38,12 @@
 
 - **SDK не виконує переадресацій.** Endpoint-и monobank не
   переадресовують, тож відповідь 3xx тепер повертається як помилка:
-  `monobank.APIError` (в `installment` — `installment.APIError`) зі
-  статусом 3xx. `monobank.WithHTTPClient`, `installment.WithHTTPClient`
-  і `monobank.WithHTTPDoer` з `*http.Client` зберігають копію
-  переданого клієнта з власним `CheckRedirect`; сам клієнт не
-  змінюється. `monobank.WithRoundTripper` теж не вмикає переадресацій.
+  `monobank.APIError` (в `installment` — `installment.APIError`, у
+  `jar` — `jar.APIError`) зі статусом 3xx. `monobank.WithHTTPClient`,
+  `installment.WithHTTPClient`, `jar.WithHTTPClient` і
+  `monobank.WithHTTPDoer` з `*http.Client` зберігають копію переданого
+  клієнта з власним `CheckRedirect`; сам клієнт не змінюється.
+  `monobank.WithRoundTripper` теж не вмикає переадресацій.
   `openbanking.NewMTLSHTTPClient` повертає клієнт без переадресацій.
   Для `monobank.WithHTTPDoer` з іншим типом, ніж `*http.Client`,
   політику переадресацій задає той, хто його передає.
@@ -126,7 +127,13 @@
   помилки — статус, код і текст помилки від банку; тіло лишається в
   полі `Body`. Помилки мережі з `ByLongID` містять адресу з
   `/bank/jar/***` замість id банки; `errors.As` до `*url.Error` і
-  `errors.Is` працюють як раніше.
+  `errors.Is` працюють як раніше. Помилки `jar.New`, `ByLongID` і
+  `ByShortID` показують із базового URL лише схему й хост, без даних
+  користувача, шляху й query; базовий URL, який не розбирається, — як
+  `***`. Це стосується кожного рівня ланцюжка помилки, зокрема тексту
+  помилок від власного `RoundTripper`. Власний тип помилки, текст якого
+  містить URL запиту, замінюється в ланцюжку копією з очищеним текстом,
+  тож `errors.As` до нього більше не доходить.
 - **`installment.APIError.Message` містить лише поле `message`
   відповіді.** Для JSON без нього `Message` порожнє, для відповіді не в
   JSON (сторінка шлюзу) — перші 64 байти одним рядком. Поля

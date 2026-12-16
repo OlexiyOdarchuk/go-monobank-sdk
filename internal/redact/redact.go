@@ -1,5 +1,6 @@
-// Package redact holds the masking rules shared by the SDK's packages
-// and renders a masked [slog.Value] as text.
+// Package redact holds the masking rules shared by the SDK's packages,
+// renders a masked [slog.Value] as text and scrubs request values from
+// an error chain ([Error]).
 //
 // A type that holds a secret or personal data implements
 // [slog.LogValuer]. fmt does not consult LogValue, so such a type also
