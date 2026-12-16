@@ -54,6 +54,9 @@ var (
 	// [MaxHungFetches] earlier calls are still running past their
 	// timeout.
 	ErrTooManyHung = errors.New("key provider: too many earlier calls still running past their timeout")
+	// ErrBackoff is returned by [Cache.Load] when no key is cached and
+	// the last fetch failed less than [FailureBackoff] ago.
+	ErrBackoff = errors.New("key fetch failed recently; next attempt after backoff")
 )
 
 // Fetcher loads the current key. It should honor ctx, but the cache
@@ -127,6 +130,39 @@ func (c *Cache[T]) Refresh(ctx context.Context, fetch Fetcher[T]) error {
 	c.mu.Unlock()
 
 	return c.wait(ctx, cl)
+}
+
+// Load returns the cached key, fetching it first if none is cached.
+// Concurrent first callers share one fetch. Within [FailureBackoff] of
+// a failed fetch it returns [ErrBackoff] instead of fetching again.
+// A successful fetch here opens the same [RefreshInterval] window as a
+// refresh, so a caller that has just loaded the key does not refresh
+// it again straight away.
+func (c *Cache[T]) Load(ctx context.Context, fetch Fetcher[T]) (*T, error) {
+	c.mu.Lock()
+	if v := c.val; v != nil {
+		c.mu.Unlock()
+
+		return v, nil
+	}
+	cl := c.inflight
+	if cl == nil {
+		if c.now().Before(c.next) {
+			c.mu.Unlock()
+
+			return nil, ErrBackoff
+		}
+		cl = c.startLocked(ctx, fetch)
+	}
+	c.mu.Unlock()
+	if err := c.wait(ctx, cl); err != nil {
+		return nil, err
+	}
+	if v := c.Get(); v != nil {
+		return v, nil
+	}
+
+	return nil, ErrNoKey
 }
 
 // Warm loads a key if none is cached, ignoring the throttle; it is a

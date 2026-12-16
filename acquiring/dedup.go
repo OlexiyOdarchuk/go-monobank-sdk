@@ -2,6 +2,7 @@ package acquiring
 
 import (
 	"container/list"
+	"context"
 	"sync"
 )
 
@@ -35,6 +36,34 @@ type Deduper interface {
 	// Add records key as processed. Repeated Adds for the same key
 	// are a no-op.
 	Add(key string)
+}
+
+// ContextDeduper is the variant of [Deduper] for stores whose calls
+// take a context and can fail, such as Redis or SQL. Plug it in via
+// [WebhookHandlerOptions.DedupContext]; the handler uses it in the
+// same order as Deduper: Has before OnEvent, Add only after OnEvent
+// succeeded. Keys are built by [DedupKey].
+//
+// See [WebhookHandlerOptions.DedupContext] for how the handler answers
+// when Has or Add fails.
+type ContextDeduper interface {
+	// Has reports whether key was recorded by a previous Add.
+	Has(ctx context.Context, key string) (bool, error)
+	// Add records key as processed. Repeated Adds for the same key
+	// must be safe.
+	Add(ctx context.Context, key string) error
+}
+
+// legacyDeduper adapts a [Deduper] to [ContextDeduper] so the handler
+// has a single code path.
+type legacyDeduper struct{ d Deduper }
+
+func (l legacyDeduper) Has(_ context.Context, key string) (bool, error) { return l.d.Has(key), nil }
+
+func (l legacyDeduper) Add(_ context.Context, key string) error {
+	l.d.Add(key)
+
+	return nil
 }
 
 // DedupKey is the canonical dedup key for an acquiring webhook:
