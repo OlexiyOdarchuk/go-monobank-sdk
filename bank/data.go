@@ -99,7 +99,7 @@ func (c ClientInfo) ManagedClient(id string) (*ManagedClient, bool) {
 // values in a controlled context.
 func (c ClientInfo) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("clientId", c.ID),
+		slog.String("clientId", redact.Secret(c.ID)),
 		slog.String("name", maskName(c.Name)),
 		slog.String("webHookUrl", redactURL(c.WebHookURL)),
 		slog.Int("accounts", len(c.Accounts)),
@@ -116,10 +116,11 @@ func (c ClientInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.Lo
 
 // LogValue implements [slog.LogValuer] for a single ManagedClient.
 // The struct is pure PII of a third party (name, РНОКПП, the IBANs of
-// their FOP accounts), so only the clientId stays readable.
+// their FOP accounts); the clientId is masked like the other
+// identifiers, and only the number of accounts stays readable.
 func (m ManagedClient) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("clientId", m.ID),
+		slog.String("clientId", redact.Secret(m.ID)),
 		slog.String("name", maskName(m.Name)),
 		slog.String("tin", redactTIN(m.TIN)),
 		slog.Int("accounts", len(m.Accounts)),

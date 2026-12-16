@@ -54,7 +54,8 @@ func TestClientInfo_LogValueRedactsPII(t *testing.T) {
 
 	// Useful, non-sensitive shape MUST appear (verifies LogValue
 	// actually fired and produced something).
-	assert.Contains(t, out, "cid-1", "clientId is not sensitive — must remain visible")
+	assert.NotContains(t, out, "cid-1", "clientId is masked like the other identifiers")
+	assert.Contains(t, out, "clientId=***")
 	assert.Contains(t, out, "accounts=1", "count of accounts must remain visible")
 }
 
@@ -138,8 +139,9 @@ func TestManagedClient_LogValueShapes(t *testing.T) {
 	// A TIN keeps no digits at all — unlike an IBAN it has no
 	// non-identifying prefix to anchor on.
 	require.NotContains(t, out, "7890")
-	// clientId is an opaque Mono id, not PII — it stays readable.
-	assert.Contains(t, out, "mc-X")
+	// clientId is masked like the other identifiers.
+	assert.NotContains(t, out, "mc-X")
+	assert.Contains(t, out, "clientId=***")
 	assert.Contains(t, out, "accounts=1")
 }
 

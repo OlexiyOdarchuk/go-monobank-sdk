@@ -72,3 +72,23 @@ func TestFormatLeavesJSONAlone(t *testing.T) {
 		t.Errorf("json lost the IBAN: %s", b)
 	}
 }
+
+func TestFormatMasksClientSendAndReceiptIDs(t *testing.T) {
+	const (
+		clientID  = "clientIdValue7Qx"
+		sendID    = "sendIdValue7Qx"
+		receiptID = "receiptIdValue7Qx"
+	)
+	for _, v := range []any{
+		bank.ClientInfo{ID: clientID},
+		bank.ManagedClient{ID: clientID},
+		bank.Account{AccountID: "acc-1", SendID: sendID},
+		bank.Jar{ID: "jar-1", SendID: sendID},
+		bank.Transaction{ID: "tx-1", ReceiptID: receiptID},
+	} {
+		assertPrintedWithout(t, v, clientID, sendID, receiptID)
+	}
+	if got := fmt.Sprint(bank.ClientInfo{ID: clientID}); !strings.HasPrefix(got, "{clientId:*** ") {
+		t.Errorf("Sprint(ClientInfo) = %q", got)
+	}
+}

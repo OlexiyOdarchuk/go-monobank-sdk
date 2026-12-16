@@ -97,3 +97,11 @@ var noTime = &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr
 	}
 	return a
 }}
+
+func TestFormatMasksReceiptID(t *testing.T) {
+	const receiptID = "receiptIdValue7Qx"
+	item := business.StatementItem{ID: "op-1", ReceiptID: receiptID}
+	if out := printedAll(item); strings.Contains(out, receiptID) {
+		t.Errorf("output contains the receipt id:\n%s", out)
+	}
+}

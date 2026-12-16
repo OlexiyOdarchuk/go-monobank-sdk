@@ -439,8 +439,8 @@ What is covered:
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`
   and `webhook`: an IBAN keeps its country code and last 4, a card
   number its first 6 and last 4, a name its first letter; tax and
-  company numbers, document numbers, CVV, expiry dates and card tokens
-  become `***`; free text (purposes, comments) is reduced to whether it
+  company numbers, document numbers, `clientId`, CVV, expiry dates and
+  card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments) is reduced to whether it
   is set. A webhook event (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
