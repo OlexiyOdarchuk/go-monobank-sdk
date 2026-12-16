@@ -15,8 +15,9 @@
 //	cli := personal.New(token, otelmonobank.WithTracer(otel.Tracer("my-app")))
 //
 // Each HTTP request — every retry attempt included — becomes its own
-// span with http.method, http.url (path-only, query redacted),
-// http.status_code, and error attributes.
+// span with http.method, http.url and http.target (identifiers in the
+// path replaced by a route template, no query), http.status_code, and
+// error attributes.
 package otelmonobank
 
 import (
@@ -36,11 +37,17 @@ import (
 // "monobank HTTP <method>" with the attributes:
 //
 //   - http.method — request method
-//   - http.url — request URL path (query string redacted to avoid
-//     leaking tokens/IDs into span attributes that often end up in
-//     a third-party APM)
+//   - http.url — scheme, host and route template of the request
+//   - http.target — route template of the request path, for example
+//     /personal/statement/{account}/{from}/{to}. Identifiers and
+//     timestamps in the path are replaced by placeholders, and the
+//     query is left out: spans often end up in a third-party APM.
+//     A path the SDK does not know keeps only segments that are
+//     plain words; the rest become {id}.
 //   - http.status_code — response status (Int, per OTel semconv)
-//   - error — true on a transport failure
+//   - error — on a transport failure, recorded with RecordError and
+//     SetStatus. Its text shows any URL in it as scheme, host and
+//     route template, without the query.
 //
 // The span is closed in the response-hook regardless of outcome,
 // including transport failures where resp == nil — without that the
@@ -76,16 +83,16 @@ func WithTracer(tracer trace.Tracer) monobank.Option {
 		// span would leak (its response-hook never fired because the
 		// retry replaced it).
 		if prev, ok := store.pop(r); ok {
-			prev.End()
+			prev.span.End()
 		}
 		_, span := tracer.Start(r.Context(), "monobank HTTP "+r.Method,
 			trace.WithAttributes(
 				attribute.String("http.method", r.Method),
-				attribute.String("http.url", redactURL(r.URL)),
-				attribute.String("http.target", r.URL.Path),
+				attribute.String("http.url", templateURL(r.URL)),
+				attribute.String("http.target", routeTemplate(r.URL.Path)),
 			),
 		)
-		store.set(r, span)
+		store.set(r, inflight{span: span, url: r.URL})
 	}
 
 	responseHook := func(resp *http.Response, err error) {
@@ -102,21 +109,23 @@ func WithTracer(tracer trace.Tracer) monobank.Option {
 		// span — the spanStore exposes popAny() for that case. This
 		// is correct because Mono's Client.Do is sequential per
 		// goroutine: at most one in-flight request per call.
-		var span trace.Span
+		var in inflight
 		var ok bool
 		if resp != nil && resp.Request != nil {
-			span, ok = store.pop(resp.Request)
+			in, ok = store.pop(resp.Request)
 		} else {
-			span, ok = store.popAny()
+			in, ok = store.popAny()
 		}
 		if !ok {
 			return
 		}
+		span := in.span
 		defer span.End()
 
 		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
+			safe := redactError(err, in.url)
+			span.RecordError(safe)
+			span.SetStatus(codes.Error, safe.Error())
 			return
 		}
 		if resp != nil {
@@ -149,27 +158,34 @@ func WithTracer(tracer trace.Tracer) monobank.Option {
 // API; consolidated here so the OTel option owns its state outright.
 type spanStore struct {
 	mu     sync.Mutex
-	m      map[*http.Request]trace.Span
+	m      map[*http.Request]inflight
 	recent []*http.Request // FIFO of currently-stored requests, for popAny
 }
 
-func newSpanStore() *spanStore {
-	return &spanStore{m: make(map[*http.Request]trace.Span)}
+// inflight is a started span and the URL of its request: on a
+// transport error the response hook gets no request to read it from.
+type inflight struct {
+	span trace.Span
+	url  *url.URL
 }
 
-func (s *spanStore) set(r *http.Request, span trace.Span) {
+func newSpanStore() *spanStore {
+	return &spanStore{m: make(map[*http.Request]inflight)}
+}
+
+func (s *spanStore) set(r *http.Request, in inflight) {
 	s.mu.Lock()
 	if _, exists := s.m[r]; !exists {
 		s.recent = append(s.recent, r)
 	}
-	s.m[r] = span
+	s.m[r] = in
 	s.mu.Unlock()
 }
 
-func (s *spanStore) pop(r *http.Request) (trace.Span, bool) {
+func (s *spanStore) pop(r *http.Request) (inflight, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	span, ok := s.m[r]
+	in, ok := s.m[r]
 	if ok {
 		delete(s.m, r)
 		for i, p := range s.recent {
@@ -179,35 +195,24 @@ func (s *spanStore) pop(r *http.Request) (trace.Span, bool) {
 			}
 		}
 	}
-	return span, ok
+
+	return in, ok
 }
 
 // popAny pops the most-recently-stored span, used when the response
 // hook fires with resp == nil (transport error) — there is no
 // *http.Request handle to key off. Safe because monobank.Client.Do
 // is single-flight per goroutine.
-func (s *spanStore) popAny() (trace.Span, bool) {
+func (s *spanStore) popAny() (inflight, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.recent) == 0 {
-		return nil, false
+		return inflight{}, false
 	}
 	r := s.recent[len(s.recent)-1]
 	s.recent = s.recent[:len(s.recent)-1]
-	span := s.m[r]
+	in := s.m[r]
 	delete(s.m, r)
-	return span, true
-}
 
-// redactURL strips the query string from a request URL so secrets
-// or PII-bearing query parameters do not land in span attributes.
-// Returns "" for a nil URL.
-func redactURL(u *url.URL) string {
-	if u == nil {
-		return ""
-	}
-	clone := *u
-	clone.RawQuery = ""
-	clone.User = nil
-	return clone.String()
+	return in, true
 }

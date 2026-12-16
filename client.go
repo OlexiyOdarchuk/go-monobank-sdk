@@ -63,6 +63,11 @@ type HTTPDoer interface {
 // full URL, received and expected status codes, plus the first 256
 // characters of the body for diagnostics.
 //
+// [APIError.Error] shows the route template of the URL, for example
+// /personal/statement/{account}/{from}/{to}, without the query: the
+// string often ends up in logs. The URL field keeps the request URL as
+// sent, path values and query included.
+//
 // If the response body is JSON of the shape {"errorDescription": "..."}
 // (the Mono error format for the personal, corporate and business
 // APIs — acquiring uses {"errCode", "errText"}, which the acquiring
@@ -71,7 +76,9 @@ type HTTPDoer interface {
 // the API sends one (corp-api does); otherwise both are empty and the
 // original bytes remain in [APIError.Body].
 type APIError struct {
-	Method              string
+	Method string
+	// URL is the request URL as sent, with the values in its path and
+	// query. Error() shows only its route template.
 	URL                 string
 	StatusCode          int
 	ExpectedStatusCodes []int
@@ -92,7 +99,7 @@ func (e *APIError) Error() string {
 		detail = truncate(e.Body, 256)
 	}
 	return fmt.Sprintf("%s %s: HTTP %d (expected %v): %s",
-		e.Method, e.URL, e.StatusCode, e.ExpectedStatusCodes, detail)
+		e.Method, templateURLString(e.URL), e.StatusCode, e.ExpectedStatusCodes, detail)
 }
 
 // Is enables errors.Is(apiErr, monobank.ErrUnauthorized) and similar
@@ -331,7 +338,7 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	// requests (NewRequestWithContext + "/personal/..."), so this guard
 	// catches a misuse not a normal flow.
 	if target.IsAbs() {
-		return fmt.Errorf("%w: req.URL must be path-only, got %q", ErrInvalidURL, target.String())
+		return fmt.Errorf("%w: req.URL must be path-only, got %q", ErrInvalidURL, templateURL(target))
 	}
 	req.URL = c.baseURL.ResolveReference(target)
 	if req.Header.Get("Content-Type") == "" && req.Body != nil {
@@ -421,12 +428,13 @@ func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) err
 	if c.logger != nil {
 		c.logger.Debug("monobank: sending request",
 			slog.String("method", req.Method),
-			slog.String("url", req.URL.String()))
+			slog.String("url", withoutQuery(req.URL)))
 	}
 
 	start := time.Now()
-	resp, err := c.http.Do(req)
+	resp, rawErr := c.http.Do(req)
 	dur := time.Since(start)
+	err := redactError(rawErr, req.URL)
 
 	if c.onResp != nil {
 		c.onResp(resp, err)
@@ -435,13 +443,13 @@ func (c Client) attempt(req *http.Request, v any, expectedStatusCodes []int) err
 		if err != nil {
 			c.logger.Warn("monobank: http error",
 				slog.String("method", req.Method),
-				slog.String("url", req.URL.String()),
+				slog.String("url", templateURL(req.URL)),
 				slog.Duration("duration", dur),
 				slog.Any("err", err))
 		} else {
 			c.logger.Debug("monobank: http response",
 				slog.String("method", req.Method),
-				slog.String("url", req.URL.String()),
+				slog.String("url", withoutQuery(req.URL)),
 				slog.Int("status", resp.StatusCode),
 				slog.Duration("duration", dur))
 		}

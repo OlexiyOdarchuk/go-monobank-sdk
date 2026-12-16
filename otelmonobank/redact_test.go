@@ -1,0 +1,291 @@
+package otelmonobank_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/otelmonobank"
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
+)
+
+// Identifiers that must not reach a span. Every one contains "MARK",
+// and the timestamps are checked separately.
+const (
+	accID     = "acc-MARK-1"
+	iban      = "UA00MARK0000000000000000000"
+	payID     = "pay-MARK-2"
+	regID     = "reg-MARK-3"
+	contactID = "contact-MARK-4"
+	consentID = "consent-MARK-5"
+	authID    = "auth-MARK-6"
+	queryMark = "query-MARK-7"
+)
+
+var (
+	from = time.Unix(1700000000, 0)
+	to   = time.Unix(1700086400, 0)
+)
+
+// spanText is everything a span exports as text: name, attribute
+// values, status description and the recorded error.
+func spanText(s *recordedSpan) string {
+	parts := []string{s.name, s.status.desc}
+	for _, kv := range s.attrs {
+		parts = append(parts, kv.Value.String())
+	}
+	if s.err != nil {
+		parts = append(parts, s.err.Error())
+	}
+
+	return strings.Join(parts, "\n")
+}
+
+func attr(s *recordedSpan, key string) string {
+	for _, kv := range s.attrs {
+		if string(kv.Key) == key {
+			return kv.Value.String()
+		}
+	}
+
+	return ""
+}
+
+func assertNoIdentifiers(t *testing.T, s *recordedSpan) {
+	t.Helper()
+	text := spanText(s)
+	for _, m := range []string{"MARK", "1700000000", "1700086400"} {
+		assert.NotContains(t, text, m)
+	}
+}
+
+// Each SDK endpoint with an identifier in the path gets a span whose
+// path is the route template.
+func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	opts := func(tr *recordingTracer) []monobank.Option {
+		return []monobank.Option{
+			monobank.WithBaseURL(srv.URL),
+			monobank.WithHTTPClient(srv.Client()),
+			otelmonobank.WithTracer(tr),
+		}
+	}
+	type call func(tr *recordingTracer) error
+	persCall := func(fn func(*personal.Client) error) call {
+		return func(tr *recordingTracer) error { return fn(personal.New("tok", opts(tr)...)) }
+	}
+	bizCall := func(fn func(*business.Client) error) call {
+		return func(tr *recordingTracer) error { return fn(business.New("tok", opts(tr)...)) }
+	}
+	obCall := func(fn func(*openbanking.Client) error) call {
+		return func(tr *recordingTracer) error { return fn(openbanking.New(opts(tr)...)) }
+	}
+	const prod = openbanking.CreditTransfers
+	ao := openbanking.AccountOptions{ConsentID: consentID}
+
+	cases := []struct {
+		name string
+		want string // alternatives separated by "|"
+		call call
+	}{
+		{"personal statement", "/personal/statement/{account}/{from}/{to}", persCall(func(c *personal.Client) error {
+			return errOf(c.Transactions(ctx, accID, from, to))
+		})},
+		// Root module versions before 2.3.0 send a to segment here too.
+		{"personal statement open-ended",
+			"/personal/statement/{account}/{from}|/personal/statement/{account}/{from}/{to}", persCall(func(c *personal.Client) error {
+				return errOf(c.Transactions(ctx, accID, from, time.Time{}))
+			})},
+		{"business statement", "/ext/v1/statement/{account}/{from}/{to}", bizCall(func(c *business.Client) error {
+			return errOf(c.Statement(ctx, accID, from, to, "", 0))
+		})},
+		{"business account", "/ext/v1/accounts/{iban}", bizCall(func(c *business.Client) error {
+			return errOf(c.Account(ctx, iban))
+		})},
+		{"business balances", "/ext/v1/accounts/{iban}/balances", bizCall(func(c *business.Client) error {
+			return errOf(c.AccountBalances(ctx, iban, queryMark, queryMark))
+		})},
+		{"business payment state", "/ext/v1/payment/{id}/state", bizCall(func(c *business.Client) error {
+			return errOf(c.PaymentState(ctx, payID))
+		})},
+		{"business registry status", "/ext/v1/payments/salary/registries/{id}/status", bizCall(func(c *business.Client) error {
+			return errOf(c.SalaryRegistryStatus(ctx, regID))
+		})},
+		{"business contact", "/ext/v1/salary-contacts/{id}", bizCall(func(c *business.Client) error {
+			return errOf(c.ContactByID(ctx, contactID))
+		})},
+		{"business delete contact", "/ext/v1/salary-contacts/{id}", bizCall(func(c *business.Client) error {
+			return c.DeleteContact(ctx, contactID)
+		})},
+		{"openbanking balances", "/ext/v2/accounts/{account}/balances", obCall(func(c *openbanking.Client) error {
+			return errOf(c.Balances(ctx, accID, ao))
+		})},
+		{"openbanking transactions", "/ext/v2/accounts/{account}/transactions", obCall(func(c *openbanking.Client) error {
+			return errOf(c.Transactions(ctx, accID, openbanking.TransactionsOptions{AccountOptions: ao, BookingStatus: "booked"}))
+		})},
+		{"openbanking consent", "/ext/v2/consents/account-access/{consent}", obCall(func(c *openbanking.Client) error {
+			return errOf(c.Consent(ctx, consentID))
+		})},
+		{"openbanking consent status", "/ext/v2/consents/account-access/{consent}/status", obCall(func(c *openbanking.Client) error {
+			return errOf(c.ConsentStatus(ctx, consentID))
+		})},
+		{"openbanking consent authorisation",
+			"/ext/v2/consents/account-access/{consent}/authorisations",
+			obCall(func(c *openbanking.Client) error {
+				return errOf(c.StartConsentAuthorisation(ctx, consentID))
+			})},
+		{"openbanking revoke consent", "/ext/v2/consents/account-access/{consent}", obCall(func(c *openbanking.Client) error {
+			return c.RevokeConsent(ctx, consentID)
+		})},
+		{"openbanking payment", "/ext/v2/payments/{product}/{payment}", obCall(func(c *openbanking.Client) error {
+			return errOf(c.Payment(ctx, prod, payID))
+		})},
+		{"openbanking payment status", "/ext/v2/payments/{product}/{payment}/status", obCall(func(c *openbanking.Client) error {
+			return errOf(c.PaymentStatus(ctx, prod, payID))
+		})},
+		{"openbanking cancel payment", "/ext/v2/payments/{product}/{payment}", obCall(func(c *openbanking.Client) error {
+			return c.CancelPayment(ctx, prod, payID)
+		})},
+		{"openbanking payment authorisations", "/ext/v2/payments/{product}/{payment}/authorisations", obCall(func(c *openbanking.Client) error {
+			return errOf(c.PaymentAuthorisations(ctx, prod, payID))
+		})},
+		{"openbanking authorisation status",
+			"/ext/v2/payments/{product}/{payment}/authorisations/{authorisation}",
+			obCall(func(c *openbanking.Client) error {
+				return errOf(c.PaymentAuthorisationStatus(ctx, prod, payID, authID))
+			})},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &recordingTracer{}
+			require.Error(t, tc.call(tr)) // the fake server answers 404
+			spans := tr.recorded()
+			require.Len(t, spans, 1)
+			wants := strings.Split(tc.want, "|")
+			target := attr(spans[0], "http.target")
+			assert.Contains(t, wants, target)
+			assert.Equal(t, srv.URL+target, attr(spans[0], "http.url"))
+			assertNoIdentifiers(t, spans[0])
+		})
+	}
+}
+
+// A path the SDK does not know keeps only segments that look like
+// fixed words; the query is dropped.
+func TestWithTracer_unknownPathKeepsOnlyWords(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	tr := &recordingTracer{}
+	c := monobank.New(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()), otelmonobank.WithTracer(tr))
+	req, _ := http.NewRequest(http.MethodGet, "/api/v3/new-thing/"+accID+"/items/1700000000?q="+queryMark, http.NoBody)
+	require.NoError(t, c.Do(req, nil))
+
+	spans := tr.recorded()
+	require.Len(t, spans, 1)
+	assert.Equal(t, "/api/v3/new-thing/{id}/items/{id}", attr(spans[0], "http.target"))
+	assertNoIdentifiers(t, spans[0])
+}
+
+// The recorded error and the status description show URLs as scheme,
+// host and route template.
+func TestWithTracer_errorTextOmitsPathAndQuery(t *testing.T) {
+	cases := []struct {
+		name string
+		opts []monobank.Option
+	}{
+		{"transport error", []monobank.Option{
+			monobank.WithBaseURL("http://127.0.0.1:1"), // closed port
+			monobank.WithHTTPClient(&http.Client{Timeout: 100 * time.Millisecond}),
+		}},
+		{"custom doer", []monobank.Option{
+			monobank.WithBaseURL("http://127.0.0.1:1"),
+			monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+				return nil, fmt.Errorf("proxy refused %s (path %s, query %s)", r.URL, r.URL.Path, r.URL.RawQuery)
+			})),
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &recordingTracer{}
+			c := monobank.New(slices.Concat(tc.opts, []monobank.Option{
+				monobank.WithRetry(1, time.Millisecond, time.Millisecond),
+				otelmonobank.WithTracer(tr),
+			})...)
+			req, _ := http.NewRequest(http.MethodGet, "/personal/statement/"+accID+"/1700000000?x="+queryMark, http.NoBody)
+			err := c.Do(req, nil)
+			require.Error(t, err)
+
+			spans := tr.recorded()
+			require.Len(t, spans, 1)
+			require.Error(t, spans[0].err)
+			assert.Contains(t, spans[0].err.Error(), "127.0.0.1")
+			assert.Equal(t, "/personal/statement/{account}/{from}", attr(spans[0], "http.target"))
+			assertNoIdentifiers(t, spans[0])
+		})
+	}
+}
+
+// errOf drops a call's result, for test cases that only need the span.
+func errOf[T any](_ T, err error) error { return err }
+
+// A route with values only in the query keeps its endpoint name, and a
+// value named on its own in an error is removed too.
+func TestWithTracer_errorTextKeepsEndpointName(t *testing.T) {
+	cases := []struct {
+		name, path, want, wantInErr string
+		doer                        func(r *http.Request) error
+	}{
+		{"query-only route", "/api/merchant/invoice/status?invoiceId=" + payID, "/api/merchant/invoice/status",
+			"http://127.0.0.1:1/api/merchant/invoice/status",
+			func(r *http.Request) error { return fmt.Errorf("refused %s", r.URL) }},
+		{"path segment on its own", "/personal/statement/" + accID + "/1700000000", "/personal/statement/{account}/{from}",
+			"{account}",
+			func(r *http.Request) error {
+				return fmt.Errorf("account %s rejected", strings.Split(r.URL.Path, "/")[3])
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &recordingTracer{}
+			c := monobank.New(
+				monobank.WithBaseURL("http://127.0.0.1:1"),
+				monobank.WithRetry(1, time.Millisecond, time.Millisecond),
+				monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) { return nil, tc.doer(r) })),
+				otelmonobank.WithTracer(tr),
+			)
+			req, _ := http.NewRequest(http.MethodGet, tc.path, http.NoBody)
+			require.Error(t, c.Do(req, nil))
+
+			spans := tr.recorded()
+			require.Len(t, spans, 1)
+			require.Error(t, spans[0].err)
+			assert.Equal(t, tc.want, attr(spans[0], "http.target"))
+			assertNoIdentifiers(t, spans[0])
+			assert.Contains(t, spans[0].err.Error(), tc.wantInErr)
+		})
+	}
+}
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }

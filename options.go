@@ -146,11 +146,14 @@ func WithAuth(a auth.Authorizer) Option {
 // The logger fires per attempt — retries produce multiple records.
 // nil is ignored. Default: do not log.
 //
-// CAUTION (PII): at Debug level the full request URL goes into the
-// log, including the accountID path segment for
-// /personal/statement/{acc}/... Do not enable Debug in production,
-// or wire up a handler-side filter in your own slog.Handler (banking
-// secrecy). Info/Warn are safe.
+// In the Warn record, url is the route template, for example
+// https://api.monobank.ua/personal/statement/{account}/{from}/{to},
+// and err names URLs the same way; neither has the query.
+//
+// CAUTION (PII): Debug records have the request path with its values,
+// such as the account id in /personal/statement/{account}/..., but not
+// the query. Do not enable Debug in production, or filter the url
+// attribute in your own slog.Handler (banking secrecy).
 //
 //	cli := personal.New(token, monobank.WithLogger(slog.Default()))
 func WithLogger(l *slog.Logger) Option {
