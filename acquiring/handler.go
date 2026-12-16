@@ -56,9 +56,11 @@ type WebhookHandlerOptions struct {
 	// restart and re-opens the replay window.
 	//
 	// Concurrent deliveries with the same [DedupKey] are serialized
-	// within this WebhookHandler: the second waits (until its request
-	// context ends) for the first to finish, then checks Has again, so
-	// OnEvent runs once. This does not extend across processes: with
+	// within this WebhookHandler: the second waits for the first to
+	// finish, then checks Has again, so OnEvent runs once. If the second
+	// request's context ends while it waits, it is answered 503 (and
+	// OnError is called), so Mono delivers it again later. This does
+	// not extend across processes: with
 	// several replicas, two of them can still receive the same event at
 	// once and both run OnEvent. Make OnEvent idempotent, or use a
 	// deduper that can claim a key atomically across replicas, if that

@@ -100,7 +100,8 @@ the whole response. Both handlers share this logic through `internal/keycache`.
 
 With a deduper, deliveries with the same dedup key are serialized within the process
 (`internal/keylock`): a repeat that arrives while the first is still in the caller's
-function waits and then finds the event recorded. This does not cover several replicas;
+function waits and then finds the event recorded. If its request ends while it waits,
+it is answered 503, so monobank delivers it again. This does not cover several replicas;
 the godoc of `Dedup` says so.
 
 An error from the caller's function is answered with 500, so monobank delivers the event

@@ -63,6 +63,23 @@ func testBody(t *testing.T, s *monobanktest.AcquiringWebhookSigner) []byte {
 	})
 }
 
+// recv returns the next value from ch. A regression that leaves a
+// request blocked fails the test here instead of hanging until
+// go test's -timeout.
+func recv[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for a request to finish")
+
+		var zero T
+
+		return zero
+	}
+}
+
 func serveAsync(h http.Handler, r *http.Request) <-chan int {
 	done := make(chan int, 1)
 	go func() {
@@ -151,7 +168,7 @@ func TestWebhookHandler_refreshIsBounded(t *testing.T) {
 	h.keys.Timeout = 20 * time.Millisecond
 
 	body := testBody(t, other)
-	assert.Equal(t, http.StatusUnauthorized, <-serveAsync(h, other.Request(t, http.MethodPost, "/webhook", body)))
+	assert.Equal(t, http.StatusUnauthorized, recv(t, serveAsync(h, other.Request(t, http.MethodPost, "/webhook", body))))
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, errs, 1)
@@ -191,15 +208,15 @@ func TestWebhookHandler_refreshSurvivesInitiatorCancel(t *testing.T) {
 	body := testBody(t, rotated)
 	ctxA, cancelA := context.WithCancel(context.Background())
 	doneA := serveAsync(h, rotated.Request(t, http.MethodPost, "/webhook", body).WithContext(ctxA))
-	<-started
-	<-waiting
+	recv(t, started)
+	recv(t, waiting)
 	doneB := serveAsync(h, rotated.Request(t, http.MethodPost, "/webhook", body))
-	<-waiting
+	recv(t, waiting)
 
 	cancelA()
-	assert.Equal(t, http.StatusUnauthorized, <-doneA, "A stopped waiting and used the cached key")
+	assert.Equal(t, http.StatusUnauthorized, recv(t, doneA), "A stopped waiting and used the cached key")
 	close(release)
-	assert.Equal(t, http.StatusOK, <-doneB, "B got the key fetched for A")
+	assert.Equal(t, http.StatusOK, recv(t, doneB), "B got the key fetched for A")
 	assert.Equal(t, int32(2), calls.Load())
 }
 
@@ -274,13 +291,13 @@ func (d *dupHarness) serve(r *http.Request) <-chan int {
 func TestWebhookHandler_concurrentDuplicateRunsOnce(t *testing.T) {
 	d := newDupHarness(t, func() error { return nil })
 	doneA := d.serve(d.request(t))
-	<-d.entered
+	recv(t, d.entered)
 	doneB := d.serve(d.request(t))
-	<-d.waiting // B is queued behind A, not inside OnEvent
+	recv(t, d.waiting) // B is queued behind A, not inside OnEvent
 	close(d.release)
 
-	assert.Equal(t, http.StatusOK, <-doneA)
-	assert.Equal(t, http.StatusOK, <-doneB)
+	assert.Equal(t, http.StatusOK, recv(t, doneA))
+	assert.Equal(t, http.StatusOK, recv(t, doneB))
 	assert.Equal(t, int32(1), d.count.Load())
 	assert.Equal(t, 0, d.h.inflight.Len(), "no per-key state left behind")
 }
@@ -289,13 +306,13 @@ func TestWebhookHandler_concurrentDuplicateRunsOnce(t *testing.T) {
 func TestWebhookHandler_concurrentDuplicateRetriesAfterFailure(t *testing.T) {
 	d := newDupHarness(t, func() error { return errors.New("downstream") })
 	doneA := d.serve(d.request(t))
-	<-d.entered
+	recv(t, d.entered)
 	doneB := d.serve(d.request(t))
-	<-d.waiting
+	recv(t, d.waiting)
 	close(d.release)
 
-	assert.Equal(t, http.StatusInternalServerError, <-doneA)
-	assert.Equal(t, http.StatusOK, <-doneB)
+	assert.Equal(t, http.StatusInternalServerError, recv(t, doneA))
+	assert.Equal(t, http.StatusOK, recv(t, doneB))
 	assert.Equal(t, int32(2), d.count.Load())
 	assert.Equal(t, 0, d.h.inflight.Len())
 }
@@ -304,13 +321,13 @@ func TestWebhookHandler_concurrentDuplicateRetriesAfterFailure(t *testing.T) {
 func TestWebhookHandler_concurrentDuplicateAfterPanic(t *testing.T) {
 	d := newDupHarness(t, func() error { panic("callback bug") })
 	doneA := d.serve(d.request(t))
-	<-d.entered
+	recv(t, d.entered)
 	doneB := d.serve(d.request(t))
-	<-d.waiting
+	recv(t, d.waiting)
 	close(d.release)
 
-	assert.Equal(t, -1, <-doneA)
-	assert.Equal(t, http.StatusOK, <-doneB)
+	assert.Equal(t, -1, recv(t, doneA))
+	assert.Equal(t, http.StatusOK, recv(t, doneB))
 	assert.Equal(t, int32(2), d.count.Load())
 	assert.Equal(t, 0, d.h.inflight.Len())
 }
@@ -319,15 +336,15 @@ func TestWebhookHandler_concurrentDuplicateAfterPanic(t *testing.T) {
 func TestWebhookHandler_concurrentDuplicateWaitCancelled(t *testing.T) {
 	d := newDupHarness(t, func() error { return nil })
 	doneA := d.serve(d.request(t))
-	<-d.entered
+	recv(t, d.entered)
 	ctxB, cancelB := context.WithCancel(context.Background())
 	doneB := d.serve(d.request(t).WithContext(ctxB))
-	<-d.waiting
+	recv(t, d.waiting)
 	cancelB()
 
-	assert.Equal(t, http.StatusServiceUnavailable, <-doneB)
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, doneB))
 	close(d.release)
-	assert.Equal(t, http.StatusOK, <-doneA)
+	assert.Equal(t, http.StatusOK, recv(t, doneA))
 	assert.Equal(t, int32(1), d.count.Load())
 	assert.Equal(t, 0, d.h.inflight.Len())
 }

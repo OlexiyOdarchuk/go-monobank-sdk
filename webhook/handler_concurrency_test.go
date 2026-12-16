@@ -77,6 +77,23 @@ func signWith(t *testing.T, priv *ecdsa.PrivateKey, body string) string {
 	return base64.StdEncoding.EncodeToString(der)
 }
 
+// recv returns the next value from ch. A regression that leaves a
+// request blocked fails the test here instead of hanging until
+// go test's -timeout.
+func recv[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for a request to finish")
+
+		var zero T
+
+		return zero
+	}
+}
+
 func serveAsync(h http.Handler, r *http.Request) <-chan int {
 	done := make(chan int, 1)
 	go func() {
@@ -155,7 +172,7 @@ func TestHandler_refreshIsBounded(t *testing.T) {
 	useFakeClock(h)
 	h.keys.Timeout = 20 * time.Millisecond
 
-	assert.Equal(t, http.StatusUnauthorized, <-serveAsync(h, validPOST()))
+	assert.Equal(t, http.StatusUnauthorized, recv(t, serveAsync(h, validPOST())))
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, errs, 1)
@@ -196,15 +213,15 @@ func TestHandler_refreshSurvivesInitiatorCancel(t *testing.T) {
 
 	ctxA, cancelA := context.WithCancel(context.Background())
 	doneA := serveAsync(h, validPOST().WithContext(ctxA))
-	<-started
-	<-waiting
+	recv(t, started)
+	recv(t, waiting)
 	doneB := serveAsync(h, validPOST())
-	<-waiting
+	recv(t, waiting)
 
 	cancelA()
-	assert.Equal(t, http.StatusUnauthorized, <-doneA, "A stopped waiting and used the cached key")
+	assert.Equal(t, http.StatusUnauthorized, recv(t, doneA), "A stopped waiting and used the cached key")
 	close(release)
-	assert.Equal(t, http.StatusOK, <-doneB, "B got the key fetched for A")
+	assert.Equal(t, http.StatusOK, recv(t, doneB), "B got the key fetched for A")
 	assert.Equal(t, int32(2), calls.Load())
 	assert.Equal(t, testServerKeyID, h.KeyID())
 }
@@ -228,7 +245,7 @@ func TestHandler_refreshProviderPanics(t *testing.T) {
 	require.NoError(t, err)
 	useFakeClock(h)
 
-	assert.Equal(t, http.StatusOK, <-serveAsync(h, validPOST()), "cached key still verifies")
+	assert.Equal(t, http.StatusOK, recv(t, serveAsync(h, validPOST())), "cached key still verifies")
 	require.Error(t, got)
 	assert.Contains(t, got.Error(), "panicked")
 }
@@ -324,13 +341,13 @@ func (d *dupHarness) serve(r *http.Request) <-chan int {
 func TestHandler_concurrentDuplicateRunsOnce(t *testing.T) {
 	d := newDupHarness(t, func() error { return nil })
 	doneA := d.serve(validPOST())
-	<-d.entered
+	recv(t, d.entered)
 	doneB := d.serve(validPOST())
-	<-d.waiting // B is queued behind A, not inside OnEvent
+	recv(t, d.waiting) // B is queued behind A, not inside OnEvent
 	close(d.release)
 
-	assert.Equal(t, http.StatusOK, <-doneA)
-	assert.Equal(t, http.StatusOK, <-doneB)
+	assert.Equal(t, http.StatusOK, recv(t, doneA))
+	assert.Equal(t, http.StatusOK, recv(t, doneB))
 	assert.Equal(t, int32(1), d.count.Load())
 	assert.Equal(t, 0, d.h.inflight.Len(), "no per-id state left behind")
 }
@@ -339,13 +356,13 @@ func TestHandler_concurrentDuplicateRunsOnce(t *testing.T) {
 func TestHandler_concurrentDuplicateRetriesAfterFailure(t *testing.T) {
 	d := newDupHarness(t, func() error { return errors.New("downstream") })
 	doneA := d.serve(validPOST())
-	<-d.entered
+	recv(t, d.entered)
 	doneB := d.serve(validPOST())
-	<-d.waiting
+	recv(t, d.waiting)
 	close(d.release)
 
-	assert.Equal(t, http.StatusInternalServerError, <-doneA)
-	assert.Equal(t, http.StatusOK, <-doneB)
+	assert.Equal(t, http.StatusInternalServerError, recv(t, doneA))
+	assert.Equal(t, http.StatusOK, recv(t, doneB))
 	assert.Equal(t, int32(2), d.count.Load())
 	assert.Equal(t, 0, d.h.inflight.Len())
 }
@@ -354,13 +371,13 @@ func TestHandler_concurrentDuplicateRetriesAfterFailure(t *testing.T) {
 func TestHandler_concurrentDuplicateAfterPanic(t *testing.T) {
 	d := newDupHarness(t, func() error { panic("callback bug") })
 	doneA := d.serve(validPOST())
-	<-d.entered
+	recv(t, d.entered)
 	doneB := d.serve(validPOST())
-	<-d.waiting
+	recv(t, d.waiting)
 	close(d.release)
 
-	assert.Equal(t, -1, <-doneA)
-	assert.Equal(t, http.StatusOK, <-doneB)
+	assert.Equal(t, -1, recv(t, doneA))
+	assert.Equal(t, http.StatusOK, recv(t, doneB))
 	assert.Equal(t, int32(2), d.count.Load())
 	assert.Equal(t, 0, d.h.inflight.Len())
 }
@@ -369,15 +386,15 @@ func TestHandler_concurrentDuplicateAfterPanic(t *testing.T) {
 func TestHandler_concurrentDuplicateWaitCancelled(t *testing.T) {
 	d := newDupHarness(t, func() error { return nil })
 	doneA := d.serve(validPOST())
-	<-d.entered
+	recv(t, d.entered)
 	ctxB, cancelB := context.WithCancel(context.Background())
 	doneB := d.serve(validPOST().WithContext(ctxB))
-	<-d.waiting
+	recv(t, d.waiting)
 	cancelB()
 
-	assert.Equal(t, http.StatusServiceUnavailable, <-doneB)
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, doneB))
 	close(d.release)
-	assert.Equal(t, http.StatusOK, <-doneA)
+	assert.Equal(t, http.StatusOK, recv(t, doneA))
 	assert.Equal(t, int32(1), d.count.Load())
 	assert.Equal(t, 0, d.h.inflight.Len())
 }

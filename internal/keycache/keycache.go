@@ -38,15 +38,28 @@ const (
 	// to answer a personal webhook; a fetch made inside a request has
 	// to leave time for verification and the callback.
 	FetchTimeout = 3 * time.Second
+
+	// MaxHungFetches caps provider calls that outlived their timeout and
+	// are still running. Each one holds a goroutine the cache cannot
+	// stop; at the cap the cache fails fetches without calling the
+	// provider until one of them returns.
+	MaxHungFetches = 4
 )
 
-// ErrNoKey is returned when a provider reports success but returns no
-// key.
-var ErrNoKey = errors.New("key provider returned no key")
+var (
+	// ErrNoKey is returned when a provider reports success but returns
+	// no key.
+	ErrNoKey = errors.New("key provider returned no key")
+	// ErrTooManyHung is returned instead of calling the provider while
+	// [MaxHungFetches] earlier calls are still running past their
+	// timeout.
+	ErrTooManyHung = errors.New("key provider: too many earlier calls still running past their timeout")
+)
 
 // Fetcher loads the current key. It should honor ctx, but the cache
 // does not rely on it: a fetch that outlives [FetchTimeout] is
-// abandoned and its result discarded.
+// abandoned and its result discarded. Abandoned calls that never
+// return are capped by [MaxHungFetches].
 type Fetcher[T any] func(ctx context.Context) (*T, error)
 
 // Cache holds the latest key of type T. The zero value is ready to use
@@ -62,16 +75,25 @@ type Cache[T any] struct {
 	// OnWait, when non-nil, is called each time a caller starts
 	// waiting for an unfinished fetch.
 	OnWait func()
+	// OnHungReturn, when non-nil, is called after an abandoned provider
+	// call finally returns and has been taken off the hung count.
+	OnHungReturn func()
 
 	mu       sync.Mutex
 	val      *T
 	next     time.Time // throttled refreshes may not start before this
 	inflight *call
+	hung     int // abandoned provider calls still running
 }
 
 type call struct {
 	done chan struct{}
 	err  error // written before done is closed
+
+	// Guarded by Cache.mu. A provider call is counted as hung only if
+	// it was abandoned before it returned.
+	returned  bool
+	abandoned bool
 }
 
 type result[T any] struct {
@@ -137,6 +159,15 @@ func (c *Cache[T]) now() time.Time {
 // startLocked starts the shared fetch. The caller holds c.mu.
 func (c *Cache[T]) startLocked(ctx context.Context, fetch Fetcher[T]) *call {
 	cl := &call{done: make(chan struct{})}
+	if c.hung >= MaxHungFetches {
+		// Calling the provider again would only park another goroutine
+		// next to the ones that never came back.
+		c.next = c.now().Add(FailureBackoff)
+		cl.err = ErrTooManyHung
+		close(cl.done)
+
+		return cl
+	}
 	c.inflight = cl
 	timeout := c.Timeout
 	if timeout <= 0 {
@@ -158,15 +189,26 @@ func (c *Cache[T]) run(ctx context.Context, cancel context.CancelFunc, cl *call,
 	// result is dropped without blocking the goroutine forever.
 	res := make(chan result[T], 1)
 	go func() {
+		var r result[T]
 		defer func() {
 			// This goroutine is not covered by net/http's recovery, so a
 			// panicking provider would otherwise take the process down.
 			if p := recover(); p != nil {
-				res <- result[T]{err: fmt.Errorf("key provider panicked: %v", p)}
+				r = result[T]{err: fmt.Errorf("key provider panicked: %v", p)}
+			}
+			c.mu.Lock()
+			cl.returned = true
+			wasHung := cl.abandoned
+			if wasHung {
+				c.hung--
+			}
+			c.mu.Unlock()
+			res <- r
+			if wasHung && c.OnHungReturn != nil {
+				c.OnHungReturn()
 			}
 		}()
-		v, err := fetch(ctx)
-		res <- result[T]{val: v, err: err}
+		r.val, r.err = fetch(ctx)
 	}()
 
 	var r result[T]
@@ -180,6 +222,10 @@ func (c *Cache[T]) run(ctx context.Context, cancel context.CancelFunc, cl *call,
 	}
 
 	c.mu.Lock()
+	if !cl.returned {
+		cl.abandoned = true
+		c.hung++
+	}
 	if r.err != nil {
 		c.next = c.now().Add(FailureBackoff)
 	} else {

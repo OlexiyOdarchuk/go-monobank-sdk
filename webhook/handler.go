@@ -74,9 +74,11 @@ type Options struct {
 	// the payload.
 	//
 	// Concurrent deliveries of the same transaction id are serialized
-	// within this Handler: the second waits (until its request context
-	// ends) for the first to finish, then checks Has again, so OnEvent
-	// runs once. This does not extend across processes: with several
+	// within this Handler: the second waits for the first to finish,
+	// then checks Has again, so OnEvent runs once. If the second
+	// request's context ends while it waits, it is answered 503 (and
+	// OnError is called), so Mono delivers it again later. This does
+	// not extend across processes: with several
 	// replicas behind a load balancer, two of them can still receive
 	// the same event at once and both run OnEvent. Make OnEvent
 	// idempotent, or use a deduper that can claim an id atomically

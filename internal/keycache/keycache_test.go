@@ -122,3 +122,49 @@ func TestCache_refreshThrottleAndJoin(t *testing.T) {
 	assert.Equal(t, int32(2), calls.Load())
 	assert.Equal(t, "c", c.Get().id)
 }
+
+// A provider that ignores ctx and never returns leaves a goroutine
+// behind per timed-out call; the cache stops calling it at the cap and
+// resumes once a hung call returns.
+func TestCache_hungProviderCallsAreCapped(t *testing.T) {
+	now := time.Unix(1000, 0)
+	c := Cache[key]{Now: func() time.Time { return now }, Timeout: 5 * time.Millisecond}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var calls atomic.Int32
+	hung := func(context.Context) (*key, error) {
+		calls.Add(1)
+		<-release // ignores ctx on purpose
+
+		return &key{"late"}, nil
+	}
+
+	for i := range MaxHungFetches + 3 {
+		err := c.Refresh(context.Background(), hung)
+		if i < MaxHungFetches {
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		} else {
+			require.ErrorIs(t, err, ErrTooManyHung)
+		}
+		now = now.Add(FailureBackoff)
+	}
+	assert.Equal(t, int32(MaxHungFetches), calls.Load(), "no provider call at the cap")
+
+	// A failure at the cap opens the normal failure backoff.
+	now = now.Add(-time.Millisecond)
+	require.NoError(t, c.Refresh(context.Background(), hung), "throttled")
+	assert.Equal(t, int32(MaxHungFetches), calls.Load())
+	now = now.Add(time.Millisecond)
+
+	returned := make(chan struct{}, 1)
+	c.OnHungReturn = func() { returned <- struct{}{} }
+	release <- struct{}{}
+	<-returned
+	require.NoError(t, c.Refresh(context.Background(), func(context.Context) (*key, error) {
+		calls.Add(1)
+
+		return &key{"fresh"}, nil
+	}))
+	assert.Equal(t, int32(MaxHungFetches+1), calls.Load(), "fetching resumed")
+	assert.Equal(t, "fresh", c.Get().id)
+}
