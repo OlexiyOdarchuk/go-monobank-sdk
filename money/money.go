@@ -17,12 +17,14 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
+	"strconv"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 )
 
-// ErrOverflow is returned by [Money.Add], [Money.Sub] and
-// [Money.Mul] when the int64 result would overflow. Callers that
+// ErrOverflow is returned by [ParseMajor], [Money.Add], [Money.Sub]
+// and [Money.Mul] when the int64 result would overflow. Callers that
 // know their inputs are bounded (single transaction amounts, for
 // example) can ignore this safely — but aggregate sums over a
 // statement range should always check.
@@ -81,12 +83,14 @@ func UAH(major float64) Money {
 // literal 0.10. The number of fractional digits accepted is capped
 // by the currency's decimals; extra digits are an error rather than
 // being silently truncated, so a typo cannot quietly drop kopecks.
+// An amount whose minor units do not fit in int64 is [ErrOverflow].
 //
 //	m, err := money.ParseMajor("149.99", currency.UAH) // {14999, 980}
 func ParseMajor(s string, code currency.Code) (Money, error) {
 	if s == "" {
 		return Money{}, fmt.Errorf("money: empty major-unit string")
 	}
+	input := s
 	neg := false
 	switch s[0] {
 	case '+':
@@ -96,10 +100,7 @@ func ParseMajor(s string, code currency.Code) (Money, error) {
 		s = s[1:]
 	}
 
-	intPart, fracPart, hasFrac := s, "", false
-	if i := indexByte(s, '.'); i >= 0 {
-		intPart, fracPart, hasFrac = s[:i], s[i+1:], true
-	}
+	intPart, fracPart, _ := strings.Cut(s, ".")
 	if intPart == "" && fracPart == "" {
 		return Money{}, fmt.Errorf("money: %q is not a valid amount", s)
 	}
@@ -109,51 +110,28 @@ func ParseMajor(s string, code currency.Code) (Money, error) {
 		return Money{}, fmt.Errorf("money: %q has more than %d fractional digits for %s", s, decimals, code)
 	}
 
-	var minor int64
-	for _, r := range intPart {
-		d, err := digit(r)
-		if err != nil {
+	for _, r := range intPart + fracPart {
+		if _, err := digit(r); err != nil {
 			return Money{}, fmt.Errorf("money: %q is not a valid amount: %w", s, err)
 		}
-		next := minor*10 + int64(d)
-		if next < minor { // int64 overflow
-			return Money{}, fmt.Errorf("%w: %q", ErrOverflow, s)
-		}
-		minor = next
 	}
-	// Shift the integer part into minor units.
-	for range decimals {
-		minor *= 10
+
+	// With the fraction padded to the currency's decimals, the digits
+	// spell the amount in minor units ("1.5" UAH is "150"), so one range
+	// check covers the digits, the shift and the fraction. The magnitude
+	// is unsigned because that of math.MinInt64 does not fit in int64.
+	mag, err := strconv.ParseUint(intPart+fracPart+strings.Repeat("0", decimals-len(fracPart)), 10, 64)
+	limit := uint64(math.MaxInt64)
+	if neg {
+		limit++
 	}
-	if hasFrac {
-		var frac int64
-		for _, r := range fracPart {
-			d, err := digit(r)
-			if err != nil {
-				return Money{}, fmt.Errorf("money: %q is not a valid amount: %w", s, err)
-			}
-			frac = frac*10 + int64(d)
-		}
-		// Right-pad the fraction to the currency's decimals (so "1.5"
-		// in a 2-decimal currency becomes 50, not 5 minor units).
-		for i := len(fracPart); i < decimals; i++ {
-			frac *= 10
-		}
-		minor += frac
+	if err != nil || mag > limit {
+		return Money{}, fmt.Errorf("%w: %q", ErrOverflow, input)
 	}
 	if neg {
-		minor = -minor
+		mag = -mag
 	}
-	return Money{Minor: minor, Code: code}, nil
-}
-
-func indexByte(s string, b byte) int {
-	for i := 0; i < len(s); i++ {
-		if s[i] == b {
-			return i
-		}
-	}
-	return -1
+	return Money{Minor: int64(mag), Code: code}, nil
 }
 
 func digit(r rune) (int, error) {
