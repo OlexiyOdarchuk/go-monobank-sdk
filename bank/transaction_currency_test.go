@@ -35,6 +35,7 @@ func decodeTx(t *testing.T, in string) bank.Transaction {
 	t.Helper()
 	var tx bank.Transaction
 	require.NoError(t, json.Unmarshal([]byte(in), &tx))
+
 	return tx
 }
 
@@ -87,7 +88,8 @@ func TestTransaction_SetAccountCurrency(t *testing.T) {
 
 func TestTransactions_SetAccountCurrency(t *testing.T) {
 	var txs bank.Transactions
-	require.NoError(t, json.Unmarshal([]byte(`[`+jpyOnUAHCard+`,{"id":"tx-2","amount":-500,"operationAmount":-500,"currencyCode":980,"balance":999500}]`), &txs))
+	uahRow := `{"id":"tx-2","amount":-500,"operationAmount":-500,"currencyCode":980,"balance":999500}`
+	require.NoError(t, json.Unmarshal([]byte(`[`+jpyOnUAHCard+`,`+uahRow+`]`), &txs))
 	require.Len(t, txs, 2)
 
 	txs.SetAccountCurrency(currency.UAH)

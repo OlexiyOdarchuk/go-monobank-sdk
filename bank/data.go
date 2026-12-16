@@ -318,6 +318,7 @@ func (m *ManagedClient) UnmarshalJSON(data []byte) error {
 		}
 		m.TIN = n.String()
 	}
+
 	return nil
 }
 

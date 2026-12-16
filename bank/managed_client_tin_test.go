@@ -18,11 +18,11 @@ func TestManagedClient_tinAsStringOrNumber(t *testing.T) {
 		tin  string
 		want string
 	}{
-		"string":  {`"1234567890"`, "1234567890"},
-		"number":  {`1234567890`, "1234567890"},
-		"null":    {`null`, ""},
-		"absent":  {``, ""},
-		"leading": {`"0123456789"`, "0123456789"},
+		"string":    {`"1234567890"`, "1234567890"},
+		"number":    {`1234567890`, "1234567890"},
+		"json null": {`null`, ""},
+		"absent":    {``, ""},
+		"leading":   {`"0123456789"`, "0123456789"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
