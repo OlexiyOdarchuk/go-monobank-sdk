@@ -186,9 +186,15 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 type Option func(*Client)
 
 // WithHTTPClient installs a custom *http.Client (default is an
-// *http.Client with a 15-second timeout).
+// *http.Client with a 15-second timeout). A nil client is ignored, as
+// in [monobank.WithHTTPClient].
 func WithHTTPClient(h *http.Client) Option {
-	return func(c *Client) { c.h = h }
+	return func(c *Client) {
+		if h == nil {
+			return
+		}
+		c.h = h
+	}
 }
 
 // WithAPIBaseURL overrides the base URL for api.monobank.ua. Mainly
