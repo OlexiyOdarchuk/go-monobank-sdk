@@ -53,8 +53,8 @@ func (b *statementBank) handle(t *testing.T) http.HandlerFunc {
 
 func ids(txs bank.Transactions) []string {
 	out := make([]string, 0, len(txs))
-	for _, tx := range txs {
-		out = append(out, tx.ID)
+	for i := range txs {
+		out = append(out, txs[i].ID)
 	}
 	slices.Sort(out)
 

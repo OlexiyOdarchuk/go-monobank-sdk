@@ -180,7 +180,11 @@ func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, 
 	}
 	var all bank.Transactions
 	_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, accountID),
-		func(tx bank.Transaction) bool { all = append(all, tx); return true })
+		func(tx bank.Transaction) bool {
+			all = append(all, tx)
+
+			return true
+		})
 
 	return all, err
 }

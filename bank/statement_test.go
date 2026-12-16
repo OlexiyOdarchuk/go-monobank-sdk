@@ -177,7 +177,7 @@ func TestDrainWindow_OldestFirstPages(t *testing.T) {
 		assert.False(t, seen[tx.ID], "duplicate id %s", tx.ID)
 		seen[tx.ID] = true
 		if i > 0 {
-			assert.False(t, tx.Time.Time.After(got[i-1].Time.Time), "not newest-first at %d", i)
+			assert.False(t, tx.Time.After(got[i-1].Time.Time), "not newest-first at %d", i)
 		}
 	}
 	assert.Equal(t, 2, fs.fetches)
@@ -195,6 +195,7 @@ func TestDrainWindow_SaturatedSecond(t *testing.T) {
 		var got Transactions
 		_, err := DrainWindow(from, at.Add(time.Minute), fs.fetch, func(tx Transaction) bool {
 			got = append(got, tx)
+
 			return true
 		})
 

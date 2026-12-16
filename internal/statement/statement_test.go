@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"sort"
 	"strconv"
 	"testing"
 	"time"
@@ -46,7 +47,11 @@ type fakeBank struct {
 	full     int // pages returned with StatementMaxRows rows
 }
 
-func cmpSecond(tx bank.Transaction, s int64) int { return cmp.Compare(tx.Time.Unix(), s) }
+// firstAt is the index of the first row of the oldest-first rows at
+// second s or later.
+func firstAt(rows bank.Transactions, s int64) int {
+	return sort.Search(len(rows), func(i int) bool { return rows[i].Time.Unix() >= s })
+}
 
 // errBadRequest stands for the bank's 400 answers.
 var errBadRequest = errors.New("fake bank: 400")
@@ -54,6 +59,9 @@ var errBadRequest = errors.New("fake bank: 400")
 func (b *fakeBank) fetch(from, to time.Time) (bank.Transactions, error) {
 	f, t := from.Unix(), to.Unix()
 	b.requests = append(b.requests, [2]int64{f, t})
+	if len(b.requests) > maxRequests {
+		return nil, errors.New("fake bank: too many requests")
+	}
 	if t <= f {
 		return nil, fmt.Errorf("%w: Value 'to' must be greater than 'from' (%d..%d)", errBadRequest, f, t)
 	}
@@ -68,17 +76,14 @@ func (b *fakeBank) fetch(from, to time.Time) (bank.Transactions, error) {
 		b.sorted = true
 	}
 	// rows is oldest-first; the bank keeps the newest rows of [f, t].
-	i, _ := slices.BinarySearchFunc(b.rows, f, cmpSecond)
-	j, _ := slices.BinarySearchFunc(b.rows, t+1, cmpSecond)
-	in := b.rows[i:j]
+	in := b.rows[firstAt(b.rows, f):firstAt(b.rows, t+1)]
 	page := slices.Clone(in)
 	if len(in) > bank.StatementMaxRows {
 		// Rows newer than the cut second all fit; of the rows at the
 		// cut second, a random subset fills the page.
 		cut := in[len(in)-bank.StatementMaxRows].Time.Unix()
-		k, _ := slices.BinarySearchFunc(in, cut+1, cmpSecond)
-		c, _ := slices.BinarySearchFunc(in, cut, cmpSecond)
-		atCut := slices.Clone(in[c:k])
+		k := firstAt(in, cut+1)
+		atCut := slices.Clone(in[firstAt(in, cut):k])
 		b.rnd.Shuffle(len(atCut), func(x, y int) { atCut[x], atCut[y] = atCut[y], atCut[x] })
 		page = append(slices.Clone(in[k:]), atCut[:bank.StatementMaxRows-(len(in)-k)]...)
 	}
@@ -90,6 +95,7 @@ func (b *fakeBank) fetch(from, to time.Time) (bank.Transactions, error) {
 		b.full++
 	}
 	switch b.order {
+	case newestFirst:
 	case oldestFirst:
 		slices.Reverse(page)
 	case shuffled:
@@ -117,9 +123,9 @@ func (b *fakeBank) add(s int64, n int) {
 // want lists the ids of the rows in [from, to], whole seconds.
 func (b *fakeBank) want(from, to int64) []string {
 	var ids []string
-	for _, tx := range b.rows {
-		if s := tx.Time.Unix(); s >= from && s <= to {
-			ids = append(ids, tx.ID)
+	for i := range b.rows {
+		if s := b.rows[i].Time.Unix(); s >= from && s <= to {
+			ids = append(ids, b.rows[i].ID)
 		}
 	}
 	slices.Sort(ids)
@@ -132,6 +138,7 @@ func drain(t *testing.T, b *fakeBank, from, to time.Time) ([]string, error) {
 	var ids []string
 	_, err := Range(context.Background(), from, to, b.fetch, func(tx bank.Transaction) bool {
 		ids = append(ids, tx.ID)
+
 		return true
 	})
 	slices.Sort(ids)
@@ -204,9 +211,70 @@ func TestRange_fractionalBounds(t *testing.T) {
 	assert.Equal(t, b.want(t0, t0+window+1), got)
 }
 
-// maxRequests bounds one drain in the property test, so a pager that
-// loops fails instead of hanging.
+// maxRequests bounds one drain, so a pager that loops fails the test
+// instead of hanging it.
 const maxRequests = 2000
+
+// randomStatement builds a statement for the property test: bursts of
+// rows, several rows per second, more than 500 rows over one or two
+// adjacent seconds, seconds at the cap or over it, rows on the window
+// edges and just outside the range. It returns the bank and the range
+// in whole seconds.
+func randomStatement(seed uint64) (b *fakeBank, lo, hi int64) {
+	rnd := rand.New(rand.NewPCG(seed, 0x57a7))
+	b = newFakeBank(seed, pageOrder(seed%3))
+	spans := []int64{0, 1, 2, 59, 3600, window - 1, window, window + 1, window + 2,
+		2 * window, 2*window + 1, 2*window + 2, 70 * 86400}
+
+	lo = t0 + rnd.Int64N(1000)
+	hi = lo + spans[rnd.IntN(len(spans))]
+	if rnd.IntN(4) == 0 {
+		hi = lo + rnd.Int64N(70*86400)
+	}
+	edges := []int64{lo - 1, lo, lo + 1, hi - 1, hi, hi + 1,
+		lo + window - 1, lo + window, lo + window + 1}
+	for range 1 + rnd.IntN(10) {
+		s := lo - 2 + rnd.Int64N(hi-lo+5)
+		if rnd.IntN(4) == 0 {
+			s = edges[rnd.IntN(len(edges))]
+		}
+		switch rnd.IntN(8) {
+		case 0: // over 500 rows across two adjacent seconds, under 500 in each
+			a := 1 + rnd.IntN(bank.StatementMaxRows-1)
+			b.add(s, a)
+			b.add(s+1, min(bank.StatementMaxRows-1, bank.StatementMaxRows-a+1+rnd.IntN(300)))
+		case 1: // a run of seconds with several rows each
+			for k := range int64(1 + rnd.IntN(400)) {
+				b.add(s+k, 1+rnd.IntN(4))
+			}
+		case 2: // sometimes one second at the cap or over it
+			if rnd.IntN(3) == 0 {
+				b.add(s, bank.StatementMaxRows+rnd.IntN(50))
+			}
+		case 3: // just under the cap in one second
+			b.add(s, bank.StatementMaxRows-1-rnd.IntN(3))
+		default:
+			b.add(s, 1+rnd.IntN(6))
+		}
+	}
+
+	return b, lo, hi
+}
+
+// overflows reports whether a second in [lo, hi] holds 500 rows or more.
+func (b *fakeBank) overflows(lo, hi int64) bool {
+	perSecond := map[int64]int{}
+	for i := range b.rows {
+		if s := b.rows[i].Time.Unix(); s >= lo && s <= hi {
+			perSecond[s]++
+			if perSecond[s] >= bank.StatementMaxRows {
+				return true
+			}
+		}
+	}
+
+	return false
+}
 
 // TestRange_property drains random statements and checks that every row
 // in the range comes out exactly once, or that the drain ends with
@@ -214,99 +282,37 @@ const maxRequests = 2000
 // holds 500 rows or more. It also checks every request against the
 // bank's rules.
 func TestRange_property(t *testing.T) {
-	spans := []int64{0, 1, 2, 59, 3600, window - 1, window, window + 1, window + 2,
-		2 * window, 2*window + 1, 2*window + 2, 70 * 86400}
+	const statements = 300
 	var drained, overflowed int
-	for seed := uint64(1); seed <= 300; seed++ {
-		rnd := rand.New(rand.NewPCG(seed, 0x57a7))
-		b := newFakeBank(seed, pageOrder(seed%3))
-
-		lo := t0 + rnd.Int64N(1000)
-		hi := lo + spans[rnd.IntN(len(spans))]
-		if rnd.IntN(4) == 0 {
-			hi = lo + rnd.Int64N(70*86400)
-		}
-		at := func() int64 {
-			// Mostly inside the range, sometimes just outside it, and
-			// often on the edges of the 31-day windows.
-			switch rnd.IntN(4) {
-			case 0:
-				edges := []int64{lo - 1, lo, lo + 1, hi - 1, hi, hi + 1,
-					lo + window - 1, lo + window, lo + window + 1}
-				return edges[rnd.IntN(len(edges))]
-			default:
-				return lo - 2 + rnd.Int64N(hi-lo+5)
-			}
-		}
-		for range 1 + rnd.IntN(10) {
-			s := at()
-			switch rnd.IntN(8) {
-			case 0: // over 500 rows across one or two adjacent seconds
-				a := 1 + rnd.IntN(bank.StatementMaxRows-1)
-				b.add(s, a)
-				b.add(s+1, min(bank.StatementMaxRows-1, bank.StatementMaxRows-a+1+rnd.IntN(300)))
-			case 1: // a run of seconds with several rows each
-				for k := range int64(1 + rnd.IntN(400)) {
-					b.add(s+k, 1+rnd.IntN(4))
-				}
-			case 2: // one second at the cap or over it
-				if rnd.IntN(3) == 0 {
-					b.add(s, bank.StatementMaxRows+rnd.IntN(50))
-				}
-			case 3: // just under the cap in one second
-				b.add(s, bank.StatementMaxRows-1-rnd.IntN(3))
-			default:
-				b.add(s, 1+rnd.IntN(6))
-			}
-		}
-		from := time.Unix(lo, rnd.Int64N(1e9))
-		to := time.Unix(hi, rnd.Int64N(1e9))
-
-		var got []string
-		count := 0
-		_, err := Range(context.Background(), from, to, func(f, t time.Time) (bank.Transactions, error) {
-			count++
-			if count > maxRequests {
-				return nil, errors.New("too many requests")
-			}
-			return b.fetch(f, t)
-		}, func(tx bank.Transaction) bool {
-			got = append(got, tx.ID)
-			return true
-		})
+	for seed := uint64(1); seed <= statements; seed++ {
+		b, lo, hi := randomStatement(seed)
+		frac := rand.New(rand.NewPCG(seed, 0xf2ac))
+		got, err := drain(t, b, time.Unix(lo, frac.Int64N(1e9)), time.Unix(hi, frac.Int64N(1e9)))
 
 		name := fmt.Sprintf("seed=%d order=%v range=%d..%d rows=%d", seed, b.order, lo, hi, len(b.rows))
-		perSecond := map[int64]int{}
-		overflow := false
-		for _, tx := range b.rows {
-			if s := tx.Time.Unix(); s >= lo && s <= hi {
-				perSecond[s]++
-				overflow = overflow || perSecond[s] >= bank.StatementMaxRows
-			}
-		}
 		for _, r := range b.requests {
 			require.Less(t, r[0], r[1], name)
 			require.LessOrEqual(t, r[1]-r[0], window, name)
 		}
-		slices.Sort(got)
 		require.Equal(t, len(got), len(slices.Compact(slices.Clone(got))), "duplicate rows: %s", name)
-		want := b.want(lo, hi)
 		if b.full > 0 {
 			drained++
 		}
-		if overflow {
-			overflowed++
-			require.ErrorIs(t, err, bank.ErrStatementOverflow, name)
-			for _, id := range got {
-				_, ok := slices.BinarySearch(want, id)
-				require.True(t, ok, "row %s outside the range: %s", id, name)
-			}
+		want := b.want(lo, hi)
+		if !b.overflows(lo, hi) {
+			require.NoError(t, err, name)
+			require.Equal(t, want, got, name)
+
 			continue
 		}
-		require.NoError(t, err, name)
-		require.Equal(t, want, got, name)
+		overflowed++
+		require.ErrorIs(t, err, bank.ErrStatementOverflow, name)
+		for _, id := range got {
+			_, ok := slices.BinarySearch(want, id)
+			require.True(t, ok, "row %s outside the range: %s", id, name)
+		}
 	}
-	t.Logf("%d of 300 statements needed more than one page, %d overflowed", drained, overflowed)
+	t.Logf("%d of %d statements needed more than one page, %d overflowed", drained, statements, overflowed)
 	// The generator must keep producing both, or the test proves little.
 	assert.Greater(t, drained, 100)
 	assert.Greater(t, overflowed, 20)

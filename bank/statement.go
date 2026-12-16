@@ -103,17 +103,17 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 			return cmp.Compare(b.Time.Unix(), a.Time.Unix())
 		})
 
-		for _, tx := range page {
-			s := tx.Time.Unix()
+		for i := range page {
+			s := page[i].Time.Unix()
 			if s < lo || s > hi {
 				continue
 			}
 			if s == hi {
-				if _, dup := seen[tx.ID]; dup {
+				if _, dup := seen[page[i].ID]; dup {
 					continue
 				}
 			}
-			if !yield(tx) {
+			if !yield(page[i]) {
 				return false, nil
 			}
 		}
@@ -135,9 +135,9 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 		}
 
 		seen = make(map[string]struct{})
-		for _, tx := range page {
-			if tx.Time.Unix() == oldest {
-				seen[tx.ID] = struct{}{}
+		for i := range page {
+			if page[i].Time.Unix() == oldest {
+				seen[page[i].ID] = struct{}{}
 			}
 		}
 		hi = oldest
