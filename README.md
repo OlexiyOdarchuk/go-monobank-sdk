@@ -27,8 +27,8 @@ subscriptions / monopay-keys / split-receivers / T2P), **installment** (Поку
 go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 ```
 
-Потрібен Go 1.26+ (пагінатори використовують `iter.Seq2`; мінімум підняв
-до 1.26 `golang.org/x/sync`).
+Потрібен Go 1.26+ (пагінатори використовують `iter.Seq2`; мінімум 1.26
+задає `go 1.26.0` у `go.mod`).
 
 ## Покриття API
 

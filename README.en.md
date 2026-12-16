@@ -27,8 +27,8 @@ MCC and currency codes, and a fake server for tests.
 go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 ```
 
-Requires Go 1.26+ (`iter.Seq2` for paginators; the 1.26 floor comes from
-`golang.org/x/sync`).
+Requires Go 1.26+ (`iter.Seq2` for paginators; the 1.26 floor is set by
+`go 1.26.0` in `go.mod`).
 
 ## API coverage
 
