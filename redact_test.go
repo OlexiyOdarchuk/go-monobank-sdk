@@ -54,6 +54,45 @@ func TestRouteTemplate(t *testing.T) {
 	}
 }
 
+func TestLoggedURLIsSingleLine(t *testing.T) {
+	cases := []struct {
+		name                      string
+		u                         url.URL
+		wantTemplate, wantNoQuery string
+	}{
+		{
+			name:         "ordinary",
+			u:            url.URL{Scheme: "https", Host: "api.monobank.ua", Path: "/personal/statement/abc/1/2", RawQuery: "x=1"},
+			wantTemplate: "https://api.monobank.ua" + wantRoute,
+			wantNoQuery:  "https://api.monobank.ua/personal/statement/abc/1/2",
+		},
+		{
+			name:         "line breaks in host",
+			u:            url.URL{Scheme: "https", Host: "a\r\nb\nc\rd", Path: "/personal/client-info"},
+			wantTemplate: "https://abcd/personal/client-info",
+			wantNoQuery:  "https://abcd/personal/client-info",
+		},
+		{
+			name:         "line breaks in scheme",
+			u:            url.URL{Scheme: "ht\r\ntps", Host: "host", Path: "/personal/client-info"},
+			wantTemplate: "https://host/personal/client-info",
+			wantNoQuery:  "https://host/personal/client-info",
+		},
+		{
+			name:         "line breaks in path",
+			u:            url.URL{Scheme: "https", Host: "host", Path: "/a\r\nb"},
+			wantTemplate: "https://host/{id}",
+			wantNoQuery:  "https://host/a%0D%0Ab",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.wantTemplate, templateURL(&tc.u))
+			assert.Equal(t, tc.wantNoQuery, withoutQuery(&tc.u))
+		})
+	}
+}
+
 func TestAPIError_showsRouteTemplate(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)

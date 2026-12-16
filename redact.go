@@ -104,7 +104,15 @@ func matchRoute(route, segs []string) bool {
 // templateURL is u as error strings and log records show it: scheme,
 // host and route template; no user info, no query.
 func templateURL(u *url.URL) string {
-	return u.Scheme + "://" + u.Host + routeTemplate(u.Path)
+	return singleLine(u.Scheme + "://" + u.Host + routeTemplate(u.Path))
+}
+
+// singleLine drops line breaks, so that a URL cannot start a forged log
+// record. A URL from url.Parse has none; this does not rely on that, and
+// strings.ReplaceAll is the form CodeQL's go/log-injection query
+// recognizes as a sanitizer.
+func singleLine(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\n", ""), "\r", "")
 }
 
 // templateURLString is [templateURL] for a URL held as a string.
@@ -119,7 +127,7 @@ func templateURLString(raw string) string {
 
 // withoutQuery is u with neither query nor user info, for Debug records.
 func withoutQuery(u *url.URL) string {
-	return u.Scheme + "://" + u.Host + u.EscapedPath()
+	return singleLine(u.Scheme + "://" + u.Host + u.EscapedPath())
 }
 
 // redactedPart replaces a query that appears on its own in an error.
