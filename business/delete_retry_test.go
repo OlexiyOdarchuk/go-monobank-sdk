@@ -31,6 +31,7 @@ func newRetryingClient(t *testing.T, statuses ...int) (*Client, *atomic.Int32) {
 	t.Cleanup(srv.Close)
 	c := New("t", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
 		monobank.WithRetry(3, time.Millisecond, time.Millisecond))
+
 	return c, &calls
 }
 
@@ -131,6 +132,7 @@ func TestDeleteContactsBatch_retrySendsBody(t *testing.T) {
 		bodies = append(bodies, string(buf[:n]))
 		if calls.Add(1) == 1 {
 			w.WriteHeader(http.StatusBadGateway)
+
 			return
 		}
 		_, _ = w.Write([]byte(`{}`))

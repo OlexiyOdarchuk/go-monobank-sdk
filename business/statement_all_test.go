@@ -44,6 +44,7 @@ func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
 	if len(parts) != 3 {
 		b.t.Errorf("unexpected path %q", r.URL.Path)
 		w.WriteHeader(http.StatusBadRequest)
+
 		return
 	}
 	from, _ := strconv.ParseInt(parts[1], 10, 64)
@@ -62,6 +63,7 @@ func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
 	if to <= from {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"errorDescription":"Value 'to' must be greater than 'from'"}`))
+
 		return
 	}
 
@@ -95,12 +97,14 @@ func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
 
 func (b *fakeStatementBank) client(t *testing.T) *Client {
 	c, _ := newTestClient(t, b.handler)
+
 	return c
 }
 
 func (b *fakeStatementBank) requests() [][3]int64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+
 	return slices.Clone(b.reqs)
 }
 
@@ -110,6 +114,7 @@ func rowsAt(prefix string, ts int64, n int) []fakeRow {
 	for i := range out {
 		out[i] = fakeRow{id: fmt.Sprintf("%s-%d", prefix, i), ts: ts}
 	}
+
 	return out
 }
 
@@ -119,6 +124,7 @@ func spread(prefix string, ts int64, n int) []fakeRow {
 	for i := range out {
 		out[i] = fakeRow{id: fmt.Sprintf("%s-%d", prefix, i), ts: ts + int64(i)}
 	}
+
 	return out
 }
 
@@ -146,10 +152,12 @@ func drain(seq func(func(StatementItem, error) bool), stopOnErr bool) drained {
 			if stopOnErr {
 				break
 			}
+
 			continue
 		}
 		d.ids = append(d.ids, op.ID)
 	}
+
 	return d
 }
 
@@ -158,6 +166,7 @@ func ids(rows []fakeRow) []string {
 	for i, r := range rows {
 		out[i] = r.id
 	}
+
 	return out
 }
 
@@ -345,21 +354,9 @@ func TestStatementAll_property(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 11))
 	pageSizes := []int{0, 1, 2, 3, 10, 100, StatementMaxLimit}
 	for n := range 150 {
-		var rows []fakeRow
-		sec := t0
-		for i := range rng.IntN(40) {
-			sec += int64(rng.IntN(3))
-			count := 1 + rng.IntN(4)
-			switch rng.IntN(12) {
-			case 0:
-				count = 10 + rng.IntN(30)
-			case 1:
-				count = StatementMaxLimit - 1 + rng.IntN(3)
-			}
-			rows = append(rows, rowsAt(fmt.Sprintf("s%d", i), sec, count)...)
-		}
+		rows, last := randomStatement(rng)
 		from := t0 + int64(rng.IntN(5))
-		to := sec - int64(rng.IntN(5))
+		to := last - int64(rng.IntN(5))
 		pageSize := pageSizes[rng.IntN(len(pageSizes))]
 
 		bank := newFakeBank(t, rows)
@@ -368,44 +365,75 @@ func TestStatementAll_property(t *testing.T) {
 
 		got := drain(c.StatementAll(context.Background(), "acc",
 			time.Unix(from, 0), time.Unix(to, 999_000_000), pageSize), false)
+		checkDrained(t, fmt.Sprintf("case %d (page %d)", n, pageSize), bank, from, to, got)
+	}
+}
 
-		perSecond := map[int64]int{}
-		for _, r := range bank.rows {
-			if r.ts >= from && r.ts <= to {
-				perSecond[r.ts]++
-			}
+// randomStatement builds rows over a few dozen seconds: mostly a few
+// per second, some bursts, and some seconds around StatementMaxLimit.
+// last is the second of the last row.
+func randomStatement(rng *rand.Rand) (rows []fakeRow, last int64) {
+	last = t0
+	for i := range rng.IntN(40) {
+		last += int64(rng.IntN(3))
+		count := 1 + rng.IntN(4)
+		switch rng.IntN(12) {
+		case 0:
+			count = 10 + rng.IntN(30)
+		case 1:
+			count = StatementMaxLimit - 1 + rng.IntN(3)
 		}
-		overflowing := map[int64]bool{}
-		for s, k := range perSecond {
-			if k >= StatementMaxLimit {
-				overflowing[s] = true
-			}
-		}
-		reported := map[int64]bool{}
-		for _, err := range got.errs {
-			var oe *StatementOverflowError
-			require.ErrorAs(t, err, &oe, "case %d: unexpected error", n)
-			reported[oe.Second.Unix()] = true
-		}
-		assert.Equal(t, overflowing, reported, "case %d: overflow reported for exactly the full seconds", n)
+		rows = append(rows, rowsAt(fmt.Sprintf("s%d", i), last, count)...)
+	}
 
-		seen := map[string]bool{}
-		for _, id := range got.ids {
-			require.False(t, seen[id], "case %d: %s twice", n, id)
-			seen[id] = true
+	return rows, last
+}
+
+// checkDrained checks what StatementAll yielded for [from, to] against
+// the bank's rows.
+func checkDrained(t *testing.T, name string, bank *fakeStatementBank, from, to int64, got drained) {
+	t.Helper()
+	perSecond := map[int64]int{}
+	timeOf := map[string]int64{}
+	for _, r := range bank.rows {
+		timeOf[r.id] = r.ts
+		if r.ts >= from && r.ts <= to {
+			perSecond[r.ts]++
 		}
-		for _, r := range bank.rows {
-			inWindow := r.ts >= from && r.ts <= to
-			switch {
-			case !inWindow:
-				assert.False(t, seen[r.id], "case %d: %s outside the window", n, r.id)
-			case !overflowing[r.ts]:
-				assert.True(t, seen[r.id], "case %d (page %d): %s missing", n, pageSize, r.id)
-			}
+	}
+	overflowing := map[int64]bool{}
+	for s, k := range perSecond {
+		if k >= StatementMaxLimit {
+			overflowing[s] = true
 		}
-		for _, req := range bank.requests() {
-			require.Less(t, req[0], req[1], "case %d: request with from >= to", n)
+	}
+	reported := map[int64]bool{}
+	for _, err := range got.errs {
+		var oe *StatementOverflowError
+		require.ErrorAs(t, err, &oe, "%s: unexpected error", name)
+		reported[oe.Second.Unix()] = true
+	}
+	assert.Equal(t, overflowing, reported, "%s: overflow reported for exactly the full seconds", name)
+
+	seen := map[string]bool{}
+	for i, id := range got.ids {
+		require.False(t, seen[id], "%s: %s twice", name, id)
+		seen[id] = true
+		if i > 0 {
+			require.LessOrEqual(t, timeOf[got.ids[i-1]], timeOf[id], "%s: not oldest first", name)
 		}
+	}
+	for _, r := range bank.rows {
+		inWindow := r.ts >= from && r.ts <= to
+		switch {
+		case !inWindow:
+			assert.False(t, seen[r.id], "%s: %s outside the window", name, r.id)
+		case !overflowing[r.ts]:
+			assert.True(t, seen[r.id], "%s: %s missing", name, r.id)
+		}
+	}
+	for _, req := range bank.requests() {
+		require.Less(t, req[0], req[1], "%s: request with from >= to", name)
 	}
 }
 

@@ -89,7 +89,7 @@ func (b BalancePoint) MoneyChecked(code currency.Code) (money.Money, error) {
 var ErrUnknownCurrency = errors.New("business: currency with an unknown number of decimals")
 
 // exactMoney converts a balance decoded from a JSON number to minor
-// units. Below 2^52 minor units neighbouring float64 values are less
+// units. Below 2^52 minor units adjacent float64 values are less
 // than one minor unit apart, so the shortest decimal that reads back as
 // major is the decimal the bank sent, as long as that had no more
 // fraction digits than the currency allows; ParseMajor rejects one that

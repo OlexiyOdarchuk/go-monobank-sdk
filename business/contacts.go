@@ -145,6 +145,7 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
+
 	return c.doDelete(req, http.StatusOK)
 }
 
@@ -167,9 +168,11 @@ func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool,
 		if getBody == nil {
 			return http.NoBody, nil
 		}
+
 		return getBody()
 	}
 	err = c.c.Do(req, nil, expected...)
+
 	return attempts.Load() > 1, err
 }
 
@@ -180,6 +183,7 @@ func (c *Client) doDelete(req *http.Request, expected ...int) error {
 	if repeated && errors.Is(err, monobank.ErrNotFound) {
 		return nil
 	}
+
 	return err
 }
 
@@ -213,5 +217,6 @@ func (c *Client) DeleteContactsBatch(ctx context.Context, ids []string) error {
 	if repeated && errors.Is(err, monobank.ErrNotFound) {
 		return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
 	}
+
 	return err
 }

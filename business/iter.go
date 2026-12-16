@@ -139,6 +139,7 @@ func (c *Client) StatementAll(ctx context.Context, account string, from, to time
 				// Nothing is yielded from this page: the larger one
 				// starts with the same rows.
 				maxed = true
+
 				continue
 			}
 
