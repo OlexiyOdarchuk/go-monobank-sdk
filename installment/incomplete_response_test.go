@@ -1,0 +1,147 @@
+package installment_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
+)
+
+// responseCall is one method with a documented response body. call
+// returns the method's result, so a test can check that nothing comes
+// back with an error.
+type responseCall struct {
+	name   string
+	status int
+	call   func(*installment.Client) (any, error)
+}
+
+func callsWithResponseBody() []responseCall {
+	ctx := context.Background()
+	letter := &installment.OrderDataRequest{OrderID: "o"}
+	const ok, created = http.StatusOK, http.StatusCreated
+
+	return []responseCall{
+		{"CreateOrder", created, func(c *installment.Client) (any, error) {
+			return c.CreateOrder(ctx, &installment.CreateOrderRequest{})
+		}},
+		{"CreateQRCartWithResponse", created, func(c *installment.Client) (any, error) {
+			return c.CreateQRCartWithResponse(ctx, &installment.CreateQRCartRequest{QRID: "qr-1"})
+		}},
+		{"OrderState", ok, func(c *installment.Client) (any, error) { return c.OrderState(ctx, "o") }},
+		{"ConfirmOrder", ok, func(c *installment.Client) (any, error) { return c.ConfirmOrder(ctx, "o") }},
+		{"RejectOrder", ok, func(c *installment.Client) (any, error) { return c.RejectOrder(ctx, "o") }},
+		{"ReturnOrder", ok, func(c *installment.Client) (any, error) {
+			return c.ReturnOrder(ctx, &installment.ReturnRequest{OrderID: "o"})
+		}},
+		{"OrderInfo", ok, func(c *installment.Client) (any, error) { return c.OrderInfo(ctx, "o") }},
+		{"OrderData", ok, func(c *installment.Client) (any, error) { return c.OrderData(ctx, "o") }},
+		{"CheckPaid", ok, func(c *installment.Client) (any, error) { return c.CheckPaid(ctx, "o") }},
+		{"GuaranteeLetterData", ok, func(c *installment.Client) (any, error) { return c.GuaranteeLetterData(ctx, letter) }},
+		{"GuaranteeLetterDataV2", ok, func(c *installment.Client) (any, error) { return c.GuaranteeLetterDataV2(ctx, letter) }},
+		{"ValidateClientLegacy", ok, func(c *installment.Client) (any, error) {
+			return c.ValidateClientLegacy(ctx, "+380501234561")
+		}},
+		{"ValidateClient", ok, func(c *installment.Client) (any, error) {
+			found, err := c.ValidateClient(ctx, "+380501234561")
+			if !found {
+				return nil, err
+			}
+
+			return found, err
+		}},
+		{"DailyReport", ok, func(c *installment.Client) (any, error) { return c.DailyReport(ctx, "2026-05-13") }},
+	}
+}
+
+func clientReturning(t *testing.T, status int, body string) *installment.Client {
+	t.Helper()
+	cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	})
+
+	return cli
+}
+
+func TestEmptyResponseIsAnError(t *testing.T) {
+	bodies := map[string]string{"empty": "", "whitespace": " \r\n", "null": "null"}
+	for _, c := range callsWithResponseBody() {
+		for name, body := range bodies {
+			t.Run(c.name+"/"+name, func(t *testing.T) {
+				got, err := c.call(clientReturning(t, c.status, body))
+				require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+				assert.Empty(t, got)
+			})
+		}
+		// Without Content-Length the client learns that the body is
+		// empty only by reading it.
+		t.Run(c.name+"/empty chunked", func(t *testing.T) {
+			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(c.status)
+				assert.NoError(t, http.NewResponseController(w).Flush())
+			})
+			_, err := c.call(cli)
+			require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+		})
+	}
+}
+
+func TestGuaranteeLetterPDF_emptyBodyIsAnError(t *testing.T) {
+	cli := clientReturning(t, http.StatusOK, "")
+	pdf, err := cli.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "o"})
+	require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+	assert.Nil(t, pdf)
+}
+
+func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
+	required := map[string][]string{
+		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`},
+		"CreateQRCartWithResponse": {`{}`, `{"id":""}`, `{"id":null}`, `{"order_id":"o"}`},
+		"OrderState":               {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":""}`, `{"order_sub_state":"DONE"}`},
+		"ConfirmOrder":             {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":null}`},
+		"RejectOrder":              {`{}`, `{"order_id":"o"}`, `{"message":"ok"}`},
+	}
+	for _, c := range callsWithResponseBody() {
+		for _, body := range required[c.name] {
+			t.Run(c.name+"/"+body, func(t *testing.T) {
+				got, err := c.call(clientReturning(t, c.status, body))
+				require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+				assert.Nil(t, got)
+			})
+		}
+	}
+}
+
+// The spec marks no response field as required, so only the fields the
+// order flow cannot go on without are checked.
+func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
+	accepted := map[string]string{
+		"CreateOrder":              `{"order_id":"o"}`,
+		"CreateQRCartWithResponse": `{"id":"o"}`,
+		"OrderState":               `{"state":"SOME_FUTURE_STATE"}`,
+		"ConfirmOrder":             `{"state":"SUCCESS"}`,
+		"RejectOrder":              `{"state":"FAIL"}`,
+		"ReturnOrder":              `{}`,
+		"OrderInfo":                `{}`,
+		"OrderData":                `{}`,
+		"CheckPaid":                `{}`,
+		"GuaranteeLetterData":      `{}`,
+		"GuaranteeLetterDataV2":    `{}`,
+		"ValidateClientLegacy":     `{}`,
+		"ValidateClient":           `{"found":false}`,
+		"DailyReport":              `{"orders":[]}`,
+	}
+	for _, c := range callsWithResponseBody() {
+		body, ok := accepted[c.name]
+		require.Truef(t, ok, "no case for %s", c.name)
+		t.Run(c.name, func(t *testing.T) {
+			_, err := c.call(clientReturning(t, c.status, body))
+			require.NoError(t, err)
+		})
+	}
+}

@@ -2,6 +2,7 @@ package installment
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 )
 
@@ -12,6 +13,7 @@ import (
 //
 // An order with the same store_order_id is idempotent — repeating
 // the call returns the same order_id instead of creating a new one.
+// A 201 without an order_id is [ErrIncompleteResponse].
 //
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
@@ -22,24 +24,40 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	if err := c.doJSON(ctx, "/api/order/create", in, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
+	if out.OrderID == "" {
+		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
+	}
+
 	return &out, nil
 }
 
 // OrderState returns the order's current state.
 // IN_PROCESS/WAITING_FOR_STORE_CONFIRM is the moment to call
 // [Client.ConfirmOrder] after handing over the goods. All FAIL/*
-// states are terminal.
+// states are terminal. A response without a state is
+// [ErrIncompleteResponse], here and in [Client.ConfirmOrder] and
+// [Client.RejectOrder].
 //
 // POST /api/order/state  (200 → OrderStateInfo)
 func (c *Client) OrderState(ctx context.Context, orderID string) (*OrderStateInfo, error) {
+	return c.stateCall(ctx, "/api/order/state", orderID)
+}
+
+// stateCall is the shared body of the three endpoints that answer with
+// an [OrderStateInfo].
+func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderStateInfo, error) {
 	if orderID == "" {
 		return nil, ErrEmptyOrderID
 	}
 	var out OrderStateInfo
-	if err := c.doJSON(ctx, "/api/order/state",
+	if err := c.doJSON(ctx, path,
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if out.State == "" {
+		return nil, fmt.Errorf("%w: no state", ErrIncompleteResponse)
+	}
+
 	return &out, nil
 }
 
@@ -49,15 +67,7 @@ func (c *Client) OrderState(ctx context.Context, orderID string) (*OrderStateInf
 //
 // POST /api/order/confirm  (200 → OrderStateInfo)
 func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	if orderID == "" {
-		return nil, ErrEmptyOrderID
-	}
-	var out OrderStateInfo
-	if err := c.doJSON(ctx, "/api/order/confirm",
-		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return c.stateCall(ctx, "/api/order/confirm", orderID)
 }
 
 // RejectOrder cancels the order from the merchant's side (for
@@ -66,15 +76,7 @@ func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateI
 //
 // POST /api/order/reject  (200 → OrderStateInfo)
 func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	if orderID == "" {
-		return nil, ErrEmptyOrderID
-	}
-	var out OrderStateInfo
-	if err := c.doJSON(ctx, "/api/order/reject",
-		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return c.stateCall(ctx, "/api/order/reject", orderID)
 }
 
 // ReturnOrder records a return of goods (full or partial).

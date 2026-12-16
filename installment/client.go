@@ -90,6 +90,18 @@ var ErrInsecureBaseURL = errors.New("installment: base URL must be https for non
 // cut to the limit and returned.
 var ErrResponseTooLarge = errors.New("installment: response body too large")
 
+// ErrIncompleteResponse is returned when the bank answered with the
+// expected status but without what the call returns: the body is empty
+// where the API documents one, or it has no order_id
+// ([Client.CreateOrder]), no id ([Client.CreateQRCartWithResponse]) or
+// no state ([Client.OrderState], [Client.ConfirmOrder],
+// [Client.RejectOrder]).
+//
+// The status says the bank accepted the request, so this error does
+// not mean that nothing happened. After a call that changes an order,
+// find out what the bank did before treating the call as failed.
+var ErrIncompleteResponse = errors.New("installment: incomplete response")
+
 // MaxJSONResponseBytes caps the JSON response size for installment
 // API calls, except [Client.DailyReport]. Mono's JSON envelopes for
 // orders and validation are well under 100 KiB in practice; a 1 MiB
@@ -354,8 +366,9 @@ func ParseCallback(body []byte) (*OrderStateInfo, error) {
 }
 
 // doJSON performs a POST with a JSON body, signs it, checks the
-// expected status, and decodes the response into out (when
-// out != nil).
+// expected status, and decodes the response into out. With out == nil
+// the body is discarded; otherwise an empty body is
+// [ErrIncompleteResponse].
 func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatus int) error {
 	return c.doJSONLimit(ctx, path, in, out, wantStatus, MaxJSONResponseBytes)
 }
@@ -400,8 +413,9 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	if err != nil {
 		return err
 	}
-	if len(respBody) == 0 {
-		return nil
+	// null would decode without an error and leave out empty.
+	if v := bytes.TrimSpace(respBody); len(v) == 0 || string(v) == "null" {
+		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
 		return fmt.Errorf("installment: decode response: %w", err)
@@ -455,7 +469,15 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 		return nil, decodeAPIError(resp, respBody)
 	}
 
-	return readResponse(resp.Body, MaxPDFResponseBytes)
+	pdf, err := readResponse(resp.Body, MaxPDFResponseBytes)
+	if err != nil {
+		return nil, err
+	}
+	if len(pdf) == 0 {
+		return nil, fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+	}
+
+	return pdf, nil
 }
 
 // apiErrorSnippetBytes bounds the part of a non-JSON error body kept in

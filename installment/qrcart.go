@@ -2,6 +2,7 @@ package installment
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 )
 
@@ -39,7 +40,8 @@ type QRCartIdentifierResponse struct {
 // qr_id does not belong to this store), 401 (invalid signature),
 // 403 (the store has been switched off by the bank), 409 (the
 // store_order_id was already used — even for a cancelled cart — or
-// the QR code already has an active cart).
+// the QR code already has an active cart). A 201 without an id is
+// [ErrIncompleteResponse].
 //
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {
@@ -52,6 +54,9 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 	var out QRCartIdentifierResponse
 	if err := c.doJSON(ctx, "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
 		return nil, err
+	}
+	if out.ID == "" {
+		return nil, fmt.Errorf("%w: no id", ErrIncompleteResponse)
 	}
 
 	return &out, nil
