@@ -19,17 +19,15 @@ import (
 //	    process(tx)
 //	}
 //
-// A zero to means "until now". If to is not after from, the iterator
-// yields nothing and stops without an error.
+// A zero to means "until now". Bounds are counted as in
+// [Client.TransactionsRange]; if to is before from, the iterator yields
+// nothing and stops without an error.
 func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID string,
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
 	return func(yield func(bank.Transaction, error) bool) {
 		if to.IsZero() {
 			to = c.clock()
-		}
-		if !to.After(from) {
-			return
 		}
 		_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, requestID, accountID),
 			func(tx bank.Transaction) bool { return yield(tx, nil) })

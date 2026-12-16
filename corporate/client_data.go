@@ -62,8 +62,11 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // TransactionsRange paginates [Client.Transactions] over an
 // arbitrary range, slicing it into consecutive
 // [bank.MaxStatementWindow] windows and concatenating the results.
-// A zero to means "until now", as in [Client.Transactions]. If to is
-// not after from, it returns nil, nil.
+// A zero to means "until now", as in [Client.Transactions]. Both bounds
+// are inclusive and counted in whole Unix seconds, as the API counts
+// them: fractions of a second are dropped, and to equal to from returns
+// the transactions of that second. If to is before from, it returns
+// nil, nil.
 //
 // On error the transactions fetched before the failure are returned
 // together with the error, so a caller can keep them and resume from
@@ -72,15 +75,13 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // Unlike the personal API, the corporate spec states no per-call rate
 // limit for the statement, so consecutive windows are not paced.
 //
-// Mono's /personal/statement is inclusive on both ends, so the next
-// window starts at end+1s — a transaction at exactly the boundary
-// would otherwise appear in two chunks.
+// Consecutive windows do not overlap: the API window is inclusive on
+// both ends, so the next window starts a second after the previous one
+// ends. No request has from equal to to, which the spec answers with
+// 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if to.IsZero() {
 		to = c.clock()
-	}
-	if !to.After(from) {
-		return nil, nil
 	}
 	var all bank.Transactions
 	_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, requestID, accountID),

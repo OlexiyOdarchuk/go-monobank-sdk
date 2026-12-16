@@ -57,8 +57,19 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 	seen := make(map[string]struct{})
 	var boundarySecond time.Time
 
-	for cursorTo := to; ; {
-		chunk, err := fetch(from, cursorTo)
+	lo := time.Unix(from.Unix(), 0)
+	if to.Unix() < lo.Unix() {
+		return true, nil
+	}
+	for cursorTo := time.Unix(to.Unix(), 0); ; {
+		// The bank answers from == to with 400 ("Value 'to' must be
+		// greater than 'from'"), so a one-second window borrows the
+		// second before it; rows from that second are skipped below.
+		reqFrom := lo
+		if reqFrom.Equal(cursorTo) {
+			reqFrom = lo.Add(-time.Second)
+		}
+		chunk, err := fetch(reqFrom, cursorTo)
 		if err != nil {
 			return true, err
 		}
@@ -68,6 +79,9 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 
 		newly := 0
 		for _, tx := range chunk {
+			if tx.Time.Before(lo) || tx.Time.After(cursorTo) {
+				continue
+			}
 			if _, dup := seen[tx.ID]; dup {
 				continue
 			}
@@ -92,6 +106,11 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 		// is newest-first, so that is the last). Re-anchor to its second
 		// and remember the ids already emitted there.
 		oldest := chunk[len(chunk)-1].Time.Time
+		if oldest.Before(lo) {
+			// The page reaches past the window, so the whole window
+			// fitted in it.
+			return true, nil
+		}
 		if !oldest.Equal(boundarySecond) {
 			seen = make(map[string]struct{})
 			boundarySecond = oldest
