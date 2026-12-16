@@ -3,6 +3,7 @@ package openbanking
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -22,7 +23,24 @@ import (
 // Note the collection types further down: slog does not reach through
 // a plain slice to the element's LogValuer, so a []Transaction would
 // print in full despite Transaction having a LogValue. Every slice of
-// a redacting type therefore has a named type of its own.
+// a redacting type therefore has a named type of its own, logged as a
+// group keyed by index (see listValue).
+
+// listValue renders a list of n masked values as a group keyed by
+// index ("0", "1", ...). slog has no list kind, and a []slog.Value
+// passed as slog.AnyValue reaches the handler as an opaque value: the
+// JSON handler encodes each element's unexported fields as {}, so the
+// masked view would be lost. A group is a kind every handler encodes
+// and ReplaceAttr can see into. Like any empty group, an empty list is
+// left out of the record.
+func listValue(n int, at func(i int) slog.Value) slog.Value {
+	attrs := make([]slog.Attr, n)
+	for i := range attrs {
+		attrs[i] = slog.Attr{Key: strconv.Itoa(i), Value: at(i)}
+	}
+
+	return slog.GroupValue(attrs...)
+}
 
 // maskName keeps the first character and stars out the rest, leaving
 // the length visible without naming the person.
@@ -191,11 +209,7 @@ func (as AccountList) ByResourceID(id string) (*AccountDetails, bool) {
 // at the top of this file on why the element's LogValue is not
 // enough.
 func (as AccountList) LogValue() slog.Value {
-	vals := make([]slog.Value, len(as))
-	for i := range as {
-		vals[i] = as[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
 
 // TransactionList is a page of statement entries.
@@ -204,11 +218,7 @@ type TransactionList []Transaction
 // LogValue implements [slog.LogValuer] for the slice, for the same
 // reason as [AccountList.LogValue].
 func (ts TransactionList) LogValue() slog.Value {
-	vals := make([]slog.Value, len(ts))
-	for i := range ts {
-		vals[i] = ts[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(ts), func(i int) slog.Value { return ts[i].LogValue() })
 }
 
 // A struct is as leaky as a slice: slog renders a field holding a
