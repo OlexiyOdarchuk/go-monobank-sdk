@@ -46,8 +46,8 @@ const (
 
 // ErrPollTimeout is returned by [Client.PollInvoice] when the invoice
 // did not reach a terminal state before Timeout / the context
-// deadline elapsed. The last observed status, if any, is wrapped for
-// context.
+// deadline elapsed. The last observed status, if any, is in the
+// message and is returned next to the error.
 var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal status before timeout")
 
 // PollInvoice polls [Client.InvoiceStatus] until the invoice reaches
@@ -60,11 +60,14 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //
 // It returns:
 //   - the terminal [InvoiceStatusResponse] and nil on success;
-//   - [ErrPollTimeout] (wrapping the last status) when Timeout / the
-//     context deadline elapses first;
-//   - ctx.Err() if the context is cancelled;
-//   - any non-transient API error from InvoiceStatus (transient ones
-//     are already retried by the underlying client).
+//   - the last observed status and an error wrapping [ErrPollTimeout]
+//     and [context.DeadlineExceeded] when Timeout or the context
+//     deadline elapses first, whether between polls or during a
+//     request; the status is nil if no poll had answered yet;
+//   - the last observed status and ctx.Err() if the context is
+//     cancelled;
+//   - nil and any non-transient API error from InvoiceStatus
+//     (transient ones are already retried by the underlying client).
 //
 // Example:
 //
@@ -100,16 +103,16 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 	for {
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) && last != nil {
-				return last, fmt.Errorf("%w (last status %q)", ErrPollTimeout, last.Status)
-			}
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return nil, ErrPollTimeout
-			}
-			return last, ctx.Err()
+			return last, pollDone(ctx, last, ctx.Err())
 		case <-timer.C:
 			inv, err := c.InvoiceStatus(ctx, invoiceID)
 			if err != nil {
+				// A deadline that fires while the request is in flight
+				// is the same timeout as one that fires in the sleep, so
+				// it gets the same answer.
+				if ctx.Err() != nil {
+					return last, pollDone(ctx, last, err)
+				}
 				return nil, err
 			}
 			last = inv
@@ -119,6 +122,24 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 			timer.Reset(interval)
 		}
 	}
+}
+
+// pollDone builds PollInvoice's error once ctx is done. A deadline,
+// from Timeout or from the caller's context, is [ErrPollTimeout] and
+// also wraps cause, so errors.Is(err, context.DeadlineExceeded) keeps
+// working; cancellation is returned as ctx.Err().
+func pollDone(ctx context.Context, last *InvoiceStatusResponse, cause error) error {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ctx.Err()
+	}
+	if !errors.Is(cause, context.DeadlineExceeded) {
+		cause = fmt.Errorf("%w: %w", ctx.Err(), cause)
+	}
+	if last != nil {
+		return fmt.Errorf("%w (last status %q): %w", ErrPollTimeout, last.Status, cause)
+	}
+
+	return fmt.Errorf("%w: %w", ErrPollTimeout, cause)
 }
 
 // LocalPayment is the merchant-side record of an invoice, used by
