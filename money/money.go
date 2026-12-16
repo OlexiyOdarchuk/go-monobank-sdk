@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"math/bits"
 	"strconv"
 	"strings"
@@ -23,9 +24,10 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 )
 
-// ErrOverflow is returned by [ParseMajor], [Money.Add], [Money.Sub]
-// and [Money.Mul] when the int64 result would overflow. Callers that
-// know their inputs are bounded (single transaction amounts, for
+// ErrOverflow is returned by [ParseMajor], [FromMajorChecked],
+// [Money.Add], [Money.Sub], [Money.Mul] and [Money.ScaleChecked] when
+// the int64 result would overflow. Callers that know their inputs are
+// bounded (single transaction amounts, for
 // example) can ignore this safely — but aggregate sums over a
 // statement range should always check.
 var ErrOverflow = errors.New("money: arithmetic overflow")
@@ -49,20 +51,77 @@ func New(minor int64, code currency.Code) Money {
 // for dinars. It is the inverse of [Money.Major].
 //
 //	money.FromMajor(42.00, currency.UAH) // {Minor: 4200, Code: 980}
+//	money.FromMajor(1.005, currency.UAH) // {Minor: 101,  Code: 980}
 //	money.FromMajor(12.50, currency.JPY) // {Minor: 13,   Code: 392} (0 decimals)
 //
-// Precision: float64 is exact for integers up to 2^53, which covers
-// every realistic single amount. To build Money from a
-// human-entered decimal string, prefer [ParseMajor] — it uses
-// integer math and avoids the binary-float error of literals like
-// 0.1.
+// A fractional major is read as the shortest decimal number that
+// converts to the same float64, so 1.005 is rounded as 1.005 and not
+// as the binary value slightly below it. A whole major is taken as is.
+//
+// There is no error result: an amount that does not fit in int64
+// (including ±Inf) saturates at math.MaxInt64 or math.MinInt64, and
+// NaN gives 0. Use [FromMajorChecked] to get an error instead. To
+// build Money from a human-entered decimal string, prefer
+// [ParseMajor].
 func FromMajor(major float64, code currency.Code) Money {
-	factor := math.Pow10(code.Decimals())
-	r := major * factor
-	if r >= 0 {
-		return Money{Minor: int64(r + 0.5), Code: code}
+	minor, _ := fromMajor(major, code)
+	return Money{Minor: minor, Code: code}
+}
+
+// FromMajorChecked is [FromMajor] that returns an error where
+// FromMajor saturates: [ErrOverflow] when the amount does not fit in
+// int64 (including ±Inf), and an error when major is NaN.
+func FromMajorChecked(major float64, code currency.Code) (Money, error) {
+	minor, err := fromMajor(major, code)
+	if err != nil {
+		return Money{}, err
 	}
-	return Money{Minor: int64(r - 0.5), Code: code}
+	return Money{Minor: minor, Code: code}, nil
+}
+
+// fromMajor returns the saturated value together with the error, so
+// that both exported constructors share it.
+func fromMajor(major float64, code currency.Code) (int64, error) {
+	if math.IsNaN(major) {
+		return 0, errors.New("money: major-unit amount is NaN")
+	}
+	if !math.IsInf(major, 0) {
+		r := decimalValue(major)
+		r.Mul(r, new(big.Rat).SetInt64(code.MinorPerMajor()))
+		if minor, ok := roundToInt64(r); ok {
+			return minor, nil
+		}
+	}
+	return saturate(major < 0), fmt.Errorf("%w: %v %s", ErrOverflow, major, code)
+}
+
+// decimalValue returns the number a finite f stands for: a whole f
+// exactly, a fractional f as the shortest decimal that converts back
+// to it. The shortest form of a whole f can differ from f above 2^53.
+func decimalValue(f float64) *big.Rat {
+	if f == math.Trunc(f) {
+		return new(big.Rat).SetFloat64(f)
+	}
+	// SetString accepts everything FormatFloat prints for a finite value.
+	r, _ := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, 64))
+	return r
+}
+
+// roundToInt64 rounds r to the nearest integer, half away from zero.
+// ok is false when that integer does not fit in int64.
+func roundToInt64(r *big.Rat) (n int64, ok bool) {
+	q, rem := new(big.Int).QuoRem(r.Num(), r.Denom(), new(big.Int))
+	if rem.Abs(rem).Lsh(rem, 1).Cmp(r.Denom()) >= 0 {
+		q.Add(q, big.NewInt(int64(r.Sign())))
+	}
+	return q.Int64(), q.IsInt64()
+}
+
+func saturate(negative bool) int64 {
+	if negative {
+		return math.MinInt64
+	}
+	return math.MaxInt64
 }
 
 // UAH is the hryvnia-specific shorthand for
@@ -221,19 +280,85 @@ func (m Money) Mul(n int64) (Money, error) {
 // 0.05 for a 5% fee), rounding to the nearest minor unit (banker's
 // rounding is not used — plain "round half away from zero").
 //
-// Precision: float64 is exact for integers up to 2^53. Mono's
-// per-transaction values comfortably fit, but aggregating across
-// many transactions can in theory push m.Minor past 2^53 — at that
-// point Scale silently loses precision in the low bits. For
-// accounting-grade arithmetic on aggregates, prefer
-// integer-only paths: [Money.Mul] for an integer multiplier, or
-// hand-rolled (numerator/denominator) scaling.
+// A factor with at most 8 significant digits (0.05, 0.145, 41.4999)
+// is used as that decimal number: 100 × 0.145 is 14.5 and gives 15. A
+// fractional factor with more digits is treated as the result of float
+// arithmetic, such as 1/rate: while the amount is at most 2^53 and the
+// result is below 2^52 it is applied in float64, so 4221 × (1/42) is
+// 100.5 and gives 101. Larger amounts and results are computed exactly.
+//
+// There is no error result: a result that does not fit in int64
+// (including an infinite factor) saturates at math.MaxInt64 or
+// math.MinInt64, and a NaN factor or 0 × ±Inf gives 0. Use
+// [Money.ScaleChecked] to get an error instead.
 func (m Money) Scale(factor float64) Money {
-	r := float64(m.Minor) * factor
-	if r >= 0 {
-		return Money{Minor: int64(r + 0.5), Code: m.Code}
+	minor, _ := m.scale(factor)
+	return Money{Minor: minor, Code: m.Code}
+}
+
+// ScaleChecked is [Money.Scale] that returns an error where Scale
+// saturates: [ErrOverflow] when the result does not fit in int64
+// (including an infinite factor), and an error when the product is
+// undefined (a NaN factor, or 0 × ±Inf).
+func (m Money) ScaleChecked(factor float64) (Money, error) {
+	minor, err := m.scale(factor)
+	if err != nil {
+		return Money{}, err
 	}
-	return Money{Minor: int64(r - 0.5), Code: m.Code}
+	return Money{Minor: minor, Code: m.Code}, nil
+}
+
+// scale returns the saturated value together with the error, so that
+// both exported methods share it.
+func (m Money) scale(factor float64) (int64, error) {
+	if math.IsNaN(factor) || (m.Minor == 0 && math.IsInf(factor, 0)) {
+		return 0, fmt.Errorf("money: %d * %v is not a number", m.Minor, factor)
+	}
+	if m.Minor == 0 {
+		return 0, nil
+	}
+	if math.IsInf(factor, 0) {
+		return saturate((m.Minor < 0) != (factor < 0)), fmt.Errorf("%w: %d * %v", ErrOverflow, m.Minor, factor)
+	}
+	if minor, ok := scaleInFloat64(m.Minor, factor); ok {
+		return minor, nil
+	}
+	r := decimalValue(factor)
+	r.Mul(r, new(big.Rat).SetInt64(m.Minor))
+	if minor, ok := roundToInt64(r); ok {
+		return minor, nil
+	}
+	return saturate(r.Sign() < 0), fmt.Errorf("%w: %d * %v", ErrOverflow, m.Minor, factor)
+}
+
+// scaleInFloat64 handles factors that look computed rather than
+// written. 1/42 is stored slightly below the true value, so an exact
+// product would round 4221 × (1/42) down to 100, while the float64
+// product is 100.5.
+//
+// The limit is 8 digits and not the 15 a float64 holds, because some
+// reciprocals print short by accident: 1/0.3488 is 2.86697247706422.
+// That cannot happen at 8 digits or fewer for a rate of up to 7.
+//
+// ok is false when the factor is not of that kind, or when the amount
+// or the product is too large for float64 to hold to the unit.
+func scaleInFloat64(minor int64, factor float64) (n int64, ok bool) {
+	if minor < -(1<<53) || minor > 1<<53 || factor == math.Trunc(factor) {
+		return 0, false
+	}
+	mantissa, _, _ := strings.Cut(strconv.FormatFloat(math.Abs(factor), 'e', -1, 64), "e")
+	if digits := len(strings.Replace(mantissa, ".", "", 1)); digits <= 8 {
+		return 0, false
+	}
+	// The explicit conversion keeps the compiler from fusing the product
+	// with the addition below, which would differ between architectures.
+	p := float64(float64(minor) * factor)
+	if math.Abs(p) >= 1<<52 {
+		return 0, false
+	}
+	// Not math.Round: the addition is rounded too, which catches products
+	// one ulp below the half, such as 49 × (1/98).
+	return int64(p + math.Copysign(0.5, p)), true
 }
 
 // Major returns the amount in major units (UAH/USD/EUR/...). The
