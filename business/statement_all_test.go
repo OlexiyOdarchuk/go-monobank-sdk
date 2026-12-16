@@ -1,0 +1,417 @@
+package business
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// fakeStatementBank answers /ext/v1/statement/{account}/{from}/{to}
+// the way the spec describes it: the rows in [from, to], oldest first,
+// at most limit of them (10 by default). Rows that share a second come
+// in a random order on each request, because the spec does not fix it.
+// newestFirst makes it return the newest rows first instead, as a
+// server that ignores direction=DOWN would.
+type fakeStatementBank struct {
+	t           *testing.T
+	rows        []fakeRow // sorted by time
+	newestFirst bool
+
+	mu   sync.Mutex
+	rng  *rand.Rand
+	reqs [][3]int64 // from, to, limit
+}
+
+type fakeRow struct {
+	id string
+	ts int64
+}
+
+func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/ext/v1/statement/"), "/")
+	if len(parts) != 3 {
+		b.t.Errorf("unexpected path %q", r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	from, _ := strconv.ParseInt(parts[1], 10, 64)
+	to, _ := strconv.ParseInt(parts[2], 10, 64)
+	limit := 10
+	if l := r.URL.Query().Get("limit"); l != "" {
+		limit, _ = strconv.Atoi(l)
+	}
+	if d := r.URL.Query().Get("direction"); d != string(StatementDown) {
+		b.t.Errorf("direction = %q, want DOWN", d)
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.reqs = append(b.reqs, [3]int64{from, to, int64(limit)})
+	if to <= from {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errorDescription":"Value 'to' must be greater than 'from'"}`))
+		return
+	}
+
+	var in []fakeRow
+	for _, row := range b.rows {
+		if row.ts >= from && row.ts <= to {
+			in = append(in, row)
+		}
+	}
+	// Shuffle within each second, keeping the seconds in order.
+	for i := 0; i < len(in); {
+		j := i
+		for j < len(in) && in[j].ts == in[i].ts {
+			j++
+		}
+		b.rng.Shuffle(j-i, func(x, y int) { in[i+x], in[i+y] = in[i+y], in[i+x] })
+		i = j
+	}
+	if b.newestFirst {
+		slices.Reverse(in)
+	}
+	if len(in) > limit {
+		in = in[:limit]
+	}
+	out := make([]map[string]any, len(in))
+	for i, row := range in {
+		out[i] = map[string]any{"id": row.id, "time": row.ts, "amount": -100, "currencyCode": "980"}
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (b *fakeStatementBank) client(t *testing.T) *Client {
+	c, _ := newTestClient(t, b.handler)
+	return c
+}
+
+func (b *fakeStatementBank) requests() [][3]int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.reqs)
+}
+
+// rowsAt builds n rows at second ts, named prefix-0, prefix-1, ...
+func rowsAt(prefix string, ts int64, n int) []fakeRow {
+	out := make([]fakeRow, n)
+	for i := range out {
+		out[i] = fakeRow{id: fmt.Sprintf("%s-%d", prefix, i), ts: ts}
+	}
+	return out
+}
+
+// spread builds n rows one second apart starting at ts.
+func spread(prefix string, ts int64, n int) []fakeRow {
+	out := make([]fakeRow, n)
+	for i := range out {
+		out[i] = fakeRow{id: fmt.Sprintf("%s-%d", prefix, i), ts: ts + int64(i)}
+	}
+	return out
+}
+
+func newFakeBank(t *testing.T, rows ...[]fakeRow) *fakeStatementBank {
+	var all []fakeRow
+	for _, r := range rows {
+		all = append(all, r...)
+	}
+	slices.SortStableFunc(all, func(a, b fakeRow) int { return int(a.ts - b.ts) })
+	return &fakeStatementBank{t: t, rows: all, rng: rand.New(rand.NewPCG(1, 2))}
+}
+
+type drained struct {
+	ids  []string
+	errs []error
+}
+
+// drain ranges over the iterator to the end, going on after errors
+// unless stopOnErr is set.
+func drain(seq func(func(StatementItem, error) bool), stopOnErr bool) drained {
+	var d drained
+	for op, err := range seq {
+		if err != nil {
+			d.errs = append(d.errs, err)
+			if stopOnErr {
+				break
+			}
+			continue
+		}
+		d.ids = append(d.ids, op.ID)
+	}
+	return d
+}
+
+func ids(rows []fakeRow) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.id
+	}
+	return out
+}
+
+const t0 = int64(1_700_000_000)
+
+// B1: with the spec's oldest-first order and one row per page, the old
+// iterator assumed newest first on every page and yielded 1 of 25.
+func TestStatementAll_oldestFirst_pageSizeOne(t *testing.T) {
+	bank := newFakeBank(t, spread("op", t0+10, 25))
+	c := bank.client(t)
+
+	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), 1), true)
+
+	require.Empty(t, got.errs)
+	assert.Equal(t, ids(bank.rows), got.ids, "every row once, oldest first")
+}
+
+// B1: 12 rows in the first second of the window, then 13 more. The
+// old iterator yielded 10 of 25.
+func TestStatementAll_burstAtStart(t *testing.T) {
+	for _, pageSize := range []int{0, 10} {
+		t.Run(strconv.Itoa(pageSize), func(t *testing.T) {
+			bank := newFakeBank(t, rowsAt("burst", t0, 12), spread("op", t0+1, 13))
+			c := bank.client(t)
+
+			got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), pageSize), true)
+
+			require.Empty(t, got.errs)
+			assert.ElementsMatch(t, ids(bank.rows), got.ids)
+			assert.Len(t, got.ids, 25, "no row twice")
+		})
+	}
+}
+
+// B2: a second with more rows than a page, at the end of the window,
+// is read in full with one larger page instead of being skipped.
+func TestStatementAll_burstAtEnd(t *testing.T) {
+	bank := newFakeBank(t, spread("op", t0, 13), rowsAt("burst", t0+100, 12))
+	c := bank.client(t)
+
+	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), 10), true)
+
+	require.Empty(t, got.errs)
+	assert.ElementsMatch(t, ids(bank.rows), got.ids)
+	assert.Len(t, got.ids, 25)
+}
+
+// B2: a burst in the middle of the window, at a second the page edge
+// cuts through.
+func TestStatementAll_burstInMiddle(t *testing.T) {
+	bank := newFakeBank(t, spread("a", t0, 7), rowsAt("burst", t0+50, 12), spread("b", t0+60, 6))
+	c := bank.client(t)
+
+	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), 10), true)
+
+	require.Empty(t, got.errs)
+	assert.ElementsMatch(t, ids(bank.rows), got.ids)
+	assert.Len(t, got.ids, 25)
+}
+
+// B2: a second that holds more rows than the API can page through is
+// reported, not skipped: the old iterator stepped past it and returned
+// no error. A loop that goes on after the error gets the rest of the
+// window.
+func TestStatementAll_overflowIsReported(t *testing.T) {
+	over := rowsAt("burst", t0+5, StatementMaxLimit+1)
+	bank := newFakeBank(t, spread("a", t0, 3), over, spread("b", t0+6, 4))
+	c := bank.client(t)
+
+	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), 10), false)
+
+	require.Len(t, got.errs, 1)
+	assert.ErrorIs(t, got.errs[0], ErrStatementOverflow)
+	var oe *StatementOverflowError
+	require.ErrorAs(t, got.errs[0], &oe)
+	assert.Equal(t, t0+5, oe.Second.Unix())
+	assert.Len(t, got.ids, 3+StatementMaxLimit+4, "every row but the one past the cap")
+	assert.Subset(t, got.ids, append(ids(spread("a", t0, 3)), ids(spread("b", t0+6, 4))...))
+}
+
+// A loop that stops on the overflow error makes no more requests.
+func TestStatementAll_overflowStops(t *testing.T) {
+	bank := newFakeBank(t, rowsAt("burst", t0+5, StatementMaxLimit), spread("b", t0+6, 4))
+	c := bank.client(t)
+
+	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), StatementMaxLimit), true)
+
+	require.Len(t, got.errs, 1)
+	assert.ErrorIs(t, got.errs[0], ErrStatementOverflow)
+	assert.Len(t, got.ids, StatementMaxLimit)
+	assert.Len(t, bank.requests(), 1)
+}
+
+// B1: a server that answers newest first (ignoring direction=DOWN) is
+// reported instead of being paged by a guess.
+func TestStatementAll_newestFirstIsAnError(t *testing.T) {
+	for _, pageSize := range []int{1, 10} {
+		t.Run(strconv.Itoa(pageSize), func(t *testing.T) {
+			bank := newFakeBank(t, spread("op", t0, 25))
+			bank.newestFirst = true
+			c := bank.client(t)
+
+			got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+100, 0), pageSize), false)
+
+			require.Len(t, got.errs, 1)
+			assert.ErrorIs(t, got.errs[0], ErrStatementOrder)
+			assert.Empty(t, got.ids, "rows of a page in the wrong order are not yielded")
+		})
+	}
+}
+
+// B8: bounds with sub-second parts. A window inside one second used to
+// be sent as from == to, which the bank refuses with 400; a page that
+// ends at the last second of the window led to the same request.
+func TestStatementAll_subSecondBounds(t *testing.T) {
+	t.Run("window inside one second", func(t *testing.T) {
+		bank := newFakeBank(t, rowsAt("op", t0, 3), rowsAt("next", t0+1, 2))
+		c := bank.client(t)
+
+		from := time.Unix(t0, 300_000_000)
+		to := time.Unix(t0, 700_000_000)
+		got := drain(c.StatementAll(context.Background(), "acc", from, to, 0), true)
+
+		require.Empty(t, got.errs)
+		assert.ElementsMatch(t, ids(rowsAt("op", t0, 3)), got.ids, "the second's rows, not the next second's")
+	})
+	t.Run("page ends at the last second", func(t *testing.T) {
+		bank := newFakeBank(t, spread("op", t0, 5))
+		c := bank.client(t)
+
+		to := time.Unix(t0+4, 900_000_000)
+		got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), to, 5), true)
+
+		require.Empty(t, got.errs)
+		assert.Equal(t, ids(bank.rows), got.ids)
+	})
+	t.Run("from equals to", func(t *testing.T) {
+		bank := newFakeBank(t, rowsAt("op", t0, 2))
+		c := bank.client(t)
+
+		got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0, 0), 0), true)
+
+		require.Empty(t, got.errs)
+		assert.ElementsMatch(t, ids(bank.rows), got.ids)
+	})
+}
+
+func TestStatement_sameSecondBoundsRefused(t *testing.T) {
+	c, _ := newTestClient(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("no request expected")
+	})
+	_, err := c.Statement(context.Background(), "acc",
+		time.Unix(t0, 100_000_000), time.Unix(t0, 900_000_000), StatementDown, 0)
+	assert.ErrorIs(t, err, ErrInvalidTimeRange)
+}
+
+func TestStatementAll_toBeforeFromYieldsNothing(t *testing.T) {
+	bank := newFakeBank(t, rowsAt("op", t0, 2))
+	c := bank.client(t)
+
+	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0+10, 0), time.Unix(t0, 0), 0), true)
+
+	assert.Empty(t, got.errs)
+	assert.Empty(t, got.ids)
+	assert.Empty(t, bank.requests())
+}
+
+func TestStatementAll_zeroFrom(t *testing.T) {
+	bank := newFakeBank(t)
+	c := bank.client(t)
+
+	got := drain(c.StatementAll(context.Background(), "acc", time.Time{}, time.Unix(t0, 0), 0), true)
+
+	require.Len(t, got.errs, 1)
+	assert.ErrorIs(t, got.errs[0], ErrInvalidTimeRange)
+	assert.Empty(t, bank.requests())
+}
+
+// TestStatementAll_property runs random statements against the fake
+// bank: bursts, seconds with more rows than any page, and every page
+// size. Each row of the window must come out exactly once, except rows
+// of a second with StatementMaxLimit rows or more, for which the
+// iterator must report an overflow. No request may have from >= to.
+func TestStatementAll_property(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 11))
+	pageSizes := []int{0, 1, 2, 3, 10, 100, StatementMaxLimit}
+	for n := range 150 {
+		var rows []fakeRow
+		sec := t0
+		for i := range rng.IntN(40) {
+			sec += int64(rng.IntN(3))
+			count := 1 + rng.IntN(4)
+			switch rng.IntN(12) {
+			case 0:
+				count = 10 + rng.IntN(30)
+			case 1:
+				count = StatementMaxLimit - 1 + rng.IntN(3)
+			}
+			rows = append(rows, rowsAt(fmt.Sprintf("s%d", i), sec, count)...)
+		}
+		from := t0 + int64(rng.IntN(5))
+		to := sec - int64(rng.IntN(5))
+		pageSize := pageSizes[rng.IntN(len(pageSizes))]
+
+		bank := newFakeBank(t, rows)
+		bank.rng = rand.New(rand.NewPCG(uint64(n), 3))
+		c := bank.client(t)
+
+		got := drain(c.StatementAll(context.Background(), "acc",
+			time.Unix(from, 0), time.Unix(to, 999_000_000), pageSize), false)
+
+		perSecond := map[int64]int{}
+		for _, r := range bank.rows {
+			if r.ts >= from && r.ts <= to {
+				perSecond[r.ts]++
+			}
+		}
+		overflowing := map[int64]bool{}
+		for s, k := range perSecond {
+			if k >= StatementMaxLimit {
+				overflowing[s] = true
+			}
+		}
+		reported := map[int64]bool{}
+		for _, err := range got.errs {
+			var oe *StatementOverflowError
+			require.ErrorAs(t, err, &oe, "case %d: unexpected error", n)
+			reported[oe.Second.Unix()] = true
+		}
+		assert.Equal(t, overflowing, reported, "case %d: overflow reported for exactly the full seconds", n)
+
+		seen := map[string]bool{}
+		for _, id := range got.ids {
+			require.False(t, seen[id], "case %d: %s twice", n, id)
+			seen[id] = true
+		}
+		for _, r := range bank.rows {
+			inWindow := r.ts >= from && r.ts <= to
+			switch {
+			case !inWindow:
+				assert.False(t, seen[r.id], "case %d: %s outside the window", n, r.id)
+			case !overflowing[r.ts]:
+				assert.True(t, seen[r.id], "case %d (page %d): %s missing", n, pageSize, r.id)
+			}
+		}
+		for _, req := range bank.requests() {
+			require.Less(t, req[0], req[1], "case %d: request with from >= to", n)
+		}
+	}
+}
+
+func TestStatementOverflowError_message(t *testing.T) {
+	err := &StatementOverflowError{Second: time.Unix(t0, 0)}
+	assert.Contains(t, err.Error(), "1700000000")
+	assert.True(t, errors.Is(err, ErrStatementOverflow))
+	assert.False(t, errors.Is(err, ErrStatementOrder))
+}

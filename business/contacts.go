@@ -25,9 +25,10 @@ var ErrIdempotencyKeyRequired = errors.New("business: Idempotency-Key is require
 
 // ErrInvalidTimeRange is returned by [Client.Statement] and
 // [Client.StatementAll] when the [from, to] window cannot be
-// represented in the API URL: from.IsZero(), to is non-zero and
-// not strictly after from, or any time is in the far past
-// (Unix < 0). Guards against accidentally querying the wrong window
+// represented in the API URL: from.IsZero(), to is non-zero and not
+// at least one whole second after from (Statement only; StatementAll
+// reads a window within one second itself), or any time is in the far
+// past (Unix < 0). Guards against accidentally querying the wrong window
 // with the zero value of time.Time, which encodes to -6795364578.
 var ErrInvalidTimeRange = errors.New("business: invalid time range")
 

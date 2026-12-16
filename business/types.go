@@ -302,7 +302,8 @@ func (s *StatementItem) UnmarshalJSON(data []byte) error {
 // DOWN - спочатку повертати старі операції" (UP: newest first, DOWN:
 // oldest first). Whether the server still honors it has not been
 // confirmed; TestIntegration_Statement_directionOrder records what it
-// does. [Client.StatementAll] works with either order.
+// does. [Client.StatementAll] asks for DOWN and stops with
+// [ErrStatementOrder] if a page is not oldest first.
 type StatementDirection string
 
 // Possible StatementDirection values.
