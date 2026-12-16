@@ -412,27 +412,50 @@ cli := personal.New(token,
 `corporate.IsAuthPending`). Кожен з пакетів має власну
 `WithInsecureBaseURL` / `AllowInsecureCallback` для opt-out.
 
-### Token redaction у логах
+### Маскування токенів і персональних даних
 
-`auth.Personal`, `business.TokenAuth`, `acquiring.TokenAuth`,
-`auth.CorpAuthMaker`, `installment.Client` реалізують
-`slog.LogValuer` і рендеряться як `***` у slog-виводі:
+Типи, що містять токен, ключ чи персональні дані, реалізують
+`slog.LogValuer` і `fmt.Formatter` з однаковою маскою:
 
 ```go
 slog.Info("auth", "creds", auth.NewPersonal(token))
 // → ... creds=auth.Personal{token:***}
+fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 ```
 
-Захист від випадкового потрапляння токену/секрету в DEBUG-логи через
-`slog.Info("token", token)`. Якщо ти логуєш токен явно через
-`slog.String("token", token)` — це твоя відповідальність.
+Що покрито:
 
-SDK також маскує PII у logs: `bank.ClientInfo` (Name → перша
-літера+`***`, WebHookURL шлях → `***`), `bank.Account` (IBAN →
-country+last4, card masks → `****`+last4), а також
-`installment.ClientInfo` (ПІБ/ІНН). Усе через `LogValue` — raw
-структура поведена нормально, але `slog.Info("info", info)` не
-розкриє ПІБ клієнта в log-аґрегаторі.
+- **Секрети.** `auth.Personal`, `auth.CorpAuthMaker`,
+  `business.TokenAuth`, `acquiring.TokenAuth`, `*installment.Client`,
+  `openbanking.MTLSConfig`: у slog і в `fmt` з будь-яким дієсловом
+  (`%v`, `%+v`, `%#v`, `%s`…). `json.Marshal` дає `{"Token":"***"}` для
+  обох `TokenAuth`, а для `MTLSConfig` пропускає `KeyPEM`. Клієнти
+  `personal`, `business`, `acquiring`, `corporate` і `installment`,
+  створені їхніми `New`, при друку теж не показують токен чи ключ.
+- **Персональні й карткові дані.** Типи з `LogValue` у `bank`,
+  `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
+  `webhook`: IBAN → країна й останні 4, номер картки → перші 6 і
+  останні 4, імʼя → перша літера, РНОКПП/ЄДРПОУ, номери документів,
+  CVV, термін дії й токени карток → `***`, вільний текст (призначення,
+  коментарі) → лише ознака наявності. Подія вебхука (`webhook.Response`,
+  `acquiring.InvoiceStatusResponse`) і відповіді на кшталт
+  `bank.ClientInfo` маскуються цілком. Повний перелік — типи з методом
+  `LogValue` у godoc.
+
+Чого маска не робить:
+
+- `json.Marshal` DTO не маскується: JSON — це формат обміну з банком.
+  Тому `slog.NewJSONHandler` маскує значення, передане в slog
+  напряму, але не DTO, вкладене у вашу власну структуру. Передавайте
+  в slog сам DTO, а не структуру навколо нього.
+- `fmt` не викликає методів у неекспортованих полях. DTO в
+  неекспортованому полі вашої структури друкується як є. Токени й
+  ключі SDK зберігає так, що їх не видно й там.
+- Якщо створюєте `monobank.Client` самі з
+  `monobank.WithAuth(business.TokenAuth{Token: t})`, друк такого
+  клієнта покаже токен; користуйтеся `business.New` / `acquiring.New`.
+- Явно записане поле (`slog.String("iban", acc.IBAN)`) SDK не
+  маскує.
 
 ### Rate limits
 
