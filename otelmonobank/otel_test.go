@@ -55,6 +55,7 @@ func (t *recordingTracer) Start(ctx context.Context, name string, opts ...trace.
 	t.spans = append(t.spans, s)
 	t.mu.Unlock()
 	span := &recordingSpan{tr: t, rec: s}
+
 	return trace.ContextWithSpan(ctx, span), span
 }
 

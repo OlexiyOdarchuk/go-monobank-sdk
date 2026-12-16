@@ -234,7 +234,7 @@ func (g *gate) Do(r *http.Request) (*http.Response, error) {
 
 // call starts c.Do for path once the doer has received it, and returns
 // a channel that gets the result of c.Do.
-func (g *gate) call(c monobank.Client, path string) <-chan error {
+func (g *gate) call(c *monobank.Client, path string) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		req, _ := http.NewRequest(http.MethodGet, path, http.NoBody)
@@ -275,7 +275,7 @@ func TestWithTracer_concurrentFailuresEndAtOnce(t *testing.T) {
 		monobank.WithHTTPDoer(g),
 		otelmonobank.WithTracer(tr),
 	)
-	a, b, cc := g.call(c, "/a"), g.call(c, "/b"), g.call(c, "/c")
+	a, b, cc := g.call(&c, "/a"), g.call(&c, "/b"), g.call(&c, "/c")
 
 	g.answer["/b"] <- errors.New("boom b")
 	require.Error(t, <-b)
@@ -301,12 +301,12 @@ func TestWithTracer_failuresWhileRequestsKeepArriving(t *testing.T) {
 		monobank.WithHTTPDoer(g),
 		otelmonobank.WithTracer(tr),
 	)
-	a, b := g.call(c, "/a"), g.call(c, "/b")
+	a, b := g.call(&c, "/a"), g.call(&c, "/b")
 	g.answer["/a"] <- errors.New("boom a")
 	require.Error(t, <-a)
 	assertFailed(t, tr, "/a", "boom a")
 
-	cc, d := g.call(c, "/c"), g.call(c, "/d")
+	cc, d := g.call(&c, "/c"), g.call(&c, "/d")
 	g.answer["/d"] <- errors.New("boom d")
 	require.Error(t, <-d)
 	assertFailed(t, tr, "/d", "boom d")
@@ -342,7 +342,7 @@ func TestWithTracer_recoveredPanicThenFailures(t *testing.T) {
 		_ = c.Do(req, nil)
 	}()
 
-	a, b := g.call(c, "/a"), g.call(c, "/b")
+	a, b := g.call(&c, "/a"), g.call(&c, "/b")
 	g.answer["/a"] <- errors.New("boom a")
 	require.Error(t, <-a)
 	assertFailed(t, tr, "/a", "boom a")
@@ -363,13 +363,13 @@ func TestWithTracer_hungRequestNextToFailures(t *testing.T) {
 		monobank.WithHTTPDoer(g),
 		otelmonobank.WithTracer(tr),
 	)
-	h := g.call(c, "/h")
+	h := g.call(&c, "/h")
 	t.Cleanup(func() {
 		g.answer["/h"] <- nil
 		<-h
 	})
 
-	a, b := g.call(c, "/a"), g.call(c, "/b")
+	a, b := g.call(&c, "/a"), g.call(&c, "/b")
 	g.answer["/a"] <- errors.New("boom a")
 	require.Error(t, <-a)
 	assertFailed(t, tr, "/a", "boom a")
@@ -431,7 +431,7 @@ func TestWithTracer_twoTracersOnOneClient(t *testing.T) {
 		otelmonobank.WithTracer(tr1),
 		otelmonobank.WithTracer(tr2),
 	)
-	a, b := g.call(c, "/a"), g.call(c, "/b")
+	a, b := g.call(&c, "/a"), g.call(&c, "/b")
 	g.answer["/a"] <- nil
 	require.NoError(t, <-a)
 	g.answer["/b"] <- nil
