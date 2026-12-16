@@ -63,6 +63,7 @@ func TestServer_WithStatement_prefixMatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, txs, 1)
 	assert.Equal(t, "tx-1", txs[0].ID)
+	// An all-zero row keeps Amount untagged; see bank.Transaction.
 	assert.Equal(t, currency.UAH, txs[0].OperationAmount.Code)
 }
 

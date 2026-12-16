@@ -41,7 +41,8 @@ func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.Client
 // time").
 //
 // The rows do not carry the account currency, so Amount and Balance
-// come with a zero Code; see [bank.Transactions.SetAccountCurrency].
+// may come with a zero Code; [bank.Transaction] says when, and
+// [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
 	uri := "/personal/statement/" + url.PathEscape(accountID) +

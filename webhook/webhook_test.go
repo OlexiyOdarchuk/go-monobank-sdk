@@ -113,9 +113,7 @@ func TestParse(t *testing.T) {
 		assert.Equal(t, "GdIXP9tJybhRwW4yl457iw", w.Data.AccountID)
 		assert.Equal(t, "XfHmJ0KH0p1jVAw58w", w.Data.Transaction.ID)
 		assert.Equal(t, int64(-20000), w.Data.Transaction.Amount.Minor)
-		assert.Equal(t, "UAH", w.Data.Transaction.OperationAmount.Code.String())
-		// The event names the account, not its currency.
-		assert.Equal(t, "0", w.Data.Transaction.Amount.Code.String())
+		assert.Equal(t, "UAH", w.Data.Transaction.Amount.Code.String())
 		assert.Equal(t, "ACAB-X504-7TP3-143T", w.Data.Transaction.ReceiptID)
 	})
 

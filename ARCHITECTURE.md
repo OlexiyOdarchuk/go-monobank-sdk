@@ -86,11 +86,15 @@ also wait between their own requests, because the bank allows one statement call
   A field gets a currency code only when the response names it. A statement row
   (`bank.Transaction`, shared by personal, corporate and the personal webhook) names
   only the operation's currency (`currencyCode`; checked live 2026-12-16, the spec
-  says account currency), so only `OperationAmount` gets it. `Amount` and `Balance`
-  are in the account currency, which none of these paths has without another call;
-  they stay at code 0 until the caller calls `SetAccountCurrency`. Cashback and
-  commission keep code 0. With code 0, `Rates.Convert` returns `ErrNoRate` instead of
-  a wrong number.
+  says account currency), and `OperationAmount` always gets it. `Amount` and
+  `Balance` are in the account currency, which none of these paths has without another
+  call. When `amount == operationAmount` and is not 0, the operation was in the
+  account's currency, and `Amount`, `Balance`, cashback and commission get
+  `currencyCode` too. Otherwise they stay at code 0, so `Rates.Convert` returns
+  `ErrNoRate` instead of a wrong number; 0 is excluded because a 0 USD card check would
+  tag a UAH balance as USD. The limit: a foreign row whose two amounts coincide is
+  tagged with the operation's currency. `SetAccountCurrency` sets `Amount` and
+  `Balance` from the account in either case.
 - Values the bank may extend (statuses, types) are string types, so a new value from the
   bank is not a decoding error.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against

@@ -39,21 +39,46 @@ func decodeTx(t *testing.T, in string) bank.Transaction {
 	return tx
 }
 
-func TestTransaction_currencyCodeTagsOnlyOperationAmount(t *testing.T) {
-	tx := decodeTx(t, jpyOnUAHCard)
-
-	assert.Equal(t, currency.JPY, tx.Currency)
-	assert.Equal(t, currency.JPY, tx.OperationAmount.Code)
-	assert.Equal(t, int64(-1000), tx.OperationAmount.Minor)
-
-	// The row does not say which currency the account is in.
-	assert.Equal(t, currency.Code(0), tx.Amount.Code, "Amount is in the account currency")
-	assert.Equal(t, currency.Code(0), tx.Balance.Code, "Balance is in the account currency")
-	assert.Equal(t, currency.Code(0), tx.CashbackAmount.Code, "cashback is UAH or miles")
-	assert.Equal(t, currency.Code(0), tx.CommissionRate.Code, "the spec does not name its currency")
-	assert.Equal(t, int64(-27660), tx.Amount.Minor)
-	assert.Equal(t, int64(1000000), tx.Balance.Minor)
-	assert.Equal(t, int64(276), tx.CashbackAmount.Minor)
+func TestTransaction_currencyTagging(t *testing.T) {
+	const none = currency.Code(0)
+	cases := map[string]struct {
+		row        string
+		op         currency.Code
+		accountish currency.Code // Amount, Balance, CashbackAmount, CommissionRate
+	}{
+		// Equal non-zero amounts: tagged as before this change.
+		"UAH row": {
+			`{"id":"t","amount":-20000,"operationAmount":-20000,"currencyCode":980,"commissionRate":0,"cashbackAmount":100,"balance":50000}`,
+			currency.UAH, currency.UAH,
+		},
+		"JPY from a UAH card": {jpyOnUAHCard, currency.JPY, none},
+		// A 0 USD card check would otherwise tag the UAH balance as USD.
+		"zero-amount foreign row": {
+			`{"id":"t","amount":0,"operationAmount":0,"currencyCode":840,"commissionRate":0,"cashbackAmount":0,"balance":1000000}`,
+			currency.USD, none,
+		},
+		"same currency, commission makes the amounts differ": {
+			`{"id":"t","amount":-10150,"operationAmount":-10000,"currencyCode":980,"commissionRate":150,"cashbackAmount":0,"balance":50000}`,
+			currency.UAH, none,
+		},
+		// The documented limit: a foreign row whose two amounts coincide
+		// (1 euro cent from a USD account) is tagged with currencyCode.
+		"foreign row whose amounts coincide": {
+			`{"id":"t","amount":-1,"operationAmount":-1,"currencyCode":978,"commissionRate":0,"cashbackAmount":0,"balance":500}`,
+			currency.EUR, currency.EUR,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			tx := decodeTx(t, tc.row)
+			assert.Equal(t, tc.op, tx.Currency)
+			assert.Equal(t, tc.op, tx.OperationAmount.Code, "OperationAmount")
+			assert.Equal(t, tc.accountish, tx.Amount.Code, "Amount")
+			assert.Equal(t, tc.accountish, tx.Balance.Code, "Balance")
+			assert.Equal(t, tc.accountish, tx.CashbackAmount.Code, "CashbackAmount")
+			assert.Equal(t, tc.accountish, tx.CommissionRate.Code, "CommissionRate")
+		})
+	}
 }
 
 // Tagged with currencyCode, the UAH amount of a JPY payment was read as
@@ -103,4 +128,17 @@ func TestTransactions_SetAccountCurrency(t *testing.T) {
 
 	var empty bank.Transactions
 	empty.SetAccountCurrency(currency.UAH) // a nil statement is not an error
+}
+
+// SetAccountCurrency also corrects a row the equal-amounts rule tagged
+// with the operation's currency.
+func TestTransaction_SetAccountCurrencyOverridesTaggedRow(t *testing.T) {
+	tx := decodeTx(t, `{"id":"t","amount":-1,"operationAmount":-1,"currencyCode":978,"balance":500}`)
+	require.Equal(t, currency.EUR, tx.Amount.Code)
+
+	tx.SetAccountCurrency(currency.USD)
+
+	assert.Equal(t, currency.USD, tx.Amount.Code)
+	assert.Equal(t, currency.USD, tx.Balance.Code)
+	assert.Equal(t, currency.EUR, tx.OperationAmount.Code)
 }

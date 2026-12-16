@@ -110,8 +110,10 @@ func main() {
     // Виписка за період > 31 дня автоматично розбивається на сторінки.
     to := time.Now()
     from := to.Add(-90 * 24 * time.Hour)
-    // Рядок виписки не містить валюти рахунку: Amount і Balance
-    // отримують її з рахунку.
+    // Рядок виписки містить лише валюту операції. SDK ставить її в Amount
+    // і Balance, лише коли amount == operationAmount і не 0; інакше Code 0.
+    // Валютна операція з випадково рівними сумами отримає валюту операції,
+    // тож надійніше взяти валюту з рахунку:
     acc := info.Accounts[0]
     for tx, err := range cli.TransactionsRangeIter(ctx, acc.AccountID, from, to) {
         if err != nil {

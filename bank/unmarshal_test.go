@@ -86,9 +86,7 @@ func TestJar_UnmarshalJSON_malformed(t *testing.T) {
 	require.Error(t, json.Unmarshal([]byte(`{not json}`), &j))
 }
 
-// currencyCode is the operation's currency, so only operationAmount
-// gets it; the cross-currency case is in transaction_currency_test.go.
-func TestTransaction_UnmarshalJSON_currencyOnOperationAmountOnly(t *testing.T) {
+func TestTransaction_UnmarshalJSON_propagatesCurrencyToAllMoneyFields(t *testing.T) {
 	in := []byte(`{
 		"id":"tx-1",
 		"time":1700000000,
@@ -107,11 +105,11 @@ func TestTransaction_UnmarshalJSON_currencyOnOperationAmountOnly(t *testing.T) {
 	var tx Transaction
 	require.NoError(t, json.Unmarshal(in, &tx))
 
+	assert.Equal(t, currency.UAH, tx.Amount.Code)
 	assert.Equal(t, currency.UAH, tx.OperationAmount.Code)
-	assert.Equal(t, currency.Code(0), tx.Amount.Code)
-	assert.Equal(t, currency.Code(0), tx.CommissionRate.Code)
-	assert.Equal(t, currency.Code(0), tx.CashbackAmount.Code)
-	assert.Equal(t, currency.Code(0), tx.Balance.Code)
+	assert.Equal(t, currency.UAH, tx.CommissionRate.Code)
+	assert.Equal(t, currency.UAH, tx.CashbackAmount.Code)
+	assert.Equal(t, currency.UAH, tx.Balance.Code)
 
 	assert.Equal(t, int64(-20000), tx.Amount.Minor)
 	assert.Equal(t, int64(100), tx.CashbackAmount.Minor)

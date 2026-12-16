@@ -109,8 +109,10 @@ func main() {
     // A statement window > 31 days is paginated transparently.
     to := time.Now()
     from := to.Add(-90 * 24 * time.Hour)
-    // A statement row does not carry the account currency: Amount and
-    // Balance take it from the account.
+    // A statement row names only the operation's currency. The SDK puts it
+    // on Amount and Balance only when amount == operationAmount and is not
+    // 0; otherwise Code is 0. A foreign operation whose amounts happen to
+    // coincide gets the operation's currency, so take it from the account:
     acc := info.Accounts[0]
     for tx, err := range cli.TransactionsRangeIter(ctx, acc.AccountID, from, to) {
         if err != nil {

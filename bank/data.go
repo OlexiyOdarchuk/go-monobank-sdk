@@ -511,31 +511,33 @@ func (js Jars) ByID(id string) (*Jar, bool) {
 
 // Transaction is one statement entry, as the personal and corporate
 // statements and the personal webhook send it. The monetary fields are
-// typed [money.Money] in minor units, but the row names only one
-// currency, so only one of them gets a Code when it is decoded:
+// typed [money.Money] in minor units. The row names one currency,
+// currencyCode, and it is the operation's currency, not the account's
+// (checked live on 2026-12-16; the spec says "Код валюти рахунку").
+// Amount and Balance are in the account's currency, which the row does
+// not carry. On decoding:
 //
-//   - OperationAmount is in the operation's currency, Currency.
-//   - Amount and Balance are in the account's currency, which the row
-//     does not carry. They are decoded with a zero Code (unknown
-//     currency); call [Transaction.SetAccountCurrency] or
-//     [Transactions.SetAccountCurrency] with the [Account.Currency] of
-//     the account the statement or webhook is for.
-//   - CashbackAmount is in the account's cashback currency
-//     ([Account.CashbackType]: hryvnias or miles, which have no ISO 4217
-//     code), and the spec does not name the currency of
-//     CommissionRate. Both keep a zero Code.
+//   - OperationAmount always gets Code from currencyCode.
+//   - When amount equals operationAmount and is not zero, the operation
+//     was in the account's currency, and Amount, Balance,
+//     CashbackAmount and CommissionRate get the same Code, as in v2.3.x.
+//   - Otherwise (the amounts differ, or both are zero) those four keep a
+//     zero Code (unknown currency). Zero is excluded because a 0 USD
+//     card check on a UAH card would otherwise tag the UAH balance USD.
 //
-// The spec describes currencyCode as "Код валюти рахунку" (the account
-// currency). A live check on 2026-12-16 showed the operation's
-// currency instead: on a row whose currencyCode differed from the
-// account's, amount and operationAmount differed too. Up to v2.3.x
-// every money field got Code from currencyCode, so the account-currency
-// amount of a cross-currency payment was tagged with the operation's
-// currency.
+// The rule has a limit: a foreign operation whose two amounts happen to
+// coincide (1 euro cent from a USD account) is tagged with the
+// operation's currency. A same-currency row whose amounts differ (for
+// example, by a commission) is left untagged. When the account is
+// known, call [Transaction.SetAccountCurrency] or
+// [Transactions.SetAccountCurrency] with its [Account.Currency]; that
+// sets Amount and Balance in both cases.
 //
-// With a zero Code, [Rates.Convert] finds no rate and returns
-// [ErrNoRate] rather than a wrong number, and String prints the code
-// as "0".
+// Up to v2.3.x every money field got Code from currencyCode, so the
+// account-currency amount of a cross-currency payment was tagged with
+// the operation's currency. With a zero Code, [Rates.Convert] finds no
+// rate and returns [ErrNoRate] rather than a wrong number, and String
+// prints the code as "0".
 type Transaction struct {
 	ID          string        `json:"id"`
 	Time        epoch.Seconds `json:"time"`
@@ -543,8 +545,8 @@ type Transaction struct {
 	MCC         int32         `json:"mcc"`
 	OriginalMCC int32         `json:"originalMcc"`
 	Hold        bool          `json:"hold"`
-	// Amount is the value in the account currency. Code is zero until
-	// [Transaction.SetAccountCurrency] sets it.
+	// Amount is the value in the account currency. See the note on
+	// [Transaction] for when Code is set.
 	Amount money.Money `json:"amount"`
 	// OperationAmount is the value in the operation's currency,
 	// Currency.
@@ -554,14 +556,14 @@ type Transaction struct {
 	// [Transaction]).
 	Currency currency.Code `json:"currencyCode"`
 	// CommissionRate is the commission in minor units. The spec does
-	// not say in which currency, so Code is zero.
+	// not say in which currency; Code follows Amount on decoding.
 	CommissionRate money.Money `json:"commissionRate"`
 	// CashbackAmount is the cashback in minor units of the account's
-	// cashback currency ([Account.CashbackType]). Code is zero.
+	// cashback currency ([Account.CashbackType]: hryvnias or miles,
+	// which have no ISO 4217 code). Code follows Amount on decoding.
 	CashbackAmount money.Money `json:"cashbackAmount"`
 	// Balance is the account's balance after the operation, in the
-	// account currency. Code is zero until
-	// [Transaction.SetAccountCurrency] sets it.
+	// account currency. Code follows Amount on decoding.
 	Balance money.Money `json:"balance"`
 	Comment string      `json:"comment"`
 	// ReceiptID is the receipt number for check.gov.ua; the spec says
@@ -579,8 +581,8 @@ type Transaction struct {
 	CounterName string `json:"counterName"`
 }
 
-// UnmarshalJSON decodes Transaction and attaches Currency to
-// OperationAmount, the only money field the row names a currency for.
+// UnmarshalJSON decodes Transaction and attaches Currency to the money
+// fields by the rule in the note on [Transaction].
 func (t *Transaction) UnmarshalJSON(data []byte) error {
 	type raw Transaction
 	var r raw
@@ -588,14 +590,23 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*t = Transaction(r)
-	t.OperationAmount.Code = t.Currency
+	c := t.Currency
+	t.OperationAmount.Code = c
+	if t.Amount.Minor == t.OperationAmount.Minor && t.Amount.Minor != 0 {
+		t.Amount.Code = c
+		t.CommissionRate.Code = c
+		t.CashbackAmount.Code = c
+		t.Balance.Code = c
+	}
+
 	return nil
 }
 
 // SetAccountCurrency sets Code on Amount and Balance, the fields in the
-// account currency, which the statement row does not carry. Pass the
-// [Account.Currency] of the account the statement or webhook is for.
-// The other money fields are left as they are.
+// account currency, which the statement row does not carry, whether or
+// not decoding tagged them. Pass the [Account.Currency] of the account
+// the statement or webhook is for. The other money fields are left as
+// they are.
 func (t *Transaction) SetAccountCurrency(code currency.Code) {
 	t.Amount.Code = code
 	t.Balance.Code = code
