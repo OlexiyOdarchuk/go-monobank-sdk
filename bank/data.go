@@ -21,6 +21,7 @@ package bank
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/vtopc/epoch"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -108,6 +110,10 @@ func (c ClientInfo) LogValue() slog.Value {
 	)
 }
 
+// Format prints the same masked view as [ClientInfo.LogValue] for every
+// verb.
+func (c ClientInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
+
 // LogValue implements [slog.LogValuer] for a single ManagedClient.
 // The struct is pure PII of a third party (name, РНОКПП, the IBANs of
 // their FOP accounts), so only the clientId stays readable.
@@ -119,6 +125,10 @@ func (m ManagedClient) LogValue() slog.Value {
 		slog.Int("accounts", len(m.Accounts)),
 	)
 }
+
+// Format prints the same masked view as [ManagedClient.LogValue] for every
+// verb.
+func (m ManagedClient) Format(f fmt.State, verb rune) { redact.Format(f, verb, m.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for a single Account, hiding
 // the IBAN and card masks.
@@ -136,6 +146,10 @@ func (a Account) LogValue() slog.Value {
 		slog.String("balance", a.Balance.String()),
 	)
 }
+
+// Format prints the same masked view as [Account.LogValue] for every
+// verb.
+func (a Account) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
 
 // maskName keeps the first character and turns the rest into stars,
 // so the field length is visible without leaking the actual name.
@@ -325,6 +339,10 @@ func (t Transaction) LogValue() slog.Value {
 	)
 }
 
+// Format prints the same masked view as [Transaction.LogValue] for every
+// verb.
+func (t Transaction) Format(f fmt.State, verb rune) { redact.Format(f, verb, t.LogValue()) }
+
 // LogValue implements [slog.LogValuer] for the slice — see
 // [ManagedClients.LogValue] on why the element's method is not enough.
 func (ts Transactions) LogValue() slog.Value {
@@ -348,6 +366,10 @@ func (j Jar) LogValue() slog.Value {
 		slog.Bool("descriptionSet", j.Description != ""),
 	)
 }
+
+// Format prints the same masked view as [Jar.LogValue] for every
+// verb.
+func (j Jar) Format(f fmt.State, verb rune) { redact.Format(f, verb, j.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for the slice, for the same
 // reason as [Transactions.LogValue].
