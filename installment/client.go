@@ -131,8 +131,9 @@ const MaxPDFResponseBytes = 50 << 20
 const MaxResponseBytes = MaxPDFResponseBytes
 
 // APIError is the server-error shape (response body
-// {"message": "..."}). Message holds that field only; for a JSON body
-// without it Message is empty, and for a body that is not JSON (a
+// {"message": "..."}). Message holds that field only, up to its first
+// 1024 bytes; for a JSON body without it, or one that cannot be
+// decoded, Message is empty, and for a body that is not JSON (a
 // gateway page) it holds the first 64 bytes on one line. TraceID is
 // the Trace-Id response header, the reference to give support.
 type APIError struct {
@@ -461,7 +462,8 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxPDFResponseBytes))
+		// An error answer is JSON or a gateway page, never a PDF.
+		respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
 		if err != nil {
 			return nil, fmt.Errorf("installment: read response body: %w", err)
 		}
@@ -480,9 +482,12 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	return pdf, nil
 }
 
-// apiErrorSnippetBytes bounds the part of a non-JSON error body kept in
-// [APIError.Message].
-const apiErrorSnippetBytes = 64
+// How much of an error body [APIError.Message] keeps: of the message
+// field of a JSON body, and of a body that is not JSON.
+const (
+	apiErrorMessageBytes = 1024
+	apiErrorSnippetBytes = 64
+)
 
 // decodeAPIError keeps only the documented "message" of a JSON error
 // body: anything else in it can be request data the server echoed
@@ -490,14 +495,37 @@ const apiErrorSnippetBytes = 64
 // to a short single-line snippet.
 func decodeAPIError(resp *http.Response, body []byte) error {
 	e := &APIError{StatusCode: resp.StatusCode, TraceID: resp.Header.Get("Trace-Id")}
-	var parsed struct {
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(body, &parsed); err == nil {
-		e.Message = parsed.Message
+	if !looksLikeJSON(body) {
+		e.Message = redact.Snippet(body, apiErrorSnippetBytes)
 
 		return e
 	}
-	e.Message = redact.Snippet(body, apiErrorSnippetBytes)
+	var parsed struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return e
+	}
+	e.Message = parsed.Message
+	if len(e.Message) > apiErrorMessageBytes {
+		e.Message = redact.Snippet([]byte(e.Message), apiErrorMessageBytes)
+	}
+
 	return e
+}
+
+// looksLikeJSON reports whether body is JSON or begins like JSON. That
+// it decodes is not the test: a body cut short by a proxy or by the
+// read limit does not, and still holds the fields it echoes.
+func looksLikeJSON(body []byte) bool {
+	b := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")))
+	if len(b) == 0 {
+		return false
+	}
+	switch b[0] {
+	case '{', '[', '"':
+		return true
+	}
+
+	return json.Valid(b)
 }
