@@ -91,12 +91,17 @@
   і РНОКПП. JSON цих типів не змінився.
   - `auth.Personal`, `business.TokenAuth`, `acquiring.TokenAuth`,
     `openbanking.MTLSConfig` і `*installment.Client` мають `String`,
-    `GoString` і `Format`; клієнти `personal`, `business`, `acquiring`,
-    `installment` при друку теж не показують токен чи секрет.
-  - `json.Marshal` для `business.TokenAuth` і `acquiring.TokenAuth`
-    дає `{"Token":"***"}`, для `openbanking.MTLSConfig` пропускає
-    `KeyPEM` (читання `KeyPEM` з JSON працює як раніше). Ці типи також
-    мають `MarshalText` з маскою.
+    `GoString` і `Format`. `monobank.Client` з будь-яким авторизатором
+    із `monobank.WithAuth` і клієнти `personal`, `business`,
+    `acquiring`, `corporate`, `installment` при друку теж не показують
+    токен чи ключ.
+  - **Увага:** `json.Marshal` для `business.TokenAuth` і
+    `acquiring.TokenAuth` дає `{"Token":"***"}`, а для
+    `openbanking.MTLSConfig` пропускає `KeyPEM`. Токен чи ключ,
+    збережений у JSON і прочитаний назад, втрачається: зберігайте їх
+    окремо. Читання `Token` і `KeyPEM` з JSON працює як раніше.
+  - Два значення `auth.NewPersonal` з тим самим токеном більше не рівні
+    через `==` і не збігаються як ключі map.
   - Нові `LogValue` і `Format`: картки й токени в `acquiring`
     (`CardData`, `SyncCardData`, `ApplePayPayload`, `GooglePayPayload`,
     `WalletData`, `WalletCard`, `SubscriptionWalletData`, запити
