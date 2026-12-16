@@ -182,22 +182,19 @@ func ParseMajor(s string, code currency.Code) (Money, error) {
 	}
 
 	// With the fraction padded to the currency's decimals, the digits
-	// spell the amount in minor units ("1.5" UAH is "150"), so one range
-	// check covers the digits, the shift and the fraction. The magnitude
-	// is unsigned because that of math.MinInt64 does not fit in int64.
-	mag, err := strconv.ParseUint(intPart+fracPart+strings.Repeat("0", decimals-len(fracPart)), 10, 64)
-	limit := uint64(math.MaxInt64)
+	// spell the amount in minor units ("1.5" UAH is "150"), so ParseInt
+	// range-checks the digits, the shift, the fraction and the sign at
+	// once, math.MinInt64 included.
+	digits := intPart + fracPart + strings.Repeat("0", decimals-len(fracPart))
 	if neg {
-		limit++
+		digits = "-" + digits
 	}
-	if err != nil || mag > limit {
+	minor, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
 		return Money{}, fmt.Errorf("%w: %q", ErrOverflow, input)
 	}
-	if neg {
-		mag = -mag
-	}
 
-	return Money{Minor: int64(mag), Code: code}, nil
+	return Money{Minor: minor, Code: code}, nil
 }
 
 func digit(r rune) (int, error) {
