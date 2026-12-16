@@ -14,8 +14,8 @@ import (
 // transaction in memory and returning them as a single slice, the
 // iterator yields one transaction at a time and only pulls the next
 // 31-day window when the current one is exhausted. Windows that hit
-// the observed 500-rows-per-response cap are drained transparently
-// (see [bank.DrainWindow]).
+// the 500-rows-per-response cap are drained transparently (see
+// [bank.DrainWindow]).
 //
 //	for tx, err := range cli.TransactionsRangeIter(ctx, accID, from, to) {
 //	    if err != nil { return err }

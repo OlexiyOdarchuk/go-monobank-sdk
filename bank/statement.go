@@ -1,125 +1,145 @@
 package bank
 
-import "time"
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
 
 // StatementMaxRows is the maximum number of transactions a single
-// /personal/statement (or the corporate equivalent) response contains.
-// Mono caps the result set at this many rows, ordered newest-first, and
-// exposes no offset cursor: when a response comes back full, older
-// transactions in the requested window were truncated and have to be
-// fetched again with a smaller `to`.
+// /personal/statement response contains. There is no offset cursor:
+// when a response comes back full, the older transactions of the
+// requested window were cut off and have to be fetched again with a
+// smaller `to`.
 //
-// The current spec (personal v250818, corporate v260831) documents the
-// window (2682000 s) and the 1-call-per-60-s limit, but not the
-// 500-row cap or the newest-first order. Both come from earlier
-// versions of Mono's docs and from independent community clients
-// (https://github.com/andrew-demb/monobank-api-community-docs); treat
-// them as observed behavior rather than a published contract.
+// The corporate spec documents the cap and the way around it: "Якщо у
+// відповіді рівно 500 транзакцій, можливо, є ще: повторіть запит,
+// змінивши to на час (time) найстарішої з отриманих транзакцій". It
+// also says not to rely on the order of the rows ("Не покладайтеся на
+// порядок елементів у відповіді — визначайте його за полем time"). The
+// personal spec (v250818) does not mention the cap; the corporate one
+// says the endpoint is the same for a personal token.
 const StatementMaxRows = 500
+
+// ErrStatementOverflow is matched by [errors.Is] when a statement
+// window holds [StatementMaxRows] or more transactions in one second.
+// The error is a [*StatementOverflowError].
+var ErrStatementOverflow = errors.New("bank: statement has too many transactions in one second")
+
+// StatementOverflowError reports a second that holds
+// [StatementMaxRows] or more transactions. The API pages only by time,
+// so the rows of that second past the cap cannot be fetched, and a
+// complete statement of a range that includes Second cannot be had.
+// The rows that could be fetched were passed on before the error.
+type StatementOverflowError struct {
+	// Second is the second that overflowed, in whole seconds.
+	Second time.Time
+}
+
+func (e *StatementOverflowError) Error() string {
+	return fmt.Sprintf("bank: %d or more transactions at %s (%d); the statement cannot page within one second",
+		StatementMaxRows, e.Second.UTC().Format(time.RFC3339), e.Second.Unix())
+}
+
+// Is makes [errors.Is] match [ErrStatementOverflow].
+func (e *StatementOverflowError) Is(target error) bool { return target == ErrStatementOverflow }
 
 // StatementFetcher fetches a single statement window [from, to]
 // (inclusive). It is the per-client closure [DrainWindow] calls one or
-// more times to work around the [StatementMaxRows] cap.
+// more times to work around the [StatementMaxRows] cap. [DrainWindow]
+// passes whole seconds and never from equal to to.
 type StatementFetcher func(from, to time.Time) (Transactions, error)
 
-// DrainWindow yields every transaction in [from, to], transparently
-// working around Mono's [StatementMaxRows]-per-response cap.
+// DrainWindow yields every transaction in [from, to], working around
+// the [StatementMaxRows]-per-response cap. Both bounds are inclusive and
+// taken in whole Unix seconds; a to before from fetches nothing. The
+// window must fit one request (see [MaxStatementWindow]).
 //
-// Mono returns transactions newest-first and silently truncates the
-// response to the newest StatementMaxRows rows without an offset cursor
-// (observed behavior, not stated in the current spec — see
-// [StatementMaxRows]). The re-anchoring below relies on that order.
-// When a response is full, DrainWindow re-anchors the upper bound to the
-// oldest second it just saw and fetches again, deduplicating by
-// transaction id so the overlap on that boundary second is not
-// re-yielded. This mirrors the same-second-safe strategy
-// [github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business.Client.StatementAll]
-// uses — shifting `to` by a whole second instead would drop any rows
-// sharing the boundary second past the cut.
+// The bank keeps the newest rows of a window when it cuts a response,
+// in an order it does not promise. So DrainWindow takes the oldest row
+// of a page by its time, not by its position. A page is full when it
+// has StatementMaxRows rows or more and none of them is older than
+// from; then rows may remain at or before the oldest second of the
+// page, and DrainWindow fetches [from, that second] again. Rows of that
+// boundary second that were already passed on are skipped by id; rows
+// at other seconds are not compared. Each full page moves the upper
+// bound at least one second earlier, so the loop ends.
+//
+// A request with from equal to to is answered with 400 ("Value 'to'
+// must be greater than 'from'"), so a one-second window is fetched as
+// [from-1s, from]. Rows outside [from, to] are skipped.
 //
 // Each transaction is passed to yield once, newest-first; yield reports
 // whether to continue (the [iter.Seq] convention). DrainWindow returns
-// cont=false when yield stopped iteration early, and a non-nil error
-// only when a fetch fails.
-//
-// The seen-id set is bounded to a single second's worth of rows (it is
-// reset whenever the boundary second moves earlier). The only data this
-// cannot reach is more than StatementMaxRows transactions sharing one
-// exact second: there is no API cursor to page within a second, so once
-// the cap's worth of that second is drained the loop guard stops rather
-// than spinning. For a per-account statement that is unreachable in
-// practice.
+// cont=false when yield stopped iteration early. It returns the error
+// of a failed fetch, or a [*StatementOverflowError] when a page holds
+// StatementMaxRows rows of one second: the rows past the cap cannot be
+// fetched, and stopping with an error is better than losing them
+// without one.
 func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transaction) bool) (cont bool, err error) {
-	// seen holds ids already yielded at exactly boundarySecond. Rows at
-	// newer seconds cannot reappear (cursorTo excludes them); rows at
-	// older seconds have not been seen yet — so only the boundary second
-	// needs remembering, and seen resets when that second moves.
-	seen := make(map[string]struct{})
-	var boundarySecond time.Time
-
-	lo := time.Unix(from.Unix(), 0)
-	if to.Unix() < lo.Unix() {
+	lo, hi := from.Unix(), to.Unix()
+	if hi < lo {
 		return true, nil
 	}
-	for cursorTo := time.Unix(to.Unix(), 0); ; {
-		// The bank answers from == to with 400 ("Value 'to' must be
-		// greater than 'from'"), so a one-second window borrows the
-		// second before it; rows from that second are skipped below.
+	// seen holds the ids already passed on at second hi, once hi has
+	// been moved to the oldest second of a full page. Rows newer than
+	// hi are outside the next request, and rows older than hi have not
+	// been seen, so only that one second needs remembering.
+	var seen map[string]struct{}
+	for {
 		reqFrom := lo
-		if reqFrom.Equal(cursorTo) {
-			reqFrom = lo.Add(-time.Second)
+		if reqFrom == hi {
+			reqFrom = lo - 1
 		}
-		chunk, err := fetch(reqFrom, cursorTo)
+		page, err := fetch(time.Unix(reqFrom, 0), time.Unix(hi, 0))
 		if err != nil {
 			return true, err
 		}
-		if len(chunk) == 0 {
-			return true, nil
-		}
+		// A copy, so the fetcher's slice is not reordered.
+		page = slices.Clone(page)
+		slices.SortStableFunc(page, func(a, b Transaction) int {
+			return cmp.Compare(b.Time.Unix(), a.Time.Unix())
+		})
 
-		newly := 0
-		for _, tx := range chunk {
-			if tx.Time.Before(lo) || tx.Time.After(cursorTo) {
+		for _, tx := range page {
+			s := tx.Time.Unix()
+			if s < lo || s > hi {
 				continue
 			}
-			if _, dup := seen[tx.ID]; dup {
-				continue
+			if s == hi {
+				if _, dup := seen[tx.ID]; dup {
+					continue
+				}
 			}
 			if !yield(tx) {
 				return false, nil
 			}
-			newly++
 		}
 
-		// Below the cap: the window is fully drained.
-		if len(chunk) < StatementMaxRows {
+		if len(page) < StatementMaxRows {
 			return true, nil
 		}
-
-		// No progress on a full page means more than the cap share the
-		// boundary second; the remainder is unreachable. Stop.
-		if newly == 0 {
-			return true, nil
-		}
-
-		// Full page: rows may remain at or before the oldest row (chunk
-		// is newest-first, so that is the last). Re-anchor to its second
-		// and remember the ids already emitted there.
-		oldest := chunk[len(chunk)-1].Time.Time
-		if oldest.Before(lo) {
-			// The page reaches past the window, so the whole window
+		oldest := page[len(page)-1].Time.Unix()
+		if oldest < lo {
+			// The page reaches below the window, so all of the window
 			// fitted in it.
 			return true, nil
 		}
-		if !oldest.Equal(boundarySecond) {
-			seen = make(map[string]struct{})
-			boundarySecond = oldest
+		if oldest >= hi || page[0].Time.Unix() == oldest {
+			// A full page within one second: the rest of that second
+			// cannot be paged to. (oldest > hi only if the bank sent
+			// rows past to; fetching again would not move.)
+			return true, &StatementOverflowError{Second: time.Unix(oldest, 0)}
 		}
-		for _, tx := range chunk {
-			if tx.Time.Time.Equal(oldest) {
+
+		seen = make(map[string]struct{})
+		for _, tx := range page {
+			if tx.Time.Unix() == oldest {
 				seen[tx.ID] = struct{}{}
 			}
 		}
-		cursorTo = oldest
+		hi = oldest
 	}
 }

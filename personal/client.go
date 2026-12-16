@@ -165,7 +165,10 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 //
 // On error the transactions fetched before the failure are returned
 // together with the error, so a caller can keep them and resume from
-// the last one.
+// the last one. When one second holds [bank.StatementMaxRows]
+// transactions or more, the rest of that second cannot be fetched and
+// the error matches [bank.ErrStatementOverflow] (see
+// [bank.DrainWindow]).
 //
 // Consecutive windows do not overlap: the API window is inclusive on
 // both ends, so the next window starts a second after the previous one
