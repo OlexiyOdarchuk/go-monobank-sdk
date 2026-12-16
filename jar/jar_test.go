@@ -135,6 +135,55 @@ func TestByShortID_errCodeIn200(t *testing.T) {
 	assert.Equal(t, "NOT_FOUND", apiErr.ErrCode)
 }
 
+func TestByShortID_errCodeIn200WithoutErrText(t *testing.T) {
+	cases := []struct {
+		name     string
+		body     string
+		wantText string
+	}{
+		{"errCode only", `{"errCode":"NOT_FOUND"}`, "jar: 200 NOT_FOUND"},
+		{"empty errText", `{"errCode":"NOT_FOUND","errText":""}`, "jar: 200 NOT_FOUND"},
+		{"null errText", `{"errCode":"NOT_FOUND","errText":null}`, "jar: 200 NOT_FOUND"},
+		{"errText not a string", `{"errCode":"NOT_FOUND","errText":123}`, "jar: 200 NOT_FOUND"},
+		{"errorDescription", `{"errCode":"TMR","errorDescription":"Too many requests"}`, "jar: 200 TMR: Too many requests"},
+		{"other fields", `{"errCode":"NOT_FOUND","longJarId":"longABC123","name":"Bake Sale"}`, "jar: 200 NOT_FOUND"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			c, errNew := jar.New(jar.WithSendBaseURL(srv.URL))
+			require.NoError(t, errNew)
+			info, err := c.ByShortID(context.Background(), "shortXY")
+			assert.Nil(t, info)
+			var apiErr *jar.APIError
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, http.StatusOK, apiErr.StatusCode)
+			assert.Equal(t, tc.body, string(apiErr.Body))
+			// Equal, not Contains: nothing else from the body and no
+			// jar id may reach the error text.
+			assert.Equal(t, tc.wantText, err.Error())
+		})
+	}
+}
+
+func TestByShortID_emptyErrCodeIsSuccess(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"errCode":"","errText":"","name":"Bake Sale","longJarId":"longABC123"}`))
+	}))
+	defer srv.Close()
+
+	c, errNew := jar.New(jar.WithSendBaseURL(srv.URL))
+	require.NoError(t, errNew)
+	info, err := c.ByShortID(context.Background(), "shortXY")
+	require.NoError(t, err)
+	assert.Equal(t, "Bake Sale", info.Name)
+	assert.Equal(t, "longABC123", info.LongJarID)
+}
+
 func TestByShortID_emptyID(t *testing.T) {
 	c, errNew := jar.New()
 	require.NoError(t, errNew)
