@@ -187,15 +187,25 @@ type Option func(*Client)
 
 // WithHTTPClient installs a custom *http.Client (default is an
 // *http.Client with a 15-second timeout). A nil client is ignored, as
-// in [monobank.WithHTTPClient].
+// in [monobank.WithHTTPClient]. The client keeps a copy of h with
+// CheckRedirect replaced, and leaves h unchanged: the jar endpoints do
+// not redirect, so the client does not follow redirects, and a 3xx
+// answer is returned as an [*APIError].
 func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) {
 		if h == nil {
 			return
 		}
-		c.h = h
+		cp := *h
+		cp.CheckRedirect = noRedirect
+		c.h = &cp
 	}
 }
+
+// noRedirect is the CheckRedirect of the client's *http.Client: the
+// jar endpoints do not redirect, so a request stops at the first
+// answer, as in the other clients of the SDK.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // WithAPIBaseURL overrides the base URL for api.monobank.ua. Mainly
 // for tests via httptest.Server. The jar endpoint is public, but a
@@ -230,13 +240,13 @@ type Client struct {
 	allowInsecureBaseURL bool
 }
 
-// New returns a client with a 15-second default timeout. It returns
-// an error when [WithAPIBaseURL] / [WithSendBaseURL] were given an
-// http:// URL on a non-loopback host (override with
-// [WithInsecureBaseURL]).
+// New returns a client with a 15-second default timeout that does not
+// follow redirects. It returns an error when [WithAPIBaseURL] /
+// [WithSendBaseURL] were given an http:// URL on a non-loopback host
+// (override with [WithInsecureBaseURL]).
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
-		h:        &http.Client{Timeout: 15 * time.Second},
+		h:        &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
 		apiBase:  defaultAPIBaseURL,
 		sendBase: defaultSendBaseURL,
 	}

@@ -47,7 +47,10 @@ them.
 
 Clients are configured with functional options. A plain `http://` base URL is refused
 unless the host is loopback or the caller opts in: requests carry tokens and signatures,
-and responses carry balances.
+and responses carry balances. No client follows redirects, because the APIs do not
+redirect: a 3xx answer is an error. A caller's `*http.Client` is copied with its own
+`CheckRedirect`, and the caller's value is left as is; a custom `monobank.HTTPDoer` that
+is not an `*http.Client` keeps its own policy.
 
 The path of a base URL is a prefix for a reverse proxy that routes by it and removes it.
 The request is authorized before the prefix is added, so a corporate signature covers the
