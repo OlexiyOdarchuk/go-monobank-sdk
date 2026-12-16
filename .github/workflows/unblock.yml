@@ -1,0 +1,32 @@
+name: Unblock issues
+
+# Issues that wait for others carry GitHub's "blocked by" links and the
+# `blocked` label. When an issue closes, every issue it blocked loses the
+# label once none of its blockers is open any more, so `blocked` always
+# means "do not start yet".
+on:
+  issues:
+    types: [closed]
+
+permissions:
+  issues: write
+
+jobs:
+  unblock:
+    runs-on: ubuntu-latest
+    steps:
+      - name: remove `blocked` where nothing blocks any more
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CLOSED: ${{ github.event.issue.number }}
+        run: |
+          for n in $(gh api "repos/$REPO/issues/$CLOSED/dependencies/blocking" --jq '.[].number'); do
+            open=$(gh api "repos/$REPO/issues/$n/dependencies/blocked_by" --jq '[.[] | select(.state == "open")] | length')
+            if [ "$open" -eq 0 ]; then
+              gh issue edit "$n" --repo "$REPO" --remove-label blocked
+              echo "#$n unblocked"
+            else
+              echo "#$n still waits for $open issue(s)"
+            fi
+          done
