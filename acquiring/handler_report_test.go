@@ -60,11 +60,12 @@ func TestWebhookHandler_reportsRejectedDeliveries(t *testing.T) {
 		{"no timestamp", signer.Request(t, http.MethodPost, "/webhook", body("")), http.StatusUnauthorized, func(err error) bool {
 			return errors.Is(err, ErrWebhookNoTimestamp)
 		}},
-		{"too large", signer.Request(t, http.MethodPost, "/webhook", bytes.Repeat([]byte("x"), 4097)), http.StatusRequestEntityTooLarge, func(err error) bool {
-			var mbe *http.MaxBytesError
+		{"too large", signer.Request(t, http.MethodPost, "/webhook", bytes.Repeat([]byte("x"), 4097)),
+			http.StatusRequestEntityTooLarge, func(err error) bool {
+				var mbe *http.MaxBytesError
 
-			return errors.As(err, &mbe)
-		}},
+				return errors.As(err, &mbe)
+			}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

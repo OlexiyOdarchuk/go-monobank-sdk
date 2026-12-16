@@ -27,7 +27,11 @@ func TestWebhookHandler_recheckWithKeyFetchedAfterArrival(t *testing.T) {
 	var events int
 	h, err := NewWebhookHandler(context.Background(), WebhookHandlerOptions{
 		Keys: prov, OnError: log.add,
-		OnEvent: func(context.Context, *InvoiceStatusResponse) error { events++; return nil },
+		OnEvent: func(context.Context, *InvoiceStatusResponse) error {
+			events++
+
+			return nil
+		},
 	})
 	require.NoError(t, err)
 	require.NoError(t, h.Warm(context.Background()))

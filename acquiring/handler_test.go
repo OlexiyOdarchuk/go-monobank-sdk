@@ -206,6 +206,7 @@ func TestWebhookHandler_dedupDeliversEachState(t *testing.T) {
 		Dedup: acquiring.NewMemoryDeduper(16),
 		OnEvent: func(_ context.Context, inv *acquiring.InvoiceStatusResponse) error {
 			got = append(got, string(inv.Status)+"/"+inv.FinalAmount.String())
+
 			return nil
 		},
 	})

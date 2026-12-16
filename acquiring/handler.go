@@ -359,14 +359,15 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.verify(r.Context(), mark, key, body, xSign); err != nil {
-		// err already names the package.
-		h.reportError(fmt.Errorf("rejected delivery: %w", err))
-		if errors.Is(err, errNotRechecked) {
+	if verr := h.verify(r.Context(), mark, key, body, xSign); verr != nil {
+		// verr already names the package.
+		h.reportError(fmt.Errorf("rejected delivery: %w", verr))
+		if errors.Is(verr, errNotRechecked) {
 			http.Error(w, "key not confirmed, retry later", http.StatusServiceUnavailable)
+
 			return
 		}
-		if errors.Is(err, ErrWebhookStale) {
+		if errors.Is(verr, ErrWebhookStale) {
 			http.Error(w, "stale webhook", http.StatusUnauthorized)
 			return
 		}
@@ -427,30 +428,7 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 
 		return
 	}
-	st, err := dedup.Claim(r.Context(), dkey)
-	if err != nil {
-		// Fail closed: a retry from Mono later is better than a second
-		// run of a payment event.
-		h.reportError(fmt.Errorf("acquiring: dedup check: %w", err))
-		http.Error(w, "dedup check failed", http.StatusInternalServerError)
-
-		return
-	}
-	switch st {
-	case ClaimAcquired:
-	case ClaimDone:
-		w.WriteHeader(http.StatusOK)
-
-		return
-	case ClaimBusy:
-		h.reportError(errors.New("acquiring: delivery is being processed elsewhere"))
-		http.Error(w, "delivery in progress", http.StatusServiceUnavailable)
-
-		return
-	default:
-		h.reportError(fmt.Errorf("acquiring: dedup check: unknown claim state %d", st))
-		http.Error(w, "dedup check failed", http.StatusInternalServerError)
-
+	if !h.claim(w, r, dedup, dkey) {
 		return
 	}
 
@@ -483,6 +461,34 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 		}
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// claim claims key in dedup. It returns true when the caller now holds
+// the key and runs OnEvent; otherwise it has answered the request.
+func (h *WebhookHandler) claim(w http.ResponseWriter, r *http.Request, dedup ClaimDeduper, key string) bool {
+	st, err := dedup.Claim(r.Context(), key)
+	if err != nil {
+		// Fail closed: a retry from Mono later is better than a second
+		// run of a payment event.
+		h.reportError(fmt.Errorf("acquiring: dedup check: %w", err))
+		http.Error(w, "dedup check failed", http.StatusInternalServerError)
+
+		return false
+	}
+	switch st {
+	case ClaimAcquired:
+		return true
+	case ClaimDone:
+		w.WriteHeader(http.StatusOK)
+	case ClaimBusy:
+		h.reportError(errors.New("acquiring: delivery is being processed elsewhere"))
+		http.Error(w, "delivery in progress", http.StatusServiceUnavailable)
+	default:
+		h.reportError(fmt.Errorf("acquiring: dedup check: unknown claim state %d", st))
+		http.Error(w, "dedup check failed", http.StatusInternalServerError)
+	}
+
+	return false
 }
 
 // releaseClaim drops a claim whose OnEvent did not succeed, detached

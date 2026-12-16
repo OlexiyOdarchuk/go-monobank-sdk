@@ -457,30 +457,7 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 
 		return
 	}
-	st, err := dedup.Claim(r.Context(), id)
-	if err != nil {
-		// Fail closed: a retry from Mono later is better than a second
-		// run of a payment event.
-		h.reportError(fmt.Errorf("webhook: dedup check: %w", err))
-		http.Error(w, "dedup check failed", http.StatusInternalServerError)
-
-		return
-	}
-	switch st {
-	case ClaimAcquired:
-	case ClaimDone:
-		w.WriteHeader(http.StatusOK)
-
-		return
-	case ClaimBusy:
-		h.reportError(errors.New("webhook: delivery is being processed elsewhere"))
-		http.Error(w, "delivery in progress", http.StatusServiceUnavailable)
-
-		return
-	default:
-		h.reportError(fmt.Errorf("webhook: dedup check: unknown claim state %d", st))
-		http.Error(w, "dedup check failed", http.StatusInternalServerError)
-
+	if !h.claim(w, r, dedup, id) {
 		return
 	}
 
@@ -514,6 +491,34 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 		}
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// claim claims id in dedup. It returns true when the caller now holds
+// the id and runs OnEvent; otherwise it has answered the request.
+func (h *Handler) claim(w http.ResponseWriter, r *http.Request, dedup ClaimDeduper, id string) bool {
+	st, err := dedup.Claim(r.Context(), id)
+	if err != nil {
+		// Fail closed: a retry from Mono later is better than a second
+		// run of a payment event.
+		h.reportError(fmt.Errorf("webhook: dedup check: %w", err))
+		http.Error(w, "dedup check failed", http.StatusInternalServerError)
+
+		return false
+	}
+	switch st {
+	case ClaimAcquired:
+		return true
+	case ClaimDone:
+		w.WriteHeader(http.StatusOK)
+	case ClaimBusy:
+		h.reportError(errors.New("webhook: delivery is being processed elsewhere"))
+		http.Error(w, "delivery in progress", http.StatusServiceUnavailable)
+	default:
+		h.reportError(fmt.Errorf("webhook: dedup check: unknown claim state %d", st))
+		http.Error(w, "dedup check failed", http.StatusInternalServerError)
+	}
+
+	return false
 }
 
 // releaseClaim drops a claim whose OnEvent did not succeed, detached

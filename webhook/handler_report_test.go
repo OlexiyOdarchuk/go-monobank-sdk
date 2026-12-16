@@ -39,11 +39,12 @@ func TestHandler_reportsRejectedDeliveries(t *testing.T) {
 		{"bad signature", signedPOST(tampered, testWebhookSign, testServerKeyID), http.StatusUnauthorized, func(err error) bool {
 			return errors.Is(err, ErrBadSignature)
 		}},
-		{"too large", signedPOST(strings.Repeat(marker, 1000), testWebhookSign, testServerKeyID), http.StatusRequestEntityTooLarge, func(err error) bool {
-			var mbe *http.MaxBytesError
+		{"too large", signedPOST(strings.Repeat(marker, 1000), testWebhookSign, testServerKeyID),
+			http.StatusRequestEntityTooLarge, func(err error) bool {
+				var mbe *http.MaxBytesError
 
-			return errors.As(err, &mbe)
-		}},
+				return errors.As(err, &mbe)
+			}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
