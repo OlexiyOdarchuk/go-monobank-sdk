@@ -67,32 +67,47 @@
    `retract v2.X.Y` у `go.mod` із коротким коментарем у тому ж
    commit-і, що готує реліз.
 
-### Коміт і CI
+### PR і CI
 
-6. **Коміт**:
+6. **Реліз-коміт — через PR**. `main` захищена: прямий push у неї
+   відхиляється, зокрема й для адміністраторів.
 
    ```bash
-   git add CHANGELOG.md README.md README.en.md ...
+   git fetch origin
+   git switch -c docs/release-vX.Y.Z origin/main
+   git add CHANGELOG.md README.md README.en.md SECURITY.md ...
    git commit -m "Release vX.Y.Z"
-   git push origin main
+   git push -u origin docs/release-vX.Y.Z
+   gh pr create --base main
    ```
 
-7. **Дочекатися зеленого CI на main**. **НЕ** тегати раніше — навіть
-   якщо тести проходять локально. CI збирає кожен модуль окремо
-   (`GOWORK=off`) на найсвіжішому патчі Go 1.26.x і проганяє ще
-   race-stress (10×) та govulncheck; CodeQL — окремий workflow.
-   Дочекатися всіх job-ів, а не лише першого.
+7. **Злити PR після зеленого CI і дочекатися зеленого CI на
+   merge-коміті**. Для злиття GitHub вимагає `test (1.26.x)`,
+   `race-stress (10x)` та `analyze (go)`; govulncheck не обов'язковий,
+   його результат прочитати окремо. CI збирає кожен модуль окремо
+   (`GOWORK=off`) на найсвіжішому патчі Go 1.26.x, CodeQL — окремий
+   workflow.
 
    ```bash
-   gh run watch --exit-status
+   gh pr checks N --watch                 # N — номер PR
+   gh pr merge N --merge
+   sha=$(gh pr view N --json mergeCommit --jq .mergeCommit.oid)
+   gh run list --commit "$sha"            # два прогони: CI і CodeQL
+   gh run watch <run-id> --exit-status    # кожен із них
    ```
+
+   Поки ці прогони не завершилися, не зливати інші PR: новий push у
+   `main` скасовує прогін попереднього.
 
 ### Тег
 
-8. **Тільки після зеленого CI** на main — signed tag:
+8. **Тільки після зеленого CI на merge-коміті** — анотований
+   (непідписаний) тег саме на нього, а не на коміт із гілки PR. **НЕ**
+   тегати раніше, навіть якщо тести проходять локально чи на PR.
 
    ```bash
-   git tag -a vX.Y.Z -m "vX.Y.Z"
+   git fetch origin
+   git tag -a vX.Y.Z -m "vX.Y.Z" "$sha"
    git push origin vX.Y.Z
    ```
 
