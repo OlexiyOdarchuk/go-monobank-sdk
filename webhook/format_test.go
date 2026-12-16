@@ -28,8 +28,8 @@ func TestResponseMasksAccountAndTransaction(t *testing.T) {
 			out = append(out, fmt.Sprintf(verb, v))
 		}
 		var buf bytes.Buffer
-		slog.New(slog.NewJSONHandler(&buf, nil)).Info("event", "ev", v)
-		slog.New(slog.NewTextHandler(&buf, nil)).Info("event", "ev", v)
+		slog.New(slog.NewJSONHandler(&buf, noTime)).Info("event", "ev", v)
+		slog.New(slog.NewTextHandler(&buf, noTime)).Info("event", "ev", v)
 		out = append(out, buf.String())
 	}
 	all := strings.Join(out, "\n")
@@ -47,3 +47,12 @@ func TestResponseMasksAccountAndTransaction(t *testing.T) {
 		t.Errorf("json = %s, %v", b, err)
 	}
 }
+
+// noTime drops the timestamp, whose digits could match a short value
+// the test looks for.
+var noTime = &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
+}}

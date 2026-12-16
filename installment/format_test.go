@@ -29,8 +29,8 @@ func printedAll(v any) string {
 		}
 	}
 	var buf bytes.Buffer
-	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "v", v)
-	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "v", v)
+	slog.New(slog.NewJSONHandler(&buf, noTime)).Info("x", "v", v)
+	slog.New(slog.NewTextHandler(&buf, noTime)).Info("x", "v", v)
 	return strings.Join(append(out, buf.String()), "\n")
 }
 
@@ -156,3 +156,12 @@ func TestAPIErrorKeepsOnlyTheMessage(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, e.StatusCode)
 	assert.Equal(t, "tr-9", e.TraceID)
 }
+
+// noTime drops the timestamp, whose digits could match a short value
+// the test looks for.
+var noTime = &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
+}}

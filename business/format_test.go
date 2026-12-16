@@ -67,8 +67,8 @@ func TestSalaryRegistryStatusMasksDeclineReason(t *testing.T) {
 		Status: business.RegistryFailed, UpdatedAt: "2026-12-01T10:00:00Z", DeclineReason: reason,
 	}
 	var buf bytes.Buffer
-	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "st", st, "ptr", &st)
-	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "st", st)
+	slog.New(slog.NewJSONHandler(&buf, noTime)).Info("x", "st", st, "ptr", &st)
+	slog.New(slog.NewTextHandler(&buf, noTime)).Info("x", "st", st)
 	logged := buf.String()
 	if strings.Contains(logged, "Іваненко") {
 		t.Errorf("log contains the reason: %s", logged)
@@ -88,3 +88,12 @@ func TestFormatMasksContact(t *testing.T) {
 		t.Errorf("fmt printed personal data:\n%s", out)
 	}
 }
+
+// noTime drops the timestamp, whose digits could match a short value
+// the test looks for.
+var noTime = &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
+}}
