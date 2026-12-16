@@ -3,6 +3,7 @@ package business
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -20,9 +21,26 @@ import (
 //
 // Two traps are handled explicitly. slog does not reach through a
 // slice to the element's LogValuer, so every slice of a redacting type
-// has a named type of its own; and it does not reach through a struct
-// field either, so every wrapper reduces its payload to counts and
-// already-redacted groups rather than nesting raw values.
+// has a named type of its own, logged as a group keyed by index (see
+// listValue); and it does not reach through a struct field either, so
+// every wrapper reduces its payload to counts and already-redacted
+// groups rather than nesting raw values.
+
+// listValue renders a list of n masked values as a group keyed by
+// index ("0", "1", ...). slog has no list kind, and a []slog.Value
+// passed as slog.AnyValue reaches the handler as an opaque value: the
+// JSON handler encodes each element's unexported fields as {}, so the
+// masked view would be lost. A group is a kind every handler encodes
+// and ReplaceAttr can see into. Like any empty group, an empty list is
+// left out of the record.
+func listValue(n int, at func(i int) slog.Value) slog.Value {
+	attrs := make([]slog.Attr, n)
+	for i := range attrs {
+		attrs[i] = slog.Attr{Key: strconv.Itoa(i), Value: at(i)}
+	}
+
+	return slog.GroupValue(attrs...)
+}
 
 // maskName keeps the first character and stars out the rest, leaving
 // the length visible without naming the person.
@@ -78,11 +96,7 @@ type Accounts []Account
 
 // LogValue implements [slog.LogValuer] for the slice.
 func (as Accounts) LogValue() slog.Value {
-	vals := make([]slog.Value, len(as))
-	for i := range as {
-		vals[i] = as[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer]. A payroll contact is a named
@@ -111,11 +125,7 @@ type Contacts []Contact
 
 // LogValue implements [slog.LogValuer] for the slice.
 func (cs Contacts) LogValue() slog.Value {
-	vals := make([]slog.Value, len(cs))
-	for i := range cs {
-		vals[i] = cs[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(cs), func(i int) slog.Value { return cs[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer].
@@ -176,11 +186,7 @@ type SalaryRecipients []SalaryRecipient
 
 // LogValue implements [slog.LogValuer] for the slice.
 func (rs SalaryRecipients) LogValue() slog.Value {
-	vals := make([]slog.Value, len(rs))
-	for i := range rs {
-		vals[i] = rs[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(rs), func(i int) slog.Value { return rs[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer]. A registry is a whole payroll
@@ -242,11 +248,7 @@ type StatementItems []StatementItem
 
 // LogValue implements [slog.LogValuer] for the slice.
 func (ss StatementItems) LogValue() slog.Value {
-	vals := make([]slog.Value, len(ss))
-	for i := range ss {
-		vals[i] = ss[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(ss), func(i int) slog.Value { return ss[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer].
@@ -324,11 +326,7 @@ type BatchAttributes []BatchAttribute
 
 // LogValue implements [slog.LogValuer] for the slice.
 func (as BatchAttributes) LogValue() slog.Value {
-	vals := make([]slog.Value, len(as))
-	for i := range as {
-		vals[i] = as[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer]. Identification is the
@@ -349,11 +347,7 @@ type BatchEmployees []BatchEmployee
 
 // LogValue implements [slog.LogValuer] for the slice.
 func (es BatchEmployees) LogValue() slog.Value {
-	vals := make([]slog.Value, len(es))
-	for i := range es {
-		vals[i] = es[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(es), func(i int) slog.Value { return es[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer].
@@ -398,11 +392,7 @@ type FailedEmployees []FailedEmployee
 
 // LogValue implements [slog.LogValuer] for the slice.
 func (es FailedEmployees) LogValue() slog.Value {
-	vals := make([]slog.Value, len(es))
-	for i := range es {
-		vals[i] = es[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(es), func(i int) slog.Value { return es[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer]. The per-batch and overall
