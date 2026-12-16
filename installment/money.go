@@ -6,6 +6,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // Money is an exact UAH amount used in installment payloads.
@@ -38,8 +40,10 @@ type Money struct {
 	Kopecks int64
 }
 
-// ErrInvalidMoney is returned by [Money.UnmarshalJSON] when the wire
-// value cannot be parsed as a non-negative decimal number.
+// ErrInvalidMoney is returned by [Money.UnmarshalJSON], and by the
+// methods that decode a response with an amount in it, when the value
+// is not a decimal amount of hryvnias and whole kopecks that fits in
+// int64.
 var ErrInvalidMoney = errors.New("installment: invalid money value")
 
 // NewMoney builds a [Money] from integer (hryvnia, kopecks) parts.
@@ -108,100 +112,78 @@ func (m Money) MarshalJSON() ([]byte, error) {
 	return []byte(m.String()), nil
 }
 
-// UnmarshalJSON accepts both JSON numbers (2499.99, 100, 1.5) and
-// JSON strings ("2499.99") so the decoder is forward-compatible
-// with whatever wire shape Mono ships. Decoding is exact — the
-// kopecks count is derived from string digits, not from float64.
+// UnmarshalJSON accepts an amount of hryvnias as a JSON number
+// (2499.99, 100, 1.5) or as a JSON string holding the same text
+// ("2499.99"). Decoding is exact: the kopecks are read from the decimal
+// digits, not through float64. null and "" decode as zero.
 //
-// Returns [ErrInvalidMoney] when the value is not a valid decimal.
+// The text is an optional minus sign, digits, and optionally a point
+// followed by digits. An amount is never rounded: a digit other than 0
+// after the second decimal (1.005) is an error, while trailing zeros
+// (1.500) are not.
+//
+// Returns [ErrInvalidMoney] for anything else, including exponent
+// notation and an amount whose kopecks do not fit in int64. m is then
+// left unchanged.
 func (m *Money) UnmarshalJSON(data []byte) error {
-	s := strings.TrimSpace(string(data))
-	if s == "null" || s == "" {
-		m.Kopecks = 0
-		return nil
-	}
-	// Strip optional quotes (some endpoints ship money as a string).
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		s = s[1 : len(s)-1]
+	s, err := rawScalar(data)
+	if err != nil {
+		return fmt.Errorf("%w: %q: malformed JSON string", ErrInvalidMoney, redact.Snippet(data, invalidMoneySnippetBytes))
 	}
 	if s == "" {
 		m.Kopecks = 0
+
 		return nil
 	}
 	k, err := parseDecimalKopecks(s)
 	if err != nil {
-		return fmt.Errorf("%w: %q: %v", ErrInvalidMoney, s, err)
+		return fmt.Errorf("%w: %q: %w", ErrInvalidMoney, redact.Snippet([]byte(s), invalidMoneySnippetBytes), err)
 	}
 	m.Kopecks = k
+
 	return nil
 }
 
-// parseDecimalKopecks parses "-2499.99", "2499", "2499.9", ".05" etc.
-// into kopecks WITHOUT going through float64.
+// invalidMoneySnippetBytes bounds how much of a rejected value the
+// decode error quotes.
+const invalidMoneySnippetBytes = 64
+
+// parseDecimalKopecks parses "-2499.99", "2499", "2499.9" and the like
+// into kopecks.
 func parseDecimalKopecks(s string) (int64, error) {
-	neg := false
-	switch {
-	case s[0] == '+':
-		s = s[1:]
-	case s[0] == '-':
-		neg = true
-		s = s[1:]
+	unsigned, neg := strings.CutPrefix(s, "-")
+	whole, frac, hasPoint := strings.Cut(unsigned, ".")
+	if !isDigits(whole) || (hasPoint && !isDigits(frac)) {
+		return 0, errors.New("not a decimal number")
 	}
-	if s == "" {
-		return 0, errors.New("empty number")
-	}
-	dot := strings.IndexByte(s, '.')
-	var hrPart, kopPart string
-	if dot < 0 {
-		hrPart = s
-	} else {
-		hrPart = s[:dot]
-		kopPart = s[dot+1:]
-	}
-	if hrPart == "" {
-		hrPart = "0"
-	}
-	var hr int64
-	if hrPart != "" {
-		v, err := strconv.ParseInt(hrPart, 10, 64)
-		if err != nil {
-			return 0, err
+	if len(frac) > 2 {
+		if strings.Trim(frac[2:], "0") != "" {
+			return 0, errors.New("more than 2 decimal places")
 		}
-		hr = v
+		frac = frac[:2]
 	}
-	var kop int64
-	if kopPart != "" {
-		// Pad / truncate to exactly 2 digits.
-		switch {
-		case len(kopPart) == 1:
-			kopPart += "0"
-		case len(kopPart) > 2:
-			// Round half away from zero.
-			rest := kopPart[2:]
-			kopPart = kopPart[:2]
-			if rest[0] >= '5' {
-				k, err := strconv.ParseInt(kopPart, 10, 64)
-				if err != nil {
-					return 0, err
-				}
-				kop = k + 1
-				kopPart = ""
-			}
-		}
-		if kopPart != "" {
-			k, err := strconv.ParseInt(kopPart, 10, 64)
-			if err != nil {
-				return 0, err
-			}
-			kop = k
-		}
-	}
-	if hr < 0 {
-		return 0, errors.New("hryvnia part must not have its own sign")
-	}
-	total := hr*100 + kop
+
+	// With the fraction padded to two digits the text spells the amount
+	// in kopecks, so ParseInt range-checks the hryvnias, the shift, the
+	// fraction and the sign at once, math.MinInt64 included.
+	digits := whole + frac + "00"[len(frac):]
 	if neg {
-		total = -total
+		digits = "-" + digits
 	}
-	return total, nil
+	k, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		return 0, errors.New("out of range")
+	}
+
+	return k, nil
+}
+
+func isDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+
+	return s != ""
 }
