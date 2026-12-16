@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // Standard base URLs for the three installment environments.
@@ -103,7 +105,10 @@ const MaxPDFResponseBytes = 50 << 20
 const MaxResponseBytes = MaxPDFResponseBytes
 
 // APIError is the server-error shape (response body
-// {"message": "..."}).
+// {"message": "..."}). Message holds that field only; for a JSON body
+// without it Message is empty, and for a body that is not JSON (a
+// gateway page) it holds the first 64 bytes on one line. TraceID is
+// the Trace-Id response header, the reference to give support.
 type APIError struct {
 	StatusCode int
 	Message    string `json:"message"`
@@ -112,10 +117,14 @@ type APIError struct {
 
 // Error implements error.
 func (e *APIError) Error() string {
-	if e.TraceID != "" {
-		return fmt.Sprintf("installment: %d: %s (trace=%s)", e.StatusCode, e.Message, e.TraceID)
+	msg := fmt.Sprintf("installment: %d", e.StatusCode)
+	if e.Message != "" {
+		msg += ": " + e.Message
 	}
-	return fmt.Sprintf("installment: %d: %s", e.StatusCode, e.Message)
+	if e.TraceID != "" {
+		msg += " (trace=" + e.TraceID + ")"
+	}
+	return msg
 }
 
 // Option is a functional option for [New].
@@ -165,10 +174,13 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 
 // Client is the installment API client. Build one via [New].
 type Client struct {
-	h                    *http.Client
-	baseURL              string
-	storeID              string
-	secret               []byte
+	h       *http.Client
+	baseURL string
+	storeID string
+	// secret is behind a pointer to a string because fmt prints such
+	// a pointer as an address for every verb, also where the Client
+	// is printed as a plain value without its methods.
+	secret               *string
 	allowInsecureBaseURL bool
 }
 
@@ -201,7 +213,7 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 		h:       &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
 		baseURL: BaseURLProduction,
 		storeID: storeID,
-		secret:  []byte(secret),
+		secret:  &secret,
 	}
 	for _, o := range opts {
 		o(c)
@@ -244,6 +256,23 @@ func (c *Client) LogValue() slog.Value {
 	)
 }
 
+// String returns the store id and base URL, with the secret masked.
+func (c *Client) String() string { return redact.String(c.LogValue()) }
+
+// GoString returns the same masked form as [Client.String].
+func (c *Client) GoString() string { return c.String() }
+
+// Format prints the masked form of [Client.String] for every verb.
+func (c *Client) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
+
+// key returns the HMAC key, or nil for a Client not built by [New].
+func (c *Client) key() []byte {
+	if c.secret == nil {
+		return nil
+	}
+	return []byte(*c.secret)
+}
+
 // Sign computes base64(HMAC-SHA256(body, secret)). Exported for
 // tests and for verifying incoming callback requests (the signature
 // in the signature header is computed the same way).
@@ -259,7 +288,7 @@ func (c *Client) LogValue() slog.Value {
 // documented — because two requests with identical bodies produce
 // identical signatures.
 func (c *Client) Sign(body []byte) string {
-	mac := hmac.New(sha256.New, c.secret)
+	mac := hmac.New(sha256.New, c.key())
 	mac.Write(body)
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
@@ -380,11 +409,23 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	return respBody, nil
 }
 
+// apiErrorSnippetBytes bounds the part of a non-JSON error body kept in
+// [APIError.Message].
+const apiErrorSnippetBytes = 64
+
+// decodeAPIError keeps only the documented "message" of a JSON error
+// body: anything else in it can be request data the server echoed
+// back. A body that is not JSON (a gateway or proxy page) is reduced
+// to a short single-line snippet.
 func decodeAPIError(resp *http.Response, body []byte) error {
 	e := &APIError{StatusCode: resp.StatusCode, TraceID: resp.Header.Get("Trace-Id")}
-	_ = json.Unmarshal(body, e)
-	if e.Message == "" {
-		e.Message = string(body)
+	var parsed struct {
+		Message string `json:"message"`
 	}
+	if err := json.Unmarshal(body, &parsed); err == nil {
+		e.Message = parsed.Message
+		return e
+	}
+	e.Message = redact.Snippet(body, apiErrorSnippetBytes)
 	return e
 }
