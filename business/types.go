@@ -2,7 +2,10 @@ package business
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
+	"strconv"
 
 	"github.com/vtopc/epoch"
 
@@ -24,8 +27,9 @@ const (
 // Account is one of the company's IBAN-addressed accounts. Currency is the
 // ISO-4217 numeric code (980 = UAH, 840 = USD, 978 = EUR). Balance is in
 // units of that currency (not coins) — corp-api represents money as a
-// decimal number, so this is float64. Use [Account.BalanceMoney] for a
-// typed [money.Money] (round-tripped by multiplying by 100).
+// decimal number, so this is float64. For a typed [money.Money] use
+// [Account.BalanceMoneyChecked], which converts exactly or returns an
+// error, or [Account.BalanceMoney], which rounds.
 type Account struct {
 	IBAN     string  `json:"iban"`
 	Currency int     `json:"currency"`
@@ -43,6 +47,18 @@ func (a Account) BalanceMoney() money.Money {
 	return money.New(int64(math.Round(a.Balance*scale)), code)
 }
 
+// BalanceMoneyChecked returns Balance as a [money.Money] in minor
+// units, converted without rounding. It returns an error instead of a
+// guess: [ErrUnknownCurrency] for a currency the SDK has no number of
+// decimals for, an error when Balance has more fraction digits than
+// the currency (1.005 UAH), and an error wrapping [money.ErrOverflow]
+// when Balance is too large for a float64 to hold every minor unit
+// exactly (2^52 minor units, about 45 trillion UAH), because past that
+// two balances the bank tells apart can decode to the same float64.
+func (a Account) BalanceMoneyChecked() (money.Money, error) {
+	return exactMoney(a.Balance, currency.Code(a.Currency))
+}
+
 // BalancePoint is a single day's balance from the account-history series.
 type BalancePoint struct {
 	Date    string  `json:"date"` // YYYY-MM-DD
@@ -58,6 +74,43 @@ type BalancePoint struct {
 func (b BalancePoint) Money(code currency.Code) money.Money {
 	scale := float64(code.MinorPerMajor())
 	return money.New(int64(math.Round(b.Balance*scale)), code)
+}
+
+// MoneyChecked is [BalancePoint.Money] that converts without rounding
+// and returns an error instead of a guess, as
+// [Account.BalanceMoneyChecked] does.
+func (b BalancePoint) MoneyChecked(code currency.Code) (money.Money, error) {
+	return exactMoney(b.Balance, code)
+}
+
+// ErrUnknownCurrency is returned by [Account.BalanceMoneyChecked] and
+// [BalancePoint.MoneyChecked] for a currency whose number of decimals
+// the SDK does not know, so that a balance is not scaled by a guess.
+var ErrUnknownCurrency = errors.New("business: currency with an unknown number of decimals")
+
+// exactMoney converts a balance decoded from a JSON number to minor
+// units. Below 2^52 minor units neighbouring float64 values are less
+// than one minor unit apart, so the shortest decimal that reads back as
+// major is the decimal the bank sent, as long as that had no more
+// fraction digits than the currency allows; ParseMajor rejects one that
+// had more.
+func exactMoney(major float64, code currency.Code) (money.Money, error) {
+	if _, known := currency.FromAlpha3(code.String()); !known {
+		return money.Money{}, fmt.Errorf("%w: %d", ErrUnknownCurrency, int(code))
+	}
+	if math.IsNaN(major) || math.IsInf(major, 0) {
+		return money.Money{}, fmt.Errorf("business: balance %v is not a number", major)
+	}
+	if math.Abs(major)*float64(code.MinorPerMajor()) >= 1<<52 {
+		return money.Money{}, fmt.Errorf("%w: balance %v %s is past the range a float64 holds exactly",
+			money.ErrOverflow, major, code)
+	}
+	m, err := money.ParseMajor(strconv.FormatFloat(major, 'f', -1, 64), code)
+	if err != nil {
+		return money.Money{}, fmt.Errorf("business: balance: %w", err)
+	}
+
+	return m, nil
 }
 
 // Contact is a row from the salary-contacts directory.
