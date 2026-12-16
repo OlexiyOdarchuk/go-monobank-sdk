@@ -30,6 +30,7 @@ func (r ValidateClientResponse) LogValue() slog.Value {
 	if r.Client != nil {
 		attrs = append(attrs, slog.Any("client", *r.Client))
 	}
+
 	return slog.GroupValue(attrs...)
 }
 
@@ -54,6 +55,7 @@ func (r CreateOrderRequest) LogValue() slog.Value {
 	if r.AdditionalParams != nil {
 		attrs = append(attrs, slog.Any("additional_params", *r.AdditionalParams))
 	}
+
 	return slog.GroupValue(attrs...)
 }
 
@@ -104,6 +106,7 @@ func lastFour(m string) string {
 	if len(m) <= 4 {
 		return "****"
 	}
+
 	return "****" + m[len(m)-4:]
 }
 
@@ -146,6 +149,7 @@ func (e Expansion) LogValue() slog.Value {
 			slog.String("credit_amount", e.Bank.CreditAmount.String()),
 		))
 	}
+
 	return slog.GroupValue(append(attrs,
 		slog.Int("sign_len", len(e.Sign)),
 		slog.Int("stamp_len", len(e.Stamp)),
@@ -167,6 +171,7 @@ func (c Customer) LogValue() slog.Value {
 	if c.Document != nil {
 		attrs = append(attrs, slog.Any("document", *c.Document))
 	}
+
 	return slog.GroupValue(attrs...)
 }
 

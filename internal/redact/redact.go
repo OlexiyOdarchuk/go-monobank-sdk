@@ -31,6 +31,7 @@ func Format(f fmt.State, _ rune, v slog.Value) {
 func String(v slog.Value) string {
 	var b strings.Builder
 	write(&b, v)
+
 	return b.String()
 }
 
@@ -58,6 +59,7 @@ func write(b *strings.Builder, v slog.Value) {
 				write(b, e)
 			}
 			b.WriteByte(']')
+
 			return
 		}
 		fmt.Fprint(b, v.Any())
@@ -72,6 +74,7 @@ func Secret(s string) string {
 	if s == "" {
 		return ""
 	}
+
 	return Mask
 }
 
@@ -86,6 +89,7 @@ func Name(name string) string {
 		return "*"
 	}
 	r, _ := utf8.DecodeRuneInString(name)
+
 	return string(r) + strings.Repeat("*", n-1)
 }
 
@@ -102,6 +106,7 @@ func IBAN(iban string) string {
 	if len(iban) <= 6 {
 		return Mask
 	}
+
 	return iban[:2] + Mask + iban[len(iban)-4:]
 }
 
@@ -114,6 +119,7 @@ func PAN(pan string) string {
 	if len(pan) < 13 {
 		return Mask
 	}
+
 	return pan[:6] + Mask + pan[len(pan)-4:]
 }
 
@@ -125,6 +131,7 @@ func Phone(phone string) string {
 	if len(phone) <= 4 {
 		return Mask
 	}
+
 	return Mask + phone[len(phone)-2:]
 }
 
@@ -138,6 +145,7 @@ func Email(email string) string {
 		return Mask
 	}
 	r, _ := utf8.DecodeRuneInString(email)
+
 	return string(r) + Mask + email[at:]
 }
 
@@ -155,6 +163,7 @@ func URL(raw string) string {
 	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		out += "/" + Mask
 	}
+
 	return out
 }
 
@@ -170,10 +179,12 @@ func Snippet(b []byte, n int) string {
 		if r < 0x20 || r == 0x7f {
 			return ' '
 		}
+
 		return r
 	}, strings.ToValidUTF8(string(b), ""))
 	if cut {
 		s += "…"
 	}
+
 	return s
 }

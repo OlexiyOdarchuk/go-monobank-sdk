@@ -24,6 +24,7 @@ func printedAll(v any) string {
 	var buf bytes.Buffer
 	slog.New(slog.NewJSONHandler(&buf, noTime)).Info("x", "v", v)
 	slog.New(slog.NewTextHandler(&buf, noTime)).Info("x", "v", v)
+
 	return strings.Join(append(out, buf.String()), "\n")
 }
 
@@ -93,5 +94,6 @@ var noTime = &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr
 	if len(groups) == 0 && a.Key == slog.TimeKey {
 		return slog.Attr{}
 	}
+
 	return a
 }}

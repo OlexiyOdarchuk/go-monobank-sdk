@@ -124,6 +124,7 @@ func (e *APIError) Error() string {
 	if e.TraceID != "" {
 		msg += " (trace=" + e.TraceID + ")"
 	}
+
 	return msg
 }
 
@@ -270,6 +271,7 @@ func (c *Client) key() []byte {
 	if c.secret == nil {
 		return nil
 	}
+
 	return []byte(*c.secret)
 }
 
@@ -424,6 +426,7 @@ func decodeAPIError(resp *http.Response, body []byte) error {
 	}
 	if err := json.Unmarshal(body, &parsed); err == nil {
 		e.Message = parsed.Message
+
 		return e
 	}
 	e.Message = redact.Snippet(body, apiErrorSnippetBytes)

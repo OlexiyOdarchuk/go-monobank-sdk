@@ -162,6 +162,7 @@ func (r SyncPaymentRequest) LogValue() slog.Value {
 	if r.GooglePay != nil {
 		attrs = append(attrs, slog.Any("googlePay", *r.GooglePay))
 	}
+
 	return slog.GroupValue(attrs...)
 }
 
@@ -219,6 +220,7 @@ func (i InvoiceStatusResponse) LogValue() slog.Value {
 	if i.WalletData != nil {
 		attrs = append(attrs, slog.Any("walletData", *i.WalletData))
 	}
+
 	return slog.GroupValue(attrs...)
 }
 

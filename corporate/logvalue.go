@@ -43,6 +43,7 @@ func (d Document) LogValue() slog.Value {
 	for i := range d.Signers {
 		signers[i] = d.Signers[i].LogValue()
 	}
+
 	return slog.GroupValue(
 		slog.String("name", redact.Name(d.Name)),
 		slog.String("hash", d.Hash),
@@ -63,6 +64,7 @@ func documentValues(docs []Document) []slog.Value {
 	for i := range docs {
 		vals[i] = docs[i].LogValue()
 	}
+
 	return vals
 }
 
@@ -72,6 +74,7 @@ func (r SignatureCreateRequest) LogValue() slog.Value {
 	if r.OneSigner != nil {
 		attrs = append(attrs, slog.Bool("oneSigner", *r.OneSigner))
 	}
+
 	return slog.GroupValue(append(attrs, slog.String("callbackUrl", redact.URL(r.CallbackURL)))...)
 }
 

@@ -69,6 +69,7 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 			}
 		}
 	}
+
 	return p
 }
 
@@ -79,6 +80,7 @@ func typeName(e ast.Expr) string {
 	if id, ok := e.(*ast.Ident); ok {
 		return id.Name
 	}
+
 	return ""
 }
 

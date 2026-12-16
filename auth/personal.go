@@ -33,6 +33,7 @@ func (a Personal) value() string {
 	if a.token == nil {
 		return ""
 	}
+
 	return *a.token
 }
 
