@@ -73,18 +73,6 @@
 
 ### Fixed
 
-- **Помилки й логи показують шаблон маршруту замість URL запиту.**
-  `APIError.Error()`, помилки транспорту з `Client.Do` і запис Warn
-  `monobank: http error` містять шаблон, наприклад
-  `/personal/statement/{account}/{from}/{to}`, без query. Повний URL
-  лишається в полі `APIError.URL`: якщо ваш код розбирав текст
-  `Error()`, беріть URL звідти. `*url.Error` і далі в ланцюжку
-  помилки, тож `errors.As`, `errors.Is` і `Timeout()` працюють як
-  раніше. Записи Debug мають шлях, але не query.
-- **`otelmonobank`: span-и містять шаблон маршруту.** `http.url` і
-  `http.target` мають шаблон шляху без query, а текст для
-  `RecordError` і `SetStatus` показує URL так само.
-
 Стосується `webhook.Handler` і `acquiring.WebhookHandler`.
 
 - **Невдале оновлення ключа теж тротлиться.** Раніше пауза між
@@ -116,6 +104,21 @@
   процесами чи репліками це не діє, про що сказано в godoc `Dedup`.
 - **`webhook`: подія з порожнім `Transaction.ID` більше не
   записується в дедуплікатор** (`Dedup.Add("")`), як і в `acquiring`.
+
+Стосується всіх клієнтів SDK і `otelmonobank`.
+
+- **Помилки й логи показують шаблон маршруту замість URL запиту.**
+  `APIError.Error()`, помилки транспорту з `Client.Do` і запис Warn
+  `monobank: http error` містять шаблон, наприклад
+  `/personal/statement/{account}/{from}/{to}`, без query. Це стосується
+  й тексту помилок від власного `RoundTripper` чи `HTTPDoer`. Повний
+  URL лишається в полі `APIError.URL`: якщо ваш код розбирав текст
+  `Error()`, беріть URL звідти. Початкова помилка доступна через
+  `errors.As` / `errors.Unwrap`, а `errors.Is` і `Timeout()` працюють
+  як раніше. Записи Debug мають шлях, але не query.
+- **`otelmonobank`: span-и містять шаблон маршруту.** `http.url` і
+  `http.target` мають шаблон шляху без query, а текст для
+  `RecordError` і `SetStatus` показує URL так само.
 
 ## [2.3.0] — 2026-11-16
 
