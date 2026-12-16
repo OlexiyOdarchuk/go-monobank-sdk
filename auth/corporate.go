@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
@@ -23,14 +24,21 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
-// Permission represents the permissions for corporate authorization.
-// The SDK sends them in the X-Permissions header on
-// /personal/auth/request and includes them in the signed string. The
-// current corporate spec (v260831) does not list that header for the
-// endpoint and defines its X-Sign as "X-Time | URL", so this wire
-// behavior comes from earlier documentation and is unverified against
-// the live API. The spec only describes the format of the permission
-// list in responses: "1 letter per permission".
+// Permission represents the permissions for corporate authorization:
+// one letter per permission. The SDK sends them in the X-Permissions
+// header on POST /personal/auth/request, and the signed string becomes
+// X-Time + X-Permissions + path, as the corporate spec (v261113)
+// defines it. Without the header the bank requests every permission
+// the company has (GET /personal/corp/settings, field permission).
+//
+// The spec defines these letters: p (full name), s (personal accounts
+// with balance and statements), f (FOP accounts with balance and
+// statements), S (list of personal IBANs, no balance or statements),
+// F (list of FOP IBANs), j (jars, needs sendIds in the request body),
+// A (whether the client is an adult), d (monoID identification, granted
+// only on separate review). It also says that i cannot be combined with
+// other letters, without defining it, and mentions m for accountants
+// (client-info, managedClients).
 //
 // The typed string protects against accidental typos: the compiler
 // will not let you pass "x" where a [Permission] is expected. When
@@ -38,33 +46,36 @@ import (
 // convert explicitly: string(p).
 type Permission string
 
-// Standard permissions. The spec documents no letter meanings (only
-// "1 letter per permission"); the mapping below is the SDK's. If Mono
-// adds new letters, use Permission("...") directly.
+// Constants for the most used letters. For the others (see
+// [Permission]) use Permission("S") and so on.
 const (
-	// PermSt — statements (transactions) and clientInfo of an
-	// individual.
+	// PermSt is "s": personal accounts with balance and their
+	// statements.
 	PermSt Permission = "s"
-	// PermPI — personal data (first name and last name).
+	// PermPI is "p": the client's full name.
 	PermPI Permission = "p"
-	// PermFOP — statements and clientInfo for sole-proprietor (FOP)
-	// accounts.
+	// PermFOP is "f": sole-proprietor (FOP) accounts with balance and
+	// their statements.
 	PermFOP Permission = "f"
 )
 
 // Errors that may surface from the corporate-authorization helpers.
+// [NewCorpAuthMaker] wraps every failure in [ErrDecodePrivateKey] and,
+// where it applies, also in one of the more specific errors, so both
+// match with errors.Is.
 var (
-	// ErrDecodePrivateKey indicates that the PEM block of the private
-	// key could not be decoded.
+	// ErrDecodePrivateKey indicates that the private key could not be
+	// loaded.
 	ErrDecodePrivateKey = errors.New("failed to decode private key")
 	// ErrEncodePublicKey indicates that the SHA-1 of the public key
 	// (needed as X-Key-Id) could not be produced.
 	ErrEncodePublicKey = errors.New("failed to encode public key with sha1")
 	// ErrNoPrivateKey indicates that the input bytes contain no PEM
-	// block of type "EC PRIVATE KEY".
+	// block of type "EC PRIVATE KEY" or "PRIVATE KEY".
 	ErrNoPrivateKey = errors.New("failed to find private key block")
-	// ErrInvalidEC indicates that the private-key value does not lie on
-	// the secp256k1 curve.
+	// ErrInvalidEC indicates that the key is not a valid secp256k1
+	// private key: it names another curve or algorithm, its scalar is
+	// outside [1, n), or the public key stored with it does not match.
 	ErrInvalidEC = errors.New("invalid elliptic curve private key value")
 	// ErrInvalidPrivateKey indicates an invalid private-key length
 	// after stripping leading zeros (must be ≤ 32 bytes).
@@ -82,8 +93,9 @@ type CorpAuthMakerAPI interface {
 	New(requestID string) Authorizer
 
 	// NewPermissions returns an Authorizer for /personal/auth/request,
-	// passing permissions in X-Permissions. The effect of an empty list
-	// is not documented (see [Permission]).
+	// passing permissions in X-Permissions. With an empty list no
+	// header is sent, and the bank requests every permission of the
+	// company (see [Permission]).
 	NewPermissions(permissions ...Permission) Authorizer
 }
 
@@ -95,6 +107,17 @@ type CorpAuthMaker struct {
 	privateKey *ecdsa.PrivateKey
 	// KeyID is the service's X-Key-Id: hex(sha1(uncompressed-pubkey)).
 	KeyID string
+
+	// now is a test seam for X-Time; nil means time.Now.
+	now func() time.Time
+}
+
+func (c *CorpAuthMaker) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+
+	return time.Now()
 }
 
 type ecPrivateKey struct {
@@ -104,20 +127,37 @@ type ecPrivateKey struct {
 	PublicKey     asn1.BitString        `asn1:"optional,explicit,tag:1"`
 }
 
+// pkcs8PrivateKey is PrivateKeyInfo from RFC 5208. The optional
+// attributes that may follow are not needed and are ignored.
+type pkcs8PrivateKey struct {
+	Version    int
+	Algo       pkix.AlgorithmIdentifier
+	PrivateKey []byte
+}
+
 const (
-	ecPrivateKeyBlockType = "EC PRIVATE KEY"
-	ecPrivateKeyVersion   = 1
+	ecPrivateKeyBlockType    = "EC PRIVATE KEY"
+	pkcs8PrivateKeyBlockType = "PRIVATE KEY"
+	ecPrivateKeyVersion      = 1
 )
 
 // NewCorpAuthMaker builds a [CorpAuthMaker] from a PEM-encoded
-// private key in the SEC1 ("EC PRIVATE KEY") format on the secp256k1
-// curve. If the input contains several PEM blocks (for example,
-// a parameters header plus the key itself), the decoder skips the
-// irrelevant ones and finds the right block.
+// secp256k1 private key, either SEC1 ("EC PRIVATE KEY", what
+// openssl ecparam -genkey writes) or unencrypted PKCS#8
+// ("PRIVATE KEY", what openssl genpkey writes). Other PEM blocks, such
+// as "EC PARAMETERS", are skipped.
+//
+// The key is checked before use: a curve named in the key must be
+// secp256k1, the scalar must be in [1, n), and a public key stored
+// with it must match the one derived from the scalar. A key for
+// another curve would otherwise load and sign with a different key
+// than the one registered with the bank. The error wraps
+// [ErrDecodePrivateKey] and, where it applies, [ErrNoPrivateKey],
+// [ErrInvalidEC] or [ErrInvalidPrivateKey].
 func NewCorpAuthMaker(secKey []byte) (*CorpAuthMaker, error) {
 	privateKey, err := decodePrivateKey(secKey)
 	if err != nil {
-		return nil, ErrDecodePrivateKey
+		return nil, fmt.Errorf("%w: %w", ErrDecodePrivateKey, err)
 	}
 
 	// X-Key-Id = hex(sha1(uncompressed-pubkey)). SHA-1 here is the
@@ -155,11 +195,10 @@ func (c *CorpAuthMaker) Format(f fmt.State, verb rune) { redact.Format(f, verb, 
 // New returns a [Corp] authorizer bound to the given requestID. An
 // empty requestID is used for endpoints signed without one (for
 // example /personal/corp/settings, /personal/auth/registration):
-// their X-Sign is "X-Time | URL". Such requests still carry X-Key-Id,
-// which the spec does not list for the registration endpoints, and
-// carry no X-Request-Id, which the spec marks required for
-// /personal/corp/settings and /personal/corp/webhook; neither is
-// verified against the live API.
+// their X-Sign covers X-Time + path. Such requests still carry
+// X-Key-Id, which the spec says the registration endpoints do not need
+// (there the bank checks the signature with the public key from the
+// body).
 func (c *CorpAuthMaker) New(requestID string) Authorizer {
 	return Corp{maker: c, requestID: requestID}
 }
@@ -167,12 +206,21 @@ func (c *CorpAuthMaker) New(requestID string) Authorizer {
 // NewPermissions returns a [Corp] authorizer bound to a set of
 // permissions (sent in X-Permissions). Used only for
 // /personal/auth/request — for other endpoints use [CorpAuthMaker.New].
+//
+// A letter given more than once is sent once, in the place it first
+// appeared: the bank answers a repeated letter with 400 "Duplicate
+// values in 'X-Permissions'".
 func (c *CorpAuthMaker) NewPermissions(permissions ...Permission) Authorizer {
-	parts := make([]string, len(permissions))
-	for i, p := range permissions {
-		parts[i] = string(p)
+	var b strings.Builder
+	for _, p := range permissions {
+		for _, l := range string(p) {
+			if !strings.ContainsRune(b.String(), l) {
+				b.WriteRune(l)
+			}
+		}
 	}
-	return Corp{maker: c, permissions: strings.Join(parts, "")}
+
+	return Corp{maker: c, permissions: b.String()}
 }
 
 // Corp is the corporate Authorizer for a single request. Do not
@@ -190,10 +238,18 @@ type Corp struct {
 // request without a URL returns an error (the signature requires the
 // path).
 //
-// Clock skew: X-Time is time.Now().Unix() on the caller's host. Mono
-// accepts requests within a small window (a few minutes); if your
-// server clock drifts past that, every request fails with HTTP 403.
-// Run NTP (chrony / systemd-timesyncd) and alert on drift > 30s.
+// The signed string is X-Time, then the actor (X-Request-Id or
+// X-Permissions, nothing for endpoints with neither), then URL.Path:
+// no domain, no query. URL.Path is the decoded path. When escaping
+// changes a segment (an account id with "/", "%" or a space), the path
+// on the wire is URL.EscapedPath and differs from the signed one; the
+// spec asks for "the actual request path" and does not say which form
+// the bank verifies, so the SDK keeps signing the decoded one.
+//
+// Clock skew: X-Time is time.Now().Unix() on the caller's host. The
+// bank accepts at most 10 minutes of difference either way and answers
+// anything else with 400 "Invalid header 'X-Time'". Run NTP (chrony /
+// systemd-timesyncd) and alert on drift > 30s.
 func (a Corp) SetAuth(r *http.Request) error {
 	if r == nil {
 		return nil
@@ -209,7 +265,7 @@ func (a Corp) SetAuth(r *http.Request) error {
 		r.Header.Set("X-Permissions", actor)
 	}
 
-	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	timestamp := strconv.FormatInt(a.maker.clock().Unix(), 10)
 
 	if r.URL == nil {
 		return errors.New("missing URL in request")
@@ -230,10 +286,10 @@ func (a Corp) SetAuth(r *http.Request) error {
 // where actor is the X-Request-Id or X-Permissions value (empty for
 // endpoints that have neither). Concatenation uses no separators.
 //
-// Only the path is signed, never the query string. The spec lists the
-// monoKEP status/cancel paths with "?requestId={requestId}" and
-// defines X-Sign as "X-Time | URL" without saying whether "URL"
-// includes the query; unverified against the live API.
+// Only the path is signed, never the domain or the query string: the
+// spec says so for every endpoint, and for monoKEP status and cancel
+// it adds that query parameters are not signed.
+// For which form of the path, see [Corp.SetAuth].
 func (a Corp) sign(timestamp, actor, urlPath string) (string, error) {
 	return a.signString(timestamp + actor + urlPath)
 }
@@ -267,8 +323,8 @@ func serializeECDSAPubKeyUncompressed(pub *ecdsa.PublicKey) []byte {
 	return out
 }
 
-// decodePrivateKey extracts an ECDSA private key from PEM-encoded SEC1
-// ("EC PRIVATE KEY") data on secp256k1.
+// decodePrivateKey extracts a secp256k1 ECDSA private key from the
+// first SEC1 ("EC PRIVATE KEY") or PKCS#8 ("PRIVATE KEY") PEM block.
 func decodePrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	for {
 		var block *pem.Block
@@ -276,11 +332,35 @@ func decodePrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 		if block == nil {
 			return nil, ErrNoPrivateKey
 		}
-		if block.Type != ecPrivateKeyBlockType {
-			continue
+		switch block.Type {
+		case ecPrivateKeyBlockType:
+			return parseECPrivateKey(block.Bytes)
+		case pkcs8PrivateKeyBlockType:
+			return parsePKCS8PrivateKey(block.Bytes)
 		}
-		return parseECPrivateKey(block.Bytes)
 	}
+}
+
+// parsePKCS8PrivateKey reads an unencrypted PKCS#8 blob that holds a
+// SEC1 secp256k1 key. crypto/x509 cannot do it: it knows no
+// secp256k1.
+func parsePKCS8PrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
+	var key pkcs8PrivateKey
+	if _, err := asn1.Unmarshal(b, &key); err != nil {
+		return nil, fmt.Errorf("parse PKCS#8 private key: %w", err)
+	}
+	if !key.Algo.Algorithm.Equal(oidPublicKeyECDSA) {
+		return nil, fmt.Errorf("%w: PKCS#8 algorithm %v is not EC", ErrInvalidEC, key.Algo.Algorithm)
+	}
+	var curve asn1.ObjectIdentifier
+	if _, err := asn1.Unmarshal(key.Algo.Parameters.FullBytes, &curve); err != nil {
+		return nil, fmt.Errorf("%w: PKCS#8 key without a named curve: %w", ErrInvalidEC, err)
+	}
+	if !curve.Equal(oidSecp256k1) {
+		return nil, fmt.Errorf("%w: curve %v, want secp256k1", ErrInvalidEC, curve)
+	}
+
+	return parseECPrivateKey(key.PrivateKey)
 }
 
 // parseECPrivateKey reads a SEC1 ASN.1 EC private-key blob and constructs
@@ -292,6 +372,12 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	}
 	if privKey.Version != ecPrivateKeyVersion {
 		return nil, fmt.Errorf("unknown EC private key version %d", privKey.Version)
+	}
+	// The curve is optional in SEC1 (PKCS#8 names it outside), but when
+	// it is there it must be secp256k1: the scalar of a P-256 key is a
+	// valid secp256k1 scalar too and would load as a different key.
+	if len(privKey.NamedCurveOID) > 0 && !privKey.NamedCurveOID.Equal(oidSecp256k1) {
+		return nil, fmt.Errorf("%w: curve %v, want secp256k1", ErrInvalidEC, privKey.NamedCurveOID)
 	}
 
 	//nolint:staticcheck // SA1019: Mono signs on secp256k1; the deprecated S256() is the only way to get an elliptic.Curve for crypto/ecdsa interop.
@@ -306,13 +392,23 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 		return nil, ErrInvalidPrivateKey
 	}
 
-	if new(big.Int).SetBytes(raw).Cmp(curve.Params().N) >= 0 {
-		return nil, ErrInvalidEC
+	if d := new(big.Int).SetBytes(raw); d.Sign() == 0 || d.Cmp(curve.Params().N) >= 0 {
+		return nil, fmt.Errorf("%w: scalar outside [1, n)", ErrInvalidEC)
 	}
 
 	padded := make([]byte, expected)
 	copy(padded[expected-len(raw):], raw)
 
-	priv := secp256k1.PrivKeyFromBytes(padded).ToECDSA()
-	return priv, nil
+	priv := secp256k1.PrivKeyFromBytes(padded)
+	if len(privKey.PublicKey.Bytes) > 0 {
+		stored, err := secp256k1.ParsePubKey(privKey.PublicKey.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("%w: stored public key: %w", ErrInvalidEC, err)
+		}
+		if !stored.IsEqual(priv.PubKey()) {
+			return nil, fmt.Errorf("%w: stored public key does not match the private key", ErrInvalidEC)
+		}
+	}
+
+	return priv.ToECDSA(), nil
 }

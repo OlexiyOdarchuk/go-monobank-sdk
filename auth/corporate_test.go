@@ -3,7 +3,6 @@ package auth
 import (
 	"encoding/asn1"
 	"encoding/base64"
-	"errors"
 	"math/big"
 	"testing"
 
@@ -37,7 +36,7 @@ func TestNewCorpAuthMaker(t *testing.T) {
 		},
 		"negative": {
 			secKey:  []byte("invalid"),
-			wantErr: errors.New("failed to decode private key"),
+			wantErr: ErrNoPrivateKey,
 		},
 	}
 
@@ -46,7 +45,8 @@ func TestNewCorpAuthMaker(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got, err := NewCorpAuthMaker(tt.secKey)
 			if tt.wantErr != nil {
-				assert.EqualError(t, err, tt.wantErr.Error())
+				assert.ErrorIs(t, err, ErrDecodePrivateKey)
+				assert.ErrorIs(t, err, tt.wantErr)
 				return
 			}
 			require.NoError(t, err)

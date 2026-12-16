@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,8 +30,9 @@ func TestCorp_SetAuth_withRequestID(t *testing.T) {
 	// X-Time is unix seconds — within ±5 s of now.
 	tsStr := r.Header.Get("X-Time")
 	require.NotEmpty(t, tsStr)
-	_, err = strconv.ParseInt(tsStr, 10, 64)
+	ts, err := strconv.ParseInt(tsStr, 10, 64)
 	require.NoError(t, err)
+	assert.InDelta(t, time.Now().Unix(), ts, 5)
 
 	// X-Sign is base64 ASN.1(r,s). Length isn't constant but is ~96 chars.
 	sign := r.Header.Get("X-Sign")
