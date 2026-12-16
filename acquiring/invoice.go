@@ -77,17 +77,31 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // Amount < the original amount for a partial refund. A zero Amount is
 // left off the wire, which the docs define as a full refund: when you
 // compute a partial amount, check that it is positive before the call,
-// or a bug that yields 0 refunds everything. ExtRef is an optional
-// identifier in your system (it ends up in the operation status).
+// or a bug that yields 0 refunds everything. ExtRef is optional on the
+// wire, but set a unique one on every refund: it is the only way to
+// find this refund in the CancelList of [Client.InvoiceStatus]. The
+// bank documents no deduplication by ExtRef, so sending the same
+// request twice can refund twice.
 //
-// [ErrNilRequest] and [ErrInvalidAmount] (a negative Amount) are
-// returned before anything is sent. An [*monobank.APIError] with a 4xx
-// status means the bank refused the refund; WRONG_CANCEL_AMOUNT also
-// covers a payment that was already cancelled. After any other error,
-// a timeout or a 5xx included, the refund may have been made: look for
-// your ExtRef in the CancelList of [Client.InvoiceStatus] before
-// sending it again. A response with Status processing means the refund
-// was accepted and is not finished yet.
+// What each outcome means:
+//   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
+//     nothing was sent.
+//   - nil error: read the response Status. processing means the refund
+//     was accepted and is not finished, success that it is done,
+//     failure that it failed.
+//   - an [*monobank.APIError] with a 4xx status: the bank refused;
+//     WRONG_CANCEL_AMOUNT also covers a payment that was already
+//     cancelled. This holds only when the request was not retried: with
+//     [monobank.WithUnsafeRetries] a 4xx can follow a 5xx the bank had
+//     already acted on.
+//   - any other error, a timeout or a 5xx included: the outcome is
+//     unknown. Do not resend automatically; a refund that is under way
+//     may not be listed yet. Wait, call [Client.InvoiceStatus] again,
+//     and read the Status of the CancelList entry with your ExtRef:
+//     processing or success means it is happening or done, failure
+//     means it is safe to send again, and no entry means the outcome is
+//     still unknown.
+//
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
 func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelResponse, error) {
 	if in == nil {
@@ -120,12 +134,21 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 // [FinalizeRequest.Amount]. Items are needed for fiscalization when
 // the finalized amount differs from the original payment.
 //
-// [ErrNilRequest] and [ErrInvalidAmount] (a negative Amount) are
-// returned before anything is sent. An [*monobank.APIError] with a 4xx
-// status means the bank refused to finalize. After any other error, a
-// timeout or a 5xx included, the hold may have been captured: check
-// [Client.InvoiceStatus] before sending it again; an invoice still in
-// status hold was not finalized.
+// What each outcome means:
+//   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
+//     nothing was sent.
+//   - nil error: Status success means the bank accepted the request,
+//     not that the funds have been captured.
+//   - an [*monobank.APIError] with a 4xx status: the bank refused. This
+//     holds only when the request was not retried: with
+//     [monobank.WithUnsafeRetries] a 4xx can follow a 5xx the bank had
+//     already acted on.
+//   - any other error, a timeout or a 5xx included: the outcome is
+//     unknown. Do not resend automatically. An invoice still in status
+//     hold right after the error does not prove the request was lost,
+//     since an accepted request is processed later; wait and call
+//     [Client.InvoiceStatus] again before deciding.
+//
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
 func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*FinalizeResponse, error) {
 	if in == nil {
