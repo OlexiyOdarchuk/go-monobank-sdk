@@ -101,8 +101,20 @@ func main() {
 		safeErr = strings.ReplaceAll(safeErr, "\r", "")
 		log.Fatalf("ClientInfo: %s", safeErr)
 	}
-	fmt.Printf("\nClient: %s\n", info.Name)
+	// ClientInfo prints masked: the customer's name keeps its first
+	// letter.
+	fmt.Printf("\nClient: %v\n", info)
 	for _, a := range info.Accounts {
-		fmt.Printf("  %s %s · balance %s\n", a.Type, a.IBAN, a.Balance.String())
+		fmt.Printf("  %s %s · balance %s\n", a.Type, maskIBAN(a.IBAN), a.Balance.String())
 	}
+}
+
+// maskIBAN keeps the country code and the last four characters: the
+// account belongs to a customer, and this output can end up in a
+// ticket or a log.
+func maskIBAN(iban string) string {
+	if len(iban) <= 6 {
+		return "***"
+	}
+	return iban[:2] + "***" + iban[len(iban)-4:]
 }

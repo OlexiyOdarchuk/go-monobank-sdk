@@ -175,7 +175,7 @@ func readAccounts(ctx context.Context, cli *openbanking.Client, consentID string
 
 	for _, acc := range accounts {
 		fmt.Printf("\n%s  %s  %s\n", sanitizeLogValue(acc.ResourceID),
-			sanitizeLogValue(acc.Currency), sanitizeLogValue(acc.IBAN))
+			sanitizeLogValue(acc.Currency), sanitizeLogValue(maskIBAN(acc.IBAN)))
 
 		balances := acc.Balances
 		if len(balances) == 0 {
@@ -198,4 +198,14 @@ func readAccounts(ctx context.Context, cli *openbanking.Client, consentID string
 		}
 	}
 	return nil
+}
+
+// maskIBAN keeps the country code and the last four characters: the
+// account belongs to a customer, and this output can end up in a
+// ticket or a log.
+func maskIBAN(iban string) string {
+	if len(iban) <= 6 {
+		return "***"
+	}
+	return iban[:2] + "***" + iban[len(iban)-4:]
 }
