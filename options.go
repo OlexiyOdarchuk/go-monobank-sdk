@@ -13,6 +13,13 @@ import (
 
 const defaultBaseURL = "https://api.monobank.ua"
 
+// defaultTimeout bounds one attempt of the built-in *http.Client: the
+// connection, the request, and reading the whole response. Without it a
+// stuck connection hangs a call that has no deadline in its context.
+// Dialing and the TLS handshake have their own, shorter bounds in
+// [http.DefaultTransport].
+const defaultTimeout = 60 * time.Second
+
 // Option configures [Client]. Pass it to [New] (and likewise to
 // sub-package factories — [personal.New], [bank.New] etc., which
 // forward options to New). Additive design: new options are added
@@ -21,7 +28,10 @@ type Option func(*Client)
 
 // WithHTTPClient sets a custom *http.Client (handy for timeouts,
 // custom transports, proxies). nil or omission falls back to the
-// standard &http.Client{} with no timeout.
+// built-in client: [http.DefaultTransport] with a 60-second timeout per
+// attempt. The timeout of httpClient is used as it is, so
+// &http.Client{} means no timeout; to change only the timeout, pass
+// &http.Client{Timeout: d}.
 //
 // The SDK keeps a copy of httpClient with CheckRedirect replaced, and
 // leaves httpClient itself unchanged: no monobank endpoint redirects,
@@ -108,7 +118,7 @@ func WithRoundTripper(rt http.RoundTripper) Option {
 		}
 		// If c.http is a standard *http.Client, clone it and replace
 		// Transport. Otherwise build a new client with the default
-		// timeout.
+		// timeout, as New does.
 		if hc, ok := c.http.(*http.Client); ok && hc != nil {
 			cloned := noRedirectCopy(hc)
 			cloned.Transport = rt
@@ -116,7 +126,7 @@ func WithRoundTripper(rt http.RoundTripper) Option {
 
 			return
 		}
-		c.http = &http.Client{Transport: rt, CheckRedirect: noRedirect}
+		c.http = &http.Client{Transport: rt, CheckRedirect: noRedirect, Timeout: defaultTimeout}
 	}
 }
 
@@ -218,6 +228,17 @@ func WithResponseHook(fn func(*http.Response, error)) Option {
 // 127.0.0.1). This guards against accidentally deploying with a
 // staging config that sends X-Token in cleartext. Opt out
 // deliberately via [WithInsecureBaseURL].
+//
+// The path of uri, if any, is put in front of every request path:
+// WithBaseURL("https://proxy.example/mono") sends client-info to
+// https://proxy.example/mono/personal/client-info. This is for a reverse
+// proxy that routes by prefix and removes it before forwarding, so the
+// [auth.Authorizer] sees, and the corporate signature covers, the path
+// without the prefix: the path the bank receives. A trailing slash makes
+// no difference. Request paths of the packages already start with the
+// API's own segments (/personal, /ext, /api/merchant), so a base URL of
+// one of the APIs is scheme and host only; a path such as the "/ext" of
+// the Open Banking spec's server URLs would be doubled.
 //
 // Option order does NOT matter: [New] applies WithInsecureBaseURL
 // first in a separate pass before evaluating the base-URL guard.
@@ -373,6 +394,22 @@ func WithRateLimiter(l RateLimiter) Option {
 	}
 }
 
+// WithMaxResponseSize sets the largest response body, in bytes, that
+// [Client.Do] accepts with an expected status. A longer one fails the
+// call with an error wrapping [ErrResponseTooLarge], without reading the
+// rest. The default is 64 MiB, far above any statement page or PDF the
+// APIs return; a proxy or a captive portal in front of the API could
+// otherwise answer with a page of any size and the whole of it would be
+// kept in memory. n <= 0 keeps the default.
+//
+// The body of an unexpected status (an [*APIError]) is read up to 64
+// KiB whatever this option says.
+func WithMaxResponseSize(n int64) Option {
+	return func(c *Client) {
+		c.maxBody = n
+	}
+}
+
 // DefaultStatementPacing is the pause the statement range helpers
 // (for example personal.Client.TransactionsRange) keep between
 // consecutive statement requests unless [WithStatementPacing] says
@@ -420,7 +457,7 @@ func WithStatementPacing(every time.Duration) Option {
 func New(opts ...Option) Client {
 	base, _ := url.Parse(defaultBaseURL)
 	c := Client{
-		http:    &http.Client{CheckRedirect: noRedirect},
+		http:    &http.Client{CheckRedirect: noRedirect, Timeout: defaultTimeout},
 		auth:    auth.Public{},
 		baseURL: base,
 	}

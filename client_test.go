@@ -221,8 +221,9 @@ func TestClient_Do_204NoContent(t *testing.T) {
 	assert.Equal(t, "", out.Message, "out unchanged when body is empty")
 }
 
-// Content-Length: 0 з очікуваним 200 (нестандартно, але
-// можливо) — також не EOF.
+// A 200 with Content-Length: 0 where JSON is expected is an error, not
+// a zero value; with v == nil it is a success. More cases are in
+// response_body_test.go.
 func TestClient_Do_emptyBody200(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "0")
@@ -233,7 +234,10 @@ func TestClient_Do_emptyBody200(t *testing.T) {
 	c := New(WithBaseURL(srv.URL), WithHTTPClient(srv.Client()))
 	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
 	var out testPayload
-	assert.NoError(t, c.Do(req, &out))
+	require.ErrorIs(t, c.Do(req, &out), ErrEmptyResponse)
+
+	req, _ = http.NewRequest(http.MethodGet, "/x", http.NoBody)
+	assert.NoError(t, c.Do(req, nil))
 }
 
 // APIError.Is має зробити errors.Is(err, ErrUnauthorized)
