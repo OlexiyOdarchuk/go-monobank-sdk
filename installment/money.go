@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
 // Money is an exact UAH amount used in installment payloads.
@@ -34,9 +37,8 @@ import (
 //
 // Arithmetic is done on the integer Kopecks field directly.
 type Money struct {
-	// Kopecks holds the value in 1/100 of UAH. May be negative for
-	// refunds; constructors clamp fractional inputs by rounding
-	// half away from zero.
+	// Kopecks holds the value in 1/100 of UAH. May be negative, for
+	// refunds.
 	Kopecks int64
 }
 
@@ -46,38 +48,44 @@ type Money struct {
 // int64.
 var ErrInvalidMoney = errors.New("installment: invalid money value")
 
-// NewMoney builds a [Money] from integer (hryvnia, kopecks) parts.
-// Both parts must be non-negative; the sign of the resulting amount
-// is positive. For a negative value (refund), negate the result
-// with -.Kopecks.
+// NewMoney builds a [Money] of hryvnia*100 + kopecks kopecks:
+// NewMoney(2499, 99) is 2499.99. A result that does not fit in int64
+// saturates at math.MaxInt64 or math.MinInt64.
+//
+// Pass kopecks in 0..99. It is not checked, only added, so
+// NewMoney(1, 150) is 2.50 and NewMoney(1, -50) is 0.50. For a negative
+// amount use [MoneyFromKopecks]: -1.50 is MoneyFromKopecks(-150).
 func NewMoney(hryvnia, kopecks int64) Money {
-	return Money{Kopecks: hryvnia*100 + kopecks}
+	total := big.NewInt(hryvnia)
+	total.Mul(total, big.NewInt(100)).Add(total, big.NewInt(kopecks))
+	switch {
+	case total.IsInt64():
+		return Money{Kopecks: total.Int64()}
+	case total.Sign() < 0:
+		return Money{Kopecks: math.MinInt64}
+	default:
+		return Money{Kopecks: math.MaxInt64}
+	}
 }
 
 // MoneyFromKopecks wraps a raw kopecks count.
 func MoneyFromKopecks(kopecks int64) Money { return Money{Kopecks: kopecks} }
 
 // MoneyFromMajor converts a hryvnia (major-unit) float to Money,
-// rounding to the nearest kopeck (round half away from zero).
+// rounding to the nearest kopeck (round half away from zero). A
+// fractional major is read as the shortest decimal number that
+// converts to the same float64, so 1.005 gives 1.01, although the
+// float64 itself is slightly below 1.005.
 //
 // Convenience only — for accounting-grade values prefer [NewMoney]
-// or [MoneyFromKopecks]. Inputs whose absolute value exceeds
-// MaxInt64/100 saturate at the int64 boundary.
+// or [MoneyFromKopecks]. An amount whose kopecks do not fit in int64
+// saturates at math.MaxInt64 or math.MinInt64. NaN and ±Inf give zero.
 func MoneyFromMajor(major float64) Money {
 	if math.IsNaN(major) || math.IsInf(major, 0) {
 		return Money{}
 	}
-	scaled := major * 100
-	if scaled >= float64(math.MaxInt64) {
-		return Money{Kopecks: math.MaxInt64}
-	}
-	if scaled <= float64(math.MinInt64) {
-		return Money{Kopecks: math.MinInt64}
-	}
-	if scaled >= 0 {
-		return Money{Kopecks: int64(scaled + 0.5)}
-	}
-	return Money{Kopecks: int64(scaled - 0.5)}
+
+	return Money{Kopecks: money.FromMajor(major, currency.UAH).Minor}
 }
 
 // Major returns the value as hryvnia (a float64). Precision is exact
@@ -89,17 +97,13 @@ func (m Money) Major() float64 { return float64(m.Kopecks) / 100 }
 // decimals: "2499.99", "0.05", "-100.00". The output matches what
 // MarshalJSON emits.
 func (m Money) String() string {
-	neg := m.Kopecks < 0
-	abs := m.Kopecks
-	if neg {
-		abs = -abs
+	sign, abs := "", uint64(m.Kopecks)
+	if m.Kopecks < 0 {
+		// Negated as uint64: -math.MinInt64 does not fit in int64.
+		sign, abs = "-", -abs
 	}
-	hr := abs / 100
-	kop := abs % 100
-	if neg {
-		return fmt.Sprintf("-%d.%02d", hr, kop)
-	}
-	return fmt.Sprintf("%d.%02d", hr, kop)
+
+	return fmt.Sprintf("%s%d.%02d", sign, abs/100, abs%100)
 }
 
 // IsZero reports whether the amount is exactly zero.
