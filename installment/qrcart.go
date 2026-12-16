@@ -40,8 +40,18 @@ type QRCartIdentifierResponse struct {
 // qr_id does not belong to this store), 401 (invalid signature),
 // 403 (the store has been switched off by the bank), 409 (the
 // store_order_id was already used — even for a cancelled cart — or
-// the QR code already has an active cart). A 201 without an id is
-// [ErrIncompleteResponse].
+// the QR code already has an active cart).
+//
+// An [*APIError] with a 4xx status means the bank refused this
+// request. After any other error from the request the outcome is
+// unknown, and the cart may be attached to the QR code. That includes
+// a timeout, [ErrIncompleteResponse] (a 201 without an id is one) and
+// an *APIError with a 5xx status, which a gateway can return after the
+// bank has done the work. Do not repeat the call: if the cart exists,
+// the repeat gets 409, and there is no request that looks its id up.
+// Cancel it by the same qr_id with [Client.CancelQRCart] and create a
+// new cart with a new store_order_id. A client who scanned the code
+// before the cancellation can still complete that purchase.
 //
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {

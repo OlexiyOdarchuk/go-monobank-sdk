@@ -13,7 +13,14 @@ import (
 //
 // An order with the same store_order_id is idempotent — repeating
 // the call returns the same order_id instead of creating a new one.
-// A 201 without an order_id is [ErrIncompleteResponse].
+//
+// An [*APIError] with a 4xx status means the bank refused the order.
+// After any other error from the request the outcome is unknown, and
+// the order may exist. That includes a timeout,
+// [ErrIncompleteResponse] (a 201 without an order_id is one) and an
+// *APIError with a 5xx status, which a gateway can return after the
+// bank has done the work. Repeat the call with the same store_order_id
+// to get the order_id.
 //
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
@@ -65,6 +72,13 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 // activates the installment plan. Call in response to a
 // WAITING_FOR_STORE_CONFIRM state.
 //
+// An [*APIError] with a 4xx status means the bank refused the call.
+// After any other error from the request the outcome is unknown, and
+// the plan may already be active. That includes a timeout,
+// [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
+// gateway can return after the bank has done the work. Check the order
+// with [Client.OrderState].
+//
 // POST /api/order/confirm  (200 → OrderStateInfo)
 func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
 	return c.stateCall(ctx, "/api/order/confirm", orderID)
@@ -74,6 +88,13 @@ func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateI
 // example, the goods are out of stock). Allowed before the goods are
 // handed over.
 //
+// An [*APIError] with a 4xx status means the bank refused the call.
+// After any other error from the request the outcome is unknown, and
+// the order may already be cancelled. That includes a timeout,
+// [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
+// gateway can return after the bank has done the work. Check the order
+// with [Client.OrderState].
+//
 // POST /api/order/reject  (200 → OrderStateInfo)
 func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
 	return c.stateCall(ctx, "/api/order/reject", orderID)
@@ -82,6 +103,14 @@ func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateIn
 // ReturnOrder records a return of goods (full or partial).
 // ReturnMoneyToCard: true sends the money back to the client's card;
 // false means the client collects cash at the store.
+//
+// An [*APIError] with a 4xx status means the bank refused the return.
+// After any other error from the request the outcome is unknown, and
+// the return may already have been made. That includes a timeout,
+// [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
+// gateway can return after the bank has done the work. Check the
+// order's returns with [Client.OrderData] (OrderShortInfo.ReverseList)
+// before repeating the call: a repeat may refund twice.
 //
 // POST /api/order/return  (200 → ReturnResponse)
 func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnResponse, error) {
