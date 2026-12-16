@@ -73,3 +73,71 @@ func TestTransportTimeoutOmitsJarID(t *testing.T) {
 	assert.True(t, ue.Timeout())
 	assert.False(t, strings.Contains(ue.URL, longJarID))
 }
+
+// Fake credentials in a base URL: errors show the scheme and host of a
+// base URL, as the other clients of the SDK do, never its userinfo.
+const (
+	baseUser = "jaruser"
+	basePass = "jarpass"
+)
+
+func assertNoUserinfo(t *testing.T, err error) {
+	t.Helper()
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), baseUser)
+	assert.NotContains(t, err.Error(), basePass)
+}
+
+func TestNewInsecureBaseURLErrorMasksURL(t *testing.T) {
+	base := "http://" + baseUser + ":" + basePass + "@jar.example/prefix"
+	for name, opt := range map[string]jar.Option{
+		"api":  jar.WithAPIBaseURL(base),
+		"send": jar.WithSendBaseURL(base),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := jar.New(opt)
+			assertNoUserinfo(t, err)
+			assert.ErrorIs(t, err, jar.ErrInsecureBaseURL)
+			assert.Contains(t, err.Error(), "http://jar.example")
+		})
+	}
+}
+
+func TestUnparsableBaseURLErrorMasksURL(t *testing.T) {
+	base := "https://" + baseUser + ":" + basePass + "@jar example.com"
+	c, err := jar.New(jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base))
+	require.NoError(t, err)
+
+	_, err = c.ByLongID(context.Background(), longJarID)
+	assertNoUserinfo(t, err)
+	assert.NotContains(t, err.Error(), longJarID)
+	var ue *url.Error
+	assert.ErrorAs(t, err, &ue)
+
+	_, err = c.ByShortID(context.Background(), "client-id")
+	assertNoUserinfo(t, err)
+	assert.ErrorAs(t, err, &ue)
+}
+
+func TestTransportErrorMasksBaseURL(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	host := strings.TrimPrefix(srv.URL, "http://")
+	srv.Close() // connection refused from now on
+	base := "http://" + baseUser + ":" + basePass + "@" + host
+
+	c, err := jar.New(jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base))
+	require.NoError(t, err)
+
+	_, err = c.ByLongID(context.Background(), longJarID)
+	assertNoUserinfo(t, err)
+	assert.Contains(t, err.Error(), "http://"+host+"/bank/jar/***")
+	var opErr *net.OpError
+	assert.ErrorAs(t, err, &opErr, "the cause stays reachable")
+
+	_, err = c.ByShortID(context.Background(), "client-id")
+	assertNoUserinfo(t, err)
+	assert.Contains(t, err.Error(), "http://"+host+"/api/handler")
+	var ue *url.Error
+	require.ErrorAs(t, err, &ue)
+	assert.ErrorAs(t, err, &opErr, "the cause stays reachable")
+}

@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -103,9 +104,10 @@ func (e *APIError) Error() string {
 }
 
 // withoutURL returns err with the URL of a *url.Error replaced by
-// safeURL. The jar id in the path is enough to look the jar up, and
-// error text tends to end up in logs. The cause is kept, so errors.Is
-// and errors.As, and url.Error.Timeout, work as before.
+// safeURL. The jar id in the path is enough to look the jar up, a base
+// URL may carry userinfo, and error text tends to end up in logs. The
+// cause is kept, so errors.Is and errors.As, and url.Error.Timeout,
+// work as before.
 func withoutURL(err error, safeURL string) error {
 	if ue, ok := err.(*url.Error); ok {
 		return &url.Error{Op: ue.Op, URL: safeURL, Err: ue.Err}
@@ -255,10 +257,10 @@ func New(opts ...Option) (*Client, error) {
 	}
 	if !c.allowInsecureBaseURL {
 		if isInsecureBaseURL(c.apiBase) {
-			return nil, fmt.Errorf("%w: apiBase=%q", ErrInsecureBaseURL, c.apiBase)
+			return nil, fmt.Errorf("%w: apiBase=%q", ErrInsecureBaseURL, redact.URL(c.apiBase))
 		}
 		if isInsecureBaseURL(c.sendBase) {
-			return nil, fmt.Errorf("%w: sendBase=%q", ErrInsecureBaseURL, c.sendBase)
+			return nil, fmt.Errorf("%w: sendBase=%q", ErrInsecureBaseURL, redact.URL(c.sendBase))
 		}
 	}
 	return c, nil
@@ -292,7 +294,7 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 		return nil, ErrEmptyJarID
 	}
 	u := c.apiBase + "/bank/jar/" + url.PathEscape(longJarID)
-	safeURL := c.apiBase + "/bank/jar/***"
+	safeURL := redact.URL(c.apiBase) + "/bank/jar/***"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("jar: build request: %w", withoutURL(err, safeURL))
@@ -348,16 +350,17 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	if err != nil {
 		return nil, fmt.Errorf("jar: marshal: %w", err)
 	}
+	safeURL := redact.URL(c.sendBase) + "/api/handler"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		c.sendBase+"/api/handler", bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("jar: build request: %w", err)
+		return nil, fmt.Errorf("jar: build request: %w", withoutURL(err, safeURL))
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jar: do request: %w", err)
+		return nil, fmt.Errorf("jar: do request: %w", withoutURL(err, safeURL))
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
