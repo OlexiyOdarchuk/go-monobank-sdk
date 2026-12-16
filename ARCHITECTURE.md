@@ -91,8 +91,14 @@ Each API signs differently, so each verifier lives with its API:
 verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
 when the caller configured a deduper, and calls the caller's function. The public key
 comes from a provider the caller passes in; the handler caches it and throttles
-refetching, so forged requests cannot be amplified into calls to the bank. An error from
-the caller's function is answered with 500, so monobank delivers the event again.
+refetching, so forged requests cannot be amplified into calls to the bank.
+
+An error from the caller's function is answered with 500, so monobank delivers the event
+again, but only a limited number of times:
+
+- personal: two more attempts, after 60 s and 600 s. If the third attempt fails too,
+  monobank switches the webhook off and it has to be set again;
+- acquiring: up to three more attempts.
 
 ## Staying true to the API
 
