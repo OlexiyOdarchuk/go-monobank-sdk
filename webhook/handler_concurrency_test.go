@@ -110,7 +110,7 @@ func validPOST() *http.Request {
 }
 
 // While the key provider keeps failing, refreshes must still be
-// throttled: 5 s after a failure, 30 s after a success.
+// throttled: one fetch per interval after a failure or a success.
 func TestHandler_failedRefreshIsThrottled(t *testing.T) {
 	pub := testServerPubKey(t)
 	prov := &fakeKeyProvider{key: &bank.ServerKey{ID: "stale", PubKey: pub}}

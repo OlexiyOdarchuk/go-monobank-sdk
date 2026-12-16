@@ -93,8 +93,8 @@ Each API signs differently, so each verifier lives with its API:
 verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
 when the caller configured a deduper, and calls the caller's function. The public key
 comes from a provider the caller passes in; the handler caches it and throttles
-refetching (30 s after a success, 5 s after a failure), so forged requests cannot be
-amplified into calls to the bank. The constructors do no I/O: the key is loaded on the
+refetching (at most one call per 5 s, whatever the outcome), so forged requests cost at
+most one call to the bank per 5 s. The constructors do no I/O: the key is loaded on the
 first `POST` that needs it, or when the caller calls `Warm`, which is recommended at
 startup to fail early and to keep the fetch out of the first delivery. A `GET`, another
 method, an oversized body or a missing `X-Sign` is answered without the key; while it
@@ -110,7 +110,9 @@ A signature is answered 401 only after it failed against a key fetched after the
 arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check runs when
 `X-Key-Id` differs from the cached key). When the throttle allows no such fetch yet, or
 the fetch fails, the answer is 503, so monobank delivers the body again when a newer
-key can be fetched. Every rejected `POST` is reported to `OnError`, without the body.
+key can be fetched. This includes the first 5 s after `Warm`: a request with a wrong
+signature then gets 503, not 401. Every rejected `POST` is reported to `OnError`, without
+the body.
 
 The dedup key of a personal webhook is the transaction id. An acquiring webhook has no
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a

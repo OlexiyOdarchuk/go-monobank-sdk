@@ -28,15 +28,16 @@ import (
 
 const (
 	// RefreshInterval is the minimum pause after a successful fetch
-	// before a throttled refresh may fetch again. Each refresh costs a
-	// call to the bank, and a mismatching key id on an incoming request
-	// is enough to ask for one.
-	RefreshInterval = 30 * time.Second
+	// before a throttled refresh may fetch again. Only a request whose
+	// key is older than its arrival asks for a refresh, and anyone can
+	// send such a request, so this caps what they cost: one call to the
+	// bank per interval. It is short because a key rotated right after
+	// a fetch is not picked up before the interval ends.
+	RefreshInterval = 5 * time.Second
 
-	// FailureBackoff is the minimum pause after a failed fetch. It is
-	// shorter than RefreshInterval so a brief upstream failure heals
-	// quickly, while a long one still costs one call per interval
-	// instead of one per request.
+	// FailureBackoff is the minimum pause after a failed fetch, so a
+	// long upstream failure costs one call per interval instead of one
+	// per request.
 	FailureBackoff = 5 * time.Second
 
 	// FetchTimeout bounds a single fetch. Mono gives the receiver 5 s

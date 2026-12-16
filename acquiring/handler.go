@@ -47,11 +47,11 @@ type WebhookHandlerOptions struct {
 	// fails to verify — the documented way to pick up a rotated key.
 	//
 	// Fetches are coalesced (one call for a burst of concurrent
-	// requests) and throttled: after a successful call the next
-	// refresh may start 30 s later, after a failed one 5 s later. Each call is
-	// bounded by 3 s and is not cancelled when the request that
-	// started it goes away; a request stops waiting for it when the
-	// request's own context ends.
+	// requests) and throttled: the next refresh may start 5 s after the
+	// last call, whether it succeeded or failed. Each call is bounded
+	// by 3 s and is not cancelled when the request that started it goes
+	// away; a request stops waiting for it when the request's own
+	// context ends.
 	Keys PubKeyProvider
 
 	// OnEvent is required. It receives the verified, parsed invoice
@@ -166,14 +166,20 @@ type WebhookHandlerOptions struct {
 //     (refetching the key once, throttled, if the first verify
 //     fails), optionally enforces freshness, parses the invoice
 //     state, filters duplicates via the deduper, and runs OnEvent.
-//     Missing or bad signature → 401; stale → 401; key unavailable →
-//     503; malformed body → 400; oversized body → 413; OnEvent error
-//     → 500; otherwise 200.
+//     Missing signature → 401; bad signature → 401, or 503 when the
+//     key cannot be refetched yet (below); stale → 401; key
+//     unavailable → 503; malformed body → 400; oversized body → 413;
+//     OnEvent error → 500; otherwise 200.
 //
-// A signature is answered 401 only after it failed against a key
-// fetched after the request arrived. When the throttle allows no such
-// fetch yet, or the fetch fails, the answer is 503 and Mono delivers the
-// body again later, when a newer key can be fetched.
+// A bad signature is answered 401 only after it failed against a key
+// fetched after the request arrived; the request that loads the key
+// lazily gets 401 straight away. Otherwise the handler refetches the
+// key, at most once per 5 s. Within 5 s after any key fetch, including
+// [WebhookHandler.Warm] and a lazy load by an earlier request, and
+// while the key provider fails, it cannot, and a bad signature is
+// answered 503: Mono delivers the body again later, when a newer key
+// can be fetched. So right after Warm, a request with a wrong
+// signature gets 503, not 401.
 //
 // The key is loaded lazily: [NewWebhookHandler] does no network I/O,
 // and the first POST that needs the key fetches it (one fetch for

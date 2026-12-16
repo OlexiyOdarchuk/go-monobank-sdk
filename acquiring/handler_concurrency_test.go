@@ -94,8 +94,8 @@ func serveAsync(h http.Handler, r *http.Request) <-chan int {
 func nopOnEvent(context.Context, *InvoiceStatusResponse) error { return nil }
 
 // While the key provider keeps failing, refreshes after bad
-// signatures must still be throttled: 5 s after a failure, 30 s after
-// a success.
+// signatures must still be throttled: one fetch per interval after a
+// failure or a success.
 func TestWebhookHandler_failedRefreshIsThrottled(t *testing.T) {
 	old := monobanktest.NewAcquiringWebhookSigner(t)
 	other := monobanktest.NewAcquiringWebhookSigner(t)

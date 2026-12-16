@@ -46,11 +46,11 @@ type Options struct {
 	// stops matching the cached one (i.e. Mono rotated the key).
 	//
 	// Fetches are coalesced (one call for a burst of concurrent
-	// requests) and throttled: after a successful call the next
-	// refresh may start 30 s later, after a failed one 5 s later. Each
-	// call is bounded by 3 s and is not cancelled when the request that
-	// started it goes away; a request stops waiting for it when the
-	// request's own context ends.
+	// requests) and throttled: the next refresh may start 5 s after the
+	// last call, whether it succeeded or failed. Each call is bounded
+	// by 3 s and is not cancelled when the request that started it goes
+	// away; a request stops waiting for it when the request's own
+	// context ends.
 	Keys KeyProvider
 
 	// OnEvent is required. It receives the verified and parsed
@@ -166,9 +166,11 @@ type Options struct {
 //   - POST reads the body, rejects a missing X-Sign, loads the bank
 //     key if it is not cached yet, verifies X-Sign (calling
 //     [KeyProvider.ServerKey] again if X-Key-Id changed), parses the
-//     payload and runs OnEvent. Missing or bad signature → 401; key
-//     unavailable → 503; malformed body → 400; body too large → 413;
-//     OnEvent returned an error → 500; otherwise 200.
+//     payload and runs OnEvent. Missing or bad signature → 401, but
+//     503 for a bad signature under a changed X-Key-Id when the key
+//     cannot be refetched yet (below); key unavailable → 503;
+//     malformed body → 400; body too large → 413; OnEvent returned an
+//     error → 500; otherwise 200.
 //
 // The key is loaded lazily: [NewHandler] does no network I/O, and the
 // first POST that needs the key fetches it (one fetch for concurrent
@@ -179,9 +181,13 @@ type Options struct {
 //
 // When X-Key-Id differs from the cached key's id and the signature does
 // not verify, the answer is 401 only after the key was fetched after the
-// request arrived. When the throttle allows no such fetch yet, or the
-// fetch fails, the answer is 503, so Mono delivers the event again after
-// 60 s, when a newer key can be fetched.
+// request arrived; the request that loads the key lazily gets 401
+// straight away. Otherwise the handler refetches the key, at most once
+// per 5 s. Within 5 s after any key fetch, including [Handler.Warm] and
+// a lazy load by an earlier request, and while the key provider fails,
+// it cannot, and the answer is 503: Mono delivers the event again after
+// 60 s, when a newer key can be fetched. So right after Warm, a request
+// with a new X-Key-Id and a wrong signature gets 503, not 401.
 //
 // Any answer other than 200 within 5 s counts as a failed delivery.
 // Per the spec Mono retries after 60 and 600 s, and if the third

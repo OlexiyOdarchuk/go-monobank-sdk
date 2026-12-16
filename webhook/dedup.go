@@ -83,6 +83,13 @@ const (
 // expired and was acquired by someone else can keep a per-id token
 // from Claim until Complete or Release.
 //
+// Keep the lease short, tens of seconds: while it runs, redeliveries of
+// an id whose holder stopped get 503, and each counts toward Mono
+// disabling the webhook. A Claim that returns an error may still have
+// taken the id in the store (for example when the reply was lost); the
+// id then stays held until the lease ends. A transaction lost to either
+// case can be recovered from the account statement.
+//
 // See [Options.DedupClaim] for how the handler answers when a call
 // fails.
 type ClaimDeduper interface {

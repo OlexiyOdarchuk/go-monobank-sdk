@@ -97,6 +97,13 @@ const (
 // expired and was acquired by someone else can keep a per-key token
 // from Claim until Complete or Release.
 //
+// Keep the lease short, tens of seconds: while it runs, redeliveries
+// of a key whose holder stopped get 503, and Mono redelivers only a few
+// times. A Claim that returns an error may still have taken the key in
+// the store (for example when the reply was lost); the key then stays
+// held until the lease ends. A delivery lost to either case can be
+// recovered with [Client.InvoiceStatus].
+//
 // See [WebhookHandlerOptions.DedupClaim] for how the handler answers
 // when a call fails.
 type ClaimDeduper interface {

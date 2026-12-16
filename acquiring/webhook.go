@@ -112,8 +112,11 @@ func (k *ServerKey) Public() (*ecdsa.PublicKey, error) {
 // HTTP 200 OK; its docs say "up to 3" on one page and "up to 3
 // retries" on another and give no timing, so the same body can arrive
 // more than once. The signature does not encode a timestamp, so
-// deduplicate persistently (see [DedupKey]) and, in the consumer,
-// never let a state with an older modifiedDate overwrite a newer one.
+// deduplicate persistently and, in the consumer, never let a state with
+// an older modifiedDate overwrite a newer one. With the body at hand,
+// key on the invoiceId and the SHA-256 of the verified body, as
+// [WebhookHandler] does: a redelivery repeats the body byte for byte.
+// [DedupKey] is for code that has only the parsed state.
 func VerifyWebhook(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	if pub == nil {
 		return ErrMissingPubKey
