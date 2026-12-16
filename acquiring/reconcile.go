@@ -147,8 +147,8 @@ func pollDone(ctx context.Context, last *InvoiceStatusResponse, cause error) err
 // view.
 type LocalPayment struct {
 	// Amount is the original payment amount. Its currency is compared
-	// with the statement row when Code is set; a zero Code compares
-	// minor units only.
+	// with the statement row's when both codes are set; otherwise only
+	// minor units are compared.
 	Amount money.Money
 	// Status is optional: leave it "" to skip the status check.
 	Status ProcessingStatus
@@ -211,8 +211,9 @@ func (r *Reconciliation) Clean() bool {
 // For each invoiceId it reports: present only in the statement
 // (OnlyRemote), present only locally (OnlyLocal), or present on both
 // with a different currency, amount, status or refunded total
-// (Mismatches). Currency is compared only when the local Amount has a
-// Code, Status only when the local record sets one, and refunds only
+// (Mismatches). Currency is compared only when both the local Amount
+// and the row carry a currency code, Status only when the local record
+// sets one, and refunds only
 // when the local record sets Refunded (see [LocalPayment]). The
 // statement's refund entries carry no status, so every entry in
 // CancelList counts as refunded.
@@ -239,7 +240,7 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 		}
 		remoteAmount := money.New(row.Amount.Minor, remoteCcy)
 		switch {
-		case lp.Amount.Code != 0 && lp.Amount.Code != remoteCcy:
+		case lp.Amount.Code != 0 && remoteCcy != 0 && lp.Amount.Code != remoteCcy:
 			rec.Mismatches = append(rec.Mismatches, Mismatch{
 				InvoiceID:    row.InvoiceID,
 				Reason:       "currency",

@@ -85,3 +85,16 @@ func TestReconcileStatement_refundsNotTracked(t *testing.T) {
 
 	assert.True(t, acquiring.ReconcileStatement(stmt, local).Clean())
 }
+
+// A row built without any currency code must still have its amount
+// compared; a missing code is not a currency mismatch.
+func TestReconcileStatement_noRemoteCurrencyComparesAmount(t *testing.T) {
+	stmt := []acquiring.StatementInvoice{
+		{InvoiceID: reconcileInvoiceID, Amount: money.Money{Minor: 9000}},
+	}
+	local := map[string]acquiring.LocalPayment{reconcileInvoiceID: {Amount: uah(10000)}}
+
+	rec := acquiring.ReconcileStatement(stmt, local)
+	require.Len(t, rec.Mismatches, 1)
+	assert.Equal(t, "amount", rec.Mismatches[0].Reason)
+}
