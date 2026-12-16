@@ -106,13 +106,10 @@ func TestTransactionsRange_noBoundaryDuplicate(t *testing.T) {
 	assert.GreaterOrEqual(t, calls.Load(), int32(2))
 }
 
-func TestTransactionsRange_toNotAfterFrom(t *testing.T) {
+func TestTransactionsRange_toBeforeFrom(t *testing.T) {
 	c := New("x") // no request may be made
 	now := time.Now()
 	out, err := c.TransactionsRange(context.Background(), "x", now, now.Add(-time.Hour))
-	require.NoError(t, err)
-	assert.Nil(t, out)
-	out, err = c.TransactionsRange(context.Background(), "x", now, now)
 	require.NoError(t, err)
 	assert.Nil(t, out)
 }

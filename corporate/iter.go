@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 )
 
 // TransactionsRangeIter is the streaming variant of
@@ -18,47 +19,25 @@ import (
 //	    process(tx)
 //	}
 //
-// A zero to means "until now". If to is not after from, the iterator
-// yields nothing and stops without an error.
+// A zero to means "until now", read from the clock when each range
+// over the sequence starts and fixed for that range. Bounds are counted as in
+// [Client.TransactionsRange]; if to is before from, the iterator yields
+// nothing and stops without an error.
 func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID string,
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
 	return func(yield func(bank.Transaction, error) bool) {
-		if to.IsZero() {
-			to = c.clock()
+		// A local, so every range over the returned sequence reads the
+		// clock again; assigning to the captured to would keep the
+		// first range's now for good.
+		end := to
+		if end.IsZero() {
+			end = c.clock()
 		}
-		if !to.After(from) {
-			return
-		}
-		for cursor := from; !cursor.After(to); {
-			if err := ctx.Err(); err != nil {
-				_ = yield(bank.Transaction{}, err)
-				return
-			}
-			end := cursor.Add(bank.MaxStatementWindow)
-			if end.After(to) {
-				end = to
-			}
-			cont, err := bank.DrainWindow(cursor, end,
-				func(f, t time.Time) (bank.Transactions, error) {
-					return c.Transactions(ctx, requestID, accountID, f, t)
-				},
-				func(tx bank.Transaction) bool { return yield(tx, nil) },
-			)
-			if err != nil {
-				_ = yield(bank.Transaction{}, err)
-				return
-			}
-			if !cont {
-				return
-			}
-			// inclusive [from, to] on both sides — bump by +1s to
-			// avoid double-yielding the boundary transaction.
-			next := end.Add(time.Second)
-			if !next.After(cursor) {
-				return
-			}
-			cursor = next
+		_, err := statement.Range(ctx, from, end, c.statementFetcher(ctx, requestID, accountID),
+			func(tx bank.Transaction) bool { return yield(tx, nil) })
+		if err != nil {
+			_ = yield(bank.Transaction{}, err)
 		}
 	}
 }

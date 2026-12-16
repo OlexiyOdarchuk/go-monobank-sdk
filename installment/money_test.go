@@ -1,7 +1,9 @@
 package installment_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,20 +84,34 @@ func TestMoney_WireFormat(t *testing.T) {
 }
 
 // Fuzz: UnmarshalJSON must never panic on adversarial input. It can
-// legitimately return ErrInvalidMoney; what it cannot do is corrupt
-// memory or hang.
+// legitimately return ErrInvalidMoney; what it cannot do is accept a
+// text as some other amount than the one it spells.
 func FuzzMoney_UnmarshalJSON(f *testing.F) {
 	seeds := []string{
 		"0", "1", "1.5", "-1", "2499.99", `"2499.99"`,
 		"", "null", ".5", "00.05", "1.500", "1e10",
 		"99999999999999999999", "-0.00",
+		"1.00x", "-+5", "1.", `"1.-5"`, "1.005", "1.25e2",
+		"92233720368547758.07", "92233720368547758.08",
 	}
 	for _, s := range seeds {
 		f.Add([]byte(s))
 	}
-	f.Fuzz(func(_ *testing.T, b []byte) {
+	f.Fuzz(func(t *testing.T, b []byte) {
 		var m installment.Money
-		_ = m.UnmarshalJSON(b)
+		if err := m.UnmarshalJSON(b); err == nil {
+			trimmed := bytes.TrimSpace(b)
+			var text string
+			if json.Unmarshal(trimmed, &text) != nil {
+				text = string(trimmed)
+			}
+			if text != "" && text != "null" {
+				want, ok := new(big.Rat).SetString(text)
+				if !ok || want.Mul(want, big.NewRat(100, 1)).Cmp(new(big.Rat).SetInt64(m.Kopecks)) != 0 {
+					t.Fatalf("%q decoded as %d kopecks", b, m.Kopecks)
+				}
+			}
+		}
 		// Whether parse succeeded or not, calling MarshalJSON
 		// afterwards must always succeed and be valid JSON.
 		out, err := m.MarshalJSON()

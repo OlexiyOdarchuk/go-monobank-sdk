@@ -35,6 +35,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 )
 
 // Client is the Open API client with a personal token.
@@ -155,8 +156,10 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // and concatenating the results window by window, oldest window first
 // (newest-first within each window).
 //
-// A zero to means "until now". If to is not after from, returns nil,
-// nil (no error).
+// A zero to means "until now". Both bounds are inclusive and counted in
+// whole Unix seconds, as the API counts them: fractions of a second are
+// dropped, and to equal to from returns the transactions of that
+// second. If to is before from, returns nil, nil (no error).
 //
 // The spec allows one statement call per 60 s, so consecutive requests
 // of one range call are spaced by [monobank.WithStatementPacing]
@@ -166,40 +169,28 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 //
 // On error the transactions fetched before the failure are returned
 // together with the error, so a caller can keep them and resume from
-// the last one.
+// the last one. When one second holds [bank.StatementMaxRows]
+// transactions or more, the rest of that second cannot be fetched and
+// the error matches [bank.ErrStatementOverflow] (see
+// [bank.DrainWindow]).
 //
-// Consecutive windows do not overlap on the boundary second: Mono's
-// /personal/statement is inclusive on both ends, so the next cursor
-// is end+1s, not end. Without that shift a transaction landing
-// exactly on a window boundary would appear in two chunks.
+// Consecutive windows do not overlap: the API window is inclusive on
+// both ends, so the next window starts a second after the previous one
+// ends. No request has from equal to to, which the bank answers with
+// 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if to.IsZero() {
 		to = c.clock()
 	}
-	if !to.After(from) {
-		return nil, nil
-	}
-
-	fetch := c.statementFetcher(ctx, accountID)
 	var all bank.Transactions
-	for cursor := from; !cursor.After(to); {
-		end := cursor.Add(bank.MaxStatementWindow)
-		if end.After(to) {
-			end = to
-		}
-		if _, err := bank.DrainWindow(cursor, end, fetch,
-			func(tx bank.Transaction) bool { all = append(all, tx); return true },
-		); err != nil {
-			return all, fmt.Errorf("range %s..%s: %w", cursor.Format(time.RFC3339), end.Format(time.RFC3339), err)
-		}
-		next := end.Add(time.Second)
-		if !next.After(cursor) {
-			// safety against int64 overflow on very large windows
-			break
-		}
-		cursor = next
-	}
-	return all, nil
+	_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, accountID),
+		func(tx bank.Transaction) bool {
+			all = append(all, tx)
+
+			return true
+		})
+
+	return all, err
 }
 
 // webhookRequest is the body of POST /personal/webhook.

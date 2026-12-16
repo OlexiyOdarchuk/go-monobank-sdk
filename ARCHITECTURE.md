@@ -73,10 +73,16 @@ corporate signature and its `X-Time` are never older than that attempt; `corpora
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.
 
-Statements have no cursor. The range helpers of `personal` and `corporate` split a range
-into 31-day windows and drain responses that hit the 500-row cap (`bank.DrainWindow`; the
-cap and the newest-first order are observed behavior, not spec). The `personal` helpers
-also wait between their own requests, because the bank allows one statement call a minute.
+Statements have no cursor. The range helpers of `personal` and `corporate` share
+`internal/statement`: it splits a range, in whole seconds, into windows of at most 31 days
+and never sends a request with `from` equal to `to`, which the bank answers with 400. Each
+window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in
+an order the corporate spec says not to rely on, so a full page moves `to` to its oldest
+row by `time`, and repeats of that one second are dropped by id. When a full page lies
+within one second, the rest of that second cannot be fetched, and the drain stops with
+`bank.ErrStatementOverflow` rather than lose rows without saying so. An open-ended `to` is
+fixed when a call, or each range over an iterator, starts. The `personal` helpers also
+wait between their own requests, because the bank allows one statement call a minute.
 
 ## Data and errors
 
