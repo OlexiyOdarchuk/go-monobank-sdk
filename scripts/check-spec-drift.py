@@ -29,8 +29,9 @@ portal.
 
 Usage:  check-spec-drift.py [--update]
 
-Exit code 1: a spec changed (without --update) or a source could not be
-read. With --update, a source that could not be read keeps its old pin.
+Exit code 1: a source could not be read or, without --update, a spec
+changed or a source has no pin yet. With --update, a source that could
+not be read keeps its old pin.
 """
 import hashlib
 import json
@@ -115,7 +116,7 @@ def digest(name: str) -> tuple[str, str]:
 def main() -> int:
     update = "--update" in sys.argv
     known = json.loads(CHECKSUMS.read_text()) if CHECKSUMS.exists() else {}
-    current, drifted, failed = {}, [], []
+    current, drifted, unpinned, failed = {}, [], [], []
 
     for name in SOURCES:
         try:
@@ -130,8 +131,11 @@ def main() -> int:
             continue
         current[name] = {"sha256": sha, "version": version}
         was = known.get(name, {})
-        if update or not was:
+        if update:
             print(f"{name:12} recorded  {sha[:16]}  version={version or 'n/a'}")
+        elif not was:
+            print(f"{name:12} NEW       {sha[:16]}  version={version or 'n/a'}")
+            unpinned.append(name)
         elif was.get("sha256") != sha:
             print(f"{name:12} DRIFTED   {was.get('sha256', '')[:16]} -> {sha[:16]}"
                   f"  version {was.get('version') or 'n/a'} -> {version or 'n/a'}")
@@ -150,10 +154,13 @@ def main() -> int:
             print("Their previous pins are kept; run --update again once they load.")
         else:
             print("Run the check again later.")
-    if drifted and not update:
+    if unpinned:
+        print(f"\nNo pin yet: {', '.join(unpinned)}. Check the package against the spec,")
+        print("then add the pin with: python3 scripts/check-spec-drift.py --update")
+    if drifted:
         print("\nA published spec changed. Re-check the affected package against it,")
         print("then refresh the pins with: python3 scripts/check-spec-drift.py --update")
-    return 1 if failed or (drifted and not update) else 0
+    return 1 if failed or unpinned or drifted else 0
 
 
 if __name__ == "__main__":

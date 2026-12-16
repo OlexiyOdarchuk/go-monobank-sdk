@@ -50,11 +50,13 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
    not pick silently.
 4. To learn whether a spec has changed, run `python3 scripts/check-spec-drift.py`. It
    needs the network, downloads each source, hashes it and compares the hash with
-   `testdata/spec-checksums.json`; exit code 1 means a spec changed or could not be
-   read. It does not save the specs. A weekly workflow runs it; pull request CI does not.
-   `--update` rewrites the pins: run it only after the affected package is checked
-   against the new spec, and read the diff. A source that failed to download keeps its
-   old pin, and the script exits 1; run it again once that source loads.
+   `testdata/spec-checksums.json`; exit code 1 means a spec changed, could not be read
+   or has no pin yet. It does not save the specs. A weekly workflow runs it; pull request
+   CI does not. `--update` rewrites the pins: run it only after the affected package is
+   checked against the new spec, and read the diff. A source that failed to download
+   keeps its old pin, and the script exits 1; run it again once that source loads. The
+   script's own tests are offline and not part of CI:
+   `python3 scripts/test_check_spec_drift.py`.
 
 ## Rules
 

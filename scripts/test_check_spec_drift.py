@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Tests for check-spec-drift.py.
+
+No network: downloads are stubbed, and the pins file is in a temporary
+directory, so testdata/spec-checksums.json is never read or written.
+
+Usage:  python3 scripts/test_check_spec_drift.py
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+# The file name has dashes, so it cannot be imported the usual way.
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location(
+    "check_spec_drift", pathlib.Path(__file__).resolve().with_name("check-spec-drift.py")
+)
+drift = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(drift)
+
+
+def pin(sha: str) -> dict:
+    return {"sha256": sha, "version": "v1"}
+
+
+class SpecDriftTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pins = pathlib.Path(tmp.name) / "spec-checksums.json"
+
+    def run_script(self, served: dict, *args: str) -> tuple[int, str]:
+        """Run main() with one source per key of served.
+
+        A string value is the hash the source currently has; an exception
+        is what downloading it raises.
+        """
+
+        def digest(name: str) -> tuple[str, str]:
+            if isinstance(served[name], Exception):
+                raise served[name]
+            return served[name], "v1"
+
+        out = io.StringIO()
+        with (
+            mock.patch.object(drift, "CHECKSUMS", self.pins),
+            mock.patch.object(drift, "SOURCES", dict.fromkeys(served)),
+            mock.patch.object(drift, "digest", digest),
+            mock.patch.object(sys, "argv", ["check-spec-drift.py", *args]),
+            contextlib.redirect_stdout(out),
+        ):
+            code = drift.main()
+        return code, out.getvalue()
+
+    def write_pins(self, pins: dict):
+        self.pins.write_text(json.dumps(pins))
+
+    def read_pins(self) -> dict:
+        return json.loads(self.pins.read_text())
+
+    def test_unchanged(self):
+        self.write_pins({"one": pin("aaa"), "two": pin("bbb")})
+        code, out = self.run_script({"one": "aaa", "two": "bbb"})
+        self.assertEqual(code, 0, out)
+
+    def test_drifted(self):
+        self.write_pins({"one": pin("aaa")})
+        code, out = self.run_script({"one": "ccc"})
+        self.assertEqual(code, 1, out)
+        self.assertIn("DRIFTED", out)
+        self.assertEqual(self.read_pins(), {"one": pin("aaa")})
+
+    def test_unreadable(self):
+        self.write_pins({"one": pin("aaa")})
+        code, out = self.run_script({"one": OSError("connection reset")})
+        self.assertEqual(code, 1, out)
+        self.assertIn("connection reset", out)
+        self.assertNotIn("A published spec changed", out)
+
+    def test_source_without_pin(self):
+        self.write_pins({"one": pin("aaa")})
+        code, out = self.run_script({"one": "aaa", "two": "bbb"})
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^two +NEW ")
+        self.assertNotIn("recorded", out)
+        self.assertEqual(self.read_pins(), {"one": pin("aaa")})
+
+    def test_no_pins_file(self):
+        code, out = self.run_script({"one": "aaa"})
+        self.assertEqual(code, 1, out)
+        self.assertFalse(self.pins.exists())
+
+    def test_update_rewrites_pins(self):
+        self.write_pins({"one": pin("aaa")})
+        code, out = self.run_script({"one": "ccc", "two": "bbb"}, "--update")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read_pins(), {"one": pin("ccc"), "two": pin("bbb")})
+
+    def test_update_keeps_pin_of_unreadable_source(self):
+        self.write_pins({"one": pin("aaa"), "two": pin("bbb")})
+        code, out = self.run_script(
+            {"one": "ccc", "two": OSError("connection reset")}, "--update"
+        )
+        self.assertEqual(self.read_pins(), {"one": pin("ccc"), "two": pin("bbb")})
+        self.assertEqual(code, 1, out)
+        self.assertIn("Could not read: two", out)
+
+    def test_update_with_unreadable_source_without_pin(self):
+        self.write_pins({"one": pin("aaa")})
+        code, out = self.run_script(
+            {"one": "aaa", "two": OSError("connection reset")}, "--update"
+        )
+        self.assertEqual(self.read_pins(), {"one": pin("aaa")})
+        self.assertEqual(code, 1, out)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
