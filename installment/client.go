@@ -83,18 +83,32 @@ var ErrEmptySecret = errors.New("installment: secret is empty")
 // (localhost / 127.0.0.1 / ::1) is allowed for tests.
 var ErrInsecureBaseURL = errors.New("installment: base URL must be https for non-loopback hosts")
 
+// ErrResponseTooLarge is returned when the bank answered with the
+// expected status but with a body longer than the client reads:
+// [MaxPDFResponseBytes] for a PDF, 32 MiB for [Client.DailyReport] and
+// [MaxJSONResponseBytes] for the other JSON responses. A body is never
+// cut to the limit and returned.
+var ErrResponseTooLarge = errors.New("installment: response body too large")
+
 // MaxJSONResponseBytes caps the JSON response size for installment
-// API calls. Mono's JSON envelopes for orders, validation, and
-// reports are well under 100 KiB in practice; a 1 MiB cap guards
-// against a malicious or glitched proxy returning gigabyte JSON
-// bodies into io.ReadAll without exhausting heap.
+// API calls, except [Client.DailyReport]. Mono's JSON envelopes for
+// orders and validation are well under 100 KiB in practice; a 1 MiB
+// cap keeps a malicious or glitched proxy returning gigabyte JSON
+// bodies from exhausting the heap. A longer response is
+// [ErrResponseTooLarge].
 const MaxJSONResponseBytes = 1 << 20
+
+// maxDailyReportResponseBytes caps the response of
+// [Client.DailyReport], which grows with the store's traffic: an
+// operation takes about 330 bytes, so this is about 100 000 a day.
+const maxDailyReportResponseBytes = 32 << 20
 
 // MaxPDFResponseBytes caps the PDF response size for installment
 // endpoints that return application/pdf (guarantee letters,
 // receipts). Guarantee letters typically run in the low MB; 50 MiB
 // is the same generous ceiling that used to apply to every response
-// — it is fine for binary, but is far too lax for JSON.
+// — it is fine for binary, but is far too lax for JSON. A longer
+// response is [ErrResponseTooLarge].
 const MaxPDFResponseBytes = 50 << 20
 
 // MaxResponseBytes preserved for backward compatibility — the
@@ -343,6 +357,12 @@ func ParseCallback(body []byte) (*OrderStateInfo, error) {
 // expected status, and decodes the response into out (when
 // out != nil).
 func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatus int) error {
+	return c.doJSONLimit(ctx, path, in, out, wantStatus, MaxJSONResponseBytes)
+}
+
+// doJSONLimit is doJSON with its own cap on the body of a response
+// that has the expected status.
+func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, wantStatus int, limit int64) error {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return fmt.Errorf("installment: marshal: %w", err)
@@ -360,20 +380,48 @@ func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatu
 		return fmt.Errorf("installment: do request: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-	if err != nil {
-		return fmt.Errorf("installment: read response body: %w", err)
-	}
 	if resp.StatusCode != wantStatus {
+		respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
+		if err != nil {
+			return fmt.Errorf("installment: read response body: %w", err)
+		}
+
 		return decodeAPIError(resp, respBody)
 	}
-	if out == nil || len(respBody) == 0 {
+	if out == nil {
+		// Nothing is read from the body, so its size is not a reason to fail.
+		if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, limit)); err != nil {
+			return fmt.Errorf("installment: read response body: %w", err)
+		}
+
+		return nil
+	}
+	respBody, err := readResponse(resp.Body, limit)
+	if err != nil {
+		return err
+	}
+	if len(respBody) == 0 {
 		return nil
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
 		return fmt.Errorf("installment: decode response: %w", err)
 	}
 	return nil
+}
+
+// readResponse reads a body of at most limit bytes. It reads one byte
+// more to tell a body of exactly limit bytes from a longer one, which
+// a bare io.LimitReader would return cut short.
+func readResponse(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("installment: read response body: %w", err)
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%w: more than %d bytes", ErrResponseTooLarge, limit)
+	}
+
+	return b, nil
 }
 
 // doPDF performs a POST with a JSON body and returns the raw
@@ -398,17 +446,16 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 		return nil, fmt.Errorf("installment: do request: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxPDFResponseBytes))
-	if err != nil {
-		return nil, fmt.Errorf("installment: read response body: %w", err)
-	}
 	if resp.StatusCode != http.StatusOK {
-		// Error responses are JSON, even on PDF endpoints. Keep the
-		// PDF cap here because Mono never sends a multi-MB error
-		// payload — saving a per-path branch.
+		respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxPDFResponseBytes))
+		if err != nil {
+			return nil, fmt.Errorf("installment: read response body: %w", err)
+		}
+
 		return nil, decodeAPIError(resp, respBody)
 	}
-	return respBody, nil
+
+	return readResponse(resp.Body, MaxPDFResponseBytes)
 }
 
 // apiErrorSnippetBytes bounds the part of a non-JSON error body kept in
