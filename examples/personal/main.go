@@ -71,6 +71,8 @@ func main() {
 		safeErr = strings.ReplaceAll(safeErr, "\r", "")
 		log.Fatalf("Transactions: %s", safeErr)
 	}
+	// The rows do not carry the account currency.
+	txs.SetAccountCurrency(info.Accounts[0].Currency)
 	for _, t := range txs {
 		fmt.Printf("  %s · %+8s · %-16s · %s\n",
 			t.Time.Format(time.RFC3339),

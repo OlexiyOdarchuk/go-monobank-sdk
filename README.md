@@ -110,10 +110,16 @@ func main() {
     // Виписка за період > 31 дня автоматично розбивається на сторінки.
     to := time.Now()
     from := to.Add(-90 * 24 * time.Hour)
-    for tx, err := range cli.TransactionsRangeIter(ctx, info.Accounts[0].AccountID, from, to) {
+    // Рядок виписки містить лише валюту операції. SDK ставить її в Amount
+    // і Balance, лише коли amount == operationAmount і не 0; інакше Code 0.
+    // Валютна операція з випадково рівними сумами отримає валюту операції,
+    // тож надійніше взяти валюту з рахунку:
+    acc := info.Accounts[0]
+    for tx, err := range cli.TransactionsRangeIter(ctx, acc.AccountID, from, to) {
         if err != nil {
             log.Fatal(err)
         }
+        tx.SetAccountCurrency(acc.Currency)
         fmt.Println(tx.Time, tx.Description, tx.Amount, tx.MCCCode().Category())
     }
 }
@@ -143,8 +149,9 @@ func main() {
         Dedup: webhook.NewMemoryDeduper(1024),
         OnEvent: func(_ context.Context, e *webhook.Response) error {
             t := e.Data.Transaction
+            // Сума у валюті операції; валюта рахунку — в client-info.
             log.Printf("%s · %s · %s",
-                e.Data.AccountID, t.Amount, t.MCCCode().Category())
+                e.Data.AccountID, t.OperationAmount, t.MCCCode().Category())
             return nil
         },
     })
