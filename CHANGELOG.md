@@ -238,6 +238,34 @@
   лише тоді, коли `OperationAmount == Amount` і не 0; `Code`, заданий у
   фікстурі, не зберігається.
 
+- **Увага: `corporate.IsAuthPending` тепер true лише тоді, коли
+  клієнт ще не підтвердив запит** (401 «X-Request-Id unauthorized»;
+  давніше формулювання «Request is unauthorized yet» теж). Раніше будь-
+  який 401 вважався очікуванням, тож цикл опитування `CheckAuth` після
+  відмови клієнта крутився до дедлайну: банк не надсилає сповіщення про
+  відмову, і 401 «X-Request-Id rejected» — єдиний її знак. Тепер на
+  відмові, простроченому запиті й завершеному строці доступу цикл
+  зупиняється з помилкою; причину повертає `corporate.AuthReasonOf`.
+- **Увага: в інтерфейс `corporate.API` додано метод `CheckAuthStatus`.**
+  Власні реалізації інтерфейсу (моки) мають його додати.
+- **`auth.NewCorpAuthMaker` перевіряє ключ і каже, що з ним не так.**
+  Ключ іншої кривої (наприклад P-256), нульовий скаляр і відкритий
+  ключ, що не відповідає закритому, тепер відхиляються: раніше такий
+  ключ завантажувався й підписував іншим ключем, ніж зареєстрований у
+  банку. Помилка, як і раніше, відповідає `errors.Is(err,
+  auth.ErrDecodePrivateKey)`, а тепер ще й `ErrNoPrivateKey`,
+  `ErrInvalidEC` чи `ErrInvalidPrivateKey`; порівняння
+  `err == auth.ErrDecodePrivateKey` більше не спрацьовує, і текст
+  помилки тепер містить причину.
+- **`corporate.Client.Auth` перевіряє права й адресу колбека до
+  запиту.** Повтор літери в правах надсилається один раз
+  (`NewPermissions(PermSt, PermSt)` давало `ss`, і банк відповідав 400);
+  те саме робить `auth.CorpAuthMaker.NewPermissions`. Право `i` разом з
+  іншими і право `j` (йому потрібні `sendIds` у тілі, яких `Auth` не
+  надсилає) дають `corporate.ErrInvalidPermissions` без запиту — банк
+  відхиляв їх із 400. Колбек без хоста (`https://`, `https:foo`) або не
+  http(s) дає `ErrInvalidCallback`.
+
 ### Added
 
 - **`Handler.Warm(ctx)` / `WebhookHandler.Warm(ctx)`** завантажують
@@ -295,6 +323,18 @@
 - **`installment.ErrIncompleteResponse` і `installment.ErrResponseTooLarge`**
   — sentinel-помилки: перша для відповіді з очікуваним статусом, з якої
   не вдалося отримати результат, друга для відповіді, довшої за межу.
+
+- **`corporate.Client.CheckAuthStatus`** — `CheckAuth`, що повертає
+  тіло відповіді 200: до коли діє доступ (`ValidUntil`) і чи клієнту
+  запропоновано його продовжити (`ProlongStatus`,
+  `ProlongWaitDecision`).
+- **`corporate.AuthReasonOf` і тип `AuthReason`** — причина 401 для
+  `X-Request-Id` (`AuthReasonPending`, `AuthReasonRejected`,
+  `AuthReasonExpired`, `AuthReasonAccessPeriodExpired`,
+  `AuthReasonPermissionDenied`); незадокументований опис повертається
+  як є.
+- **`auth.NewCorpAuthMaker` приймає ключ у форматі PKCS#8**
+  («PRIVATE KEY», його пише `openssl genpkey`), а не лише SEC1.
 
 ### Fixed
 
