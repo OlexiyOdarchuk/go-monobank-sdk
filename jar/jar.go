@@ -186,9 +186,15 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 type Option func(*Client)
 
 // WithHTTPClient installs a custom *http.Client (default is an
-// *http.Client with a 15-second timeout).
+// *http.Client with a 15-second timeout). A nil client is ignored, as
+// in [monobank.WithHTTPClient].
 func WithHTTPClient(h *http.Client) Option {
-	return func(c *Client) { c.h = h }
+	return func(c *Client) {
+		if h == nil {
+			return
+		}
+		c.h = h
+	}
 }
 
 // WithAPIBaseURL overrides the base URL for api.monobank.ua. Mainly
@@ -354,23 +360,15 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	if resp.StatusCode != http.StatusOK {
 		return nil, decodeAPIError(resp.StatusCode, respBody)
 	}
-	// send.monobank.ua can return { "errCode": "..." } with status
-	// 200. The previous check looked for ANY JSON shape carrying an
-	// "errCode" field — too loose, since a real success response can
-	// legitimately ship an empty "errCode": "" or be confused with a
-	// future field. Use a strict probe: parse only the error shape
-	// and require BOTH errCode and errText to be present.
+	// send.monobank.ua can report a failure with status 200. A non-empty
+	// errCode alone marks it: errText may be absent, and a success may
+	// carry "errCode": "". The probe reads nothing else, so that an
+	// errText of an unexpected type cannot turn the failure into a success.
 	var probe struct {
 		ErrCode string `json:"errCode"`
-		ErrText string `json:"errText"`
 	}
-	if json.Unmarshal(respBody, &probe) == nil && probe.ErrCode != "" && probe.ErrText != "" {
-		return nil, &APIError{
-			StatusCode: resp.StatusCode,
-			ErrCode:    probe.ErrCode,
-			ErrText:    probe.ErrText,
-			Body:       respBody,
-		}
+	if json.Unmarshal(respBody, &probe) == nil && probe.ErrCode != "" {
+		return nil, decodeAPIError(resp.StatusCode, respBody)
 	}
 	var out SendInfo
 	if err := json.Unmarshal(respBody, &out); err != nil {
