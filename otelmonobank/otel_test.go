@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,6 +31,10 @@ type recordedSpan struct {
 		desc string
 	}
 	ended bool
+	endAt time.Time
+	// parent is the span in the context passed to Start, if it is one
+	// of this tracer's.
+	parent *recordedSpan
 }
 
 type recordingTracer struct {
@@ -43,10 +48,15 @@ func (t *recordingTracer) Start(ctx context.Context, name string, opts ...trace.
 	// Витягнути attributes, передані як WithAttributes(...) у Start.
 	cfg := trace.NewSpanStartConfig(opts...)
 	s.attrs = append(s.attrs, cfg.Attributes()...)
+	if p, ok := trace.SpanFromContext(ctx).(*recordingSpan); ok {
+		s.parent = p.rec
+	}
 	t.mu.Lock()
 	t.spans = append(t.spans, s)
 	t.mu.Unlock()
-	return ctx, &recordingSpan{tr: t, rec: s}
+	span := &recordingSpan{tr: t, rec: s}
+
+	return trace.ContextWithSpan(ctx, span), span
 }
 
 func (t *recordingTracer) recorded() []*recordedSpan {
@@ -63,7 +73,11 @@ type recordingSpan struct {
 	rec *recordedSpan
 }
 
-func (s *recordingSpan) End(_ ...trace.SpanEndOption)          { s.rec.ended = true }
+func (s *recordingSpan) End(opts ...trace.SpanEndOption) {
+	s.rec.ended = true
+	cfg := trace.NewSpanEndConfig(opts...)
+	s.rec.endAt = cfg.Timestamp()
+}
 func (s *recordingSpan) AddEvent(string, ...trace.EventOption) {}
 func (s *recordingSpan) AddLink(trace.Link)                    {}
 func (s *recordingSpan) IsRecording() bool                     { return true }
@@ -128,10 +142,9 @@ func TestWithTracer_recordsTransportError(t *testing.T) {
 	require.Error(t, c.Do(req, nil))
 
 	spans := tr.recorded()
-	// На transport error response-hook отримує resp=nil → span не закривається
-	// через response-hook (бо resp.Request == nil). Це обмеження дизайну —
-	// span залишається у store-і. Тест перевіряє, що Start був викликаний.
 	require.Len(t, spans, 1)
+	assert.True(t, spans[0].ended)
+	assert.Equal(t, codes.Error, spans[0].status.code)
 }
 
 func TestWithTracer_recordsHTTPError(t *testing.T) {

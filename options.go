@@ -205,6 +205,17 @@ func WithRequestHook(fn func(*http.Request)) Option {
 //	        metrics.Counter("mono.responses", "status", strconv.Itoa(r.StatusCode)).Inc()
 //	    }
 //	}))
+//
+// On a transport failure err wraps the error that [Client.Do] returns
+// and has a method Request() *http.Request with the request of that
+// attempt, so a hook that sees several requests at once can tell whose
+// failure it is. Inspect err with errors.Is and errors.As, not with a
+// type assertion:
+//
+//	var failed interface{ Request() *http.Request }
+//	if errors.As(err, &failed) {
+//	    log.Println("transport error:", failed.Request().Method, err)
+//	}
 func WithResponseHook(fn func(*http.Response, error)) Option {
 	return func(c *Client) {
 		if fn == nil {
