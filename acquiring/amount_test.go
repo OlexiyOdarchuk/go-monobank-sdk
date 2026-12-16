@@ -13,6 +13,8 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
 )
 
+const refundInvoiceID = "inv-1"
+
 // failIfSent registers path on a fake server that fails the test when
 // a request reaches it.
 func failIfSent(t *testing.T, path string) *acquiring.Client {
@@ -32,7 +34,7 @@ func TestCancelInvoice_negativeAmountNotSent(t *testing.T) {
 	cli := failIfSent(t, "/api/merchant/invoice/cancel")
 
 	out, err := cli.CancelInvoice(context.Background(),
-		&acquiring.CancelRequest{InvoiceID: "inv-1", Amount: -100})
+		&acquiring.CancelRequest{InvoiceID: refundInvoiceID, Amount: -100})
 	require.ErrorIs(t, err, acquiring.ErrInvalidAmount)
 	assert.Nil(t, out)
 }
@@ -41,7 +43,7 @@ func TestFinalizeInvoice_negativeAmountNotSent(t *testing.T) {
 	cli := failIfSent(t, "/api/merchant/invoice/finalize")
 
 	out, err := cli.FinalizeInvoice(context.Background(),
-		&acquiring.FinalizeRequest{InvoiceID: "inv-1", Amount: -1})
+		&acquiring.FinalizeRequest{InvoiceID: refundInvoiceID, Amount: -1})
 	require.ErrorIs(t, err, acquiring.ErrInvalidAmount)
 	assert.Nil(t, out)
 }
@@ -61,7 +63,7 @@ func TestCancelInvoice_zeroAmountOmitted(t *testing.T) {
 		}))
 	cli := acquiring.New("tok", srv.Option())
 
-	_, err := cli.CancelInvoice(context.Background(), &acquiring.CancelRequest{InvoiceID: "inv-1"})
+	_, err := cli.CancelInvoice(context.Background(), &acquiring.CancelRequest{InvoiceID: refundInvoiceID})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"invoiceId":"inv-1"}`, body)
+	assert.JSONEq(t, `{"invoiceId":"`+refundInvoiceID+`"}`, body)
 }

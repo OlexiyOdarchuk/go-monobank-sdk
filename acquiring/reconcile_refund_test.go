@@ -11,14 +11,16 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
+const reconcileInvoiceID = "inv-1"
+
 func uah(minor int64) money.Money { return money.New(minor, currency.UAH) }
 
 func TestReconcileStatement_currencyMismatch(t *testing.T) {
 	stmt := []acquiring.StatementInvoice{
-		{InvoiceID: "inv-1", Amount: uah(10000), Currency: currency.UAH, Status: acquiring.StatusSuccess},
+		{InvoiceID: reconcileInvoiceID, Amount: uah(10000), Currency: currency.UAH, Status: acquiring.StatusSuccess},
 	}
 	local := map[string]acquiring.LocalPayment{
-		"inv-1": {Amount: money.New(10000, currency.USD)},
+		reconcileInvoiceID: {Amount: money.New(10000, currency.USD)},
 	}
 
 	rec := acquiring.ReconcileStatement(stmt, local)
@@ -33,16 +35,16 @@ func TestReconcileStatement_currencyMismatch(t *testing.T) {
 // as before.
 func TestReconcileStatement_noLocalCurrency(t *testing.T) {
 	stmt := []acquiring.StatementInvoice{
-		{InvoiceID: "inv-1", Amount: uah(10000), Currency: currency.UAH},
+		{InvoiceID: reconcileInvoiceID, Amount: uah(10000), Currency: currency.UAH},
 	}
-	local := map[string]acquiring.LocalPayment{"inv-1": {Amount: money.Money{Minor: 10000}}}
+	local := map[string]acquiring.LocalPayment{reconcileInvoiceID: {Amount: money.Money{Minor: 10000}}}
 
 	assert.True(t, acquiring.ReconcileStatement(stmt, local).Clean())
 }
 
 func TestReconcileStatement_refundUnknownLocally(t *testing.T) {
 	stmt := []acquiring.StatementInvoice{{
-		InvoiceID: "inv-1", Amount: uah(10000), Currency: currency.UAH, Status: acquiring.StatusSuccess,
+		InvoiceID: reconcileInvoiceID, Amount: uah(10000), Currency: currency.UAH, Status: acquiring.StatusSuccess,
 		CancelList: []acquiring.StatementRefund{
 			{Amount: uah(3000), Currency: currency.UAH},
 			{Amount: uah(2000), Currency: currency.UAH},
@@ -50,7 +52,7 @@ func TestReconcileStatement_refundUnknownLocally(t *testing.T) {
 	}}
 	none := uah(0)
 	local := map[string]acquiring.LocalPayment{
-		"inv-1": {Amount: uah(10000), Status: acquiring.StatusSuccess, Refunded: &none},
+		reconcileInvoiceID: {Amount: uah(10000), Status: acquiring.StatusSuccess, Refunded: &none},
 	}
 
 	rec := acquiring.ReconcileStatement(stmt, local)
@@ -63,11 +65,11 @@ func TestReconcileStatement_refundUnknownLocally(t *testing.T) {
 
 func TestReconcileStatement_refundKnownLocally(t *testing.T) {
 	stmt := []acquiring.StatementInvoice{{
-		InvoiceID: "inv-1", Amount: uah(10000), Currency: currency.UAH,
+		InvoiceID: reconcileInvoiceID, Amount: uah(10000), Currency: currency.UAH,
 		CancelList: []acquiring.StatementRefund{{Amount: uah(3000), Currency: currency.UAH}},
 	}}
 	refunded := uah(3000)
-	local := map[string]acquiring.LocalPayment{"inv-1": {Amount: uah(10000), Refunded: &refunded}}
+	local := map[string]acquiring.LocalPayment{reconcileInvoiceID: {Amount: uah(10000), Refunded: &refunded}}
 
 	assert.True(t, acquiring.ReconcileStatement(stmt, local).Clean())
 }
@@ -76,10 +78,10 @@ func TestReconcileStatement_refundKnownLocally(t *testing.T) {
 // about them; a nil Refunded keeps the previous behavior.
 func TestReconcileStatement_refundsNotTracked(t *testing.T) {
 	stmt := []acquiring.StatementInvoice{{
-		InvoiceID: "inv-1", Amount: uah(10000), Currency: currency.UAH,
+		InvoiceID: reconcileInvoiceID, Amount: uah(10000), Currency: currency.UAH,
 		CancelList: []acquiring.StatementRefund{{Amount: uah(3000), Currency: currency.UAH}},
 	}}
-	local := map[string]acquiring.LocalPayment{"inv-1": {Amount: uah(10000)}}
+	local := map[string]acquiring.LocalPayment{reconcileInvoiceID: {Amount: uah(10000)}}
 
 	assert.True(t, acquiring.ReconcileStatement(stmt, local).Clean())
 }

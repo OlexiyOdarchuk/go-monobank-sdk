@@ -198,19 +198,22 @@ func (b *Basket) Add(it BasketItem) *Basket {
 		b.err = err
 		return b
 	}
-	return b.push(it)
+
+	return b.push(&it)
 }
 
 // push appends a validated item unless it would take the basket's
 // total past int64, so [Basket.Total] cannot wrap. A validated Total
 // is never negative.
-func (b *Basket) push(it BasketItem) *Basket {
+func (b *Basket) push(it *BasketItem) *Basket {
 	if it.Total > math.MaxInt64-b.Total() {
 		b.err = fmt.Errorf("%w (item %q): basket total=%d, item total=%d",
 			ErrBasketOverflow, it.Name, b.Total(), it.Total)
+
 		return b
 	}
-	b.items = append(b.items, it)
+	b.items = append(b.items, *it)
+
 	return b
 }
 
@@ -225,7 +228,8 @@ func (b *Basket) AddItem(name, code string, qty float64, unitSum int64, opts ...
 		b.err = err
 		return b
 	}
-	return b.push(it)
+
+	return b.push(&it)
 }
 
 // Total returns the sum of every line's Total in minor units. It is
