@@ -395,17 +395,17 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != wantStatus {
-		respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-		if err != nil {
-			return fmt.Errorf("installment: read response body: %w", err)
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
+		if readErr != nil {
+			return fmt.Errorf("installment: read response body: %w", readErr)
 		}
 
 		return decodeAPIError(resp, respBody)
 	}
 	if out == nil {
 		// Nothing is read from the body, so its size is not a reason to fail.
-		if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, limit)); err != nil {
-			return fmt.Errorf("installment: read response body: %w", err)
+		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, limit)); copyErr != nil {
+			return fmt.Errorf("installment: read response body: %w", copyErr)
 		}
 
 		return nil
@@ -463,9 +463,9 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		// An error answer is JSON or a gateway page, never a PDF.
-		respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-		if err != nil {
-			return nil, fmt.Errorf("installment: read response body: %w", err)
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
+		if readErr != nil {
+			return nil, fmt.Errorf("installment: read response body: %w", readErr)
 		}
 
 		return nil, decodeAPIError(resp, respBody)

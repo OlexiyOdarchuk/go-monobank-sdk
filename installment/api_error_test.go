@@ -35,6 +35,7 @@ func TestAPIError_longMessageIsCut(t *testing.T) {
 // A JSON error body can echo the request back. It must not reach
 // Message through the path for gateway pages, whether it decodes or not.
 func TestAPIError_jsonWithoutUsableMessage(t *testing.T) {
+	pad := strings.Repeat("z", installment.MaxJSONResponseBytes)
 	bodies := map[string]string{
 		"message is a number":     `{"message":123,"phone":"` + fmtPhone + `"}`,
 		"message is an object":    `{"message":{"phone":"` + fmtPhone + `"}}`,
@@ -48,8 +49,8 @@ func TestAPIError_jsonWithoutUsableMessage(t *testing.T) {
 		"followed by other text":  `{"phone":"` + fmtPhone + `"} upstream error`,
 		"leading whitespace":      "\r\n  " + `{"phone":"` + fmtPhone + `"`,
 		"byte order mark":         "\xef\xbb\xbf" + `{"phone":"` + fmtPhone + `"}`,
-		"longer than is read":     `{"phone":"` + fmtPhone + `","pad":"` + strings.Repeat("z", installment.MaxJSONResponseBytes) + `"}`,
-		"message after the limit": `{"phone":"` + fmtPhone + `","pad":"` + strings.Repeat("z", installment.MaxJSONResponseBytes) + `","message":"late"}`,
+		"longer than is read":     `{"phone":"` + fmtPhone + `","pad":"` + pad + `"}`,
+		"message after the limit": `{"phone":"` + fmtPhone + `","pad":"` + pad + `","message":"late"}`,
 	}
 	for name, body := range bodies {
 		t.Run(name, func(t *testing.T) {
