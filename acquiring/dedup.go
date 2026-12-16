@@ -58,6 +58,78 @@ type ContextDeduper interface {
 	Add(ctx context.Context, key string) error
 }
 
+// ClaimState is what [ClaimDeduper.Claim] found for a key.
+type ClaimState int
+
+const (
+	// ClaimAcquired means the caller now holds the key and runs
+	// OnEvent; the handler then calls Complete or Release.
+	ClaimAcquired ClaimState = iota + 1
+	// ClaimDone means the key was completed earlier: the delivery is
+	// acknowledged without running OnEvent.
+	ClaimDone
+	// ClaimBusy means someone else (usually another replica) holds the
+	// key and has neither completed nor released it. The handler
+	// answers 503, so Mono delivers the body again later.
+	ClaimBusy
+)
+
+// ClaimDeduper is a deduper whose check and record are one atomic
+// step, for several replicas that share one store. Plug it in via
+// [WebhookHandlerOptions.DedupClaim]. Keys are the same as for
+// [Deduper].
+//
+// Claim must be atomic for everyone sharing the store: of several
+// concurrent Claims of an absent key exactly one returns
+// ClaimAcquired (for example Redis SET key value NX PX lease, or SQL
+// INSERT … ON CONFLICT DO NOTHING). A claim that is neither completed
+// nor released should expire after a lease, so a replica that stopped
+// inside OnEvent does not hold the key forever. Make the lease longer
+// than OnEvent can take: a delivery that finds the claim expired runs
+// OnEvent again. Complete marks the key done for as long as
+// redeliveries are possible; Release drops the claim so that the next
+// delivery runs OnEvent.
+//
+// The handler calls Complete or Release only for a key it acquired,
+// once, on a context that the request ending does not cancel, bounded
+// by 2 s. Within one handler a key is held by one request at a time,
+// so an implementation that must not complete or drop a claim that
+// expired and was acquired by someone else can keep a per-key token
+// from Claim until Complete or Release.
+//
+// See [WebhookHandlerOptions.DedupClaim] for how the handler answers
+// when a call fails.
+type ClaimDeduper interface {
+	// Claim acquires key, or reports that it is done or held by
+	// someone else.
+	Claim(ctx context.Context, key string) (ClaimState, error)
+	// Complete marks an acquired key as processed.
+	Complete(ctx context.Context, key string) error
+	// Release drops an acquired key without marking it processed.
+	Release(ctx context.Context, key string) error
+}
+
+// recordOnly adapts a [ContextDeduper] to [ClaimDeduper] so the
+// handler has a single code path: a key it has not recorded is always
+// acquired, and there is nothing to release.
+type recordOnly struct{ d ContextDeduper }
+
+func (r recordOnly) Claim(ctx context.Context, key string) (ClaimState, error) {
+	seen, err := r.d.Has(ctx, key)
+	switch {
+	case err != nil:
+		return 0, err
+	case seen:
+		return ClaimDone, nil
+	default:
+		return ClaimAcquired, nil
+	}
+}
+
+func (r recordOnly) Complete(ctx context.Context, key string) error { return r.d.Add(ctx, key) }
+
+func (recordOnly) Release(context.Context, string) error { return nil }
+
 // legacyDeduper adapts a [Deduper] to [ContextDeduper] so the handler
 // has a single code path.
 type legacyDeduper struct{ d Deduper }
