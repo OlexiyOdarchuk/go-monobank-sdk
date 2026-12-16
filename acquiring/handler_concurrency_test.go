@@ -173,8 +173,9 @@ func TestWebhookHandler_refreshIsBounded(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, recv(t, serveAsync(h, other.Request(t, http.MethodPost, "/webhook", body))))
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, errs, 1)
+	require.Len(t, errs, 2)
 	assert.ErrorIs(t, errs[0], context.DeadlineExceeded)
+	assert.ErrorIs(t, errs[1], ErrBadSignature)
 }
 
 // The request that started a key fetch going away must not fail the

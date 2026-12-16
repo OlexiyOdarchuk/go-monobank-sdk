@@ -106,8 +106,9 @@ type WebhookHandlerOptions struct {
 	DedupContext ContextDeduper
 
 	// MaxAge, when > 0, rejects payloads whose modifiedDate is older
-	// than MaxAge (via [VerifyWebhookFresh]) with 401. Zero, the
-	// default, disables the check and is recommended.
+	// than MaxAge (via [VerifyWebhookFresh]) with 401 and reports them
+	// to OnError. Zero, the default, disables the check and is
+	// recommended.
 	//
 	// modifiedDate is when the invoice last changed, not when the
 	// webhook was sent, so a genuine delivery that arrives late (an
@@ -118,9 +119,14 @@ type WebhookHandlerOptions struct {
 	// check.
 	MaxAge time.Duration
 
-	// OnError is optional. It receives internal failures the handler
-	// cannot surface in the HTTP response (key-fetch failure, parse
-	// failure, an empty invoiceId). Use for logging/metrics.
+	// OnError is optional. It receives failures the handler cannot
+	// surface in the HTTP response (key-fetch failure, parse failure,
+	// an empty invoiceId) and every rejected POST: missing or invalid
+	// X-Sign (wrapping [ErrBadSignature] or [ErrBadSignatureEncoding]),
+	// a stale or undated payload when MaxAge is set ([ErrWebhookStale],
+	// [ErrWebhookNoTimestamp]) and an oversized body
+	// (*http.MaxBytesError). The errors never include the body. Use for
+	// logging and metrics.
 	OnError func(err error)
 
 	// MaxBodyBytes bounds the request body. 0 or negative falls back
@@ -280,6 +286,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	limited := http.MaxBytesReader(w, r.Body, h.maxBodyBytes)
 	body, err := io.ReadAll(limited)
 	if err != nil {
+		h.reportError(fmt.Errorf("acquiring: rejected delivery: read body: %w", err))
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
@@ -293,6 +300,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// cause a key fetch.
 	xSign := r.Header.Get("X-Sign")
 	if xSign == "" {
+		h.reportError(errors.New("acquiring: rejected delivery: missing X-Sign"))
 		http.Error(w, "missing signature", http.StatusUnauthorized)
 
 		return
@@ -307,6 +315,8 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.verify(r.Context(), key, body, xSign); err != nil {
+		// err already names the package.
+		h.reportError(fmt.Errorf("rejected delivery: %w", err))
 		if errors.Is(err, ErrWebhookStale) {
 			http.Error(w, "stale webhook", http.StatusUnauthorized)
 			return

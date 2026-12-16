@@ -68,9 +68,13 @@ type Options struct {
 	// represented in the SDK yet.
 	OnUnknownType func(ctx context.Context, raw []byte)
 
-	// OnError is optional. It is invoked for internal failures the
-	// handler cannot surface through the HTTP response (for example,
-	// a key-fetch failure). Use for logging / metrics.
+	// OnError is optional. It is invoked for failures the handler
+	// cannot surface through the HTTP response (for example, a
+	// key-fetch failure) and for every rejected POST: missing or
+	// invalid X-Sign (wrapping [ErrBadSignature] or
+	// [ErrBadSignatureEncoding]) and an oversized body
+	// (*http.MaxBytesError). The errors never include the body. Use
+	// for logging / metrics.
 	OnError func(err error)
 
 	// Dedup is optional. When set, the handler consults it before
@@ -290,6 +294,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	limited := http.MaxBytesReader(w, r.Body, h.maxBodyBytes)
 	body, err := io.ReadAll(limited)
 	if err != nil {
+		h.reportError(fmt.Errorf("webhook: rejected delivery: read body: %w", err))
 		// MaxBytesReader returns *http.MaxBytesError on overflow.
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
@@ -304,6 +309,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// cause a key fetch.
 	sign := r.Header.Get("X-Sign")
 	if sign == "" {
+		h.reportError(errors.New("webhook: rejected delivery: missing X-Sign"))
 		http.Error(w, "missing signature", http.StatusUnauthorized)
 
 		return
@@ -327,6 +333,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if verr := Verify(key.PubKey, body, sign); verr != nil {
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", verr))
 		http.Error(w, "bad signature", http.StatusUnauthorized)
 		return
 	}

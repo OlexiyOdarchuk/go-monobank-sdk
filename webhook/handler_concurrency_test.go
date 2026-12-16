@@ -177,8 +177,9 @@ func TestHandler_refreshIsBounded(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, recv(t, serveAsync(h, validPOST())))
 	mu.Lock()
 	defer mu.Unlock()
-	require.Len(t, errs, 1)
+	require.Len(t, errs, 2)
 	assert.ErrorIs(t, errs[0], context.DeadlineExceeded)
+	assert.ErrorIs(t, errs[1], ErrBadSignature)
 	assert.Equal(t, "stale", h.KeyID(), "cached key kept")
 }
 
