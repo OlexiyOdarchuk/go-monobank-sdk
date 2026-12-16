@@ -105,10 +105,11 @@ import (
 // is the default of [New].
 //
 // The hosts are given without the "/ext" prefix that the spec's
-// server URLs carry: the shared [monobank.Client] resolves each
-// request against the base URL as an absolute path, so the prefix
-// lives in the request paths instead. Overriding the base URL with
-// [monobank.WithBaseURL] therefore takes a bare scheme+host.
+// server URLs carry, because "/ext" is already in the request paths.
+// The shared [monobank.Client] puts the path of the base URL in front
+// of each request path, so a base URL passed to [monobank.WithBaseURL]
+// must be scheme and host only: with "/ext" in it, requests would go
+// to /ext/ext/....
 const (
 	// BaseURLProduction is the live Open Banking host.
 	BaseURLProduction = "https://openbanking.mono.bank"

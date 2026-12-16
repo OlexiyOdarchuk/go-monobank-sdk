@@ -345,6 +345,19 @@ recurring updates.
 
 - `monobank.New(opts...)` — `*http.Client`, `HTTPDoer`, base URL, retry,
   auth, slog logger, request/response hooks, client-side rate limiter.
+- The built-in `*http.Client` has a 60 s timeout per attempt. Your own
+  client passed with `WithHTTPClient` keeps its timeout; to change only
+  the timeout: `monobank.WithHTTPClient(&http.Client{Timeout: d})`.
+- `WithBaseURL(uri)` — the path of `uri` is put in front of every
+  request path (`https://proxy.example/mono` →
+  `.../mono/personal/client-info`), for a reverse proxy that routes by
+  the prefix and removes it. The `corporate` signature covers the path
+  without the prefix. For the APIs themselves pass scheme and host only.
+- `WithMaxResponseSize(n)` — the largest response body (64 MiB by
+  default); a longer one gives `ErrResponseTooLarge`. `APIError.Body`
+  keeps the first 64 KiB of an error body. An empty body where JSON is
+  expected gives `ErrEmptyResponse` (204 and endpoints without a
+  response body are unchanged).
 - `WithRetry(attempts, base, max)` — exponential backoff with full jitter,
   honors `Retry-After`, retries only 5xx/429.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
@@ -528,7 +541,7 @@ security telemetry can tell "malformed" from "forgery attempt".
 
 Other useful sentinel errors:
 
-- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL}`
+- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrNilRequest}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
