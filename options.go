@@ -22,18 +22,34 @@ type Option func(*Client)
 // WithHTTPClient sets a custom *http.Client (handy for timeouts,
 // custom transports, proxies). nil or omission falls back to the
 // standard &http.Client{} with no timeout.
+//
+// The SDK keeps a copy of httpClient with CheckRedirect replaced, and
+// leaves httpClient itself unchanged: no monobank endpoint redirects,
+// so the SDK does not follow redirects, and a 3xx answer is returned
+// as an [*APIError].
 func WithHTTPClient(httpClient *http.Client) Option {
 	return func(c *Client) {
 		if httpClient == nil {
 			return
 		}
-		c.http = httpClient
+		cp := *httpClient
+		cp.CheckRedirect = noRedirect
+		c.http = &cp
 	}
 }
+
+// noRedirect is the CheckRedirect of every *http.Client the SDK uses:
+// no monobank endpoint redirects, so a request stops at the first
+// answer.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // WithHTTPDoer accepts any [HTTPDoer]. Useful for plugging in
 // middleware (circuit breakers, custom transports, test fakes).
 // nil is ignored.
+//
+// The SDK cannot set a redirect policy on an arbitrary HTTPDoer. If d
+// wraps an *http.Client, give it a CheckRedirect that returns
+// [http.ErrUseLastResponse], as [WithHTTPClient] does.
 func WithHTTPDoer(d HTTPDoer) Option {
 	return func(c *Client) {
 		if d == nil {
@@ -81,7 +97,7 @@ func WithRoundTripper(rt http.RoundTripper) Option {
 			c.http = &cloned
 			return
 		}
-		c.http = &http.Client{Transport: rt}
+		c.http = &http.Client{Transport: rt, CheckRedirect: noRedirect}
 	}
 }
 
@@ -382,7 +398,7 @@ func WithStatementPacing(every time.Duration) Option {
 func New(opts ...Option) Client {
 	base, _ := url.Parse(defaultBaseURL)
 	c := Client{
-		http:    &http.Client{},
+		http:    &http.Client{CheckRedirect: noRedirect},
 		auth:    auth.Public{},
 		baseURL: base,
 	}
