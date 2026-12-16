@@ -156,6 +156,12 @@ type Options struct {
 // early when the bank is unreachable, and it keeps the key fetch out of
 // the first delivery's 5 s.
 //
+// When X-Key-Id differs from the cached key's id and the signature does
+// not verify, the answer is 401 only after the key was fetched after the
+// request arrived. When the throttle allows no such fetch yet, or the
+// fetch fails, the answer is 503, so Mono delivers the event again after
+// 60 s, when a newer key can be fetched.
+//
 // Any answer other than 200 within 5 s counts as a failed delivery.
 // Per the spec Mono retries after 60 and 600 s, and if the third
 // attempt also fails "функція буде вимкнута": the webhook is switched
@@ -282,6 +288,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Taken before anything else, so a key fetched from here on counts
+	// as fetched after this request arrived.
+	mark := h.keys.Mark()
+
 	if h.opts.Keys == nil {
 		// A Handler{} built without NewHandler has nothing to verify
 		// with.
@@ -322,17 +332,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if incomingKeyID := r.Header.Get("X-Key-Id"); incomingKeyID != "" && incomingKeyID != key.ID {
-		// A key loaded just above opened the refresh window, so this is
-		// a no-op for the request that loaded it.
-		if rerr := h.keys.Refresh(r.Context(), h.fetchKey); rerr != nil {
+	incomingKeyID := r.Header.Get("X-Key-Id")
+	var rerr error
+	if incomingKeyID != "" && incomingKeyID != key.ID {
+		// A key fetched after mark, including one loaded just above,
+		// is not fetched again.
+		rerr = h.keys.Refresh(r.Context(), mark, h.fetchKey)
+		if rerr != nil && !errors.Is(rerr, keycache.ErrThrottled) {
 			h.reportError(fmt.Errorf("refresh ServerKey on X-Key-Id mismatch: %w", rerr))
-		} else if k := h.keys.Get(); k != nil {
+		}
+		// Another request may have fetched a newer key meanwhile, even
+		// when this refresh could not run.
+		if k := h.keys.Get(); k != nil {
 			key = k
 		}
 	}
 
 	if verr := Verify(key.PubKey, body, sign); verr != nil {
+		if errors.Is(verr, ErrBadSignature) && rerr != nil && incomingKeyID != key.ID {
+			h.reportError(fmt.Errorf("webhook: rejected delivery: %w: not rechecked with a newer key: %w", verr, rerr))
+			http.Error(w, "key not confirmed, retry later", http.StatusServiceUnavailable)
+
+			return
+		}
 		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", verr))
 		http.Error(w, "bad signature", http.StatusUnauthorized)
 		return

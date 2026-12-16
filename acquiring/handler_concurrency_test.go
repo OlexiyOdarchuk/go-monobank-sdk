@@ -170,7 +170,7 @@ func TestWebhookHandler_refreshIsBounded(t *testing.T) {
 	h.keys.Timeout = 20 * time.Millisecond
 
 	body := testBody(t, other)
-	assert.Equal(t, http.StatusUnauthorized, recv(t, serveAsync(h, other.Request(t, http.MethodPost, "/webhook", body))))
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, serveAsync(h, other.Request(t, http.MethodPost, "/webhook", body))))
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, errs, 2)
@@ -218,7 +218,7 @@ func TestWebhookHandler_refreshSurvivesInitiatorCancel(t *testing.T) {
 	recv(t, waiting)
 
 	cancelA()
-	assert.Equal(t, http.StatusUnauthorized, recv(t, doneA), "A stopped waiting and used the cached key")
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, doneA), "A stopped waiting; the cached key alone does not settle it")
 	close(release)
 	assert.Equal(t, http.StatusOK, recv(t, doneB), "B got the key fetched for A")
 	assert.Equal(t, int32(2), calls.Load())

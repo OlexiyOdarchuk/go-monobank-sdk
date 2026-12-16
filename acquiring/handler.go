@@ -150,6 +150,11 @@ type WebhookHandlerOptions struct {
 //     503; malformed body → 400; oversized body → 413; OnEvent error
 //     → 500; otherwise 200.
 //
+// A signature is answered 401 only after it failed against a key
+// fetched after the request arrived. When the throttle allows no such
+// fetch yet, or the fetch fails, the answer is 503 and Mono delivers the
+// body again later, when a newer key can be fetched.
+//
 // The key is loaded lazily: [NewWebhookHandler] does no network I/O,
 // and the first POST that needs the key fetches it (one fetch for
 // concurrent first requests, bounded by 3 s, retried no sooner than
@@ -178,6 +183,11 @@ type WebhookHandler struct {
 	// Dedup check, OnEvent and the Dedup record run as a unit.
 	inflight keylock.Map
 }
+
+// errNotRechecked marks a signature that failed against the cached key
+// and could not be checked against one fetched after the request
+// arrived.
+var errNotRechecked = errors.New("not rechecked with a newer key")
 
 // WebhookHandler configuration errors.
 var (
@@ -275,6 +285,10 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Taken before anything else, so a key fetched from here on counts
+	// as fetched after this request arrived.
+	mark := h.keys.Mark()
+
 	if h.opts.Keys == nil {
 		// A WebhookHandler{} built without NewWebhookHandler has
 		// nothing to verify with.
@@ -315,9 +329,13 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.verify(r.Context(), key, body, xSign); err != nil {
+	if err := h.verify(r.Context(), mark, key, body, xSign); err != nil {
 		// err already names the package.
 		h.reportError(fmt.Errorf("rejected delivery: %w", err))
+		if errors.Is(err, errNotRechecked) {
+			http.Error(w, "key not confirmed, retry later", http.StatusServiceUnavailable)
+			return
+		}
 		if errors.Is(err, ErrWebhookStale) {
 			http.Error(w, "stale webhook", http.StatusUnauthorized)
 			return
@@ -409,16 +427,24 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 // verify checks the signature against the cached key; on failure it
 // refetches the key once (throttled) and retries — the docs advise
 // requesting a new key when verification with the current one stops
-// working. A key loaded by this same request has just opened the
-// refresh window, so it is not refetched. When MaxAge is set, it then
-// enforces freshness on the parsed modifiedDate.
-func (h *WebhookHandler) verify(ctx context.Context, key *ecdsa.PublicKey, body []byte, xSign string) error {
+// working. A key fetched after mark (by this request's lazy load or by
+// another request) is not fetched again. A bad signature that could not
+// be checked against such a key wraps errNotRechecked. When MaxAge is
+// set, it then enforces freshness on the parsed modifiedDate.
+func (h *WebhookHandler) verify(ctx context.Context, mark uint64, key *ecdsa.PublicKey, body []byte, xSign string) error {
 	err := VerifyWebhook(key, body, xSign)
 	if errors.Is(err, ErrBadSignature) {
-		if rerr := h.keys.Refresh(ctx, h.fetchKey); rerr != nil {
+		rerr := h.keys.Refresh(ctx, mark, h.fetchKey)
+		if rerr != nil && !errors.Is(rerr, keycache.ErrThrottled) {
 			h.reportError(fmt.Errorf("refresh PubKey after bad signature: %w", rerr))
-		} else if k := h.currentKey(); k != nil && k != key {
+		}
+		// Another request may have fetched a newer key meanwhile, even
+		// when this refresh could not run.
+		if k := h.currentKey(); k != nil && k != key {
 			key, err = k, VerifyWebhook(k, body, xSign)
+		}
+		if errors.Is(err, ErrBadSignature) && rerr != nil {
+			return fmt.Errorf("%w: %w: %w", err, errNotRechecked, rerr)
 		}
 	}
 	if err != nil {

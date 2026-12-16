@@ -174,7 +174,7 @@ func TestHandler_refreshIsBounded(t *testing.T) {
 	useFakeClock(h)
 	h.keys.Timeout = 20 * time.Millisecond
 
-	assert.Equal(t, http.StatusUnauthorized, recv(t, serveAsync(h, validPOST())))
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, serveAsync(h, validPOST())))
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, errs, 2)
@@ -223,7 +223,7 @@ func TestHandler_refreshSurvivesInitiatorCancel(t *testing.T) {
 	recv(t, waiting)
 
 	cancelA()
-	assert.Equal(t, http.StatusUnauthorized, recv(t, doneA), "A stopped waiting and used the cached key")
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, doneA), "A stopped waiting; the cached key alone does not settle it")
 	close(release)
 	assert.Equal(t, http.StatusOK, recv(t, doneB), "B got the key fetched for A")
 	assert.Equal(t, int32(2), calls.Load())

@@ -11,7 +11,11 @@
 //
 // Throttled refreshes ([Cache.Refresh]) start at most one fetch per
 // [RefreshInterval] after a success and per [FailureBackoff] after a
-// failure, whatever triggered them.
+// failure, whatever triggered them. A refresh is relative to a mark the
+// caller took when its request arrived ([Cache.Mark]): a key fetched
+// after the mark is good enough, so a burst of requests shares one
+// fetch, and a caller can tell a key that is too old for it apart from
+// a fresh one that simply does not match.
 package keycache
 
 import (
@@ -63,6 +67,10 @@ var (
 	// ErrBackoff is returned by [Cache.Load] when no key is cached and
 	// the last fetch failed less than [FailureBackoff] ago.
 	ErrBackoff = errors.New("key fetch failed recently; next attempt after backoff")
+	// ErrThrottled is returned by [Cache.Refresh] when the cached key
+	// is older than the caller's mark and the throttle allows no fetch
+	// yet.
+	ErrThrottled = errors.New("key refresh throttled; next attempt after the refresh interval")
 )
 
 // Fetcher loads the current key. It should honor ctx, but the cache
@@ -92,6 +100,8 @@ type Cache[T any] struct {
 
 	mu       sync.Mutex
 	val      *T
+	valSeq   uint64    // seq of the fetch that produced val
+	started  uint64    // fetches started so far; the seq of the latest
 	next     time.Time // throttled refreshes may not start before this
 	inflight *call
 	hung     int // abandoned provider calls still running
@@ -99,7 +109,8 @@ type Cache[T any] struct {
 
 type call struct {
 	done chan struct{}
-	err  error // written before done is closed
+	err  error  // written before done is closed
+	seq  uint64 // 0 for a call that never reached the provider
 	// warm marks a fetch started by Warm, whose bound can exceed a
 	// request's.
 	warm bool
@@ -123,24 +134,50 @@ func (c *Cache[T]) Get() *T {
 	return c.val
 }
 
-// Refresh fetches a new key unless the throttle says it is too soon,
-// joining a fetch already in progress. It returns nil without fetching
-// when throttled; the cached key then stays as it is. The error is the
-// fetch error, or ctx's error if ctx ended first.
-func (c *Cache[T]) Refresh(ctx context.Context, fetch Fetcher[T]) error {
+// Mark returns a value to pass to [Cache.Refresh] later. Take it when a
+// request arrives, before loading the key.
+func (c *Cache[T]) Mark() uint64 {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.started
+}
+
+// Refresh makes sure the cached key comes from a fetch started after
+// mark was taken. It returns nil at once when it already does, joins a
+// fetch in progress, or starts one unless the throttle says it is too
+// soon. It returns [ErrThrottled] when no fetch started after mark can
+// be had now (including when the only one to join had started before
+// mark), the fetch error, or ctx's error if ctx ended first. Whatever
+// it returns, [Cache.Get] holds the newest key there is.
+func (c *Cache[T]) Refresh(ctx context.Context, mark uint64, fetch Fetcher[T]) error {
+	c.mu.Lock()
+	if c.val != nil && c.valSeq > mark {
+		c.mu.Unlock()
+
+		return nil
+	}
 	cl := c.inflight
 	if cl == nil {
 		if c.now().Before(c.next) {
 			c.mu.Unlock()
 
-			return nil
+			return ErrThrottled
 		}
 		cl = c.startLocked(ctx, fetch, time.Now().Add(c.requestTimeout()), false)
 	}
 	c.mu.Unlock()
 
-	return c.wait(ctx, cl, c.requestTimeout())
+	if err := c.wait(ctx, cl, c.requestTimeout()); err != nil {
+		return err
+	}
+	if cl.seq <= mark {
+		// That fetch may have read the key before the caller's request
+		// was signed, and finishing it armed the throttle.
+		return ErrThrottled
+	}
+
+	return nil
 }
 
 // Load returns the cached key, fetching it first if none is cached.
@@ -234,6 +271,8 @@ func (c *Cache[T]) startLocked(ctx context.Context, fetch Fetcher[T], deadline t
 
 		return cl
 	}
+	c.started++
+	cl.seq = c.started
 	c.inflight = cl
 	// WithoutCancel keeps the initiator's values (trace spans, loggers)
 	// but not its cancellation: other callers are waiting on this fetch.
@@ -292,6 +331,7 @@ func (c *Cache[T]) run(ctx context.Context, cancel context.CancelFunc, cl *call,
 		c.next = c.now().Add(FailureBackoff)
 	} else {
 		c.val = r.val
+		c.valSeq = cl.seq
 		c.next = c.now().Add(RefreshInterval)
 	}
 	cl.err = r.err
