@@ -27,8 +27,8 @@ subscriptions / monopay-keys / split-receivers / T2P), **installment** (Поку
 go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 ```
 
-Потрібен Go 1.26+ (пагінатори використовують `iter.Seq2`; мінімум підняв
-до 1.26 `golang.org/x/sync`).
+Потрібен Go 1.26+ (пагінатори використовують `iter.Seq2`; мінімум 1.26
+задає `go 1.26.0` у `go.mod`).
 
 ## Покриття API
 
@@ -823,8 +823,8 @@ Wire-ідентифікатори (HTTP-заголовки, JSON-ключі) л�
 
 ## Сумісність
 
-- Go: 1.25+ (`iter.Seq2`-пагінатори; `otelmonobank` пінить 1.25 через OpenTelemetry).
-- Перевірено на 1.25.x – 1.26.x у CI.
+- Go: 1.26+ для обох модулів — кореневого та `otelmonobank`.
+- Перевірено на 1.26.x у CI.
 - Race-clean — `go test -race ./...` проходить.
 
 ## Зв'язок з vtopc/go-monobank
