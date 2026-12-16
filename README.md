@@ -430,8 +430,9 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
   `openbanking.MTLSConfig`: у slog і в `fmt` з будь-яким дієсловом
   (`%v`, `%+v`, `%#v`, `%s`…). `json.Marshal` дає `{"Token":"***"}` для
   обох `TokenAuth`, а для `MTLSConfig` пропускає `KeyPEM`. Клієнти
-  `personal`, `business`, `acquiring`, `corporate` і `installment`,
-  створені їхніми `New`, при друку теж не показують токен чи ключ.
+  (`monobank.Client` з будь-яким авторизатором із `monobank.WithAuth`,
+  клієнти `personal`, `business`, `acquiring`, `corporate`,
+  `installment`) при друку теж не показують токен чи ключ.
 - **Персональні й карткові дані.** Типи з `LogValue` у `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
   `webhook`: IBAN → країна й останні 4, номер картки → перші 6 і
@@ -452,9 +453,9 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - `fmt` не викликає методів у неекспортованих полях. DTO в
   неекспортованому полі вашої структури друкується як є. Токени й
   ключі SDK зберігає так, що їх не видно й там.
-- Якщо створюєте `monobank.Client` самі з
-  `monobank.WithAuth(business.TokenAuth{Token: t})`, друк такого
-  клієнта покаже токен; користуйтеся `business.New` / `acquiring.New`.
+- Маскування працює для `fmt` і slog. Інструменти, що читають поля
+  через reflection в обхід методів (дампери на кшталт `go-spew`,
+  налагоджувачі), бачать значення як є.
 - Явно записане поле (`slog.String("iban", acc.IBAN)`) SDK не
   маскує.
 

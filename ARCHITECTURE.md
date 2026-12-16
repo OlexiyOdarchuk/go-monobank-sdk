@@ -97,9 +97,12 @@ also wait between their own requests, because the bank allows one statement call
   itself as a whole. JSON is the wire format and is not masked, except for the types
   that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
   unexported fields, and for a verb that does not fit it dereferences a pointer to a
-  struct, so clients keep a token or secret behind a pointer to a string, which fmt
-  always prints as an address (the corporate key's scalar is itself a pointer). The optional request logger writes method, URL, status and duration, and a URL
-  can contain an account id.
+  struct. So `monobank.Client` keeps its authorizer behind a pointer to the interface,
+  and `installment` and the authorizers keep a token or secret behind a pointer to a
+  string; fmt prints both as an address for every verb (the corporate key's scalar is
+  itself a pointer). Reflection-based dumpers that bypass methods are not covered. The
+  optional request logger writes method, URL, status and duration, and a URL can
+  contain an account id.
 
 ## Webhooks and callbacks
 

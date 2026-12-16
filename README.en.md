@@ -431,10 +431,11 @@ What is covered:
   `business.TokenAuth`, `acquiring.TokenAuth`, `*installment.Client`,
   `openbanking.MTLSConfig`: in slog and in `fmt` with any verb (`%v`,
   `%+v`, `%#v`, `%s`…). `json.Marshal` gives `{"Token":"***"}` for both
-  `TokenAuth` types and leaves `KeyPEM` out of `MTLSConfig`. The
-  `personal`, `business`, `acquiring`, `corporate` and `installment`
-  clients built by their `New` do not show the token or key when
-  printed either.
+  `TokenAuth` types and leaves `KeyPEM` out of `MTLSConfig`. Clients
+  (a `monobank.Client` with any authorizer from `monobank.WithAuth`,
+  and the `personal`, `business`, `acquiring`, `corporate` and
+  `installment` clients) do not show the token or key when printed
+  either.
 - **Personal and card data.** Types with `LogValue` in `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`
   and `webhook`: an IBAN keeps its country code and last 4, a card
@@ -454,9 +455,9 @@ What the mask does not do:
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
   and keys so that they do not show there either.
-- If you build a `monobank.Client` yourself with
-  `monobank.WithAuth(business.TokenAuth{Token: t})`, printing that
-  client shows the token; use `business.New` / `acquiring.New`.
+- Masking covers `fmt` and slog. Tools that read fields through
+  reflection and bypass methods (dumpers such as `go-spew`, debuggers)
+  see the values as they are.
 - A field you log explicitly (`slog.String("iban", acc.IBAN)`) is not
   masked.
 
