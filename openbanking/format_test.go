@@ -58,10 +58,6 @@ func TestMTLSConfigFormatMasksKey(t *testing.T) {
 	var back openbanking.MTLSConfig
 	require.NoError(t, json.Unmarshal([]byte(`{"KeyPEM":"`+base64.StdEncoding.EncodeToString(key)+`"}`), &back))
 	assert.Equal(t, key, back.KeyPEM)
-
-	txt, err := cfg.MarshalText()
-	require.NoError(t, err)
-	assert.Equal(t, cfg.String(), string(txt))
 }
 
 func TestFormatMasksPersonalData(t *testing.T) {

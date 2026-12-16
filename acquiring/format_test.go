@@ -148,9 +148,6 @@ func TestTokenAuthFormatMasksToken(t *testing.T) {
 	if b, err := json.Marshal(a); err != nil || string(b) != `{"Token":"***"}` {
 		t.Errorf("json = %s, %v", b, err)
 	}
-	if txt, err := a.MarshalText(); err != nil || string(txt) != want {
-		t.Errorf("text = %s, %v", txt, err)
-	}
 }
 
 func TestClientFormatMasksToken(t *testing.T) {

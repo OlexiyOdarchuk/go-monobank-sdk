@@ -42,10 +42,6 @@ func TestTokenAuthFormatMasksToken(t *testing.T) {
 	if string(b) != `{"Token":"***"}` {
 		t.Errorf("json = %s", b)
 	}
-	txt, err := a.MarshalText()
-	if err != nil || strings.Contains(string(txt), fmtToken) {
-		t.Errorf("text = %s, %v", txt, err)
-	}
 	// An empty token stays visibly empty, so a missing setting can be
 	// told apart from a set one.
 	if b, _ := json.Marshal(business.TokenAuth{}); string(b) != `{"Token":""}` {

@@ -228,7 +228,3 @@ func (a TokenAuth) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.Stri
 func (a TokenAuth) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct{ Token string }{redact.Secret(a.Token)})
 }
-
-// MarshalText returns the masked form, for encoders (YAML, XML) that
-// use encoding.TextMarshaler.
-func (a TokenAuth) MarshalText() ([]byte, error) { return []byte(a.String()), nil }

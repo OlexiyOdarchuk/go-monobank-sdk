@@ -374,10 +374,6 @@ func (c MTLSConfig) MarshalJSON() ([]byte, error) {
 	}{c.CertPEM, c.RootCAsPEM, c.Timeout})
 }
 
-// MarshalText returns the masked form of [MTLSConfig.String], for
-// encoders (YAML, XML) that use encoding.TextMarshaler.
-func (c MTLSConfig) MarshalText() ([]byte, error) { return []byte(c.String()), nil }
-
 // DefaultTimeout is the request timeout [NewMTLSHTTPClient] applies
 // when [MTLSConfig.Timeout] is zero. It is deliberately finite: an
 // http.Client with no timeout can hang a worker forever on a stalled
