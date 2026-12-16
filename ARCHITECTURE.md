@@ -95,21 +95,29 @@ when the caller configured a deduper, and calls the caller's function. The publi
 comes from a provider the caller passes in; the handler caches it and throttles
 refetching (30 s after a success, 5 s after a failure), so forged requests cannot be
 amplified into calls to the bank. The constructors do no I/O: the key is loaded on the
-first `POST` that needs it, or when the caller calls `Warm` (for example to fail at
-startup). A `GET`, another method, an oversized body or a missing `X-Sign` is answered
-without it; while it cannot be fetched, a `POST` gets 503. Concurrent requests share one fetch, which is not tied
-to the request that started it and is bounded by 3 s, inside monobank's 5 s budget for
-the whole response. Both handlers share this logic through `internal/keycache`.
+first `POST` that needs it, or when the caller calls `Warm`, which is recommended at
+startup to fail early and to keep the fetch out of the first delivery. A `GET`, another
+method, an oversized body or a missing `X-Sign` is answered without the key; while it
+cannot be fetched, a `POST` gets 503. Concurrent requests share one fetch, which is not
+tied to the request that started it. On the request path it is bounded by 3 s, inside
+monobank's 5 s budget for the whole response; `Warm` runs outside that budget and uses
+the caller's deadline or 10 s, but a request that joins its fetch still waits at most
+3 s. A provider that never returns is abandoned at the bound; after four such calls the
+handler stops calling it until one returns. Both handlers share this logic through
+`internal/keycache`.
 
 With a deduper, deliveries with the same dedup key are serialized within the process
 (`internal/keylock`): a repeat that arrives while the first is still in the caller's
 function waits and then finds the event recorded. If its request ends while it waits,
-it is answered 503, so monobank delivers it again. This does not cover several replicas;
-the godoc of `Dedup` says so. A deduper whose store can fail
-(`DedupContext`) fails closed: an error from its check is answered with 500 without
-calling the caller's function, because a later redelivery is better than a second
-payment; an error when recording after the function succeeded is reported and still
-answered with 200.
+it is answered 503, so monobank delivers it again. This does not cover several
+replicas; the godoc of `Dedup` says so.
+
+A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
+answered with 500 without calling the caller's function, because a later redelivery is
+better than a second payment. An error when recording after the function succeeded is
+reported and still answered with 200; the handler then remembers the key in memory, so
+this process does not run the function for it again, while other processes and a
+restarted one only see the store.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:

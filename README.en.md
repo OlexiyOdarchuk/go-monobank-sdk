@@ -150,8 +150,9 @@ func main() {
     if err != nil {
         log.Fatal(err)
     }
-    // NewHandler does no network I/O: the key is loaded on the first POST.
-    // Warm loads it now, so the server does not start without the bank.
+    // NewHandler does no network I/O: the key would load on the first POST.
+    // Warm (recommended) loads it now: the server does not start without
+    // the bank, and the first delivery does not spend its 5 s on the key.
     if err := h.Warm(context.Background()); err != nil {
         log.Fatal(err)
     }
@@ -170,7 +171,7 @@ Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://you/webhook"
 - verifies the ECDSA signature in `X-Sign`,
 - parses the payload into a typed `Response`,
 - consults `Deduper` so monobank retries don't run your callback twice,
-- returns 200/400/401/500/503 according to the result.
+- returns 200/400/401/405/413/500/503 according to the result.
 
 ## Quick start: Corporate API (ECDSA)
 
@@ -550,7 +551,9 @@ Other useful sentinel errors:
   parsing, dedup, key auto-refresh. The constructor does no network I/O:
   the key is loaded on the first POST that needs it.
 - `Handler.Warm(ctx)` — load the key now and get an error if the bank is
-  unreachable (`NewHandler`, then `Warm`).
+  unreachable (`NewHandler`, then `Warm`). Recommended at startup: besides
+  failing early, it keeps the key fetch out of the first delivery's 5 s.
+  Bounded by `ctx`'s deadline, or 10 s without one.
 - `Options.DedupContext` (`ContextDeduper`) — dedup for stores that take
   a context and can fail (Redis, SQL). A `Has` error → 500 without
   calling `OnEvent`; an `Add` error after `OnEvent` succeeded → 200 and
@@ -568,9 +571,9 @@ Other useful sentinel errors:
   the next one starts no sooner than 30 s after a success and 5 s after
   a failure, and each is bounded by 3 s. POSTs with random `X-Key-Id`
   do not turn into a stream of calls to `/bank/sync`.
-- With a `Deduper`, concurrent deliveries of the same transaction run
-  one after another within the process, so `OnEvent` does not run
-  twice. This does not extend across replicas.
+- With `Dedup` or `DedupContext`, concurrent deliveries of the same
+  transaction run one after another within the process, so `OnEvent`
+  does not run twice. This does not extend across replicas.
 
 ### `acquiring` — server-side helpers & reconciliation
 
@@ -634,7 +637,8 @@ case acquiring.HealthActive:       // ok
   Redis/SQL: a `Has` error → 500 without `OnEvent`, an `Add` error → 200
   and `OnError`.
 - `NewWebhookHandler` does no network I/O; `WebhookHandler.Warm(ctx)`
-  loads the key now and returns an error if it cannot be fetched.
+  loads the key now and returns an error if it cannot be fetched. Call it
+  at startup so the key fetch is not part of the first delivery.
 - `InvoiceStatus.IsTerminal()` and `PollOptions.TreatHoldAsTerminal` — for
   auth-then-capture, where the target state is `hold`.
 - `AsAPIError` / `Code` / `Is{BadRequest,Forbidden,NotFound,TooManyRequests,InternalError}`
