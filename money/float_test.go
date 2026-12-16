@@ -299,6 +299,7 @@ func roundedQuotient(num, den *big.Int) *big.Int {
 	if num.Sign() < 0 {
 		abs.Neg(abs)
 	}
+
 	return abs
 }
 
@@ -308,7 +309,7 @@ func pow10(n int) *big.Int {
 
 // The expected values come from the decimal digits, never from the float64.
 func TestFromMajorChecked_matchesDecimal(t *testing.T) {
-	rng := rand.New(rand.NewPCG(52, 2))
+	rng := rand.New(rand.NewPCG(52, 2)) //nolint:gosec // fixed seed for a reproducible property test
 	for _, code := range []currency.Code{currency.JPY, currency.UAH, currency.KWD} {
 		for range 10_000 {
 			digits := rng.Int64N(1_000_000_000_000_000) >> rng.IntN(50) // at most 15 digits
@@ -333,7 +334,7 @@ func TestFromMajorChecked_matchesDecimal(t *testing.T) {
 // The factor is a decimal fraction with at most 8 significant digits,
 // and the amount covers the whole int64 range.
 func TestScaleChecked_matchesDecimal(t *testing.T) {
-	rng := rand.New(rand.NewPCG(52, 3))
+	rng := rand.New(rand.NewPCG(52, 3)) //nolint:gosec // fixed seed for a reproducible property test
 	for range 30_000 {
 		minor := int64(rng.Uint64()) >> rng.IntN(64)
 		digits := rng.Int64N(100_000_000) >> rng.IntN(27)

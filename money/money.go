@@ -65,6 +65,7 @@ func New(minor int64, code currency.Code) Money {
 // [ParseMajor].
 func FromMajor(major float64, code currency.Code) Money {
 	minor, _ := fromMajor(major, code)
+
 	return Money{Minor: minor, Code: code}
 }
 
@@ -76,6 +77,7 @@ func FromMajorChecked(major float64, code currency.Code) (Money, error) {
 	if err != nil {
 		return Money{}, err
 	}
+
 	return Money{Minor: minor, Code: code}, nil
 }
 
@@ -92,6 +94,7 @@ func fromMajor(major float64, code currency.Code) (int64, error) {
 			return minor, nil
 		}
 	}
+
 	return saturate(major < 0), fmt.Errorf("%w: %v %s", ErrOverflow, major, code)
 }
 
@@ -104,6 +107,7 @@ func decimalValue(f float64) *big.Rat {
 	}
 	// SetString accepts everything FormatFloat prints for a finite value.
 	r, _ := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, 64))
+
 	return r
 }
 
@@ -114,6 +118,7 @@ func roundToInt64(r *big.Rat) (n int64, ok bool) {
 	if rem.Abs(rem).Lsh(rem, 1).Cmp(r.Denom()) >= 0 {
 		q.Add(q, big.NewInt(int64(r.Sign())))
 	}
+
 	return q.Int64(), q.IsInt64()
 }
 
@@ -121,6 +126,7 @@ func saturate(negative bool) int64 {
 	if negative {
 		return math.MinInt64
 	}
+
 	return math.MaxInt64
 }
 
@@ -190,6 +196,7 @@ func ParseMajor(s string, code currency.Code) (Money, error) {
 	if neg {
 		mag = -mag
 	}
+
 	return Money{Minor: int64(mag), Code: code}, nil
 }
 
@@ -293,6 +300,7 @@ func (m Money) Mul(n int64) (Money, error) {
 // [Money.ScaleChecked] to get an error instead.
 func (m Money) Scale(factor float64) Money {
 	minor, _ := m.scale(factor)
+
 	return Money{Minor: minor, Code: m.Code}
 }
 
@@ -305,6 +313,7 @@ func (m Money) ScaleChecked(factor float64) (Money, error) {
 	if err != nil {
 		return Money{}, err
 	}
+
 	return Money{Minor: minor, Code: m.Code}, nil
 }
 
@@ -328,6 +337,7 @@ func (m Money) scale(factor float64) (int64, error) {
 	if minor, ok := roundToInt64(r); ok {
 		return minor, nil
 	}
+
 	return saturate(r.Sign() < 0), fmt.Errorf("%w: %d * %v", ErrOverflow, m.Minor, factor)
 }
 

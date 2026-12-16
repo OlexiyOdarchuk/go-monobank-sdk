@@ -67,6 +67,7 @@ func TestParseMajor_int64Boundaries(t *testing.T) {
 			if c.overflow {
 				require.ErrorIs(t, err, money.ErrOverflow)
 				assert.Zero(t, m)
+
 				return
 			}
 			require.NoError(t, err)
@@ -94,12 +95,13 @@ func TestParseMajor_invalidIsNotOverflow(t *testing.T) {
 // Every well-formed input either parses to the value math/big computes
 // or, when that value does not fit in int64, returns ErrOverflow.
 func TestParseMajor_matchesBigInt(t *testing.T) {
-	rng := rand.New(rand.NewPCG(52, 1))
+	rng := rand.New(rand.NewPCG(52, 1)) //nolint:gosec // fixed seed for a reproducible property test
 	randomDigits := func(n int) string {
 		var b strings.Builder
 		for range n {
 			b.WriteByte(byte('0' + rng.IntN(10)))
 		}
+
 		return b.String()
 	}
 	for _, code := range []currency.Code{currency.JPY, currency.UAH, currency.KWD} {
@@ -114,9 +116,6 @@ func TestParseMajor_matchesBigInt(t *testing.T) {
 			in := sign + intPart
 			if fracPart != "" || rng.IntN(2) == 0 {
 				in += "." + fracPart
-			}
-			if in == sign+"." {
-				continue
 			}
 
 			want, ok := new(big.Int).SetString(intPart+fracPart+strings.Repeat("0", decimals-len(fracPart)), 10)
