@@ -211,7 +211,7 @@ func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 	// "https:host" and "https://" parse without a host; the bank has
 	// nowhere to send the GET.
 	if err != nil || u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
-		return fmt.Errorf("%w: %q", ErrInvalidCallback, callbackURL)
+		return ErrInvalidCallback
 	}
 	if u.Scheme == "https" {
 		return nil
@@ -226,7 +226,7 @@ func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return nil
 	}
-	return fmt.Errorf("%w: got %q", ErrInsecureCallback, callbackURL)
+	return ErrInsecureCallback
 }
 
 // CheckAuth checks the status of an access request by requestID. It

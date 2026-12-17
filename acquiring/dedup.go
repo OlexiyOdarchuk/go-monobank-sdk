@@ -85,12 +85,15 @@ const (
 // INSERT … ON CONFLICT DO NOTHING). A claim that is neither completed
 // nor released should expire after a lease, so a replica that stopped
 // inside OnEvent does not hold the key forever. Make the lease longer
-// than OnEvent can take: a delivery that finds the claim expired runs
-// OnEvent again. Complete marks the key done for as long as
-// redeliveries are possible; Release drops the claim so that the next
-// delivery runs OnEvent.
+// than [WebhookHandlerOptions.EventTimeout] plus 2 s (32 s with the
+// default), since OnEvent may run that long after Claim and Complete
+// then gets 2 s: a delivery that finds the claim expired runs OnEvent
+// again. Complete marks the key done for as long as redeliveries are
+// possible; Release drops the claim so that the next delivery runs
+// OnEvent.
 //
-// The handler calls Complete or Release only for a key it acquired,
+// Claim runs on the context OnEvent gets
+// ([WebhookHandlerOptions.EventTimeout]). The handler calls Complete or Release only for a key it acquired,
 // once, on a context that the request ending does not cancel, bounded
 // by 2 s. Within one handler a key is held by one request at a time,
 // so an implementation that must not complete or drop a claim that

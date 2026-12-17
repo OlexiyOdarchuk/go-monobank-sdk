@@ -4,6 +4,8 @@
 // The webhook handlers use it to run the dedup check, the callback and
 // the dedup record for one event as a unit within a process, so two
 // concurrent deliveries of the same event do not both run the callback.
+// The corporate handler, which has no deduper, uses it so that a retry
+// does not run the callback alongside the first delivery.
 package keylock
 
 import (
