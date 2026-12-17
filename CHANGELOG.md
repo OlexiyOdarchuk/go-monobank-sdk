@@ -581,6 +581,8 @@
 
 ### Fixed
 
+- **`corporate.ErrInvalidCallback` і `corporate.ErrInsecureCallback`
+  повертаються зі сталим текстом.** `errors.Is` працює як раніше.
 - **`openbanking.CardTransactionDetails.MCCCode` читає код лише з рівно
   чотирьох цифр,** як описує специфікація. Раніше `"12"`, `"007"` і `"+123"`
   ставали кодами 12, 7 і 123; тепер це `mcc.Code(0)`.
