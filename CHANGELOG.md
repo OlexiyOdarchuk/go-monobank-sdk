@@ -558,6 +558,18 @@
   повертається останній отриманий статус. Скасування контексту, як і
   раніше, повертає `ctx.Err()`, тепер теж з останнім статусом.
 
+- **`acquiring.Client.PollInvoice` повертає `ErrPollTimeout`, коли rate
+  limiter відмовляється чекати довше за дедлайн.** `*rate.Limiter` з
+  `golang.org/x/time` робить це одразу, ще до того, як контекст сплив;
+  раніше поверталися його помилка і `nil` замість останнього статусу.
+  Тепер помилка обгортає `ErrPollTimeout`, `context.DeadlineExceeded` і
+  помилку лімітера.
+
+- **`acquiring.Client.CancelInvoice` і `FinalizeInvoice` з порожнім
+  `InvoiceID` повертають `ErrEmptyID` і нічого не надсилають.** Раніше
+  запит ішов у банк, а той відповідав 400. Текст `acquiring.ErrNilRequest`
+  тепер має префікс пакета: `acquiring: request body is nil`.
+
 - **`installment.Client.GuaranteeLetterPDF` перевіряє, що отримав лист.**
   Банк повертає PDF або PDF, підписаний у конверті CMS (DER SignedData);
   метод віддає і те, і те як є. Раніше за лист приймалося будь-яке

@@ -50,11 +50,14 @@ func ExampleClient_FinalizeInvoice() {
 	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
 	// 1. Create with PaymentType: PaymentHold (authorisation only).
-	inv, _ := cli.CreateInvoice(context.Background(), &acquiring.CreateInvoiceRequest{
+	inv, err := cli.CreateInvoice(context.Background(), &acquiring.CreateInvoiceRequest{
 		Amount:      10_000,
 		Currency:    980,
 		PaymentType: acquiring.PaymentHold,
 	})
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	// 2. Customer pays; the invoice goes to status "hold".
 

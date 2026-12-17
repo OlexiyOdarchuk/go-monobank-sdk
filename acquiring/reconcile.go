@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -63,7 +64,8 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //   - the last observed status and an error wrapping [ErrPollTimeout]
 //     and [context.DeadlineExceeded] when Timeout or the context
 //     deadline elapses first, whether between polls or during a
-//     request; the status is nil if no poll had answered yet;
+//     request, or a golang.org/x/time/rate limiter refuses to wait past
+//     that deadline; the status is nil if no poll had answered yet;
 //   - the last observed status and ctx.Err() if the context is
 //     cancelled;
 //   - nil and any non-transient API error from InvoiceStatus
@@ -103,7 +105,7 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 	for {
 		select {
 		case <-ctx.Done():
-			return last, pollDone(ctx, last, ctx.Err())
+			return last, pollDone(ctx.Err(), last, ctx.Err())
 		case <-timer.C:
 			inv, err := c.InvoiceStatus(ctx, invoiceID)
 			if err != nil {
@@ -111,7 +113,12 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 				// is the same timeout as one that fires in the sleep, so
 				// it gets the same answer.
 				if ctx.Err() != nil {
-					return last, pollDone(ctx, last, err)
+					return last, pollDone(ctx.Err(), last, err)
+				}
+				// And so is a deadline the rate limiter sees coming: it
+				// fails at once, while ctx is still live.
+				if waitsPastDeadline(ctx, err) {
+					return last, pollDone(context.DeadlineExceeded, last, err)
 				}
 				return nil, err
 			}
@@ -124,16 +131,31 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 	}
 }
 
-// pollDone builds PollInvoice's error once ctx is done. A deadline,
-// from Timeout or from the caller's context, is [ErrPollTimeout] and
-// also wraps cause, so errors.Is(err, context.DeadlineExceeded) keeps
-// working; cancellation is returned as ctx.Err().
-func pollDone(ctx context.Context, last *InvoiceStatusResponse, cause error) error {
-	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return ctx.Err()
+// waitsPastDeadline reports whether err is *rate.Limiter from
+// golang.org/x/time refusing a wait that would end after ctx's
+// deadline. That error has no type and wraps nothing, so only its text
+// tells it apart from a limiter that failed for another reason.
+func waitsPastDeadline(ctx context.Context, err error) bool {
+	if _, ok := ctx.Deadline(); !ok {
+		return false
+	}
+	msg := err.Error()
+
+	return strings.HasPrefix(msg, "rate: Wait(n=") &&
+		strings.HasSuffix(msg, ") would exceed context deadline")
+}
+
+// pollDone builds PollInvoice's error when ctxErr ends the polling. A
+// deadline, from Timeout or from the caller's context, is
+// [ErrPollTimeout] and also wraps cause, so errors.Is(err,
+// context.DeadlineExceeded) keeps working; cancellation is returned as
+// ctxErr.
+func pollDone(ctxErr error, last *InvoiceStatusResponse, cause error) error {
+	if !errors.Is(ctxErr, context.DeadlineExceeded) {
+		return ctxErr
 	}
 	if !errors.Is(cause, context.DeadlineExceeded) {
-		cause = fmt.Errorf("%w: %w", ctx.Err(), cause)
+		cause = fmt.Errorf("%w: %w", ctxErr, cause)
 	}
 	if last != nil {
 		return fmt.Errorf("%w (last status %q): %w", ErrPollTimeout, last.Status, cause)
