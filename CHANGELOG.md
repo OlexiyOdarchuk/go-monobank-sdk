@@ -317,6 +317,13 @@
   надсилає) дають `corporate.ErrInvalidPermissions` без запиту — банк
   відхиляв їх із 400. Колбек без хоста (`https://`, `https:foo`) або не
   http(s) дає `ErrInvalidCallback`.
+- **Увага: `corporate.Client.Register` повертає помилку
+  `corporate.ErrRegistrationFailed`, коли банк відповідає 200 зі
+  статусом `FAILED`.** За специфікацією це означає, що заявку не
+  збережено, бо заявка з таким ключем уже існує; раніше метод повертав
+  `&{Status:"FAILED"}` без помилки. Збережена заявка приходить зі
+  статусом `Draft` (а не `New`, як писала документація SDK): її треба
+  завершити й підписати договір у кабінеті https://api.monobank.ua/.
 
 ### Added
 
@@ -411,6 +418,15 @@
   як є.
 - **`auth.NewCorpAuthMaker` приймає ключ у форматі PKCS#8**
   («PRIVATE KEY», його пише `openssl genpkey`), а не лише SEC1.
+- **Усі стани заявки на реєстрацію в `corporate`** за специфікацією:
+  `RegistrationDraft`, `RegistrationWaitSigner`,
+  `RegistrationWaitSignAs`, `RegistrationWaitSign`,
+  `RegistrationSignRejected`, `RegistrationSignExpired`,
+  `RegistrationCanceled` (на додачу до `New`, `Approved`, `Declined`),
+  а також `RegistrationFailed`. **`RegistrationState.IsTerminal()`**
+  каже, коли зупинити опитування `RegistrationStatus`: раніше цикл, що
+  чекав `Approved` або `Declined`, не зупинявся на `SignRejected`,
+  `SignExpired` і `Canceled`.
 
 ### Fixed
 

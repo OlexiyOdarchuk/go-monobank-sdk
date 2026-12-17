@@ -74,7 +74,7 @@ func TestRegister(t *testing.T) {
 		var got RegistrationRequest
 		require.NoError(t, json.Unmarshal(body, &got))
 		assert.Equal(t, "Acme", got.Name)
-		_, _ = w.Write([]byte(`{"status":"New"}`))
+		_, _ = w.Write([]byte(`{"status":"Draft"}`))
 	})
 
 	out, err := c.Register(context.Background(), &RegistrationRequest{
@@ -82,7 +82,7 @@ func TestRegister(t *testing.T) {
 		ContactPerson: "P", Phone: "+380", Email: "e@x", Logo: []byte{1},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, RegistrationNew, out.Status)
+	assert.Equal(t, RegistrationDraft, out.Status)
 }
 
 func TestRegister_nil(t *testing.T) {
