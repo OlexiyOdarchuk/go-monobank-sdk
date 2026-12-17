@@ -37,14 +37,14 @@ type Account struct {
 }
 
 // BalanceMoney returns Balance as a typed [money.Money] (minor
-// units, currency attached). The minor-per-major scale comes from
-// the currency itself: 100 for UAH/USD/EUR, 1 for JPY/KRW, 1000 for
-// BHD/JOD/KWD/OMR/TND. Rounded to the nearest minor unit (round
-// half away from zero).
+// units, currency attached), converted by [money.FromMajor]. The
+// minor-per-major scale comes from the currency itself: 100 for
+// UAH/USD/EUR, 1 for JPY/KRW, 1000 for BHD/JOD/KWD/OMR/TND. Rounded to
+// the nearest minor unit, half away from zero (1.005 UAH is 101).
+// A balance that does not fit in int64 saturates at math.MaxInt64 or
+// math.MinInt64, and NaN gives 0.
 func (a Account) BalanceMoney() money.Money {
-	code := currency.Code(a.Currency)
-	scale := float64(code.MinorPerMajor())
-	return money.New(int64(math.Round(a.Balance*scale)), code)
+	return money.FromMajor(a.Balance, currency.Code(a.Currency))
 }
 
 // BalanceMoneyChecked returns Balance as a [money.Money] in minor
@@ -69,11 +69,10 @@ type BalancePoint struct {
 // Money returns Balance as a [money.Money]. The currencyCode of this
 // BalancePoint is inherited from the parent [Client.AccountBalances]
 // call — pass it explicitly (from Account.Currency). The minor-unit
-// scale is taken from the supplied currency, so JPY (0 decimals)
-// and BHD (3 decimals) round correctly.
+// scale is taken from the supplied currency, and the conversion rounds
+// and saturates as [Account.BalanceMoney] does.
 func (b BalancePoint) Money(code currency.Code) money.Money {
-	scale := float64(code.MinorPerMajor())
-	return money.New(int64(math.Round(b.Balance*scale)), code)
+	return money.FromMajor(b.Balance, code)
 }
 
 // MoneyChecked is [BalancePoint.Money] that converts without rounding

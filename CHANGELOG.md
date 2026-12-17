@@ -392,7 +392,6 @@
   помилку для балансу з більшою кількістю дробових цифр, ніж має валюта
   (`1.005` UAH), і `money.ErrOverflow` для балансу від 2^52 копійок
   (близько 45 трлн грн), де float64 уже не розрізняє сусідні суми.
-  `BalanceMoney` і `Money` не змінилися.
 - **`business.ErrStatementOrder`, `business.ErrStatementOverflow`,
   `business.StatementOverflowError` і `business.StatementMaxLimit`
   (500)** для `StatementAll` (див. Fixed).
@@ -658,6 +657,11 @@
   `TextHandler` тепер пише `v.0.iban=UA***6001` замість одного рядка в
   квадратних дужках. Порожній список, як і будь-яка порожня група, у
   запис не потрапляє.
+- **`Account.BalanceMoney` і `BalancePoint.Money` округлюють половину за
+  десятковим записом**, як `money.FromMajor`: баланс 1.005 UAH тепер 101
+  копійка, раніше 100. Баланс поза межами int64, зокрема ±Inf, дає
+  `math.MaxInt64` або `math.MinInt64` зі збереженням знака, а NaN дає 0;
+  раніше результат для них не був визначений.
 
 ## [2.3.0] — 2026-11-16
 
