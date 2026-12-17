@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -32,10 +33,11 @@ var ErrInsecureCallback = errors.New("corporate: X-Callback must be https for no
 // poll".
 var ErrInvalidCallback = errors.New("corporate: X-Callback is unparseable")
 
-// ErrInvalidPermissions is returned by [Client.Auth] for a permission
-// set the bank is documented to refuse with 400: "i" together with
-// other letters, or "j", which needs sendIds in the request body, and
-// Auth sends no body.
+// ErrInvalidPermissions is returned by [Client.Auth] and
+// [Client.AuthWithOptions] for a permission set the bank is documented
+// to refuse with 400: "i" together with other letters, "j" without
+// [AuthOptions.SendIDs] (Auth sends none), or SendIDs with permissions
+// that do not include "j".
 var ErrInvalidPermissions = errors.New("corporate: invalid X-Permissions")
 
 // TokenRequest is the response from POST /personal/auth/request.
@@ -73,6 +75,7 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // twice is sent once. "i" together with other letters, and "j", return
 // [ErrInvalidPermissions] without a request: the bank refuses the first,
 // and the second needs sendIds in the body, which Auth does not send.
+// Request "j" with [Client.AuthWithOptions].
 //
 // SECURITY: a non-empty callbackURL must be https on non-loopback
 // hosts. Over plain http the requestID Mono sends in the callback can
@@ -81,14 +84,65 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // debugging through a recorded proxy.
 // https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) Auth(ctx context.Context, callbackURL string, permissions ...auth.Permission) (*TokenRequest, error) {
+	return c.AuthWithOptions(ctx, callbackURL, AuthOptions{}, permissions...)
+}
+
+// AuthOptions holds the optional body of POST /personal/auth/request,
+// which [Client.Auth] does not send.
+type AuthOptions struct {
+	// SendIDs are the sendId values of the client's jars that access
+	// is requested to, sent as sendIds. A sendId is the part of the
+	// jar link https://send.monobank.ua/jar/XXXXXXXXXX after the host,
+	// "jar/XXXXXXXXXX"; the client has to give it to you. The spec
+	// makes sendIds required for permission "j" and allowed only with
+	// it; the jars must belong to one client. A value given twice is
+	// sent once. The SDK does not check the format: the bank answers a
+	// malformed or unknown sendId with 400.
+	SendIDs []string
+}
+
+// authBody is the JSON body of POST /personal/auth/request.
+type authBody struct {
+	SendIDs []string `json:"sendIds"`
+}
+
+// AuthWithOptions is [Client.Auth] with the optional request body. Use
+// it to request permission "j" (jars), which needs
+// [AuthOptions.SendIDs]:
+//
+//	tok, err := cli.AuthWithOptions(ctx, "", corporate.AuthOptions{
+//		SendIDs: []string{"jar/9FbwRMoYJt"},
+//	}, "j")
+//
+// The body is not signed: X-Sign covers X-Time, X-Permissions and the
+// path, as for Auth. With empty opts no body is sent and the call is
+// the same as Auth. Besides the errors of Auth, it returns
+// [ErrInvalidPermissions] without a request when "j" is among the
+// permissions and SendIDs is empty, or when SendIDs is set and the
+// permissions, given explicitly, do not include "j". With no
+// permissions the bank requests all of the company's, so SendIDs is
+// sent as is and the bank decides.
+// https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/post
+func (c *Client) AuthWithOptions(
+	ctx context.Context, callbackURL string, opts AuthOptions, permissions ...auth.Permission,
+) (*TokenRequest, error) {
 	if err := validateCallbackURL(callbackURL, c.allowInsecureCallback); err != nil {
 		return nil, err
 	}
-	permissions, err := permissionLetters(permissions)
+	sendIDs := dedup(opts.SendIDs)
+	permissions, err := permissionLetters(permissions, len(sendIDs) > 0)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlPathAuth, http.NoBody)
+	body := io.Reader(http.NoBody)
+	if len(sendIDs) > 0 {
+		b, merr := json.Marshal(authBody{SendIDs: sendIDs})
+		if merr != nil {
+			return nil, fmt.Errorf("marshal: %w", merr)
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlPathAuth, body)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -103,11 +157,26 @@ func (c *Client) Auth(ctx context.Context, callbackURL string, permissions ...au
 	return &out, nil
 }
 
+// dedup drops repeats, keeping the first of each; the bank answers a
+// repeated sendId with 400 "duplicate sendId values".
+func dedup(values []string) []string {
+	var out []string
+	for _, v := range values {
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+
+	return out
+}
+
 // permissionLetters splits permissions into single letters, drops
 // repeats (the bank answers them with 400 "Duplicate values in
 // 'X-Permissions'") and refuses the sets the bank is documented to
-// refuse. Letters it does not know pass through: the bank may add more.
-func permissionLetters(permissions []auth.Permission) ([]auth.Permission, error) {
+// refuse. withSendIDs says whether the request carries sendIds, which
+// "j" needs and which need "j". Letters it does not know pass through:
+// the bank may add more.
+func permissionLetters(permissions []auth.Permission, withSendIDs bool) ([]auth.Permission, error) {
 	var letters []auth.Permission
 	for _, p := range permissions {
 		for _, l := range string(p) {
@@ -116,8 +185,12 @@ func permissionLetters(permissions []auth.Permission) ([]auth.Permission, error)
 			}
 		}
 	}
-	if slices.Contains(letters, "j") {
-		return nil, fmt.Errorf("%w: \"j\" needs sendIds, which Auth does not send", ErrInvalidPermissions)
+	jar := slices.Contains(letters, "j")
+	if jar && !withSendIDs {
+		return nil, fmt.Errorf("%w: \"j\" needs sendIds (AuthOptions.SendIDs)", ErrInvalidPermissions)
+	}
+	if withSendIDs && len(letters) > 0 && !jar {
+		return nil, fmt.Errorf("%w: sendIds need permission \"j\"", ErrInvalidPermissions)
 	}
 	if len(letters) > 1 && slices.Contains(letters, "i") {
 		return nil, fmt.Errorf("%w: \"i\" cannot be combined with other permissions", ErrInvalidPermissions)

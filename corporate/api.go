@@ -17,6 +17,7 @@ import (
 type API interface {
 	// Authorization and company settings.
 	Auth(ctx context.Context, callbackURL string, permissions ...auth.Permission) (*TokenRequest, error)
+	AuthWithOptions(ctx context.Context, callbackURL string, opts AuthOptions, permissions ...auth.Permission) (*TokenRequest, error)
 	CheckAuth(ctx context.Context, requestID string) error
 	CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error)
 	Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error)

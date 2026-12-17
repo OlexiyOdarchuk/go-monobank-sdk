@@ -387,6 +387,14 @@
 
 ### Added
 
+- **`corporate.Client.AuthWithOptions` і `corporate.AuthOptions`** —
+  запит доступу з правом `j` (банки): `AuthOptions.SendIDs` іде в тілі
+  запиту як `sendIds`, як вимагає специфікація. Без `SendIDs` право `j`,
+  як і раніше, повертає `ErrInvalidPermissions` без запиту; `SendIDs` з
+  явно переданими правами без `j` теж. `Auth` не змінився. **Увага:**
+  метод додано в інтерфейс `corporate.API`, тож власні реалізації
+  (моки) треба доповнити.
+
 - **`installment.ExtractPDF` дістає PDF із гарантійного листа.**
   `GuaranteeLetterPDF` повертає лист як є, а пісочниця банку надсилає
   його підписаним контейнером CMS SignedData (`.p7s`), який переглядач
