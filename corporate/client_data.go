@@ -41,6 +41,11 @@ func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.Client
 // uses the current time ("if not exist, will be using current
 // time").
 //
+// accountID is escaped into the path. An id that escaping changes
+// (with "/", "%" or a space; the ids the bank issues have none) goes
+// out escaped but is signed unescaped, and the spec does not say
+// which form the bank verifies: see [auth.Corp.SetAuth].
+//
 // The rows do not carry the account currency, so Amount and Balance
 // may come with a zero Code; [bank.Transaction] says when, and
 // [bank.Transactions.SetAccountCurrency] sets it.

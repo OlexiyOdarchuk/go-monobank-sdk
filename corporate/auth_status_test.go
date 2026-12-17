@@ -1,0 +1,166 @@
+package corporate
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+)
+
+// C2: the 200 body of GET /personal/auth/request is decoded.
+func TestCheckAuthStatus(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want AccessStatus
+	}{
+		"with end and offer": {
+			`{"validUntil":"2027-01-31T10:00:00Z","prolongStatus":"waitDecision"}`,
+			AccessStatus{ValidUntil: time.Date(2027, 1, 31, 10, 0, 0, 0, time.UTC), ProlongStatus: ProlongWaitDecision},
+		},
+		"without end": {`{}`, AccessStatus{}},
+		"empty body":  {``, AccessStatus{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/personal/auth/request", r.URL.Path)
+				_, _ = w.Write([]byte(tc.body))
+			})
+
+			got, err := c.CheckAuthStatus(context.Background(), "rq-1")
+			require.NoError(t, err)
+			assert.True(t, tc.want.ValidUntil.Equal(got.ValidUntil))
+			assert.Equal(t, tc.want.ProlongStatus, got.ProlongStatus)
+		})
+	}
+}
+
+// A 200 whose body does not decode still means access is granted: the
+// zero status comes back with an error that says so.
+func TestCheckAuthStatus_unreadableBody(t *testing.T) {
+	for name, body := range map[string]string{
+		"not JSON":         `<html>ok</html>`,
+		"wrong date":       `{"validUntil":"31.01.2027"}`,
+		"wrong field type": `{"prolongStatus":5}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			})
+
+			got, err := c.CheckAuthStatus(context.Background(), "rq-1")
+			require.ErrorIs(t, err, ErrAccessStatusUnreadable)
+			require.NotNil(t, got)
+			assert.Equal(t, AccessStatus{}, *got)
+			assert.Empty(t, AuthReasonOf(err))
+		})
+	}
+}
+
+func TestCheckAuthStatus_rejected(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"errorDescription":"X-Request-Id rejected"}`))
+	})
+
+	got, err := c.CheckAuthStatus(context.Background(), "rq-1")
+	require.Error(t, err)
+	assert.Nil(t, got)
+	assert.Equal(t, AuthReasonRejected, AuthReasonOf(err))
+	assert.False(t, IsAuthPending(err))
+}
+
+// C12: X-Permissions goes out without repeats; sets the bank refuses
+// fail before a request.
+func TestAuth_permissions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		perms []auth.Permission
+		want  string
+	}{
+		"repeat dropped":    {[]auth.Permission{auth.PermSt, auth.PermPI, auth.PermSt}, "sp"},
+		"letters in one":    {[]auth.Permission{"psf", auth.PermFOP}, "psf"},
+		"i alone":           {[]auth.Permission{"i"}, "i"},
+		"i repeated":        {[]auth.Permission{"i", "i"}, "i"},
+		"none, no header":   {nil, ""},
+		"unknown letter ok": {[]auth.Permission{"S", "F", "A"}, "SFA"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newSigningMaker(t)
+			var got []string
+			c := newSignedClient(t, m.maker, func(w http.ResponseWriter, r *http.Request) {
+				got = r.Header.Values("X-Permissions")
+				_, _ = w.Write([]byte(`{"tokenRequestId":"rq","acceptUrl":"https://a"}`))
+			})
+
+			_, err := c.Auth(context.Background(), "", tc.perms...)
+			require.NoError(t, err)
+			if tc.want == "" {
+				assert.Empty(t, got)
+
+				return
+			}
+			assert.Equal(t, []string{tc.want}, got)
+		})
+	}
+}
+
+func TestAuth_permissionsRefused(t *testing.T) {
+	for name, perms := range map[string][]auth.Permission{
+		"i with s":     {"i", auth.PermSt},
+		"i in one":     {"si"},
+		"j needs body": {"j"},
+		"j with s":     {auth.PermSt, "j"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
+				t.Fatal("Auth must not reach the server")
+			})
+
+			_, err := c.Auth(context.Background(), "", perms...)
+			require.ErrorIs(t, err, ErrInvalidPermissions)
+		})
+	}
+}
+
+// C12: a callback must be an absolute http(s) URL with a host.
+func TestAuth_callbackWithoutHost(t *testing.T) {
+	for _, cb := range []string{"https://", "https:foo", "https:///path", "ftp://example.com/cb", "//example.com/cb", "example.com/cb"} {
+		t.Run(cb, func(t *testing.T) {
+			c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
+				t.Fatal("Auth must not reach the server")
+			})
+			c.AllowInsecureCallback(true)
+
+			_, err := c.Auth(context.Background(), cb, auth.PermSt)
+			require.ErrorIs(t, err, ErrInvalidCallback)
+		})
+	}
+}
+
+type recordingMaker struct {
+	stubMaker
+	perms *[]auth.Permission
+}
+
+func (m recordingMaker) NewPermissions(p ...auth.Permission) auth.Authorizer {
+	*m.perms = p
+
+	return stubAuth{}
+}
+
+// C12: a caller's own CorpAuthMakerAPI gets the letters without repeats.
+func TestAuth_permissionsToOwnMaker(t *testing.T) {
+	var got []auth.Permission
+	c := newSignedClient(t, recordingMaker{perms: &got}, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"tokenRequestId":"rq","acceptUrl":"https://a"}`))
+	})
+
+	_, err := c.Auth(context.Background(), "", "ps", auth.PermSt, auth.PermFOP)
+	require.NoError(t, err)
+	assert.Equal(t, []auth.Permission{"p", "s", "f"}, got)
+}
