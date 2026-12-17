@@ -114,9 +114,26 @@ type Config struct {
 	// the route, which has no path secret. When Client is nil, callbacks
 	// are checked with the installment client, so
 	// MONOBANK_INSTALLMENT_STORE_ID and MONOBANK_INSTALLMENT_SECRET must be
-	// set. The handler has no deduper: OnEvent deduplicates, as its godoc
-	// says.
+	// set. The handler has no deduper: OnEvent deduplicates, recording
+	// the key in the same transaction as the work or deleting it when the
+	// work fails, as its godoc says.
 	InstallmentCallback installment.CallbackHandlerOptions
+}
+
+// publishedInstallmentStores are the store ids and secrets the installment
+// spec publishes for testing, shared by everyone: the sandbox's and the
+// stage's.
+var publishedInstallmentStores = map[string]string{
+	"test_store_with_confirm": "secret_98765432--123-123",
+	"COMFY":                   "sign_key",
+}
+
+// publishedInstallmentStore reports whether the installment credentials are
+// a test store the spec publishes.
+func (cfg *Config) publishedInstallmentStore() bool {
+	secret, ok := publishedInstallmentStores[cfg.InstallmentStoreID]
+
+	return ok && cfg.InstallmentSecret == secret
 }
 
 // readConfig reads the credentials from env.

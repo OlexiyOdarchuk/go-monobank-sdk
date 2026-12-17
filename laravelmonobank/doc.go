@@ -62,8 +62,9 @@
 // process's memory: after a restart a repeat can run OnEvent again, so make
 // it safe to repeat, or set a persistent deduper. The installment handler
 // has no deduper, and the spec does not say whether the bank sends a
-// callback again after an error: deduplicate in OnEvent, and poll the
-// order's state for a callback that did not arrive or failed.
+// callback again after an error: deduplicate in OnEvent, recording the key
+// in the same transaction as the work or deleting it when the work fails,
+// and poll the order's state for a callback that did not arrive or failed.
 //
 // In an acquiring event, match the invoice id against the invoices the
 // application created, and check that the amount and currency are the ones
@@ -76,7 +77,8 @@
 // per transaction id.
 //
 // In an installment callback, match the order id against the orders the
-// application created, and hand over goods on the state the bank answers
-// to installment.Client.ConfirmOrder, as the godoc of
+// application created and read the state with installment.Client.OrderState:
+// on WAITING_FOR_STORE_CONFIRM hand over the goods once per order id, then
+// call ConfirmOrder, as the godoc of
 // installment.CallbackHandlerOptions.OnEvent says.
 package laravelmonobank

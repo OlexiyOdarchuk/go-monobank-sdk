@@ -33,7 +33,9 @@
   `InstallmentCallbackRoute`) з `installment.CallbackHandler`, коли задано
   `Config.InstallmentCallback.OnEvent`. Без секрету в адресі: callback підписано
   секретом магазину. Підпис перевіряє клієнт із `MONOBANK_INSTALLMENT_STORE_ID` і
-  `MONOBANK_INSTALLMENT_SECRET`, без них застосунок не стартує.
+  `MONOBANK_INSTALLMENT_SECRET`, без них застосунок не стартує. Коли ці змінні —
+  тестовий магазин зі специфікації (sandbox чи stage), а `APP_ENV=production`,
+  застосунок стартує й пише попередження.
 - **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
   рахунками, які створив застосунок, і перевірте суму й валюту.**
 

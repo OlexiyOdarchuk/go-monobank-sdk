@@ -56,10 +56,13 @@ callback is signed with the store's own secret, so one that verifies is meant fo
 store. The installment client checks the signature, so the route needs
 `MONOBANK_INSTALLMENT_STORE_ID` and `MONOBANK_INSTALLMENT_SECRET` (or your own
 `cfg.InstallmentCallback.Client`). In a callback, match `order_id` against the orders the
-application created, and hand over goods on the state the bank returns to
-`ConfirmOrder`. The handler has no deduper, and the spec does not say whether the bank
-sends a callback again after an error: deduplicate in `OnEvent` by `order_id`, `state`
-and `order_sub_state`, and poll `OrderState` for an order whose callback did not arrive
+application created and read the state with `OrderState`: on
+`WAITING_FOR_STORE_CONFIRM` hand over the goods once per `order_id`, then call
+`ConfirmOrder`, and if it fails, check the order again. The handler has no deduper, and
+the spec does not say whether the bank sends a callback again after an error:
+deduplicate in `OnEvent` by `order_id`, `state` and `order_sub_state`, recording the key
+in the same transaction as the work or deleting it when the work fails (otherwise a
+repeated callback gets 200 without being handled), and poll `OrderState` for an order whose callback did not arrive
 or failed.
 
 In an acquiring event, match `invoiceId` against the invoices the application created,
@@ -69,6 +72,7 @@ The bank gets 200 for a handled event or a repeat, 401 for a missing or wrong si
 and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one is used,
 so a repeat after a restart can run `OnEvent` again. With
 `MONOBANK_ACQUIRING_TEST_TOKEN` set and `APP_ENV=production`, the app starts and logs a
-warning.
+warning; so it does when `MONOBANK_INSTALLMENT_STORE_ID` and `MONOBANK_INSTALLMENT_SECRET`
+are a test store published in the installment spec (sandbox or stage).
 
 The tag is `laravelmonobank/v0.Y.Z`, where `Y` is Laravel Go's minor version.
