@@ -41,7 +41,9 @@ func TestBalanceMoneyChecked(t *testing.T) {
 		{"past float64 exactness", "92233720368547.75", 980, 0, money.ErrOverflow},
 		{"past int64", "1e300", 980, 0, money.ErrOverflow},
 		{"currency 0", "12.34", 0, 0, business.ErrUnknownCurrency},
-		{"currency unknown to the SDK", "12.34", 999, 0, business.ErrUnknownCurrency},
+		{"currency without a minor unit (XXX)", "12.34", 999, 0, business.ErrUnknownCurrency},
+		{"currency with a name but unchecked decimals (VND)", "1234", 704, 0, business.ErrUnknownCurrency},
+		{"currency unknown to the SDK", "12.34", 7777, 0, business.ErrUnknownCurrency},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var a business.Account

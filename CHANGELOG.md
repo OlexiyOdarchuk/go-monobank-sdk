@@ -266,6 +266,10 @@
   лише тоді, коли `OperationAmount == Amount` і не 0; `Code`, заданий у
   фікстурі, не зберігається.
 
+- **Увага: `currency.Code.String()`, а з ним `Money.String()`, повертає
+  літерний код для всіх валют ISO 4217.** Раніше назву мали лише 17 валют,
+  а решта друкувалися числовим кодом: `"704"`, тепер `"VND"`.
+
 - **Увага: `acquiring` рахує total кошика за десятковою кількістю.**
   `NewBasketItem`, `BasketItem.Filled` і `Basket.AddItem` множать `qty`
   як десяткове число, яке пише `encoding/json` (0.285, а не двійкове
@@ -404,6 +408,13 @@
   ставлять валюту рахунку в `Amount` і `Balance` рядків виписки, зокрема
   тих, що отримали валюту операції за правилом рівних сум (див.
   «Changed»). Валюту беруть з `Account.Currency` у client-info.
+
+- **`currency.Parse` і `currency.FromAlpha3` знають усі 178 кодів ISO 4217**
+  (List One від 2026-09-17), раніше 17. Рядок виписки corp-api з `"VND"`
+  отримує `Amount.Code` 704, а не 0; `openbanking.Amount.CurrencyCode` теж
+  розпізнає ці валюти. `business.Account.BalanceMoneyChecked` і
+  `business.BalancePoint.MoneyChecked` приймають ті самі 17 валют, що й
+  раніше.
 
 - **`bank.ErrStatementOverflow` і `bank.StatementOverflowError`** —
   помилка виписки, коли в одній секунді 500 транзакцій чи більше (див.
