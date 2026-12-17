@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // SignatureRequestTTL is how long a monoKEP request stays valid on
@@ -184,13 +186,19 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 // SignatureCancel cancels a pending monoKEP request. After
 // cancellation every document in the request moves to DocCanceled
 // and the deeplink stops working.
+//
+// The request is sent once, without the client's automatic retries: if
+// the bank canceled it and only the answer was lost, a retry could
+// report a cancellation that worked as a failure. After a timeout or a
+// 5xx the request may already be canceled; [Client.SignatureStatus]
+// shows whether it is.
 // https://api.monobank.ua/docs/corporate.html#tag/monoKEP/paths/~1personal~1signature~1cancel?requestId={requestId}/delete
 func (c *Client) SignatureCancel(ctx context.Context, requestID string) error {
 	u := url.URL{
 		Path:     "/personal/signature/cancel",
 		RawQuery: url.Values{"requestId": {requestID}}.Encode(),
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u.RequestURI(), http.NoBody)
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodDelete, u.RequestURI(), http.NoBody)
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}

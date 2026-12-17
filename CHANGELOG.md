@@ -7,6 +7,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **`acquiring.Client.DeleteCard` і `corporate.Client.SignatureCancel`
+  надсилаються один раз, без автоматичних повторів,** зокрема з
+  `monobank.WithUnsafeRetries`. Раніше `WithRetry` повторював їх як
+  звичайний `DELETE`, і якщо банк виконав запит, а відповідь загубилась,
+  повтор міг повернути помилку. Після таймауту чи 5xx стан перевіряйте
+  через `Wallet` або `SignatureStatus`.
+
 ### Fixed
 
 - **`scripts/check-spec-drift.py` читає corporate-специфікацію з

@@ -60,6 +60,11 @@ var sendOnce = []struct {
 
 		return err
 	}},
+	// A 502 can arrive after the bank has removed the card, and a retry
+	// would then report a deletion that worked as a failure.
+	{"DeleteCard", http.MethodDelete, "/api/merchant/wallet/card", `{}`, func(c *acquiring.Client) error {
+		return c.DeleteCard(context.Background(), "tok-1")
+	}},
 }
 
 // Each marked endpoint reaches the server once after a 502, also with

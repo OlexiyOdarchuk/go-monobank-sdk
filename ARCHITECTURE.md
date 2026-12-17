@@ -78,10 +78,12 @@ a 502 can arrive after the bank has already done the work, and a second attempt 
 second payment. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
-`Idempotency-Key`. The mark is internal, so it adds no public API. The one endpoint
-marked so far is `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the
-bank sends a letter). The `DELETE`s in `business` and `openbanking` are retried, and a 4xx
-on a repeated attempt is read as "already done" per endpoint (see their godoc).
+`Idempotency-Key`. The mark is internal, so it adds no public API. Marked are
+`acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
+letter), and two `DELETE`s, `acquiring.Client.DeleteCard` and
+`corporate.Client.SignatureCancel`, where a repeat after a lost answer could report work
+that was done as a failure. The `DELETE`s in `business` and `openbanking` are retried, and
+a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
