@@ -436,6 +436,17 @@
   корпоративного `client-info`, лише з правом `A`. `nil` означає, що
   права немає, а не що клієнт неповнолітній; `false` — клієнту менше
   18 або дата народження невідома.
+- **`corporate.SignatureCreateRequest.RedirectURL`** (`redirectUrl`) —
+  куди перенаправити клієнта після підписання в monoКЕП. У логах
+  маскується, як і `CallbackURL`.
+- **Константи типів документа monoКЕП** `corporate.DocTypePDF`,
+  `DocTypeDOC`, `DocTypeDOCX`, `DocTypeODT`, `DocTypeJSON`,
+  `DocTypeXML`, `DocTypeHTML`, `DocTypePNG`, `DocTypeJPG`,
+  `DocTypeJPEG`, `DocTypeOther` — значення, які дозволяє специфікація.
+  Документація SDK називала `Document.Type` необов'язковим; за
+  специфікацією поле обов'язкове, тож його треба задавати.
+  `SignatureCreateRequest.OneSigner` у специфікації немає: SDK, як і
+  раніше, надсилає `oneSigner` лише тоді, коли поле задане.
 
 ### Fixed
 

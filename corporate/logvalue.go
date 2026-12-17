@@ -75,7 +75,10 @@ func (r SignatureCreateRequest) LogValue() slog.Value {
 		attrs = append(attrs, slog.Bool("oneSigner", *r.OneSigner))
 	}
 
-	return slog.GroupValue(append(attrs, slog.String("callbackUrl", redact.URL(r.CallbackURL)))...)
+	return slog.GroupValue(append(attrs,
+		slog.String("callbackUrl", redact.URL(r.CallbackURL)),
+		slog.String("redirectUrl", redact.URL(r.RedirectURL)),
+	)...)
 }
 
 // Format prints, for every verb, the masked view that
