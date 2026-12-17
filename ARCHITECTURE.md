@@ -15,7 +15,7 @@ monobank (root)        HTTP client: options, retries, rate limits, errors    aut
 auth                   Authorizer interface, personal token, corporate ECDSA  internal
 
 bank                   rates, bank key, models of personal and corporate     monobank, internal
-personal               Personal Open API (X-Token)                           monobank, auth, bank
+personal               Personal Open API (X-Token)                           monobank, auth, bank, internal
 corporate              Corporate Open API (signed requests), monoKEP         monobank, auth, bank, internal
 business               corp-api for legal entities (X-Token, own host)       monobank, internal
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
@@ -28,6 +28,7 @@ internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/keylock       per-key lock for webhook deduplication                -
 internal/redact        masking rules; masked text for fmt and error chains   -
+internal/webhookurl    checks the address given to SetWebHook                -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -79,10 +80,12 @@ a 502 can arrive after the bank has already done the work, and a second attempt 
 second payment. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
-`Idempotency-Key`. The mark is internal, so it adds no public API. The one endpoint
-marked so far is `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the
-bank sends a letter). The `DELETE`s in `business` and `openbanking` are retried, and a 4xx
-on a repeated attempt is read as "already done" per endpoint (see their godoc).
+`Idempotency-Key`. The mark is internal, so it adds no public API. Marked are
+`acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
+letter), and two `DELETE`s, `acquiring.Client.DeleteCard` and
+`corporate.Client.SignatureCancel`, where a repeat after a lost answer could report work
+that was done as a failure. The `DELETE`s in `business` and `openbanking` are retried, and
+a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
@@ -142,6 +145,11 @@ wait between their own requests, because the bank allows one statement call a mi
 
 ## Webhooks and callbacks
 
+`personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
+they send it (`internal/webhookurl`): an empty one is sent as is, any other has to be
+https, or http on loopback, without userinfo or a fragment. A refusal is a sentinel error
+whose text does not contain the address, because its path may hold a secret.
+
 Each API signs differently, so each verifier lives with its API:
 
 - personal: ECDSA on secp256k1 against the bank's key, in `webhook` (the spec does not
@@ -169,8 +177,10 @@ handler stops calling it until one returns. Both handlers share this logic throu
 
 `corporate` has a third handler, `BankRequestHandler`, for corporate webhook events and
 monoKEP callbacks. It uses the same key cache and the same 503 rule below, but it does not
-parse or deduplicate: it passes the verified raw body to the caller. Unlike the personal
-handler it requires `X-Key-Id`, as the corporate spec does, accepts only the 64-byte
+parse or deduplicate: it passes the verified raw body to the caller. With `Accounts` set it
+reads only `data.account` of a body with `"type": "StatementItem"`, the event the spec
+describes; other bodies, monoKEP callbacks and event types added later among them, pass
+unfiltered. Unlike the personal handler it requires `X-Key-Id`, as the corporate spec does, accepts only the 64-byte
 `r||s` signature, and answers an empty `POST` (the bank's test request when the webhook
 is set) with 200 without checking it.
 
@@ -181,6 +191,24 @@ the fetch fails, the answer is 503, so monobank delivers the body again when a n
 key can be fetched. This includes the first 5 s after `Warm`: a request with a wrong
 signature then gets 503, not 401. Every rejected `POST` is reported to `OnError`, without
 the body.
+
+The personal and corporate handlers take an optional list of accounts (`Accounts`). An
+event on another account is checked after the signature and answered 200, never an error
+code, without the deduper or the caller's function, and goes to `OnOtherAccount`. A nil list
+passes every event; an empty one is a constructor error.
+
+The caller's function (`OnEvent`, `OnRequest`) runs on a context that keeps the request's
+values but not its cancellation, bounded by `EventTimeout` (30 s by default, under the 60 s
+after which monobank delivers a personal event again). monobank hangs up after 5 s; without
+this a database write in the function would stop halfway and the event would not be
+recorded. The corporate webhook retries right away, so its first retry can run alongside the
+first `OnRequest`; the handler does not serialize them, and `OnRequest` has to take its
+dedup key atomically before acting. In
+`webhook` and `acquiring` the same context covers the deduper's check, so once a delivery
+holds its key, a hang-up cannot leave it claimed but neither completed nor released;
+`Complete` and `Release` get their own 2 s on a detached context. Waiting for a concurrent
+duplicate still runs on the request's context. The handler answers only after the function
+returns, so `http.Server.Shutdown` waits for it.
 
 The dedup key of a personal webhook is the transaction id. An acquiring webhook has no
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a
@@ -217,6 +245,8 @@ again, but only a limited number of times:
 
 - personal: two more attempts, after 60 s and 600 s. If the third attempt fails too,
   monobank switches the webhook off and it has to be set again;
+- corporate: right away, after 60 s and after 600 s, then no more; the webhook is not
+  switched off;
 - acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
   retries" on another and give no timing, so nothing in the SDK depends on the number.
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a

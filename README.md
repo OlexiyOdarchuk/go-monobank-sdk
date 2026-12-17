@@ -183,7 +183,12 @@ func main() {
   у заголовку перестав збігатися); поки ключ недоступний, відповідає 503,
 - перевіряє ECDSA-підпис у `X-Sign`,
 - парсить payload у типізований `Response`,
+- якщо задано `Accounts`, пропускає до `OnEvent` лише події по цих рахунках
+  і банках; решта отримує 200 і йде в `OnOtherAccount`,
 - консультується з `Deduper`, щоб Mono-ретраї не виконали ваш callback двічі,
+- виконує `OnEvent` на контексті, який не скасовується, коли банк розриває
+  зʼєднання через 5 с, а обмежений `EventTimeout` (типово 30 с), тож запис у
+  базу доходить до кінця й потрапляє в дедуплікатор,
 - повертає 200/400/401/405/413/500/503 відповідно до результату.
 
 Правильний підпис означає, що подію сформував monobank, але не те, що вона
@@ -191,8 +196,9 @@ func main() {
 випадковим шматком у шляху, як у прикладі вище. Не публікуйте її (і не пишіть
 у журнали доступу), а якщо вона кудись потрапила, поставте нову через `SetWebHook`.
 
-Не фільтруйте події за списком рахунків із client-info: вони приходять і по
-рахунках, яких там немає, наприклад по картці, якою з вами поділилися.
+Щоб обробник пропускав лише потрібні рахунки, перелічіть їх у
+`Options.Accounts`. Беріть id із client-info, але допишіть ті, яких там немає:
+події приходять і по картці, якою з вами поділилися, і по деяких банках.
 
 ### Благодійний захід: квиток за донат
 
@@ -622,7 +628,8 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrNilRequest}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
-- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
+- `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
+- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
 - `jar.{ErrNotFound, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
@@ -669,7 +676,17 @@ sentinels дозволяють security-телеметрії розрізнят�
   виконуються по черзі в межах процесу, тож `OnEvent` не запуститься
   двічі. Для кількох реплік — `DedupClaim` (`ClaimDeduper`): атомарний
   `Claim` у спільному сховищі, далі `Complete` чи `Release`; доставка,
-  яку тримає інша репліка, отримує 503.
+  яку тримає інша репліка, отримує 503. Оренда в сховищі має бути довшою
+  за `EventTimeout` плюс 2 с і коротшою за 60 с.
+- `Options.Accounts` — список id рахунків і банок; `nil` пропускає всі
+  події, порожній список чи порожній id — помилка `ErrInvalidAccounts`.
+  Події по інших рахунках отримують 200 без дедуплікатора й `OnEvent` і
+  йдуть в `OnOtherAccount`.
+- `Options.EventTimeout` (типово 30 с) обмежує перевірку дедуплікатора й
+  `OnEvent`. Їхній контекст зберігає значення запиту, але не скасовується
+  разом із ним. Обробник відповідає після `OnEvent`, тож
+  `http.Server.Shutdown` чекає на нього: дайте `Shutdown` більше часу, ніж
+  `EventTimeout`.
 - Підпис, що не перевірився, коли `X-Key-Id` відрізняється від ключа в
   кеші, отримує 401 лише після перевірки ключем, отриманим уже після
   приходу запиту. Поки такого ключа отримати не можна (5 с після
@@ -766,6 +783,8 @@ case acquiring.HealthActive:       // ок
   `DedupContext` (`ContextDeduper`) — для Redis/SQL: помилка `Has` → 500 без
   `OnEvent`, помилка `Add` → 200 і `OnError`. `DedupClaim` (`ClaimDeduper`) —
   для кількох реплік зі спільним сховищем.
+- `EventTimeout` (типово 30 с) — як у `webhook`: `OnEvent` не переривається,
+  коли зʼєднання обривається, а лише цим таймаутом.
 - Поганий підпис отримує 503, а не 401, поки ключ не можна отримати
   наново: 5 с після будь-якого запиту ключа (зокрема одразу після `Warm`)
   або поки провайдер ключа падає. Mono повторить доставку.

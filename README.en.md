@@ -182,7 +182,12 @@ Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/
   key is unavailable it answers 503,
 - verifies the ECDSA signature in `X-Sign`,
 - parses the payload into a typed `Response`,
+- when `Accounts` is set, passes only events on those accounts and jars to
+  `OnEvent`; the rest get 200 and go to `OnOtherAccount`,
 - consults `Deduper` so monobank retries don't run your callback twice,
+- runs `OnEvent` on a context that is not cancelled when the bank hangs up
+  after 5 s, bounded by `EventTimeout` (30 s by default), so a database write
+  finishes and is recorded by the deduper,
 - returns 200/400/401/405/413/500/503 according to the result.
 
 A valid signature means the event comes from monobank, not that it is meant for
@@ -190,8 +195,9 @@ your server. So give the bank an address that cannot be guessed: one with a
 random segment in the path, as in the example above. Keep it private (also out
 of access logs), and if it leaks, set a new one with `SetWebHook`.
 
-Don't filter events by the accounts listed in client-info: events also arrive
-for accounts that are not listed there, such as a card somebody shared with you.
+To have the handler pass only the accounts you need, list them in
+`Options.Accounts`. Take the ids from client-info, but add those it does not
+list: events also arrive for a card somebody shared with you and for some jars.
 
 ### A charity event: a ticket for a donation
 
@@ -626,7 +632,8 @@ Other useful sentinel errors:
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrNilRequest}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
-- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
+- `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
+- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
 - `jar.{ErrNotFound, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
@@ -674,6 +681,17 @@ Other useful sentinel errors:
   does not run twice. For several replicas use `DedupClaim`
   (`ClaimDeduper`): an atomic `Claim` in the shared store, then
   `Complete` or `Release`; a delivery held by another replica gets 503.
+  The store's lease must be longer than `EventTimeout` plus 2 s and
+  shorter than 60 s.
+- `Options.Accounts` — ids of accounts and jars; `nil` passes every
+  event, an empty list or an empty id is `ErrInvalidAccounts`. Events on
+  other accounts get 200 without the deduper or `OnEvent` and go to
+  `OnOtherAccount`.
+- `Options.EventTimeout` (30 s by default) bounds the deduper's check and
+  `OnEvent`. Their context keeps the request's values but is not
+  cancelled with it. The handler answers after `OnEvent`, so
+  `http.Server.Shutdown` waits for it: give `Shutdown` more time than
+  `EventTimeout`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
   While that is not possible (5 s after any key fetch, including right
@@ -772,6 +790,8 @@ case acquiring.HealthActive:       // ok
   the body. `DedupContext` (`ContextDeduper`) for Redis/SQL: a `Has`
   error → 500 without `OnEvent`, an `Add` error → 200 and `OnError`.
   `DedupClaim` (`ClaimDeduper`) for several replicas sharing a store.
+- `EventTimeout` (30 s by default) works as in `webhook`: a dropped
+  connection does not interrupt `OnEvent`, only this timeout does.
 - A bad signature is answered 503, not 401, while the key cannot be
   fetched again: 5 s after any key fetch (including right after `Warm`)
   or while the key provider fails. Mono delivers it again.
