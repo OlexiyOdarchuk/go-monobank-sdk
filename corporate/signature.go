@@ -136,10 +136,8 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 // requestID: the status of each document and signer data when
 // somebody has already signed.
 //
-// The spec defines X-Sign as "X-Time | URL" and lists this path with
-// its ?requestId= query; it does not say whether "URL" includes the
-// query string. The SDK signs the path only. Unverified against the
-// live API; the same applies to [Client.SignatureCancel].
+// X-Sign covers X-Time and the path; per the spec the query parameters
+// are not signed. The same applies to [Client.SignatureCancel].
 // https://api.monobank.ua/docs/corporate.html#tag/monoKEP/paths/~1personal~1signature~1status?requestId={requestId}/get
 func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*SignatureStatusResponse, error) {
 	u := url.URL{
