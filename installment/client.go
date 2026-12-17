@@ -96,6 +96,7 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // ErrIncompleteResponse is wrapped by every error that happens after
 // the bank answered with the expected status: the body could not be
 // read to the end, is empty where the API documents one, is too long,
+// is neither a PDF nor a CMS-signed PDF ([Client.GuaranteeLetterPDF]),
 // does not decode, or has no order_id ([Client.CreateOrder]), no id
 // ([Client.CreateQRCartWithResponse]) or no state ([Client.OrderState],
 // [Client.ConfirmOrder], [Client.RejectOrder]). The cause is wrapped
@@ -106,6 +107,9 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // not mean that nothing happened. Its absence does not mean that
 // either: a request that timed out or got a 5xx may have been carried
 // out as well. The methods that change an order say what to do then.
+//
+// [ParseCallback] wraps it too, for an incoming callback body that does
+// not decode or has no order_id or no state.
 var ErrIncompleteResponse = errors.New("installment: incomplete response")
 
 // MaxJSONResponseBytes caps the JSON response size for installment
@@ -377,11 +381,22 @@ func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 // typed counterpart to [Client.VerifyCallback] — verify the signature
 // first, then parse. Kept a free function (no client state needed) so
 // it composes with any transport.
+//
+// A body that does not decode, or has no order_id or no state, is
+// [ErrIncompleteResponse].
 func ParseCallback(body []byte) (*OrderStateInfo, error) {
 	var info OrderStateInfo
 	if err := json.Unmarshal(body, &info); err != nil {
-		return nil, fmt.Errorf("installment: parse callback: %w", err)
+		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, err)
 	}
+	// {} and null decode without an error and leave info empty.
+	if info.OrderID == "" {
+		return nil, fmt.Errorf("%w: callback has no order_id", ErrIncompleteResponse)
+	}
+	if info.State == "" {
+		return nil, fmt.Errorf("%w: callback has no state", ErrIncompleteResponse)
+	}
+
 	return &info, nil
 }
 
@@ -459,10 +474,27 @@ func readResponse(r io.Reader, limit int64) ([]byte, error) {
 	return b, nil
 }
 
+// signedDataOID is the DER encoding of 1.2.840.113549.1.7.2, the content
+// type of CMS SignedData (RFC 5652, section 5.1).
+var signedDataOID = []byte{0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02}
+
+// looksLikeLetter reports whether body begins like a PDF or like a CMS
+// SignedData envelope, which is how the bank sends a signed PDF. The
+// envelope is a SEQUENCE (0x30) with the content type as its first
+// element, so the OID comes right after a tag and a length.
+func looksLikeLetter(body []byte) bool {
+	if bytes.HasPrefix(body, []byte("%PDF")) {
+		return true
+	}
+
+	return len(body) > 0 && body[0] == 0x30 &&
+		bytes.Contains(body[:min(len(body), 20)], signedDataOID)
+}
+
 // doPDF performs a POST with a JSON body and returns the raw
-// response body (PDF). PDFs (guarantee letters, receipts) can run
-// into a few MB legitimately, so this path uses the larger
-// [MaxPDFResponseBytes] cap rather than the JSON cap.
+// response body: a PDF or a CMS-signed PDF. PDFs (guarantee letters,
+// receipts) can run into a few MB legitimately, so this path uses the
+// larger [MaxPDFResponseBytes] cap rather than the JSON cap.
 func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -497,6 +529,11 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	}
 	if len(pdf) == 0 {
 		return nil, fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+	}
+	// A proxy or a gateway can answer 200 with a page of its own.
+	if !looksLikeLetter(pdf) {
+		return nil, fmt.Errorf("%w: body is neither a PDF nor CMS SignedData (Content-Type %q)",
+			ErrIncompleteResponse, resp.Header.Get("Content-Type"))
 	}
 
 	return pdf, nil

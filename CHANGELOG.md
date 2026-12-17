@@ -317,6 +317,13 @@
   надсилає) дають `corporate.ErrInvalidPermissions` без запиту — банк
   відхиляв їх із 400. Колбек без хоста (`https://`, `https:foo`) або не
   http(s) дає `ErrInvalidCallback`.
+- **Увага: `corporate.Client.Register` повертає помилку
+  `corporate.ErrRegistrationFailed`, коли банк відповідає 200 зі
+  статусом `FAILED`.** За специфікацією це означає, що заявку не
+  збережено, бо заявка з таким ключем уже існує; раніше метод повертав
+  `&{Status:"FAILED"}` без помилки. Збережена заявка приходить зі
+  статусом `Draft` (а не `New`, як писала документація SDK): її треба
+  завершити й підписати договір у кабінеті https://api.monobank.ua/.
 
 ### Added
 
@@ -392,7 +399,6 @@
   помилку для балансу з більшою кількістю дробових цифр, ніж має валюта
   (`1.005` UAH), і `money.ErrOverflow` для балансу від 2^52 копійок
   (близько 45 трлн грн), де float64 уже не розрізняє сусідні суми.
-  `BalanceMoney` і `Money` не змінилися.
 - **`business.ErrStatementOrder`, `business.ErrStatementOverflow`,
   `business.StatementOverflowError` і `business.StatementMaxLimit`
   (500)** для `StatementAll` (див. Fixed).
@@ -411,6 +417,44 @@
   як є.
 - **`auth.NewCorpAuthMaker` приймає ключ у форматі PKCS#8**
   («PRIVATE KEY», його пише `openssl genpkey`), а не лише SEC1.
+- **Усі стани заявки на реєстрацію в `corporate`** за специфікацією:
+  `RegistrationDraft`, `RegistrationWaitSigner`,
+  `RegistrationWaitSignAs`, `RegistrationWaitSign`,
+  `RegistrationSignRejected`, `RegistrationSignExpired`,
+  `RegistrationCanceled` (на додачу до `New`, `Approved`, `Declined`),
+  а також `RegistrationFailed`. **`RegistrationState.IsTerminal()`**
+  каже, коли зупинити опитування `RegistrationStatus`: раніше цикл, що
+  чекав `Approved` або `Declined`, не зупинявся на `SignRejected`,
+  `SignExpired` і `Canceled`.
+- **`bank.Account.HasBalance` і `HasCreditLimit`** кажуть, чи прийшли
+  у відповіді `balance` і `creditLimit`. Корпоративне API надсилає їх
+  лише з правами `s` або `f`; з `S` чи `F` (лише перелік IBAN) їх
+  немає, а `Balance` тоді нульовий і не є даними. Раніше відсутній
+  баланс не можна було відрізнити від нульового.
+
+  **Увага:** розібрані рахунки, у відповіді яких були суми (зокрема всі
+  рахунки особистого API), тепер мають `HasBalance` і `HasCreditLimit`
+  рівні true, тож `reflect.DeepEqual` чи `assert.Equal` з літералом
+  `bank.Account`, де ці поля не задані, більше не збігаються. Поля не
+  переживають JSON туди й назад: кодування завжди пише `"balance"` і
+  `"creditLimit"` (0, якщо їх не було), тож після повторного розбору
+  обидва true.
+- **`bank.ClientInfo.IsAdult`** (`*bool`) — ознака повноліття з
+  корпоративного `client-info`, лише з правом `A`. `nil` означає, що
+  права немає, а не що клієнт неповнолітній; `false` — клієнту менше
+  18 або дата народження невідома.
+- **`corporate.SignatureCreateRequest.RedirectURL`** (`redirectUrl`) —
+  куди перенаправити клієнта після підписання в monoКЕП. У логах
+  маскується, як і `CallbackURL`.
+- **Константи типів документа monoКЕП** `corporate.DocTypePDF`,
+  `DocTypeDOC`, `DocTypeDOCX`, `DocTypeODT`, `DocTypeJSON`,
+  `DocTypeXML`, `DocTypeHTML`, `DocTypePNG`, `DocTypeJPG`,
+  `DocTypeJPEG`, `DocTypeOther` — значення, які дозволяє специфікація.
+  Документація SDK називала `Document.Type` необов'язковим; за
+  специфікацією поле обов'язкове, тож його треба задавати.
+  `SignatureCreateRequest.OneSigner` у специфікації немає: SDK, як і
+  раніше, надсилає `oneSigner` лише тоді, коли поле задане.
+
 - **`openbanking.ErrOutcomeUnknown`** — помилка запиту, який попередня
   спроба могла вже виконати (див. Fixed).
 - **`openbanking.NewMTLS(cfg, opts...)`** — клієнт, який отримує
@@ -427,10 +471,20 @@
   `new(installment.Client)`) відхиляє кожен callback з помилкою, яка
   відповідає і `ErrCallbackSignatureMismatch`, і `ErrEmptySecret`.
 
+- **`installment.ParseCallback` не приймає неповний callback.** Раніше
+  `{}`, `null` і тіло без `order_id` чи `state` розбиралися без помилки в
+  `OrderStateInfo` з порожніми полями. Тепер таке тіло, як і JSON, який
+  не розбирається, — помилка, що обгортає
+  `installment.ErrIncompleteResponse`.
+
 - **`bank.ManagedClient` приймає `tin` і як рядок, і як число.**
   Специфікація описує `managedClients[].tin` як рядок, але в прикладі
   дає число `1234567890`; раніше таке число ламало розбір усього
   `ClientInfo`. Число зберігається в `TIN` так, як записане.
+
+- **`bank.Rates.Convert` повертає помилку на відʼємний курс**, як на NaN
+  і ±Inf. Раніше результат виходив із протилежним знаком і без помилки:
+  1 USD за курсом -41.5 ставав -41.50 UAH.
 
 - **`acquiring.Client.PollInvoice` повертає `ErrPollTimeout`, коли
   час вийшов посеред запиту.** Раніше, якщо `Timeout` чи дедлайн
@@ -440,6 +494,13 @@
   обгортає `ErrPollTimeout` і `context.DeadlineExceeded`, а поруч
   повертається останній отриманий статус. Скасування контексту, як і
   раніше, повертає `ctx.Err()`, тепер теж з останнім статусом.
+
+- **`installment.Client.GuaranteeLetterPDF` перевіряє, що отримав лист.**
+  Банк повертає PDF або PDF, підписаний у конверті CMS (DER SignedData);
+  метод віддає і те, і те як є. Раніше за лист приймалося будь-яке
+  непорожнє тіло зі статусом 200, зокрема HTML-сторінка проксі чи шлюзу.
+  Тепер тіло, яке не починається ні як PDF, ні як такий конверт, —
+  помилка, що обгортає `installment.ErrIncompleteResponse`.
 
 - **`money.ParseMajor` повертає `ErrOverflow`, коли сума не вміщується в
   int64.** Раніше частина таких рядків давала хибне число без помилки:
@@ -458,6 +519,9 @@
   поза межами int64 обмежується `math.MaxInt64` або `math.MinInt64`, NaN
   дає 0. Дробові множники з більшою кількістю цифр (як `1/rate`) на сумах
   до 2^53 і результатах до 2^52 рахуються як раніше.
+- **`Money.String` друкує великі суми точно.** Раніше сума форматувалася
+  через float64: 9007199254740993 копійки виходили як
+  `90071992547409.92 UAH`, тепер `90071992547409.93 UAH`.
 - **`installment.MoneyFromMajor` округлює половину за десятковим
   записом**, як `money.FromMajor`: `MoneyFromMajor(1.005)` тепер 1.01,
   раніше 1.00, а `MoneyFromMajor(0.285)` — 0.29, раніше 0.28.
@@ -671,6 +735,11 @@
   `TextHandler` тепер пише `v.0.iban=UA***6001` замість одного рядка в
   квадратних дужках. Порожній список, як і будь-яка порожня група, у
   запис не потрапляє.
+- **`Account.BalanceMoney` і `BalancePoint.Money` округлюють половину за
+  десятковим записом**, як `money.FromMajor`: баланс 1.005 UAH тепер 101
+  копійка, раніше 100. Баланс поза межами int64, зокрема ±Inf, дає
+  `math.MaxInt64` або `math.MinInt64` зі збереженням знака, а NaN дає 0;
+  раніше результат для них не був визначений.
 
 Стосується `openbanking` ([#64](https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/64)).
 

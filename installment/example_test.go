@@ -3,7 +3,9 @@ package installment_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
@@ -34,9 +36,14 @@ func ExampleNew() {
 	fmt.Printf("state=%s\n", state.State)
 }
 
-// VerifyCallback validates the HMAC-SHA256 signature on incoming
-// installment callbacks. Call it before parsing the body; on error,
-// respond with 401, not 200.
+// The bank sends a callback as a POST to result_callback, with a body
+// like
+//
+//	{"order_id":"fa4a8249-336e-4e6d-9b85-79bc8be62377","state":"IN_PROCESS","order_sub_state":"WAITING_FOR_STORE_CONFIRM"}
+//
+// and the HMAC-SHA256 signature of that body in the signature header.
+// Verify the signature over the raw body before parsing it; on a
+// mismatch, respond with 401, not 200.
 func ExampleClient_VerifyCallback() {
 	cli, err := installment.New(
 		os.Getenv("CHAST_STORE_ID"),
@@ -46,11 +53,23 @@ func ExampleClient_VerifyCallback() {
 		log.Fatal(err)
 	}
 
-	body := []byte(`{"orderId":"o-1","orderState":"FINISHED"}`)
-	signature := "<X-Sign-Header value>"
+	http.HandleFunc("POST /installment/callback", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			http.Error(w, "cannot read body", http.StatusBadRequest)
+			return
+		}
+		if err := cli.VerifyCallback(body, r.Header.Get(installment.HeaderSignature)); err != nil {
+			http.Error(w, "invalid signature", http.StatusUnauthorized)
+			return
+		}
 
-	if err := cli.VerifyCallback(body, signature); err != nil {
-		log.Fatal("invalid signature: ", err)
-	}
-	// Now the body can be trusted and parsed.
+		callback, err := installment.ParseCallback(body)
+		if err != nil {
+			http.Error(w, "invalid callback", http.StatusBadRequest)
+			return
+		}
+		log.Printf("order_id=%s state=%s order_sub_state=%s",
+			callback.OrderID, callback.State, callback.OrderSubState)
+	})
 }

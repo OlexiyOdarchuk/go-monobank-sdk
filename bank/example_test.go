@@ -26,8 +26,9 @@ func ExampleClient_Rates() {
 	}
 }
 
-// Конвертація через крос-курс банку. Якщо прямої пари немає — Rates.Convert
-// автоматично йде через UAH.
+// Conversion at the bank's rate. Rates.Convert needs a direct rate for the
+// pair, in either direction: it does not compute a cross rate through UAH
+// and returns ErrNoRate instead.
 func ExampleRates_Convert() {
 	cli := bank.New()
 

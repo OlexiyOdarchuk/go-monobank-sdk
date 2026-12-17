@@ -57,3 +57,58 @@ func TestParseCallback(t *testing.T) {
 	assert.Equal(t, installment.SubDone, info.OrderSubState)
 	assert.True(t, info.State.IsTerminal())
 }
+
+func TestParseCallback_incomplete(t *testing.T) {
+	bodies := map[string]string{
+		"empty object":      `{}`,
+		"null":              `null`,
+		"empty body":        ``,
+		"not JSON":          `<html>`,
+		"no order_id":       `{"state":"FAIL","order_sub_state":"FAIL"}`,
+		"empty order_id":    `{"order_id":"","state":"FAIL"}`,
+		"null order_id":     `{"order_id":null,"state":"FAIL"}`,
+		"no state":          `{"order_id":"o-1","order_sub_state":"WAITING_FOR_STORE_CONFIRM"}`,
+		"empty state":       `{"order_id":"o-1","state":""}`,
+		"null state":        `{"order_id":"o-1","state":null}`,
+		"other field names": `{"orderId":"o-1","orderState":"FINISHED"}`,
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			info, err := installment.ParseCallback([]byte(body))
+			require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+			assert.Nil(t, info)
+		})
+	}
+}
+
+func TestParseCallback_keepsDecodeError(t *testing.T) {
+	_, err := installment.ParseCallback([]byte(`{"order_id":1,"state":"FAIL"}`))
+	require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+	var typeErr *json.UnmarshalTypeError
+	assert.ErrorAs(t, err, &typeErr)
+}
+
+// The bodies are the callback example of the spec and the statuses it
+// says a callback is sent for. order_sub_state is not required.
+func TestParseCallback_accepted(t *testing.T) {
+	bodies := map[string]string{
+		"spec example": `{
+  "order_id": "fa4a8249-336e-4e6d-9b85-79bc8be62377",
+  "state": "IN_PROCESS",
+  "order_sub_state": "WAITING_FOR_STORE_CONFIRM"
+}`,
+		"rejected":             `{"order_id":"o-1","state":"FAIL","order_sub_state":"REJECTED_BY_CLIENT"}`,
+		"QR cart active":       `{"order_id":"o-1","state":"SUCCESS","order_sub_state":"ACTIVE"}`,
+		"QR cart expired":      `{"order_id":"o-1","state":"FAIL","order_sub_state":"CONFIRM_TIME_EXPIRED"}`,
+		"no order_sub_state":   `{"order_id":"o-1","state":"FAIL"}`,
+		"state not in the SDK": `{"order_id":"o-1","state":"SOME_FUTURE_STATE"}`,
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			info, err := installment.ParseCallback([]byte(body))
+			require.NoError(t, err)
+			assert.NotEmpty(t, info.OrderID)
+			assert.NotEmpty(t, info.State)
+		})
+	}
+}

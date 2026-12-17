@@ -10,10 +10,14 @@
 // Full client onboarding:
 //
 //  1. [Client.Register] (POST /personal/auth/registration) — send
-//     your pubkey + company metadata to the bank. Wait for manual
+//     your pubkey + company metadata to the bank. The application is
+//     saved as a draft: finish it and sign the agreement in the
+//     cabinet at https://api.monobank.ua/, then wait for manual
 //     approval.
-//  2. [Client.RegistrationStatus] — poll periodically until Status
-//     becomes "Approved".
+//  2. [Client.RegistrationStatus] — poll periodically until
+//     [RegistrationState.IsTerminal], checking Status, not KeyID: the
+//     spec returns keyId with every state, and it works as X-Key-Id
+//     only after [RegistrationApproved].
 //  3. [Client.Auth] — request access to a specific client's data,
 //     limited by permissions ([auth.PermSt], [auth.PermPI],
 //     [auth.PermFOP]). Show the returned AcceptURL to the client.
