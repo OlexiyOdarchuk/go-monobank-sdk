@@ -40,7 +40,7 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 4 |
 | Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
-| corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 23 |
+| corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 25 з 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Покупка частинами (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
 | Open Banking (PSD2, mTLS) | [ob.mono.bank](https://ob.mono.bank/) | `openbanking` | 17 |
@@ -56,7 +56,7 @@ go-monobank-sdk/
 │                   (ClientInfo, Account, Jar, Transaction) + Rates.Convert
 ├── personal/       Personal Open API (X-Token)
 ├── corporate/      Corporate Open API (ECDSA) + monoКЕП
-├── business/       corp-api.monobank.ua — 25 endpoint-ів
+├── business/       corp-api.monobank.ua — 25 з 27 endpoint-ів
 ├── acquiring/      /api/merchant/* — 33 endpoint-и (інвойси, QR, wallet,
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA-верифікація webhook
@@ -916,7 +916,7 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 |---|---|
 | `examples/personal` | ClientInfo, виписка за 7 днів, MCC-категорії |
 | `examples/corporate` | ECDSA-авторизація, очікування підтвердження клієнта |
-| `examples/business` | Список рахунків + виписка з пагінацією |
+| `examples/business` | Список рахунків + виписка за 7 днів |
 | `examples/acquiring` | Створення інвойсу, поллінг до фінального стану |
 | `examples/installment` | Sandbox-флоу ПЧ: create → state → confirm |
 | `examples/openbanking` | PSD2: згода → авторизація → рахунки й баланси (mTLS) |

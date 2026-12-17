@@ -3,9 +3,12 @@ package openbanking
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // certRequestPath is the test-certificate desk.
@@ -59,8 +62,12 @@ type CertificateRequestResponse struct {
 // approved, carries the issued certificate.
 type CertificateStatusResponse struct {
 	Status CertificateStatus `json:"status"`
-	// Certificate is the issued certificate in PEM format, present
-	// only for [CertApproved].
+	// Certificate is the issued certificate, present only for
+	// [CertApproved]. The spec is ambiguous about its encoding: the
+	// description says PEM, while the example is the base64 of PEM, as
+	// csrPem is. [Client.TestCertificateStatus] accepts both and returns
+	// PEM, ready for [MTLSConfig].CertPEM; a value that is neither is
+	// returned as received.
 	Certificate string `json:"certificate,omitempty"`
 	// RejectReason is present only for [CertRejected].
 	RejectReason string `json:"rejectReason,omitempty"`
@@ -136,6 +143,24 @@ func (c *Client) TestCertificateStatus(ctx context.Context, csrPEM string) (*Cer
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	out.Certificate = certificatePEM(out.Certificate)
 
 	return &out, nil
+}
+
+// certificatePEM decodes s if it is the base64 of PEM and returns it
+// unchanged otherwise.
+func certificatePEM(s string) string {
+	if strings.HasPrefix(s, "-----BEGIN") {
+		return s
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s))
+	if err != nil {
+		return s
+	}
+	if block, _ := pem.Decode(decoded); block == nil {
+		return s
+	}
+
+	return string(decoded)
 }

@@ -11,7 +11,8 @@
 // authenticates the TPP by the QWAC client certificate presented
 // during the TLS handshake. Without a valid one the connection is
 // dropped before any HTTP status exists, so failures surface as TLS
-// errors rather than 401. Request a sandbox certificate through
+// errors rather than 401. The program talks to the staging host, which
+// is what a test certificate is issued for; request one through
 // [openbanking.Client.RequestTestCertificate].
 //
 // The consent only becomes usable after a human approves it in the
@@ -61,7 +62,7 @@ func main() {
 	defer cancel()
 
 	cli := openbanking.New(
-		monobank.WithBaseURL(openbanking.BaseURLSandbox),
+		monobank.WithBaseURL(openbanking.BaseURLStage),
 		monobank.WithHTTPClient(httpClient),
 	)
 	defer cli.Close()

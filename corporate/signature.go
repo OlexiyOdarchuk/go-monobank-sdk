@@ -137,7 +137,7 @@ type SignatureStatusResponse struct {
 // The request is valid for 3 days. After creation pass
 // [SignatureCreateResponse.Deeplink] to the signer (as a QR code or
 // a clickable link).
-// https://api.monobank.ua/docs/corporate.html#tag/monoKEP/paths/~1personal~1signature~1create/post
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1create/post
 func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest) (*SignatureCreateResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -164,7 +164,7 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 //
 // X-Sign covers X-Time and the path; per the spec the query parameters
 // are not signed. The same applies to [Client.SignatureCancel].
-// https://api.monobank.ua/docs/corporate.html#tag/monoKEP/paths/~1personal~1signature~1status?requestId={requestId}/get
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1status/get
 func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*SignatureStatusResponse, error) {
 	u := url.URL{
 		Path:     "/personal/signature/status",
@@ -184,7 +184,7 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 // SignatureCancel cancels a pending monoKEP request. After
 // cancellation every document in the request moves to DocCanceled
 // and the deeplink stops working.
-// https://api.monobank.ua/docs/corporate.html#tag/monoKEP/paths/~1personal~1signature~1cancel?requestId={requestId}/delete
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1cancel/delete
 func (c *Client) SignatureCancel(ctx context.Context, requestID string) error {
 	u := url.URL{
 		Path:     "/personal/signature/cancel",

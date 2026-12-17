@@ -82,7 +82,7 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // be captured and replayed against the bank to mimic your service.
 // Override deliberately via [Client.AllowInsecureCallback] for
 // debugging through a recorded proxy.
-// https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/post
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) Auth(ctx context.Context, callbackURL string, permissions ...auth.Permission) (*TokenRequest, error) {
 	return c.AuthWithOptions(ctx, callbackURL, AuthOptions{}, permissions...)
 }
@@ -122,7 +122,7 @@ type authBody struct {
 // permissions, given explicitly, do not include "j". With no
 // permissions the bank requests all of the company's, so SendIDs is
 // sent as is and the bank decides.
-// https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/post
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/post
 func (c *Client) AuthWithOptions(
 	ctx context.Context, callbackURL string, opts AuthOptions, permissions ...auth.Permission,
 ) (*TokenRequest, error) {
@@ -240,7 +240,7 @@ func validateCallbackURL(callbackURL string, allowInsecure bool) error {
 //
 // CheckAuth ignores the body of the 200; [Client.CheckAuthStatus]
 // returns it.
-// https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/get
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuth(ctx context.Context, requestID string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
 	if err != nil {
@@ -282,7 +282,7 @@ var ErrAccessStatusUnreadable = errors.New("corporate: access is granted, but it
 // returns a zero [AccessStatus] together with an error that matches
 // [ErrAccessStatusUnreadable], because access is granted all the same.
 // An empty body is not an error: CheckAuth takes any 200 as granted.
-// https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/get
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
 	if err != nil {

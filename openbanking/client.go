@@ -53,6 +53,17 @@
 //     [Client.RequestTestCertificate] →
 //     [Client.TestCertificateStatus] until the CSR is approved.
 //
+// # Environments
+//
+// The spec publishes three hosts: production ([BaseURLProduction]),
+// staging ([BaseURLStage]) and one for requests about test
+// certificates ([BaseURLSandbox]). A test QWAC is issued for staging,
+// so consents, account information and payments are tested against
+// [BaseURLStage]. The spec is not fully consistent here: two examples
+// of a created consent's URL (the Location header and
+// _links.startAuthorisation.href) point at the [BaseURLSandbox] host.
+// Its normative text names staging, and the SDK follows that.
+//
 // # Response headers
 //
 // Two pieces of protocol data arrive in headers rather than bodies:
@@ -123,8 +134,8 @@ const (
 	// desk ([Client.RequestTestCertificate] and
 	// [Client.TestCertificateStatus]). The spec exposes it purely for
 	// that purpose and does not say whether the production operations
-	// answer there. (Its only other appearance is a non-normative
-	// Location header example on a consent resource.)
+	// answer there. (Otherwise it appears only in examples of a
+	// consent's URL; see Environments in the package documentation.)
 	BaseURLSandbox = "https://ob-ext.mono.st4g3.com"
 )
 

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -623,13 +622,22 @@ func (a Amount) CurrencyCode() (currency.Code, bool) {
 
 // MCCCode returns the typed MCC of a card entry, for chaining
 // .Category() the way [bank.Transaction.MCCCode] does. The wire field
-// is a string here, so anything that is not four digits in the valid
-// 1..9999 range comes back as Code(0), which Category() folds into
-// [mcc.CategoryUnknown].
+// is a string of exactly four characters per the spec, so anything but
+// four ASCII digits ("12", "+123") comes back as Code(0), which
+// Category() folds into [mcc.CategoryUnknown]. "0000" is Code(0) too.
 func (d CardTransactionDetails) MCCCode() mcc.Code {
-	n, err := strconv.Atoi(d.MerchantCategoryCode)
-	if err != nil || n < 1 || n > 9999 {
+	s := d.MerchantCategoryCode
+	if len(s) != 4 {
 		return mcc.Code(0)
 	}
+	// Not strconv.Atoi: it takes a sign, and "+123" is four bytes long.
+	n := 0
+	for _, c := range []byte(s) {
+		if c < '0' || c > '9' {
+			return mcc.Code(0)
+		}
+		n = n*10 + int(c-'0')
+	}
+
 	return mcc.Code(n)
 }

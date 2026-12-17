@@ -21,7 +21,7 @@ func ExampleNew() {
 	}
 
 	resp, err := cli.CreateOrder(context.Background(), &installment.CreateOrderRequest{
-		// Fill in OrderID, Amount, Items, ClientPhone etc. — see godoc.
+		// Fill in StoreOrderID, TotalSum, Products, ClientPhone etc. — see godoc.
 	})
 	if err != nil {
 		log.Fatal(err)

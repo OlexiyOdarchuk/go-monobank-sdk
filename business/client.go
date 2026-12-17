@@ -8,7 +8,8 @@
 // cabinet at https://web.monobank.ua/?modal=tokens. No ECDSA
 // signatures.
 //
-// The 25 endpoints group into six topics:
+// corp-api 1.0.2 has 27 operations. The package implements 25 of them,
+// in six topics:
 //
 //   - Accounts: [Client.Accounts], [Client.Account],
 //     [Client.AccountBalances]
@@ -27,6 +28,9 @@
 //   - Payslips: [Client.UploadPayslips], [Client.DeletePayslips],
 //     [Client.ImportStatus], [Client.DeleteImport],
 //     [Client.SendPayslipsToMobile], [Client.PayslipPDF]
+//
+// Not implemented: POST /ext/v2/payments/salary/registries/recipients/search
+// and POST /ext/v1/webhooks.
 //
 // Idempotency: mutating endpoints with Idempotency-Key
 // (PreparePayment, CreateSalaryRegistry, SubmitSalaryRegistryBatch)

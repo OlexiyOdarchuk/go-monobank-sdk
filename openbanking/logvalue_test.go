@@ -175,7 +175,9 @@ func TestTypedBridges(t *testing.T) {
 
 	assert.Equal(t, mcc.Code(5411),
 		openbanking.CardTransactionDetails{MerchantCategoryCode: "5411"}.MCCCode())
-	for _, bad := range []string{"", "abcd", "0", "12345", "-1"} {
+	assert.Equal(t, mcc.Code(742),
+		openbanking.CardTransactionDetails{MerchantCategoryCode: "0742"}.MCCCode())
+	for _, bad := range []string{"", "abcd", "0", "12345", "-1", "12", "007", "+123", " 742"} {
 		assert.Equal(t, mcc.Code(0),
 			openbanking.CardTransactionDetails{MerchantCategoryCode: bad}.MCCCode(),
 			"%q must fold to the unknown code", bad)
