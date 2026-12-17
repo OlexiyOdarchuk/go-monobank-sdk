@@ -28,11 +28,11 @@ func stmt(account, id string, amount int64) string {
 // delivery is what the handler would pass for body.
 func delivery(t *testing.T, body string, hops ...string) *webhook.RelayDelivery {
 	t.Helper()
+	// As the handler: nil for a type the SDK does not know, or a body
+	// Parse refuses.
 	ev, err := webhook.Parse([]byte(body))
-	if errors.Is(err, webhook.ErrUnknownType) {
+	if err != nil {
 		ev = nil
-	} else {
-		require.NoError(t, err)
 	}
 	h := http.Header{"X-Sign": {"c2lnbg=="}, "X-Key-Id": {"k1"}}
 	if len(hops) > 0 {
