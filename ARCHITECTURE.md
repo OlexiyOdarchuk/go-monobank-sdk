@@ -25,7 +25,7 @@ jar                    public jar lookups, own HTTP client                   int
 webhook                personal webhooks                                     bank, internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
-internal/keylock       per-key lock for webhook deduplication                -
+internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/webhookurl    checks the address given to SetWebHook                -
 
@@ -200,9 +200,11 @@ The caller's function (`OnEvent`, `OnRequest`) runs on a context that keeps the 
 values but not its cancellation, bounded by `EventTimeout` (30 s by default, under the 60 s
 after which monobank delivers a personal event again). monobank hangs up after 5 s; without
 this a database write in the function would stop halfway and the event would not be
-recorded. The corporate webhook retries right away, so its first retry can run alongside the
-first `OnRequest`; the handler does not serialize them, and `OnRequest` has to take its
-dedup key atomically before acting. In
+recorded. The corporate webhook retries right away, so its first retry can arrive while the
+first `OnRequest` still runs. The corporate handler has no deduper, but it serializes
+`StatementItem` events by `statementItem.id` within the process (`internal/keylock`), as
+below; other bodies are not serialized. Across replicas the two can still overlap, so
+`OnRequest` has to take its dedup key atomically before acting. In
 `webhook` and `acquiring` the same context covers the deduper's check, so once a delivery
 holds its key, a hang-up cannot leave it claimed but neither completed nor released;
 `Complete` and `Release` get their own 2 s on a detached context. Waiting for a concurrent
