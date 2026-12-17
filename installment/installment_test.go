@@ -98,6 +98,33 @@ func TestVerifyCallback_sentinelComparable(t *testing.T) {
 		"errors.Is must work against ErrCallbackBadLength for wrong-length headers")
 }
 
+// Only a client created by New holds a secret, so any other client
+// rejects every callback, whatever the header.
+func TestVerifyCallback_requiresClientFromNew(t *testing.T) {
+	body := []byte(`{"order_id":"o","state":"SUCCESS","order_sub_state":"ACTIVE"}`)
+	headers := map[string]string{
+		"empty":           "",
+		"store-signature": expectedSign(t, body),
+	}
+	var holder struct{ cli installment.Client }
+	clients := map[string]*installment.Client{
+		"new":         new(installment.Client),
+		"literal":     &installment.Client{},
+		"zero-field":  &holder.cli,
+		"nil-pointer": nil,
+	}
+	for cname, c := range clients {
+		for hname, sig := range headers {
+			t.Run(cname+"/"+hname, func(t *testing.T) {
+				err := c.VerifyCallback(body, sig)
+				require.Error(t, err)
+				assert.ErrorIs(t, err, installment.ErrCallbackSignatureMismatch)
+				assert.ErrorIs(t, err, installment.ErrEmptySecret)
+			})
+		}
+	}
+}
+
 func TestCreateOrder_success(t *testing.T) {
 	var capturedBody []byte
 	var capturedSig string

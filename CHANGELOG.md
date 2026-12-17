@@ -422,6 +422,11 @@
 
 ### Fixed
 
+- **`installment.Client.VerifyCallback` потребує клієнта, створеного
+  через `installment.New`.** Клієнт без секрету (`nil`, нульове значення,
+  `new(installment.Client)`) відхиляє кожен callback з помилкою, яка
+  відповідає і `ErrCallbackSignatureMismatch`, і `ErrEmptySecret`.
+
 - **`bank.ManagedClient` приймає `tin` і як рядок, і як число.**
   Специфікація описує `managedClients[].tin` як рядок, але в прикладі
   дає число `1234567890`; раніше таке число ламало розбір усього
