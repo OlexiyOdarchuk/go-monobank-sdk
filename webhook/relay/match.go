@@ -33,13 +33,11 @@ type event struct {
 }
 
 // readEvent reads the fields a filter tests from body. ok is false when
-// the body is not a JSON object with a string type, or when one of the
-// keys read here appears twice in its object: monobank-rs refuses such a
-// body when it parses the event, so it is not relayed there either.
+// body is not valid JSON (as readJSON reads it), is not an object with a
+// string type, or has one of the keys read here twice in its object.
 //
 // A field of the wrong type, out of range or null is treated as absent.
-// mcc and currencyCode are read as monobank-rs reads them, integers that
-// fit 16 bits.
+// mcc and currencyCode are read as integers that fit 16 bits.
 func readEvent(body []byte) (e event, ok bool) {
 	tree, err := readJSON(body)
 	if err != nil {
@@ -107,15 +105,21 @@ func (f *Filter) isEmpty() bool {
 }
 
 // matchBody reports whether the webhook body passes f. A body readEvent
-// cannot read passes no filter, the empty one included. f must be valid.
+// cannot read passes no filter, the empty one included.
 func (f *Filter) matchBody(body []byte) bool {
 	e, ok := readEvent(body)
 
 	return ok && f.matches(&e)
 }
 
-// matches reports whether e passes f. f must be valid.
+// matches reports whether e passes f. An invalid filter passes nothing:
+// a caller that forgot Validate must not get more events than asked
+// for, and the checks below assume valid values (a direction they know,
+// amounts that are not negative).
 func (f *Filter) matches(e *event) bool {
+	if f.Validate() != nil {
+		return false
+	}
 	if f.isEmpty() {
 		return true
 	}
@@ -186,11 +190,18 @@ func absAmount(amount int64) uint64 {
 // match together with its key's scope.
 var errOutOfScope = errors.New("relay: filter out of scope")
 
-// checkScope reports errOutOfScope when filter and scope can never both
-// match an event because of one field. A target then gets the events
+// checkScope reports an error when scope or filter is invalid (wrapping
+// errBadFilter), and errOutOfScope when the two can never both match an
+// event because of one field. A target then gets the events
 // that pass both (scope.matches && filter.matches): its filter narrows
 // the scope, never widens it.
 func checkScope(scope, filter *Filter) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if err := filter.Validate(); err != nil {
+		return err
+	}
 	if disjoint(scope, filter) {
 		return errOutOfScope
 	}
@@ -203,7 +214,7 @@ func checkScope(scope, filter *Filter) error {
 // different directions or hold, or amount ranges that do not overlap.
 // When it is false the two may still exclude each other through two
 // fields together (a category and a code outside it); the protocol, and
-// monobank-rs, check field by field only.
+// monobank-rs, check field by field only. Both must be valid.
 func disjoint(a, b *Filter) bool {
 	minAmount := uint64(0)
 	for _, m := range []*int64{a.MinAmount, b.MinAmount} {

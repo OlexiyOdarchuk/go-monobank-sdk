@@ -60,6 +60,41 @@ func TestEachFieldMatchesAsTheProtocolSays(t *testing.T) {
 	}
 }
 
+func TestInvalidFiltersMatchNothing(t *testing.T) {
+	// A filter built in code that skipped Validate must not widen what a
+	// target gets.
+	debit := eventWith("acc", -5, 980, 5411, false)
+	credit := eventWith("acc", 5, 980, 5411, false)
+	invalid := []Filter{
+		{Direction: "Credit"},
+		{Direction: "debit "},
+		{MaxAmount: ptr[int64](-1)},
+		{MinAmount: ptr[int64](-1)},
+		{MinAmount: ptr[int64](10), MaxAmount: ptr[int64](1)},
+		{Accounts: []string{}},
+		{CurrencyCodes: []currency.Code{}},
+		{CurrencyCodes: []currency.Code{980, 1000}},
+		{MCC: []MCCRange{}},
+		{MCC: []MCCRange{{From: 5411}}},
+		{MCC: []MCCRange{{From: 0, To: 10_000}}},
+		{Categories: []mcc.Category{}},
+		{Categories: []mcc.Category{"groceries"}},
+	}
+	for _, f := range invalid {
+		for _, body := range [][]byte{debit, credit, unknownEvent} {
+			if f.matchBody(body) {
+				t.Errorf("invalid %+v matches %s", f, body)
+			}
+		}
+		if err := checkScope(&f, &Filter{}); !errors.Is(err, errBadFilter) {
+			t.Errorf("checkScope(%+v, {}) = %v, want errBadFilter", f, err)
+		}
+		if err := checkScope(&Filter{}, &f); !errors.Is(err, errBadFilter) {
+			t.Errorf("checkScope({}, %+v) = %v, want errBadFilter", f, err)
+		}
+	}
+}
+
 func TestAmountOfMinInt64IsTwoToThe63(t *testing.T) {
 	e := eventWith("acc", math.MinInt64, 980, 5411, false)
 	if !(&Filter{MinAmount: ptr[int64](math.MaxInt64)}).matchBody(e) {
@@ -205,9 +240,10 @@ func TestUnreadableBodiesMatchNothing(t *testing.T) {
 		`{"type":"StatementItem","data":{"account":"a","account":"b","statementItem":{}}}`,
 		`{"type":"StatementItem","data":{"account":"a","statementItem":{},"statementItem":{}}}`,
 		`{"type":"StatementItem","data":{"statementItem":{"hold":true,"hold":false}}}`,
-		`{"type":"StatementItem","data":{"statementItem":{"amount":1,"amount":-1}}}`,
+		`{"type":"StatementItem","data":{"statementItem":{"amount":1,"amo\u0075nt":-1}}}`,
 		`{"type":"StatementItem","data":{}} {}`,
 		`{"type":"StatementItem","data":{"account":"` + "\xff" + `"}}`,
+		`{"type":"StatementItem","data":{"account":"\ud800"}}`,
 	} {
 		if (&Filter{}).matchBody([]byte(body)) {
 			t.Errorf("the empty filter matches %q", body)

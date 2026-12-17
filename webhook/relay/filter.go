@@ -66,6 +66,10 @@ type MCCRange struct {
 //
 // Filtering selects events, it never changes them. Account ids are
 // masked by [Filter.LogValue] and [Filter.Format].
+//
+// Use Filter as a named field, not an embedded one: its MarshalJSON
+// would be promoted and write only the filter, so
+// struct{ relay.Filter; URL string } marshals to {}.
 type Filter struct {
 	Accounts      []string
 	Direction     Direction
@@ -199,7 +203,8 @@ func knownCategory(c mcc.Category) bool {
 // than encoding/json: field names are case-sensitive and must be known; a
 // key may not appear twice in any object, nested ones included; null is
 // refused, not read as "not set"; numbers must be integers written
-// without a fraction, exponent or "-0"; and the result must pass
+// without a fraction, exponent or "-0"; a \u escape of half a UTF-16
+// surrogate pair is refused, not read as U+FFFD; and the result must pass
 // [Filter.Validate]. On error f is left unchanged.
 func (f *Filter) UnmarshalJSON(data []byte) error {
 	parsed, err := parseFilter(data)

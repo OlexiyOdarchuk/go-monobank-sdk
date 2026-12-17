@@ -24,7 +24,7 @@ import (
 type jsonObject []jsonMember
 
 type jsonMember struct {
-	key   string // unescaped, so "hold" and "hold" are the same key
+	key   string // unescaped, so "ho\u006cd" and "hold" are the same key
 	value any
 }
 
@@ -35,11 +35,12 @@ const maxJSONDepth = 128
 
 var errNotJSON = errors.New("not valid JSON")
 
-// readJSON reads data as exactly one JSON value. Invalid UTF-8 and
-// anything after the value other than whitespace are errors, as in
-// serde_json; encoding/json would replace the bad bytes with U+FFFD.
+// readJSON reads data as exactly one JSON value. Invalid UTF-8, a lone
+// surrogate escape and anything after the value other than whitespace
+// are errors, as in serde_json; encoding/json would read the first two as
+// U+FFFD.
 func readJSON(data []byte) (any, error) {
-	if !utf8.Valid(data) {
+	if !utf8.Valid(data) || hasLoneSurrogate(data) {
 		return nil, errNotJSON
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -53,6 +54,60 @@ func readJSON(data []byte) (any, error) {
 	}
 
 	return v, nil
+}
+
+// hasLoneSurrogate reports whether a string in data has a \u escape of a
+// high surrogate (D800–DBFF) not followed by an escaped low one
+// (DC00–DFFF), or a low one not preceded by a high one. Malformed JSON
+// is left to the decoder.
+func hasLoneSurrogate(data []byte) bool {
+	inString := false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = false
+		case '\\':
+			u, ok := escapedRune(data, i)
+			if !ok {
+				i++ // a one-character escape such as \" or \\
+
+				continue
+			}
+			switch {
+			case 0xDC00 <= u && u <= 0xDFFF:
+				return true
+			case 0xD800 <= u && u <= 0xDBFF:
+				low, ok := escapedRune(data, i+6)
+				if !ok || low < 0xDC00 || low > 0xDFFF {
+					return true
+				}
+				i += 6
+			}
+			i += 5
+		}
+	}
+
+	return false
+}
+
+// escapedRune reads a \uXXXX escape at data[i:].
+func escapedRune(data []byte, i int) (rune, bool) {
+	if i+6 > len(data) || data[i] != '\\' || data[i+1] != 'u' {
+		return 0, false
+	}
+	u, err := strconv.ParseUint(string(data[i+2:i+6]), 16, 16)
+	if err != nil {
+		return 0, false
+	}
+
+	return rune(u), true
 }
 
 func readValue(dec *json.Decoder, depth int) (any, error) {

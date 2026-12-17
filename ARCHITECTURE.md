@@ -236,7 +236,8 @@ restarted one only see the store.
 monobank-rs implements too; both must select the same events. It reads JSON token by token
 into a tree that keeps repeated keys, because `encoding/json` matches names without regard
 to case, keeps the last of two equal keys, reads `null` into a pointer as "unset" and takes
-`-0` for an `int64`, and the protocol refuses all four. A filter is matched against the raw
+`-0` for an `int64`, and the protocol refuses all four; it also refuses a lone UTF-16
+surrogate escape such as `\ud800`, which `encoding/json` reads as U+FFFD. A filter is matched against the raw
 event body, not `bank.Transaction`, which cannot tell an absent field from its zero value:
 an event without a field the filter tests does not match it. Forwarding is not there yet.
 

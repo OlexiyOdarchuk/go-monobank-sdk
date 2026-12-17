@@ -122,8 +122,8 @@ func TestBadFiltersAreRefused(t *testing.T) {
 		`{"categories":null}`,
 		`{"currencyCodes":null}`,
 		`{"accounts":["a",null]}`,
-		`{"hold":true,"hold":true}`,
-		`{"minAmount":1,"minAmount":1}`,
+		`{"hold":true,"ho\u006cd":true}`,
+		`{"minAmount":1,"\u006dinAmount":1}`,
 		`{"currencyCodes":[980.0]}`,
 		`{"currencyCodes":[-0]}`,
 		`{"currencyCodes":[-1]}`,
@@ -137,6 +137,18 @@ func TestBadFiltersAreRefused(t *testing.T) {
 		`{"hold":true}x`,
 		`{"hold":true`,
 		`{"accounts":["` + "\xff" + `"]}`,
+		// Lone UTF-16 surrogates: agreed with monobank-rs, 2026-12-17.
+		`{"accounts":["\ud800"]}`,
+		`{"accounts":["\uD800"]}`,
+		`{"accounts":["\udc00"]}`,
+		`{"accounts":["\udfff\ud800"]}`,
+		`{"accounts":["\ud800x"]}`,
+		`{"accounts":["\ud800\u0041"]}`,
+		`{"accounts":["\ud800\ud800"]}`,
+		`{"accounts":["\ud800\n"]}`,
+		`{"accounts":["a\\\ud800"]}`,
+		`{"\udbff":1}`,
+		`{"x":"\ud800","hold":true}`,
 		``,
 		`   `,
 		`{"x":1}`,
@@ -206,7 +218,9 @@ func TestAllowedEdges(t *testing.T) {
 		`{"mcc":[0,9999,[0,9999]]}`,
 		`{"currencyCodes":[0,999]}`,
 		`{"accounts":["a","a"]}`,
-		`{"hold":true}`,
+		`{"\u0068old":true}`,
+		`{"accounts":["\ud83d\ude00","\uD83D\uDE00","\uffff","\ud7ff","\ue000"]}`,
+		`{"accounts":["\\ud800","\\\\ud800","\"\ud83d\ude00"]}`,
 	} {
 		if _, err := parseFilter([]byte(s)); err != nil {
 			t.Errorf("parseFilter(%s) = %v, want nil", s, err)
@@ -330,4 +344,11 @@ func FuzzFilterJSON(f *testing.F) {
 			t.Fatalf("round trip of %q: %s, %v", data, b, err)
 		}
 	})
+}
+
+func TestSurrogatePairsDecode(t *testing.T) {
+	f := parse(t, `{"accounts":["\ud83d\ude00","\\ud800"]}`)
+	if want := []string{"\U0001F600", `\ud800`}; !reflect.DeepEqual(f.Accounts, want) {
+		t.Fatalf("accounts = %q, want %q", f.Accounts, want)
+	}
 }
