@@ -248,3 +248,32 @@ func TestDrainWindow_ServerIgnoresTo(t *testing.T) {
 		})
 	}
 }
+
+// A server that ignores to and caps the response never sends the rows
+// past the cap, so ending without an error would pass off a cut
+// statement as a complete one.
+func TestDrainWindow_ServerIgnoresToAndCaps(t *testing.T) {
+	newest := time.Unix(1_700_000_000, 0)
+	all := newFakeStatement(StatementMaxRows+100, newest, time.Second).all
+	fetches := 0
+	fetch := func(_, _ time.Time) (Transactions, error) {
+		fetches++
+		if fetches > 10 {
+			return nil, errors.New("fake: more than 10 fetches")
+		}
+
+		return all[:StatementMaxRows], nil
+	}
+
+	var got Transactions
+	_, err := DrainWindow(newest.Add(-time.Hour), newest, fetch, func(tx Transaction) bool {
+		got = append(got, tx)
+
+		return true
+	})
+
+	require.ErrorContains(t, err, "ignored to")
+	assert.NotErrorIs(t, err, ErrStatementOverflow)
+	assert.Equal(t, all[:StatementMaxRows], got, "the rows that came are passed on once")
+	assert.Equal(t, 2, fetches)
+}

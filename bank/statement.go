@@ -64,10 +64,9 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 // A page is full when StatementMaxRows rows or more are left and none
 // of them is older than from; then rows may remain at or before the
 // oldest second of the page, and DrainWindow fetches [from, that second]
-// again. Rows of that
-// boundary second that were already passed on are skipped by id; rows
-// at other seconds are not compared. Each full page moves the upper
-// bound at least one second earlier, so the loop ends.
+// again. Rows of that boundary second that were already passed on are
+// skipped by id; rows at other seconds are not compared. Each full page
+// moves the upper bound at least one second earlier, so the loop ends.
 //
 // A request with from equal to to is answered with 400 ("Value 'to'
 // must be greater than 'from'"), so a one-second window is fetched as
@@ -79,7 +78,9 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 // of a failed fetch, or a [*StatementOverflowError] when a page holds
 // StatementMaxRows rows of one second: the rows past the cap cannot be
 // fetched, and stopping with an error is better than losing them
-// without one.
+// without one. For the same reason it returns an error when a response
+// has exactly StatementMaxRows rows and some are newer than to: the
+// server ignored to, and the cap may have cut the window.
 func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transaction) bool) (cont bool, err error) {
 	lo, hi := from.Unix(), to.Unix()
 	if hi < lo {
@@ -101,6 +102,7 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 		}
 		// A copy, so the fetcher's slice is not modified.
 		page = slices.Clone(page)
+		sent := len(page)
 		// Before the page is counted: rows newer than hi say nothing
 		// about how much of the window is left.
 		page = slices.DeleteFunc(page, func(t Transaction) bool { return t.Time.Unix() > hi })
@@ -124,6 +126,10 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 		}
 
 		if len(page) < StatementMaxRows {
+			if sent == StatementMaxRows && len(page) < sent {
+				return true, fmt.Errorf("bank: the server ignored to (%d) and sent %d transactions, the most a response holds; older transactions of the window may be missing", hi, sent)
+			}
+
 			return true, nil
 		}
 		oldest := page[len(page)-1].Time.Unix()
