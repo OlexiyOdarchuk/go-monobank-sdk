@@ -150,3 +150,180 @@ func TestBankRequestHandler_EventTimeout(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.ErrorIs(t, reported, context.DeadlineExceeded)
 }
+
+// serialRun is a handler whose OnRequest blocks on release and counts
+// how many calls run at once.
+type serialRun struct {
+	h       *BankRequestHandler
+	b       bankSigner
+	entered chan string
+	release chan struct{}
+	waiting chan struct{}
+
+	mu        sync.Mutex
+	running   int
+	maxAtOnce int
+	errs      []error
+}
+
+func newSerialRun(t *testing.T) *serialRun {
+	t.Helper()
+	s := &serialRun{
+		b:       newBankSigner(t, testBankKeyID),
+		entered: make(chan string, 8),
+		release: make(chan struct{}),
+		waiting: make(chan struct{}, 8),
+	}
+	h, err := NewBankRequestHandler(BankRequestOptions{
+		Keys: &fakeKeys{keys: []*bank.ServerKey{s.b.key}},
+		OnRequest: func(_ context.Context, body []byte) error {
+			s.mu.Lock()
+			s.running++
+			s.maxAtOnce = max(s.maxAtOnce, s.running)
+			s.mu.Unlock()
+			s.entered <- string(body)
+			<-s.release
+			s.mu.Lock()
+			s.running--
+			s.mu.Unlock()
+
+			return nil
+		},
+		OnError: func(err error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.errs = append(s.errs, err)
+		},
+	})
+	require.NoError(t, err)
+	h.inflight.OnWait = func(string) { s.waiting <- struct{}{} }
+	s.h = h
+
+	return s
+}
+
+// post serves body on ctx in a goroutine and returns the channel its
+// status arrives on.
+func (s *serialRun) post(ctx context.Context, body string) <-chan int {
+	req := httptest.NewRequest(http.MethodPost, "/mono/corp", strings.NewReader(body)).WithContext(ctx)
+	req.Header.Set("X-Key-Id", testBankKeyID)
+	req.Header.Set("X-Sign", s.b.sign([]byte(body)))
+	done := make(chan int, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		s.h.ServeHTTP(rec, req)
+		done <- rec.Code
+	}()
+
+	return done
+}
+
+func recv[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+
+		var zero T
+
+		return zero
+	}
+}
+
+const (
+	eventOp1      = `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"op-1"}}}`
+	eventOp1Retry = `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"op-1","amount":-100}}}`
+)
+
+// A retry of an event that arrives while OnRequest runs for the first
+// delivery waits for it, then runs OnRequest itself.
+func TestBankRequestHandler_serializesSameEvent(t *testing.T) {
+	s := newSerialRun(t)
+	first := s.post(context.Background(), eventOp1)
+	assert.Equal(t, eventOp1, recv(t, s.entered, "the first OnRequest"))
+
+	retry := s.post(context.Background(), eventOp1Retry)
+	recv(t, s.waiting, "the retry to wait")
+	select {
+	case body := <-s.entered:
+		t.Fatalf("OnRequest ran alongside the first delivery for %s", body)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	s.release <- struct{}{}
+	assert.Equal(t, http.StatusOK, recv(t, first, "the first answer"))
+	assert.Equal(t, eventOp1Retry, recv(t, s.entered, "the retry's OnRequest"))
+	s.release <- struct{}{}
+	assert.Equal(t, http.StatusOK, recv(t, retry, "the retry's answer"))
+
+	assert.Equal(t, 1, s.maxAtOnce)
+	assert.Equal(t, 0, s.h.inflight.Len(), "no per-id state left behind")
+}
+
+// Only deliveries of one event wait for each other: another id, a
+// monoKEP callback and an event without an id run alongside.
+func TestBankRequestHandler_otherBodiesDoNotWait(t *testing.T) {
+	for name, body := range map[string]string{
+		"another id":    `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"op-2"}}}`,
+		"callback":      callbackBody,
+		"no id":         `{"type":"StatementItem","data":{"account":"acc","statementItem":{}}}`,
+		"id not string": `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":1}}}`,
+		"unknown type":  `{"type":"SomethingNew","data":{"statementItem":{"id":"op-1"}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSerialRun(t)
+			first := s.post(context.Background(), eventOp1)
+			recv(t, s.entered, "the first OnRequest")
+
+			other := s.post(context.Background(), body)
+			assert.Equal(t, body, recv(t, s.entered, "the other OnRequest"))
+			s.release <- struct{}{}
+			s.release <- struct{}{}
+			assert.Equal(t, http.StatusOK, recv(t, first, "the first answer"))
+			assert.Equal(t, http.StatusOK, recv(t, other, "the other answer"))
+			assert.Equal(t, 2, s.maxAtOnce)
+			assert.Empty(t, s.waiting)
+		})
+	}
+}
+
+// A retry whose request ends while it waits is answered 503 without
+// OnRequest, so the bank delivers it again.
+func TestBankRequestHandler_waitingRetryGivesUp(t *testing.T) {
+	s := newSerialRun(t)
+	first := s.post(context.Background(), eventOp1)
+	recv(t, s.entered, "the first OnRequest")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	retry := s.post(ctx, eventOp1Retry)
+	recv(t, s.waiting, "the retry to wait")
+	cancel()
+	assert.Equal(t, http.StatusServiceUnavailable, recv(t, retry, "the retry's answer"))
+
+	s.release <- struct{}{}
+	assert.Equal(t, http.StatusOK, recv(t, first, "the first answer"))
+	assert.Empty(t, s.entered, "the retry did not run OnRequest")
+	s.mu.Lock()
+	errs := s.errs
+	s.mu.Unlock()
+	require.Len(t, errs, 1)
+	assert.ErrorIs(t, errs[0], context.Canceled)
+	assert.Equal(t, 0, s.h.inflight.Len())
+}
+
+// A panicking OnRequest still releases the id.
+func TestBankRequestHandler_panicReleasesEvent(t *testing.T) {
+	b := newBankSigner(t, testBankKeyID)
+	h, err := NewBankRequestHandler(BankRequestOptions{
+		Keys:      &fakeKeys{keys: []*bank.ServerKey{b.key}},
+		OnRequest: func(context.Context, []byte) error { panic("boom") },
+	})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/mono/corp", strings.NewReader(eventOp1))
+	req.Header.Set("X-Key-Id", testBankKeyID)
+	req.Header.Set("X-Sign", b.sign([]byte(eventOp1)))
+	assert.Panics(t, func() { h.ServeHTTP(httptest.NewRecorder(), req) })
+	assert.Equal(t, 0, h.inflight.Len())
+}
