@@ -247,9 +247,18 @@ type Account struct {
 	IBAN         string        `json:"iban"`
 	// HasBalance reports whether the response carried balance. Set by
 	// UnmarshalJSON; not part of the wire format.
+	//
+	// HasBalance and HasCreditLimit do not survive a JSON round trip:
+	// encoding an Account always writes "balance" and "creditLimit"
+	// (0 when absent), so decoding it again sets both to true. An
+	// account decoded from a response that carried the amounts has
+	// them true, so comparing it with reflect.DeepEqual or
+	// assert.Equal against an Account literal that does not set them
+	// fails.
 	HasBalance bool `json:"-"`
 	// HasCreditLimit reports whether the response carried creditLimit.
-	// Set by UnmarshalJSON; not part of the wire format.
+	// Set by UnmarshalJSON; not part of the wire format. See
+	// HasBalance for the JSON round trip and equality.
 	HasCreditLimit bool `json:"-"`
 }
 

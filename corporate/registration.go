@@ -132,9 +132,11 @@ type RegistrationStatusRequest struct {
 }
 
 // RegistrationStatusResponse is the response of POST
-// /personal/auth/registration/status. KeyID is populated once Mono
-// approves the application and matches the X-Key-Id the corporate
-// client must use from then on.
+// /personal/auth/registration/status. The spec returns keyId with
+// every state (it is the SHA-1 of the public key), so a non-empty
+// KeyID does not mean approval: a poller checks Status. KeyID works as
+// the X-Key-Id of the corporate client only after
+// [RegistrationApproved].
 type RegistrationStatusResponse struct {
 	Status RegistrationState `json:"status"`
 	KeyID  string            `json:"keyId"`

@@ -15,8 +15,9 @@
 //     cabinet at https://api.monobank.ua/, then wait for manual
 //     approval.
 //  2. [Client.RegistrationStatus] — poll periodically until
-//     [RegistrationState.IsTerminal]; only [RegistrationApproved]
-//     brings a KeyID.
+//     [RegistrationState.IsTerminal], checking Status, not KeyID: the
+//     spec returns keyId with every state, and it works as X-Key-Id
+//     only after [RegistrationApproved].
 //  3. [Client.Auth] — request access to a specific client's data,
 //     limited by permissions ([auth.PermSt], [auth.PermPI],
 //     [auth.PermFOP]). Show the returned AcceptURL to the client.
