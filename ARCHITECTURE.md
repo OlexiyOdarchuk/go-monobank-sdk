@@ -176,8 +176,10 @@ handler stops calling it until one returns. Both handlers share this logic throu
 
 `corporate` has a third handler, `BankRequestHandler`, for corporate webhook events and
 monoKEP callbacks. It uses the same key cache and the same 503 rule below, but it does not
-parse or deduplicate: it passes the verified raw body to the caller. Unlike the personal
-handler it requires `X-Key-Id`, as the corporate spec does, accepts only the 64-byte
+parse or deduplicate: it passes the verified raw body to the caller. With `Accounts` set it
+reads only `data.account` of a body with `"type": "StatementItem"`, the event the spec
+describes; other bodies, monoKEP callbacks and event types added later among them, pass
+unfiltered. Unlike the personal handler it requires `X-Key-Id`, as the corporate spec does, accepts only the 64-byte
 `r||s` signature, and answers an empty `POST` (the bank's test request when the webhook
 is set) with 200 without checking it.
 
@@ -188,6 +190,24 @@ the fetch fails, the answer is 503, so monobank delivers the body again when a n
 key can be fetched. This includes the first 5 s after `Warm`: a request with a wrong
 signature then gets 503, not 401. Every rejected `POST` is reported to `OnError`, without
 the body.
+
+The personal and corporate handlers take an optional list of accounts (`Accounts`). An
+event on another account is checked after the signature and answered 200, never an error
+code, without the deduper or the caller's function, and goes to `OnOtherAccount`. A nil list
+passes every event; an empty one is a constructor error.
+
+The caller's function (`OnEvent`, `OnRequest`) runs on a context that keeps the request's
+values but not its cancellation, bounded by `EventTimeout` (30 s by default, under the 60 s
+after which monobank delivers a personal event again). monobank hangs up after 5 s; without
+this a database write in the function would stop halfway and the event would not be
+recorded. The corporate webhook retries right away, so its first retry can run alongside the
+first `OnRequest`; the handler does not serialize them, and `OnRequest` has to take its
+dedup key atomically before acting. In
+`webhook` and `acquiring` the same context covers the deduper's check, so once a delivery
+holds its key, a hang-up cannot leave it claimed but neither completed nor released;
+`Complete` and `Release` get their own 2 s on a detached context. Waiting for a concurrent
+duplicate still runs on the request's context. The handler answers only after the function
+returns, so `http.Server.Shutdown` waits for it.
 
 The dedup key of a personal webhook is the transaction id. An acquiring webhook has no
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a
@@ -216,6 +236,8 @@ again, but only a limited number of times:
 
 - personal: two more attempts, after 60 s and 600 s. If the third attempt fails too,
   monobank switches the webhook off and it has to be set again;
+- corporate: right away, after 60 s and after 600 s, then no more; the webhook is not
+  switched off;
 - acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
   retries" on another and give no timing, so nothing in the SDK depends on the number.
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a

@@ -70,12 +70,14 @@ const (
 // CONFLICT DO NOTHING). A claim that is neither completed nor released
 // should expire after a lease, so a replica that stopped inside
 // OnEvent does not hold the id forever. Make the lease longer than
-// OnEvent can take (Mono gives the whole response 5 s) and shorter
-// than Mono's first redelivery, 60 s later: a delivery that finds the
-// claim expired runs OnEvent again. Complete marks the id done for as
-// long as redeliveries are possible; Release drops the claim so that
-// the next delivery runs OnEvent.
+// [Options.EventTimeout] plus 2 s (32 s with the default), since
+// OnEvent may run that long after Claim and Complete then gets 2 s,
+// and shorter than Mono's first redelivery, 60 s later: a delivery
+// that finds the claim expired runs OnEvent again. Complete marks the
+// id done for as long as redeliveries are possible; Release drops the
+// claim so that the next delivery runs OnEvent.
 //
+// Claim runs on the context OnEvent gets ([Options.EventTimeout]).
 // The handler calls Complete or Release only for an id it acquired,
 // once, on a context that the request ending does not cancel, bounded
 // by 2 s. Within one handler an id is held by one request at a time,
@@ -83,7 +85,7 @@ const (
 // expired and was acquired by someone else can keep a per-id token
 // from Claim until Complete or Release.
 //
-// Keep the lease short, tens of seconds: while it runs, redeliveries of
+// Keep the lease under a minute: while it runs, redeliveries of
 // an id whose holder stopped get 503, and each counts toward Mono
 // disabling the webhook. A Claim that returns an error may still have
 // taken the id in the store (for example when the reply was lost); the

@@ -34,6 +34,23 @@
   `corporate.MaxRegistrationLogoBytes` тепер `200 << 10`; на більший
   логотип метод повертає `ErrLogoTooLarge` і нічого не надсилає. Формат і
   пропорції SDK не перевіряє.
+- **`OnEvent` у `webhook.Handler` і `acquiring.WebhookHandler` та `OnRequest`
+  у `corporate.BankRequestHandler` більше не скасовуються, коли банк розриває
+  зʼєднання.** Банк чекає відповідь 5 с, а тоді закриває зʼєднання; раніше
+  разом із ним скасовувався контекст обробника, і запис у базу обривався на
+  півдорозі. Тепер контекст зберігає значення запиту, але закінчується лише
+  через `EventTimeout` (за замовчуванням 30 с). У `webhook` і `acquiring` цей
+  самий контекст отримує перевірка дедуплікатора (`Has` чи `Claim`), тож
+  подію, яку обробник уже взяв, розрив не залишить ні записаною, ні
+  звільненою. Оренда `ClaimDeduper` має бути довшою за `EventTimeout` плюс
+  2 с. Обробник відповідає лише після `OnEvent`, тому `http.Server.Shutdown`
+  чекає на нього. Корпоративний вебхук банк повторює одразу після 5 с без
+  відповіді, тож повтор може йти паралельно з першим `OnRequest`, який тепер
+  не переривається: дедуплікація в `OnRequest` має атомарно брати ключ перед
+  дією (`INSERT … ON CONFLICT DO NOTHING`, Redis `SET NX`), а не спершу
+  перевіряти, а потім позначати. `acquiring` з `Dedup` чи `DedupContext` на
+  кількох репліках так само може виконати повтор на іншій репліці паралельно
+  з першим `OnEvent`; цьому запобігає лише `DedupClaim` (#175).
 - **`webhook`: документація, README і `examples/webhook` показують вебхук на
   адресі з випадковим шляхом і приклад благодійного заходу «квиток за донат».**
   `examples/webhook` читає кінець адреси з `MONO_WEBHOOK_SECRET`. У README і
@@ -391,6 +408,20 @@
 
 ### Added
 
+- **Список рахунків для обробників вебхуків: `webhook.Options.Accounts` і
+  `corporate.BankRequestOptions.Accounts`.** До `OnEvent` / `OnRequest`
+  доходять лише події по цих id рахунків і банок; решта отримує 200 (не код
+  помилки, щоб банк не вимкнув вебхук) і йде в `OnOtherAccount`, якщо його
+  задано: `func(ctx, *webhook.Response)` у `webhook`, `func(ctx, []byte)` у
+  `corporate`. Перевірка йде після підпису й до дедуплікатора; у `corporate`
+  фільтруються лише тіла з `"type": "StatementItem"`, а callback-и monoKEP і
+  невідомі типи подій доходять до `OnRequest`. `nil` — як раніше, усі події; порожній список чи
+  порожній id — помилка конструктора (`ErrInvalidAccounts`). Спільні картки
+  й деякі банки мають id, яких немає в client-info, тож їх додають явно
+  (#175).
+- **`EventTimeout` у `webhook.Options`, `acquiring.WebhookHandlerOptions` і
+  `corporate.BankRequestOptions`** обмежує `OnEvent` / `OnRequest`; 0 —
+  30 с (див. «Changed») (#175).
 - **Тестовий режим еквайрингу:
   `acquiring.New(token, acquiring.WithMode(acquiring.ModeTest))`.** Для
   тестового токена з https://api.monobank.ua/. Такий клієнт ще до
@@ -470,7 +501,8 @@
   `OnEvent` або `Release` після помилки чи паніки (обидва на контексті,
   що не скасовується разом із запитом, до 2 с). `ClaimBusy` → 503 без
   `OnEvent`, помилка `Claim` → 500. Незавершене захоплення сховище має
-  знімати саме після оренди (lease) — рекомендовано десятки секунд. Більше ніж одне з `Dedup`,
+  знімати саме після оренди (lease): довшої за `EventTimeout` плюс 2 с
+  (32 с за замовчуванням) і коротшої за 60 с. Більше ніж одне з `Dedup`,
   `DedupContext`, `DedupClaim` — помилка `ErrDedupConflict` (текст
   помилки змінено).
 
