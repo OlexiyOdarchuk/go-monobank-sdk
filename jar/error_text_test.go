@@ -3,6 +3,7 @@ package jar_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -229,5 +230,53 @@ func TestNestedURLErrorMasksURL(t *testing.T) {
 			assert.NotContains(t, inner.URL, baseUser)
 			assert.NotContains(t, inner.URL, longJarID)
 		})
+	}
+}
+
+// markedPanicError is an error whose Error panics with a marked value.
+type markedPanicError struct{}
+
+func (markedPanicError) Error() string { panic("MARK-1") }
+
+// A custom transport may return an error whose Error panics, or a typed
+// nil *url.Error. Every level of the returned error prints without the
+// jar id and without the panic value.
+func TestTransportErrorThatPanicsPrintsEveryLevel(t *testing.T) {
+	for name, transportErr := range map[string]error{
+		"Error panics":        markedPanicError{},
+		"wrapped Error panic": fmt.Errorf("proxy %s: %w", longJarID, markedPanicError{}),
+		"typed nil":           (*url.Error)(nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, transportErr })
+			c, err := jar.New(jar.WithAPIBaseURL("https://jar.example"), jar.WithHTTPClient(&http.Client{Transport: rt}))
+			require.NoError(t, err)
+			require.NotPanics(t, func() { _, err = c.ByLongID(context.Background(), longJarID) })
+			require.Error(t, err)
+			assertEveryLevelPrints(t, err, "MARK", "PANIC", longJarID)
+		})
+	}
+}
+
+// assertEveryLevelPrints checks each fmt form of every level of err.
+func assertEveryLevelPrints(t *testing.T, err error, absent ...string) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	for _, verb := range []string{"%v", "%+v", "%s", "%q", "%#v"} {
+		var s string
+		require.NotPanics(t, func() { s = fmt.Sprintf(verb, err) })
+		for _, a := range absent {
+			assert.NotContains(t, s, a, verb)
+		}
+	}
+	switch x := err.(type) { //nolint:errorlint // every level is checked
+	case interface{ Unwrap() []error }:
+		for _, e := range x.Unwrap() {
+			assertEveryLevelPrints(t, e, absent...)
+		}
+	case interface{ Unwrap() error }:
+		assertEveryLevelPrints(t, x.Unwrap(), absent...)
 	}
 }
