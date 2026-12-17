@@ -341,6 +341,10 @@ func isInsecureBaseURL(u string) bool {
 // ByLongID returns the current info for a jar by its long (longJarId
 // / extJarId) identifier. You can find this ID in the jar widget URL
 // or obtain it from [Client.ByShortID].
+//
+// A 200 answer with a non-empty errCode, or without any of jarId,
+// amount, goal, title, ownerName and currency, is not returned as a
+// jar: the error wraps an [*APIError] with StatusCode 200.
 func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) {
 	if longJarID == "" {
 		return nil, ErrEmptyJarID
@@ -367,9 +371,15 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 	if resp.StatusCode != http.StatusOK {
 		return nil, decodeAPIError(resp.StatusCode, body)
 	}
+	if err := errCodeIn200(body); err != nil {
+		return nil, err
+	}
 	var out Info
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("jar: decode response: %w", err)
+	}
+	if err := requireJarField(body, "jarId", "amount", "goal", "title", "ownerName", "currency"); err != nil {
+		return nil, err
 	}
 	return &out, nil
 }
@@ -394,6 +404,10 @@ type shortIDRequest struct {
 //
 // Useful for a one-off lookup of longJarId from a short link. For
 // regular balance refreshes use [Client.ByLongID].
+//
+// A 200 answer with a non-empty errCode, or without any of extJarId,
+// longJarId, jarAmount and jarGoal, is not returned as a jar: the error
+// wraps an [*APIError] with StatusCode 200.
 func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, error) {
 	if clientID == "" {
 		return nil, ErrEmptyClientID
@@ -425,21 +439,52 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	if resp.StatusCode != http.StatusOK {
 		return nil, decodeAPIError(resp.StatusCode, respBody)
 	}
-	// send.monobank.ua can report a failure with status 200. A non-empty
-	// errCode alone marks it: errText may be absent, and a success may
-	// carry "errCode": "". The probe reads nothing else, so that an
-	// errText of an unexpected type cannot turn the failure into a success.
-	var probe struct {
-		ErrCode string `json:"errCode"`
-	}
-	if json.Unmarshal(respBody, &probe) == nil && probe.ErrCode != "" {
-		return nil, decodeAPIError(resp.StatusCode, respBody)
+	if err := errCodeIn200(respBody); err != nil {
+		return nil, err
 	}
 	var out SendInfo
 	if err := json.Unmarshal(respBody, &out); err != nil {
 		return nil, fmt.Errorf("jar: decode response: %w", err)
 	}
+	if err := requireJarField(respBody, "extJarId", "longJarId", "jarAmount", "jarGoal"); err != nil {
+		return nil, err
+	}
 	return &out, nil
+}
+
+// errCodeIn200 returns the failure a 200 body reports, if it reports
+// one: send.monobank.ua does that. A non-empty errCode alone marks it:
+// errText may be absent, and a success may carry "errCode": "". The
+// probe reads nothing else, so that an errText of an unexpected type
+// cannot turn the failure into a success.
+func errCodeIn200(body []byte) error {
+	var probe struct {
+		ErrCode string `json:"errCode"`
+	}
+	if json.Unmarshal(body, &probe) == nil && probe.ErrCode != "" {
+		return decodeAPIError(http.StatusOK, body)
+	}
+
+	return nil
+}
+
+// requireJarField returns an error when body, already decoded without
+// one, has none of fields or has them only as null. Such a body ({},
+// null, a failure of another shape) would otherwise come out as a jar
+// with nothing collected. One field is enough: the endpoints are
+// undocumented, so the body is not held to a schema.
+func requireJarField(body []byte, fields ...string) error {
+	var obj map[string]json.RawMessage
+	_ = json.Unmarshal(body, &obj)
+	for key, v := range obj {
+		// EqualFold, as encoding/json matched the keys when decoding.
+		isField := func(f string) bool { return strings.EqualFold(f, key) }
+		if string(v) != "null" && slices.ContainsFunc(fields, isField) {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("jar: response has no jar fields: %w", decodeAPIError(http.StatusOK, body))
 }
 
 // decodeAPIError builds an [APIError] from a non-success response. A

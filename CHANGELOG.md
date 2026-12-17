@@ -631,6 +631,15 @@
   порожньою `SendInfo`. Тепер будь-який непорожній `errCode` — це
   `*jar.APIError` зі статусом 200; порожній `errCode` помилкою не є.
 
+- **`jar` не повертає порожню банку замість помилки.** `ByLongID` тепер
+  теж вважає відповідь 200 з непорожнім `errCode` помилкою. І обидва
+  методи вважають помилкою відповідь 200 без жодного з основних полів
+  банки, як-от `{}` чи `null`: `jarId`, `amount`, `goal`, `title`,
+  `ownerName`, `currency` у `ByLongID` та `extJarId`, `longJarId`,
+  `jarAmount`, `jarGoal` у `ByShortID`. Раніше
+  поверталася банка з нульовою сумою. `errors.As` до `*jar.APIError`
+  працює, `StatusCode` — 200.
+
 Стосується `webhook.Handler` і `acquiring.WebhookHandler`.
 
 - **Пауза між запитами ключа діє після кожної спроби.** Наступна
