@@ -11,4 +11,5 @@ import (
 func TestErrNilRequestText(t *testing.T) {
 	assert.EqualError(t, ErrNilRequest, "corporate: request body is nil")
 	assert.True(t, errors.Is(fmt.Errorf("wrapped: %w", ErrNilRequest), ErrNilRequest))
+	assert.EqualError(t, ErrEmptyAuthMaker, "corporate: authMaker is nil")
 }

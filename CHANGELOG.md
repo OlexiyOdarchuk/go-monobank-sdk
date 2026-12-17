@@ -826,10 +826,10 @@
   секунди) тепер дає операції цієї секунди, а не порожній результат.
   `Statement` з `to` в тій самій секунді, що й `from`, повертає
   `ErrInvalidTimeRange` без запиту, а не 400 від банку.
-- **Текст `business.ErrNilRequest` і `corporate.ErrNilRequest` має
-  префікс пакета:** `business: request body is nil` і
-  `corporate: request body is nil` замість `request body is nil`.
-  `errors.Is` працює, як і раніше.
+- **Текст `business.ErrNilRequest`, `corporate.ErrNilRequest` і
+  `corporate.ErrEmptyAuthMaker` має префікс пакета:**
+  `business: request body is nil`, `corporate: request body is nil` і
+  `corporate: authMaker is nil`. `errors.Is` працює, як і раніше.
 
 - **Повторений `DELETE` більше не перетворює успіх на 404.** З
   увімкненими повторами (`WithRetry`) перша спроба могла видалити
