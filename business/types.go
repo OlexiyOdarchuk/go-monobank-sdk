@@ -49,12 +49,13 @@ func (a Account) BalanceMoney() money.Money {
 
 // BalanceMoneyChecked returns Balance as a [money.Money] in minor
 // units, converted without rounding. It returns an error instead of a
-// guess: [ErrUnknownCurrency] for a currency that has no constant in
-// package [currency], an error when Balance has more fraction digits than
-// the currency (1.005 UAH), and an error wrapping [money.ErrOverflow]
-// when Balance is too large for a float64 to hold every minor unit
-// exactly (2^52 minor units, about 45 trillion UAH), because past that
-// two balances the bank tells apart can decode to the same float64.
+// guess: [ErrUnknownCurrency] for a code that ISO 4217 does not list or
+// assigns no minor unit (XAU, XXX), an error when Balance has more
+// fraction digits than the currency (1.005 UAH), and an error wrapping
+// [money.ErrOverflow] when Balance is too large for a float64 to hold
+// every minor unit exactly (2^52 minor units, about 45 trillion UAH),
+// because past that two balances the bank tells apart can decode to the
+// same float64.
 func (a Account) BalanceMoneyChecked() (money.Money, error) {
 	return exactMoney(a.Balance, currency.Code(a.Currency))
 }
@@ -87,20 +88,23 @@ func (b BalancePoint) MoneyChecked(code currency.Code) (money.Money, error) {
 // that a balance is not scaled by a guess.
 var ErrUnknownCurrency = errors.New("business: currency with an unknown number of decimals")
 
-// hasCheckedDecimals reports whether code is one of the currencies with
-// a constant in package currency. An alpha-3 name is not enough to scale
-// a balance: every ISO 4217 code has one, including those with no minor
-// unit at all (XAU, XXX).
+// hasCheckedDecimals reports whether ISO 4217 List One gives code a
+// minor unit, so that [currency.Code.Decimals] is not a guess. Package
+// currency names exactly the codes of List One; the ones it names that
+// have no minor unit are excluded here.
 func hasCheckedDecimals(code currency.Code) bool {
+	if _, listed := currency.FromAlpha3(code.String()); !listed {
+		return false
+	}
 	switch code {
-	case currency.UAH, currency.USD, currency.EUR, currency.GBP, currency.PLN,
-		currency.CHF, currency.JPY, currency.CZK, currency.CAD, currency.AUD,
-		currency.CNY, currency.KRW,
-		currency.BHD, currency.JOD, currency.KWD, currency.OMR, currency.TND:
-		return true
+	case 955, 956, 957, 958, // XBA, XBB, XBC, XBD: bond market units
+		959, 961, 962, 964, // XAU, XAG, XPT, XPD: precious metals
+		960, 965, 994, // XDR, XUA, XSU: units of account
+		963, 999: // XTS: testing, XXX: no currency
+		return false
 	}
 
-	return false
+	return true
 }
 
 // exactMoney converts a balance decoded from a JSON number to minor

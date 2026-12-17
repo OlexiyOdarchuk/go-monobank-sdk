@@ -420,8 +420,8 @@
   (List One від 2026-09-17), раніше 17. Рядок виписки corp-api з `"VND"`
   отримує `Amount.Code` 704, а не 0; `openbanking.Amount.CurrencyCode` теж
   розпізнає ці валюти. `business.Account.BalanceMoneyChecked` і
-  `business.BalancePoint.MoneyChecked` приймають ті самі 17 валют, що й
-  раніше.
+  `business.BalancePoint.MoneyChecked` приймають кожну валюту, для якої
+  List One вказує кількість знаків: VND без знаків, IQD з трьома.
 
 - **`bank.ErrStatementOverflow` і `bank.StatementOverflowError`** —
   помилка виписки, коли в одній секунді 500 транзакцій чи більше (див.
@@ -443,7 +443,8 @@
 - **`business.Account.BalanceMoneyChecked()` і
   `business.BalancePoint.MoneyChecked(code)`** переводять баланс у
   копійки без округлення або повертають помилку: `business.ErrUnknownCurrency`
-  для валюти, кількості знаків якої SDK не знає (раніше вгадувалося 2),
+  для коду, якого немає в ISO 4217 або якому ISO 4217 не дає знаків після
+  коми (XAU, XXX),
   помилку для балансу з більшою кількістю дробових цифр, ніж має валюта
   (`1.005` UAH), і `money.ErrOverflow` для балансу від 2^52 копійок
   (близько 45 трлн грн), де float64 уже не розрізняє сусідні суми.
