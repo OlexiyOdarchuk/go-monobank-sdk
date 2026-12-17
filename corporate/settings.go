@@ -49,11 +49,11 @@ type webhookRequest struct {
 }
 
 // SetWebHook subscribes the given URI to StatementItem events for
-// EVERY client this service has access to. Unlike a personal webhook
-// (one per user), a corporate webhook is one per service, and a new
-// URI replaces the previous one. The event carries an AccountID so you
-// can map it back to the client. An empty uri deletes the webhook, for
-// all of those clients at once.
+// every client who granted s, f or j. Unlike a personal webhook (one
+// per user), a corporate webhook is one per service, and a new URI
+// replaces the previous one. The event carries an AccountID so you can
+// map it back to the client. An empty uri deletes the webhook, for all
+// of those clients at once.
 //
 // Per the spec the bank first sends the address a test POST without a
 // body, with a timeout of 5 s. The call fails if that request cannot be
