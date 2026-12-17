@@ -3,8 +3,10 @@ package business
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -145,4 +147,78 @@ func TestDeleteContactsBatch_retrySendsBody(t *testing.T) {
 	require.Len(t, bodies, 2)
 	assert.Equal(t, `{"ids":["a","b"]}`, bodies[0])
 	assert.Equal(t, bodies[0], bodies[1])
+}
+
+// getBodyDoer reads the request body through GetBody before sending,
+// as a body-logging doer or one that follows a 307 does.
+type getBodyDoer struct{ next *http.Client }
+
+func (d getBodyDoer) Do(r *http.Request) (*http.Response, error) {
+	if r.GetBody != nil {
+		if b, err := r.GetBody(); err == nil {
+			_, _ = io.Copy(io.Discard, b)
+			_ = b.Close()
+		}
+	}
+
+	return d.next.Do(r)
+}
+
+// A 404 on the only attempt must stay an error whatever else touches
+// the request: a caller's hook or doer that calls GetBody does not make
+// it a repeated attempt.
+func TestDelete_single404WithGetBodyReaders(t *testing.T) {
+	readBody := func(r *http.Request) {
+		if r.GetBody != nil {
+			if b, err := r.GetBody(); err == nil {
+				_, _ = io.Copy(io.Discard, b)
+				_ = b.Close()
+			}
+		}
+	}
+	calls := append(slices.Clone(singleDeletes), deleteCall{"DeleteContactsBatch", http.StatusOK,
+		func(ctx context.Context, c *Client) error { return c.DeleteContactsBatch(ctx, []string{"a"}) }})
+	for _, tc := range calls {
+		for name, opt := range map[string]func(*http.Client) monobank.Option{
+			"hook": func(*http.Client) monobank.Option { return monobank.WithRequestHook(readBody) },
+			"doer": func(hc *http.Client) monobank.Option { return monobank.WithHTTPDoer(getBodyDoer{hc}) },
+		} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				var n atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					n.Add(1)
+					w.WriteHeader(http.StatusNotFound)
+				}))
+				t.Cleanup(srv.Close)
+				c := New("t", monobank.WithBaseURL(srv.URL), opt(srv.Client()))
+
+				err := tc.call(context.Background(), c)
+				assert.ErrorIs(t, err, monobank.ErrNotFound)
+				assert.NotErrorIs(t, err, ErrOutcomeUnknown)
+				assert.Equal(t, int32(1), n.Load())
+			})
+		}
+	}
+}
+
+// The attempt counter composes with a request hook the caller
+// installed: both run, and a retried 404 is still success.
+func TestDelete_retried404WithCallerHook(t *testing.T) {
+	var hookCalls atomic.Int32
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	c := New("t", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+		monobank.WithRetry(3, time.Millisecond, time.Millisecond),
+		monobank.WithRequestHook(func(*http.Request) { hookCalls.Add(1) }))
+
+	require.NoError(t, c.DeleteContact(context.Background(), "c-1"))
+	assert.Equal(t, int32(2), hookCalls.Load(), "the caller's hook still runs on every attempt")
 }
