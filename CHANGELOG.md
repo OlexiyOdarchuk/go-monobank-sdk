@@ -375,6 +375,15 @@
   тих, що отримали валюту операції за правилом рівних сум (див.
   «Changed»). Валюту беруть з `Account.Currency` у client-info.
 
+- **`currency.Parse` і `currency.FromAlpha3` знають усі 178 кодів ISO 4217**
+  (List One від 2026-09-17), раніше 17. Рядок виписки corp-api з `"VND"`
+  отримує `Amount.Code` 704, а не 0; `openbanking.Amount.CurrencyCode` теж
+  розпізнає ці валюти. **Увага:** `currency.Code.String()`, а з ним
+  `Money.String()`, для них повертає літерний код замість числового:
+  `"VND"`, раніше `"704"`. `business.Account.BalanceMoneyChecked` і
+  `business.BalancePoint.MoneyChecked` приймають ті самі 17 валют, що й
+  раніше.
+
 - **`bank.ErrStatementOverflow` і `bank.StatementOverflowError`** —
   помилка виписки, коли в одній секунді 500 транзакцій чи більше (див.
   Fixed). Поле `Second` — секунда, яку не вдалося дочитати.

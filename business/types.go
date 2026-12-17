@@ -49,8 +49,8 @@ func (a Account) BalanceMoney() money.Money {
 
 // BalanceMoneyChecked returns Balance as a [money.Money] in minor
 // units, converted without rounding. It returns an error instead of a
-// guess: [ErrUnknownCurrency] for a currency the SDK has no number of
-// decimals for, an error when Balance has more fraction digits than
+// guess: [ErrUnknownCurrency] for a currency that has no constant in
+// package [currency], an error when Balance has more fraction digits than
 // the currency (1.005 UAH), and an error wrapping [money.ErrOverflow]
 // when Balance is too large for a float64 to hold every minor unit
 // exactly (2^52 minor units, about 45 trillion UAH), because past that
@@ -83,9 +83,25 @@ func (b BalancePoint) MoneyChecked(code currency.Code) (money.Money, error) {
 }
 
 // ErrUnknownCurrency is returned by [Account.BalanceMoneyChecked] and
-// [BalancePoint.MoneyChecked] for a currency whose number of decimals
-// the SDK does not know, so that a balance is not scaled by a guess.
+// [BalancePoint.MoneyChecked] for a currency they do not convert, so
+// that a balance is not scaled by a guess.
 var ErrUnknownCurrency = errors.New("business: currency with an unknown number of decimals")
+
+// hasCheckedDecimals reports whether code is one of the currencies with
+// a constant in package currency. An alpha-3 name is not enough to scale
+// a balance: every ISO 4217 code has one, including those with no minor
+// unit at all (XAU, XXX).
+func hasCheckedDecimals(code currency.Code) bool {
+	switch code {
+	case currency.UAH, currency.USD, currency.EUR, currency.GBP, currency.PLN,
+		currency.CHF, currency.JPY, currency.CZK, currency.CAD, currency.AUD,
+		currency.CNY, currency.KRW,
+		currency.BHD, currency.JOD, currency.KWD, currency.OMR, currency.TND:
+		return true
+	}
+
+	return false
+}
 
 // exactMoney converts a balance decoded from a JSON number to minor
 // units. Below 2^52 minor units adjacent float64 values are less
@@ -94,7 +110,7 @@ var ErrUnknownCurrency = errors.New("business: currency with an unknown number o
 // fraction digits than the currency allows; ParseMajor rejects one that
 // had more.
 func exactMoney(major float64, code currency.Code) (money.Money, error) {
-	if _, known := currency.FromAlpha3(code.String()); !known {
+	if !hasCheckedDecimals(code) {
 		return money.Money{}, fmt.Errorf("%w: %d", ErrUnknownCurrency, int(code))
 	}
 	if math.IsNaN(major) || math.IsInf(major, 0) {
