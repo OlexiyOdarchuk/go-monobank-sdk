@@ -111,6 +111,82 @@ func TestRetry_zeroHintKeepsMinimumPause(t *testing.T) {
 	}
 }
 
+// A Retry-After that cannot be read does not hide corp-api's header.
+func TestParseRetryAfter_unparseableFallsBack(t *testing.T) {
+	for _, v := range []string{"soon", "-3", "1.5", "-99999999999999999999", "99999999999999999999s"} {
+		t.Run(v, func(t *testing.T) {
+			h := http.Header{}
+			h.Set(hdrRetryAfter, v)
+			assert.Equal(t, noRetryAfter, parseRetryAfter(h), "no second header")
+
+			h.Set(hdrCorpRetryAft, "7")
+			assert.Equal(t, 7*time.Second, parseRetryAfter(h), "with the second header")
+		})
+	}
+}
+
+// Seconds that do not fit in an int are a wait above the cap, not a
+// missing header.
+func TestParseRetryAfter_outOfRangeIsCapped(t *testing.T) {
+	for _, name := range []string{hdrRetryAfter, hdrCorpRetryAft} {
+		for _, v := range []string{"9223372036854775808", "99999999999999999999", "+99999999999999999999"} {
+			t.Run(name+"/"+v, func(t *testing.T) {
+				h := http.Header{}
+				h.Set(name, v)
+				assert.Equal(t, maxRetryAfter, parseRetryAfter(h))
+			})
+		}
+	}
+
+	t.Run("wins over the corp-api header", func(t *testing.T) {
+		h := http.Header{}
+		h.Set(hdrRetryAfter, "99999999999999999999")
+		h.Set(hdrCorpRetryAft, "7")
+		assert.Equal(t, maxRetryAfter, parseRetryAfter(h))
+	})
+}
+
+func TestRetry_hintReadCorrectlyStopsAboveCap(t *testing.T) {
+	for name, tc := range map[string]struct {
+		header http.Header
+		want   time.Duration
+	}{
+		"unparseable Retry-After": {http.Header{hdrRetryAfter: {"soon"}, hdrCorpRetryAft: {"60"}}, time.Minute},
+		"out of range":            {http.Header{hdrRetryAfter: {"99999999999999999999"}}, maxRetryAfter},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			sl := &sleepLog{}
+			c := retryClient(answering(http.StatusTooManyRequests, tc.header, &calls), 4, 30*time.Second, sl)
+
+			var apiErr *APIError
+			require.ErrorAs(t, c.Do(getReq(t), nil), &apiErr)
+			assert.Equal(t, tc.want, apiErr.RetryAfter)
+			assert.Equal(t, 1, calls)
+			assert.Empty(t, sl.sleeps)
+		})
+	}
+}
+
+// A hint taken from the second header does not make POST or PATCH
+// retryable.
+func TestRetry_fallbackHintKeepsMethodRule(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodPatch} {
+		t.Run(method, func(t *testing.T) {
+			calls := 0
+			sl := &sleepLog{}
+			h := http.Header{hdrRetryAfter: {"soon"}, hdrCorpRetryAft: {"2"}}
+			c := retryClient(answering(http.StatusTooManyRequests, h, &calls), 4, 30*time.Second, sl)
+
+			req, err := http.NewRequest(method, "/x", http.NoBody)
+			require.NoError(t, err)
+			require.ErrorIs(t, c.Do(req, nil), ErrTooManyRequests)
+			assert.Equal(t, 1, calls)
+			assert.Empty(t, sl.sleeps)
+		})
+	}
+}
+
 // Without a hint, APIError.RetryAfter is zero.
 func TestAPIError_RetryAfterAbsent(t *testing.T) {
 	calls := 0
