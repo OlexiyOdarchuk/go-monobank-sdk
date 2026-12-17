@@ -393,6 +393,15 @@
 
 ### Added
 
+- **Перевірка підпису запитів банку в `corporate`:** `VerifyBankSignature`
+  і `BankRequestHandler` (`NewBankRequestHandler`, `BankRequestOptions`)
+  для подій corporate-вебхука й callback-ів monoKEP. За специфікацією
+  (опис `GET /bank/sync`): `X-Key-Id` має збігатися з `serverKeyId`,
+  `X-Sign` — base64 від 64 байтів `r||s` ECDSA secp256k1 над SHA-256
+  сирого тіла. Обробник кешує ключ і перезапитує його, коли `X-Key-Id`
+  змінився, як `webhook.Handler`; тіло він не розбирає, а передає
+  перевіреним у `OnRequest`. POST без тіла (тестовий запит банку під час
+  встановлення вебхука) отримує 200 без виклику `OnRequest`.
 - **`corporate.Client.AuthWithOptions` і `corporate.AuthOptions`** —
   запит доступу з правом `j` (банки): `AuthOptions.SendIDs` іде в тілі
   запиту як `sendIds`, як вимагає специфікація. Без `SendIDs` право `j`,
