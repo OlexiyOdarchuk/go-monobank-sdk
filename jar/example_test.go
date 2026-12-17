@@ -23,7 +23,7 @@ func ExampleClient_ByLongID() {
 		}
 		log.Fatal(err)
 	}
-	fmt.Printf("%s — %d/%d UAH\n", info.Title, info.Amount, info.Goal)
+	fmt.Printf("%s — %s/%s\n", info.Title, info.Money(), info.GoalMoney())
 }
 
 // ByShortID returns short jar info plus a LongJarID — use ByLongID
