@@ -91,13 +91,16 @@ import (
 // without is empty: a path or query parameter (invoiceID,
 // subscriptionID, qrID, cardToken, keyID, walletID), or a required
 // identifier in a request body (the RRN of
-// [Client.POSTransactionCancelWithResponse]). Catching it locally saves an HTTP
-// round-trip that is certain to fail, and for the URL-borne ones it
-// also prevents a malformed URL like
-// "/api/merchant/invoice/status/?invoiceId=" from going on the wire.
+// [Client.POSTransactionCancelWithResponse], the InvoiceID of
+// [Client.CancelInvoicePartial] and [Client.FinalizeInvoicePartial]).
+// Catching it locally saves an HTTP round-trip that is certain to
+// fail, and for the URL-borne ones it also prevents a malformed URL
+// like "/api/merchant/invoice/status/?invoiceId=" from going on the
+// wire.
 //
-// Non-identifier body fields are left to the bank to validate — the
-// SDK does not second-guess amounts or dates.
+// Other body fields are mostly left to the bank to validate. The
+// exceptions are amounts and periods that would change what the bank
+// does: see [ErrInvalidAmount] and [ErrInvalidPeriod].
 var ErrEmptyID = errors.New("acquiring: empty identifier")
 
 // BaseURL is the acquiring API host. Override via

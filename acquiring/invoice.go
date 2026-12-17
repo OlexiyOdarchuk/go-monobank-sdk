@@ -75,17 +75,15 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 	return &out, nil
 }
 
-// CancelInvoice cancels (or partially refunds) a paid invoice. Pass
-// Amount < the original amount for a partial refund. A zero Amount is
-// left off the wire, which the docs define as a full refund, so a bug
-// that computes a partial amount of 0 refunds everything. For a
+// CancelInvoice refunds a paid invoice in full: leave Amount zero, and
+// it stays off the wire, which the docs define as a full refund. For a
 // partial refund use [Client.CancelInvoicePartial], which refuses a
-// zero amount instead; keep CancelInvoice for a full refund, with
-// Amount left zero. ExtRef is optional on the
-// wire, but set a unique one on every refund: it is the only way to
-// find this refund in the CancelList of [Client.InvoiceStatus]. The
-// bank documents no deduplication by ExtRef, so sending the same
-// request twice can refund twice.
+// zero amount; here a bug that computes a partial amount of 0 refunds
+// everything. ExtRef is optional on the wire, but set a unique one on
+// every refund: it is the only way to find this refund in the
+// CancelList of [Client.InvoiceStatus]. The bank documents no
+// deduplication by ExtRef, so sending the same request twice can
+// refund twice.
 //
 // What each outcome means:
 //   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
@@ -130,15 +128,14 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 	return &out, nil
 }
 
-// FinalizeInvoice finalizes (captures) a hold invoice — captures the
-// previously authorized amount. You may pass Amount less than the
-// original — only that amount is then captured from the card, the
-// remainder of the authorized funds is released (partial
-// finalization). The current docs mark Amount as required; see
-// [FinalizeRequest.Amount]. Items are needed for fiscalization when
-// the finalized amount differs from the original payment. For a
-// partial capture use [Client.FinalizeInvoicePartial], which refuses a
-// zero amount instead of leaving it off the wire.
+// FinalizeInvoice finalizes (captures) a hold invoice in full: it
+// captures the previously authorized amount. For a partial capture,
+// where the rest of the authorized funds is released, use
+// [Client.FinalizeInvoicePartial], which refuses a zero amount instead
+// of leaving it off the wire. The current docs mark Amount as
+// required; see [FinalizeRequest.Amount]. Items are needed for
+// fiscalization when the finalized amount differs from the original
+// payment.
 //
 // What each outcome means:
 //   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
