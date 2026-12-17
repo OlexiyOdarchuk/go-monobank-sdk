@@ -227,7 +227,7 @@ func (r *replacer) add(from, to string) {
 func (r *replacer) addURL(u *url.URL, full string) {
 	tmpl := routeTemplate(u.Path)
 	pathHasValues := tmpl != u.Path
-	if !pathHasValues && u.RawQuery == "" {
+	if !pathHasValues && u.RawQuery == "" && u.User == nil {
 		return // holds no request values, for example an earlier template
 	}
 	if u.Host != "" {
@@ -235,6 +235,7 @@ func (r *replacer) addURL(u *url.URL, full string) {
 	} else {
 		r.add(full, tmpl)
 	}
+	r.addUserinfo(u)
 	if u.RawQuery != "" {
 		r.add(u.RequestURI(), tmpl)
 		r.add(u.RawQuery, redactedPart)
@@ -251,6 +252,33 @@ func (r *replacer) addURL(u *url.URL, full string) {
 				r.add(url.QueryEscape(v), redactedPart)
 			}
 		}
+	}
+}
+
+// addUserinfo adds the userinfo of u followed by "@", in the forms
+// url.URL and net/http print it, and the password on its own if it is
+// at least 4 bytes long. A username is replaced only before "@": on its
+// own it is often a common word, such as api or proxy.
+func (r *replacer) addUserinfo(u *url.URL) {
+	if u.User == nil {
+		return
+	}
+	if u.Host != "" {
+		r.add(u.String(), templateURL(u))
+		r.add(u.Redacted(), templateURL(u))
+	}
+	const at = redactedPart + "@"
+	r.add(u.User.String()+"@", at)
+	p, hasPassword := u.User.Password()
+	if !hasPassword {
+		return
+	}
+	name := url.User(u.User.Username()).String()
+	r.add(name+":xxxxx@", at) // url.URL.Redacted
+	r.add(name+":***@", at)   // the URL of net/http's *url.Error
+	if len(p) >= 4 && p != "xxxxx" {
+		r.add(p, redactedPart)
+		r.add(url.QueryEscape(p), redactedPart)
 	}
 }
 

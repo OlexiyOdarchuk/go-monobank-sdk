@@ -48,6 +48,46 @@ func TestRedactError(t *testing.T) {
 	assert.Same(t, plain, redactError(plain, inv), "an error without request values is returned as it is")
 }
 
+// No level shows the userinfo of the request URL, whatever its path.
+func TestRedactError_userinfo(t *testing.T) {
+	for _, raw := range []string{
+		"http://user-MARK-5:pass-MARK-6@h/bank/currency",
+		"http://user-MARK-5:pass-MARK-6@h/personal/statement/acc-MARK-1/1700000000",
+		"http://user-MARK-5@h/bank/currency",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			u, err := url.Parse(raw)
+			require.NoError(t, err)
+			chain := &url.Error{Op: "Get", URL: u.Redacted(), Err: fmt.Errorf("%s via %s@%s: %w", u, u.User, u.Host, context.Canceled)}
+			got := redactError(chain, u)
+			assert.True(t, errors.Is(got, context.Canceled))
+			for e := got; e != nil; e = errors.Unwrap(e) {
+				assert.NotContains(t, e.Error(), "MARK")
+				if ue, ok := e.(*url.Error); ok { //nolint:errorlint // each level is checked
+					assert.NotContains(t, ue.URL, "MARK")
+				}
+			}
+		})
+	}
+}
+
+// Userinfo is replaced where it is followed by "@": a username on its
+// own, often a common word, leaves the rest of the text as it is.
+func TestRedactError_userinfoInContext(t *testing.T) {
+	for _, name := range []string{"api", "proxy", "user", "tcp"} {
+		for _, userinfo := range []string{name, name + ":pw-MARK-9"} {
+			t.Run(userinfo, func(t *testing.T) {
+				u, err := url.Parse("https://" + userinfo + "@api.monobank.ua/bank/currency")
+				require.NoError(t, err)
+				const text = "lookup api.monobank.ua: dial tcp 10.0.0.1:443: proxy refused for user api"
+				got := redactError(fmt.Errorf("%s; get %s; redacted %s; via %s@%s", text, u, u.Redacted(), u.User, u.Host), u)
+				assert.Equal(t, text+"; get https://api.monobank.ua/bank/currency"+
+					"; redacted https://api.monobank.ua/bank/currency; via [redacted]@api.monobank.ua", got.Error())
+			})
+		}
+	}
+}
+
 // panickingError is an error whose Error panics with a marked value.
 type panickingError struct{}
 
