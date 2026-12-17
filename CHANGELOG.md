@@ -245,6 +245,10 @@
   лише тоді, коли `OperationAmount == Amount` і не 0; `Code`, заданий у
   фікстурі, не зберігається.
 
+- **Увага: `currency.Code.String()`, а з ним `Money.String()`, повертає
+  літерний код для всіх валют ISO 4217.** Раніше назву мали лише 17 валют,
+  а решта друкувалися числовим кодом: `"704"`, тепер `"VND"`.
+
 - **Увага: `acquiring` рахує total кошика за десятковою кількістю.**
   `NewBasketItem`, `BasketItem.Filled` і `Basket.AddItem` множать `qty`
   як десяткове число, яке пише `encoding/json` (0.285, а не двійкове
@@ -378,9 +382,7 @@
 - **`currency.Parse` і `currency.FromAlpha3` знають усі 178 кодів ISO 4217**
   (List One від 2026-09-17), раніше 17. Рядок виписки corp-api з `"VND"`
   отримує `Amount.Code` 704, а не 0; `openbanking.Amount.CurrencyCode` теж
-  розпізнає ці валюти. **Увага:** `currency.Code.String()`, а з ним
-  `Money.String()`, для них повертає літерний код замість числового:
-  `"VND"`, раніше `"704"`. `business.Account.BalanceMoneyChecked` і
+  розпізнає ці валюти. `business.Account.BalanceMoneyChecked` і
   `business.BalancePoint.MoneyChecked` приймають ті самі 17 валют, що й
   раніше.
 
