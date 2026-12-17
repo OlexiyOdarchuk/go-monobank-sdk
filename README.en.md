@@ -60,7 +60,7 @@ go-monobank-sdk/
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA webhook verification
 ├── installment/    "Покупка частинами" (u2.monobank.com.ua) — 16 endpoints,
-│                   HMAC-SHA256 body signing, VerifyCallback
+│                   HMAC-SHA256 body signing, VerifyCallback, CallbackHandler
 ├── openbanking/    Open Banking PSD2 (openbanking.mono.bank) — 17 endpoints:
 │                   consents, accounts, payments; mTLS-only auth (QWAC)
 ├── jar/            public jars: /bank/jar/{id} + send.monobank.ua/api/handler
@@ -366,6 +366,27 @@ Wrong-length signature → `ErrCallbackBadLength`; wrong MAC →
 telemetry. Parse the callback body with `installment.ParseCallback(body)`
 → `*OrderStateInfo`; `state.IsTerminal()` / `state.IsSuccess()` report
 whether the state is final.
+
+For the `result_callback` address there is a ready `http.Handler`,
+`installment.NewCallbackHandler`: it caps the body, verifies the signature
+over the raw body, parses the callback and passes it to `OnEvent` (an error →
+500, otherwise 200). Callbacks of one `order_id` run one at a time, and
+`OnEvent`'s `ctx` is not cancelled when the bank hangs up (bounded by
+`EventTimeout`, 30 s). The handler has no deduper: take the key `order_id` +
+`state` + `order_sub_state` atomically in `OnEvent`. Hand over goods on the
+state `ConfirmOrder` returns, and check an order whose callback did not arrive
+with `OrderState`.
+
+```go
+h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
+    Client:  cli,
+    OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
+        return orders.QueueCheck(ctx, info.OrderID) // your queue
+    },
+})
+if err != nil { return err }
+http.Handle("POST /api/chast/cb", h)
+```
 
 Every money field in installment (`TotalSum`, `Sum`, `Reverse.Sum`,
 `Commission`, `CreditAmount`, …) is `installment.Money` — int64 kopecks
