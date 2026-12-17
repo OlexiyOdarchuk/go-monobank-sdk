@@ -5,11 +5,15 @@ import (
 	"net/http"
 )
 
-// GuaranteeLetterPDF returns the PDF bytes of the guarantee letter
-// for an order. The invoice (number + date) in the request is
-// optional. A PDF longer than [MaxPDFResponseBytes] is
-// [ErrResponseTooLarge]. A 200 whose body does not begin with %PDF,
-// for example a proxy's HTML page, is [ErrIncompleteResponse].
+// GuaranteeLetterPDF returns the guarantee letter for an order, as the
+// bank sent it: a PDF, or a CMS-signed PDF (a DER SignedData envelope
+// with the PDF inside). The envelope is not opened and its signature
+// is not verified. The invoice (number + date) in the request is
+// optional.
+//
+// A letter longer than [MaxPDFResponseBytes] is [ErrResponseTooLarge].
+// A 200 whose body begins like neither of the two, for example a
+// proxy's HTML page, is [ErrIncompleteResponse].
 //
 // POST /api/order/guarantee/letter  (200 → application/pdf)
 func (c *Client) GuaranteeLetterPDF(ctx context.Context, in *OrderDataRequest) ([]byte, error) {
