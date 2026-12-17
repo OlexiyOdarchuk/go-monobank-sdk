@@ -493,7 +493,7 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 			h.releaseClaim(ctx, dedup, dkey)
 		}
 	}()
-	if err := h.opts.OnEvent(ctx, inv); err != nil {
+	if err = h.opts.OnEvent(ctx, inv); err != nil {
 		h.reportError(fmt.Errorf("OnEvent: %w", err))
 		// 5xx → Mono retries; the key is released, not recorded, so the
 		// retry runs OnEvent again.

@@ -19,6 +19,9 @@ import (
 // testAccountID is data.account of testWebhookBody, a jar.
 const testAccountID = "GdIXP9tJybhRwW4yl457iw"
 
+// otherAccountID is an account the test events are not on.
+const otherAccountID = "other"
+
 type ctxKey struct{}
 
 func TestNewHandler_invalidAccounts(t *testing.T) {
@@ -49,6 +52,7 @@ func TestHandler_Accounts(t *testing.T) {
 			DedupClaim: countingClaims{store, &res.claims},
 			OnEvent: func(context.Context, *Response) error {
 				res.events++
+
 				return nil
 			},
 		}
@@ -66,17 +70,17 @@ func TestHandler_Accounts(t *testing.T) {
 	}
 
 	t.Run("listed account reaches OnEvent", func(t *testing.T) {
-		res, code := run(t, []string{"other", testAccountID}, true)
+		res, code := run(t, []string{otherAccountID, testAccountID}, true)
 		assert.Equal(t, http.StatusOK, code)
 		assert.Equal(t, result{events: 1, claims: 1}, res)
 	})
 	t.Run("other account is acked without the deduper", func(t *testing.T) {
-		res, code := run(t, []string{"other"}, true)
+		res, code := run(t, []string{otherAccountID}, true)
 		assert.Equal(t, http.StatusOK, code)
 		assert.Equal(t, result{others: 1}, res)
 	})
 	t.Run("other account without OnOtherAccount", func(t *testing.T) {
-		res, code := run(t, []string{"other"}, false)
+		res, code := run(t, []string{otherAccountID}, false)
 		assert.Equal(t, http.StatusOK, code)
 		assert.Equal(t, result{}, res)
 	})
@@ -92,10 +96,11 @@ func TestHandler_Accounts(t *testing.T) {
 			Accounts: ids,
 			OnEvent: func(context.Context, *Response) error {
 				events++
+
 				return nil
 			},
 		})
-		ids[0] = "other"
+		ids[0] = otherAccountID
 		h.ServeHTTP(httptest.NewRecorder(), validPOST())
 		assert.Equal(t, 1, events)
 	})
@@ -109,6 +114,7 @@ type countingClaims struct {
 
 func (c countingClaims) Claim(ctx context.Context, id string) (ClaimState, error) {
 	*c.n++
+
 	return c.sharedClaims.Claim(ctx, id)
 }
 
@@ -202,6 +208,7 @@ func TestHandler_EventTimeout(t *testing.T) {
 			OnError:      log.add,
 			OnEvent: func(ctx context.Context, _ *Response) error {
 				<-ctx.Done()
+
 				return ctx.Err()
 			},
 		})
@@ -220,6 +227,7 @@ func TestHandler_EventTimeout(t *testing.T) {
 		h, _ := newTestHandler(t, Options{OnEvent: func(ctx context.Context, _ *Response) error {
 			dl, _ := ctx.Deadline()
 			left = time.Until(dl)
+
 			return nil
 		}})
 		h.ServeHTTP(httptest.NewRecorder(), validPOST())

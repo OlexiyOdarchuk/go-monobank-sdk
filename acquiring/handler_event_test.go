@@ -112,6 +112,7 @@ func TestWebhookHandler_EventTimeout(t *testing.T) {
 			OnError:      log.add,
 			OnEvent: func(ctx context.Context, _ *InvoiceStatusResponse) error {
 				<-ctx.Done()
+
 				return ctx.Err()
 			},
 		})
@@ -133,6 +134,7 @@ func TestWebhookHandler_EventTimeout(t *testing.T) {
 			OnEvent: func(ctx context.Context, _ *InvoiceStatusResponse) error {
 				dl, _ := ctx.Deadline()
 				left = time.Until(dl)
+
 				return nil
 			},
 		})

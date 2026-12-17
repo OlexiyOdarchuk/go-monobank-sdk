@@ -595,7 +595,7 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 			h.releaseClaim(ctx, dedup, id)
 		}
 	}()
-	if err := h.opts.OnEvent(ctx, event); err != nil {
+	if err = h.opts.OnEvent(ctx, event); err != nil {
 		h.reportError(fmt.Errorf("OnEvent: %w", err))
 		// Non-200 → Mono retries (after 60 s and 600 s, then disables
 		// the webhook). The id is released, not recorded, so the retry

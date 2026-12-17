@@ -59,7 +59,7 @@ func TestBankRequestHandler_Accounts(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	ids[0] = "other" // the handler keeps its own copy
+	ids[0] = "x" // the handler keeps its own copy
 
 	post := func(body, sign string) int {
 		req := httptest.NewRequest(http.MethodPost, "/mono/corp", strings.NewReader(body))
@@ -131,6 +131,7 @@ func TestBankRequestHandler_EventTimeout(t *testing.T) {
 		EventTimeout: 20 * time.Millisecond,
 		OnRequest: func(ctx context.Context, _ []byte) error {
 			<-ctx.Done()
+
 			return ctx.Err()
 		},
 		OnError: func(err error) { reported = err },
