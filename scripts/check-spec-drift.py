@@ -7,9 +7,15 @@ delete endpoints ended up expecting HTTP 200 for an endpoint documented
 as 204. This script pins each spec by a content hash so the drift shows
 up as a failing job instead of a bug report.
 
-Three kinds of source:
+Four kinds of source:
 
   * a plain file (corp-api) — hashed as served;
+  * an OpenAPI document served as JSON (corporate) — parsed and
+    re-serialised canonically before hashing, so a change of key order
+    or whitespace on the server is not reported as drift. The
+    corporate page (corporate.html) stopped embedding the spec as
+    ReDoc state in 2026-12; the same spec is published as
+    corporate.json;
   * a ReDoc page, where the spec is embedded in the page — as
     `__redoc_state` (ReDoc 2) or `__redoc_definition` (Redoc 3). The
     HTML wrapper changes for reasons that have nothing to do with the
@@ -47,7 +53,7 @@ SOURCES = {
     "corp-api":   ("https://corp-api.monobank.ua/client-specification.yaml", "raw"),
     "personal":   ("https://api.monobank.ua/docs/index.html", "redoc"),
     "acquiring":  ("https://api.monobank.ua/docs/acquiring.html", "redoc"),
-    "corporate":  ("https://api.monobank.ua/docs/corporate.html", "redoc"),
+    "corporate":  ("https://api.monobank.ua/docs/corporate.json", "json"),
     "openbanking": ("https://ob.mono.bank/", "redoc"),
     "installment": ("https://monobank.ua/api-front/openapi/specs", "portal:chast"),
 }
@@ -105,7 +111,9 @@ def digest(name: str) -> tuple[str, str]:
     body = fetch(url)
     if kind == "raw":
         return hashlib.sha256(body).hexdigest(), ""
-    if kind.startswith("portal:"):
+    if kind == "json":
+        spec = json.loads(body)
+    elif kind.startswith("portal:"):
         spec = portal_spec(body, kind.split(":", 1)[1])
     else:
         spec = redoc_spec(body.decode("utf-8", "replace"))

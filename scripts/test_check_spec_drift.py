@@ -120,5 +120,30 @@ class SpecDriftTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
 
 
+class DigestTest(unittest.TestCase):
+    def digest(self, body: bytes) -> tuple[str, str]:
+        with (
+            mock.patch.object(drift, "SOURCES", {"doc": ("https://example.invalid/doc.json", "json")}),
+            mock.patch.object(drift, "fetch", lambda url: body),
+        ):
+            return drift.digest("doc")
+
+    def test_json_source_is_hashed_canonically(self):
+        compact = b'{"openapi":"3.0.3","info":{"version":"v261113"},"paths":{}}'
+        spaced = b'{\n  "paths": {},\n  "info": {"version": "v261113"},\n  "openapi": "3.0.3"\n}\n'
+        sha, version = self.digest(compact)
+        self.assertEqual(version, "v261113")
+        self.assertEqual(self.digest(spaced), (sha, version))
+
+    def test_json_source_change_changes_hash(self):
+        a, _ = self.digest(b'{"info":{"version":"v1"},"paths":{"/a":{}}}')
+        b, _ = self.digest(b'{"info":{"version":"v1"},"paths":{"/b":{}}}')
+        self.assertNotEqual(a, b)
+
+    def test_json_source_not_json(self):
+        with self.assertRaises(ValueError):
+            self.digest(b"<!DOCTYPE html><html></html>")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
