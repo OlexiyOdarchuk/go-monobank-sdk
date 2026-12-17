@@ -359,6 +359,12 @@
 
 ### Added
 
+- **`installment.ExtractPDF` дістає PDF із гарантійного листа.**
+  `GuaranteeLetterPDF` повертає лист як є, а пісочниця банку надсилає
+  його підписаним контейнером CMS SignedData (`.p7s`), який переглядач
+  PDF не відкриває. `ExtractPDF` повертає PDF із контейнера (DER або BER)
+  або сам лист, якщо це вже PDF. Підпис функція не перевіряє. Контейнер
+  без PDF (відокремлений підпис) чи пошкоджений — помилка.
 - **`acquiring.Client.CancelInvoicePartial` і `FinalizeInvoicePartial`**
   — часткове повернення і часткове списання холду. Сума обовʼязкова
   (`PartialCancelRequest.Amount`, `PartialFinalizeRequest.Amount`): на 0

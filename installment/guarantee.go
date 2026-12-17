@@ -8,8 +8,8 @@ import (
 // GuaranteeLetterPDF returns the guarantee letter for an order, as the
 // bank sent it: a PDF, or a CMS-signed PDF (a DER SignedData envelope
 // with the PDF inside). The envelope is not opened and its signature
-// is not verified. The invoice (number + date) in the request is
-// optional.
+// is not verified. [ExtractPDF] gets the PDF out of either. The invoice
+// (number + date) in the request is optional.
 //
 // A letter longer than [MaxPDFResponseBytes] is [ErrResponseTooLarge].
 // A 200 whose body begins like neither of the two, for example a
