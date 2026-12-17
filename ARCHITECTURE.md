@@ -15,7 +15,7 @@ monobank (root)        HTTP client: options, retries, rate limits, errors    aut
 auth                   Authorizer interface, personal token, corporate ECDSA  internal
 
 bank                   rates, bank key, models of personal and corporate     monobank, internal
-personal               Personal Open API (X-Token)                           monobank, auth, bank
+personal               Personal Open API (X-Token)                           monobank, auth, bank, internal
 corporate              Corporate Open API (signed requests), monoKEP         monobank, auth, bank, internal
 business               corp-api for legal entities (X-Token, own host)       monobank, internal
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
@@ -27,6 +27,7 @@ internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/keylock       per-key lock for webhook deduplication                -
 internal/redact        masking rules; masked text for fmt and error chains   -
+internal/webhookurl    checks the address given to SetWebHook                -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -142,6 +143,11 @@ wait between their own requests, because the bank allows one statement call a mi
   contain an account id.
 
 ## Webhooks and callbacks
+
+`personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
+they send it (`internal/webhookurl`): an empty one is sent as is, any other has to be
+https, or http on loopback, without userinfo or a fragment. A refusal is a sentinel error
+whose text does not contain the address, because its path may hold a secret.
 
 Each API signs differently, so each verifier lives with its API:
 
