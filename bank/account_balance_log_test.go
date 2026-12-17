@@ -39,7 +39,7 @@ func TestAccount_BalanceInLogs(t *testing.T) {
 		{"decoded with zero balance", func(t *testing.T) bank.Account { return decode(t, `,"balance":0`) }, "0.00 UAH"},
 		{"decoded with balance", func(t *testing.T) bank.Account { return decode(t, `,"balance":12345`) }, "123.45 UAH"},
 		{"built with balance", func(*testing.T) bank.Account { return built(money.New(12345, currency.UAH)) }, "123.45 UAH"},
-		{"built with zero balance", func(*testing.T) bank.Account { return built(money.New(0, currency.UAH)) }, "0.00 UAH"},
+		{"built with zero balance", func(*testing.T) bank.Account { return built(money.New(0, currency.UAH)) }, ""},
 		{"decoded without balance, then set", func(t *testing.T) bank.Account {
 			a := decode(t, "")
 			a.Balance = money.New(12345, currency.UAH)
@@ -87,4 +87,16 @@ func TestAccount_BalanceInLogs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Logging must not need state that JSON does not carry.
+func TestAccount_DecodedWithoutBalanceEqualsLiteral(t *testing.T) {
+	var got bank.Account
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"acc-1","currencyCode":980}`), &got))
+	assert.Equal(t, bank.Account{
+		AccountID:   "acc-1",
+		Currency:    currency.UAH,
+		Balance:     money.New(0, currency.UAH),
+		CreditLimit: money.New(0, currency.UAH),
+	}, got)
 }

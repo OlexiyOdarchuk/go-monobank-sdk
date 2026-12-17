@@ -140,8 +140,9 @@ func (m ManagedClient) LogValue() slog.Value {
 func (m ManagedClient) Format(f fmt.State, verb rune) { redact.Format(f, verb, m.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for a single Account, hiding
-// the IBAN and card masks. An account decoded from a response without
-// balance is logged without one, rather than as a zero balance.
+// the IBAN and card masks. A zero Balance is logged only when
+// [Account.HasBalance] is set, so an account from a response without
+// balance does not read as an empty one.
 func (a Account) LogValue() slog.Value {
 	masks := make([]string, len(a.CardMasks))
 	for i, m := range a.CardMasks {
@@ -155,7 +156,7 @@ func (a Account) LogValue() slog.Value {
 		slog.Any("cardMasks", masks),
 	}
 	// Not HasBalance alone: an Account built in code has it false too.
-	if !a.balanceAbsent || a.HasBalance || a.Balance.Minor != 0 {
+	if a.HasBalance || a.Balance.Minor != 0 {
 		attrs = append(attrs, slog.String("balance", a.Balance.String()))
 	}
 
@@ -258,18 +259,14 @@ type Account struct {
 	// encoding an Account always writes "balance" and "creditLimit"
 	// (0 when absent), so decoding it again sets both to true. An
 	// account decoded from a response that carried the amounts has
-	// them true, and one decoded from a response without balance
-	// remembers that for logging, so comparing either with
-	// reflect.DeepEqual or assert.Equal against an Account literal
+	// them true, so comparing it with reflect.DeepEqual or
+	// assert.Equal against an Account literal that does not set them
 	// fails.
 	HasBalance bool `json:"-"`
 	// HasCreditLimit reports whether the response carried creditLimit.
 	// Set by UnmarshalJSON; not part of the wire format. See
 	// HasBalance for the JSON round trip and equality.
 	HasCreditLimit bool `json:"-"`
-	// balanceAbsent is set by UnmarshalJSON when the response carried
-	// no balance. It tells such an account from one built in code.
-	balanceAbsent bool
 }
 
 // UnmarshalJSON decodes Account, records whether balance and
@@ -288,7 +285,6 @@ func (a *Account) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*a = Account(r.raw)
-	a.balanceAbsent = r.Balance == nil
 	if r.Balance != nil {
 		a.Balance.Minor = *r.Balance
 		a.HasBalance = true
