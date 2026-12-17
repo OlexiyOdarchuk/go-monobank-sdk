@@ -170,9 +170,15 @@ func TestIntegrationReceipt(t *testing.T) {
 		t.Skip("run with -v: the test prints a payment page and waits until it is paid")
 	}
 
-	// Well under go test's own 10-minute timeout, which would end the
-	// run without the refund.
-	const wait = 5 * time.Minute
+	// When go test's -timeout expires, the binary dies without running
+	// the cleanup that refunds, so the wait ends a minute before that.
+	wait := 5 * time.Minute
+	if deadline, ok := t.Deadline(); ok {
+		wait = min(wait, time.Until(deadline)-time.Minute)
+	}
+	if wait < time.Minute {
+		t.Skip("-timeout leaves too little time to pay the invoice and refund it; raise it")
+	}
 
 	inv, err := cli.CreateInvoice(liveContext(t), &acquiring.CreateInvoiceRequest{
 		Amount:           100,

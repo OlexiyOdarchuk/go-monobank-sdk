@@ -142,7 +142,7 @@ func (c *Client) guardReceipt() error {
 	}
 
 	return &testModeError{
-		method:  "Receipt", //nolint:goconst // the same word in other tests is not this constant
+		method:  "Receipt", //nolint:goconst // a method name in a message; the other "Receipt" strings are test names
 		why:     "monobank does not support invoice/receipt with a test token",
 		how:     "mock the call with monobanktest, or pay a small invoice with a production token and refund it (live test, refund opt-in)",
 		section: "#receipts",
