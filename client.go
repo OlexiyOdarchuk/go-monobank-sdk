@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // Client-level errors.
@@ -282,7 +283,17 @@ func (c *Client) SetBaseURL(uri string) {
 		// Preserve the first option error; subsequent failures are
 		// silenced so a later good SetBaseURL can recover state.
 		if c.optErr == nil {
-			c.optErr = fmt.Errorf("%w: %v", ErrInvalidURL, err)
+			// The parse error quotes uri, which may hold userinfo or a
+			// secret path; only its scheme and host are shown. The
+			// *url.Error may quote it in another form than uri.
+			var pairs []string
+			for _, raw := range append([]string{uri}, redact.URLErrorURLs(err)...) {
+				if raw != "" {
+					pairs = append(pairs, raw, redact.URL(raw))
+				}
+			}
+			scrubbed := redact.Error(err, strings.NewReplacer(pairs...).Replace)
+			c.optErr = fmt.Errorf("%w: %v", ErrInvalidURL, scrubbed)
 		}
 		return
 	}

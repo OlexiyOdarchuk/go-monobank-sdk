@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 const defaultBaseURL = "https://api.monobank.ua"
@@ -256,7 +257,7 @@ func WithResponseHook(fn func(*http.Response, error)) Option {
 func WithBaseURL(uri string) Option {
 	return func(c *Client) {
 		if isInsecureBaseURL(uri) && !c.allowInsecureBaseURL {
-			c.optErr = fmt.Errorf("%w: got %q", ErrInsecureBaseURL, uri)
+			c.optErr = fmt.Errorf("%w: got %q", ErrInsecureBaseURL, redact.URL(uri))
 			return
 		}
 		c.SetBaseURL(uri)
