@@ -77,7 +77,9 @@ func NewDate(t time.Time) Date {
 }
 
 // Time returns midnight UTC of the date, or the zero time for the zero
-// Date.
+// Date. Read the day with [Date.String], or from Time().UTC(); do not
+// convert the result to another zone: in any zone west of UTC,
+// midnight UTC is still the previous day.
 func (d Date) Time() time.Time {
 	if d.IsZero() {
 		return time.Time{}
