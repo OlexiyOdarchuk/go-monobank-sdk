@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -259,11 +258,10 @@ func (f *Filter) readField(name string, v any) error {
 			return fieldError(name, expectDirection)
 		}
 	case "minAmount", "maxAmount":
-		u, ok := unsignedInt(v, math.MaxInt64)
+		n, ok := nonNegativeInt(v)
 		if !ok {
 			return fieldError(name, expectAmount)
 		}
-		n := int64(u)
 		if name == "minAmount" {
 			f.MinAmount = &n
 		} else {
@@ -271,7 +269,7 @@ func (f *Filter) readField(name string, v any) error {
 		}
 	case "currencyCodes":
 		codes, err := readList(name, v, expectCurrencies, func(e any) (currency.Code, bool) {
-			u, ok := unsignedInt(e, maxCurrencyCode)
+			u, ok := smallInt(e, maxCurrencyCode)
 			return currency.Code(u), ok
 		})
 		if err != nil {
@@ -338,12 +336,12 @@ func readMCCEntry(v any) (MCCRange, bool) {
 		if len(pair) != 2 {
 			return MCCRange{}, false
 		}
-		from, ok1 := unsignedInt(pair[0], maxMCC)
-		to, ok2 := unsignedInt(pair[1], maxMCC)
+		from, ok1 := smallInt(pair[0], maxMCC)
+		to, ok2 := smallInt(pair[1], maxMCC)
 
 		return MCCRange{From: mcc.Code(from), To: mcc.Code(to)}, ok1 && ok2
 	}
-	code, ok := unsignedInt(v, maxMCC)
+	code, ok := smallInt(v, maxMCC)
 
 	return MCCRange{From: mcc.Code(code), To: mcc.Code(code)}, ok
 }

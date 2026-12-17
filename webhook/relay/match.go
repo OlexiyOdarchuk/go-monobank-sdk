@@ -87,11 +87,9 @@ func readEvent(body []byte) (e event, ok bool) {
 		case "amount":
 			e.amount, e.hasAmount = signedInt(v)
 		case "currencyCode":
-			u, ok := unsignedInt(v, math.MaxUint16)
-			e.currency, e.hasCurrency = uint16(u), ok
+			e.currency, e.hasCurrency = smallInt(v, math.MaxUint16)
 		case "mcc":
-			u, ok := unsignedInt(v, math.MaxUint16)
-			e.mcc, e.hasMCC = uint16(u), ok
+			e.mcc, e.hasMCC = smallInt(v, math.MaxUint16)
 		case "hold":
 			e.hold, e.hasHold = v.(bool)
 		}

@@ -151,19 +151,31 @@ func (obj jsonObject) member(key string) (value any, found, single bool) {
 	return value, found, true
 }
 
-// unsignedInt reads v as an integer from 0 to limit, written without a
-// sign, fraction or exponent.
-func unsignedInt(v any, limit uint64) (uint64, bool) {
+// nonNegativeInt reads v as an int64 from 0 to math.MaxInt64, written
+// without a sign, fraction or exponent.
+func nonNegativeInt(v any) (int64, bool) {
 	n, ok := v.(json.Number)
 	if !ok || !allDigits(string(n)) {
 		return 0, false
 	}
-	u, err := strconv.ParseUint(string(n), 10, 64)
-	if err != nil || u > limit {
+	i, err := strconv.ParseInt(string(n), 10, 64)
+
+	return i, err == nil
+}
+
+// smallInt reads v as an integer from 0 to limit, written without a sign,
+// fraction or exponent. Codes on the wire fit 16 bits in monobank-rs.
+func smallInt(v any, limit uint16) (uint16, bool) {
+	n, ok := v.(json.Number)
+	if !ok || !allDigits(string(n)) {
+		return 0, false
+	}
+	u, err := strconv.ParseUint(string(n), 10, 16)
+	if err != nil || u > uint64(limit) {
 		return 0, false
 	}
 
-	return u, true
+	return uint16(u), true
 }
 
 // signedInt reads v as an int64 written without a fraction or exponent.
