@@ -15,9 +15,10 @@
 //
 // There is no token. The caller is authenticated by the QWAC
 // certificate it presents in the TLS handshake, so every request must
-// go out over a mutually-authenticated connection. Build the
-// transport with [NewMTLSHTTPClient] (or
-// [NewMTLSHTTPClientFromFiles]) and hand it to the client via
+// go out over a mutually-authenticated connection. Build the client
+// with [NewMTLS], which takes the certificate as an argument, or build
+// the transport with [NewMTLSHTTPClient] (or
+// [NewMTLSHTTPClientFromFiles]) and hand it to [New] via
 // [monobank.WithHTTPClient]. Without a valid QWAC the bank is
 // expected to drop the connection during the handshake, which
 // surfaces as a transport error rather than an HTTP status. The spec
@@ -188,19 +189,30 @@ type Client struct {
 
 // New returns a [Client] aimed at [BaseURLProduction].
 //
-// Authentication happens in the TLS handshake, so the one option that
-// is not optional is the transport:
+// New does not require a client certificate, because the
+// test-certificate desk ([Client.RequestTestCertificate],
+// [Client.TestCertificateStatus]) is served without one. Every other
+// operation authenticates in the TLS handshake: without a transport
+// that presents the QWAC, the first such call fails there. For those
+// operations prefer [NewMTLS], which takes the certificate as an
+// argument. Use New with a transport of your own when you need to wrap
+// it:
 //
 //	httpCli, err := openbanking.NewMTLSHTTPClientFromFiles(
 //		"qwac.pem", "qwac.key", "")
 //	if err != nil {
 //		return err
 //	}
+//	httpCli.Transport = myMiddleware{next: httpCli.Transport}
 //	cli := openbanking.New(
 //		monobank.WithBaseURL(openbanking.BaseURLStage),
 //		monobank.WithHTTPClient(httpCli),
 //	)
 //	defer cli.Close()
+//
+// Without [monobank.WithHTTPClient] the client uses the shared
+// default: [http.DefaultTransport] and a 60-second timeout per
+// attempt.
 //
 // Extra options are forwarded to [monobank.New]. The default
 // authorizer is [RequestIDAuth]; replace it via [monobank.WithAuth]
@@ -212,6 +224,36 @@ func New(opts ...monobank.Option) *Client {
 	}
 
 	return &Client{c: monobank.New(append(base, opts...)...)}
+}
+
+// NewMTLS returns a [Client] aimed at [BaseURLProduction] that presents
+// the QWAC of cfg in every TLS handshake. The transport is the one
+// [NewMTLSHTTPClient] builds, with its timeout; the errors are its
+// errors, so a missing certificate is [ErrNoClientCert] here rather
+// than a failed handshake on the first call.
+//
+//	cli, err := openbanking.NewMTLS(openbanking.MTLSConfig{
+//		CertPEM: certPEM,
+//		KeyPEM:  keyPEM,
+//	}, monobank.WithBaseURL(openbanking.BaseURLStage))
+//	if err != nil {
+//		return err
+//	}
+//	defer cli.Close()
+//
+// opts are applied after the transport, as by [New]. So
+// [monobank.WithHTTPClient], [monobank.WithHTTPDoer] and
+// [monobank.WithRoundTripper] among them replace the transport that
+// carries the certificate; to wrap it, build it with
+// [NewMTLSHTTPClient] and use [New]. Hooks, retries and the other
+// options do not touch the transport.
+func NewMTLS(cfg MTLSConfig, opts ...monobank.Option) (*Client, error) {
+	httpCli, err := NewMTLSHTTPClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	return New(append([]monobank.Option{monobank.WithHTTPClient(httpCli)}, opts...)...), nil
 }
 
 // Close releases the client's background resources (see
