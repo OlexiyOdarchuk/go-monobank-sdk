@@ -48,22 +48,28 @@ type CallbackHandlerOptions struct {
 	// states come only from [Client.OrderState].
 	//
 	// Match OrderID against the orders this store created: the order_id
-	// of [Client.CreateOrder], or the id of a QR cart. The body carries
-	// no time, so it says what the order's state was when the bank sent
-	// it: hand over goods on the state [Client.ConfirmOrder] returns, or
-	// for a QR cart the one [Client.OrderState] returns, and let the
-	// callback start that check. Slow work, such as that request, belongs
-	// in a queue.
+	// of [Client.CreateOrder], or the id of a QR cart. Take a callback as
+	// a hint and read the order's state with [Client.OrderState] before
+	// acting: the body carries no time, so it says what the state was
+	// when the bank sent it. As the spec's flow has it, when OrderState
+	// answers IN_PROCESS/WAITING_FOR_STORE_CONFIRM, hand over the goods,
+	// then call [Client.ConfirmOrder]; a QR cart is confirmed without
+	// that call, and its SUCCESS/ACTIVE is when to hand over. Record the
+	// handover once per order_id, so a callback that comes again does
+	// not hand over the goods a second time. When ConfirmOrder fails,
+	// keep the order and check it with OrderState again, as its godoc
+	// says. Slow work, such as these requests, belongs in a queue.
 	//
-	// Deduplicate before acting, by order_id, state and order_sub_state:
-	// the whole body. Take that key atomically, for example with SQL
-	// INSERT … ON CONFLICT DO NOTHING or Redis SET NX, in a persistent
-	// store, and act only if this call took it. Within this handler,
-	// callbacks of one order_id run OnEvent one at a time; one that
-	// waits and whose request ends meanwhile is answered 503 (and
-	// OnError is called). This does not extend across processes: with
-	// several replicas, two of them can run OnEvent for the same order at
-	// once.
+	// Deduplicate by order_id, state and order_sub_state: the whole
+	// body. Keep the key in a persistent store, and record it together
+	// with the work, in the same transaction, or delete it when the work
+	// fails and return the error. A key that stays recorded after a
+	// failure answers the next callback with the same body 200 without
+	// handling it. Within this handler, callbacks of one order_id run
+	// OnEvent one at a time; one that waits and whose request ends
+	// meanwhile is answered 503 (and OnError is called). This does not
+	// extend across processes: with several replicas, two of them can
+	// run OnEvent for the same order at once.
 	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, info *OrderStateInfo) error

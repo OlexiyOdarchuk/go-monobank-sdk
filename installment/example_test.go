@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 )
@@ -75,9 +76,10 @@ func ExampleClient_VerifyCallback() {
 }
 
 // A ready handler does the same: it verifies the signature over the raw
-// body, parses it and passes it to OnEvent. OnEvent here only records the
-// order for a worker, which confirms it with the bank before the goods
-// are handed over; the callback is answered at once.
+// body, parses it and passes it to OnEvent. OnEvent here only queues the
+// order for a worker and the callback is answered at once. The worker
+// reads the state from the bank, hands over the goods once per order,
+// then confirms the order, as the spec's flow has it.
 func ExampleNewCallbackHandler() {
 	cli, err := installment.New(
 		os.Getenv("CHAST_STORE_ID"),
@@ -87,15 +89,17 @@ func ExampleNewCallbackHandler() {
 		log.Fatal(err)
 	}
 
-	toConfirm := make(chan string, 100)
+	toCheck := make(chan string, 100)
 	h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
 		Client: cli,
 		OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
+			// An application also checks that info.OrderID is one of
+			// its own orders.
 			if info.OrderSubState != installment.SubWaitingForStoreConfirm {
 				return nil
 			}
 			select {
-			case toConfirm <- info.OrderID:
+			case toCheck <- info.OrderID:
 				return nil
 			case <-ctx.Done():
 				return ctx.Err()
@@ -108,18 +112,38 @@ func ExampleNewCallbackHandler() {
 	}
 	http.Handle("POST /installment/callback", h)
 
+	checkLater := func(orderID string) {
+		time.AfterFunc(time.Minute, func() { toCheck <- orderID })
+	}
+	// handedOver records the orders whose goods were handed over. An
+	// application keeps it in its database, with the order.
+	handedOver := make(map[string]bool)
+
 	go func() {
-		for orderID := range toConfirm {
-			// The bank's answer, not the callback, says whether the order
-			// is now active.
-			state, err := cli.ConfirmOrder(context.Background(), orderID)
+		ctx := context.Background()
+		for orderID := range toCheck {
+			// The bank, not the callback, says whether the order still
+			// waits for the store.
+			state, err := cli.OrderState(ctx, orderID)
 			if err != nil {
 				log.Print(err)
+				checkLater(orderID)
 
 				continue
 			}
-			if state.State.IsSuccess() {
-				log.Printf("order %s is active: hand over the goods", orderID)
+			if state.State != installment.StateInProcess ||
+				state.OrderSubState != installment.SubWaitingForStoreConfirm {
+				continue // confirmed already, or failed
+			}
+			if !handedOver[orderID] {
+				handedOver[orderID] = true
+				log.Printf("order %s: hand over the goods", orderID)
+			}
+			if _, err := cli.ConfirmOrder(ctx, orderID); err != nil {
+				// The plan may be active already: OrderState tells on
+				// the next check.
+				log.Print(err)
+				checkLater(orderID)
 			}
 		}
 	}()
