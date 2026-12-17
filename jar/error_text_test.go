@@ -35,12 +35,18 @@ func TestAPIErrorTextWithoutBody(t *testing.T) {
 
 const longJarID = "5fZbC1qYUsJk2dVr8WqTgN7aX3hMpLe"
 
-func TestTransportErrorOmitsJarID(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	base := srv.URL
-	srv.Close() // connection refused from now on
+// refuseConn fails every request the way dialing a closed port does. It
+// opens no socket: the port of a closed httptest.Server can be taken by
+// another test's server before the request is sent.
+var refuseConn = roundTripFunc(func(*http.Request) (*http.Response, error) {
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+})
 
-	c, err := jar.New(jar.WithAPIBaseURL(base))
+func TestTransportErrorOmitsJarID(t *testing.T) {
+	c, err := jar.New(
+		jar.WithAPIBaseURL("https://jar.example"),
+		jar.WithHTTPClient(&http.Client{Transport: refuseConn}),
+	)
 	require.NoError(t, err)
 	_, err = c.ByLongID(context.Background(), longJarID)
 	require.Error(t, err)
@@ -120,23 +126,24 @@ func TestUnparsableBaseURLErrorMasksURL(t *testing.T) {
 }
 
 func TestTransportErrorMasksBaseURL(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	host := strings.TrimPrefix(srv.URL, "http://")
-	srv.Close() // connection refused from now on
-	base := "http://" + baseUser + ":" + basePass + "@" + host
+	const host = "jar.example"
+	base := "https://" + baseUser + ":" + basePass + "@" + host
 
-	c, err := jar.New(jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base))
+	c, err := jar.New(
+		jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base),
+		jar.WithHTTPClient(&http.Client{Transport: refuseConn}),
+	)
 	require.NoError(t, err)
 
 	_, err = c.ByLongID(context.Background(), longJarID)
 	assertNoUserinfo(t, err)
-	assert.Contains(t, err.Error(), "http://"+host+"/bank/jar/***")
+	assert.Contains(t, err.Error(), "https://"+host+"/bank/jar/***")
 	var opErr *net.OpError
 	assert.ErrorAs(t, err, &opErr, "the cause stays reachable")
 
 	_, err = c.ByShortID(context.Background(), "client-id")
 	assertNoUserinfo(t, err)
-	assert.Contains(t, err.Error(), "http://"+host+"/api/handler")
+	assert.Contains(t, err.Error(), "https://"+host+"/api/handler")
 	var ue *url.Error
 	require.ErrorAs(t, err, &ue)
 	assert.ErrorAs(t, err, &opErr, "the cause stays reachable")
@@ -192,17 +199,14 @@ func TestTransportErrorTextMasksURL(t *testing.T) {
 }
 
 func TestNestedURLErrorMasksURL(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	upstream := strings.TrimPrefix(srv.URL, "http://")
-	srv.Close() // connection refused from now on
 	// The transport forwards the request to another host with another
 	// http.Client, so the chain holds two *url.Error.
 	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		fwd := r.Clone(r.Context())
-		fwd.URL.Host = upstream
+		fwd.URL.Host = "upstream.example"
 		fwd.Host = ""
 		fwd.RequestURI = ""
-		return (&http.Client{}).Do(fwd)
+		return (&http.Client{Transport: refuseConn}).Do(fwd)
 	})
 	base := "http://" + baseUser + ":" + basePass + "@127.0.0.1:1"
 	c, err := jar.New(
