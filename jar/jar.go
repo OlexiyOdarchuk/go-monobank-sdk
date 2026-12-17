@@ -48,9 +48,11 @@ const (
 )
 
 // ErrNotFound indicates the jar does not exist or the ID is invalid:
-// a 404, a 400 with errCode DEFAULT_ERROR and errText "invalid alias"
-// (api.monobank.ua), or a 200 with errCode 7014 (send.monobank.ua).
-// For the last two the error also wraps the [*APIError].
+// a 404, or a 400 with errCode DEFAULT_ERROR and errText "invalid
+// alias" from api.monobank.ua, where the error also wraps the
+// [*APIError]. A missing short id is not ErrNotFound: send.monobank.ua
+// currently answers it with a 200 and errCode 7014, whose text it also
+// uses for a temporary failure; see [Client.ByShortID].
 var ErrNotFound = errors.New("jar: not found")
 
 // ErrEmptyJarID indicates that an empty longJarID was passed to
@@ -410,7 +412,10 @@ type shortIDRequest struct {
 //
 // A 200 answer with a non-empty errCode, or without any of extJarId,
 // longJarId, jarAmount and jarGoal, is not returned as a jar: the error
-// wraps an [*APIError] with StatusCode 200.
+// wraps an [*APIError] with StatusCode 200. A clientId with no jar
+// currently comes back that way, with ErrCode "7014", not as
+// [ErrNotFound]: the bank words 7014 as a temporary error ("try again
+// later"), so it cannot be told from a real failure.
 func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, error) {
 	if clientID == "" {
 		return nil, ErrEmptyClientID

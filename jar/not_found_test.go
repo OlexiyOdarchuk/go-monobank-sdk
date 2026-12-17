@@ -14,7 +14,7 @@ import (
 )
 
 // Bodies as the live API sent them on 2026-12-17 for a jar that does
-// not exist.
+// not exist. Only the first one is reported as jar.ErrNotFound.
 const (
 	invalidAliasBody = `{"errCode":"DEFAULT_ERROR","errText":"invalid alias"}`
 	errCode7014Body  = `{"errCode":"7014","errText":"Вибачте, виникла непередбачена помилка. Спробуйте повторити операцію пізніше."}`
@@ -54,10 +54,11 @@ func TestNotFoundAnswers(t *testing.T) {
 		notFound bool
 	}{
 		{"ByLongID invalid alias", byLongID, http.StatusBadRequest, invalidAliasBody, true},
-		{"ByShortID errCode 7014", byShortID, http.StatusOK, errCode7014Body, true},
 		{"ByLongID other DEFAULT_ERROR", byLongID, http.StatusBadRequest, `{"errCode":"DEFAULT_ERROR","errText":"bad request"}`, false},
 		{"ByLongID other 400", byLongID, http.StatusBadRequest, `{"errCode":"OTHER","errText":"invalid alias"}`, false},
 		{"ByLongID invalid alias with 500", byLongID, http.StatusInternalServerError, invalidAliasBody, false},
+		// Generic "try again later" text: may be a temporary failure.
+		{"ByShortID errCode 7014", byShortID, http.StatusOK, errCode7014Body, false},
 		{"ByShortID other errCode", byShortID, http.StatusOK, `{"errCode":"7015","errText":"x"}`, false},
 		{"ByShortID 7014 with 400", byShortID, http.StatusBadRequest, errCode7014Body, false},
 	} {

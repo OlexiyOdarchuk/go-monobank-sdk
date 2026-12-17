@@ -17,6 +17,10 @@ func ExampleClient_ByLongID() {
 
 	info, err := cli.ByLongID(context.Background(), "5fX1aB7Y8z")
 	if err != nil {
+		if errors.Is(err, jar.ErrNotFound) {
+			fmt.Println("банки не існує")
+			return
+		}
 		log.Fatal(err)
 	}
 	fmt.Printf("%s — %d/%d UAH\n", info.Title, info.Amount, info.Goal)
@@ -32,8 +36,11 @@ func ExampleClient_ByShortID() {
 
 	short, err := cli.ByShortID(context.Background(), "abc123")
 	if err != nil {
-		if errors.Is(err, jar.ErrNotFound) {
-			fmt.Println("банка не існує")
+		// A clientId with no jar comes back as errCode 7014, which the
+		// bank also uses for a temporary failure.
+		var apiErr *jar.APIError
+		if errors.As(err, &apiErr) && apiErr.ErrCode == "7014" {
+			fmt.Println("банки немає або сервіс тимчасово недоступний")
 			return
 		}
 		log.Fatal(err)

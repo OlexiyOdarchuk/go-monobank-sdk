@@ -13,13 +13,15 @@
   `is not a valid amount`,** а не `has more than 2 fractional digits`.
   `currency.Parse("+980")` більше не приймає код зі знаком: цифровий код
   ISO 4217 складається лише з цифр.
-- **`jar.ErrNotFound` спрацьовує для банки, якої не існує.** Справжній
-  API відповідає на таку банку не 404: `api.monobank.ua` — 400 з
-  `errCode` `DEFAULT_ERROR` і `errText` `invalid alias`, а
-  `send.monobank.ua` — 200 з `errCode` `7014`. Тепер для обох
+- **`jar.ErrNotFound` спрацьовує в `ByLongID` для банки, якої не
+  існує.** `api.monobank.ua` відповідає на таку банку не 404, а 400 з
+  `errCode` `DEFAULT_ERROR` і `errText` `invalid alias`. Тепер для неї
   `errors.Is(err, jar.ErrNotFound)` істинне, а `errors.As` до
-  `*jar.APIError`, як і раніше, дає відповідь банку. Інші 400 та інші
-  `errCode` не змінилися.
+  `*jar.APIError`, як і раніше, дає відповідь банку. Інші 400 не
+  змінилися. `ByShortID` для короткого id без банки й далі повертає
+  `*jar.APIError` з `ErrCode == "7014"`, а не `ErrNotFound`: цей код банк
+  описує як тимчасову помилку («спробуйте пізніше»), і відрізнити
+  відсутню банку від збою за ним не можна.
 
 ### Changed
 
