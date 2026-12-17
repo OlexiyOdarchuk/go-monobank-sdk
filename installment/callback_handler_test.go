@@ -127,8 +127,12 @@ func TestCallbackHandler_unsignedOrBadSignatureIs401(t *testing.T) {
 			var log errorLog
 			ran := false
 			h, err := NewCallbackHandler(CallbackHandlerOptions{
-				Client:  cbClient(t),
-				OnEvent: func(context.Context, *OrderStateInfo) error { ran = true; return nil },
+				Client: cbClient(t),
+				OnEvent: func(context.Context, *OrderStateInfo) error {
+					ran = true
+
+					return nil
+				},
 				OnError: log.add,
 			})
 			require.NoError(t, err)
@@ -148,8 +152,12 @@ func TestCallbackHandler_tooLargeBodyIs413(t *testing.T) {
 	var log errorLog
 	ran := false
 	h, err := NewCallbackHandler(CallbackHandlerOptions{
-		Client:       cbClient(t),
-		OnEvent:      func(context.Context, *OrderStateInfo) error { ran = true; return nil },
+		Client: cbClient(t),
+		OnEvent: func(context.Context, *OrderStateInfo) error {
+			ran = true
+
+			return nil
+		},
 		OnError:      log.add,
 		MaxBodyBytes: int64(len(cbBody) - 1),
 	})
@@ -221,8 +229,12 @@ func TestCallbackHandler_signedBodyThatIsNoCallbackIs400(t *testing.T) {
 			var log errorLog
 			ran := false
 			h, err := NewCallbackHandler(CallbackHandlerOptions{
-				Client:  c,
-				OnEvent: func(context.Context, *OrderStateInfo) error { ran = true; return nil },
+				Client: c,
+				OnEvent: func(context.Context, *OrderStateInfo) error {
+					ran = true
+
+					return nil
+				},
 				OnError: log.add,
 			})
 			require.NoError(t, err)
@@ -248,7 +260,7 @@ func TestCallbackHandler_otherMethodsAre405(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut} {
-		rec := serve(h, httptest.NewRequest(method, "/installment/callback", nil))
+		rec := serve(h, httptest.NewRequest(method, "/installment/callback", http.NoBody))
 		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code, method)
 	}
 }

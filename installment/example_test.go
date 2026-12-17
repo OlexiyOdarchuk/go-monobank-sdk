@@ -115,6 +115,7 @@ func ExampleNewCallbackHandler() {
 			state, err := cli.ConfirmOrder(context.Background(), orderID)
 			if err != nil {
 				log.Print(err)
+
 				continue
 			}
 			if state.State.IsSuccess() {

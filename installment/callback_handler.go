@@ -208,8 +208,8 @@ func (h *CallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
-	if err := h.opts.Client.VerifyCallback(body, sign); err != nil {
-		h.reportError(fmt.Errorf("installment: rejected callback: %w", err))
+	if verr := h.opts.Client.VerifyCallback(body, sign); verr != nil {
+		h.reportError(fmt.Errorf("installment: rejected callback: %w", verr))
 		http.Error(w, "bad signature", http.StatusUnauthorized)
 
 		return
