@@ -53,6 +53,8 @@ func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
 	if l := r.URL.Query().Get("limit"); l != "" {
 		limit, _ = strconv.Atoi(l)
 	}
+	// A bank that caps the page at the spec's maximum.
+	limit = min(limit, StatementMaxLimit)
 	if d := r.URL.Query().Get("direction"); d != string(StatementDown) {
 		b.t.Errorf("direction = %q, want DOWN", d)
 	}
@@ -312,6 +314,22 @@ func TestStatementAll_subSecondBounds(t *testing.T) {
 		require.Empty(t, got.errs)
 		assert.ElementsMatch(t, ids(bank.rows), got.ids)
 	})
+}
+
+// A pageSize above the spec's maximum is capped: a bank that answers
+// with at most 500 rows would otherwise look like it had sent the last
+// page, and the iterator stopped early without an error.
+func TestStatementAll_pageSizeAboveMaximum(t *testing.T) {
+	bank := newFakeBank(t, spread("op", t0, 700))
+	c := bank.client(t)
+
+	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+1000, 0), 1000), true)
+
+	require.Empty(t, got.errs)
+	assert.Equal(t, ids(bank.rows), got.ids)
+	for _, req := range bank.requests() {
+		assert.LessOrEqual(t, req[2], int64(StatementMaxLimit), "limit sent")
+	}
 }
 
 func TestStatement_sameSecondBoundsRefused(t *testing.T) {

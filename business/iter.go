@@ -47,8 +47,10 @@ func (c *Client) ContactsAll(ctx context.Context, pageSize int) iter.Seq2[Contac
 
 // StatementAll lazily paginates operations within [from, to] on
 // account, pulling pages via [Client.Statement] with pageSize (0 → API
-// default). If to is zero, the window ends at the moment each range
-// over the iterator starts.
+// default). A pageSize above [StatementMaxLimit] is sent as
+// StatementMaxLimit: a bank that caps the page there would otherwise
+// seem to have sent the last page. If to is zero, the window ends at
+// the moment each range over the iterator starts.
 //
 //	for op, err := range cli.StatementAll(ctx, "acc-1", from, time.Time{}, 500) {
 //	    if err != nil { return err }
@@ -98,9 +100,9 @@ func (c *Client) StatementAll(ctx context.Context, account string, from, to time
 				_ = yield(StatementItem{}, err)
 				return
 			}
-			limit := pageSize
+			limit := min(pageSize, StatementMaxLimit)
 			if maxed {
-				limit = max(pageSize, StatementMaxLimit)
+				limit = StatementMaxLimit
 			}
 			maxed = false
 			// The API refuses from == to. A one-second window is asked
