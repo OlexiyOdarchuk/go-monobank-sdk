@@ -26,7 +26,8 @@ func Check(raw string, invalid, insecure error) error {
 	if err != nil {
 		return fmt.Errorf("%w: it cannot be parsed", invalid)
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
+	secure := u.Scheme == "https"
+	if !secure && u.Scheme != "http" {
 		return fmt.Errorf("%w: the scheme must be https", invalid)
 	}
 	host := u.Hostname()
@@ -40,7 +41,7 @@ func Check(raw string, invalid, insecure error) error {
 	if strings.Contains(raw, "#") {
 		return fmt.Errorf("%w: a fragment is not allowed", invalid)
 	}
-	if u.Scheme == "http" && !isLoopback(host) {
+	if !secure && !isLoopback(host) {
 		return insecure
 	}
 

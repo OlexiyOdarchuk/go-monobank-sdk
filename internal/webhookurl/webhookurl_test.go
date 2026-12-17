@@ -16,7 +16,7 @@ func TestCheck(t *testing.T) {
 		want      error
 	}{
 		{"empty", "", nil},
-		{"https", "https://example.com/s3cret", nil},
+		{"https with a path", "https://example.com/s3cret", nil},
 		{"http on localhost", "http://localhost/s3cret", nil},
 		{"http on a loopback IP", "http://[::1]/s3cret", nil},
 		{"http on another host", "http://example.com/s3cret", insecure},

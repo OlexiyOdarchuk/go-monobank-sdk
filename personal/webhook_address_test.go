@@ -22,7 +22,7 @@ func TestSetWebHook_address(t *testing.T) {
 		want      error
 	}{
 		{"empty", "", nil},
-		{"https", "https://example.com/webhook/s3cret", nil},
+		{"https with a path", "https://example.com/webhook/s3cret", nil},
 		{"https with port and query", "https://example.com:8443/webhook?token=s3cret", nil},
 		{"upper-case scheme", "HTTPS://example.com/s3cret", nil},
 		{"http on localhost", "http://localhost:8080/s3cret", nil},
