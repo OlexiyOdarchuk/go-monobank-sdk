@@ -1,7 +1,10 @@
 package corporate
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,4 +52,42 @@ func TestDocument_UnmarshalJSON_hashTypeFromStatus(t *testing.T) {
 	assert.Equal(t, HashDstu256, resp.Documents[1].HashType)
 	// Omitted by the bank — the caller reads it as the Gost default.
 	assert.Empty(t, resp.Documents[2].HashType)
+}
+
+// The /create body carries exactly the fields of the spec's
+// KepSignRequest and KepSignDocument: type is set, redirectUrl is
+// sent, and oneSigner (not in the spec) stays out unless the caller
+// sets it.
+func TestSignatureCreate_bodyMatchesSpec(t *testing.T) {
+	var body []byte
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{"requestId":"r1","deeplink":"https://mbnk.app/sign/r1"}`))
+	})
+
+	_, err := c.SignatureCreate(context.Background(), &SignatureCreateRequest{
+		Documents: []Document{{
+			Name: "Договір", Hash: "A421", HashType: HashGost,
+			Type: DocTypePDF, Link: "https://example.com/agreement.pdf",
+		}},
+		CallbackURL: "https://example.com/cb",
+		RedirectURL: "https://example.com/signed",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"documents":[{"name":"Договір","hash":"A421","hashType":"Gost","type":"pdf",
+			"link":"https://example.com/agreement.pdf"}],
+		"callbackUrl":"https://example.com/cb",
+		"redirectUrl":"https://example.com/signed"
+	}`, string(body))
+}
+
+// Every document type the spec lists, as the bank spells it.
+func TestDocumentTypes(t *testing.T) {
+	assert.Equal(t,
+		[]string{"pdf", "doc", "docx", "odt", "json", "xml", "html", "png", "jpg", "jpeg", "other"},
+		[]string{
+			DocTypePDF, DocTypeDOC, DocTypeDOCX, DocTypeODT, DocTypeJSON, DocTypeXML,
+			DocTypeHTML, DocTypePNG, DocTypeJPG, DocTypeJPEG, DocTypeOther,
+		})
 }

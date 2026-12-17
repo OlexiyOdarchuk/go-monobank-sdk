@@ -65,7 +65,7 @@ func ExampleClient_SignatureCreate() {
 		Documents: []corporate.Document{{
 			Name: "Договір на поставку товарів",
 			Hash: "A421FD4D4AB19BE76EC02A0F84AC2379822943FE85EB6ED7F22B30F73CB9CAF9",
-			Type: "pdf",
+			Type: corporate.DocTypePDF,
 			Link: "https://yourapp.example.com/agreement.pdf",
 		}},
 		CallbackURL: "https://yourapp.example.com/sign-cb",

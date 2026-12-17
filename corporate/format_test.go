@@ -59,7 +59,10 @@ func TestFormatMasksSignersAndApplicants(t *testing.T) {
 	for _, v := range []any{
 		signer, doc, &doc,
 		corporate.SignatureStatusResponse{RequestID: "rq-1", Documents: []corporate.Document{doc}},
-		corporate.SignatureCreateRequest{Documents: []corporate.Document{doc}, CallbackURL: "https://shop.example.com/cb/secret-path"},
+		corporate.SignatureCreateRequest{
+			Documents: []corporate.Document{doc}, CallbackURL: "https://shop.example.com/cb/secret-path",
+			RedirectURL: "https://shop.example.com/done/secret-path",
+		},
 		reg, &reg,
 	} {
 		out := printedAll(v)

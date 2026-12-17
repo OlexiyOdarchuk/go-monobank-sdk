@@ -317,6 +317,13 @@
   надсилає) дають `corporate.ErrInvalidPermissions` без запиту — банк
   відхиляв їх із 400. Колбек без хоста (`https://`, `https:foo`) або не
   http(s) дає `ErrInvalidCallback`.
+- **Увага: `corporate.Client.Register` повертає помилку
+  `corporate.ErrRegistrationFailed`, коли банк відповідає 200 зі
+  статусом `FAILED`.** За специфікацією це означає, що заявку не
+  збережено, бо заявка з таким ключем уже існує; раніше метод повертав
+  `&{Status:"FAILED"}` без помилки. Збережена заявка приходить зі
+  статусом `Draft` (а не `New`, як писала документація SDK): її треба
+  завершити й підписати договір у кабінеті https://api.monobank.ua/.
 
 ### Added
 
@@ -411,6 +418,44 @@
   як є.
 - **`auth.NewCorpAuthMaker` приймає ключ у форматі PKCS#8**
   («PRIVATE KEY», його пише `openssl genpkey`), а не лише SEC1.
+- **Усі стани заявки на реєстрацію в `corporate`** за специфікацією:
+  `RegistrationDraft`, `RegistrationWaitSigner`,
+  `RegistrationWaitSignAs`, `RegistrationWaitSign`,
+  `RegistrationSignRejected`, `RegistrationSignExpired`,
+  `RegistrationCanceled` (на додачу до `New`, `Approved`, `Declined`),
+  а також `RegistrationFailed`. **`RegistrationState.IsTerminal()`**
+  каже, коли зупинити опитування `RegistrationStatus`: раніше цикл, що
+  чекав `Approved` або `Declined`, не зупинявся на `SignRejected`,
+  `SignExpired` і `Canceled`.
+- **`bank.Account.HasBalance` і `HasCreditLimit`** кажуть, чи прийшли
+  у відповіді `balance` і `creditLimit`. Корпоративне API надсилає їх
+  лише з правами `s` або `f`; з `S` чи `F` (лише перелік IBAN) їх
+  немає, а `Balance` тоді нульовий і не є даними. Раніше відсутній
+  баланс не можна було відрізнити від нульового.
+
+  **Увага:** розібрані рахунки, у відповіді яких були суми (зокрема всі
+  рахунки особистого API), тепер мають `HasBalance` і `HasCreditLimit`
+  рівні true, тож `reflect.DeepEqual` чи `assert.Equal` з літералом
+  `bank.Account`, де ці поля не задані, більше не збігаються. Поля не
+  переживають JSON туди й назад: кодування завжди пише `"balance"` і
+  `"creditLimit"` (0, якщо їх не було), тож після повторного розбору
+  обидва true.
+- **`bank.ClientInfo.IsAdult`** (`*bool`) — ознака повноліття з
+  корпоративного `client-info`, лише з правом `A`. `nil` означає, що
+  права немає, а не що клієнт неповнолітній; `false` — клієнту менше
+  18 або дата народження невідома.
+- **`corporate.SignatureCreateRequest.RedirectURL`** (`redirectUrl`) —
+  куди перенаправити клієнта після підписання в monoКЕП. У логах
+  маскується, як і `CallbackURL`.
+- **Константи типів документа monoКЕП** `corporate.DocTypePDF`,
+  `DocTypeDOC`, `DocTypeDOCX`, `DocTypeODT`, `DocTypeJSON`,
+  `DocTypeXML`, `DocTypeHTML`, `DocTypePNG`, `DocTypeJPG`,
+  `DocTypeJPEG`, `DocTypeOther` — значення, які дозволяє специфікація.
+  Документація SDK називала `Document.Type` необов'язковим; за
+  специфікацією поле обов'язкове, тож його треба задавати.
+  `SignatureCreateRequest.OneSigner` у специфікації немає: SDK, як і
+  раніше, надсилає `oneSigner` лише тоді, коли поле задане.
+
 - **`openbanking.ErrOutcomeUnknown`** — помилка запиту, який попередня
   спроба могла вже виконати (див. Fixed).
 - **`openbanking.NewMTLS(cfg, opts...)`** — клієнт, який отримує

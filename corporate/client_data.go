@@ -16,8 +16,13 @@ import (
 // via requestID. Per the spec, "if the client has not granted the
 // right to read their personal data, only the list of accounts is
 // returned" — so Accounts comes back regardless of [auth.PermPI],
-// which is what fills Name. The spec does not say how [auth.PermSt]
-// or [auth.PermFOP] change the response.
+// which is what fills Name.
+//
+// Per the spec the permissions also decide which fields come back:
+// account balance and creditLimit only with [auth.PermSt] or
+// [auth.PermFOP] (with "S" or "F" alone the accounts come without
+// them, see [bank.Account.HasBalance]), and isAdult only with "A"
+// ([bank.ClientInfo.IsAdult] stays nil without it).
 // https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)

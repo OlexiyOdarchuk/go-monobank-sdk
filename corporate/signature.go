@@ -46,14 +46,32 @@ const (
 	HashDstu256 HashType = "Dstu256"
 )
 
+// Document type values the spec allows for [Document.Type]. They are
+// untyped string constants, so they fit the string field as is.
+const (
+	DocTypePDF   = "pdf"
+	DocTypeDOC   = "doc"
+	DocTypeDOCX  = "docx"
+	DocTypeODT   = "odt"
+	DocTypeJSON  = "json"
+	DocTypeXML   = "xml"
+	DocTypeHTML  = "html"
+	DocTypePNG   = "png"
+	DocTypeJPG   = "jpg"
+	DocTypeJPEG  = "jpeg"
+	DocTypeOther = "other"
+)
+
 // Document describes a document to sign (on a request) or its
 // current state (on a response). Status and Signers are populated
-// only in [Client.SignatureStatus] responses; Type and Link are
-// optional on the request.
+// only in [Client.SignatureStatus] responses.
 //
-// Hash is the document hash in HEX, computed with [Document.HashType]
-// ([HashGost] when omitted). Type is one of "pdf", "doc", "docx",
-// "odt", "json", "xml", "html", "png", "jpg", "jpeg", "other".
+// On a request the spec requires Name, Hash and Type; HashType and
+// Link are optional. Hash is the document hash in HEX, computed with
+// [Document.HashType] ([HashGost] when omitted). Type is one of the
+// DocType constants ([DocTypePDF] and so on; the bank answers another
+// value with 400 "invalid document type"). The SDK does not check
+// Type and leaves an empty one out of the body, so set it.
 type Document struct {
 	Name     string         `json:"name"`
 	Hash     string         `json:"hash"`
@@ -80,13 +98,21 @@ type Signer struct {
 
 // SignatureCreateRequest is the body of POST
 // /personal/signature/create. Documents must contain 1..10 elements.
-// OneSigner defaults to true; false lets multiple signers sign the
-// documents. CallbackURL (optional) — Mono POSTs to it on status
-// changes, with a body shaped like [SignatureStatusResponse].
+// CallbackURL (optional) — Mono POSTs to it on status changes, with a
+// body shaped like [SignatureStatusResponse]. RedirectURL (optional)
+// is where the client is sent after signing.
+//
+// OneSigner is not in the published spec (v261113): the request
+// schema has only documents, callbackUrl and redirectUrl. The SDK
+// sends oneSigner only when OneSigner is set, so leave it nil unless
+// you have confirmed that the bank honors it. The spec's 400 examples
+// mention a signingPermission (PHYSICS, LEGAL_ENTITY or ANY) that the
+// request schema does not define; the SDK does not send it.
 type SignatureCreateRequest struct {
 	Documents   []Document `json:"documents"`
 	OneSigner   *bool      `json:"oneSigner,omitempty"`
 	CallbackURL string     `json:"callbackUrl,omitempty"`
+	RedirectURL string     `json:"redirectUrl,omitempty"`
 }
 
 // SignatureCreateResponse is the response of /create. RequestID is
