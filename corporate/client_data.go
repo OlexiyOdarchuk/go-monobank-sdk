@@ -83,9 +83,15 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // nil, nil.
 //
 // On error the transactions fetched before the failure are returned
-// together with the error, so a caller can keep them and resume from
-// the last one. When one second holds [bank.StatementMaxRows]
-// transactions or more, the rest of that second cannot be fetched and
+// together with the error, so a caller can keep them. Do not resume
+// from the last one: rows come newest first within a window, so a
+// window that failed part-way is missing its oldest rows. Retry from
+// the start of that window (a failed request's error names it, and
+// from itself always works) and drop the duplicates by
+// [bank.Transaction.ID].
+//
+// When one second holds [bank.StatementMaxRows] transactions or more,
+// a retry does not help: the rest of that second cannot be fetched, and
 // the error matches [bank.ErrStatementOverflow] (see
 // [bank.DrainWindow]).
 //

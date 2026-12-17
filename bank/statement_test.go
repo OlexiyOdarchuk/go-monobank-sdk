@@ -206,3 +206,45 @@ func TestDrainWindow_SaturatedSecond(t *testing.T) {
 		assert.Len(t, got, StatementMaxRows, "the rows that could be fetched come out once")
 	}
 }
+
+// A server that ignores to (monobanktest.WithStatement answers every
+// window with the same rows) sends rows newer than the window. They
+// used to count towards a full page, so this failed as 500 or more
+// transactions in a second that holds one.
+func TestDrainWindow_ServerIgnoresTo(t *testing.T) {
+	newest := time.Unix(1_700_000_000, 0)
+	all := newFakeStatement(StatementMaxRows+100, newest, time.Second).all
+	for _, tc := range []struct {
+		name    string
+		to      time.Time
+		want    Transactions
+		fetches int
+	}{
+		{"all rows in the window", newest, all, 2},
+		{"most rows newer than the window", newest.Add(-StatementMaxRows * time.Second), all[StatementMaxRows:], 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fetches := 0
+			fetch := func(_, _ time.Time) (Transactions, error) {
+				fetches++
+				if fetches > 10 {
+					return nil, errors.New("fake: more than 10 fetches")
+				}
+
+				return all, nil
+			}
+
+			var got Transactions
+			cont, err := DrainWindow(newest.Add(-time.Hour), tc.to, fetch, func(tx Transaction) bool {
+				got = append(got, tx)
+
+				return true
+			})
+
+			require.NoError(t, err)
+			assert.True(t, cont)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.fetches, fetches)
+		})
+	}
+}

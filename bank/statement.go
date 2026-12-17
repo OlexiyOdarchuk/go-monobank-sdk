@@ -59,10 +59,12 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 //
 // The bank keeps the newest rows of a window when it cuts a response,
 // in an order it does not promise. So DrainWindow takes the oldest row
-// of a page by its time, not by its position. A page is full when it
-// has StatementMaxRows rows or more and none of them is older than
-// from; then rows may remain at or before the oldest second of the
-// page, and DrainWindow fetches [from, that second] again. Rows of that
+// of a page by its time, not by its position. Rows newer than the to of
+// the request are dropped first: a server that ignores to sends them.
+// A page is full when StatementMaxRows rows or more are left and none
+// of them is older than from; then rows may remain at or before the
+// oldest second of the page, and DrainWindow fetches [from, that second]
+// again. Rows of that
 // boundary second that were already passed on are skipped by id; rows
 // at other seconds are not compared. Each full page moves the upper
 // bound at least one second earlier, so the loop ends.
@@ -97,15 +99,18 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 		if err != nil {
 			return true, err
 		}
-		// A copy, so the fetcher's slice is not reordered.
+		// A copy, so the fetcher's slice is not modified.
 		page = slices.Clone(page)
+		// Before the page is counted: rows newer than hi say nothing
+		// about how much of the window is left.
+		page = slices.DeleteFunc(page, func(t Transaction) bool { return t.Time.Unix() > hi })
 		slices.SortStableFunc(page, func(a, b Transaction) int {
 			return cmp.Compare(b.Time.Unix(), a.Time.Unix())
 		})
 
 		for i := range page {
 			s := page[i].Time.Unix()
-			if s < lo || s > hi {
+			if s < lo {
 				continue
 			}
 			if s == hi {
@@ -127,10 +132,10 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 			// fitted in it.
 			return true, nil
 		}
-		if oldest >= hi || page[0].Time.Unix() == oldest {
+		if page[0].Time.Unix() == oldest {
 			// A full page within one second: the rest of that second
-			// cannot be paged to. (oldest > hi only if the bank sent
-			// rows past to; fetching again would not move.)
+			// cannot be paged to. Any other full page has oldest < hi,
+			// so the next request moves.
 			return true, &StatementOverflowError{Second: time.Unix(oldest, 0)}
 		}
 
