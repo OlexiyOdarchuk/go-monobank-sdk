@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"os"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -12,18 +13,19 @@ import (
 func ExampleNewHandler() {
 	// bank.Client implements webhook.KeyProvider via /bank/sync.
 	keys := bank.New()
-	// The account and jar ids from client-info that events are expected for.
-	mine := map[string]bool{"your-account-id": true}
+	// A random string that only you and the bank know. The address given
+	// to personal.Client.SetWebHook ends with it.
+	secret := os.Getenv("MONO_WEBHOOK_SECRET")
+	if len(secret) < 32 {
+		log.Fatal("set MONO_WEBHOOK_SECRET to at least 32 random characters")
+	}
 
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
 		Keys:  keys,
 		Dedup: webhook.NewMemoryDeduper(1024),
 		OnEvent: func(_ context.Context, e *webhook.Response) error {
-			if !mine[e.Data.AccountID] {
-				return nil // acknowledged, not processed
-			}
-			t := e.Data.Transaction
-			log.Printf("%s · %d %d", e.Data.AccountID, t.Amount, t.Currency)
+			// bank.Transaction prints masked.
+			log.Printf("transaction %v", e.Data.Transaction)
 			return nil
 		},
 		OnError: func(err error) { log.Printf("webhook: %v", err) },
@@ -37,7 +39,7 @@ func ExampleNewHandler() {
 		log.Fatal(err)
 	}
 
-	http.Handle("/webhook", h)
+	http.Handle("/webhook/"+secret, h)
 	_ = http.ListenAndServe(":8080", nil)
 }
 
@@ -58,8 +60,8 @@ func ExampleVerify() {
 		log.Printf("invalid signature: %v", err)
 		return
 	}
-	// The body comes from monobank. Parse it and check that its account
-	// is one of yours before acting on it.
+	// The signature is valid and the body can be parsed. See "Receiving
+	// events" in the package documentation before acting on the event.
 }
 
 func ExampleParse() {
@@ -68,5 +70,5 @@ func ExampleParse() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("%s · amount %d", r.Data.AccountID, r.Data.Transaction.Amount)
+	log.Printf("transaction %v", r.Data.Transaction)
 }

@@ -18,6 +18,15 @@
 // The rate limits on send.monobank.ua are more aggressive than those
 // on /bank/jar — for repeated requests, cache longJarId and use only
 // /bank/jar.
+//
+// # Selling through a jar
+//
+// A jar is for fundraising, such as a charity event where a donation
+// gets you a ticket. Taking payment for goods or services on a jar is
+// not an official way to accept payments, and accepting payments is
+// regulated by the National Bank of Ukraine. Don't sell through a jar;
+// if you do, that is on your conscience. To sell, use the acquiring
+// package.
 package jar
 
 import (

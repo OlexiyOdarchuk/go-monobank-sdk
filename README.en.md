@@ -135,6 +135,7 @@ import (
     "context"
     "log"
     "net/http"
+    "os"
 
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -142,20 +143,19 @@ import (
 
 func main() {
     keys := bank.New() // KeyProvider — fetches /bank/sync public key and caches it
-    // The account and jar ids from client-info to process events for.
-    mine := map[string]bool{"your-account-id": true}
+    // A random string only you and the bank know: openssl rand -hex 32
+    secret := os.Getenv("MONO_WEBHOOK_SECRET")
+    if len(secret) < 32 {
+        log.Fatal("set MONO_WEBHOOK_SECRET")
+    }
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
         Keys:  keys,
         Dedup: webhook.NewMemoryDeduper(1024),
         OnEvent: func(_ context.Context, e *webhook.Response) error {
-            if !mine[e.Data.AccountID] {
-                return nil // not an event for your account
-            }
-            t := e.Data.Transaction
-            // The amount in the operation's currency; the account's is in client-info.
-            log.Printf("%s · %s · %s",
-                e.Data.AccountID, t.OperationAmount, t.MCCCode().Category())
+            // The transaction prints masked: no description, comment
+            // or counterparty.
+            log.Printf("transaction %v", e.Data.Transaction)
             return nil
         },
     })
@@ -169,12 +169,12 @@ func main() {
         log.Fatal(err)
     }
 
-    http.Handle("/webhook", h)
+    http.Handle("/webhook/"+secret, h)
     log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 
-Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://you/webhook")`.
+Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
 
 `webhook.Handler` automatically:
 - loads the public key via `Keys.ServerKey` on the first POST that needs
@@ -185,10 +185,37 @@ Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://you/webhook"
 - consults `Deduper` so monobank retries don't run your callback twice,
 - returns 200/400/401/405/413/500/503 according to the result.
 
-A valid signature means the event comes from monobank. `Handler` does not check
-whether it concerns your account: compare `e.Data.AccountID` with your own
-accounts and jars before crediting money or marking an order paid. For any
-other event return `nil`, so that the bank does not retry the delivery.
+A valid signature means the event comes from monobank, not that it is meant for
+your server. So give the bank an address that cannot be guessed: one with a
+random segment in the path, as in the example above. Keep it private (also out
+of access logs), and if it leaks, set a new one with `SetWebHook`.
+
+Don't filter events by the accounts listed in client-info: events also arrive
+for accounts that are not listed there, such as a card somebody shared with you.
+
+### A charity event: a ticket for a donation
+
+If an event should trigger something, check what that depends on. A ticket to a
+charity event for a donation of 500 UAH or more depends on the jar, the amount
+and the comment:
+
+```go
+OnEvent: func(ctx context.Context, e *webhook.Response) error {
+    t := e.Data.Transaction
+    // jarID is the id of the fundraiser's UAH jar; the amount is in kopiykas.
+    if e.Data.AccountID != jarID || t.Amount.Minor < 500_00 {
+        return nil // not a donation for a ticket
+    }
+    // The comment holds the guest's code. IssueTicket issues once per t.ID
+    // and remembers it in a database: the same event can arrive twice.
+    return tickets.IssueTicket(ctx, t.ID, t.Comment)
+},
+```
+
+> A jar is for fundraising. Taking payment for goods or services on a jar is not
+> an official way to accept payments, and accepting payments is regulated by the
+> National Bank of Ukraine. Don't do it; if you do, it's on your conscience. To
+> sell, use [acquiring](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring).
 
 ## Quick start: Corporate API (ECDSA)
 
@@ -358,6 +385,11 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
 Both endpoints are unauthenticated and read-only. `send.monobank.ua` has
 tighter rate limits — cache `LongJarID` and only call `ByLongID` for
 recurring updates.
+
+> A jar is for fundraising. Taking payment for goods or services on a jar is not
+> an official way to accept payments, and accepting payments is regulated by the
+> National Bank of Ukraine. Don't do it; if you do, it's on your conscience. To
+> sell, use [acquiring](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring).
 
 ## Features
 
@@ -870,7 +902,7 @@ Runnable programs in [`examples/`](examples/):
 | `examples/webhook` | HTTP server with ECDSA verification + dedup |
 
 Each one runs as `go run ./examples/<name>` with the matching env
-(`MONO_TOKEN`, `MONO_ACCOUNT_IDS`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
+(`MONO_TOKEN`, `MONO_WEBHOOK_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
 `LONG_JAR_ID`, etc.).
 
 ## Documentation

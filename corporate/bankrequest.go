@@ -112,10 +112,12 @@ type BankRequestOptions struct {
 	// Tell a webhook event from a monoKEP callback by the body, not by
 	// the URL it came to: an event has "type" and "data", a callback
 	// has "requestId" and "documents". The signature proves only that
-	// the bank sent the body. Before acting on it, check that
-	// data.account (an account or jar id from [Client.ClientInfo]) or
-	// requestId (from [Client.SignatureCreate]) is one of yours, and
-	// ignore the rest.
+	// the bank sent the body, so give the bank an address that cannot be
+	// guessed, with a random segment in the path. Act on a callback only
+	// if its requestId is one you got from [Client.SignatureCreate]. Do
+	// not filter events by the accounts from [Client.ClientInfo], which
+	// does not list all of them; when an event should trigger something
+	// of its own, check what that depends on.
 	//
 	// Deduplicate before acting. The spec gives a webhook event 5 s to
 	// be answered with 200 and retries it right away, after 60 s and
