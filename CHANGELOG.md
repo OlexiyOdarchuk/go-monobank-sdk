@@ -359,6 +359,13 @@
 
 ### Added
 
+- **`corporate.Client.AuthWithOptions` і `corporate.AuthOptions`** —
+  запит доступу з правом `j` (банки): `AuthOptions.SendIDs` іде в тілі
+  запиту як `sendIds`, як вимагає специфікація. Без `SendIDs` право `j`,
+  як і раніше, повертає `ErrInvalidPermissions` без запиту; `SendIDs` з
+  явно переданими правами без `j` теж. `Auth` не змінився. **Увага:**
+  метод додано в інтерфейс `corporate.API`, тож власні реалізації
+  (моки) треба доповнити.
 - **`acquiring.Client.CancelInvoicePartial` і `FinalizeInvoicePartial`**
   — часткове повернення і часткове списання холду. Сума обовʼязкова
   (`PartialCancelRequest.Amount`, `PartialFinalizeRequest.Amount`): на 0
