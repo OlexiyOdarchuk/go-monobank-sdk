@@ -98,10 +98,11 @@ func fakeStatement(t *testing.T, times []int64, newestFirst bool) http.HandlerFu
 	}
 }
 
-// StatementAll must return every operation exactly once whichever
-// order the server pages in, including operations that share a second
-// with a page edge.
-func TestStatementAll_eitherOrder(t *testing.T) {
+// StatementAll must return every operation exactly once from a server
+// that pages oldest first, as the spec describes DOWN, including
+// operations that share a second with a page edge. A server that pages
+// newest first is an error (TestStatementAll_newestFirstIsAnError).
+func TestStatementAll_oldestFirst(t *testing.T) {
 	base := int64(1_700_000_000)
 	var times []int64
 	for i := int64(0); i < 23; i++ {
@@ -110,27 +111,22 @@ func TestStatementAll_eitherOrder(t *testing.T) {
 	// Three operations on one second, straddling a page edge.
 	times = append(times, base+150, base+150, base+150)
 
-	for _, newestFirst := range []bool{true, false} {
-		t.Run(fmt.Sprintf("newestFirst=%t", newestFirst), func(t *testing.T) {
-			c, _ := newTestClient(t, fakeStatement(t, times, newestFirst))
-			got := map[string]int{}
-			for op, err := range c.StatementAll(context.Background(), "acc",
-				time.Unix(base, 0), time.Unix(base+1000, 0), 4) {
-				require.NoError(t, err)
-				got[op.ID]++
-			}
-			assert.Len(t, got, len(times), "every operation is yielded")
-			for id, n := range got {
-				assert.Equal(t, 1, n, "%s yielded once", id)
-			}
-		})
+	c, _ := newTestClient(t, fakeStatement(t, times, false))
+	got := map[string]int{}
+	for op, err := range c.StatementAll(context.Background(), "acc",
+		time.Unix(base, 0), time.Unix(base+1000, 0), 4) {
+		require.NoError(t, err)
+		got[op.ID]++
+	}
+	assert.Len(t, got, len(times), "every operation is yielded")
+	for id, n := range got {
+		assert.Equal(t, 1, n, "%s yielded once", id)
 	}
 }
 
-// A second holding more operations than a page: only one page of that
-// second is reachable without an offset, but the rest of the window
-// must still be read, in either order.
-func TestStatementAll_sameSecondOverflow_continuesPastIt(t *testing.T) {
+// A second holding more operations than a page is read with one larger
+// page, and the rest of the window after it is read too.
+func TestStatementAll_sameSecondBurst_readsPastIt(t *testing.T) {
 	base := int64(1_700_000_000)
 	times := []int64{base + 10, base + 20}
 	for i := 0; i < 7; i++ {
@@ -138,24 +134,21 @@ func TestStatementAll_sameSecondOverflow_continuesPastIt(t *testing.T) {
 	}
 	times = append(times, base+900, base+950)
 
-	for _, newestFirst := range []bool{true, false} {
-		t.Run(fmt.Sprintf("newestFirst=%t", newestFirst), func(t *testing.T) {
-			var calls int
-			h := fakeStatement(t, times, newestFirst)
-			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				calls++
-				h(w, r)
-			})
-			got := map[string]int{}
-			for op, err := range c.StatementAll(context.Background(), "acc",
-				time.Unix(base, 0), time.Unix(base+1000, 0), 3) {
-				require.NoError(t, err)
-				got[op.ID]++
-			}
-			for _, id := range []string{"op-0", "op-1", "op-9", "op-10"} {
-				assert.Equal(t, 1, got[id], "%s on the far side of the busy second", id)
-			}
-			assert.Less(t, calls, 20, "no refetch loop")
-		})
+	var calls int
+	h := fakeStatement(t, times, false)
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		h(w, r)
+	})
+	got := map[string]int{}
+	for op, err := range c.StatementAll(context.Background(), "acc",
+		time.Unix(base, 0), time.Unix(base+1000, 0), 3) {
+		require.NoError(t, err)
+		got[op.ID]++
 	}
+	assert.Len(t, got, len(times), "every operation, the busy second included")
+	for id, n := range got {
+		assert.Equal(t, 1, n, "%s yielded once", id)
+	}
+	assert.Less(t, calls, 20, "no refetch loop")
 }

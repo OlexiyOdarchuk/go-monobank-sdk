@@ -780,9 +780,11 @@ Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:
   pacing: the corporate spec sets no statement rate limit).
 - `business.Client.ContactsAll` / `SearchContactsAll` — salary
   contacts.
-- `business.Client.StatementAll` — time cursor that works whatever the
-  page order (the spec describes `direction` differently from what was
-  observed before, and marks it deprecated).
+- `business.Client.StatementAll` — time cursor from the oldest
+  operation to the newest (`direction=DOWN`, as the spec describes it);
+  a second that does not fit in a page is read with one page of 500,
+  and a second with 500 operations or more is reported with
+  `business.ErrStatementOverflow`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
   subscriptions and their payments.
 

@@ -21,11 +21,11 @@ business               corp-api for legal entities (X-Token, own host)       mon
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
 openbanking            PSD2 (client certificate)                             monobank, internal
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
-jar                    public jar lookups, own HTTP client                   -
+jar                    public jar lookups, own HTTP client                   internal
 webhook                personal webhooks                                     bank, internal
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/keylock       per-key lock for webhook deduplication                -
-internal/redact        masking rules; renders a masked value for fmt         -
+internal/redact        masking rules; masked text for fmt and error chains   -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -47,7 +47,10 @@ them.
 
 Clients are configured with functional options. A plain `http://` base URL is refused
 unless the host is loopback or the caller opts in: requests carry tokens and signatures,
-and responses carry balances.
+and responses carry balances. No client follows redirects, because the APIs do not
+redirect: a 3xx answer is an error. A caller's `*http.Client` is copied with its own
+`CheckRedirect`, and the caller's value is left as is; a custom `monobank.HTTPDoer` that
+is not an `*http.Client` keeps its own policy.
 
 The path of a base URL is a prefix for a reverse proxy that routes by it and removes it.
 The request is authorized before the prefix is added, so a corporate signature covers the

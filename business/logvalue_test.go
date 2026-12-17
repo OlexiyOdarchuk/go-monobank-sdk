@@ -2,10 +2,12 @@ package business_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 )
@@ -119,4 +121,54 @@ func TestBusinessDTOs_LogValueKeepsHandles(t *testing.T) {
 	out = logged(t, business.StatementItem{ID: "op-1", ExternalReference: "ext-7"})
 	assert.Contains(t, out, "op-1")
 	assert.Contains(t, out, "ext-7")
+}
+
+// The masked view of a list must survive every handler. A list used to
+// be a []slog.Value, which the JSON handler wrote as [{}]: nothing
+// leaked, but nothing useful was logged either.
+func TestBusinessLists_LogValueUnderEveryHandler(t *testing.T) {
+	const maskedIBAN = "UA***6001"
+	for _, tc := range []struct {
+		name string
+		v    slog.LogValuer
+		want string // a value the masked view keeps
+	}{
+		{"Accounts", business.Accounts{{IBAN: iban, Currency: 980, Balance: 1}}, maskedIBAN},
+		{"Contacts", business.Contacts{{ID: "c-1", IBAN: iban}}, maskedIBAN},
+		{"SalaryRecipients", business.SalaryRecipients{{IBAN: iban, Amount: 1234500}}, maskedIBAN},
+		{"StatementItems", business.StatementItems{{ID: "op-7", CounterIBAN: iban}}, maskedIBAN},
+		{"BatchAttributes", business.BatchAttributes{{AttributeName: "Нараховано", Value: "12345.00"}}, "Нараховано"},
+		{"BatchEmployees", business.BatchEmployees{{Identification: inn}, {Identification: inn}}, "***"},
+		{"FailedEmployees", business.FailedEmployees{{Identification: inn, Reason: business.ContactNotFound}}, "CONTACT_NOT_FOUND"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for name, newHandler := range map[string]func(*bytes.Buffer) slog.Handler{
+				"json": func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+				"text": func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+			} {
+				var buf bytes.Buffer
+				slog.New(newHandler(&buf)).Info("x", "v", tc.v)
+				out := buf.String()
+				assert.Contains(t, out, tc.want, "%s handler: %s", name, out)
+				assert.NotContains(t, out, "{}", "%s handler: %s", name, out)
+				assert.NotContains(t, out, iban, "%s handler", name)
+				assert.NotContains(t, out, inn, "%s handler", name)
+			}
+		})
+	}
+}
+
+// Every element of a list is logged, in order, under its index.
+func TestBusinessLists_JSONShape(t *testing.T) {
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "v",
+		business.Contacts{{ID: "c-1"}, {ID: "c-2"}})
+	var rec struct {
+		V map[string]struct {
+			ID string `json:"id"`
+		} `json:"v"`
+	}
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), buf.String())
+	assert.Equal(t, "c-1", rec.V["0"].ID)
+	assert.Equal(t, "c-2", rec.V["1"].ID)
 }
