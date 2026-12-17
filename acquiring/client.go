@@ -92,7 +92,8 @@ import (
 // subscriptionID, qrID, cardToken, keyID, walletID), or a required
 // identifier in a request body (the RRN of
 // [Client.POSTransactionCancelWithResponse], the InvoiceID of
-// [Client.CancelInvoicePartial] and [Client.FinalizeInvoicePartial]).
+// [Client.CancelInvoice], [Client.CancelInvoicePartial],
+// [Client.FinalizeInvoice] and [Client.FinalizeInvoicePartial]).
 // Catching it locally saves an HTTP round-trip that is certain to
 // fail, and for the URL-borne ones it also prevents a malformed URL
 // like "/api/merchant/invoice/status/?invoiceId=" from going on the

@@ -14,7 +14,7 @@ import (
 
 // ErrNilRequest is returned from mutating endpoints when a nil body
 // is passed.
-var ErrNilRequest = errors.New("request body is nil")
+var ErrNilRequest = errors.New("acquiring: request body is nil")
 
 // ErrInvalidAmount is returned before any request is sent, so nothing
 // was refunded or captured: by [Client.CancelInvoice] and
@@ -86,8 +86,8 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // refund twice.
 //
 // What each outcome means:
-//   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
-//     nothing was sent.
+//   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or
+//     [ErrInvalidAmount] (a negative Amount): nothing was sent.
 //   - nil error: read the response Status. processing means the refund
 //     was accepted and is not finished, success that it is done,
 //     failure that it failed.
@@ -108,6 +108,9 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if in.InvoiceID == "" {
+		return nil, ErrEmptyID
 	}
 	if in.Amount < 0 {
 		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
@@ -138,8 +141,8 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 // payment.
 //
 // What each outcome means:
-//   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
-//     nothing was sent.
+//   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or
+//     [ErrInvalidAmount] (a negative Amount): nothing was sent.
 //   - nil error: Status success means the bank accepted the request,
 //     not that the funds have been captured.
 //   - an [*monobank.APIError] with a 4xx status: the bank refused. This
@@ -156,6 +159,9 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*FinalizeResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if in.InvoiceID == "" {
+		return nil, ErrEmptyID
 	}
 	if in.Amount < 0 {
 		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
