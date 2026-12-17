@@ -1,6 +1,7 @@
 // Command business demonstrates the corp-api.monobank.ua client
-// (юридичні особи / legal-entity API): list company accounts, fetch
-// recent statement entries, and prepare a sample outgoing payment.
+// (юридичні особи / legal-entity API): list company accounts with their
+// balances, then fetch up to 50 operations of the last 7 days on the
+// first account. It only reads data.
 //
 // Usage:
 //

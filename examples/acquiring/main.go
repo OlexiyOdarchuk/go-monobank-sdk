@@ -72,7 +72,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("InvoiceStatus: %s", sanitizeLogValue(err.Error()))
 		}
-		fmt.Printf("  status=%s amount=%d finalAmount=%d\n",
+		fmt.Printf("  status=%s amount=%s finalAmount=%s\n",
 			st.Status, st.Amount, st.FinalAmount)
 
 		switch st.Status {
