@@ -47,7 +47,10 @@ const (
 	defaultSendBaseURL = "https://send.monobank.ua"
 )
 
-// ErrNotFound indicates the jar does not exist or the ID is invalid.
+// ErrNotFound indicates the jar does not exist or the ID is invalid:
+// a 404, a 400 with errCode DEFAULT_ERROR and errText "invalid alias"
+// (api.monobank.ua), or a 200 with errCode 7014 (send.monobank.ua).
+// For the last two the error also wraps the [*APIError].
 var ErrNotFound = errors.New("jar: not found")
 
 // ErrEmptyJarID indicates that an empty longJarID was passed to
@@ -495,5 +498,5 @@ func decodeAPIError(status int, body []byte) error {
 	_ = json.Unmarshal(body, &e) // best effort; Body keeps the original
 	e.StatusCode = status
 	e.Body = body
-	return &e
+	return notFoundOr(&e)
 }
