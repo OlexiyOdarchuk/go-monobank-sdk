@@ -47,8 +47,8 @@ func New(minor int64, code currency.Code) Money {
 // FromMajor builds a Money from an amount in major units (hryvnias,
 // dollars, ...) and a currency, rounding to the nearest minor unit
 // (round half away from zero). The number of decimals comes from
-// [currency.Code.Decimals]: 2 for most currencies, 0 for JPY/KRW, 3
-// for dinars. It is the inverse of [Money.Major].
+// [currency.Code.Decimals]: 2 for most currencies, fewer or more for
+// some (0 for JPY, 3 for KWD). It is the inverse of [Money.Major].
 //
 //	money.FromMajor(42.00, currency.UAH) // {Minor: 4200, Code: 980}
 //	money.FromMajor(1.005, currency.UAH) // {Minor: 101,  Code: 980}
@@ -370,8 +370,9 @@ func scaleInFloat64(minor int64, factor float64) (n int64, ok bool) {
 
 // Major returns the amount in major units (UAH/USD/EUR/...). The
 // number of decimals comes from [currency.Code.Decimals]: 2 for most
-// currencies, 0 for JPY (1250 yen = 1250 units, not 12.50). For
-// currencies the SDK does not know, 2 decimals are assumed.
+// currencies, 0 for JPY (1250 yen = 1250 units, not 12.50). For a code
+// that is not in ISO 4217 or has no minor unit there (XAU, XXX), 2
+// decimals are assumed.
 func (m Money) Major() float64 {
 	d := m.Code.Decimals()
 	if d == 0 {

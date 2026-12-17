@@ -208,6 +208,20 @@
   округлюється від нуля: 519 копійок за курсом продажу 41.52 це 13
   центів, раніше 12. Результат поза межами int64 — помилка з
   `money.ErrOverflow`, курс NaN або ±Inf — теж помилка.
+- **Увага: знаки після коми для 19 валют тепер за ISO 4217** (List One
+  від 2026-09-17). Раніше SDK рахував для них 2:
+
+  - 0 знаків: BIF, CLP, DJF, GNF, ISK, KMF, PYG, RWF, UGX, UYI, VND, VUV,
+    XAF, XOF, XPF;
+  - 3 знаки: IQD, LYD;
+  - 4 знаки: CLF, UYW.
+
+  Для цих валют змінюється вивід `Money.String` і `Money.Major`, а
+  `money.FromMajor`, `money.ParseMajor`, `bank.Rates.Convert`,
+  `business.Account.BalanceMoney` і `business.BalancePoint.Money` рахують
+  в інших мінорних одиницях: `operationAmount` 150000 у VND це 150000
+  донгів, раніше 1500. Якщо ви зберігали мінорні одиниці, отримані з
+  `FromMajor`, `ParseMajor` чи `Convert`, їх треба перерахувати.
 - **`WithResponseHook`: помилка транспорту знає свій запит.** На
   помилці транспорту хук відповіді отримує обгортку над помилкою, яку
   повертає `Client.Do`, з методом `Request() *http.Request`: це запит

@@ -39,7 +39,7 @@ type Account struct {
 // BalanceMoney returns Balance as a typed [money.Money] (minor
 // units, currency attached), converted by [money.FromMajor]. The
 // minor-per-major scale comes from the currency itself: 100 for
-// UAH/USD/EUR, 1 for JPY/KRW, 1000 for BHD/JOD/KWD/OMR/TND. Rounded to
+// UAH/USD/EUR, 1 for JPY/KRW, 1000 for KWD and so on. Rounded to
 // the nearest minor unit, half away from zero (1.005 UAH is 101).
 // A balance that does not fit in int64 saturates at math.MaxInt64 or
 // math.MinInt64, and NaN gives 0.

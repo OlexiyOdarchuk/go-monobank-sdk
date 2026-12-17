@@ -731,10 +731,11 @@ fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 знаків пі
 
 `Money` серіалізується в JSON як ціле число мінорних одиниць — wire-сумісно
 з форматом Mono. `Money.Major` / `String` поважають
-`currency.Code.Decimals()` — JPY/KRW (0 знаків), BHD/JOD/KWD/OMR/TND
-(3 знаки), UAH/USD/EUR/... (2 знаки) форматуються коректно без жорстко
-зашитого ділення на 100. Helper `currency.Code.MinorPerMajor()` повертає
-`10^Decimals` для конвертації decimal-float ↔ int64 minor.
+`currency.Code.Decimals()` за ISO 4217 — UAH/USD/EUR/... (2 знаки),
+JPY/KRW/VND/... (0 знаків), KWD/IQD/... (3 знаки), CLF/UYW (4 знаки)
+форматуються коректно без жорстко зашитого ділення на 100. Helper
+`currency.Code.MinorPerMajor()` повертає `10^Decimals` для конвертації
+decimal-float ↔ int64 minor.
 
 `Add/Sub/Mul` повертають `ErrOverflow` при перетині межі int64 — silent
 wrap на сумах рівня квартальної виписки виключений.
