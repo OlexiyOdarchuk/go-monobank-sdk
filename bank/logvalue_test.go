@@ -2,6 +2,7 @@ package bank_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"testing"
 
@@ -187,6 +188,81 @@ func TestCollections_LogValue(t *testing.T) {
 			assert.NotContains(t, out, name, "name must not reach the log")
 			assert.NotContains(t, out, "оренду", "a payment purpose must not reach the log")
 			assert.NotContains(t, out, "лікування", "a jar title must not reach the log")
+		})
+	}
+}
+
+// A list used to be a []slog.Value, which the JSON handler wrote as
+// [{}]: nothing leaked, but nothing was logged either.
+func TestLists_LogValueUnderEveryHandler(t *testing.T) {
+	const (
+		tin  = "1234567890"
+		iban = "UA213996220000026007233566001"
+		name = "Іван Петренко"
+		text = "за оренду"
+	)
+	for _, tc := range []struct {
+		name string
+		v    slog.LogValuer
+		keys [2]string // the id key and a key whose value is masked
+		ids  [2]string // the two elements' values under keys[0]
+		want string    // the masked value under keys[1]
+	}{
+		{
+			"Accounts",
+			bank.Accounts{{AccountID: "acc-1", IBAN: iban}, {AccountID: "acc-2", IBAN: iban}},
+			[2]string{"id", "iban"}, [2]string{"acc-1", "acc-2"}, "UA***6001",
+		},
+		{
+			"Jars",
+			bank.Jars{{ID: "jar-1", Title: name}, {ID: "jar-2", Title: name}},
+			[2]string{"id", "titleSet"}, [2]string{"jar-1", "jar-2"}, "true",
+		},
+		{
+			"Transactions",
+			bank.Transactions{
+				{ID: "tx-1", Comment: text, IBAN: iban, EDRPOU: tin, CounterName: name},
+				{ID: "tx-2", Comment: text, IBAN: iban, EDRPOU: tin, CounterName: name},
+			},
+			[2]string{"id", "counterIban"}, [2]string{"tx-1", "tx-2"}, "UA***6001",
+		},
+		{
+			// clientId is masked, so both elements read the same.
+			"ManagedClients",
+			bank.ManagedClients{{ID: "mc-1", TIN: tin, Name: name}, {ID: "mc-2", TIN: tin, Name: name}},
+			[2]string{"clientId", "tin"}, [2]string{"***", "***"}, "***",
+		},
+	} {
+		check := func(t *testing.T, out string) {
+			t.Helper()
+			for _, s := range []string{tin, iban, name, text, "mc-1", "mc-2"} {
+				assert.NotContains(t, out, s)
+			}
+		}
+		t.Run(tc.name+"/json", func(t *testing.T) {
+			var buf bytes.Buffer
+			slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "v", tc.v)
+			check(t, buf.String())
+
+			var rec struct {
+				V map[string]map[string]any `json:"v"`
+			}
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), buf.String())
+			require.Len(t, rec.V, 2)
+			assert.Equal(t, tc.ids[0], rec.V["0"][tc.keys[0]])
+			assert.Equal(t, tc.ids[1], rec.V["1"][tc.keys[0]])
+			got, err := json.Marshal(rec.V["0"][tc.keys[1]])
+			require.NoError(t, err)
+			assert.Contains(t, []string{tc.want, `"` + tc.want + `"`}, string(got))
+		})
+		t.Run(tc.name+"/text", func(t *testing.T) {
+			var buf bytes.Buffer
+			slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "v", tc.v)
+			out := buf.String()
+			check(t, out)
+			assert.Contains(t, out, "v.0."+tc.keys[0]+"="+tc.ids[0]+" ")
+			assert.Contains(t, out, "v.1."+tc.keys[0]+"="+tc.ids[1]+" ")
+			assert.Contains(t, out, "v.0."+tc.keys[1]+"="+tc.want)
 		})
 	}
 }

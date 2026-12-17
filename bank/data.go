@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -380,17 +381,26 @@ func (ms ManagedClients) ByID(id string) (*ManagedClient, bool) {
 	return nil, false
 }
 
+// listValue renders a list of n masked values as a group keyed by
+// index ("0", "1", ...). slog has no list kind, and the JSON handler
+// writes a []slog.Value as [{}], because slog.Value has no exported
+// fields. Like any empty group, an empty list is left out of the record.
+func listValue(n int, at func(i int) slog.Value) slog.Value {
+	attrs := make([]slog.Attr, n)
+	for i := range attrs {
+		attrs[i] = slog.Attr{Key: strconv.Itoa(i), Value: at(i)}
+	}
+
+	return slog.GroupValue(attrs...)
+}
+
 // LogValue implements [slog.LogValuer] for the slice. Without it,
 // slog.Any("clients", info.ManagedClients) renders the raw structs —
 // [ManagedClient.LogValue] is never consulted for the elements, so a
 // third party's name, РНОКПП and account IBANs land in the log
 // verbatim. Delegating to the element keeps the redaction.
 func (ms ManagedClients) LogValue() slog.Value {
-	vals := make([]slog.Value, len(ms))
-	for i := range ms {
-		vals[i] = ms[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(ms), func(i int) slog.Value { return ms[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer]. A statement entry is the
@@ -422,11 +432,7 @@ func (t Transaction) Format(f fmt.State, verb rune) { redact.Format(f, verb, t.L
 // LogValue implements [slog.LogValuer] for the slice — see
 // [ManagedClients.LogValue] on why the element's method is not enough.
 func (ts Transactions) LogValue() slog.Value {
-	vals := make([]slog.Value, len(ts))
-	for i := range ts {
-		vals[i] = ts[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(ts), func(i int) slog.Value { return ts[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer]. A jar's title and description
@@ -450,11 +456,7 @@ func (j Jar) Format(f fmt.State, verb rune) { redact.Format(f, verb, j.LogValue(
 // LogValue implements [slog.LogValuer] for the slice, for the same
 // reason as [Transactions.LogValue].
 func (js Jars) LogValue() slog.Value {
-	vals := make([]slog.Value, len(js))
-	for i := range js {
-		vals[i] = js[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(js), func(i int) slog.Value { return js[i].LogValue() })
 }
 
 // CardType is the visual / product type of a card tied to an account.
@@ -508,11 +510,7 @@ func (as Accounts) ByID(id string) (*Account, bool) {
 // slice to the element's LogValuer, so logging Accounts directly
 // would print every IBAN and card mask in full.
 func (as Accounts) LogValue() slog.Value {
-	vals := make([]slog.Value, len(as))
-	for i := range as {
-		vals[i] = as[i].LogValue()
-	}
-	return slog.AnyValue(vals)
+	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
 
 // ByIBAN returns the account with the given IBAN. ok=false when no
