@@ -117,7 +117,7 @@ func ExampleClient_Statement() {
 		log.Fatal(err)
 	}
 	for _, op := range items {
-		fmt.Printf("%s · %d · %s\n", op.InvoiceID, op.Amount, op.Status)
+		fmt.Printf("%s · %s · %s\n", op.InvoiceID, op.Amount, op.Status)
 	}
 }
 

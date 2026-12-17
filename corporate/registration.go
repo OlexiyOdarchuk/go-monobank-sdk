@@ -79,13 +79,17 @@ func (s RegistrationState) IsTerminal() bool {
 // same key shows its state.
 var ErrRegistrationFailed = errors.New("corporate: registration not saved: an application with this key already exists")
 
-// MaxRegistrationLogoBytes caps the size of [RegistrationRequest].Logo
-// the SDK is willing to ship: 1 MiB. This is the SDK's own guard, not
-// a documented bank limit — the spec sets no size or format for the
-// logo. The field travels in a signed JSON body, so accidentally
-// embedding a multi-MB screenshot would inflate every retry of the
-// registration request.
-const MaxRegistrationLogoBytes = 1 << 20
+// MaxRegistrationLogoBytes is the largest [RegistrationRequest].Logo the
+// SDK sends: 200 KiB of image bytes, before base64.
+//
+// The spec asks for a PNG or a JPEG of up to 200 KB that is square
+// (width and height differ by at most 5 px). It does not say whether
+// KB is 1000 or 1024 bytes, or whether the base64 text counts; the SDK
+// takes the more permissive reading, so that it does not refuse a logo
+// the bank would accept. Only the size is checked here: format and
+// proportions are left to the bank. (The limit for changing the logo
+// later, via POST /personal/corp/update, is 100 KB.)
+const MaxRegistrationLogoBytes = 200 << 10
 
 // ErrLogoTooLarge is returned from [Client.Register] when
 // RegistrationRequest.Logo exceeds [MaxRegistrationLogoBytes].
@@ -97,13 +101,8 @@ var ErrLogoTooLarge = errors.New("corporate: registration logo exceeds the size 
 //
 // Pubkey is a PEM-encoded secp256k1 public key (encoding/json
 // automatically base64-encodes []byte for the wire format). Logo is
-// the raw bytes of the company logo image, also base64-encoded; the
-// spec names no image format. The SDK enforces a 1 MiB cap (see
-// [MaxRegistrationLogoBytes]).
-//
-// Per the spec, both registration endpoints take only X-Time and
-// X-Sign ("X-Time | URL"); the SDK additionally sends X-Key-Id (see
-// the package documentation).
+// the raw bytes of the company logo image, also base64-encoded: a
+// square PNG or JPEG, at most [MaxRegistrationLogoBytes].
 type RegistrationRequest struct {
 	Pubkey        []byte `json:"pubkey"`
 	Name          string `json:"name"`
@@ -151,7 +150,13 @@ type RegistrationStatusResponse struct {
 // The bank reports an application it did not save (one with this key
 // already exists) as HTTP 200 with status FAILED; Register returns
 // [ErrRegistrationFailed] for it, never a response.
-// https://api.monobank.ua/docs/corporate.html#tag/Avtoryzaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration/post
+//
+// The bank checks X-Sign with the public key from the body, so
+// [RegistrationRequest].Pubkey has to belong to the private key the
+// client signs with. The spec lists only X-Time and X-Sign here and
+// says X-Key-Id is not needed; the SDK still sends X-Key-Id, as on
+// every call.
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration/post
 func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -185,7 +190,11 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 // end in [RegistrationSignRejected], [RegistrationSignExpired] or
 // [RegistrationCanceled]. Polling once a minute to once an hour is a
 // normal strategy (approval is manual, no point in rushing).
-// https://api.monobank.ua/docs/corporate.html#tag/Avtoryzaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1status/post
+//
+// As with [Client.Register], the bank checks X-Sign with pubkeyPEM from
+// the body, and the SDK sends X-Key-Id although the spec says it is not
+// needed.
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1status/post
 func (c *Client) RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error) {
 	body, err := json.Marshal(RegistrationStatusRequest{Pubkey: pubkeyPEM})
 	if err != nil {

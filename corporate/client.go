@@ -1,11 +1,12 @@
 // Package corporate is the client for monobank's Corporate Open API,
 // including monoKEP (digital document signatures). Every request is
 // ECDSA-signed with X-Time and X-Sign. The SDK also sends X-Key-Id on
-// every call, although the spec lists it for neither registration
-// endpoint (there is no approved key id yet at that point). Calls
-// about an approved client also carry its request-id in X-Request-Id;
-// the initial /personal/auth/request carries the requested
-// permissions in X-Permissions (see [Client.Auth]).
+// every call, including the registration endpoints, where the spec
+// says it is not needed: there is no approved key id yet, and the bank
+// checks X-Sign with the public key from the request body. Calls about
+// an approved client also carry its request-id in X-Request-Id; the
+// initial /personal/auth/request carries the requested permissions in
+// X-Permissions (see [Client.Auth]).
 //
 // Full client onboarding:
 //
@@ -26,8 +27,9 @@
 //     approves (see [IsAuthPending]; a declined request is a 401 too,
 //     [AuthReasonOf] tells them apart), or wait for the bank's GET
 //     request to your X-Callback URL.
-//  5. [Client.ClientInfo] / [Client.Transactions] / [Client.SetWebHook]
-//     — call with the request-id from step 3.
+//  5. [Client.ClientInfo] / [Client.Transactions] — call with the
+//     request-id from step 3. [Client.SetWebHook] takes none: the
+//     webhook is one per company.
 //
 // Auxiliary surfaces:
 //

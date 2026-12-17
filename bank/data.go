@@ -52,12 +52,11 @@ type ClientInfo struct {
 	ID         string `json:"clientId"`
 	Name       string `json:"name"`
 	WebHookURL string `json:"webHookUrl"`
-	// Permissions is the set of granted scopes, one letter per
-	// permission (for example "psfj"). The spec says only "1 літера на
-	// 1 permission" and does not define the letters; the corporate
-	// permission constants in the auth package (PermSt, PermPI, …) are
-	// the SDK's reading of them. Reflects what the token actually
-	// carries.
+	// Permissions is the set of granted permissions, one letter per
+	// permission (for example "psfj"). The corporate spec defines the
+	// letters, and auth.Permission lists them; the personal spec says
+	// only that there is one letter per permission. Reflects what the
+	// token actually carries.
 	Permissions string   `json:"permissions,omitempty"`
 	Accounts    Accounts `json:"accounts"`
 	Jars        Jars     `json:"jars"`
@@ -478,9 +477,8 @@ const (
 	FOP      CardType = "fop" // FOP (card for sole proprietors)
 	Yellow   CardType = "yellow"
 	EAid     CardType = "eAid" // єПідтримка
-	// Diia (Дія.Картка) is not in the spec's account type enum
-	// (black, white, platinum, iron, fop, yellow, eAid); kept for
-	// accounts that report it.
+	// Diia (Дія.Картка) is in the account type enum of the corporate
+	// spec; the personal spec's enum does not list it.
 	Diia CardType = "diia"
 )
 

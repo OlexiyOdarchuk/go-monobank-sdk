@@ -63,8 +63,8 @@ func ExampleClient_Statement() {
 		log.Fatal(err)
 	}
 	for _, op := range items {
-		fmt.Printf("%s · %+d %s · %s\n",
+		fmt.Printf("%s · %s · %s\n",
 			time.Unix(op.Time.Unix(), 0).Format(time.RFC3339),
-			op.Amount, op.CurrencyCode, op.Description)
+			op.Amount, op.Description)
 	}
 }

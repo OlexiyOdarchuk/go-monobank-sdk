@@ -16,8 +16,9 @@
 //  3. The client opens AcceptURL in their mono app and approves.
 //  4. Mono sends a GET with X-Request-Id to your callback, if one was
 //     given; this example polls CheckAuth either way.
-//  5. With CheckAuth returning nil, call ClientInfo / Transactions /
-//     SetWebHook with the request id.
+//  5. With CheckAuth returning nil, call ClientInfo / Transactions with
+//     the request id. SetWebHook takes none: the webhook is one per
+//     company.
 package main
 
 import (

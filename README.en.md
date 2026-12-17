@@ -39,7 +39,7 @@ The internal mobile API has no public spec — out of scope.
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 4 |
 | Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
-| corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 23 |
+| corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 25 of 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Installment (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
 | Open Banking (PSD2, mTLS) | [ob.mono.bank](https://ob.mono.bank/) | `openbanking` | 17 |
@@ -55,7 +55,7 @@ go-monobank-sdk/
 │                   (ClientInfo, Account, Jar, Transaction) + Rates.Convert
 ├── personal/       Personal Open API (X-Token)
 ├── corporate/      Corporate Open API (ECDSA) + monoКЕП
-├── business/       corp-api.monobank.ua — 25 endpoints
+├── business/       corp-api.monobank.ua — 25 of 27 endpoints
 ├── acquiring/      /api/merchant/* — 33 endpoints (invoices, QR, wallet,
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA webhook verification
@@ -923,7 +923,7 @@ Runnable programs in [`examples/`](examples/):
 |---|---|
 | `examples/personal` | ClientInfo, 7-day statement, MCC categories |
 | `examples/corporate` | ECDSA auth, polling for client approval |
-| `examples/business` | Account list + paginated statement |
+| `examples/business` | Account list + 7-day statement |
 | `examples/acquiring` | Create invoice, poll to a final state |
 | `examples/installment` | Sandbox flow: create → state → confirm |
 | `examples/openbanking` | PSD2: consent → authorisation → accounts and balances (mTLS) |

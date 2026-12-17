@@ -2,6 +2,7 @@ package openbanking
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -531,4 +532,30 @@ func assertStatusError(t *testing.T, err error, status int) {
 	var apiErr *monobank.APIError
 	require.ErrorAs(t, err, &apiErr, "want *monobank.APIError, got %T", err)
 	assert.Equal(t, status, apiErr.StatusCode)
+}
+
+// The spec calls the field PEM and gives the base64 of PEM as its
+// example: both have to reach the caller as PEM. Anything else is
+// passed on as it came.
+func TestTestCertificateStatus_certificateForms(t *testing.T) {
+	certPEM, _ := selfSignedPEM(t)
+	b64 := base64.StdEncoding.EncodeToString
+	notPEM := b64([]byte("not a certificate"))
+
+	for name, tc := range map[string]struct{ wire, want string }{
+		"PEM":               {string(certPEM), string(certPEM)},
+		"base64 of PEM":     {b64(certPEM), string(certPEM)},
+		"base64 of non-PEM": {notPEM, notPEM},
+		"neither":           {"not base64!", "not base64!"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"status": "approved", "certificate": tc.wire})
+			require.NoError(t, err)
+			cli, _ := newTestClient(t, jsonHandler(http.StatusOK, string(body)))
+
+			out, err := cli.TestCertificateStatus(context.Background(), "LS0tLS1CRUdJTi")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, out.Certificate)
+		})
+	}
 }
