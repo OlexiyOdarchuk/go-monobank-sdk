@@ -588,8 +588,10 @@ Other useful sentinel errors:
 ### `bank` — public endpoints
 
 - `Rates(ctx)` — current bank rates.
-- `Rates.Convert(amount Money, to Code)` — converts an amount through the
-  bank's rate (via UAH cross if needed).
+- `Rates.Convert(amount Money, to Code)` — converts an amount at the
+  bank's rate. It needs a direct rate for the pair, in either direction,
+  and does not combine two pairs into a cross rate through UAH. Without
+  a direct rate it returns `bank.ErrNoRate`.
 - `ServerKey(ctx)` — public ECDSA key for webhook verification; cached
   and auto-refreshed inside `webhook.Handler`.
 
