@@ -386,6 +386,10 @@ func WithUserAgent(ua string) Option {
 // [acquiring.Client.POSTransactionCancelWithResponse], which moves money outward
 // and for which Mono documents no idempotency key at all — there a
 // retry can pay the customer twice.
+//
+// It does not turn retries on for an SDK method whose godoc says its
+// request is sent once, such as [acquiring.Client.Receipt] with an
+// email: those endpoints are not safe to repeat whatever the method.
 func WithUnsafeRetries(enabled bool) Option {
 	return func(c *Client) {
 		c.unsafeRetries = enabled

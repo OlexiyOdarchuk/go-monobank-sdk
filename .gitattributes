@@ -9,6 +9,7 @@
 *.jpeg binary
 *.gif  binary
 *.pdf  binary
+*.p7s  binary
 *.ico  binary
 *.zip  binary
 *.gz   binary

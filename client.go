@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -357,7 +358,10 @@ func (c Client) StatementPacing() time.Duration {
 // limit.
 //
 // Transient failures (5xx, 429) are retried per [WithRetry]
-// (honoring Retry-After). Context cancellation exits immediately.
+// (honoring Retry-After): GET, HEAD, PUT, DELETE and OPTIONS requests,
+// and POST and PATCH as [WithUnsafeRetries] describes. An SDK method
+// whose endpoint is not safe to repeat sends its request once and says
+// so in its godoc. Context cancellation exits immediately.
 //
 // The method is exported so sub-packages (bank, personal, corporate,
 // business, acquiring) share one HTTP plumbing (retry, base-URL
@@ -446,12 +450,19 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 }
 
 // shouldRetry reports whether req may be automatically retried on a
-// transient failure. GET/HEAD/PUT/DELETE/OPTIONS are always retried
-// (idempotent per HTTP semantics). POST/PATCH only when the caller
-// explicitly set Idempotency-Key or via [WithUnsafeRetries]. The header
-// is the caller's statement that the endpoint deduplicates by it; only
+// transient failure. A request a sub-package marked with
+// [noretry.With] is never retried: the method alone does not say
+// whether an endpoint is safe to repeat, and neither the header nor
+// [WithUnsafeRetries] overrides the mark. Otherwise
+// GET/HEAD/PUT/DELETE/OPTIONS are retried (idempotent per HTTP
+// semantics), and POST/PATCH only when the caller explicitly set
+// Idempotency-Key or via [WithUnsafeRetries]. The header is the
+// caller's statement that the endpoint deduplicates by it; only
 // corp-api documents one (see [WithUnsafeRetries]).
 func (c Client) shouldRetry(req *http.Request) bool {
+	if noretry.Is(req.Context()) {
+		return false
+	}
 	switch req.Method {
 	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
 		return true
@@ -554,7 +565,8 @@ func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatu
 }
 
 // readBody reads the body of a response with an expected status into v
-// (see [Client.Do] for the modes).
+// (see [Client.Do] for the modes). Its errors go through [redactError],
+// as transport errors do.
 func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 	limit := c.maxResponseSize()
 	body := &limitedReader{r: resp.Body, left: limit, limit: limit}
@@ -575,13 +587,13 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 	case *[]byte:
 		b, err := io.ReadAll(body)
 		if err != nil {
-			return fmt.Errorf("read response body: %w", err)
+			return fmt.Errorf("read response body: %w", redactError(err, req.URL))
 		}
 		*out = b
 		return nil
 	case io.Writer:
 		if _, err := io.Copy(out, body); err != nil {
-			return fmt.Errorf("copy response body: %w", err)
+			return fmt.Errorf("copy response body: %w", redactError(err, req.URL))
 		}
 		return nil
 	default:
@@ -592,7 +604,7 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 			if errors.Is(err, io.EOF) {
 				return fmt.Errorf("decode response: %w", ErrEmptyResponse)
 			}
-			return fmt.Errorf("decode response: %w", err)
+			return fmt.Errorf("decode response: %w", redactError(err, req.URL))
 		}
 		drain()
 		return nil
