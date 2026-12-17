@@ -183,3 +183,9 @@ func TestCode_Category_lodgingIsHotels(t *testing.T) {
 		assert.Equalf(t, CategoryTransport, c.Category(), "MCC %d must be Transport", int(c))
 	}
 }
+
+// 5295 is outside the health overrides, so the 5xxx range decides. It has to
+// match monobank-rs: a relay filter on categories runs in both SDKs.
+func TestCategory5295IsRetail(t *testing.T) {
+	assert.Equal(t, CategoryRetail, Code(5295).Category())
+}
