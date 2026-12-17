@@ -72,7 +72,9 @@ var ErrEmptyQRID = errors.New("installment: QR ID is empty")
 // ErrEmptyStoreID is returned by [New] when storeID == "".
 var ErrEmptyStoreID = errors.New("installment: storeID is empty")
 
-// ErrEmptySecret is returned by [New] when secret == "".
+// ErrEmptySecret is returned by [New] when secret == "", and by
+// [Client.VerifyCallback] on a client that has no secret because it
+// was not created by [New].
 var ErrEmptySecret = errors.New("installment: secret is empty")
 
 // ErrInsecureBaseURL is returned by [WithBaseURL] / [New] when the
@@ -312,7 +314,10 @@ func (c *Client) key() []byte {
 
 // Sign computes base64(HMAC-SHA256(body, secret)). Exported for
 // tests and for verifying incoming callback requests (the signature
-// in the signature header is computed the same way).
+// in the signature header is computed the same way). To check a
+// callback, use [Client.VerifyCallback] rather than comparing with Sign
+// yourself: it checks the header length first and compares in constant
+// time.
 //
 // Important: the signature covers ONLY the request body, not any
 // request headers, query parameters, path, method, or timestamp.
@@ -349,7 +354,17 @@ func (c *Client) Sign(body []byte) string {
 // [http.MaxBytesReader] before calling so an attacker cannot
 // stream gigabytes into ReadAll. The HMAC comparison is
 // constant-time via [hmac.Equal].
+//
+// Verification needs the secret, so only a client created by [New]
+// can accept a callback. Any other client, including a nil one or a
+// zero value, rejects every callback with an error that matches both
+// [ErrCallbackSignatureMismatch] and [ErrEmptySecret].
 func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
+	// The mismatch sentinel is wrapped too, so callers that reject only
+	// on the documented sentinels still reject here.
+	if c == nil || c.secret == nil || *c.secret == "" {
+		return fmt.Errorf("%w: %w", ErrCallbackSignatureMismatch, ErrEmptySecret)
+	}
 	const wantLen = 44 // base64.StdEncoding.EncodedLen(sha256.Size)
 	if len(signatureHeader) != wantLen {
 		return ErrCallbackBadLength

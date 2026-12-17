@@ -466,6 +466,11 @@
 
 ### Fixed
 
+- **`installment.Client.VerifyCallback` потребує клієнта, створеного
+  через `installment.New`.** Клієнт без секрету (`nil`, нульове значення,
+  `new(installment.Client)`) відхиляє кожен callback з помилкою, яка
+  відповідає і `ErrCallbackSignatureMismatch`, і `ErrEmptySecret`.
+
 - **`installment.ParseCallback` не приймає неповний callback.** Раніше
   `{}`, `null` і тіло без `order_id` чи `state` розбиралися без помилки в
   `OrderStateInfo` з порожніми полями. Тепер таке тіло, як і JSON, який
