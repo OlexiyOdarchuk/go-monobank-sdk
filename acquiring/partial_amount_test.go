@@ -16,18 +16,18 @@ import (
 
 // captureBody registers path on a fake server that records the request
 // body and answers with resp.
-func captureBody(t *testing.T, path, resp string) (*acquiring.Client, *string) {
+func captureBody(t *testing.T, path, resp string) (cli *acquiring.Client, body *string) {
 	t.Helper()
 	srv := monobanktest.NewServer(t)
-	var body string
+	body = new(string)
 	srv.Handle(http.MethodPost, path,
 		monobanktest.ResponderFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
-			body = string(b)
+			*body = string(b)
 			_, _ = w.Write([]byte(resp))
 		}))
 
-	return acquiring.New("tok", srv.Option()), &body
+	return acquiring.New("tok", srv.Option()), body
 }
 
 func TestCancelInvoicePartial_sendsAmount(t *testing.T) {

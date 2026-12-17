@@ -205,19 +205,11 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 	if in.Amount <= 0 {
 		return nil, fmt.Errorf("%w: a partial refund needs a positive amount, got %d", ErrInvalidAmount, in.Amount)
 	}
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"/api/merchant/invoice/cancel", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
 	var out CancelResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.postJSON(ctx, "/api/merchant/invoice/cancel", in, &out); err != nil {
 		return nil, err
 	}
+
 	return &out, nil
 }
 
@@ -245,20 +237,27 @@ func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalize
 	if in.Amount <= 0 {
 		return nil, fmt.Errorf("%w: a partial capture needs a positive amount, got %d", ErrInvalidAmount, in.Amount)
 	}
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"/api/merchant/invoice/finalize", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
 	var out FinalizeResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.postJSON(ctx, "/api/merchant/invoice/finalize", in, &out); err != nil {
 		return nil, err
 	}
+
 	return &out, nil
+}
+
+// postJSON sends in as the JSON body of a POST to path and decodes the
+// 200 response into out.
+func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+
+	return c.c.Do(req, out, http.StatusOK)
 }
 
 // RemoveInvoice invalidates an unpaid invoice. After that the

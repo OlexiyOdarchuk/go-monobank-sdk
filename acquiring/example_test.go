@@ -94,7 +94,7 @@ func ExampleClient_CancelInvoicePartial() {
 	// An amount of 0 returns ErrInvalidAmount and sends nothing, where
 	// CancelInvoice would refund the whole payment.
 	out, err := cli.CancelInvoicePartial(context.Background(), &acquiring.PartialCancelRequest{
-		InvoiceID: "p2_9ZgpZVsl3",
+		InvoiceID: "p2_4Lq8sXv2mT",
 		ExtRef:    "refund-order-42-1",
 		Amount:    1_500,
 	})
