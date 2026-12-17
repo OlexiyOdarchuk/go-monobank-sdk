@@ -19,7 +19,7 @@ test: ## Run unit tests (no race detector — faster).
 test-race: ## Run unit tests with the race detector. CI default.
 	$(GO) test -race $(PKGS)
 
-test-all: ## Run tests across every workspace module (root + otelmonobank).
+test-all: ## Run tests of the workspace modules (root + otelmonobank; not laravelmonobank, Go 1.27).
 	$(GO) test -race $(PKGS)
 	cd otelmonobank && $(GO) test -race ./...
 

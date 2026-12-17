@@ -53,7 +53,8 @@ func Balance(r *web.Request) *web.Response {
   значення чи `null` Laravel і так читає як «не задано»), задана лише половина пари
   Покупки частинами, задані обидві змінні еквайрингу, `MONOBANK_ACQUIRING_TOKEN`
   дорівнює `MONOBANK_PERSONAL_TOKEN` (тестовий токен на місці бойового: оплати не
-  списують гроші) або маршрут вебхука змонтовано без `OnEvent` чи без його змінних.
+  списують гроші), секрет шляху вебхука коротший за 32 символи, або маршрут вебхука
+  змонтовано без `OnEvent`, секрету чи його змінних.
   Повідомлення називає змінну й ніколи її значення. На старті пакет не звертається до
   банку.
 - Будь-яке поле `Config` можна змінити в коді: `laravelmonobank.New(func(cfg
@@ -66,10 +67,10 @@ func Balance(r *web.Request) *web.Response {
 (`Registrar.Bare`): без сесії, без перевірки CSRF, без middleware групи API. У групі
 `web` CSRF відповів би банку 403.
 
-| Маршрут | Обробник | Ім'я |
-|---|---|---|
-| `GET`, `POST /webhooks/monobank/personal/<MONOBANK_PERSONAL_WEBHOOK_SECRET>` | `webhook.Handler` | `monobank.webhooks.personal` |
-| `POST /webhooks/monobank/acquiring` | `acquiring.WebhookHandler` | `monobank.webhooks.acquiring` |
+| Маршрут | Секрет шляху | Обробник | Ім'я |
+|---|---|---|---|
+| `GET`, `POST /webhooks/monobank/personal/<секрет>` | `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` | `webhook.Handler` | `monobank.webhooks.personal` |
+| `POST /webhooks/monobank/acquiring/<секрет>` | `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET` | `acquiring.WebhookHandler` | `monobank.webhooks.acquiring` |
 
 ```go
 laravelmonobank.New(func(cfg *laravelmonobank.Config) {
@@ -78,15 +79,22 @@ laravelmonobank.New(func(cfg *laravelmonobank.Config) {
 ```
 
 Підпис доводить, що подію надіслав monobank, а не що вона для вашого сервера, тому
-адреса personal-вебхука містить секрет: `MONOBANK_PERSONAL_WEBHOOK_SECRET`, щонайменше
-32 літери, цифри, `-` або `_` (`openssl rand -hex 32`). Адреса потрапляє в журнал
-запитів Laravel (поза локальною розробкою на рівні debug) і в журнали платформи:
-тримайте їх закритими. Адресу для `personal.Client.SetWebHook` дає
-`urls.Route(ctx, laravelmonobank.PersonalWebhookRoute)`.
+останній сегмент адреси кожного вебхука — секрет: щонайменше 32 літери, цифри, `-` або
+`_` (`openssl rand -hex 32`). `OnEvent` без секрету чи секрет без `OnEvent` не дають
+застосунку стартувати. Хибний секрет отримує 404, як шлях, якого немає. Маршрути
+зареєстровано з параметром `{secret}`, тож `route:list`, помилка конфлікту маршрутів на
+старті й назва маршруту в трасуванні показують `{secret}`, а не секрет. Повна адреса
+все ж потрапляє в журнал запитів Laravel (поза локальною розробкою на рівні debug), в
+`url.path` трасування і в журнали платформи: тримайте їх закритими. Адресу для
+`personal.Client.SetWebHook` чи `WebHookURL` рахунку дає
+`urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)`.
 
-Коли подія щось запускає, перевірте, від чого це залежить. Для благодійного заходу,
-де за донат дають квиток, це банка, на яку прийшли гроші, сума й коментар, а квиток
-видається один раз на id транзакції.
+У події еквайрингу звірте `invoiceId` з рахунками, які створив застосунок, і перевірте,
+що сума й валюта ті самі, що в рахунку.
+
+Коли подія personal щось запускає, перевірте, від чого це залежить. Для благодійного
+заходу, де за донат дають квиток, це банка, на яку прийшли гроші, сума й коментар, а
+квиток видається один раз на id транзакції.
 
 - Банк отримує 200 (подію оброблено або це повтор), 401 (немає підпису або він не
   банку), 500, коли `OnEvent` повернув помилку (банк надішле подію ще раз), і решту
@@ -98,6 +106,8 @@ laravelmonobank.New(func(cfg *laravelmonobank.Config) {
   повтору або задайте постійний `Dedup`, `DedupContext` чи `DedupClaim`.
 - Ключ еквайрингу береться клієнтом еквайрингу, тож маршрут потребує
   `MONOBANK_ACQUIRING_TOKEN` або `MONOBANK_ACQUIRING_TEST_TOKEN`.
+- `MONOBANK_ACQUIRING_TEST_TOKEN` при `APP_ENV=production`: застосунок стартує і пише
+  попередження в журнал.
 - Маршруту для Покупки частинами немає: у SDK ще немає обробника її callback.
 
 ## Версії

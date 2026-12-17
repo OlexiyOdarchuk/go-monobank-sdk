@@ -15,9 +15,13 @@
   `MONOBANK_PERSONAL_TOKEN`, `MONOBANK_ACQUIRING_TOKEN` або
   `MONOBANK_ACQUIRING_TEST_TOKEN` (клієнт у `acquiring.ModeTest`),
   `MONOBANK_BUSINESS_TOKEN` і пари `MONOBANK_INSTALLMENT_STORE_ID` та
-  `MONOBANK_INSTALLMENT_SECRET`, монтує вебхуки personal і еквайрингу поза CSRF,
-  перевіряє змінні на старті й відповідає 502 на помилку банку. Кореневий модуль
-  Laravel Go не імпортує й далі збирається на Go 1.26.
+  `MONOBANK_INSTALLMENT_SECRET`, монтує вебхуки personal і еквайрингу поза CSRF
+  на адресах із секретом (`MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`,
+  `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET`), перевіряє змінні на старті й
+  відповідає 502 на помилку банку. Кореневий модуль Laravel Go не імпортує й далі
+  збирається на Go 1.26.
+- **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
+  рахунками, які створив застосунок, і перевірте суму й валюту.**
 
 ### Changed
 

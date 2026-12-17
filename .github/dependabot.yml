@@ -36,6 +36,20 @@ updates:
         patterns:
           - "go.opentelemetry.io/*"
 
+  - package-ecosystem: gomod
+    directory: "/laravelmonobank"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - go
+      - laravelmonobank
+    commit-message:
+      prefix: "deps(laravelmonobank)"
+      include: scope
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

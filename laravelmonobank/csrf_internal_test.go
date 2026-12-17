@@ -32,7 +32,7 @@ func (noKey) ServerKey(context.Context) (*bank.ServerKey, error) {
 func TestInTheWebGroupTheSameDeliveryWouldBe403(t *testing.T) {
 	var runs atomic.Int32
 	m := New(func(cfg *Config) {
-		cfg.PersonalWebhookSecret = "0123456789abcdef0123456789abcdef"
+		cfg.PersonalWebhookPathSecret = "0123456789abcdef0123456789abcdef"
 		cfg.PersonalWebhook.Keys = noKey{}
 		cfg.PersonalWebhook.OnEvent = func(context.Context, *webhook.Response) error {
 			runs.Add(1)
@@ -48,7 +48,7 @@ func TestInTheWebGroupTheSameDeliveryWouldBe403(t *testing.T) {
 		// Only what the test sets in code, whatever the developer's own
 		// environment has.
 		envPersonalToken: "", envAcquiringToken: "", envAcquiringTestToken: "", envBusinessToken: "",
-		envInstallmentStoreID: "", envInstallmentSecret: "", envPersonalWebhookSecret: "",
+		envInstallmentStoreID: "", envInstallmentSecret: "", envPersonalWebhookSecret: "", envAcquiringWebhookSecret: "",
 	}))
 
 	body := `{"type":"StatementItem","data":{"account":"GdIXP9tJybhRwW4yl457iw","statementItem":{"id":"XfHmJ0KH0p1jVAw58w","time":1778612175,"description":"Поповнення «Донатики🥰»","mcc":4829,"originalMcc":4829,"amount":-20000,"operationAmount":-20000,"currencyCode":980,"commissionRate":0,"cashbackAmount":0,"balance":62360,"hold":true,"receiptId":"ACAB-X504-7TP3-143T"}}}`

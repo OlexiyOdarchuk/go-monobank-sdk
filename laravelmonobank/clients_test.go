@@ -103,19 +103,19 @@ func TestTheApplicationSetsACredentialInCode(t *testing.T) {
 
 func TestPrintingMasksTheSecrets(t *testing.T) {
 	cfg := laravelmonobank.Config{
-		PersonalToken:         "personal-secret",
-		AcquiringToken:        "acquiring-secret",
-		AcquiringTestToken:    "test-secret",
-		BusinessToken:         "business-secret",
-		InstallmentStoreID:    "store",
-		InstallmentSecret:     "installment-secret",
-		PersonalWebhookSecret: webhookSecret,
-		PersonalWebhookPath:   "/hooks/path-secret",
+		PersonalToken:              "personal-secret",
+		AcquiringToken:             "acquiring-secret",
+		AcquiringTestToken:         "test-secret",
+		BusinessToken:              "business-secret",
+		InstallmentStoreID:         "store",
+		InstallmentSecret:          "installment-secret",
+		PersonalWebhookPathSecret:  webhookSecret,
+		AcquiringWebhookPathSecret: "acquiring-path-secret-0123456789abcdef",
 	}
 	var logged strings.Builder
 	slog.New(slog.NewTextHandler(&logged, nil)).Info("config", "cfg", cfg)
 	for _, shown := range []string{fmt.Sprint(cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg), logged.String()} {
-		for _, secret := range []string{"personal-secret", "acquiring-secret", "test-secret", "business-secret", "installment-secret", webhookSecret, "path-secret"} {
+		for _, secret := range []string{"personal-secret", "acquiring-secret", "test-secret", "business-secret", "installment-secret", webhookSecret, "acquiring-path-secret"} {
 			assertNotContains(t, shown, secret)
 		}
 		assertContains(t, shown, "***")

@@ -17,18 +17,18 @@ import (
 // The variables the package reads, one per credential. None is ever read
 // in place of another.
 const (
-	envPersonalToken         = "MONOBANK_PERSONAL_TOKEN"
-	envAcquiringToken        = "MONOBANK_ACQUIRING_TOKEN"
-	envAcquiringTestToken    = "MONOBANK_ACQUIRING_TEST_TOKEN"
-	envBusinessToken         = "MONOBANK_BUSINESS_TOKEN"
-	envInstallmentStoreID    = "MONOBANK_INSTALLMENT_STORE_ID"
-	envInstallmentSecret     = "MONOBANK_INSTALLMENT_SECRET"
-	envPersonalWebhookSecret = "MONOBANK_PERSONAL_WEBHOOK_SECRET"
+	envPersonalToken          = "MONOBANK_PERSONAL_TOKEN"
+	envAcquiringToken         = "MONOBANK_ACQUIRING_TOKEN"
+	envAcquiringTestToken     = "MONOBANK_ACQUIRING_TEST_TOKEN"
+	envBusinessToken          = "MONOBANK_BUSINESS_TOKEN"
+	envInstallmentStoreID     = "MONOBANK_INSTALLMENT_STORE_ID"
+	envInstallmentSecret      = "MONOBANK_INSTALLMENT_SECRET"
+	envPersonalWebhookSecret  = "MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET"
+	envAcquiringWebhookSecret = "MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET"
 )
 
-// The secret becomes a path segment of a route pattern, so it must not be
-// empty or hold "/" or "{"; 32 characters is the length that
-// openssl rand -hex 16 gives, and the webhook guide asks for at least that.
+// A path secret becomes the last segment of a route pattern, so it must not
+// hold "/" or "{"; the webhook guide asks for at least 32 characters.
 var webhookSecretFormat = regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`)
 
 // Config is the package's settings. [Monobank.Register] fills the
@@ -46,7 +46,14 @@ var webhookSecretFormat = regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`)
 //	| BusinessToken                 | MONOBANK_BUSINESS_TOKEN          | business.Client                 |
 //	| InstallmentStoreID and Secret | MONOBANK_INSTALLMENT_STORE_ID,   | installment.Client              |
 //	|                               | MONOBANK_INSTALLMENT_SECRET      |                                 |
-//	| PersonalWebhookSecret         | MONOBANK_PERSONAL_WEBHOOK_SECRET | the personal webhook's path     |
+//
+// The webhook routes have their own variables, the last segment of each
+// route's path:
+//
+//	| Field                      | Variable                               | Route                                    |
+//	|----------------------------|----------------------------------------|------------------------------------------|
+//	| PersonalWebhookPathSecret  | MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET  | /webhooks/monobank/personal/<secret>     |
+//	| AcquiringWebhookPathSecret | MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET | /webhooks/monobank/acquiring/<secret>    |
 //
 // Laravel reads an empty variable, or one set to null or empty, as unset.
 //
@@ -70,12 +77,13 @@ type Config struct {
 	// of Покупка частинами. Set both or neither.
 	InstallmentStoreID string
 	InstallmentSecret  string
-	// PersonalWebhookSecret is the last segment of the personal webhook's
-	// path when PersonalWebhookPath is empty: a random string of at least
-	// 32 letters, digits, "-" or "_" that only the application and the bank
-	// know. Generate it once (openssl rand -hex 32). Setting it mounts the
-	// personal webhook route.
-	PersonalWebhookSecret string
+	// PersonalWebhookPathSecret and AcquiringWebhookPathSecret are the last
+	// segments of the webhook routes' paths: random strings of at least 32
+	// letters, digits, "-" or "_" that only the application and the bank
+	// know. Generate each once (openssl rand -hex 32). A route needs its
+	// secret, and a secret needs its route's OnEvent.
+	PersonalWebhookPathSecret  string
+	AcquiringWebhookPathSecret string
 
 	// ClientOptions are passed to the personal, acquiring and business
 	// clients, and to the client that fetches the bank's key for the
@@ -86,19 +94,12 @@ type Config struct {
 	// installment.WithBaseURL the client talks to production.
 	InstallmentOptions []installment.Option
 
-	// PersonalWebhookPath is the path of the personal webhook route. Empty
-	// means /webhooks/monobank/personal/ followed by PersonalWebhookSecret.
-	// A path set here is used as is: make it one that cannot be guessed.
-	PersonalWebhookPath string
 	// PersonalWebhook configures the personal webhook handler
 	// (webhook.NewHandler). Setting OnEvent mounts the route. When Keys
 	// is nil, the key comes from the bank's public /bank/sync. When no
 	// deduper is set, an in-memory one is used.
 	PersonalWebhook webhook.Options
 
-	// AcquiringWebhookPath is the path of the acquiring webhook route.
-	// Empty means /webhooks/monobank/acquiring.
-	AcquiringWebhookPath string
 	// AcquiringWebhook configures the acquiring webhook handler
 	// (acquiring.NewWebhookHandler). Setting OnEvent mounts the route.
 	// When Keys is nil, the key is fetched with the acquiring client, so
@@ -110,13 +111,14 @@ type Config struct {
 // readConfig reads the credentials from env.
 func readConfig(env *config.Env) Config {
 	return Config{
-		PersonalToken:         env.String(envPersonalToken),
-		AcquiringToken:        env.String(envAcquiringToken),
-		AcquiringTestToken:    env.String(envAcquiringTestToken),
-		BusinessToken:         env.String(envBusinessToken),
-		InstallmentStoreID:    env.String(envInstallmentStoreID),
-		InstallmentSecret:     env.String(envInstallmentSecret),
-		PersonalWebhookSecret: env.String(envPersonalWebhookSecret),
+		PersonalToken:              env.String(envPersonalToken),
+		AcquiringToken:             env.String(envAcquiringToken),
+		AcquiringTestToken:         env.String(envAcquiringTestToken),
+		BusinessToken:              env.String(envBusinessToken),
+		InstallmentStoreID:         env.String(envInstallmentStoreID),
+		InstallmentSecret:          env.String(envInstallmentSecret),
+		PersonalWebhookPathSecret:  env.String(envPersonalWebhookSecret),
+		AcquiringWebhookPathSecret: env.String(envAcquiringWebhookSecret),
 	}
 }
 
@@ -135,7 +137,8 @@ func (cfg *Config) check() error {
 		{envBusinessToken, cfg.BusinessToken},
 		{envInstallmentStoreID, cfg.InstallmentStoreID},
 		{envInstallmentSecret, cfg.InstallmentSecret},
-		{envPersonalWebhookSecret, cfg.PersonalWebhookSecret},
+		{envPersonalWebhookSecret, cfg.PersonalWebhookPathSecret},
+		{envAcquiringWebhookSecret, cfg.AcquiringWebhookPathSecret},
 	} {
 		if v.value != "" && strings.TrimSpace(v.value) == "" {
 			problems = append(problems, fmt.Errorf("%s is set but blank: set the value, or remove the variable", v.name))
@@ -165,10 +168,14 @@ func (cfg *Config) check() error {
 			envInstallmentStoreID, envInstallmentSecret))
 	}
 
-	if s := cfg.PersonalWebhookSecret; strings.TrimSpace(s) != "" && !webhookSecretFormat.MatchString(s) {
-		problems = append(problems, fmt.Errorf(
-			"%s must be at least 32 letters, digits, - or _, for example from: openssl rand -hex 32",
-			envPersonalWebhookSecret))
+	for _, v := range []struct{ name, value string }{
+		{envPersonalWebhookSecret, cfg.PersonalWebhookPathSecret},
+		{envAcquiringWebhookSecret, cfg.AcquiringWebhookPathSecret},
+	} {
+		if strings.TrimSpace(v.value) != "" && !webhookSecretFormat.MatchString(v.value) {
+			problems = append(problems, fmt.Errorf(
+				"%s must be at least 32 letters, digits, - or _, for example from: openssl rand -hex 32", v.name))
+		}
 	}
 
 	return errors.Join(problems...)
@@ -184,9 +191,8 @@ func (cfg Config) LogValue() slog.Value {
 		slog.String("business_token", masked(cfg.BusinessToken)),
 		slog.String("installment_store_id", cfg.InstallmentStoreID),
 		slog.String("installment_secret", masked(cfg.InstallmentSecret)),
-		slog.String("personal_webhook_secret", masked(cfg.PersonalWebhookSecret)),
-		// A path set in code may carry a secret segment of its own.
-		slog.String("personal_webhook_path", masked(cfg.PersonalWebhookPath)),
+		slog.String("personal_webhook_path_secret", masked(cfg.PersonalWebhookPathSecret)),
+		slog.String("acquiring_webhook_path_secret", masked(cfg.AcquiringWebhookPathSecret)),
 	)
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 	laravel "go.laravel.com"
+	"go.laravel.com/config"
 	"go.laravel.com/web"
 )
 
@@ -39,10 +40,10 @@ type Monobank struct {
 	business    *business.Client
 	installment *installment.Client
 
-	personalWebhook      *webhook.Handler
-	personalWebhookPath  string
-	acquiringWebhook     *acquiring.WebhookHandler
-	acquiringWebhookPath string
+	personalWebhook        *webhook.Handler
+	personalWebhookSecret  string
+	acquiringWebhook       *acquiring.WebhookHandler
+	acquiringWebhookSecret string
 }
 
 // New returns the package. Each configure function runs after the package
@@ -70,10 +71,15 @@ func New(configure ...func(cfg *Config)) *Monobank {
 //     set;
 //   - MONOBANK_ACQUIRING_TOKEN equals MONOBANK_PERSONAL_TOKEN: the test
 //     token in the production slot;
-//   - MONOBANK_PERSONAL_WEBHOOK_SECRET is shorter than 32 characters or
-//     has characters other than letters, digits, "-" and "_";
-//   - a webhook route is mounted without its OnEvent, or without the
-//     variables its handler needs.
+//   - MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET or
+//     MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET is shorter than 32 characters
+//     or has characters other than letters, digits, "-" and "_";
+//   - a webhook's OnEvent is set without its path secret, or the path
+//     secret without OnEvent, or the acquiring route without an acquiring
+//     token.
+//
+// With MONOBANK_ACQUIRING_TEST_TOKEN set and APP_ENV production, the
+// application starts and logs a warning.
 //
 // Register makes no call to the bank.
 func (m *Monobank) Register(app *laravel.Registrar) error {
@@ -98,8 +104,23 @@ func (m *Monobank) Register(app *laravel.Registrar) error {
 	app.Services(m)
 	app.Errors(web.Errors{Respond: respondBankError})
 	m.mountWebhooks(app)
+	if cfg.AcquiringTestToken != "" && app.Config() != nil && app.Config().App.Env == config.Production {
+		app.LogHandler(warnTestToken)
+	}
 
 	return nil
+}
+
+// warnTestToken logs, once while the application builds its logger, that
+// the acquiring client of a production application uses the test token.
+// A Registrar has no logger of its own; the log handler Laravel passes in
+// is the application's, so the warning reaches its log channels. The
+// handler itself is passed on unchanged.
+func warnTestToken(next slog.Handler) slog.Handler {
+	slog.New(next).Warn(envAcquiringTestToken + " is set and APP_ENV is production: " +
+		"the acquiring client uses the test token, in acquiring.ModeTest")
+
+	return next
 }
 
 // buildClients builds the client of each API whose variables are set. The

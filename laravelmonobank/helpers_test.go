@@ -21,10 +21,11 @@ var variables = []string{
 	"MONOBANK_BUSINESS_TOKEN",
 	"MONOBANK_INSTALLMENT_STORE_ID",
 	"MONOBANK_INSTALLMENT_SECRET",
-	"MONOBANK_PERSONAL_WEBHOOK_SECRET",
+	"MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET",
+	"MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET",
 }
 
-// webhookSecret is a valid MONOBANK_PERSONAL_WEBHOOK_SECRET.
+// webhookSecret is a valid path secret.
 const webhookSecret = "0123456789abcdef0123456789abcdef"
 
 // env returns every variable unset, then vars.
