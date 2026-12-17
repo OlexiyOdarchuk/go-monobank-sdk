@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"net/url"
 
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // ErrNilRequest is returned from mutating endpoints when a nil body
@@ -331,31 +331,20 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	if email != "" {
 		q.Set("email", email)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+	reqCtx := ctx
+	if email != "" {
+		reqCtx = noretry.With(ctx)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet,
 		"/api/merchant/invoice/receipt?"+q.Encode(), http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	do := c.c.Do
-	if email != "" {
-		do = c.doOnce
-	}
 	var out ReceiptResponse
-	if err := do(req, &out, http.StatusOK); err != nil {
+	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &out, nil
-}
-
-// doOnce sends req like c.c.Do but never retries it, for a GET with a
-// side effect: the root client decides retries by HTTP method alone.
-// It works on a copy of the client, which shares the transport,
-// limiter and hooks, so the caller's client keeps its retry policy.
-func (c *Client) doOnce(req *http.Request, v any, expectedStatusCodes ...int) error {
-	once := c.c
-	monobank.WithRetry(1, 0, 0)(&once)
-
-	return once.Do(req, v, expectedStatusCodes...)
 }
 
 // PaymentDirect charges a card by its raw details (raw PAN/exp/CVV).
