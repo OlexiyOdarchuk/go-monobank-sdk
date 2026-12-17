@@ -7,6 +7,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`money.ParseMajor` для рядка з двома крапками (`"1.2.3"`) повертає
+  `is not a valid amount`,** а не `has more than 2 fractional digits`.
+  `currency.Parse("+980")` більше не приймає код зі знаком: цифровий код
+  ISO 4217 складається лише з цифр.
+
 ### Changed
 
 - **Увага: `webhook.NewHandler` і `acquiring.NewWebhookHandler` більше
