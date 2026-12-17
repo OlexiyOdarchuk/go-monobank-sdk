@@ -116,7 +116,8 @@ func maxEventAge(opts *Options) time.Duration {
 
 // eventTime is the time an event carries: statementItem.time for a
 // StatementItem the SDK parsed; otherwise data.statementItem.time, or
-// data.time when that key is missing, null or repeated, in Unix seconds,
+// data.time when that is not an integer (missing, null, repeated, 1e400),
+// in Unix seconds,
 // read from the body as monobank-rs reads it (internal/eventjson: only
 // the grammar is checked, so a broken value elsewhere does not hide the
 // time). ok is false when there is none.
@@ -131,11 +132,10 @@ func eventTime(event *Response, body []byte) (t time.Time, ok bool) {
 		return time.Time{}, false
 	}
 	data := eventjson.Once(root, "data")
-	v := eventjson.Once(eventjson.Once(data, "statementItem"), "time")
-	if v == nil {
-		v = eventjson.Once(data, "time")
+	sec, ok := eventjson.Int64(eventjson.Once(eventjson.Once(data, "statementItem"), "time"))
+	if !ok {
+		sec, ok = eventjson.Int64(eventjson.Once(data, "time"))
 	}
-	sec, ok := eventjson.Int64(v)
 	if !ok {
 		return time.Time{}, false
 	}
