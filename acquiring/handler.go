@@ -80,6 +80,11 @@ type WebhookHandlerOptions struct {
 	// timeout only ends the context: an OnEvent that ignores ctx runs
 	// on.
 	//
+	// Mono does not say when it redelivers. With Dedup or DedupContext
+	// on several replicas, a redelivery to another replica can run
+	// OnEvent alongside the first for up to EventTimeout; only DedupClaim
+	// prevents that.
+	//
 	// The handler answers after OnEvent returns. http.Server.Shutdown
 	// waits for it, so give Shutdown's context more than EventTimeout to
 	// let deliveries finish; a server WriteTimeout or Mono hanging up

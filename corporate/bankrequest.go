@@ -93,13 +93,18 @@ type BankKeyProvider interface {
 	ServerKey(ctx context.Context) (*bank.ServerKey, error)
 }
 
+// statementItemType is the "type" of the webhook event the corporate
+// spec describes, the only one [BankRequestOptions.Accounts] filters.
+const statementItemType = "StatementItem"
+
 // DefaultBankRequestMaxBodyBytes is the cap on the body of a bank request used
 // when [BankRequestOptions.MaxBodyBytes] is not set.
 const DefaultBankRequestMaxBodyBytes = 1 << 20
 
 // defaultBankRequestEventTimeout is [BankRequestOptions.EventTimeout]
-// when it is not set. It is below the 60 s after which the bank sends a
-// failed event again.
+// when it is not set. The bank's first retry comes right away, so no
+// value keeps it from overlapping OnRequest; 30 s keeps that clear of the
+// retry 60 s later.
 const defaultBankRequestEventTimeout = 30 * time.Second
 
 // BankRequestOptions configures [NewBankRequestHandler].
@@ -136,6 +141,14 @@ type BankRequestOptions struct {
 	// token, so a validly signed body intercepted once can be sent again
 	// after the restart and pass. Hand slow work off to a queue.
 	//
+	// Take the key atomically before acting, for example with SQL INSERT
+	// … ON CONFLICT DO NOTHING or Redis SET NX, and act only if this
+	// request took it; do not check first and record after. The bank's
+	// first retry comes right away, after a 5 s timeout, and OnRequest is
+	// not stopped when that request ends (see EventTimeout), so a retry
+	// can run alongside the first OnRequest for the same event. The
+	// handler does not serialize them.
+	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnRequest func(ctx context.Context, body []byte) error
 
@@ -152,11 +165,12 @@ type BankRequestOptions struct {
 	// ticket to a charity event for each donation to a client's jar lists
 	// that jar.
 	//
-	// The handler reads data.account after the signature is verified. A
-	// body whose "data" is an object is an event; one on another account
-	// is answered 200 without OnRequest and passed to OnOtherAccount, an
-	// event without data.account included. Other bodies, monoKEP
-	// callbacks among them, reach OnRequest as without Accounts.
+	// The handler reads data.account after the signature is verified,
+	// and only from a body with "type": "StatementItem", the event the
+	// spec describes. Such an event on another account, or without
+	// data.account, is answered 200 without OnRequest and passed to
+	// OnOtherAccount. Other bodies, monoKEP callbacks and event types the
+	// SDK does not know among them, reach OnRequest as without Accounts.
 	Accounts []string
 
 	// OnOtherAccount is optional. It receives the bodies of events that
@@ -169,10 +183,12 @@ type BankRequestOptions struct {
 	//
 	// OnRequest's context keeps the request's values but does not end
 	// when the request does: the bank stops waiting after 5 s, and a slow
-	// database write in OnRequest still finishes. Keep EventTimeout below
-	// the 60 s after which the bank sends a failed event again. The
-	// timeout only ends the context: an OnRequest that ignores ctx runs
-	// on.
+	// database write in OnRequest still finishes. The bank retries a
+	// failed event right away, after 60 s and after 600 s, so the first
+	// retry can arrive while OnRequest still runs for the same event:
+	// take the dedup key atomically (see OnRequest). Keep EventTimeout
+	// below 60 s, so the second retry does not overlap too. The timeout
+	// only ends the context: an OnRequest that ignores ctx runs on.
 	//
 	// The handler answers after OnRequest returns. http.Server.Shutdown
 	// waits for it, so give Shutdown's context more than EventTimeout to
@@ -293,20 +309,22 @@ func accountSet(ids []string) (map[string]struct{}, error) {
 	return set, nil
 }
 
-// otherAccount reports whether body is a webhook event on an account
-// outside h.accounts. Only an event, whose "data" is an object, is
-// filtered: a monoKEP callback, or a body that is not JSON, is the
-// caller's to judge, as without Accounts.
+// otherAccount reports whether body is a StatementItem event on an
+// account outside h.accounts. Only that type is filtered: a monoKEP
+// callback, a body that is not JSON, or an event type added later, which
+// may have no data.account, is the caller's to judge, as without
+// Accounts.
 func (h *BankRequestHandler) otherAccount(body []byte) bool {
 	if h.accounts == nil {
 		return false
 	}
 	var ev struct {
-		Data *struct {
+		Type string `json:"type"`
+		Data struct {
 			Account string `json:"account"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(body, &ev) != nil || ev.Data == nil {
+	if json.Unmarshal(body, &ev) != nil || ev.Type != statementItemType {
 		return false
 	}
 	_, ok := h.accounts[ev.Data.Account]

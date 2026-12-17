@@ -38,6 +38,10 @@ func TestBankRequestHandler_Accounts(t *testing.T) {
 		noAcc    = `{"type":"StatementItem","data":{"statementItem":{"id":"op-3"}}}`
 		nullData = `{"type":"StatementItem","data":null}`
 		notJSON  = `not json`
+		// Event types the SDK does not know pass, with or without an account.
+		newType    = `{"type":"SomethingNew","data":{"id":"x"}}`
+		newTypeAcc = `{"type":"SomethingNew","data":{"account":"other"}}`
+		noType     = `{"data":{"account":"other"}}`
 	)
 	ids := []string{"mine"}
 	var mu sync.Mutex
@@ -70,13 +74,13 @@ func TestBankRequestHandler_Accounts(t *testing.T) {
 
 		return rec.Code
 	}
-	for _, body := range []string{mine, other, noAcc, callbackBody, nullData, notJSON} {
+	for _, body := range []string{mine, other, noAcc, callbackBody, nullData, notJSON, newType, newTypeAcc, noType} {
 		assert.Equal(t, http.StatusOK, post(body, b.sign([]byte(body))), body)
 	}
 	assert.Equal(t, http.StatusUnauthorized, post(other, b.sign([]byte(mine))), "the filter runs after the signature")
 
-	assert.Equal(t, []string{mine, callbackBody, nullData, notJSON}, got)
-	assert.Equal(t, []string{other, noAcc}, others)
+	assert.Equal(t, []string{mine, callbackBody, notJSON, newType, newTypeAcc, noType}, got)
+	assert.Equal(t, []string{other, noAcc, nullData}, others)
 }
 
 // OnRequest must finish when the request ends while it runs, keep the
