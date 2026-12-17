@@ -12,7 +12,8 @@
 //	cli := personal.New("token", srv.Option())
 //	info, _ := cli.ClientInfo(ctx)  // returns what was stubbed above
 //
-// Builder coverage: [Server.WithClientInfo], [Server.WithRates],
+// Builder coverage: [Server.WithClientInfo],
+// [Server.WithClientInfoWithoutBalances], [Server.WithRates],
 // [Server.WithServerKey], [Server.WithStatement],
 // [Server.WithWebHookSubscription] are available — primarily
 // personal/corporate + bank. For acquiring/business/installment/jar

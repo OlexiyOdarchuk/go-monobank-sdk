@@ -141,20 +141,27 @@ func (m ManagedClient) LogValue() slog.Value {
 func (m ManagedClient) Format(f fmt.State, verb rune) { redact.Format(f, verb, m.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for a single Account, hiding
-// the IBAN and card masks.
+// the IBAN and card masks. A zero Balance is logged only when
+// [Account.HasBalance] is set, so an account from a response without
+// balance does not read as an empty one.
 func (a Account) LogValue() slog.Value {
 	masks := make([]string, len(a.CardMasks))
 	for i, m := range a.CardMasks {
 		masks[i] = redactCardMask(m)
 	}
-	return slog.GroupValue(
+	attrs := []slog.Attr{
 		slog.String("id", a.AccountID),
 		slog.String("type", string(a.Type)),
 		slog.String("currency", a.Currency.String()),
 		slog.String("iban", redactIBAN(a.IBAN)),
 		slog.Any("cardMasks", masks),
-		slog.String("balance", a.Balance.String()),
-	)
+	}
+	// Not HasBalance alone: an Account built in code has it false too.
+	if a.HasBalance || a.Balance.Minor != 0 {
+		attrs = append(attrs, slog.String("balance", a.Balance.String()))
+	}
+
+	return slog.GroupValue(attrs...)
 }
 
 // Format prints, for every verb, the masked view that
