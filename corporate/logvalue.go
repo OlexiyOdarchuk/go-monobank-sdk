@@ -3,6 +3,7 @@ package corporate
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -17,7 +18,8 @@ import (
 
 // LogValue implements [slog.LogValuer]. The tax number, the company
 // code and the certificate serial identify the signer and are hidden;
-// the signature is logged as its length.
+// the name and the company are masked; the signature is logged as its
+// length.
 func (s Signer) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("name", redact.Name(s.Name)),
@@ -26,7 +28,7 @@ func (s Signer) LogValue() slog.Value {
 		slog.Int("signatureLen", len(s.Signature)),
 		slog.String("date", s.Date),
 		slog.String("edrpou", redact.ID(s.EDRPOU)),
-		slog.String("company", s.Company),
+		slog.String("company", redact.Name(s.Company)),
 		slog.Bool("postSet", s.Post != ""),
 	)
 }
@@ -35,14 +37,24 @@ func (s Signer) LogValue() slog.Value {
 // [Signer.LogValue] gives slog.
 func (s Signer) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue()) }
 
+// listValue renders a list of n masked values as a group keyed by
+// index ("0", "1", ...). slog has no list kind, and the JSON handler
+// writes a []slog.Value as [{}], because slog.Value has no exported
+// fields. Like any empty group, an empty list is left out of the record.
+func listValue(n int, at func(i int) slog.Value) slog.Value {
+	attrs := make([]slog.Attr, n)
+	for i := range attrs {
+		attrs[i] = slog.Attr{Key: strconv.Itoa(i), Value: at(i)}
+	}
+
+	return slog.GroupValue(attrs...)
+}
+
 // LogValue implements [slog.LogValuer]. A document name often carries
 // the name of a party, and a link can carry an access token in its
 // path, so both are masked.
 func (d Document) LogValue() slog.Value {
-	signers := make([]slog.Value, len(d.Signers))
-	for i := range d.Signers {
-		signers[i] = d.Signers[i].LogValue()
-	}
+	signers := listValue(len(d.Signers), func(i int) slog.Value { return d.Signers[i].LogValue() })
 
 	return slog.GroupValue(
 		slog.String("name", redact.Name(d.Name)),
@@ -51,7 +63,7 @@ func (d Document) LogValue() slog.Value {
 		slog.String("type", d.Type),
 		slog.String("link", redact.URL(d.Link)),
 		slog.String("status", string(d.Status)),
-		slog.Any("signers", signers),
+		slog.Attr{Key: "signers", Value: signers},
 	)
 }
 
@@ -59,18 +71,13 @@ func (d Document) LogValue() slog.Value {
 // [Document.LogValue] gives slog.
 func (d Document) Format(f fmt.State, verb rune) { redact.Format(f, verb, d.LogValue()) }
 
-func documentValues(docs []Document) []slog.Value {
-	vals := make([]slog.Value, len(docs))
-	for i := range docs {
-		vals[i] = docs[i].LogValue()
-	}
-
-	return vals
+func documentsValue(docs []Document) slog.Value {
+	return listValue(len(docs), func(i int) slog.Value { return docs[i].LogValue() })
 }
 
 // LogValue implements [slog.LogValuer].
 func (r SignatureCreateRequest) LogValue() slog.Value {
-	attrs := []slog.Attr{slog.Any("documents", documentValues(r.Documents))}
+	attrs := []slog.Attr{{Key: "documents", Value: documentsValue(r.Documents)}}
 	if r.OneSigner != nil {
 		attrs = append(attrs, slog.Bool("oneSigner", *r.OneSigner))
 	}
@@ -89,7 +96,7 @@ func (r SignatureCreateRequest) Format(f fmt.State, verb rune) { redact.Format(f
 func (r SignatureStatusResponse) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("requestId", r.RequestID),
-		slog.Any("documents", documentValues(r.Documents)),
+		slog.Attr{Key: "documents", Value: documentsValue(r.Documents)},
 	)
 }
 

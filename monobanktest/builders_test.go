@@ -2,6 +2,7 @@ package monobanktest_test
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -23,9 +24,9 @@ func TestServer_URL_andClose(t *testing.T) {
 	require.NoError(t, cli.SetWebHook(context.Background(), "https://example.com/wh"))
 
 	srv.Close()
-	// Після Close нові запити мають падати з мережевою помилкою.
-	err := cli.SetWebHook(context.Background(), "https://example.com/wh")
-	require.Error(t, err)
+	// Not a request to srv.URL(): another test's server can take the port
+	// as soon as it is free, and would answer it.
+	assert.ErrorIs(t, monobanktest.Listener(srv).Close(), net.ErrClosed)
 }
 
 func TestServer_WithServerKey(t *testing.T) {

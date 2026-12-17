@@ -16,7 +16,7 @@ import (
 
 // ErrNilRequest is returned from mutating endpoints when a nil body
 // is passed.
-var ErrNilRequest = errors.New("request body is nil")
+var ErrNilRequest = errors.New("business: request body is nil")
 
 // ErrIdempotencyKeyRequired is returned by [Client.PreparePayment],
 // [Client.CreateSalaryRegistry] and [Client.SubmitSalaryRegistryBatch]

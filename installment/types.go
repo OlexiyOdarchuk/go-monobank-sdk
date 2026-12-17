@@ -219,6 +219,9 @@ type ReturnAdditionalParams struct {
 
 // ReturnResponse is the response of /api/order/return.
 type ReturnResponse struct {
+	// Status is "OK" on success, the only value the spec documents.
+	// [Client.ReturnOrder] does not check it; its godoc says what to do
+	// with another value.
 	Status string `json:"status"`
 }
 

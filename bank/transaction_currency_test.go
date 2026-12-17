@@ -102,8 +102,8 @@ func TestTransaction_SetAccountCurrency(t *testing.T) {
 	assert.Equal(t, currency.UAH, tx.Amount.Code)
 	assert.Equal(t, currency.UAH, tx.Balance.Code)
 	assert.Equal(t, currency.JPY, tx.OperationAmount.Code, "stays the operation's currency")
-	assert.Equal(t, currency.Code(0), tx.CashbackAmount.Code)
-	assert.Equal(t, currency.Code(0), tx.CommissionRate.Code)
+	assert.Equal(t, currency.Code(0), tx.CashbackAmount.Code, "untagged cashback stays untagged")
+	assert.Equal(t, currency.UAH, tx.CommissionRate.Code)
 	assert.Equal(t, "-276.60 UAH", tx.Amount.String())
 
 	got, err := jpyRates.Convert(tx.Amount, currency.UAH)
@@ -141,4 +141,19 @@ func TestTransaction_SetAccountCurrencyOverridesTaggedRow(t *testing.T) {
 	assert.Equal(t, currency.USD, tx.Amount.Code)
 	assert.Equal(t, currency.USD, tx.Balance.Code)
 	assert.Equal(t, currency.EUR, tx.OperationAmount.Code)
+}
+
+// The equal-amounts rule tags commission and cashback with the
+// operation's currency too. For JPY, which has no decimals, the wrong
+// code also gives the wrong scale.
+func TestTransaction_SetAccountCurrencyCommissionAndCashback(t *testing.T) {
+	tx := decodeTx(t, `{"id":"t","amount":-1500,"operationAmount":-1500,"currencyCode":392,"commissionRate":150,"cashbackAmount":276,"balance":50000}`)
+	require.Equal(t, "150 JPY", tx.CommissionRate.String())
+	require.Equal(t, "276 JPY", tx.CashbackAmount.String())
+
+	tx.SetAccountCurrency(currency.UAH)
+
+	assert.Equal(t, "1.50 UAH", tx.CommissionRate.String())
+	assert.Equal(t, "2.76 UAH", tx.CashbackAmount.String())
+	assert.Equal(t, "-1500 JPY", tx.OperationAmount.String(), "stays the operation's currency")
 }

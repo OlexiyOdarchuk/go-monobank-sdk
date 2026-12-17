@@ -361,6 +361,60 @@ func TestDo_errorChainOmitsRequestValues(t *testing.T) {
 	}
 }
 
+// A base URL with userinfo: no level of the error shows it, whatever
+// the path.
+func TestDo_errorChainOmitsUserinfo(t *testing.T) {
+	const (
+		user = "user-MARK-5"
+		pass = "pass-MARK-6"
+	)
+	cases := []struct {
+		name string
+		opt  Option
+	}{
+		{"default transport", WithHTTPClient(&http.Client{Timeout: time.Second})},
+		{"round tripper", WithRoundTripper(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("%s %s (%s) via %s@%s", r.Method, r.URL, r.URL.Redacted(), r.URL.User, r.URL.Host)
+		}))},
+		{"doer", WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, &url.Error{Op: "Get", URL: r.URL.String(), Err: fmt.Errorf("auth %s@%s", r.URL.User, r.URL.Host)}
+		}))},
+	}
+	for pname, path := range map[string]string{"no values": "/bank/currency", "values": markPath} {
+		for _, tc := range cases {
+			t.Run(pname+"/"+tc.name, func(t *testing.T) {
+				c := New(WithBaseURL("http://"+user+":"+pass+"@127.0.0.1:1"), WithRetry(1, time.Millisecond, time.Millisecond), tc.opt)
+				req, _ := http.NewRequest(http.MethodGet, path, http.NoBody)
+				err := c.Do(req, nil)
+				require.Error(t, err)
+				walkChain(err, func(e error) {
+					assert.NotContains(t, e.Error(), "MARK")
+					if ue, ok := e.(*url.Error); ok { //nolint:errorlint // each level is checked
+						assert.NotContains(t, ue.URL, "MARK")
+					}
+				})
+			})
+		}
+	}
+}
+
+// Userinfo is replaced where it is followed by "@": a username on its
+// own, often a common word, leaves the rest of the text as it is.
+func TestRedactError_userinfoInContext(t *testing.T) {
+	for _, name := range []string{"api", "proxy", "user", "tcp"} {
+		for _, userinfo := range []string{name, name + ":pw-MARK-9"} {
+			t.Run(userinfo, func(t *testing.T) {
+				u, err := url.Parse("https://" + userinfo + "@api.monobank.ua/bank/currency")
+				require.NoError(t, err)
+				const text = "lookup api.monobank.ua: dial tcp 10.0.0.1:443: proxy refused for user api"
+				got := redactError(fmt.Errorf("%s; get %s; redacted %s; via %s@%s", text, u, u.Redacted(), u.User, u.Host), u)
+				assert.Equal(t, text+"; get https://api.monobank.ua/bank/currency"+
+					"; redacted https://api.monobank.ua/bank/currency; via [redacted]@api.monobank.ua", got.Error())
+			})
+		}
+	}
+}
+
 // The default transport's error stays a *url.Error at the top, with
 // its *net.OpError below.
 func TestDo_transportErrorKeepsTypes(t *testing.T) {
@@ -384,6 +438,100 @@ func TestRedactError_onePass(t *testing.T) {
 	require.NoError(t, err)
 	got := redactError(errors.New("id acc-MARK-42, x=account"), u)
 	assert.Equal(t, "id {account}, [redacted]", got.Error())
+}
+
+// panickingError is an error whose Error panics with a marked value.
+type panickingError struct{}
+
+func (panickingError) Error() string { panic(markAccount) }
+
+// unwrapPanickingError has a readable Error but an Unwrap that panics
+// with a marked value.
+type unwrapPanickingError struct{}
+
+func (unwrapPanickingError) Error() string { return "unwrap fails" }
+func (unwrapPanickingError) Unwrap() error { panic(markAccount) }
+
+// A custom transport may return a typed nil *url.Error, which panics on
+// Error and Unwrap, or an error whose Error panics. Do returns an error
+// that the caller can print and walk.
+func TestDo_transportErrorThatPanics(t *testing.T) {
+	const (
+		shown    = "https://api.monobank.ua" + wantRoute
+		panicked = "error text unavailable: Error method panicked"
+	)
+	nilURLError := (*url.Error)(nil)
+	doer := func(f func(r *http.Request) error) Option {
+		return WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) { return nil, f(r) }))
+	}
+
+	cases := []struct {
+		name      string
+		transport Option
+		want      string
+	}{
+		{"typed nil", doer(func(*http.Request) error { return nilURLError }), "<nil>"},
+		{"wrapped typed nil", doer(func(r *http.Request) error {
+			return fmt.Errorf("proxy %s: %w", r.URL, nilURLError)
+		}), "proxy " + shown + ": <nil>"},
+		{"url.Error around a typed nil", doer(func(r *http.Request) error {
+			return &url.Error{Op: "Get", URL: r.URL.String(), Err: nilURLError}
+		}), `Get "` + shown + `": <nil>`},
+		{"joined typed nil", doer(func(r *http.Request) error {
+			return errors.Join(fmt.Errorf("dial %s", r.URL), nilURLError)
+		}), panicked},
+		{"round tripper returns a typed nil", WithRoundTripper(roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			return nil, nilURLError
+		})), `Get "` + shown + `": <nil>`},
+		{"Error panics", doer(func(*http.Request) error { return panickingError{} }), panicked},
+		{"url.Error around an Error that panics", doer(func(r *http.Request) error {
+			return &url.Error{Op: "Get", URL: r.URL.String(), Err: panickingError{}}
+		}), `Get "` + shown + `": ` + panicked},
+		{"typed nil net.OpError", doer(func(*http.Request) error { return (*net.OpError)(nil) }), "<nil>"},
+		{"wrapped typed nil net.DNSError", doer(func(*http.Request) error {
+			return fmt.Errorf("x: %w", (*net.DNSError)(nil))
+		}), "x: <nil>"},
+		{"round tripper returns a typed nil net.OpError", WithRoundTripper(roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			return nil, (*net.OpError)(nil)
+		})), `Get "` + shown + `": <nil>`},
+		{"Unwrap panics", doer(func(*http.Request) error { return unwrapPanickingError{} }), "unwrap fails"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// With retries, Do itself walks the chain with errors.As.
+			c := New(tc.transport, WithRetry(2, time.Millisecond, time.Millisecond))
+			req, err := http.NewRequest(http.MethodGet, markPath, http.NoBody)
+			require.NoError(t, err)
+
+			require.NotPanics(t, func() { err = c.Do(req, nil) })
+			require.Error(t, err)
+			require.NotPanics(t, func() {
+				assert.Equal(t, tc.want, err.Error())
+				assert.False(t, errors.Is(err, context.Canceled))
+				var ne net.Error
+				if errors.As(err, &ne) {
+					assert.False(t, ne.Timeout())
+				}
+				walkEveryLevel(err, func(e error) { assertNoMarks(t, e.Error()) })
+			})
+		})
+	}
+}
+
+// walkEveryLevel calls visit for err and every error it wraps.
+func walkEveryLevel(err error, visit func(error)) {
+	if err == nil {
+		return
+	}
+	visit(err)
+	switch x := err.(type) { //nolint:errorlint // each level is visited
+	case interface{ Unwrap() []error }:
+		for _, e := range x.Unwrap() {
+			walkEveryLevel(e, visit)
+		}
+	case interface{ Unwrap() error }:
+		walkEveryLevel(x.Unwrap(), visit)
+	}
 }
 
 type doerFunc func(*http.Request) (*http.Response, error)

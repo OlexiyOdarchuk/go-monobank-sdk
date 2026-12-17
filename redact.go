@@ -144,18 +144,35 @@ type redactedBase struct {
 func (e *redactedBase) Error() string { return e.msg }
 
 // Timeout reports what the replaced error reports, so that
-// err.(net.Error).Timeout() gives the same answer as before.
-func (e *redactedBase) Timeout() bool {
+// err.(net.Error).Timeout() gives the same answer as before. It is
+// false if that method panics.
+func (e *redactedBase) Timeout() (timeout bool) {
 	t, ok := e.orig.(interface{ Timeout() bool }) //nolint:errorlint // mirrors the method of the replaced error, as url.Error does
+	if !ok {
+		return false
+	}
+	defer func() {
+		if recover() != nil {
+			timeout = false
+		}
+	}()
 
-	return ok && t.Timeout()
+	return t.Timeout()
 }
 
 // Temporary reports what the replaced error reports; see Timeout.
-func (e *redactedBase) Temporary() bool {
+func (e *redactedBase) Temporary() (temporary bool) {
 	t, ok := e.orig.(interface{ Temporary() bool }) //nolint:errorlint // mirrors the method of the replaced error, as url.Error does
+	if !ok {
+		return false
+	}
+	defer func() {
+		if recover() != nil {
+			temporary = false
+		}
+	}()
 
-	return ok && t.Temporary()
+	return t.Temporary()
 }
 
 // redactedError replaces an error that wraps at most one error; Unwrap
@@ -234,7 +251,7 @@ func (r *replacer) add(from, to string) {
 func (r *replacer) addURL(u *url.URL, full string) {
 	tmpl := routeTemplate(u.Path)
 	pathHasValues := tmpl != u.Path
-	if !pathHasValues && u.RawQuery == "" {
+	if !pathHasValues && u.RawQuery == "" && u.User == nil {
 		return // holds no request values, for example an earlier template
 	}
 	if u.Host != "" {
@@ -242,6 +259,7 @@ func (r *replacer) addURL(u *url.URL, full string) {
 	} else {
 		r.add(full, tmpl)
 	}
+	r.addUserinfo(u)
 	if u.RawQuery != "" {
 		r.add(u.RequestURI(), tmpl)
 		r.add(u.RawQuery, redactedPart)
@@ -258,6 +276,33 @@ func (r *replacer) addURL(u *url.URL, full string) {
 				r.add(url.QueryEscape(v), redactedPart)
 			}
 		}
+	}
+}
+
+// addUserinfo adds the userinfo of u followed by "@", in the forms
+// url.URL and net/http print it, and the password on its own if it is
+// at least 4 bytes long. A username is replaced only before "@": on its
+// own it is often a common word, such as api or proxy.
+func (r *replacer) addUserinfo(u *url.URL) {
+	if u.User == nil {
+		return
+	}
+	if u.Host != "" {
+		r.add(u.String(), templateURL(u))
+		r.add(u.Redacted(), templateURL(u))
+	}
+	const at = redactedPart + "@"
+	r.add(u.User.String()+"@", at)
+	p, hasPassword := u.User.Password()
+	if !hasPassword {
+		return
+	}
+	name := url.User(u.User.Username()).String()
+	r.add(name+":xxxxx@", at) // url.URL.Redacted
+	r.add(name+":***@", at)   // the URL of net/http's *url.Error
+	if len(p) >= 4 && p != "xxxxx" {
+		r.add(p, redactedPart)
+		r.add(url.QueryEscape(p), redactedPart)
 	}
 }
 
@@ -293,30 +338,42 @@ func (r *replacer) apply(s string) string {
 	return r.rp.Replace(s)
 }
 
+// errorText is err.Error(). If Error panics, as it does for a typed nil
+// *url.Error, errorText returns a fixed text and false.
+func errorText(err error) (s string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			s, ok = "error text unavailable: Error method panicked", false
+		}
+	}()
+
+	return err.Error(), true
+}
+
 // clean reports whether no error in err's chain, and no *url.Error URL
-// in it, has text that the replacements change.
+// in it, has text that the replacements change. An error whose Error or
+// Unwrap panics is not clean, so scrub replaces it.
 func (r *replacer) clean(err error) bool {
 	if err == nil {
 		return true
 	}
-	if s := err.Error(); r.apply(s) != s {
+	if s, ok := errorText(err); !ok || r.apply(s) != s {
 		return false
 	}
-	if ue, ok := err.(*url.Error); ok && r.apply(ue.URL) != ue.URL { //nolint:errorlint // each level is checked
+	if ue, ok := err.(*url.Error); ok && ue != nil && r.apply(ue.URL) != ue.URL { //nolint:errorlint // each level is checked
 		return false
 	}
-	switch x := err.(type) { //nolint:errorlint // walks the chain by hand
-	case interface{ Unwrap() []error }:
-		for _, e := range x.Unwrap() {
-			if !r.clean(e) {
-				return false
-			}
+	u := unwrap(err)
+	if !u.ok {
+		return false
+	}
+	for _, e := range u.many {
+		if !r.clean(e) {
+			return false
 		}
-	case interface{ Unwrap() error }:
-		return r.clean(x.Unwrap())
 	}
 
-	return true
+	return r.clean(u.one)
 }
 
 // scrub returns err's chain with every level that holds values
@@ -325,43 +382,80 @@ func (r *replacer) scrub(err error) error {
 	if r.clean(err) {
 		return err
 	}
-	base := redactedBase{msg: r.apply(err.Error()), orig: err}
-	switch x := err.(type) { //nolint:errorlint // rebuilds the chain level by level
-	case *url.Error:
-		return &url.Error{Op: x.Op, URL: r.apply(x.URL), Err: r.scrub(x.Err)}
-	case interface{ Unwrap() []error }:
-		inner := x.Unwrap()
-		out := make([]error, len(inner))
-		for i, e := range inner {
+	if ue, ok := err.(*url.Error); ok && ue == nil { //nolint:errorlint // rebuilds the chain level by level
+		// Nothing of it is kept: Timeout, Temporary and Unwrap of a nil
+		// *url.Error panic as well.
+		return &redactedError{redactedBase: redactedBase{msg: "<nil>"}}
+	}
+	base := redactedBase{orig: err}
+	if s, ok := errorText(err); ok {
+		base.msg = r.apply(s)
+	} else {
+		base.msg = s
+	}
+	if ue, ok := err.(*url.Error); ok { //nolint:errorlint // rebuilds the chain level by level
+		return &url.Error{Op: ue.Op, URL: r.apply(ue.URL), Err: r.scrub(ue.Err)}
+	}
+	u := unwrap(err)
+	switch {
+	case u.many != nil:
+		out := make([]error, len(u.many))
+		for i, e := range u.many {
 			out[i] = r.scrub(e)
 		}
 
 		return &redactedErrors{redactedBase: base, inner: out}
-	case interface{ Unwrap() error }:
-		return &redactedError{redactedBase: base, inner: r.scrub(x.Unwrap())}
+	case u.one != nil:
+		return &redactedError{redactedBase: base, inner: r.scrub(u.one)}
 	default:
 		return &redactedError{redactedBase: base}
 	}
+}
+
+// unwrapped is what an error's Unwrap returns: one error, or several as
+// errors.Join wraps them. ok is false if Unwrap panics.
+type unwrapped struct {
+	one  error
+	many []error
+	ok   bool
+}
+
+// unwrap calls err's Unwrap. It recovers a panic, as Unwrap of a typed
+// nil *net.OpError and of most other error types panics.
+func unwrap(err error) (u unwrapped) {
+	defer func() {
+		if recover() != nil {
+			u = unwrapped{}
+		}
+	}()
+	switch x := err.(type) { //nolint:errorlint // walks the chain by hand
+	case interface{ Unwrap() []error }:
+		u.many = x.Unwrap()
+		if u.many == nil {
+			u.many = []error{}
+		}
+	case interface{ Unwrap() error }:
+		u.one = x.Unwrap()
+	}
+	u.ok = true
+
+	return u
 }
 
 // urlErrorURLs appends the URL of every *url.Error in err's chain.
 func urlErrorURLs(err error, out []string) []string {
 	for err != nil {
 		if ue, ok := err.(*url.Error); ok {
+			if ue == nil {
+				return out // its Unwrap would panic
+			}
 			out = append(out, ue.URL)
 		}
-		switch x := err.(type) {
-		case interface{ Unwrap() []error }:
-			for _, e := range x.Unwrap() {
-				out = urlErrorURLs(e, out)
-			}
-
-			return out
-		case interface{ Unwrap() error }:
-			err = x.Unwrap()
-		default:
-			return out
+		u := unwrap(err)
+		for _, e := range u.many {
+			out = urlErrorURLs(e, out)
 		}
+		err = u.one
 	}
 
 	return out

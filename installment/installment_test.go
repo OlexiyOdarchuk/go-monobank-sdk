@@ -125,6 +125,41 @@ func TestVerifyCallback_requiresClientFromNew(t *testing.T) {
 	}
 }
 
+// A client not created by New signs with a random key generated once
+// per process: the same key for every such client, and not an empty one.
+func TestSign_clientWithoutSecret(t *testing.T) {
+	body := []byte(`{"order_id":"o"}`)
+	signWith := func(key []byte) string {
+		mac := hmac.New(sha256.New, key)
+		mac.Write(body)
+		return base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	}
+
+	var holder struct{ cli installment.Client }
+	clients := map[string]*installment.Client{
+		"new":         new(installment.Client),
+		"literal":     &installment.Client{},
+		"zero-field":  &holder.cli,
+		"nil-pointer": nil,
+	}
+	var first string
+	for name, c := range clients {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			require.NotPanics(t, func() { got = c.Sign(body) })
+			assert.Len(t, got, 44)
+			for _, key := range [][]byte{nil, []byte("k"), []byte(testSecret)} {
+				assert.NotEqual(t, signWith(key), got, "signs with a key of its own")
+			}
+			if first == "" {
+				first = got
+			}
+			assert.Equal(t, first, got, "every client without a secret uses the same key")
+			assert.Equal(t, got, c.Sign(body))
+		})
+	}
+}
+
 func TestCreateOrder_success(t *testing.T) {
 	var capturedBody []byte
 	var capturedSig string
@@ -217,6 +252,27 @@ func TestReturnOrder(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "OK", resp.Status)
+}
+
+// The spec documents only "OK". ReturnOrder leaves Status to the caller,
+// as its godoc says, so another value or none is not an error.
+func TestReturnOrder_statusNotOK(t *testing.T) {
+	for name, body := range map[string]string{
+		"other value": `{"status":"DECLINED"}`,
+		"empty":       `{"status":""}`,
+		"absent":      `{}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			})
+			resp, err := cli.ReturnOrder(context.Background(), &installment.ReturnRequest{OrderID: "o"})
+			require.NoError(t, err)
+			var want installment.ReturnResponse
+			require.NoError(t, json.Unmarshal([]byte(body), &want))
+			assert.Equal(t, want.Status, resp.Status)
+		})
+	}
 }
 
 func TestCheckPaid(t *testing.T) {

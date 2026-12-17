@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -306,14 +308,25 @@ func (c *Client) GoString() string { return c.String() }
 // Format prints the masked form of [Client.String] for every verb.
 func (c *Client) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
-// key returns the HMAC key, or nil for a Client not built by [New].
+// key returns the HMAC key: the secret of a Client built by [New], or
+// [randomKey] for any other Client, including a nil one.
 func (c *Client) key() []byte {
-	if c.secret == nil {
-		return nil
+	if c == nil || c.secret == nil || *c.secret == "" {
+		return randomKey()
 	}
 
 	return []byte(*c.secret)
 }
+
+// randomKey is the key of a Client that has no secret. It is generated
+// once per process and never leaves it, so its signatures match no
+// store's secret and the bank rejects them.
+var randomKey = sync.OnceValue(func() []byte {
+	k := make([]byte, sha256.BlockSize)
+	_, _ = rand.Read(k) // never returns an error; crashes the program if it cannot read
+
+	return k
+})
 
 // Sign computes base64(HMAC-SHA256(body, secret)). Exported for
 // tests and for verifying incoming callback requests (the signature
@@ -332,6 +345,10 @@ func (c *Client) key() []byte {
 // whole documented callback body; no nonce or timestamp is
 // documented — because two requests with identical bodies produce
 // identical signatures.
+//
+// Sign needs the secret, so only a client created by [New] signs with
+// it. Any other client, including a nil one or a zero value, signs with
+// a random key generated once per process.
 func (c *Client) Sign(body []byte) string {
 	mac := hmac.New(sha256.New, c.key())
 	mac.Write(body)
@@ -494,7 +511,7 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	if resp.StatusCode != wantStatus {
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
 		if readErr != nil {
-			return fmt.Errorf("installment: read response body: %w", readErr)
+			return fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
 		}
 
 		return decodeAPIError(resp, respBody)
@@ -502,12 +519,12 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	if out == nil {
 		// Nothing is read from the body, so its size is not a reason to fail.
 		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, limit)); copyErr != nil {
-			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, copyErr)
+			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(copyErr, path))
 		}
 
 		return nil
 	}
-	respBody, err := readResponse(resp.Body, limit)
+	respBody, err := c.readResponse(resp.Body, path, limit)
 	if err != nil {
 		return err
 	}
@@ -521,14 +538,14 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	return nil
 }
 
-// readResponse reads the body of a response that has the expected
-// status, so its errors wrap [ErrIncompleteResponse]. It reads one byte
-// more than limit to tell a body of exactly limit bytes from a longer
-// one, which a bare io.LimitReader would return cut short.
-func readResponse(r io.Reader, limit int64) ([]byte, error) {
+// readResponse reads the body of a response to path that has the
+// expected status, so its errors wrap [ErrIncompleteResponse]. It reads
+// one byte more than limit to tell a body of exactly limit bytes from a
+// longer one, which a bare io.LimitReader would return cut short.
+func (c *Client) readResponse(r io.Reader, path string, limit int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, err)
+		return nil, fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(err, path))
 	}
 	if int64(len(b)) > limit {
 		return nil, fmt.Errorf("%w: %w: more than %d bytes", ErrIncompleteResponse, ErrResponseTooLarge, limit)
@@ -580,13 +597,13 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 		// An error answer is JSON or a gateway page, never a PDF.
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
 		if readErr != nil {
-			return nil, fmt.Errorf("installment: read response body: %w", readErr)
+			return nil, fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
 		}
 
 		return nil, decodeAPIError(resp, respBody)
 	}
 
-	pdf, err := readResponse(resp.Body, MaxPDFResponseBytes)
+	pdf, err := c.readResponse(resp.Body, path, MaxPDFResponseBytes)
 	if err != nil {
 		return nil, err
 	}

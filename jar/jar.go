@@ -368,7 +368,7 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
 	if err != nil {
-		return nil, fmt.Errorf("jar: read response body: %w", err)
+		return nil, fmt.Errorf("jar: read response body: %w", scrubURL(err, u, safeURL, longJarID))
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
@@ -439,7 +439,7 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
 	if err != nil {
-		return nil, fmt.Errorf("jar: read response body: %w", err)
+		return nil, fmt.Errorf("jar: read response body: %w", scrubURL(err, u, safeURL))
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound

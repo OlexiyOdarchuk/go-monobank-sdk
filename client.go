@@ -554,7 +554,8 @@ func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatu
 }
 
 // readBody reads the body of a response with an expected status into v
-// (see [Client.Do] for the modes).
+// (see [Client.Do] for the modes). Its errors go through [redactError],
+// as transport errors do.
 func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 	limit := c.maxResponseSize()
 	body := &limitedReader{r: resp.Body, left: limit, limit: limit}
@@ -575,13 +576,13 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 	case *[]byte:
 		b, err := io.ReadAll(body)
 		if err != nil {
-			return fmt.Errorf("read response body: %w", err)
+			return fmt.Errorf("read response body: %w", redactError(err, req.URL))
 		}
 		*out = b
 		return nil
 	case io.Writer:
 		if _, err := io.Copy(out, body); err != nil {
-			return fmt.Errorf("copy response body: %w", err)
+			return fmt.Errorf("copy response body: %w", redactError(err, req.URL))
 		}
 		return nil
 	default:
@@ -592,7 +593,7 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 			if errors.Is(err, io.EOF) {
 				return fmt.Errorf("decode response: %w", ErrEmptyResponse)
 			}
-			return fmt.Errorf("decode response: %w", err)
+			return fmt.Errorf("decode response: %w", redactError(err, req.URL))
 		}
 		drain()
 		return nil

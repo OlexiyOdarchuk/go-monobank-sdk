@@ -47,11 +47,11 @@ import (
 )
 
 // ErrEmptyAuthMaker is returned from [New] when authMaker is nil.
-var ErrEmptyAuthMaker = errors.New("authMaker is nil")
+var ErrEmptyAuthMaker = errors.New("corporate: authMaker is nil")
 
 // ErrNilRequest is returned from endpoints that take a body when nil
 // is passed.
-var ErrNilRequest = errors.New("request body is nil")
+var ErrNilRequest = errors.New("corporate: request body is nil")
 
 // Client is the corporate Open API client.
 type Client struct {
