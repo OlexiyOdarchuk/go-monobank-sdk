@@ -17,15 +17,18 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
+// pemCertificate is the PEM block type of an X.509 certificate.
+const pemCertificate = "CERTIFICATE"
+
 // mtlsBank is a fake bank that, like the real one, refuses a handshake
 // without a client certificate it trusts. It returns the server and
 // the PEM of its own certificate, for MTLSConfig.RootCAsPEM.
-func mtlsBank(t *testing.T, clientCertPEM []byte, seenCN *atomic.Value) (*httptest.Server, []byte) {
+func mtlsBank(t *testing.T, clientCertPEM []byte, seenCN *atomic.Value) (srv *httptest.Server, caPEM []byte) {
 	t.Helper()
 	pool := x509.NewCertPool()
 	require.True(t, pool.AppendCertsFromPEM(clientCertPEM))
 
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
 			seenCN.Store(r.TLS.PeerCertificates[0].Subject.CommonName)
 		}
@@ -36,7 +39,7 @@ func mtlsBank(t *testing.T, clientCertPEM []byte, seenCN *atomic.Value) (*httpte
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 
-	return srv, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	return srv, pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: srv.Certificate().Raw})
 }
 
 func TestNewMTLS_presentsCertificate(t *testing.T) {

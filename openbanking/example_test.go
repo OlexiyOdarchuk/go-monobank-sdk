@@ -56,6 +56,7 @@ func ExampleNewMTLS() {
 	st, err := cli.ConsentStatus(context.Background(), "2409105jHHToBoHe3Lqw")
 	if err != nil {
 		fmt.Println("consent status:", err)
+
 		return
 	}
 	fmt.Println(st.ConsentStatus)
