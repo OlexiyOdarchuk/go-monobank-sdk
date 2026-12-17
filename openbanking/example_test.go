@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -27,6 +28,35 @@ func ExampleNew() {
 	if err != nil {
 		// Not log.Fatal: os.Exit would skip the deferred Close.
 		fmt.Println("consent status:", err)
+		return
+	}
+	fmt.Println(st.ConsentStatus)
+}
+
+func ExampleNewMTLS() {
+	certPEM, err := os.ReadFile("qwac.pem")
+	if err != nil {
+		log.Fatal(err)
+	}
+	keyPEM, err := os.ReadFile("qwac.key")
+	if err != nil {
+		log.Fatal(err)
+	}
+	// A missing or unreadable certificate fails here, not at the
+	// first handshake.
+	cli, err := openbanking.NewMTLS(
+		openbanking.MTLSConfig{CertPEM: certPEM, KeyPEM: keyPEM},
+		monobank.WithBaseURL(openbanking.BaseURLStage),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer cli.Close()
+
+	st, err := cli.ConsentStatus(context.Background(), "2409105jHHToBoHe3Lqw")
+	if err != nil {
+		fmt.Println("consent status:", err)
+
 		return
 	}
 	fmt.Println(st.ConsentStatus)

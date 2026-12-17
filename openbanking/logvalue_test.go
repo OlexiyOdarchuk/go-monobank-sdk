@@ -2,11 +2,13 @@ package openbanking_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
@@ -178,4 +180,55 @@ func TestTypedBridges(t *testing.T) {
 			openbanking.CardTransactionDetails{MerchantCategoryCode: bad}.MCCCode(),
 			"%q must fold to the unknown code", bad)
 	}
+}
+
+// The masked view of a list must survive every handler. A list used to
+// be a []slog.Value, which the JSON handler wrote as [{}]: nothing
+// leaked, but nothing useful was logged either.
+func TestLists_LogValueUnderEveryHandler(t *testing.T) {
+	tx := openbanking.Transaction{
+		TransactionID:                     "tx-1",
+		Creditor:                          &openbanking.Party{Name: name},
+		RemittanceInformationUnstructured: []string{purpose},
+	}
+	for _, tc := range []struct {
+		name    string
+		v       slog.LogValuer
+		want    string // a value the masked view keeps
+		secrets []string
+	}{
+		{"AccountList", openbanking.AccountList{{ResourceID: "acc-1", IBAN: iban}}, "acc-1", []string{iban}},
+		{"TransactionList", openbanking.TransactionList{tx}, "tx-1", []string{name, purpose}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for hname, newHandler := range map[string]func(*bytes.Buffer) slog.Handler{
+				"json": func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+				"text": func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+			} {
+				var buf bytes.Buffer
+				slog.New(newHandler(&buf)).Info("x", "v", tc.v)
+				out := buf.String()
+				assert.Contains(t, out, tc.want, "%s handler: %s", hname, out)
+				assert.NotContains(t, out, "{}", "%s handler: %s", hname, out)
+				for _, s := range tc.secrets {
+					assert.NotContains(t, out, s, "%s handler", hname)
+				}
+			}
+		})
+	}
+}
+
+// Every element of a list is logged, in order, under its index.
+func TestLists_JSONShape(t *testing.T) {
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "v",
+		openbanking.AccountList{{ResourceID: "acc-1"}, {ResourceID: "acc-2"}})
+	var rec struct {
+		V map[string]struct {
+			ResourceID string `json:"resourceId"`
+		} `json:"v"`
+	}
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), buf.String())
+	assert.Equal(t, "acc-1", rec.V["0"].ResourceID)
+	assert.Equal(t, "acc-2", rec.V["1"].ResourceID)
 }

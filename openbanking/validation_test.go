@@ -205,6 +205,44 @@ func TestDate_zeroAndInvalid(t *testing.T) {
 	assert.Error(t, json.Unmarshal([]byte(`42`), &d))
 }
 
+// NewDate keeps the day and drops the clock: two times of one day are
+// one Date, and Time is midnight of that day.
+func TestNewDate_dropsClock(t *testing.T) {
+	morning := NewDate(time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC))
+	night := NewDate(time.Date(2026, 1, 1, 23, 0, 0, 0, time.UTC))
+	assert.Equal(t, morning, night)
+	assert.True(t, morning == night)
+	assert.Equal(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), morning.Time())
+
+	var decoded Date
+	require.NoError(t, json.Unmarshal([]byte(`"2026-01-01"`), &decoded))
+	assert.True(t, decoded == morning, "a decoded Date equals NewDate of the same day")
+
+	// Time drops the clock even for a Date converted directly.
+	assert.Equal(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		Date(time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)).Time())
+
+	assert.True(t, NewDate(time.Time{}).IsZero())
+	assert.True(t, Date{}.Time().IsZero())
+}
+
+// The day is the one t's own location shows, and it stays that day
+// whatever the location: the wire value does not move with the clock.
+func TestNewDate_dayOfOwnLocation(t *testing.T) {
+	kyivWinter := time.FixedZone("UTC+2", 2*60*60)
+	instant := time.Date(2026, 1, 1, 23, 30, 0, 0, time.UTC)
+
+	inUTC := NewDate(instant)
+	inKyiv := NewDate(instant.In(kyivWinter))
+	assert.Equal(t, "2026-01-01", inUTC.String())
+	assert.Equal(t, "2026-01-02", inKyiv.String())
+	assert.Equal(t, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), inKyiv.Time())
+
+	out, err := json.Marshal(inKyiv)
+	require.NoError(t, err)
+	assert.JSONEq(t, `"2026-01-02"`, string(out))
+}
+
 func TestNextPageID_edgeCases(t *testing.T) {
 	_, ok := NextPageID(nil)
 	assert.False(t, ok)
@@ -340,6 +378,6 @@ func selfSignedPEM(t *testing.T) (certPEM, keyPEM []byte) {
 	keyDER, err := x509.MarshalECPrivateKey(key)
 	require.NoError(t, err)
 
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+	return pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: der}),
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 }
