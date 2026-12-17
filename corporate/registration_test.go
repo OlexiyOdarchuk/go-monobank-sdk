@@ -17,7 +17,7 @@ func TestRegister_failedStatusIsError(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"FAILED"}`))
 	})
 
-	out, err := c.Register(context.Background(), &RegistrationRequest{Pubkey: []byte("PEM"), Name: "Acme"})
+	out, err := c.Register(context.Background(), &RegistrationRequest{Pubkey: []byte("PEM"), Name: "n"})
 	require.ErrorIs(t, err, ErrRegistrationFailed)
 	assert.Nil(t, out)
 }

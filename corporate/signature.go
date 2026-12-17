@@ -105,7 +105,7 @@ type Signer struct {
 // OneSigner is not in the published spec (v261113): the request
 // schema has only documents, callbackUrl and redirectUrl. The SDK
 // sends oneSigner only when OneSigner is set, so leave it nil unless
-// you have confirmed that the bank honours it. The spec's 400 examples
+// you have confirmed that the bank honors it. The spec's 400 examples
 // mention a signingPermission (PHYSICS, LEGAL_ENTITY or ANY) that the
 // request schema does not define; the SDK does not send it.
 type SignatureCreateRequest struct {
