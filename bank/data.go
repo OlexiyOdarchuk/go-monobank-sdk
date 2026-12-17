@@ -609,11 +609,15 @@ type Transaction struct {
 	// [Transaction]).
 	Currency currency.Code `json:"currencyCode"`
 	// CommissionRate is the commission in minor units. The spec does
-	// not say in which currency; Code follows Amount on decoding.
+	// not say in which currency; Code follows Amount on decoding, and
+	// [Transaction.SetAccountCurrency] sets the account currency here,
+	// which is an assumption.
 	CommissionRate money.Money `json:"commissionRate"`
 	// CashbackAmount is the cashback in minor units of the account's
 	// cashback currency ([Account.CashbackType]: hryvnias or miles,
-	// which have no ISO 4217 code). Code follows Amount on decoding.
+	// which have no ISO 4217 code). Code follows Amount on decoding, and
+	// [Transaction.SetAccountCurrency] re-tags it only if decoding had
+	// tagged it.
 	CashbackAmount money.Money `json:"cashbackAmount"`
 	// Balance is the account's balance after the operation, in the
 	// account currency. Code follows Amount on decoding.
@@ -655,11 +659,17 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// SetAccountCurrency sets Code on Amount and Balance, the fields in the
-// account currency, which the statement row does not carry, whether or
-// not decoding tagged them. Pass the [Account.Currency] of the account
-// the statement or webhook is for. The other money fields are left as
-// they are.
+// SetAccountCurrency sets Code on Amount, Balance and CommissionRate,
+// the fields in the account currency, which the statement row does not
+// carry, whether or not decoding tagged them. Pass the
+// [Account.Currency] of the account the statement or webhook is for.
+//
+// CashbackAmount gets code only if it already has a Code, so that the
+// operation's currency from decoding does not stay on it. An untagged
+// one stays untagged: cashback may be in hryvnias on a foreign-currency
+// account. To set the cashback currency yourself, call
+// SetAccountCurrency first: it cannot tell a Code you set from one that
+// decoding set, and replaces both. OperationAmount is left as it is.
 //
 // The Code does not survive a JSON round trip: the wire format has no
 // account currency, so a Transaction encoded and decoded again is
@@ -668,6 +678,10 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 func (t *Transaction) SetAccountCurrency(code currency.Code) {
 	t.Amount.Code = code
 	t.Balance.Code = code
+	t.CommissionRate.Code = code
+	if t.CashbackAmount.Code != 0 {
+		t.CashbackAmount.Code = code
+	}
 }
 
 // Transactions is a slice of [Transaction].
