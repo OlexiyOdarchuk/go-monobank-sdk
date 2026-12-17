@@ -13,8 +13,10 @@ import (
 // appear twice (encoding/json keeps the last), names are matched exactly
 // (encoding/json ignores case, even with DisallowUnknownFields), null is
 // a value and not "unset", and 1e2, 100.0 and -0 are not integers. So
-// filters and events are read token by token into this tree first and
-// interpreted from it.
+// filters are read token by token into this tree first and interpreted
+// from it. Events are read by internal/eventjson, which checks only the
+// grammar: a filter is the program's own and must be exact, an event is
+// the bank's and must be read as far as it can be.
 //
 // A value in the tree is one of: jsonObject, []any, json.Number, string,
 // bool, nil (JSON null).
@@ -28,7 +30,7 @@ type jsonMember struct {
 	value any
 }
 
-// maxJSONDepth bounds nesting so a hostile body cannot make the reader
+// maxJSONDepth bounds nesting so a hostile filter cannot make the reader
 // recurse without end. serde_json, which monobank-rs uses, stops at 128
 // as well; a valid filter is three levels deep.
 const maxJSONDepth = 128
@@ -231,27 +233,6 @@ func smallInt(v any, limit uint16) (uint16, bool) {
 	}
 
 	return uint16(u), true
-}
-
-// signedInt reads v as an int64 written without a fraction or exponent.
-// "-0" is refused: serde_json reads it as a float, so monobank-rs does
-// not take it for an integer either.
-func signedInt(v any) (int64, bool) {
-	n, ok := v.(json.Number)
-	if !ok {
-		return 0, false
-	}
-	s := string(n)
-	digits := s
-	if len(s) > 0 && s[0] == '-' {
-		digits = s[1:]
-	}
-	if !allDigits(digits) || s == "-0" {
-		return 0, false
-	}
-	i, err := strconv.ParseInt(s, 10, 64)
-
-	return i, err == nil
 }
 
 func allDigits(s string) bool {

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 )
 
@@ -32,58 +33,45 @@ type event struct {
 	hasHold     bool
 }
 
-// readEvent reads the fields a filter tests from body. ok is false when
-// body is not valid JSON (as readJSON reads it), is not an object with a
-// string type, or has one of the keys read here twice in its object.
+// readEvent reads the fields a filter tests from body, as monobank-rs
+// reads them (its relay/raw.rs), with internal/eventjson: the body only
+// has to follow the JSON grammar, and nothing in a value that is not read
+// (invalid UTF-8, a lone surrogate, a huge number, deep nesting) keeps
+// the rest from being read. Only type, data, account, statementItem,
+// amount, currencyCode, mcc and hold are read. A key that is absent, of
+// another JSON type, out of range, null, not valid Unicode, or repeated
+// in its object (keys compared after unescaping) is missing, so only the
+// filters that test it fail. A body that breaks the grammar or is not an
+// object, or whose type is not the string StatementItem exactly once, is
+// an event of no type: it passes only the empty filter.
 //
-// A field of the wrong type, out of range or null is treated as absent.
-// mcc and currencyCode are read as integers that fit 16 bits.
-func readEvent(body []byte) (e event, ok bool) {
-	tree, err := readJSON(body)
-	if err != nil {
-		return event{}, false
+// amount is an integer that fits int64; mcc and currencyCode are
+// integers that fit 16 bits; none of them may have a sign other than
+// amount's "-", a fraction or an exponent.
+func readEvent(body []byte) (e event) {
+	root, ok := eventjson.Read(body)
+	if !ok {
+		return event{}
 	}
-	root, isObj := tree.(jsonObject)
-	if !isObj {
-		return event{}, false
-	}
-	typ, found, single := root.member("type")
-	typeName, isString := typ.(string)
-	if !found || !single || !isString {
-		return event{}, false
-	}
-	data, _, single := root.member("data")
-	if !single {
-		return event{}, false
-	}
-	if typeName != eventTypeStatementItem {
-		return event{}, true
+	typ, _, single := asObject(root).Member("type")
+	if typeName, isString := typ.(string); !single || !isString || typeName != eventTypeStatementItem {
+		return event{}
 	}
 	e.statementItem = true
 
-	dataObj, _ := data.(jsonObject)
-	account, _, single := dataObj.member("account")
-	if !single {
-		return event{}, false
+	data := eventjson.Once(root, "data")
+	if account, ok := eventjson.Once(data, "account").(string); ok {
+		e.account, e.hasAccount = account, true
 	}
-	e.account, e.hasAccount = account.(string)
-
-	item, _, single := dataObj.member("statementItem")
-	if !single {
-		return event{}, false
-	}
-	itemObj, _ := item.(jsonObject)
+	item := asObject(eventjson.Once(data, "statementItem"))
 	for _, key := range [...]string{"amount", "currencyCode", "mcc", "hold"} {
-		v, found, single := itemObj.member(key)
-		if !single {
-			return event{}, false
-		}
-		if !found {
+		v, found, single := item.Member(key)
+		if !found || !single {
 			continue
 		}
 		switch key {
 		case "amount":
-			e.amount, e.hasAmount = signedInt(v)
+			e.amount, e.hasAmount = eventjson.Int64(v)
 		case "currencyCode":
 			e.currency, e.hasCurrency = smallInt(v, math.MaxUint16)
 		case "mcc":
@@ -93,7 +81,13 @@ func readEvent(body []byte) (e event, ok bool) {
 		}
 	}
 
-	return e, true
+	return e
+}
+
+func asObject(v any) eventjson.Object {
+	o, _ := v.(eventjson.Object)
+
+	return o
 }
 
 // isEmpty reports whether no field of f is set: f passes every event,
@@ -104,12 +98,12 @@ func (f *Filter) isEmpty() bool {
 		f.Categories == nil && f.Hold == nil
 }
 
-// matchBody reports whether the webhook body passes f. A body readEvent
-// cannot read passes no filter, the empty one included.
+// matchBody reports whether the webhook body passes f. Every body,
+// even one that is not JSON, passes the empty filter.
 func (f *Filter) matchBody(body []byte) bool {
-	e, ok := readEvent(body)
+	e := readEvent(body)
 
-	return ok && f.matches(&e)
+	return f.matches(&e)
 }
 
 // matches reports whether e passes f. An invalid filter passes nothing:
