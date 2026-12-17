@@ -440,7 +440,8 @@ type CancelRequest struct {
 	// Amount is the amount to refund, in minor units, for a partial
 	// refund. Zero is left off the wire, and the bank then refunds the
 	// whole payment; a negative value is rejected with
-	// [ErrInvalidAmount] before sending.
+	// [ErrInvalidAmount] before sending. For a partial refund prefer
+	// [Client.CancelInvoicePartial], which rejects zero too.
 	Amount int64        `json:"amount,omitempty"`
 	Items  []CancelItem `json:"items,omitempty"`
 }
@@ -452,6 +453,20 @@ type CancelResponse struct {
 	ModifiedDate string           `json:"modifiedDate"`
 }
 
+// PartialCancelRequest is the body [Client.CancelInvoicePartial] sends
+// to POST /api/merchant/invoice/cancel.
+type PartialCancelRequest struct {
+	InvoiceID string `json:"invoiceId"`
+	// ExtRef is optional on the wire; set a unique one on every refund
+	// to find it in the CancelList of [Client.InvoiceStatus].
+	ExtRef string `json:"extRef,omitempty"`
+	// Amount is the amount to refund, in minor units. Required: zero or
+	// a negative value is rejected with [ErrInvalidAmount] before
+	// sending.
+	Amount int64        `json:"amount"`
+	Items  []CancelItem `json:"items,omitempty"`
+}
+
 // FinalizeRequest is the body of POST /api/merchant/invoice/finalize.
 type FinalizeRequest struct {
 	InvoiceID string `json:"invoiceId"`
@@ -460,7 +475,9 @@ type FinalizeRequest struct {
 	// optional (finalizing the full held amount). The SDK leaves a zero
 	// Amount off the wire, which relies on the ReDoc behavior; set it
 	// explicitly to follow the current docs. A negative value is
-	// rejected with [ErrInvalidAmount] before sending.
+	// rejected with [ErrInvalidAmount] before sending. For a partial
+	// capture prefer [Client.FinalizeInvoicePartial], which rejects zero
+	// too.
 	Amount int64        `json:"amount,omitempty"`
 	Items  []CancelItem `json:"items,omitempty"`
 }
@@ -470,6 +487,17 @@ type FinalizeResponse struct {
 	// Status is always StatusSuccess, which the docs define as "the
 	// finalize request was accepted" — not that funds have settled.
 	Status ProcessingStatus `json:"status"`
+}
+
+// PartialFinalizeRequest is the body [Client.FinalizeInvoicePartial]
+// sends to POST /api/merchant/invoice/finalize.
+type PartialFinalizeRequest struct {
+	InvoiceID string `json:"invoiceId"`
+	// Amount is the amount to capture, in minor units. Required: zero or
+	// a negative value is rejected with [ErrInvalidAmount] before
+	// sending.
+	Amount int64        `json:"amount"`
+	Items  []CancelItem `json:"items,omitempty"`
 }
 
 // RemoveRequest is the body of POST /api/merchant/invoice/remove.

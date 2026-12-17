@@ -29,8 +29,8 @@
 //     webhook or poll [Client.InvoiceStatus].
 //   - Auth-then-capture: [Client.CreateInvoice] with PaymentType:
 //     PaymentHold → the client pays → status "hold" →
-//     [Client.FinalizeInvoice] captures part or all of the authorized
-//     amount.
+//     [Client.FinalizeInvoice] captures the authorized amount, or
+//     [Client.FinalizeInvoicePartial] a part of it.
 //   - Recurring via tokenization: the first invoice with
 //     SaveCardData.SaveCard; the success webhook brings back
 //     WalletData.CardToken — subsequent charges go via
@@ -41,7 +41,8 @@
 //     on WebHookURLs.ChargeURL / StatusURL.
 //   - QR cash desks: [Client.QRList] / [Client.QRDetails] /
 //     [Client.QRResetAmount] for terminal-like scenarios.
-//   - Refunds: [Client.CancelInvoice] (full or partial); for a sale
+//   - Refunds: [Client.CancelInvoice] (full) or
+//     [Client.CancelInvoicePartial] (partial); for a sale
 //     made on a physical POS terminal there is no invoiceId, so the
 //     refund goes through [Client.POSTransactionCancelWithResponse] by RRN.
 //   - T2P payments: the callbackSuccess/callbackFail webhook is the
