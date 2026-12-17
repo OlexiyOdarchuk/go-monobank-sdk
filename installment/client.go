@@ -2,6 +2,7 @@ package installment
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -14,6 +15,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -257,7 +260,7 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 		o(c)
 	}
 	if isInsecureBaseURL(c.baseURL) && !c.allowInsecureBaseURL {
-		return nil, fmt.Errorf("%w: got %q", ErrInsecureBaseURL, c.baseURL)
+		return nil, fmt.Errorf("%w: got %q", ErrInsecureBaseURL, redact.URL(c.baseURL))
 	}
 	return c, nil
 }
@@ -400,6 +403,66 @@ func ParseCallback(body []byte) (*OrderStateInfo, error) {
 	return &info, nil
 }
 
+// scrubURL returns err's chain with the base URL shown by its scheme
+// and host only: a base URL may carry userinfo or a path that is not
+// for logs, and error text tends to end up in them. The request URL,
+// as built or as http.Client shows it, becomes the masked base URL
+// followed by path; the URL of a *url.Error for another request (a
+// nested client in a custom transport) keeps only scheme and host. See
+// [redact.Error] for what stays reachable with errors.Is and errors.As.
+func (c *Client) scrubURL(err error, path string) error {
+	if err == nil {
+		return nil
+	}
+	reqURL := c.baseURL + path
+	safeURL := redact.URL(c.baseURL) + path
+	type replacement struct{ from, to string }
+	var reps []replacement
+	add := func(from, to string) {
+		// Shorter strings match too much unrelated text.
+		if len(from) >= 4 && from != to {
+			reps = append(reps, replacement{from, to})
+		}
+	}
+	addURL := func(raw string) {
+		to := redact.URL(raw)
+		if raw == reqURL {
+			to = safeURL
+		}
+		u, perr := url.Parse(raw)
+		if perr != nil {
+			add(raw, to)
+			return
+		}
+		if req, rerr := url.Parse(reqURL); rerr == nil && u.Host == req.Host && u.Path == req.Path {
+			to = safeURL
+		}
+		add(raw, to)
+		add(u.String(), to)
+		add(u.Redacted(), to)
+		if u.User != nil {
+			add(u.User.String(), redact.Mask)
+			add(u.User.Username(), redact.Mask)
+			if p, ok := u.User.Password(); ok {
+				add(p, redact.Mask)
+			}
+		}
+	}
+	addURL(reqURL)
+	for _, raw := range redact.URLErrorURLs(err) {
+		addURL(raw)
+	}
+	// At each position the longest match wins, so a full URL becomes
+	// safeURL rather than having only its parts masked.
+	slices.SortStableFunc(reps, func(a, b replacement) int { return cmp.Compare(len(b.from), len(a.from)) })
+	pairs := make([]string, 0, 2*len(reps))
+	for _, r := range reps {
+		pairs = append(pairs, r.from, r.to)
+	}
+
+	return redact.Error(err, strings.NewReplacer(pairs...).Replace)
+}
+
 // doJSON performs a POST with a JSON body, signs it, checks the
 // expected status, and decodes the response into out. With out == nil
 // the body is discarded. Every error after the expected status wraps
@@ -417,7 +480,7 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("installment: build request: %w", err)
+		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -425,7 +488,7 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	req.Header.Set(HeaderSignature, c.Sign(body))
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return fmt.Errorf("installment: do request: %w", err)
+		return fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != wantStatus {
@@ -502,7 +565,7 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("installment: build request: %w", err)
+		return nil, fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/pdf")
@@ -510,7 +573,7 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	req.Header.Set(HeaderSignature, c.Sign(body))
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("installment: do request: %w", err)
+		return nil, fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
