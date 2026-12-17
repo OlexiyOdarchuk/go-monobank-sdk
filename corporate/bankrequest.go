@@ -5,11 +5,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"net/http"
+	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
@@ -95,6 +97,11 @@ type BankKeyProvider interface {
 // when [BankRequestOptions.MaxBodyBytes] is not set.
 const DefaultBankRequestMaxBodyBytes = 1 << 20
 
+// defaultBankRequestEventTimeout is [BankRequestOptions.EventTimeout]
+// when it is not set. It is below the 60 s after which the bank sends a
+// failed event again.
+const defaultBankRequestEventTimeout = 30 * time.Second
+
 // BankRequestOptions configures [NewBankRequestHandler].
 type BankRequestOptions struct {
 	// Keys is required. The handler calls Keys.ServerKey on the first
@@ -114,10 +121,10 @@ type BankRequestOptions struct {
 	// has "requestId" and "documents". The signature proves only that
 	// the bank sent the body, so give the bank an address that cannot be
 	// guessed, with a random segment in the path. Act on a callback only
-	// if its requestId is one you got from [Client.SignatureCreate]. Do
-	// not filter events by the accounts from [Client.ClientInfo], which
-	// does not list all of them; when an event should trigger something
-	// of its own, check what that depends on.
+	// if its requestId is one you got from [Client.SignatureCreate]. To
+	// receive the events of some accounts only, set Accounts; when an
+	// event should trigger something of its own, check what that
+	// depends on.
 	//
 	// Deduplicate before acting. The spec gives a webhook event 5 s to
 	// be answered with 200 and retries it right away, after 60 s and
@@ -128,7 +135,50 @@ type BankRequestOptions struct {
 	// one loses its state on restart, and the body carries no freshness
 	// token, so a validly signed body intercepted once can be sent again
 	// after the restart and pass. Hand slow work off to a queue.
+	//
+	// Its context does not end when the request does; see EventTimeout.
 	OnRequest func(ctx context.Context, body []byte) error
+
+	// Accounts, when non-nil, limits the webhook events OnRequest gets to
+	// those on these accounts and jars (the event's data.account). Nil,
+	// the default, passes every event. An empty non-nil list, or an empty
+	// id in it, makes NewBankRequestHandler fail with
+	// [ErrInvalidAccounts]. NewBankRequestHandler copies the list.
+	//
+	// The spec says data.account is an id from client-info
+	// ([Client.ClientInfo]: accounts[].id and jars[].id), but a shared
+	// card and some jars send events under ids that client-info does not
+	// list: add those ids explicitly. For example, a service that sends a
+	// ticket to a charity event for each donation to a client's jar lists
+	// that jar.
+	//
+	// The handler reads data.account after the signature is verified. A
+	// body whose "data" is an object is an event; one on another account
+	// is answered 200 without OnRequest and passed to OnOtherAccount, an
+	// event without data.account included. Other bodies, monoKEP
+	// callbacks among them, reach OnRequest as without Accounts.
+	Accounts []string
+
+	// OnOtherAccount is optional. It receives the bodies of events that
+	// Accounts leaves out, verified and not parsed, before the handler
+	// answers 200, on the request's context; keep it quick. Without
+	// Accounts it is never called.
+	OnOtherAccount func(ctx context.Context, body []byte)
+
+	// EventTimeout bounds OnRequest. 0 or a negative value means 30 s.
+	//
+	// OnRequest's context keeps the request's values but does not end
+	// when the request does: the bank stops waiting after 5 s, and a slow
+	// database write in OnRequest still finishes. Keep EventTimeout below
+	// the 60 s after which the bank sends a failed event again. The
+	// timeout only ends the context: an OnRequest that ignores ctx runs
+	// on.
+	//
+	// The handler answers after OnRequest returns. http.Server.Shutdown
+	// waits for it, so give Shutdown's context more than EventTimeout to
+	// let requests finish; a server WriteTimeout or the bank hanging up
+	// only means the answer does not arrive.
+	EventTimeout time.Duration
 
 	// OnError is optional. It receives every rejected request (with
 	// one of the errors of [VerifyBankSignature], a key-fetch error or
@@ -148,6 +198,9 @@ var (
 	// ErrNilOnRequest indicates that BankRequestOptions.OnRequest is not
 	// set.
 	ErrNilOnRequest = errors.New("corporate: BankRequestOptions.OnRequest is required")
+	// ErrInvalidAccounts indicates that BankRequestOptions.Accounts is an
+	// empty non-nil list or contains an empty id.
+	ErrInvalidAccounts = errors.New("corporate: BankRequestOptions.Accounts: want nil or a list of non-empty ids")
 )
 
 // BankRequestHandler is an http.Handler for the requests the bank
@@ -163,6 +216,8 @@ var (
 //   - X-Key-Id differs from the cached key and the key cannot be
 //     fetched again yet → 503, so the bank retries later;
 //   - body over the limit → 413;
+//   - an event on an account outside [BankRequestOptions.Accounts] →
+//     200 without OnRequest;
 //   - OnRequest returned an error → 500; otherwise 200.
 //
 // A POST with an empty body gets 200 without a signature check and
@@ -176,7 +231,10 @@ var (
 type BankRequestHandler struct {
 	opts    BankRequestOptions
 	maxBody int64
-	keys    keycache.Cache[bank.ServerKey]
+	// accounts is the set from BankRequestOptions.Accounts; nil passes
+	// every event.
+	accounts map[string]struct{}
+	keys     keycache.Cache[bank.ServerKey]
 }
 
 // NewBankRequestHandler validates opts and returns a handler.
@@ -202,12 +260,58 @@ func NewBankRequestHandler(opts BankRequestOptions) (*BankRequestHandler, error)
 	if opts.OnRequest == nil {
 		return nil, ErrNilOnRequest
 	}
+	accounts, err := accountSet(opts.Accounts)
+	if err != nil {
+		return nil, err
+	}
 	maxBody := opts.MaxBodyBytes
 	if maxBody <= 0 {
 		maxBody = DefaultBankRequestMaxBodyBytes
 	}
 
-	return &BankRequestHandler{opts: opts, maxBody: maxBody}, nil
+	return &BankRequestHandler{opts: opts, maxBody: maxBody, accounts: accounts}, nil
+}
+
+// accountSet builds the set of BankRequestOptions.Accounts. A nil list
+// means every account; an empty one would drop every event, which is
+// never meant.
+func accountSet(ids []string) (map[string]struct{}, error) {
+	if ids == nil {
+		return nil, nil
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: the list is empty", ErrInvalidAccounts)
+	}
+	set := make(map[string]struct{}, len(ids))
+	for i, id := range ids {
+		if id == "" {
+			return nil, fmt.Errorf("%w: id %d is empty", ErrInvalidAccounts, i)
+		}
+		set[id] = struct{}{}
+	}
+
+	return set, nil
+}
+
+// otherAccount reports whether body is a webhook event on an account
+// outside h.accounts. Only an event, whose "data" is an object, is
+// filtered: a monoKEP callback, or a body that is not JSON, is the
+// caller's to judge, as without Accounts.
+func (h *BankRequestHandler) otherAccount(body []byte) bool {
+	if h.accounts == nil {
+		return false
+	}
+	var ev struct {
+		Data *struct {
+			Account string `json:"account"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &ev) != nil || ev.Data == nil {
+		return false
+	}
+	_, ok := h.accounts[ev.Data.Account]
+
+	return !ok
 }
 
 // Warm loads the bank key if it is not loaded yet and returns the
@@ -269,7 +373,24 @@ func (h *BankRequestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.opts.OnRequest(r.Context(), body); err != nil {
+	if h.otherAccount(body) {
+		if h.opts.OnOtherAccount != nil {
+			h.opts.OnOtherAccount(r.Context(), body)
+		}
+		w.WriteHeader(http.StatusOK)
+
+		return
+	}
+
+	timeout := h.opts.EventTimeout
+	if timeout <= 0 {
+		timeout = defaultBankRequestEventTimeout
+	}
+	// Not cancelled with the request: the bank hanging up after 5 s must
+	// not stop OnRequest halfway through a write.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
+	defer cancel()
+	if err := h.opts.OnRequest(ctx, body); err != nil {
 		h.reportError(fmt.Errorf("corporate: OnRequest: %w", err))
 		http.Error(w, "internal error", http.StatusInternalServerError)
 
