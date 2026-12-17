@@ -17,19 +17,20 @@ import (
 
 // Errors of [VerifyBankSignature] and [BankRequestHandler].
 var (
-	// ErrBadSignature indicates that X-Sign does not verify over the
+	// ErrBankSignatureInvalid indicates that X-Sign does not verify over the
 	// body with the bank key.
-	ErrBadSignature = errors.New("corporate: signature of the bank's request is invalid")
-	// ErrBadSignatureEncoding indicates that X-Sign is not base64 of a
+	ErrBankSignatureInvalid = errors.New("corporate: signature of the bank's request is invalid")
+	// ErrBankSignatureEncoding indicates that X-Sign is not base64 of a
 	// 64-byte r||s signature.
-	ErrBadSignatureEncoding = errors.New("corporate: X-Sign is not base64 of a 64-byte r||s signature")
-	// ErrMissingSignature indicates that the request has no X-Sign.
-	ErrMissingSignature = errors.New("corporate: X-Sign is missing")
-	// ErrKeyIDMismatch indicates that X-Key-Id is not the id of the bank
-	// key the request is checked with.
-	ErrKeyIDMismatch = errors.New("corporate: X-Key-Id does not match the bank key")
-	// ErrMissingPubKey indicates a nil bank key.
-	ErrMissingPubKey = errors.New("corporate: missing bank public key")
+	ErrBankSignatureEncoding = errors.New("corporate: X-Sign is not base64 of a 64-byte r||s signature")
+	// ErrBankSignatureMissing indicates that the request has no X-Sign.
+	ErrBankSignatureMissing = errors.New("corporate: X-Sign is missing")
+	// ErrBankKeyIDMismatch indicates that X-Key-Id is not the id of the
+	// bank key the request is checked with. A request without X-Key-Id
+	// gets this error too.
+	ErrBankKeyIDMismatch = errors.New("corporate: X-Key-Id does not match the bank key")
+	// ErrBankPubKeyMissing indicates a nil bank key.
+	ErrBankPubKeyMissing = errors.New("corporate: missing bank public key")
 )
 
 // rawSignatureLen is the length of the signature in X-Sign: r and s,
@@ -50,49 +51,49 @@ const rawSignatureLen = 64
 // spec names only the 64-byte form.
 //
 // It returns nil only for a valid signature; otherwise
-// [ErrMissingPubKey], [ErrKeyIDMismatch], [ErrMissingSignature],
-// [ErrBadSignatureEncoding] or [ErrBadSignature]. On
-// [ErrKeyIDMismatch] the bank may have rotated its key: fetch it again
+// [ErrBankPubKeyMissing], [ErrBankKeyIDMismatch], [ErrBankSignatureMissing],
+// [ErrBankSignatureEncoding] or [ErrBankSignatureInvalid]. On
+// [ErrBankKeyIDMismatch] the bank may have rotated its key: fetch it again
 // and retry, as [BankRequestHandler] does. Parse the body only after
 // VerifyBankSignature returned nil.
 // https://api.monobank.ua/docs/corporate.html
 func VerifyBankSignature(key *bank.ServerKey, keyID string, body []byte, xSign string) error {
 	if key == nil || key.PubKey == nil {
-		return ErrMissingPubKey
+		return ErrBankPubKeyMissing
 	}
 	if keyID != key.ID {
-		return fmt.Errorf("%w: got %q, want %q", ErrKeyIDMismatch, keyID, key.ID)
+		return fmt.Errorf("%w: got %q, want %q", ErrBankKeyIDMismatch, keyID, key.ID)
 	}
 	if xSign == "" {
-		return ErrMissingSignature
+		return ErrBankSignatureMissing
 	}
 	sig, err := base64.StdEncoding.DecodeString(xSign)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBadSignatureEncoding, err)
+		return fmt.Errorf("%w: %v", ErrBankSignatureEncoding, err)
 	}
 	if len(sig) != rawSignatureLen {
-		return fmt.Errorf("%w: %d bytes", ErrBadSignatureEncoding, len(sig))
+		return fmt.Errorf("%w: %d bytes", ErrBankSignatureEncoding, len(sig))
 	}
 	r := new(big.Int).SetBytes(sig[:rawSignatureLen/2])
 	s := new(big.Int).SetBytes(sig[rawSignatureLen/2:])
 	digest := sha256.Sum256(body)
 	// ecdsa.Verify refuses r or s outside [1, n).
 	if !ecdsa.Verify(key.PubKey, digest[:], r, s) {
-		return ErrBadSignature
+		return ErrBankSignatureInvalid
 	}
 
 	return nil
 }
 
-// KeyProvider returns the bank's current public key. [bank.Client]
+// BankKeyProvider returns the bank's current public key. [bank.Client]
 // implements it; in tests, plug in a fake.
-type KeyProvider interface {
+type BankKeyProvider interface {
 	ServerKey(ctx context.Context) (*bank.ServerKey, error)
 }
 
-// DefaultMaxBodyBytes is the cap on the body of a bank request used
+// DefaultBankRequestMaxBodyBytes is the cap on the body of a bank request used
 // when [BankRequestOptions.MaxBodyBytes] is not set.
-const DefaultMaxBodyBytes = 1 << 20
+const DefaultBankRequestMaxBodyBytes = 1 << 20
 
 // BankRequestOptions configures [NewBankRequestHandler].
 type BankRequestOptions struct {
@@ -101,17 +102,30 @@ type BankRequestOptions struct {
 	// again when a request's X-Key-Id differs from the cached key's id.
 	// Calls are shared by concurrent requests, bounded by 3 s each and
 	// started at most once per 5 s.
-	Keys KeyProvider
+	Keys BankKeyProvider
 
 	// OnRequest is required. It receives the body of a request whose
 	// signature verified, as received and not parsed. An error makes
 	// the handler answer 500, so the bank delivers it again; nil answers
 	// 200.
 	//
-	// The spec gives a webhook event 5 s to be answered with 200 and
-	// retries it right away, after 60 s and after 600 s, then drops it.
-	// The same operation can arrive more than once: filter duplicates
-	// by statementItem.id. Hand slow work off to a queue.
+	// Tell a webhook event from a monoKEP callback by the body, not by
+	// the URL it came to: an event has "type" and "data", a callback
+	// has "requestId" and "documents". The signature proves only that
+	// the bank sent the body. Before acting on it, check that
+	// data.account (an account or jar id from [Client.ClientInfo]) or
+	// requestId (from [Client.SignatureCreate]) is one of yours, and
+	// ignore the rest.
+	//
+	// Deduplicate before acting. The spec gives a webhook event 5 s to
+	// be answered with 200 and retries it right away, after 60 s and
+	// after 600 s, and the same operation can arrive more than once
+	// (retries, several active requests of a client): key an event on
+	// statementItem.id, and a callback on requestId with the status of
+	// each document. Use a persistent store (Redis, SQL): an in-memory
+	// one loses its state on restart, and the body carries no freshness
+	// token, so a validly signed body intercepted once can be sent again
+	// after the restart and pass. Hand slow work off to a queue.
 	OnRequest func(ctx context.Context, body []byte) error
 
 	// OnError is optional. It receives every rejected request (with
@@ -121,14 +135,14 @@ type BankRequestOptions struct {
 	OnError func(err error)
 
 	// MaxBodyBytes caps the request body; 0 or less means
-	// [DefaultMaxBodyBytes]. A larger body is answered 413.
+	// [DefaultBankRequestMaxBodyBytes]. A larger body is answered 413.
 	MaxBodyBytes int64
 }
 
 // Handler configuration errors.
 var (
-	// ErrNilKeyProvider indicates that BankRequestOptions.Keys is not set.
-	ErrNilKeyProvider = errors.New("corporate: BankRequestOptions.Keys is required")
+	// ErrNilBankKeyProvider indicates that BankRequestOptions.Keys is not set.
+	ErrNilBankKeyProvider = errors.New("corporate: BankRequestOptions.Keys is required")
 	// ErrNilOnRequest indicates that BankRequestOptions.OnRequest is not
 	// set.
 	ErrNilOnRequest = errors.New("corporate: BankRequestOptions.OnRequest is required")
@@ -136,9 +150,8 @@ var (
 
 // BankRequestHandler is an http.Handler for the requests the bank
 // signs and sends to you: corporate webhook events and monoKEP
-// callbacks. One handler serves both; tell them apart by the URL you
-// mounted it on, since the body of a webhook event has a "type" and a
-// callback has a "requestId".
+// callbacks. One handler serves both, on one URL or several; tell them
+// apart by the body, as [BankRequestOptions.OnRequest] says.
 //
 // For a POST it reads the body, checks it with [VerifyBankSignature]
 // and passes it to [BankRequestOptions.OnRequest]:
@@ -182,14 +195,14 @@ type BankRequestHandler struct {
 //	http.Handle("/mono/corp/webhook", h)
 func NewBankRequestHandler(opts BankRequestOptions) (*BankRequestHandler, error) {
 	if opts.Keys == nil {
-		return nil, ErrNilKeyProvider
+		return nil, ErrNilBankKeyProvider
 	}
 	if opts.OnRequest == nil {
 		return nil, ErrNilOnRequest
 	}
 	maxBody := opts.MaxBodyBytes
 	if maxBody <= 0 {
-		maxBody = DefaultMaxBodyBytes
+		maxBody = DefaultBankRequestMaxBodyBytes
 	}
 
 	return &BankRequestHandler{opts: opts, maxBody: maxBody}, nil
@@ -200,7 +213,7 @@ func NewBankRequestHandler(opts BankRequestOptions) (*BankRequestHandler, error)
 // 10 s when ctx has none.
 func (h *BankRequestHandler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
-		return ErrNilKeyProvider
+		return ErrNilBankKeyProvider
 	}
 	if err := h.keys.Warm(ctx, h.opts.Keys.ServerKey); err != nil {
 		return fmt.Errorf("corporate: fetch ServerKey: %w", err)
@@ -289,10 +302,10 @@ func (h *BankRequestHandler) verify(r *http.Request, mark uint64, body []byte) (
 	// cause a key fetch.
 	sign, keyID := r.Header.Get("X-Sign"), r.Header.Get("X-Key-Id")
 	if sign == "" {
-		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w", ErrMissingSignature)
+		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w", ErrBankSignatureMissing)
 	}
 	if keyID == "" {
-		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w: X-Key-Id is missing", ErrKeyIDMismatch)
+		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w: X-Key-Id is missing", ErrBankKeyIDMismatch)
 	}
 
 	key, err := h.keys.Load(r.Context(), h.opts.Keys.ServerKey)

@@ -74,19 +74,19 @@ func TestVerifyBankSignature(t *testing.T) {
 		sign  string
 		want  error
 	}{
-		"signed by another key": {other.key, testBankKeyID, body, good, ErrBadSignature},
-		"changed body":          {bankKey.key, testBankKeyID, changed, good, ErrBadSignature},
-		"body reformatted":      {bankKey.key, testBankKeyID, append(body, '\n'), good, ErrBadSignature},
-		"flipped bit":           {bankKey.key, testBankKeyID, body, base64.StdEncoding.EncodeToString(flipped), ErrBadSignature},
-		"zero signature":        {bankKey.key, testBankKeyID, body, base64.StdEncoding.EncodeToString(make([]byte, 64)), ErrBadSignature},
-		"missing signature":     {bankKey.key, testBankKeyID, body, "", ErrMissingSignature},
-		"not base64":            {bankKey.key, testBankKeyID, body, "%%%", ErrBadSignatureEncoding},
-		"DER encoding":          {bankKey.key, testBankKeyID, body, base64.StdEncoding.EncodeToString(der), ErrBadSignatureEncoding},
-		"truncated signature":   {bankKey.key, testBankKeyID, body, base64.StdEncoding.EncodeToString(raw[:63]), ErrBadSignatureEncoding},
-		"other key id":          {bankKey.key, "bank-key-2", body, good, ErrKeyIDMismatch},
-		"empty key id":          {bankKey.key, "", body, good, ErrKeyIDMismatch},
-		"nil key":               {nil, testBankKeyID, body, good, ErrMissingPubKey},
-		"key without pubkey":    {&bank.ServerKey{ID: testBankKeyID}, testBankKeyID, body, good, ErrMissingPubKey},
+		"signed by another key": {other.key, testBankKeyID, body, good, ErrBankSignatureInvalid},
+		"changed body":          {bankKey.key, testBankKeyID, changed, good, ErrBankSignatureInvalid},
+		"body reformatted":      {bankKey.key, testBankKeyID, append(body, '\n'), good, ErrBankSignatureInvalid},
+		"flipped bit":           {bankKey.key, testBankKeyID, body, base64.StdEncoding.EncodeToString(flipped), ErrBankSignatureInvalid},
+		"zero signature":        {bankKey.key, testBankKeyID, body, base64.StdEncoding.EncodeToString(make([]byte, 64)), ErrBankSignatureInvalid},
+		"missing signature":     {bankKey.key, testBankKeyID, body, "", ErrBankSignatureMissing},
+		"not base64":            {bankKey.key, testBankKeyID, body, "%%%", ErrBankSignatureEncoding},
+		"DER encoding":          {bankKey.key, testBankKeyID, body, base64.StdEncoding.EncodeToString(der), ErrBankSignatureEncoding},
+		"truncated signature":   {bankKey.key, testBankKeyID, body, base64.StdEncoding.EncodeToString(raw[:63]), ErrBankSignatureEncoding},
+		"other key id":          {bankKey.key, "bank-key-2", body, good, ErrBankKeyIDMismatch},
+		"empty key id":          {bankKey.key, "", body, good, ErrBankKeyIDMismatch},
+		"nil key":               {nil, testBankKeyID, body, good, ErrBankPubKeyMissing},
+		"key without pubkey":    {&bank.ServerKey{ID: testBankKeyID}, testBankKeyID, body, good, ErrBankPubKeyMissing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.ErrorIs(t, VerifyBankSignature(tc.key, tc.keyID, tc.body, tc.sign), tc.want)
@@ -219,11 +219,11 @@ func TestBankRequestHandler_refuses(t *testing.T) {
 		keyID, sign string
 		want        error
 	}{
-		"another key's signature": {testBankKeyID, stranger.sign([]byte(callbackBody)), ErrBadSignature},
-		"changed signature":       {testBankKeyID, b.sign([]byte(callbackBody + " ")), ErrBadSignature},
-		"no signature":            {testBankKeyID, "", ErrMissingSignature},
-		"no key id":               {"", good, ErrKeyIDMismatch},
-		"DER signature":           {testBankKeyID, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x30}, 70)), ErrBadSignatureEncoding},
+		"another key's signature": {testBankKeyID, stranger.sign([]byte(callbackBody)), ErrBankSignatureInvalid},
+		"changed signature":       {testBankKeyID, b.sign([]byte(callbackBody + " ")), ErrBankSignatureInvalid},
+		"no signature":            {testBankKeyID, "", ErrBankSignatureMissing},
+		"no key id":               {"", good, ErrBankKeyIDMismatch},
+		"DER signature":           {testBankKeyID, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x30}, 70)), ErrBankSignatureEncoding},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := newHandlerRun(t, b.key)
@@ -277,7 +277,7 @@ func TestBankRequestHandler_rotatedKey(t *testing.T) {
 	// fetched after the request arrived.
 	now = now.Add(keycache.RefreshInterval)
 	assert.Equal(t, http.StatusUnauthorized, run.post(callbackBody, "bank-key-3", sign))
-	require.ErrorIs(t, run.lastError(), ErrKeyIDMismatch)
+	require.ErrorIs(t, run.lastError(), ErrBankKeyIDMismatch)
 }
 
 func TestBankRequestHandler_keyUnavailable(t *testing.T) {
@@ -321,7 +321,7 @@ func TestBankRequestHandler_methodNotAllowed(t *testing.T) {
 
 func TestNewBankRequestHandler_options(t *testing.T) {
 	_, err := NewBankRequestHandler(BankRequestOptions{OnRequest: func(context.Context, []byte) error { return nil }})
-	require.ErrorIs(t, err, ErrNilKeyProvider)
+	require.ErrorIs(t, err, ErrNilBankKeyProvider)
 	_, err = NewBankRequestHandler(BankRequestOptions{Keys: &fakeKeys{}})
 	require.ErrorIs(t, err, ErrNilOnRequest)
 
@@ -329,5 +329,5 @@ func TestNewBankRequestHandler_options(t *testing.T) {
 	rec := httptest.NewRecorder()
 	zero.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}")))
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
-	require.ErrorIs(t, zero.Warm(context.Background()), ErrNilKeyProvider)
+	require.ErrorIs(t, zero.Warm(context.Background()), ErrNilBankKeyProvider)
 }

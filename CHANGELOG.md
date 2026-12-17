@@ -401,7 +401,11 @@
   сирого тіла. Обробник кешує ключ і перезапитує його, коли `X-Key-Id`
   змінився, як `webhook.Handler`; тіло він не розбирає, а передає
   перевіреним у `OnRequest`. POST без тіла (тестовий запит банку під час
-  встановлення вебхука) отримує 200 без виклику `OnRequest`.
+  встановлення вебхука) отримує 200 без виклику `OnRequest`. Помилки:
+  `ErrBankSignatureInvalid`, `ErrBankSignatureEncoding`,
+  `ErrBankSignatureMissing`, `ErrBankKeyIDMismatch` (також коли
+  `X-Key-Id` немає), `ErrBankPubKeyMissing`; ключ дає `BankKeyProvider`
+  (`bank.Client` його реалізує).
 - **`corporate.Client.AuthWithOptions` і `corporate.AuthOptions`** —
   запит доступу з правом `j` (банки): `AuthOptions.SendIDs` іде в тілі
   запиту як `sendIds`, як вимагає специфікація. Без `SendIDs` право `j`,
