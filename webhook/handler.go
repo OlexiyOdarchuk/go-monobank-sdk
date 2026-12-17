@@ -81,16 +81,20 @@ type Options struct {
 	// list.
 	//
 	// Take the ids from client-info (personal.Client.ClientInfo:
-	// accounts[].id and jars[].id), but a shared card and some jars send
-	// events under ids that client-info does not list: add those ids
+	// accounts[].id and jars[].id), but a shared card and auxiliary jars
+	// send events under ids that client-info does not list: add those ids
 	// explicitly. For example, a program that sends a ticket to a
 	// charity event for each donation to one jar lists only that jar.
 	//
 	// An event on another account is answered 200, never an error code
-	// (three failed deliveries switch the webhook off), without the
-	// deduper and without OnEvent, and is passed to OnOtherAccount. The
-	// check runs after the signature and before the deduper. A payload of
-	// an unknown type goes to OnUnknownType whatever its account.
+	// (three failed deliveries switch the webhook off) unless relaying it
+	// fails, as for any event, without the deduper and without OnEvent,
+	// and is passed to OnOtherAccount. The check runs after the signature
+	// and before the deduper. A payload of an unknown type goes to
+	// OnUnknownType whatever its account.
+	//
+	// Accounts does not limit what [Options.Relay] passes on: the relay
+	// applies its own account rule.
 	Accounts []string
 
 	// OnOtherAccount is optional. It receives the events that Accounts
@@ -136,12 +140,14 @@ type Options struct {
 	// for logging / metrics.
 	OnError func(err error)
 
-	// Relay is optional. When set, the handler passes every verified new
-	// event to it (relay.New in the webhook/relay package forwards it to
-	// other programs), before OnEvent, OnUnknownType or OnOtherAccount;
-	// see [Relay] for when it is called and how its errors are answered.
-	// While the relay is stopping every POST is answered 503. Setting
-	// Relay turns the age check on: see MaxEventAge.
+	// Relay is optional: relay.New in the webhook/relay package, which
+	// forwards events to other programs. When set, the handler passes
+	// every verified new event to it before OnEvent, OnUnknownType or
+	// OnOtherAccount; see [Relay] for when it is called and how its
+	// errors are answered. Accounts does not limit what is relayed: the
+	// relay applies its own account rule. While the relay is stopping
+	// every POST is answered 503. Setting Relay turns the age check on:
+	// see MaxEventAge.
 	Relay Relay
 
 	// MaxEventAge, when above 0, makes the handler ignore events older
@@ -469,7 +475,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.opts.Relay != nil && h.opts.Relay.Stopping() {
 		// The process is stopping: the bank delivers the event again,
 		// to the next instance, after 60 s.
-		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", ErrShuttingDown))
+		h.reportRelayError(fmt.Errorf("webhook: rejected delivery: %w", ErrShuttingDown))
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 
 		return
@@ -563,7 +569,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.tooOld(event, body) {
 		// 200: an error answer would only make the bank deliver it
 		// again, and a replay is not the bank's.
-		h.reportError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
+		h.reportRelayError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
 		w.WriteHeader(http.StatusOK)
 
 		return

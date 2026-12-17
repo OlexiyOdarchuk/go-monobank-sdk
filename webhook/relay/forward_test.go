@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
@@ -348,12 +349,12 @@ func TestRecord(t *testing.T) {
 		rec := &fakeRecord{}
 		r := newRelay(t, Options{Record: rec, Targets: []Target{{URL: "https://a.example/", Filter: Filter{Direction: Debit}}}}, l)
 
-		// Kept under the handler's key with "relay|"; an event with no id
-		// under the hash of its body.
+		// Kept under "relay|<account>|<id>"; an event with no id under the
+		// hash of its body.
 		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("a", "tx1", -100))))
 		noID := `{"type":"StatementItem","data":{"account":"a","statementItem":{"amount":-1}}}`
 		require.NoError(t, r.Forward(context.Background(), delivery(t, noID)))
-		assert.True(t, rec.keys["relay|tx1"])
+		assert.True(t, rec.keys["relay|a|tx1"])
 		assert.True(t, rec.keys["relay|sha256:"+sha256Hex(noID)])
 
 		// An event no target wants is neither queued nor recorded.
@@ -363,7 +364,7 @@ func TestRecord(t *testing.T) {
 		assert.Equal(t, 2, r.memory.Len())
 
 		// Seen by the persistent record (another instance, a restart).
-		rec.keys["relay|tx2"] = true
+		rec.keys["relay|a|tx2"] = true
 		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("a", "tx2", -100))))
 
 		// Has fails: an error for the handler (500), nothing queued.
@@ -541,5 +542,88 @@ func TestUnparsedEventGoesToFiltersThatDoNotTestTheBrokenKey(t *testing.T) {
 		synctest.Wait()
 		assert.ElementsMatch(t, []string{"all.example", "acc.example"}, l.hosts)
 		assert.True(t, r.memory.Has("relay|sha256:"+sha256Hex(body)))
+	})
+}
+
+// The two events of a transfer between the owner's accounts may share
+// an id: each is relayed, as monobank-rs keys them by account and id.
+func TestSameIDOnTwoAccounts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &attemptLog{answer: answerWith(ok200)}
+		r := newRelay(t, Options{}, l)
+		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("card", "tx", -100))))
+		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("jar", "tx", 100))))
+		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("jar", "tx", 100))))
+		synctest.Wait()
+		require.Equal(t, 2, l.count())
+		assert.True(t, r.memory.Has("relay|card|tx"))
+		assert.True(t, r.memory.Has("relay|jar|tx"))
+	})
+}
+
+// A Shutdown whose context has ended already still stops the relay.
+func TestShutdownWithAnEndedContextStillStops(t *testing.T) {
+	for range 500 {
+		r, err := New(Options{AnyAccount: true, Targets: []Target{{URL: "https://a.example/"}}})
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_ = r.Shutdown(ctx)
+		require.True(t, r.Stopping())
+		require.ErrorIs(t, r.Forward(context.Background(), delivery(t, stmt("a", "tx", -1))), webhook.ErrShuttingDown)
+	}
+	// Also while another Shutdown holds the relay.
+	synctest.Test(t, func(t *testing.T) {
+		l := &attemptLog{answer: func(context.Context, int) outcome { time.Sleep(time.Minute); return ok200 }}
+		r := newRelay(t, Options{}, l)
+		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("a", "tx", -1))))
+		go func() { _ = r.Shutdown(context.Background()) }()
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		require.ErrorIs(t, r.Shutdown(ctx), context.Canceled)
+		assert.True(t, r.Stopping())
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+	})
+}
+
+// A panicking OnError neither crashes a delivery goroutine nor changes
+// what Forward returns; it is called once per event.
+func TestPanickingOnErrorIsRecovered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		onError := func(error) { calls.Add(1); panic("hook") }
+		l := &attemptLog{answer: answerWith(classify(400))}
+		r := newRelay(t, Options{OnError: onError}, l)
+		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("a", "tx", -1))))
+		synctest.Wait()
+		assert.Equal(t, uint64(1), r.Targets()[0].Dropped)
+		assert.Equal(t, int32(1), calls.Load())
+
+		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) { return nil, errors.New("down") }}
+		r = newRelay(t, Options{Owner: info, OnError: onError}, l)
+		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("card", "tx", -1))))
+		assert.Equal(t, int32(2), calls.Load())
+	})
+}
+
+// Events are read by the grammar only: a broken value no filter reads
+// does not hide the keys that are read.
+func TestBrokenValuesElsewhereDoNotHideTheEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &attemptLog{answer: answerWith(ok200)}
+		r := newRelay(t, Options{Accounts: []string{"acc"}, Targets: []Target{
+			{URL: "https://debit.example/", Filter: Filter{Accounts: []string{"acc"}, Direction: Debit}},
+		}}, l)
+		deep := strings.Repeat(`[`, 10_000) + strings.Repeat(`]`, 10_000)
+		for i, junk := range []string{"\"\xff\"", `"\ud800"`, `1e400`, strings.Repeat("9", 400), deep} {
+			body := `{"type":"StatementItem","x":` + junk + `,"data":{"account":"acc","y":` + junk +
+				`,"statementItem":{"id":"` + fmt.Sprint(i) + `","description":` + junk + `,"amount":-5},"\udfff":1}}`
+			d := delivery(t, body)
+			require.NoError(t, r.Forward(context.Background(), d))
+		}
+		synctest.Wait()
+		assert.Equal(t, 5, l.count())
 	})
 }

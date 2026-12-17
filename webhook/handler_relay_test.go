@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
 )
 
 // fakeRelay records what the handler gives it.
@@ -30,6 +32,8 @@ type fakeRelay struct {
 }
 
 func (f *fakeRelay) Stopping() bool { return f.stopping.Load() }
+
+func (*fakeRelay) Sealed(relayseal.Seal) {}
 
 func (f *fakeRelay) Forward(_ context.Context, d *RelayDelivery) error {
 	f.mu.Lock()
@@ -290,8 +294,73 @@ func TestRelayDeliveryHidesTheBody(t *testing.T) {
 		}
 		assert.True(t, strings.Contains(s, "StatementItem"), s)
 	}
+	// A value, and a struct holding one, print the same way.
+	type wrapper struct{ D RelayDelivery }
+	for _, s := range []string{fmt.Sprint(*d), fmt.Sprintf("%+v", *d), fmt.Sprintf("%v", wrapper{*d}),
+		fmt.Sprintf("%+v", wrapper{*d}), fmt.Sprintf("%v", []RelayDelivery{*d})} {
+		for _, secret := range []string{"secret-account", "secret-tx", "secret-sign", "amount"} {
+			assert.NotContains(t, s, secret)
+		}
+	}
+	var buf strings.Builder
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "d", *d)
+	assert.NotContains(t, buf.String(), "secret")
 	var nilDelivery *RelayDelivery
 	assert.NotPanics(t, func() { _ = fmt.Sprint(nilDelivery) })
+}
+
+// A panicking OnError on a path the relay adds is called once and does
+// not change the answer to the bank.
+func TestHandler_RelayPathsSurviveAPanickingOnError(t *testing.T) {
+	rl := &fakeRelay{}
+	var calls int
+	h := newRelayHandler(t, Options{
+		Relay:   rl,
+		OnError: func(error) { calls++; panic("hook") },
+	})
+	for _, tc := range []struct {
+		name  string
+		setup func()
+		body  string
+		want  int
+	}{
+		{"too old", func() {}, freshBody("acc", "old", time.Now().Add(-25*time.Hour)), http.StatusOK},
+		{"relay error", func() { rl.err = errors.New("store down") }, freshBody("acc", "tx1", time.Now()), http.StatusInternalServerError},
+		{"relay shutting down", func() { rl.err = ErrShuttingDown }, freshBody("acc", "tx2", time.Now()), http.StatusServiceUnavailable},
+		{"stopping", func() { rl.err = nil; rl.stopping.Store(true) }, freshBody("acc", "tx3", time.Now()), http.StatusServiceUnavailable},
+	} {
+		calls = 0
+		tc.setup()
+		w := httptest.NewRecorder()
+		require.NotPanics(t, func() { h.ServeHTTP(w, freshPOST(t, tc.body)) }, tc.name)
+		assert.Equal(t, tc.want, w.Code, tc.name)
+		assert.Equal(t, 1, calls, tc.name)
+	}
+}
+
+// The age of an event the SDK cannot parse is read from its body however
+// broken the values beside the time are.
+func TestHandler_AgeOfUnparsedEventsDespiteBrokenValues(t *testing.T) {
+	rl := &fakeRelay{}
+	h := newRelayHandler(t, Options{Relay: rl})
+	deep := strings.Repeat(`[`, 5000) + strings.Repeat(`]`, 5000)
+	old := time.Now().Add(-25 * time.Hour).Unix()
+	for i, junk := range []string{"\"\xff\"", `"\ud800"`, `1e400`, deep} {
+		for _, shape := range []string{
+			`{"type":"StatementItem","x":%[1]s,"data":{"account":%[1]s,"statementItem":{"id":"%[3]d","time":%[2]d,"amount":1.5}}}`,
+			`{"type":"Other","data":{"y":%[1]s,"time":%[2]d}}`,
+		} {
+			body := fmt.Sprintf(shape, junk, old, i)
+			code := serve(h, freshPOST(t, body))
+			assert.Contains(t, []int{http.StatusOK, http.StatusBadRequest}, code)
+		}
+	}
+	assert.Empty(t, rl.forwarded(), "a stale event is not relayed")
+
+	// The same, fresh, is relayed.
+	body := fmt.Sprintf(`{"type":"Other","data":{"y":"\ud800","time":%d}}`, time.Now().Unix())
+	assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, body)))
+	assert.Len(t, rl.forwarded(), 1)
 }
 
 func TestHandler_RelaySeesSignedBodiesParseRefuses(t *testing.T) {

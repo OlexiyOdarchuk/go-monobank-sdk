@@ -213,3 +213,19 @@ func TestLogValuesHidePathsAndAccounts(t *testing.T) {
 		}
 	}
 }
+
+// An account that is missing, a number, null or a number nothing can
+// hold is no account: no client-info read, not relayed.
+func TestUnreadableAccountsCauseNoRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: ownerInfo}
+		l := &attemptLog{answer: answerWith(ok200)}
+		r := newRelay(t, Options{Owner: info}, l)
+		for _, account := range []string{``, `"account":42,`, `"account":null,`, `"account":1e400,`, `"account":"",`,
+			`"account":"\ud800",`, "\"account\":\"\xff\","} {
+			body := `{"type":"StatementItem","data":{` + account + `"statementItem":{"id":"1","amount":-1}}}`
+			assert.False(t, relayed(t, r, l, body), body)
+		}
+		assert.Zero(t, info.reads.Load())
+	})
+}

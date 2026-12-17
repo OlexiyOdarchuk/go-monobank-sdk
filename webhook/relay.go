@@ -2,14 +2,15 @@ package webhook
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
 )
 
 // DefaultMaxEventAge is the [Options.MaxEventAge] of a handler with a
@@ -29,7 +30,12 @@ var (
 
 // Relay passes verified events on to other programs: [Options.Relay].
 // relay.New in the webhook/relay package returns one; see that package
-// for what it does.
+// for what it does. The interface is sealed: only this module implements
+// it. To pass events on in your own way, do it in OnEvent (and
+// OnUnknownType, OnOtherAccount).
+//
+// The handler's [Options.Accounts] does not limit what is relayed: the
+// relay applies its own account rule.
 //
 // The handler calls Stopping at the start of every POST and answers 503
 // while it returns true. For each verified, new event it calls Forward
@@ -49,6 +55,9 @@ type Relay interface {
 	Stopping() bool
 	// Forward passes d on to the relay's targets.
 	Forward(ctx context.Context, d *RelayDelivery) error
+	// Sealed does nothing. Its parameter type is internal to this module,
+	// so no package outside it can implement Relay.
+	Sealed(relayseal.Seal)
 }
 
 // RelayDelivery is a verified delivery, as the handler gives it to
@@ -75,10 +84,7 @@ type RelayDelivery struct {
 
 // LogValue implements [slog.LogValuer]: the event's type, the body's
 // size and the arrival time, never the body or the headers.
-func (d *RelayDelivery) LogValue() slog.Value {
-	if d == nil {
-		return slog.GroupValue()
-	}
+func (d RelayDelivery) LogValue() slog.Value {
 	typ := ""
 	if d.Event != nil {
 		typ = d.Event.Type
@@ -93,7 +99,7 @@ func (d *RelayDelivery) LogValue() slog.Value {
 
 // Format prints, for every verb, the masked view that
 // [RelayDelivery.LogValue] gives slog.
-func (d *RelayDelivery) Format(s fmt.State, verb rune) { redact.Format(s, verb, d.LogValue()) }
+func (d RelayDelivery) Format(s fmt.State, verb rune) { redact.Format(s, verb, d.LogValue()) }
 
 // maxEventAge is the age check a handler built from opts runs: 0 is
 // none.
@@ -109,35 +115,28 @@ func maxEventAge(opts *Options) time.Duration {
 }
 
 // eventTime is the time an event carries: statementItem.time for a
-// StatementItem; for a type the SDK does not know, data.statementItem.time
-// or else data.time in Unix seconds, as monobank-rs reads it. ok is false
-// when there is none.
+// StatementItem the SDK parsed; otherwise data.statementItem.time, or
+// data.time when that key is missing, null or repeated, in Unix seconds,
+// read from the body as monobank-rs reads it (internal/eventjson: only
+// the grammar is checked, so a broken value elsewhere does not hide the
+// time). ok is false when there is none.
 func eventTime(event *Response, body []byte) (t time.Time, ok bool) {
 	if event != nil && event.Type == TypeStatementItem {
 		t := event.Data.Transaction.Time.Time
 
 		return t, !t.IsZero()
 	}
-	var v struct {
-		Data struct {
-			StatementItem struct {
-				Time *json.Number `json:"time"`
-			} `json:"statementItem"`
-			Time *json.Number `json:"time"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(body, &v) != nil {
+	root, ok := eventjson.Read(body)
+	if !ok {
 		return time.Time{}, false
 	}
-	n := v.Data.StatementItem.Time
-	if n == nil {
-		n = v.Data.Time
+	data := eventjson.Once(root, "data")
+	v := eventjson.Once(eventjson.Once(data, "statementItem"), "time")
+	if v == nil {
+		v = eventjson.Once(data, "time")
 	}
-	if n == nil {
-		return time.Time{}, false
-	}
-	sec, err := n.Int64()
-	if err != nil {
+	sec, ok := eventjson.Int64(v)
+	if !ok {
 		return time.Time{}, false
 	}
 
@@ -174,12 +173,20 @@ func (h *Handler) relay(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	case err == nil:
 		return true
 	case errors.Is(err, ErrShuttingDown):
-		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", err))
+		h.reportRelayError(fmt.Errorf("webhook: rejected delivery: %w", err))
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 	default:
-		h.reportError(fmt.Errorf("webhook: relay: %w", err))
+		h.reportRelayError(fmt.Errorf("webhook: relay: %w", err))
 		http.Error(w, "relay failed", http.StatusInternalServerError)
 	}
 
 	return false
+}
+
+// reportRelayError is reportError for the paths a relay adds: a panic in
+// OnError is recovered, so the answer to the bank stays what it would
+// have been.
+func (h *Handler) reportRelayError(err error) {
+	defer func() { _ = recover() }()
+	h.reportError(err)
 }

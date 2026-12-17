@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 )
 
@@ -33,43 +34,44 @@ type event struct {
 }
 
 // readEvent reads the fields a filter tests from body, as monobank-rs
-// reads them (its relay/raw.rs). Only type, data, account,
-// statementItem, amount, currencyCode, mcc and hold are read. A key that
-// is absent, of another JSON type, out of range, null, or repeated in
-// its object (keys compared after unescaping) is missing, so only the
-// filters that test it fail. A body that is not valid JSON (as readJSON
-// reads it) or not an object, or whose type is not the string
-// StatementItem exactly once, is an event of no type: it passes only the
-// empty filter.
+// reads them (its relay/raw.rs), with internal/eventjson: the body only
+// has to follow the JSON grammar, and nothing in a value that is not read
+// (invalid UTF-8, a lone surrogate, a huge number, deep nesting) keeps
+// the rest from being read. Only type, data, account, statementItem,
+// amount, currencyCode, mcc and hold are read. A key that is absent, of
+// another JSON type, out of range, null, not valid Unicode, or repeated
+// in its object (keys compared after unescaping) is missing, so only the
+// filters that test it fail. A body that breaks the grammar or is not an
+// object, or whose type is not the string StatementItem exactly once, is
+// an event of no type: it passes only the empty filter.
 //
 // amount is an integer that fits int64; mcc and currencyCode are
 // integers that fit 16 bits; none of them may have a sign other than
 // amount's "-", a fraction or an exponent.
 func readEvent(body []byte) (e event) {
-	tree, err := readJSON(body)
-	if err != nil {
+	root, ok := eventjson.Read(body)
+	if !ok {
 		return event{}
 	}
-	root, _ := tree.(jsonObject)
-	typ, _, single := root.member("type")
+	typ, _, single := asObject(root).Member("type")
 	if typeName, isString := typ.(string); !single || !isString || typeName != eventTypeStatementItem {
 		return event{}
 	}
 	e.statementItem = true
 
-	dataObj := once(root, "data")
-	if account, ok := once(dataObj, "account").(string); ok {
+	data := eventjson.Once(root, "data")
+	if account, ok := eventjson.Once(data, "account").(string); ok {
 		e.account, e.hasAccount = account, true
 	}
-	itemObj, _ := once(dataObj, "statementItem").(jsonObject)
+	item := asObject(eventjson.Once(data, "statementItem"))
 	for _, key := range [...]string{"amount", "currencyCode", "mcc", "hold"} {
-		v, found, single := itemObj.member(key)
+		v, found, single := item.Member(key)
 		if !found || !single {
 			continue
 		}
 		switch key {
 		case "amount":
-			e.amount, e.hasAmount = signedInt(v)
+			e.amount, e.hasAmount = eventjson.Int64(v)
 		case "currencyCode":
 			e.currency, e.hasCurrency = smallInt(v, math.MaxUint16)
 		case "mcc":
@@ -82,17 +84,10 @@ func readEvent(body []byte) (e event) {
 	return e
 }
 
-// once returns the value of key in obj when it is there exactly once,
-// and nil otherwise; an object that is not one (nil included) has no
-// keys. The result is typed any so a nested lookup can chain on it.
-func once(obj any, key string) any {
-	o, _ := obj.(jsonObject)
-	v, found, single := o.member(key)
-	if !found || !single {
-		return nil
-	}
+func asObject(v any) eventjson.Object {
+	o, _ := v.(eventjson.Object)
 
-	return v
+	return o
 }
 
 // isEmpty reports whether no field of f is set: f passes every event,

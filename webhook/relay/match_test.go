@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
@@ -240,8 +241,6 @@ func TestBodiesWithoutATypePassOnlyTheEmptyFilter(t *testing.T) {
 		`{"type":"statementitem"}`,
 		`{"type":"StatementItem","type":"StatementItem","data":{"account":"acc"}}`,
 		`{"type":"StatementItem","data":{}} {}`,
-		`{"type":"StatementItem","data":{"account":"` + "\xff" + `"}}`,
-		`{"type":"StatementItem","data":{"account":"\ud800"}}`,
 	} {
 		if !(&Filter{}).matchBody([]byte(body)) {
 			t.Errorf("the empty filter refuses %q", body)
@@ -301,6 +300,15 @@ func TestUnreadableKeyFailsOnlyItsOwnFilters(t *testing.T) {
 		{`{"type":"StatementItem","data":"acc"}`, []check{{Filter{}, true}, {accounts, false}, {debit, false}}},
 		{`{"type":"StatementItem","data":{"account":1,"statementItem":[]}}`,
 			[]check{{Filter{}, true}, {accounts, false}, {held, false}}},
+		// Not valid Unicode: missing, the rest still read.
+		{`{"type":"StatementItem","data":{"account":"` + "\xff" + `","statementItem":{"amount":-5}}}`,
+			[]check{{accounts, false}, {debit, true}, {Filter{}, true}}},
+		{`{"type":"StatementItem","data":{"account":"\ud800","statementItem":{"amount":-5}}}`,
+			[]check{{accounts, false}, {debit, true}}},
+		// A number nothing can hold: only its own key is missing.
+		{item(`"amount":1e400,"currencyCode":980,"mcc":5411,"hold":false`), []check{{debit, false}, {uah, true}, {held, true}}},
+		{item(`"amount":-` + strings.Repeat("9", 400) + `,"currencyCode":980`), []check{{minimum, false}, {uah, true}}},
+		{item(`"amount":-5,"currencyCode":1e400,"mcc":` + strings.Repeat("1", 400)), []check{{debit, true}, {uah, false}, {grocery, false}}},
 		// A key the filter does not read may repeat.
 		{`{"type":"StatementItem","x":1,"x":2,"data":{"account":"acc","statementItem":{"amount":-5,"comment":1,"comment":2}}}`,
 			[]check{{Filter{Accounts: []string{"acc"}, Direction: Debit}, true}}},

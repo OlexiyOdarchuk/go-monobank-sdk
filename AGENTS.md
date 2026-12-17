@@ -32,7 +32,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter and forwarding to targets set in code. The only package that starts goroutines. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
-| `internal/` | Shared by the `webhook`, `acquiring` and `corporate` handlers: key cache (`keycache`), per-key lock (`keylock`). Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Access for `acquiring`'s own options to the root client (`acquiringopt`). |
+| `internal/` | Shared by the `webhook`, `acquiring` and `corporate` handlers: key cache (`keycache`), per-key lock (`keylock`). Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Access for `acquiring`'s own options to the root client (`acquiringopt`). Lenient reader of a webhook body for the relay and the age check (`eventjson`); the type that seals `webhook.Relay` (`relayseal`). |
 | `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
 | `laravelmonobank/` | Package for Laravel Go (`go.laravel.com`). **A separate Go module**, Go 1.27, not in `go.work`; test it from its directory with `GOWORK=off`. |
 | `examples/` | Runnable programs, part of the root module. |

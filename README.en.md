@@ -199,7 +199,7 @@ of access logs), and if it leaks, set a new one with `SetWebHook`.
 
 To have the handler pass only the accounts you need, list them in
 `Options.Accounts`. Take the ids from client-info, but add those it does not
-list: events also arrive for a card somebody shared with you and for some jars.
+list: events also arrive for a card somebody shared with you and for auxiliary jars.
 
 ### A charity event: a ticket for a donation
 
@@ -726,7 +726,10 @@ err = r.Shutdown(ctxWithDeadline)
 - A target gets the bank's request unchanged: the body byte for byte,
   `X-Sign` and `X-Key-Id`. Any receiver that checks the bank's signature
   works as a target unchanged; it takes the bank's key from
-  `api.monobank.ua`, never from the relay.
+  `api.monobank.ua`, never from the relay. The relay also sends
+  `Content-Type`, `X-Mono-Relay-Hops` and `User-Agent`, and the HTTP
+  library adds its own (`Host`, `Content-Length` and the like); a target
+  must not depend on whether those are there.
 - The bank's answer does not wait for targets. Retries 60 and 600 s after
   a network error, a timeout (5 s), 408, 429 or 5xx; up to 4 deliveries
   at once and 1024 queued per target; no redirects, no proxies from the

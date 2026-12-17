@@ -25,15 +25,20 @@
 // X-Sign and X-Key-Id, so a target checks the event against the bank's
 // own key exactly as if the bank had sent it, and any receiver that
 // checks the bank's signature (a [webhook.Handler] among them) works as a
-// target unchanged. The relay cannot forge or change an event. It adds
-// Content-Type: application/json, User-Agent: monobank-relay/<version>
-// and [HopsHeader]. A target must fetch the bank's key from
+// target unchanged. The relay cannot forge or change an event. It sends
+// Content-Type: application/json, X-Sign, X-Key-Id, [HopsHeader] and
+// User-Agent: monobank-relay/<version>, plus what the HTTP library adds
+// (Host, Content-Length; another library may add Accept or
+// Accept-Encoding), and a target must not depend on the presence or
+// absence of those. A target must fetch the bank's key from
 // https://api.monobank.ua ([bank.Client]), never from a relay.
 //
 // Filters read that body too, not what [webhook.Parse] makes of it. An
 // event the bank signed that the SDK cannot parse (a field null, a
 // fractional amount, a key repeated) still goes to the targets whose
-// filter does not test the broken key, before the handler answers it 400
+// filter does not test the broken key; the body only has to follow the
+// JSON grammar, and a broken value no filter reads (invalid UTF-8, a
+// lone surrogate, a huge number, deep nesting) does not hide the rest, before the handler answers it 400
 // as without a relay; the bank's redeliveries of it are not relayed
 // again. [Target.Match] gets only events the SDK parsed.
 //
@@ -43,7 +48,8 @@
 // # Whose events
 //
 // A token's webhook also carries events of accounts that are not the
-// owner's: a card someone shared with the owner, another person's jar.
+// owner's: a card someone shared with the owner, another person's jar,
+// auxiliary jars.
 // A relay passes on only the events of the owner's own accounts and jars
 // (read from client-info with [Options.Owner] when an event names an
 // account not known yet, at most once a minute) and of the ids in
@@ -104,9 +110,11 @@
 //     bank's validation GET are never relayed.
 //   - If OnEvent fails, the handler answers 500 and releases the event, so
 //     the bank's redelivery runs OnEvent again; that redelivery is not
-//     relayed again. The relay records the events it queued under the
-//     handler's dedup key (the transaction id) prefixed with "relay|"
-//     ("relay|sha256:<hex of the body>" for an event without one): in
+//     relayed again. The relay records the events it queued under
+//     "relay|<data.account>|<statementItem.id>", as monobank-rs keys
+//     them, so the two events of a transfer between the owner's accounts
+//     are told apart even with one id ("relay|sha256:<hex of the body>"
+//     for an event without an id, or one the SDK could not parse): in
 //     memory (the last 10 000), and in [Options.Record] when set.
 //   - A handler with a relay ignores events older than
 //     [webhook.Options.MaxEventAge] (24 h unless set): answered 200, not

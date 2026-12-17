@@ -16,6 +16,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
@@ -104,8 +105,9 @@ type Options struct {
 	Owner ClientInfoReader
 
 	// Accounts are more account and jar ids whose events are relayed: a
-	// card someone shared with the owner and jars that client-info does
-	// not list, or the owner's ids when no event may wait for a read.
+	// card someone shared with the owner and auxiliary jars, which
+	// client-info does not list, or the owner's ids when no event may
+	// wait for a read.
 	// New copies the list.
 	Accounts []string
 
@@ -124,12 +126,18 @@ type Options struct {
 	// When Has fails, Forward returns the error and the handler answers
 	// 500, so the bank delivers the event again. When Add fails, the
 	// event is already queued; the error goes to OnError.
+	//
+	// Has and Add are not one atomic step: within the process Forward
+	// serializes them per key, but two processes sharing the store could
+	// both relay one event. Running several replicas of one relay is out
+	// of the protocol's scope.
 	Record webhook.ContextDeduper
 
 	// OnError is optional. It receives what the relay cannot answer the
 	// bank with: an event dropped for a target, deliveries lost at
 	// Shutdown, client-info that could not be read, a Record.Add that
-	// failed. The errors name a target by its host only.
+	// failed. The errors name a target by its host only. It may be called
+	// from the relay's goroutines; a panic in it is recovered.
 	OnError func(err error)
 }
 
@@ -295,6 +303,13 @@ func cloneSlice[T any](s []T) []T {
 	return append(make([]T, 0, len(s)), s...)
 }
 
+// Relay implements webhook.Relay.
+var _ webhook.Relay = (*Relay)(nil)
+
+// Sealed does nothing: it makes Relay a [webhook.Relay], an interface only
+// this module implements.
+func (*Relay) Sealed(relayseal.Seal) {}
+
 // Stopping reports whether [Relay.Shutdown] has been called. The handler
 // then answers every POST 503.
 func (r *Relay) Stopping() bool { return r.stopping.Load() }
@@ -414,12 +429,14 @@ func (r *Relay) enqueueAll(ts []*target, f *forward) bool {
 	return true
 }
 
-// recordKey is the relay's record key of an event: the handler's dedup
-// key (the transaction id) prefixed with "relay|", or the SHA-256 of the
-// body for an event without one, the SDK could not parse included.
+// recordKey is the relay's record key of an event:
+// "relay|<data.account>|<statementItem.id>", as monobank-rs keys it
+// (nothing says the two events of a transfer between the owner's own
+// accounts have different ids), or the SHA-256 of the body for an event
+// without an id, one the SDK could not parse included.
 func recordKey(d *webhook.RelayDelivery) string {
 	if d.Event != nil && d.Event.Type == webhook.TypeStatementItem && d.Event.Data.Transaction.ID != "" {
-		return "relay|" + d.Event.Data.Transaction.ID
+		return "relay|" + d.Event.Data.AccountID + "|" + d.Event.Data.Transaction.ID
 	}
 	sum := sha256.Sum256(d.Body)
 
@@ -470,13 +487,8 @@ func incomingHops(h http.Header) (int, bool) {
 // relay. A second call waits for the first to end (or for its own ctx),
 // then finds nothing left. A stopped relay does not start again.
 func (r *Relay) Shutdown(ctx context.Context) error {
-	select {
-	case r.shutdownSem <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	defer func() { <-r.shutdownSem }()
-
+	// Stopped first, whatever happens to ctx below: a Shutdown whose ctx
+	// has ended still stops the relay from taking events.
 	r.gate.Lock()
 	if !r.stopping.Load() {
 		if d, ok := ctx.Deadline(); ok {
@@ -485,6 +497,17 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 		r.stopping.Store(true)
 	}
 	r.gate.Unlock()
+
+	select {
+	case r.shutdownSem <- struct{}{}:
+	default:
+		select {
+		case r.shutdownSem <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	defer func() { <-r.shutdownSem }()
 	for _, t := range r.targets {
 		t.signal()
 	}
@@ -586,8 +609,13 @@ func (r *Relay) LogValue() slog.Value {
 // gives slog.
 func (r *Relay) Format(s fmt.State, verb rune) { redact.Format(s, verb, r.LogValue()) }
 
+// reportError calls OnError. A panic in it is recovered: it must not
+// change the answer to the bank, nor end a delivery goroutine and with it
+// the process.
 func (r *Relay) reportError(err error) {
-	if r.onError != nil {
-		r.onError(err)
+	if r.onError == nil {
+		return
 	}
+	defer func() { _ = recover() }()
+	r.onError(err)
 }
