@@ -42,7 +42,14 @@ func TestBalanceMoneyChecked(t *testing.T) {
 		{"past int64", "1e300", 980, 0, money.ErrOverflow},
 		{"currency 0", "12.34", 0, 0, business.ErrUnknownCurrency},
 		{"currency without a minor unit (XXX)", "12.34", 999, 0, business.ErrUnknownCurrency},
-		{"currency with a name but unchecked decimals (VND)", "1234", 704, 0, business.ErrUnknownCurrency},
+		{"VND no decimals", "1234", 704, 1234, nil},
+		{"fraction on VND", "1234.5", 704, 0, errAny},
+		{"KWD three decimals", "1.234", 414, 1234, nil},
+		{"more fraction digits than KWD", "1.2345", 414, 0, errAny},
+		{"IQD three decimals", "1.234", 368, 1234, nil},
+		{"CLF four decimals", "1.2345", 990, 12345, nil},
+		{"two decimals without a constant (SEK)", "1234.56", 752, 123456, nil},
+		{"withdrawn currency (HRK)", "12.34", 191, 0, business.ErrUnknownCurrency},
 		{"currency unknown to the SDK", "12.34", 7777, 0, business.ErrUnknownCurrency},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,6 +75,23 @@ func TestBalanceMoneyChecked(t *testing.T) {
 				assert.ErrorIs(t, errPoint, tc.wantErr)
 			}
 		})
+	}
+}
+
+// These are in ISO 4217 List One with no minor unit, so a balance in
+// them cannot be scaled.
+func TestBalanceMoneyChecked_noMinorUnit(t *testing.T) {
+	for _, name := range []string{
+		"XAG", "XAU", "XBA", "XBB", "XBC", "XBD", "XDR",
+		"XPD", "XPT", "XSU", "XTS", "XUA", "XXX",
+	} {
+		code, ok := currency.FromAlpha3(name)
+		require.True(t, ok, name)
+
+		_, err := business.Account{Currency: int(code), Balance: 12}.BalanceMoneyChecked()
+		assert.ErrorIs(t, err, business.ErrUnknownCurrency, name)
+		_, err = business.BalancePoint{Balance: 12}.MoneyChecked(code)
+		assert.ErrorIs(t, err, business.ErrUnknownCurrency, name)
 	}
 }
 
