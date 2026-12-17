@@ -37,9 +37,10 @@ API middleware), handled by the SDK's handler:
 |---|---|---|---|
 | `GET`, `POST /webhooks/monobank/personal/<secret>` | `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` | `webhook.Handler` | `monobank.webhooks.personal` |
 | `POST /webhooks/monobank/acquiring/<secret>` | `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET` | `acquiring.WebhookHandler` | `monobank.webhooks.acquiring` |
+| `POST /webhooks/monobank/installment` | none | `installment.CallbackHandler` | `monobank.webhooks.installment` |
 
 A valid signature says an event comes from monobank, not that it is meant for you, so
-each webhook's last path segment is a secret of at least 32 letters, digits, `-` or `_`
+the last path segment of the personal and acquiring webhooks is a secret of at least 32 letters, digits, `-` or `_`
 (`openssl rand -hex 32`). An `OnEvent` without its secret, or a secret without its
 `OnEvent`, stops the start. A wrong secret gets 404, as a path no route has. The routes
 are registered with a `{secret}` parameter, so `route:list`, a route conflict at startup
@@ -47,6 +48,19 @@ and the trace's route name show `{secret}`, not the secret. The full address sti
 appears in Laravel's request log (at debug level outside local development), in a
 trace's `url.path` and in the platform's access logs: keep them private. Build the
 address with `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)`.
+
+The installment callback route is mounted when `cfg.InstallmentCallback.OnEvent` is set;
+give its address as an order's `result_callback`
+(`urls.Route(ctx, laravelmonobank.InstallmentCallbackRoute)`). It has no path secret: a
+callback is signed with the store's own secret, so one that verifies is meant for this
+store. The installment client checks the signature, so the route needs
+`MONOBANK_INSTALLMENT_STORE_ID` and `MONOBANK_INSTALLMENT_SECRET` (or your own
+`cfg.InstallmentCallback.Client`). In a callback, match `order_id` against the orders the
+application created, and hand over goods on the state the bank returns to
+`ConfirmOrder`. The handler has no deduper, and the spec does not say whether the bank
+sends a callback again after an error: deduplicate in `OnEvent` by `order_id`, `state`
+and `order_sub_state`, and poll `OrderState` for an order whose callback did not arrive
+or failed.
 
 In an acquiring event, match `invoiceId` against the invoices the application created,
 and check that the amount and currency are the ones of that invoice.

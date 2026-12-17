@@ -55,6 +55,8 @@ var webhookSecretFormat = regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`)
 //	| PersonalWebhookPathSecret  | MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET  | /webhooks/monobank/personal/<secret>     |
 //	| AcquiringWebhookPathSecret | MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET | /webhooks/monobank/acquiring/<secret>    |
 //
+// The installment route, /webhooks/monobank/installment, has no path secret.
+//
 // Laravel reads an empty variable, or one set to null or empty, as unset.
 //
 // Config holds secrets: printing it with fmt or slog shows *** for each
@@ -106,6 +108,15 @@ type Config struct {
 	// MONOBANK_ACQUIRING_TOKEN or MONOBANK_ACQUIRING_TEST_TOKEN must be set.
 	// When no deduper is set, an in-memory one is used.
 	AcquiringWebhook acquiring.WebhookHandlerOptions
+
+	// InstallmentCallback configures the handler of Покупка частинами
+	// callbacks (installment.NewCallbackHandler). Setting OnEvent mounts
+	// the route, which has no path secret. When Client is nil, callbacks
+	// are checked with the installment client, so
+	// MONOBANK_INSTALLMENT_STORE_ID and MONOBANK_INSTALLMENT_SECRET must be
+	// set. The handler has no deduper: OnEvent deduplicates, as its godoc
+	// says.
+	InstallmentCallback installment.CallbackHandlerOptions
 }
 
 // readConfig reads the credentials from env.

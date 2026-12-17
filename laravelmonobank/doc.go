@@ -28,9 +28,9 @@
 // # Webhooks
 //
 // Setting a webhook's OnEvent mounts its route as a bare route (no session,
-// no CSRF check, no API middleware), handled by the SDK's handler. Each
-// route's last segment is its path secret, at least 32 letters, digits, "-"
-// or "_" (openssl rand -hex 32):
+// no CSRF check, no API middleware), handled by the SDK's handler. The last
+// segment of the personal and acquiring routes is their path secret, at
+// least 32 letters, digits, "-" or "_" (openssl rand -hex 32):
 //
 //	| Route                                          | Secret                                 | Handler                  |
 //	|------------------------------------------------|----------------------------------------|--------------------------|
@@ -47,13 +47,23 @@
 // platform's access logs: keep them private. [PersonalWebhookRoute] and
 // [AcquiringWebhookRoute] build the address with urls.Route and the secret.
 //
+// Setting InstallmentCallback.OnEvent mounts POST
+// /webhooks/monobank/installment, handled by installment.CallbackHandler;
+// give its address as an order's result_callback. It has no path secret: a
+// callback is signed with the store's own secret, so one that verifies is
+// meant for this store. [InstallmentCallbackRoute] builds the address with
+// urls.Route.
+//
 // The bank gets 200 for an event OnEvent handled or a repeat of one, 401
 // for a missing or wrong signature, 500 when OnEvent returned an error (the
 // bank then sends the event again), and the other statuses the SDK's
 // handlers document. OnEvent's ctx carries the application, so it may use
 // [From], the database or the queue. The default deduper keeps ids in the
 // process's memory: after a restart a repeat can run OnEvent again, so make
-// it safe to repeat, or set a persistent deduper.
+// it safe to repeat, or set a persistent deduper. The installment handler
+// has no deduper, and the spec does not say whether the bank sends a
+// callback again after an error: deduplicate in OnEvent, and poll the
+// order's state for a callback that did not arrive or failed.
 //
 // In an acquiring event, match the invoice id against the invoices the
 // application created, and check that the amount and currency are the ones
@@ -65,7 +75,8 @@
 // money came to, the amount and the comment, and the ticket is issued once
 // per transaction id.
 //
-// Покупка частинами has no route here: the SDK has no handler for its
-// callback yet. Check it with installment.Client.VerifyCallback in a bare
-// route of the application.
+// In an installment callback, match the order id against the orders the
+// application created, and hand over goods on the state the bank answers
+// to installment.Client.ConfirmOrder, as the godoc of
+// installment.CallbackHandlerOptions.OnEvent says.
 package laravelmonobank
