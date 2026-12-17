@@ -32,53 +32,39 @@ type event struct {
 	hasHold     bool
 }
 
-// readEvent reads the fields a filter tests from body. ok is false when
-// body is not valid JSON (as readJSON reads it), is not an object with a
-// string type, or has one of the keys read here twice in its object.
+// readEvent reads the fields a filter tests from body, as monobank-rs
+// reads them (its relay/raw.rs). Only type, data, account,
+// statementItem, amount, currencyCode, mcc and hold are read. A key that
+// is absent, of another JSON type, out of range, null, or repeated in
+// its object (keys compared after unescaping) is missing, so only the
+// filters that test it fail. A body that is not valid JSON (as readJSON
+// reads it) or not an object, or whose type is not the string
+// StatementItem exactly once, is an event of no type: it passes only the
+// empty filter.
 //
-// A field of the wrong type, out of range or null is treated as absent.
-// mcc and currencyCode are read as integers that fit 16 bits.
-func readEvent(body []byte) (e event, ok bool) {
+// amount is an integer that fits int64; mcc and currencyCode are
+// integers that fit 16 bits; none of them may have a sign other than
+// amount's "-", a fraction or an exponent.
+func readEvent(body []byte) (e event) {
 	tree, err := readJSON(body)
 	if err != nil {
-		return event{}, false
+		return event{}
 	}
-	root, isObj := tree.(jsonObject)
-	if !isObj {
-		return event{}, false
-	}
-	typ, found, single := root.member("type")
-	typeName, isString := typ.(string)
-	if !found || !single || !isString {
-		return event{}, false
-	}
-	data, _, single := root.member("data")
-	if !single {
-		return event{}, false
-	}
-	if typeName != eventTypeStatementItem {
-		return event{}, true
+	root, _ := tree.(jsonObject)
+	typ, _, single := root.member("type")
+	if typeName, isString := typ.(string); !single || !isString || typeName != eventTypeStatementItem {
+		return event{}
 	}
 	e.statementItem = true
 
-	dataObj, _ := data.(jsonObject)
-	account, _, single := dataObj.member("account")
-	if !single {
-		return event{}, false
+	dataObj := once(root, "data")
+	if account, ok := once(dataObj, "account").(string); ok {
+		e.account, e.hasAccount = account, true
 	}
-	e.account, e.hasAccount = account.(string)
-
-	item, _, single := dataObj.member("statementItem")
-	if !single {
-		return event{}, false
-	}
-	itemObj, _ := item.(jsonObject)
+	itemObj, _ := once(dataObj, "statementItem").(jsonObject)
 	for _, key := range [...]string{"amount", "currencyCode", "mcc", "hold"} {
 		v, found, single := itemObj.member(key)
-		if !single {
-			return event{}, false
-		}
-		if !found {
+		if !found || !single {
 			continue
 		}
 		switch key {
@@ -93,7 +79,20 @@ func readEvent(body []byte) (e event, ok bool) {
 		}
 	}
 
-	return e, true
+	return e
+}
+
+// once returns the value of key in obj when it is there exactly once,
+// and nil otherwise; an object that is not one (nil included) has no
+// keys. The result is typed any so a nested lookup can chain on it.
+func once(obj any, key string) any {
+	o, _ := obj.(jsonObject)
+	v, found, single := o.member(key)
+	if !found || !single {
+		return nil
+	}
+
+	return v
 }
 
 // isEmpty reports whether no field of f is set: f passes every event,
@@ -104,12 +103,12 @@ func (f *Filter) isEmpty() bool {
 		f.Categories == nil && f.Hold == nil
 }
 
-// matchBody reports whether the webhook body passes f. A body readEvent
-// cannot read passes no filter, the empty one included.
+// matchBody reports whether the webhook body passes f. Every body,
+// even one that is not JSON, passes the empty filter.
 func (f *Filter) matchBody(body []byte) bool {
-	e, ok := readEvent(body)
+	e := readEvent(body)
 
-	return ok && f.matches(&e)
+	return f.matches(&e)
 }
 
 // matches reports whether e passes f. An invalid filter passes nothing:

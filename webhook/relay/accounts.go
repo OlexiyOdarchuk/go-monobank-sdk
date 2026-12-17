@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 const (
@@ -64,25 +63,27 @@ func newAccounts(opts *Options, hasTargets bool) (*accounts, error) {
 	return a, nil
 }
 
-// allow reports whether d's account is one whose events are passed on.
-// An event without an account (a type the SDK does not know yet, or an
-// empty account) is passed on only by a nil *accounts.
-func (a *accounts) allow(ctx context.Context, d *webhook.RelayDelivery, report func(error)) bool {
+// allow reports whether the event's account, its data.account as the
+// filters read it from the body, is one whose events are passed on. An
+// event without a readable account (a type the SDK does not know yet, an
+// account missing, repeated, not a string or empty) is passed on only by
+// a nil *accounts, and causes no read. arrived is when the delivery came
+// in.
+func (a *accounts) allow(ctx context.Context, e *event, arrived time.Time, report func(error)) bool {
 	if a == nil {
 		return true
 	}
-	if d.Event == nil || d.Event.Type != webhook.TypeStatementItem || d.Event.Data.AccountID == "" {
+	if !e.statementItem || !e.hasAccount || e.account == "" {
 		return false
 	}
-	account := d.Event.Data.AccountID
-	if _, ok := a.extra[account]; ok {
+	if _, ok := a.extra[e.account]; ok {
 		return true
 	}
 	if a.owner == nil {
 		return false
 	}
 
-	return a.owner.contains(ctx, account, d.Arrived, report)
+	return a.owner.contains(ctx, e.account, arrived, report)
 }
 
 // owner holds the owner's account and jar ids from client-info, read

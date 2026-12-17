@@ -255,7 +255,8 @@ type Options struct {
 //   - With [Options.Relay]: while the relay is stopping, every POST →
 //     503; an event older than [Options.MaxEventAge] → 200 and nothing
 //     else; the relay could not take the event → 500 (503 when it
-//     started stopping meanwhile).
+//     started stopping meanwhile). A malformed body the bank signed is
+//     given to the relay before it is answered 400.
 //
 // The key is loaded lazily: [NewHandler] does no network I/O, and the
 // first POST that needs the key fetches it (one fetch for concurrent
@@ -545,6 +546,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	event, err := Parse(body)
 	unknown := errors.Is(err, ErrUnknownType)
 	if err != nil && !unknown {
+		// The bank signed it, and the relay selects by the body, not by
+		// what Parse makes of it: the targets whose filter does not test
+		// the broken key still get it. The bank still gets 400, as
+		// without a relay.
+		if h.opts.Relay != nil && !h.tooOld(nil, body) && !h.relayDetached(w, r, nil, body, arrived) {
+			return
+		}
 		h.reportError(fmt.Errorf("parse webhook: %w", err))
 		http.Error(w, "malformed payload", http.StatusBadRequest)
 		return

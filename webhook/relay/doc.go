@@ -30,6 +30,13 @@
 // and [HopsHeader]. A target must fetch the bank's key from
 // https://api.monobank.ua ([bank.Client]), never from a relay.
 //
+// Filters read that body too, not what [webhook.Parse] makes of it. An
+// event the bank signed that the SDK cannot parse (a field null, a
+// fractional amount, a key repeated) still goes to the targets whose
+// filter does not test the broken key, before the handler answers it 400
+// as without a relay; the bank's redeliveries of it are not relayed
+// again. [Target.Match] gets only events the SDK parsed.
+//
 // The targets see the personal data in the events their filter lets
 // through: say so to whoever runs them.
 //
@@ -41,10 +48,12 @@
 // (read from client-info with [Options.Owner] when an event names an
 // account not known yet, at most once a minute) and of the ids in
 // [Options.Accounts]. [Options.AnyAccount] passes on all of them. Targets
-// without any of the three are refused by [New]. An event of another
-// account, an event with no account and an event of a type the SDK does
-// not know yet are still handled by the handler and answered 200, but
-// not relayed (AnyAccount relays all three).
+// without any of the three are refused by [New]. The account is
+// data.account, read from the body as the filters read it. An event of
+// another account, and one without a readable account (missing,
+// repeated, not a string, empty; any type but StatementItem), is still
+// handled by the handler as usual, but not relayed (AnyAccount relays
+// both) and causes no read.
 //
 // When client-info cannot be read, the event is not relayed and is still
 // answered 200 (an error answer counts toward the bank switching the

@@ -64,8 +64,8 @@ type Target struct {
 	// all of them. It must pass [Filter.Validate].
 	Filter Filter
 	// Match, when set, must also return true for the target to get an
-	// event. It is called only for StatementItem events, inside the
-	// bank's 5 s: keep it quick. Events of other types never reach a
+	// event. It is called only for StatementItem events the SDK parsed,
+	// inside the bank's 5 s: keep it quick. Other events never reach a
 	// target with Match.
 	Match func(*webhook.Response) bool
 	// AllowInsecure allows plain http to any host, such as a container
@@ -188,8 +188,9 @@ type Relay struct {
 	cancel context.CancelFunc
 	// wg counts every goroutine the relay started.
 	wg sync.WaitGroup
-	// shutdownMu makes a second Shutdown wait for the first.
-	shutdownMu sync.Mutex
+	// shutdownSem makes a second Shutdown wait for the first; a channel,
+	// so the wait can end with the caller's context.
+	shutdownSem chan struct{}
 }
 
 // New checks opts and returns a Relay. It does no I/O and starts no
@@ -224,6 +225,8 @@ func New(opts Options) (*Relay, error) {
 		client:   newHTTPClient(),
 		ctx:      ctx,
 		cancel:   cancel,
+
+		shutdownSem: make(chan struct{}, 1),
 	}
 	r.send = r.post
 
@@ -314,7 +317,8 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	if !ok || hops >= maxHops {
 		return nil
 	}
-	wanted := r.wanted(d)
+	e := readEvent(d.Body)
+	wanted := r.wanted(&e, d.Event)
 	if len(wanted) == 0 {
 		return nil
 	}
@@ -323,7 +327,7 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		// The handler verified it, so this does not happen.
 		return nil
 	}
-	if !r.accounts.allow(ctx, d, r.reportError) {
+	if !r.accounts.allow(ctx, &e, d.Arrived, r.reportError) {
 		return nil
 	}
 	if r.Stopping() {
@@ -371,19 +375,18 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	return nil
 }
 
-// wanted returns the targets whose filter and Match let d through.
-func (r *Relay) wanted(d *webhook.RelayDelivery) []*target {
-	e, ok := readEvent(d.Body)
-	if !ok {
-		return nil
-	}
+// wanted returns the targets whose filter lets e (the body as the bank
+// sent it) through, and whose Match, if any, lets parsed through.
+func (r *Relay) wanted(e *event, parsed *webhook.Response) []*target {
 	var out []*target
 	for _, t := range r.targets {
-		if !t.filter.matches(&e) {
+		if !t.filter.matches(e) {
 			continue
 		}
+		// Match reads transactions the SDK could parse; other events go
+		// only to filters.
 		if t.match != nil &&
-			(d.Event == nil || d.Event.Type != webhook.TypeStatementItem || !t.match(d.Event)) {
+			(parsed == nil || parsed.Type != webhook.TypeStatementItem || !t.match(parsed)) {
 			continue
 		}
 		out = append(out, t)
@@ -413,7 +416,7 @@ func (r *Relay) enqueueAll(ts []*target, f *forward) bool {
 
 // recordKey is the relay's record key of an event: the handler's dedup
 // key (the transaction id) prefixed with "relay|", or the SHA-256 of the
-// body for an event without one.
+// body for an event without one, the SDK could not parse included.
 func recordKey(d *webhook.RelayDelivery) string {
 	if d.Event != nil && d.Event.Type == webhook.TypeStatementItem && d.Event.Data.Transaction.ID != "" {
 		return "relay|" + d.Event.Data.Transaction.ID
@@ -464,11 +467,15 @@ func incomingHops(h http.Header) (int, bool) {
 // a deadline it waits for the retries too, up to 11 minutes.
 //
 // Call it before http.Server.Shutdown, which does not wait for the
-// relay. A second call waits for the first to end, then finds nothing
-// left. A stopped relay does not start again.
+// relay. A second call waits for the first to end (or for its own ctx),
+// then finds nothing left. A stopped relay does not start again.
 func (r *Relay) Shutdown(ctx context.Context) error {
-	r.shutdownMu.Lock()
-	defer r.shutdownMu.Unlock()
+	select {
+	case r.shutdownSem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-r.shutdownSem }()
 
 	r.gate.Lock()
 	if !r.stopping.Load() {

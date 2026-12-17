@@ -38,7 +38,9 @@ var (
 // not passed on. A nil error lets the handler go on. An error wrapping
 // [ErrShuttingDown] is answered 503 and any other error 500, without
 // calling the caller's function and with the id's claim released, so
-// the bank delivers the event again.
+// the bank delivers the event again. A signed body that [Parse] refuses
+// is given to Forward too, with a nil Event, unless it is older than
+// MaxEventAge; the handler then answers 400 as without a relay.
 //
 // Forward runs inside the bank's 5 s and must not wait for the
 // targets. Its context is the one OnEvent gets ([Options.EventTimeout]).
@@ -63,7 +65,7 @@ type RelayDelivery struct {
 	// relay keeps its own copy if it needs one after Forward returns.
 	Body []byte
 	// Event is the parsed body, or nil when its type is not one the SDK
-	// knows ([ErrUnknownType]).
+	// knows ([ErrUnknownType]) or [Parse] refused it.
 	Event *Response
 	// Arrived is when the handler took up the request. The bank hangs up
 	// 5 s after it sent the request, so waits inside Forward count from

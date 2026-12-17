@@ -225,7 +225,9 @@ func TestEventWithoutTheFieldDoesNotMatch(t *testing.T) {
 	}
 }
 
-func TestUnreadableBodiesMatchNothing(t *testing.T) {
+// A body with no readable type is an event of no type: as in
+// monobank-rs, it passes the empty filter and no other.
+func TestBodiesWithoutATypePassOnlyTheEmptyFilter(t *testing.T) {
 	for _, body := range []string{
 		``,
 		`not json`,
@@ -235,24 +237,79 @@ func TestUnreadableBodiesMatchNothing(t *testing.T) {
 		`{"data":{}}`,
 		`{"type":1}`,
 		`{"type":null}`,
-		`{"type":"StatementItem","type":"StatementItem"}`,
-		`{"type":"AccountUpdate","data":{},"data":{}}`,
-		`{"type":"StatementItem","data":{"account":"a","account":"b","statementItem":{}}}`,
-		`{"type":"StatementItem","data":{"account":"a","statementItem":{},"statementItem":{}}}`,
-		`{"type":"StatementItem","data":{"statementItem":{"hold":true,"hold":false}}}`,
-		`{"type":"StatementItem","data":{"statementItem":{"amount":1,"amo\u0075nt":-1}}}`,
+		`{"type":"statementitem"}`,
+		`{"type":"StatementItem","type":"StatementItem","data":{"account":"acc"}}`,
 		`{"type":"StatementItem","data":{}} {}`,
 		`{"type":"StatementItem","data":{"account":"` + "\xff" + `"}}`,
 		`{"type":"StatementItem","data":{"account":"\ud800"}}`,
 	} {
-		if (&Filter{}).matchBody([]byte(body)) {
-			t.Errorf("the empty filter matches %q", body)
+		if !(&Filter{}).matchBody([]byte(body)) {
+			t.Errorf("the empty filter refuses %q", body)
+		}
+		if (&Filter{Accounts: []string{"acc"}}).matchBody([]byte(body)) {
+			t.Errorf("an accounts filter matches %q", body)
+		}
+		if (&Filter{Hold: ptr(false)}).matchBody([]byte(body)) {
+			t.Errorf("a hold filter matches %q", body)
 		}
 	}
-	// A key the filter does not read may repeat: monobank-rs ignores it too.
-	body := []byte(`{"type":"StatementItem","x":1,"x":2,"data":{"account":"acc","statementItem":{"amount":-5,"comment2":1,"comment2":2}}}`)
-	if !(&Filter{Accounts: []string{"acc"}, Direction: Debit}).matchBody(body) {
-		t.Error("a repeated key the filter does not read hides the event")
+}
+
+// A key repeated in its object, of another JSON type or out of range is
+// missing: it fails the filters that test it, and only those, as in
+// monobank-rs.
+func TestUnreadableKeyFailsOnlyItsOwnFilters(t *testing.T) {
+	type check struct {
+		f    Filter
+		want bool
+	}
+	accounts := Filter{Accounts: []string{"acc"}}
+	debit := Filter{Direction: Debit}
+	minimum := Filter{MinAmount: ptr[int64](1)}
+	uah := Filter{CurrencyCodes: []currency.Code{currency.UAH}}
+	grocery := Filter{MCC: []MCCRange{{From: 5411, To: 5411}}}
+	groceries := Filter{Categories: []mcc.Category{mcc.CategoryGroceries}}
+	held := Filter{Hold: ptr(false)}
+	item := func(fields string) string {
+		return `{"type":"StatementItem","data":{"account":"acc","statementItem":{` + fields + `}}}`
+	}
+	all := `"amount":-5,"currencyCode":980,"mcc":5411,"hold":false`
+	for _, c := range []struct {
+		body   string
+		checks []check
+	}{
+		{item(`"amount":-5,"amo\u0075nt":-1,"currencyCode":980,"mcc":5411,"hold":false`),
+			[]check{{debit, false}, {minimum, false}, {accounts, true}, {uah, true}, {grocery, true}, {held, true}}},
+		{item(`"amount":-5,"currencyCode":980,"mcc":5411,"hold":true,"hold":false`),
+			[]check{{held, false}, {Filter{Hold: ptr(true)}, false}, {debit, true}, {grocery, true}}},
+		{item(`"amount":-5,"currencyCode":980,"mcc":5411,"mcc":5411,"hold":false`),
+			[]check{{grocery, false}, {groceries, false}, {debit, true}, {uah, true}, {held, true}}},
+		{`{"type":"StatementItem","data":{"account":"acc","account":"acc","statementItem":{` + all + `}}}`,
+			[]check{{accounts, false}, {debit, true}, {held, true}, {Filter{}, true}}},
+		{`{"type":"StatementItem","data":{"account":"acc","statementItem":{` + all + `},"statementItem":{` + all + `}}}`,
+			[]check{{accounts, true}, {debit, false}, {uah, false}, {grocery, false}, {held, false}}},
+		{`{"type":"StatementItem","data":{"account":"acc","statementItem":{` + all + `}},"data":{}}`,
+			[]check{{accounts, false}, {debit, false}, {Filter{}, true}}},
+		// Of another JSON type or not an integer: missing, not refused.
+		{item(`"amount":-5.5,"currencyCode":"980","mcc":null,"hold":"false"`),
+			[]check{{accounts, true}, {debit, false}, {minimum, false}, {uah, false}, {grocery, false}, {held, false}}},
+		{item(`"amount":-0,"currencyCode":980,"mcc":5411,"hold":false`), []check{{debit, false}, {accounts, true}}},
+		{item(`"amount":1e2,"currencyCode":980,"mcc":5411,"hold":false`), []check{{minimum, false}, {uah, true}}},
+		{item(`"amount":100.0,"currencyCode":980,"mcc":5411,"hold":false`), []check{{minimum, false}, {uah, true}}},
+		{item(`"amount":-9223372036854775809,"currencyCode":980`), []check{{debit, false}, {uah, true}}},
+		{item(`"amount":-5,"currencyCode":65536,"mcc":-1`), []check{{debit, true}, {uah, false}, {grocery, false}}},
+		{`{"type":"StatementItem","data":"acc"}`, []check{{Filter{}, true}, {accounts, false}, {debit, false}}},
+		{`{"type":"StatementItem","data":{"account":1,"statementItem":[]}}`,
+			[]check{{Filter{}, true}, {accounts, false}, {held, false}}},
+		// A key the filter does not read may repeat.
+		{`{"type":"StatementItem","x":1,"x":2,"data":{"account":"acc","statementItem":{"amount":-5,"comment":1,"comment":2}}}`,
+			[]check{{Filter{Accounts: []string{"acc"}, Direction: Debit}, true}}},
+	} {
+		for _, ch := range c.checks {
+			if got := ch.f.matchBody([]byte(c.body)); got != ch.want {
+				t.Errorf("%v on %s: match = %t, want %t", ch.f, c.body, got, ch.want)
+			}
+		}
 	}
 }
 
@@ -273,16 +330,13 @@ func TestScopeAndFilterBothApply(t *testing.T) {
 		{unknownEvent, false},                                // the scope is not empty
 	}
 	for i, c := range cases {
-		e, ok := readEvent(c.body)
-		if !ok {
-			t.Fatalf("case %d: unreadable", i)
-		}
+		e := readEvent(c.body)
 		if got := scope.matches(&e) && target.matches(&e); got != c.want {
 			t.Errorf("case %d: match = %t, want %t", i, got, c.want)
 		}
 	}
 	// Both empty: every event type.
-	e, _ := readEvent(unknownEvent)
+	e := readEvent(unknownEvent)
 	if !(&Filter{}).matches(&e) {
 		t.Error("empty scope and filter refuse another event type")
 	}
@@ -394,11 +448,7 @@ func eventPool(t *testing.T, r *rand.Rand, n int) []event {
 	pool := make([]event, n)
 	for i := range pool {
 		body := randomEvent(r)
-		e, ok := readEvent(body)
-		if !ok {
-			t.Fatalf("unreadable: %s", body)
-		}
-		pool[i] = e
+		pool[i] = readEvent(body)
 	}
 
 	return pool
