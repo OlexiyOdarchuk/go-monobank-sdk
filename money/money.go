@@ -166,7 +166,9 @@ func ParseMajor(s string, code currency.Code) (Money, error) {
 	}
 
 	intPart, fracPart, _ := strings.Cut(s, ".")
-	if intPart == "" && fracPart == "" {
+	// A second dot ("1.2.3") makes the string not an amount at all, so it
+	// is reported as such rather than as too many fractional digits.
+	if (intPart == "" && fracPart == "") || strings.Contains(fracPart, ".") {
 		return Money{}, fmt.Errorf("money: %q is not a valid amount", input)
 	}
 

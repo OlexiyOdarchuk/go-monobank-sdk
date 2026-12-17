@@ -261,10 +261,24 @@ func Parse(s string) (Code, bool) {
 	if c, ok := fromAlpha3[s]; ok {
 		return c, true
 	}
+	// Atoi would accept a leading sign ("+980"), which an ISO 4217 numeric
+	// code never has, so the digits are checked first.
+	if !isDigits(s) {
+		return 0, false
+	}
 	if n, err := strconv.Atoi(s); err == nil && n > 0 {
 		return Code(n), true
 	}
 	return 0, false
+}
+
+func isDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // String returns the alpha-3 code (for example "UAH") when the
