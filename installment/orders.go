@@ -108,16 +108,20 @@ func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateIn
 // After any other error from the request the outcome is unknown, and
 // the return may already have been made. That includes a timeout,
 // [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
-// gateway can return after the bank has done the work. Check the
-// order's returns with [Client.OrderData] (OrderShortInfo.ReverseList)
-// before repeating the call: a repeat may refund twice.
+// gateway can return after the bank has done the work. A repeat may
+// refund twice, so do not repeat the call automatically. Entries of
+// OrderShortInfo.ReverseList (from [Client.OrderData]) carry no
+// store_return_id, only a sum and a time, so compare their number and
+// sums with the returns you have recorded. If you do repeat, send the
+// same StoreReturnID: the spec calls it the store's unique return id,
+// though it does not say the bank deduplicates on it.
 //
 // The spec documents one value of ReturnResponse.Status, "OK"
 // (success), and gives refusals as 4xx answers; it does not say
 // whether a 200 can carry anything else. ReturnOrder does not check
 // Status: a 200 is returned with a nil error whatever Status holds,
 // empty included. Treat a value other than "OK" like an error whose
-// outcome is unknown, and check the order's returns as above.
+// outcome is unknown, as above.
 //
 // POST /api/order/return  (200 → ReturnResponse)
 func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnResponse, error) {
