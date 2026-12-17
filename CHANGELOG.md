@@ -9,6 +9,20 @@
 
 ### Changed
 
+- **`acquiring.Client.DeleteCard` і `corporate.Client.SignatureCancel`
+  надсилаються один раз, без автоматичних повторів,** зокрема з
+  `monobank.WithUnsafeRetries`. Раніше `WithRetry` повторював їх як
+  звичайний `DELETE`, і якщо банк виконав запит, а відповідь загубилась,
+  повтор міг повернути помилку. Після таймауту чи 5xx стан перевіряйте
+  через `Wallet` або `SignatureStatus`.
+- **Увага: `personal.Client.SetWebHook` і `corporate.Client.SetWebHook`
+  перевіряють адресу до відправки.** Вона має бути `https`, `http`
+  дозволений лише для `localhost` і loopback-адрес, userinfo і фрагмент
+  не дозволені. Інакше запит не надсилається, а метод повертає
+  `ErrInsecureWebHook` (`http` на іншому хості) або `ErrInvalidWebHook`
+  свого пакета; адреси в тексті помилки немає, бо в її шляху може бути
+  секрет. Порожній рядок надсилається, як і раніше. Раніше банку йшов
+  будь-який рядок.
 - **Увага: `openbanking.Client.TestCertificateStatus` повертає сертифікат у
   PEM і тоді, коли банк надсилає його як base64 від PEM.** Опис поля в
   специфікації каже «PEM», а приклад — base64 від PEM; таке значення не
@@ -583,6 +597,9 @@
 
 - **`corporate.ErrInvalidCallback` і `corporate.ErrInsecureCallback`
   повертаються зі сталим текстом.** `errors.Is` працює як раніше.
+
+- **`mcc.Code(5295).Category()` повертає `mcc.CategoryRetail`,** а не
+  `mcc.CategoryHealth`: код випадково стояв серед винятків «здоров'я».
 - **`openbanking.CardTransactionDetails.MCCCode` читає код лише з рівно
   чотирьох цифр,** як описує специфікація. Раніше `"12"`, `"007"` і `"+123"`
   ставали кодами 12, 7 і 123; тепер це `mcc.Code(0)`.

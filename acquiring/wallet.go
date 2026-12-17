@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // Wallet returns the list of cards stored under the given walletID.
@@ -40,6 +42,11 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 
 // DeleteCard removes a tokenized card from a wallet. Afterwards its
 // CardToken becomes invalid for [Client.WalletPayment].
+//
+// The request is sent once, without the client's automatic retries: if
+// the bank removed the card and only the answer was lost, a retry could
+// report a deletion that worked as a failure. After a timeout or a 5xx
+// the card may already be gone; [Client.Wallet] shows whether it is.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/delete--api--merchant--wallet--card
 func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 	if cardToken == "" {
@@ -48,7 +55,7 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 	q := url.Values{}
 	q.Set("cardToken", cardToken)
 	uri := "/api/merchant/wallet/card?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, uri, http.NoBody)
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodDelete, uri, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}

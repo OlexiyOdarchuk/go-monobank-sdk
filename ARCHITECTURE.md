@@ -15,7 +15,7 @@ monobank (root)        HTTP client: options, retries, rate limits, errors    aut
 auth                   Authorizer interface, personal token, corporate ECDSA  internal
 
 bank                   rates, bank key, models of personal and corporate     monobank, internal
-personal               Personal Open API (X-Token)                           monobank, auth, bank
+personal               Personal Open API (X-Token)                           monobank, auth, bank, internal
 corporate              Corporate Open API (signed requests), monoKEP         monobank, auth, bank, internal
 business               corp-api for legal entities (X-Token, own host)       monobank, internal
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
@@ -27,6 +27,7 @@ internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/keylock       per-key lock for webhook deduplication                -
 internal/redact        masking rules; masked text for fmt and error chains   -
+internal/webhookurl    checks the address given to SetWebHook                -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -78,10 +79,12 @@ a 502 can arrive after the bank has already done the work, and a second attempt 
 second payment. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
-`Idempotency-Key`. The mark is internal, so it adds no public API. The one endpoint
-marked so far is `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the
-bank sends a letter). The `DELETE`s in `business` and `openbanking` are retried, and a 4xx
-on a repeated attempt is read as "already done" per endpoint (see their godoc).
+`Idempotency-Key`. The mark is internal, so it adds no public API. Marked are
+`acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
+letter), and two `DELETE`s, `acquiring.Client.DeleteCard` and
+`corporate.Client.SignatureCancel`, where a repeat after a lost answer could report work
+that was done as a failure. The `DELETE`s in `business` and `openbanking` are retried, and
+a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
@@ -140,6 +143,11 @@ wait between their own requests, because the bank allows one statement call a mi
   contain an account id.
 
 ## Webhooks and callbacks
+
+`personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
+they send it (`internal/webhookurl`): an empty one is sent as is, any other has to be
+https, or http on loopback, without userinfo or a fragment. A refusal is a sentinel error
+whose text does not contain the address, because its path may hold a secret.
 
 Each API signs differently, so each verifier lives with its API:
 
