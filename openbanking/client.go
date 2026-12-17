@@ -15,9 +15,10 @@
 //
 // There is no token. The caller is authenticated by the QWAC
 // certificate it presents in the TLS handshake, so every request must
-// go out over a mutually-authenticated connection. Build the
-// transport with [NewMTLSHTTPClient] (or
-// [NewMTLSHTTPClientFromFiles]) and hand it to the client via
+// go out over a mutually-authenticated connection. Build the client
+// with [NewMTLS], which takes the certificate as an argument, or build
+// the transport with [NewMTLSHTTPClient] (or
+// [NewMTLSHTTPClientFromFiles]) and hand it to [New] via
 // [monobank.WithHTTPClient]. Without a valid QWAC the bank is
 // expected to drop the connection during the handshake, which
 // surfaces as a transport error rather than an HTTP status. The spec
@@ -97,6 +98,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -168,6 +170,12 @@ var (
 	// ErrInvalidCA is returned by [NewMTLSHTTPClient] when
 	// [MTLSConfig.RootCAsPEM] contains no parsable certificate.
 	ErrInvalidCA = errors.New("openbanking: no certificates found in RootCAsPEM")
+	// ErrOutcomeUnknown is wrapped, together with the bank's answer and
+	// the error of the status read, in the error of a request that an
+	// earlier attempt may have applied: it is not known whether the
+	// change was made. Read the state back before repeating or giving
+	// up on it. See [Client.CancelPayment] and [Client.RevokeConsent].
+	ErrOutcomeUnknown = errors.New("openbanking: an earlier attempt may have applied the request")
 )
 
 // Client talks to the monobank Open Banking API. It wraps
@@ -180,19 +188,30 @@ type Client struct {
 
 // New returns a [Client] aimed at [BaseURLProduction].
 //
-// Authentication happens in the TLS handshake, so the one option that
-// is not optional is the transport:
+// New does not require a client certificate, because the
+// test-certificate desk ([Client.RequestTestCertificate],
+// [Client.TestCertificateStatus]) is served without one. Every other
+// operation authenticates in the TLS handshake: without a transport
+// that presents the QWAC, the first such call fails there. For those
+// operations prefer [NewMTLS], which takes the certificate as an
+// argument. Use New with a transport of your own when you need to wrap
+// it:
 //
 //	httpCli, err := openbanking.NewMTLSHTTPClientFromFiles(
 //		"qwac.pem", "qwac.key", "")
 //	if err != nil {
 //		return err
 //	}
+//	httpCli.Transport = myMiddleware{next: httpCli.Transport}
 //	cli := openbanking.New(
 //		monobank.WithBaseURL(openbanking.BaseURLStage),
 //		monobank.WithHTTPClient(httpCli),
 //	)
 //	defer cli.Close()
+//
+// Without [monobank.WithHTTPClient] the client uses the shared
+// default: [http.DefaultTransport] and a 60-second timeout per
+// attempt.
 //
 // Extra options are forwarded to [monobank.New]. The default
 // authorizer is [RequestIDAuth]; replace it via [monobank.WithAuth]
@@ -203,7 +222,42 @@ func New(opts ...monobank.Option) *Client {
 		monobank.WithAuth(RequestIDAuth{}),
 	}
 
-	return &Client{c: monobank.New(append(base, opts...)...)}
+	cl := &Client{c: monobank.New(append(base, opts...)...)}
+	// Chained after the options, so a hook from WithRequestHook still
+	// runs, first. See countAttempt.
+	cl.c.ChainRequestHook(countAttempt)
+
+	return cl
+}
+
+// NewMTLS returns a [Client] aimed at [BaseURLProduction] that presents
+// the QWAC of cfg in every TLS handshake. The transport is the one
+// [NewMTLSHTTPClient] builds, with its timeout; the errors are its
+// errors, so a missing certificate is [ErrNoClientCert] here rather
+// than a failed handshake on the first call.
+//
+//	cli, err := openbanking.NewMTLS(openbanking.MTLSConfig{
+//		CertPEM: certPEM,
+//		KeyPEM:  keyPEM,
+//	}, monobank.WithBaseURL(openbanking.BaseURLStage))
+//	if err != nil {
+//		return err
+//	}
+//	defer cli.Close()
+//
+// opts are applied after the transport, as by [New]. So
+// [monobank.WithHTTPClient], [monobank.WithHTTPDoer] and
+// [monobank.WithRoundTripper] among them replace the transport that
+// carries the certificate; to wrap it, build it with
+// [NewMTLSHTTPClient] and use [New]. Hooks, retries and the other
+// options do not touch the transport.
+func NewMTLS(cfg MTLSConfig, opts ...monobank.Option) (*Client, error) {
+	httpCli, err := NewMTLSHTTPClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	return New(append([]monobank.Option{monobank.WithHTTPClient(httpCli)}, opts...)...), nil
 }
 
 // Close releases the client's background resources (see
@@ -317,6 +371,40 @@ func newUUIDv4() string {
 // than assumed.
 func badPathSegment(s string) bool {
 	return s == "" || s == "." || s == ".."
+}
+
+// attemptsKey keys the per-call attempt counter in a request's
+// context.
+type attemptsKey struct{}
+
+// countAttempt is the request hook [New] chains after the caller's
+// own. Client.Do calls the hook once per attempt, right before the
+// request is sent, so it counts sends; a caller's hook or doer that
+// reads the body does not. Every way the count can go wrong leaves it
+// too low (a context replaced by one not derived from it, a resend
+// inside the transport), and a low count only keeps a 4xx an error
+// without reading the status back.
+func countAttempt(r *http.Request) {
+	if n, ok := r.Context().Value(attemptsKey{}).(*atomic.Int32); ok {
+		n.Add(1)
+	}
+}
+
+// sendCounted sends req through c.c.Do and reports whether it was sent
+// more than once.
+func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
+	var attempts atomic.Int32
+	req = req.WithContext(context.WithValue(req.Context(), attemptsKey{}, &attempts))
+	err = c.c.Do(req, nil, expected...)
+
+	return attempts.Load() > 1, err
+}
+
+// isClientError reports whether err is a 4xx answer of the bank.
+func isClientError(err error) bool {
+	var apiErr *monobank.APIError
+
+	return errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500
 }
 
 // MTLSConfig describes the QWAC the TPP presents to the bank.

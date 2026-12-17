@@ -46,13 +46,48 @@ const dateLayout = "2006-01-02"
 //
 // The zero Date marshals to an empty string and is skipped by the
 // query builders, which is how optional date filters are expressed.
+//
+// A Date made by [NewDate] or decoded from JSON holds midnight UTC of
+// its day, so two Dates of the same day compare equal with ==. A Date
+// converted directly from a time.Time (Date(t)) keeps the clock, and
+// == on it compares instants; build Dates with NewDate instead.
+//
+// Which day an instant falls on depends on where it is read: 23:30
+// UTC on 1 January is already 2 January in Kyiv. NewDate reads the
+// day in t's own location, and the spec names no time zone for these
+// fields. A server that runs in UTC and means the Ukrainian calendar
+// day should say so, for example
+// NewDate(time.Now().In(kyiv)), where kyiv is the location
+// time.LoadLocation("Europe/Kyiv") returns. Where the host has no
+// time zone database (a scratch or distroless image), import
+// time/tzdata so that the load succeeds.
 type Date time.Time
 
-// NewDate converts a time.Time to a [Date], dropping the clock part.
-func NewDate(t time.Time) Date { return Date(t) }
+// NewDate returns the calendar day of t, as read in t's own location,
+// without the clock part: NewDate(10:00 1 January) and
+// NewDate(23:00 1 January) are the same Date. The zero time gives the
+// zero Date.
+func NewDate(t time.Time) Date {
+	if t.IsZero() {
+		return Date{}
+	}
+	y, m, d := t.Date()
 
-// Time returns the underlying time.Time (midnight in t's location).
-func (d Date) Time() time.Time { return time.Time(d) }
+	return Date(time.Date(y, m, d, 0, 0, 0, 0, time.UTC))
+}
+
+// Time returns midnight UTC of the date, or the zero time for the zero
+// Date. Read the day with [Date.String], or from Time().UTC(); do not
+// convert the result to another zone: in any zone west of UTC,
+// midnight UTC is still the previous day.
+func (d Date) Time() time.Time {
+	if d.IsZero() {
+		return time.Time{}
+	}
+	y, m, day := time.Time(d).Date()
+
+	return time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
+}
 
 // IsZero reports whether the date is unset.
 func (d Date) IsZero() bool { return time.Time(d).IsZero() }
@@ -549,7 +584,9 @@ type TransactionsOptions struct {
 	// BookingStatus is mandatory — see [ErrMissingBookingStatus].
 	BookingStatus BookingStatus
 	// DateFrom and DateTo bound the period; the zero [Date] omits the
-	// bound and lets the bank apply its own default window.
+	// bound and lets the bank apply its own default window. Built
+	// from time.Now(), a bound is the day in the server's time zone;
+	// see [Date] for how to pick the zone.
 	DateFrom Date
 	DateTo   Date
 	// PageID continues a previous page. Take it from the pageId query
