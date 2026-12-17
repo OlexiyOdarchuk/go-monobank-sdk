@@ -595,6 +595,9 @@
 
 ### Fixed
 
+- **`corporate.ErrInvalidCallback` і `corporate.ErrInsecureCallback`
+  повертаються зі сталим текстом.** `errors.Is` працює як раніше.
+
 - **`mcc.Code(5295).Category()` повертає `mcc.CategoryRetail`,** а не
   `mcc.CategoryHealth`: код випадково стояв серед винятків «здоров'я».
 - **`openbanking.CardTransactionDetails.MCCCode` читає код лише з рівно
