@@ -71,7 +71,10 @@ make ci          # fmt-check + vet + test-race
 Потрібен Go 1.26+ — для кореневого модуля і для `otelmonobank`.
 `otelmonobank` — окремий модуль зі своїм `go.mod`: `go test ./...` з
 кореня і `make ci` його не тестують, для обох модулів разом є
-`make test-all`.
+`make test-all` (без `laravelmonobank`).
+`laravelmonobank` — ще один окремий модуль, йому потрібен Go 1.27 (як
+Laravel Go), і його немає в `go.work`: тестуйте його з його каталогу,
+`GOWORK=off go test -race ./...` (`GOTOOLCHAIN` завантажить Go 1.27).
 
 `make help` (або просто `make`) — список усіх dev-таргетів: `test`,
 `test-race`, `test-all`, `cover`, `cover-html`, `lint`, `fmt`,

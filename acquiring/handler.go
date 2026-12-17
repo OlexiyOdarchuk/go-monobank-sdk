@@ -65,6 +65,9 @@ type WebhookHandlerOptions struct {
 	// 200 (ack).
 	// Events may arrive out of order — compare modifiedDate with what
 	// you stored before applying a state (see [ParseWebhook]).
+	// Match the event's InvoiceID against the invoices your application
+	// created, and check that its Amount and Currency are the ones of
+	// that invoice.
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, inv *InvoiceStatusResponse) error
 

@@ -34,6 +34,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
 | `internal/` | Shared by the `webhook`, `acquiring` and `corporate` handlers: key cache (`keycache`), per-key lock (`keylock`). Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Access for `acquiring`'s own options to the root client (`acquiringopt`). |
 | `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
+| `laravelmonobank/` | Package for Laravel Go (`go.laravel.com`). **A separate Go module**, Go 1.27, not in `go.work`; test it from its directory with `GOWORK=off`. |
 | `examples/` | Runnable programs, part of the root module. |
 | `scripts/check-spec-drift.py` | Compares monobank's published specs with the hashes in `testdata/spec-checksums.json`. |
 
@@ -121,6 +122,7 @@ GOWORK=off go vet ./...
 GOWORK=off go build ./examples/...
 GOWORK=off go test -race -coverprofile=coverage.txt ./...
 (cd otelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)
+(cd laravelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)   # Go 1.27
 GOWORK=off go test -count=10 -race -timeout=300s ./...   # job race-stress
 govulncheck ./... && (cd otelmonobank && govulncheck ./...)   # job govulncheck, allowed to fail
 ```

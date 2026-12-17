@@ -33,6 +33,7 @@ internal/webhookurl    checks the address given to SetWebHook                -
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
 otelmonobank/          OpenTelemetry tracing, a separate Go module           monobank
+laravelmonobank/       Laravel Go package, a separate Go module (Go 1.27)    monobank, its API packages
 ```
 
 ## Requests
@@ -270,5 +271,9 @@ Unit tests run against fake servers. Tests against monobank itself are behind th
 
 The root module is `.../go-monobank-sdk/v2` and follows SemVer. `otelmonobank` is a module
 of its own, tagged `otelmonobank/vX.Y.Z`, so that users without OpenTelemetry do not get
-its dependencies. `go.work` is for local development; CI tests each module with
-`GOWORK=off`.
+its dependencies. `laravelmonobank` is a module of its own too, tagged
+`laravelmonobank/v0.Y.Z` with `Y` the minor version of Laravel Go: it needs Go 1.27 and
+the framework, which the root module must not. It is not in `go.work` (that would raise
+the workspace to Go 1.27), and its `go.mod` replaces the root module with `../`, so it
+builds against this checkout; a tag needs a released root version in its `require`.
+`go.work` is for local development; CI tests each module with `GOWORK=off`.
