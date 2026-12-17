@@ -116,26 +116,47 @@ func (c Code) String() string {
 	return strconv.Itoa(int(c))
 }
 
-// decimals overrides the default of 2 for currencies for which ISO
-// 4217 fixes a different number of decimal places. Most currencies
-// (UAH/USD/EUR/GBP/PLN/CHF/CZK/CAD/AUD/CNY) have 2 decimals, so they
-// are not in the map. Kept package-private; access through
-// [Code.Decimals].
+// decimals lists every ISO 4217 currency whose minor unit is not 2
+// decimal places, from List One as published on 2026-09-17:
+// https://www.six-group.com/dam/download/financial-information/data-center/iso-currrency/lists/list-one.xml
+// Kept package-private; access through [Code.Decimals].
 var decimals = map[Code]int{
 	// 0 decimals.
+	108: 0, // BIF Burundi franc
+	152: 0, // CLP Chilean peso
+	174: 0, // KMF Comorian franc
+	262: 0, // DJF Djibouti franc
+	324: 0, // GNF Guinean franc
+	352: 0, // ISK Iceland króna
 	JPY: 0,
 	KRW: 0,
+	548: 0, // VUV Vanuatu vatu
+	600: 0, // PYG Paraguayan guaraní
+	646: 0, // RWF Rwanda franc
+	704: 0, // VND Vietnamese đồng
+	800: 0, // UGX Uganda shilling
+	940: 0, // UYI Uruguay peso en unidades indexadas
+	950: 0, // XAF CFA franc BEAC
+	952: 0, // XOF CFA franc BCEAO
+	953: 0, // XPF CFP franc
 	// 3 decimals.
 	BHD: 3,
+	368: 3, // IQD Iraqi dinar
 	JOD: 3,
 	KWD: 3,
+	434: 3, // LYD Libyan dinar
 	OMR: 3,
 	TND: 3,
+	// 4 decimals.
+	927: 4, // UYW Unidad previsional
+	990: 4, // CLF Unidad de fomento
 }
 
 // Decimals returns the number of decimal places for the currency's
-// major unit per ISO 4217. The default is 2 (as for UAH/USD/EUR/...).
-// JPY/KRW use 0, BHD/JOD/KWD/OMR/TND use 3.
+// major unit per ISO 4217: 2 for most currencies (UAH, USD, EUR, ...),
+// 0 for some (JPY, KRW, VND, CLP, ...), 3 for BHD, IQD, JOD, KWD, LYD,
+// OMR and TND, 4 for CLF and UYW. For a code that ISO 4217 does not
+// list or assigns no minor unit (XAU, XXX), the default of 2 is a guess.
 //
 // Used by [money.Money.Major] and currency-aware money builders for
 // the correct minor ↔ major conversion (1250 kopecks = 12.50 UAH;
@@ -149,7 +170,7 @@ func (c Code) Decimals() int {
 
 // MinorPerMajor returns 10^Decimals — the factor that converts
 // between a currency's major and minor units (100 for UAH/USD,
-// 1 for JPY/KRW, 1000 for BHD/JOD/KWD/OMR/TND). Useful for
+// 1 for JPY/KRW, 1000 for KWD, 10000 for CLF). Useful for
 // currency-aware float-to-int conversion in API payloads that
 // ship balance as a decimal float.
 func (c Code) MinorPerMajor() int64 {
@@ -163,7 +184,7 @@ func (c Code) MinorPerMajor() int64 {
 	case 3:
 		return 1000
 	default:
-		// Defensive fallback; not reachable for any ISO 4217 code.
+		// CLF and UYW have 4.
 		p := int64(1)
 		for range c.Decimals() {
 			p *= 10

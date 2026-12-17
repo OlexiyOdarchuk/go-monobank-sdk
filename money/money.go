@@ -47,8 +47,8 @@ func New(minor int64, code currency.Code) Money {
 // FromMajor builds a Money from an amount in major units (hryvnias,
 // dollars, ...) and a currency, rounding to the nearest minor unit
 // (round half away from zero). The number of decimals comes from
-// [currency.Code.Decimals]: 2 for most currencies, 0 for JPY/KRW, 3
-// for dinars. It is the inverse of [Money.Major].
+// [currency.Code.Decimals]: 2 for most currencies, fewer or more for
+// some (0 for JPY, 3 for KWD). It is the inverse of [Money.Major].
 //
 //	money.FromMajor(42.00, currency.UAH) // {Minor: 4200, Code: 980}
 //	money.FromMajor(1.005, currency.UAH) // {Minor: 101,  Code: 980}

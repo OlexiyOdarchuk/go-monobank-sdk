@@ -731,9 +731,10 @@ fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 decimals
 ```
 
 `Money` serializes as a plain integer (minor units) — wire-compatible with
-mono's format. `Money.Major` / `String` honor `currency.Code.Decimals()`:
-JPY/KRW (0 decimals), BHD/JOD/KWD/OMR/TND (3 decimals), UAH/USD/EUR/...
-(2 decimals) all format correctly without a hardcoded ÷100. The helper
+mono's format. `Money.Major` / `String` honor `currency.Code.Decimals()`,
+taken from ISO 4217: UAH/USD/EUR/... (2 decimals), JPY/KRW/VND/...
+(0 decimals), KWD/IQD/... (3 decimals), CLF/UYW (4 decimals) all format
+correctly without a hardcoded ÷100. The helper
 `currency.Code.MinorPerMajor()` returns `10^Decimals` for currency-aware
 conversion between decimal-float and int64 minor.
 
