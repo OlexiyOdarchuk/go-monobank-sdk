@@ -46,3 +46,62 @@ func TestRedactError(t *testing.T) {
 	plain := errors.New("connection reset")
 	assert.Same(t, plain, redactError(plain, inv), "an error without request values is returned as it is")
 }
+
+// panickingError is an error whose Error panics. The panic value stands
+// for anything that must not reach the error text.
+type panickingError struct{}
+
+func (panickingError) Error() string { panic("acc-MARK-1") }
+
+// Root module versions that pass the transport's error to the response
+// hook as it is can pass a typed nil *url.Error, which panics on Error
+// and Unwrap, or an error whose Error panics.
+func TestRedactError_errorThatPanics(t *testing.T) {
+	const (
+		shown    = "http://h/personal/statement/{account}/{from}"
+		panicked = "error text unavailable: Error method panicked"
+	)
+	u, err := url.Parse("http://h/personal/statement/acc-MARK-1/1700000000?x=qv-MARK-2")
+	require.NoError(t, err)
+	nilURLError := (*url.Error)(nil)
+
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"typed nil", nilURLError, "<nil>"},
+		{"wrapped typed nil", fmt.Errorf("proxy %s: %w", u, nilURLError), "proxy " + shown + ": <nil>"},
+		{"url.Error around a typed nil", &url.Error{Op: "Get", URL: u.String(), Err: nilURLError}, `Get "` + shown + `": <nil>`},
+		{"joined typed nil", errors.Join(fmt.Errorf("dial %s", u), nilURLError), panicked},
+		{"Error panics", panickingError{}, panicked},
+		{"url.Error around an Error that panics", &url.Error{Op: "Get", URL: u.String(), Err: panickingError{}}, `Get "` + shown + `": ` + panicked},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got error
+			require.NotPanics(t, func() { got = redactError(tc.err, u) })
+			require.NotPanics(t, func() {
+				assert.Equal(t, tc.want, got.Error())
+				assert.False(t, errors.Is(got, context.Canceled))
+				walkEveryLevel(got, func(e error) { assert.NotContains(t, e.Error(), "MARK") })
+			})
+		})
+	}
+}
+
+// walkEveryLevel calls visit for err and every error it wraps.
+func walkEveryLevel(err error, visit func(error)) {
+	if err == nil {
+		return
+	}
+	visit(err)
+	switch x := err.(type) { //nolint:errorlint // each level is visited
+	case interface{ Unwrap() []error }:
+		for _, e := range x.Unwrap() {
+			walkEveryLevel(e, visit)
+		}
+	case interface{ Unwrap() error }:
+		walkEveryLevel(x.Unwrap(), visit)
+	}
+}

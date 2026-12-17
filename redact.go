@@ -293,16 +293,31 @@ func (r *replacer) apply(s string) string {
 	return r.rp.Replace(s)
 }
 
+// errorText is err.Error(). ok is false if Error panics, as it does for
+// a typed nil *url.Error. The panic value is not shown: it may hold
+// anything.
+func errorText(err error) (s string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			s, ok = "error text unavailable: Error method panicked", false
+		}
+	}()
+
+	return err.Error(), true
+}
+
 // clean reports whether no error in err's chain, and no *url.Error URL
-// in it, has text that the replacements change.
+// in it, has text that the replacements change. An error whose Error
+// panics is not clean: kept in the chain, it would have fmt print the
+// panic value into the text of the levels above it.
 func (r *replacer) clean(err error) bool {
 	if err == nil {
 		return true
 	}
-	if s := err.Error(); r.apply(s) != s {
+	if s, ok := errorText(err); !ok || r.apply(s) != s {
 		return false
 	}
-	if ue, ok := err.(*url.Error); ok && r.apply(ue.URL) != ue.URL { //nolint:errorlint // each level is checked
+	if ue, ok := err.(*url.Error); ok && ue != nil && r.apply(ue.URL) != ue.URL { //nolint:errorlint // each level is checked
 		return false
 	}
 	switch x := err.(type) { //nolint:errorlint // walks the chain by hand
@@ -325,7 +340,17 @@ func (r *replacer) scrub(err error) error {
 	if r.clean(err) {
 		return err
 	}
-	base := redactedBase{msg: r.apply(err.Error()), orig: err}
+	if ue, ok := err.(*url.Error); ok && ue == nil { //nolint:errorlint // rebuilds the chain level by level
+		// No orig and no inner: Timeout, Temporary and Unwrap of a nil
+		// *url.Error panic too.
+		return &redactedError{redactedBase: redactedBase{msg: "<nil>"}}
+	}
+	base := redactedBase{orig: err}
+	if s, ok := errorText(err); ok {
+		base.msg = r.apply(s)
+	} else {
+		base.msg = s
+	}
 	switch x := err.(type) { //nolint:errorlint // rebuilds the chain level by level
 	case *url.Error:
 		return &url.Error{Op: x.Op, URL: r.apply(x.URL), Err: r.scrub(x.Err)}
@@ -348,6 +373,9 @@ func (r *replacer) scrub(err error) error {
 func urlErrorURLs(err error, out []string) []string {
 	for err != nil {
 		if ue, ok := err.(*url.Error); ok {
+			if ue == nil {
+				return out // its Unwrap would panic
+			}
 			out = append(out, ue.URL)
 		}
 		switch x := err.(type) {
