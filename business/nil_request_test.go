@@ -1,0 +1,14 @@
+package business
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestErrNilRequestText(t *testing.T) {
+	assert.EqualError(t, ErrNilRequest, "business: request body is nil")
+	assert.True(t, errors.Is(fmt.Errorf("wrapped: %w", ErrNilRequest), ErrNilRequest))
+}
