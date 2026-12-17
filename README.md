@@ -61,7 +61,7 @@ go-monobank-sdk/
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA-верифікація webhook
 ├── installment/    «Покупка частинами» (u2.monobank.com.ua) — 16 endpoint-ів,
-│                   HMAC-SHA256 підпис тіла, VerifyCallback
+│                   HMAC-SHA256 підпис тіла, VerifyCallback, CallbackHandler
 ├── openbanking/    Open Banking PSD2 (openbanking.mono.bank) — 17 endpoint-ів:
 │                   згоди, рахунки, платежі; автентифікація лише mTLS (QWAC)
 ├── jar/            публічні банки: /bank/jar/{id} + send.monobank.ua/api/handler
@@ -364,6 +364,30 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
 Тіло callback розбирається типізовано: `installment.ParseCallback(body)` →
 `*OrderStateInfo`, а `state.IsTerminal()` / `state.IsSuccess()` кажуть, чи
 стан фінальний.
+
+Готовий `http.Handler` для адреси з `result_callback` —
+`installment.NewCallbackHandler`: він обмежує розмір тіла, перевіряє підпис на
+сирому тілі, розбирає callback і передає його в `OnEvent` (помилка → 500, інакше
+200). Callback-и одного `order_id` обробляються по одному, а `ctx` в `OnEvent` не
+скасовується, коли банк розриває з'єднання (межа — `EventTimeout`, 30 с). Дедуплікатора
+в обробнику немає: ключ `order_id` + `state` + `order_sub_state` записуйте в тій самій
+транзакції, що й роботу, або видаляйте, коли робота не вдалася, інакше повторний
+callback отримає 200 без обробки. Callback — лише підказка: прочитайте стан через
+`OrderState`, на `WAITING_FOR_STORE_CONFIRM` видайте товар (один раз на `order_id`) і
+тоді викличте `ConfirmOrder`, як у схемі зі специфікації. Якщо `ConfirmOrder` повернув
+помилку, перевірте замовлення через `OrderState` ще раз. Замовлення, callback якого не
+прийшов, теж перевіряйте через `OrderState`.
+
+```go
+h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
+    Client:  cli,
+    OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
+        return orders.QueueCheck(ctx, info.OrderID) // ваша черга
+    },
+})
+if err != nil { return err }
+http.Handle("POST /api/chast/cb", h)
+```
 
 Усі money-поля installment (`TotalSum`, `Sum`, `Reverse.Sum`, `Commission`,
 `CreditAmount` тощо) — це `installment.Money` із exact-decimal JSON

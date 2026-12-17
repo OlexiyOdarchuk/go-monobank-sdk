@@ -71,6 +71,7 @@ func Balance(r *web.Request) *web.Response {
 |---|---|---|---|
 | `GET`, `POST /webhooks/monobank/personal/<секрет>` | `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` | `webhook.Handler` | `monobank.webhooks.personal` |
 | `POST /webhooks/monobank/acquiring/<секрет>` | `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET` | `acquiring.WebhookHandler` | `monobank.webhooks.acquiring` |
+| `POST /webhooks/monobank/installment` | немає | `installment.CallbackHandler` | `monobank.webhooks.installment` |
 
 ```go
 laravelmonobank.New(func(cfg *laravelmonobank.Config) {
@@ -79,7 +80,7 @@ laravelmonobank.New(func(cfg *laravelmonobank.Config) {
 ```
 
 Підпис доводить, що подію надіслав monobank, а не що вона для вашого сервера, тому
-останній сегмент адреси кожного вебхука — секрет: щонайменше 32 літери, цифри, `-` або
+останній сегмент адреси вебхука personal і еквайрингу — секрет: щонайменше 32 літери, цифри, `-` або
 `_` (`openssl rand -hex 32`). `OnEvent` без секрету чи секрет без `OnEvent` не дають
 застосунку стартувати. Хибний секрет отримує 404, як шлях, якого немає. Маршрути
 зареєстровано з параметром `{secret}`, тож `route:list`, помилка конфлікту маршрутів на
@@ -88,6 +89,17 @@ laravelmonobank.New(func(cfg *laravelmonobank.Config) {
 `url.path` трасування і в журнали платформи: тримайте їх закритими. Адресу для
 `personal.Client.SetWebHook` чи `WebHookURL` рахунку дає
 `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)`.
+
+Callback Покупки частинами монтується, коли задано `cfg.InstallmentCallback.OnEvent`;
+адресу маршруту передайте в `result_callback` замовлення (її дає
+`urls.Route(ctx, laravelmonobank.InstallmentCallbackRoute)`). Секрету в адресі немає:
+callback підписано секретом самого магазину, тож callback із правильним підписом
+адресовано цьому магазину. Підпис перевіряє клієнт Покупки частинами, тому маршрут
+потребує `MONOBANK_INSTALLMENT_STORE_ID` і `MONOBANK_INSTALLMENT_SECRET` (або власного
+`cfg.InstallmentCallback.Client`). У callback звірте `order_id` із замовленнями, які
+створив застосунок, і прочитайте стан через `OrderState`: на
+`WAITING_FOR_STORE_CONFIRM` видайте товар один раз на `order_id`, тоді викличте
+`ConfirmOrder`, а якщо він повернув помилку, перевірте замовлення ще раз.
 
 У події еквайрингу звірте `invoiceId` з рахунками, які створив застосунок, і перевірте,
 що сума й валюта ті самі, що в рахунку.
@@ -107,8 +119,15 @@ laravelmonobank.New(func(cfg *laravelmonobank.Config) {
 - Ключ еквайрингу береться клієнтом еквайрингу, тож маршрут потребує
   `MONOBANK_ACQUIRING_TOKEN` або `MONOBANK_ACQUIRING_TEST_TOKEN`.
 - `MONOBANK_ACQUIRING_TEST_TOKEN` при `APP_ENV=production`: застосунок стартує і пише
-  попередження в журнал.
-- Маршруту для Покупки частинами немає: у SDK ще немає обробника її callback.
+  попередження в журнал. Так само, коли `MONOBANK_INSTALLMENT_STORE_ID` і
+  `MONOBANK_INSTALLMENT_SECRET` — тестовий магазин, опублікований у специфікації
+  Покупки частинами (sandbox чи stage).
+- Обробник Покупки частинами не має дедуплікатора, а специфікація не каже, чи банк
+  повторює callback після помилки. Дедуплікуйте в `OnEvent` за `order_id`, `state` і
+  `order_sub_state`: записуйте ключ у тій самій транзакції, що й роботу, або видаляйте
+  його, коли робота не вдалася, інакше повторний callback отримає 200 без обробки. Стан
+  замовлення, callback якого не прийшов чи не вдався,
+  перевіряйте опитуванням (`OrderState`).
 
 ## Версії
 

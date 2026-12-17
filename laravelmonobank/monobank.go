@@ -44,6 +44,7 @@ type Monobank struct {
 	personalWebhookSecret  string
 	acquiringWebhook       *acquiring.WebhookHandler
 	acquiringWebhookSecret string
+	installmentCallback    *installment.CallbackHandler
 }
 
 // New returns the package. Each configure function runs after the package
@@ -76,10 +77,13 @@ func New(configure ...func(cfg *Config)) *Monobank {
 //     or has characters other than letters, digits, "-" and "_";
 //   - a webhook's OnEvent is set without its path secret, or the path
 //     secret without OnEvent, or the acquiring route without an acquiring
-//     token.
+//     token, or the installment route without the installment client.
 //
 // With MONOBANK_ACQUIRING_TEST_TOKEN set and APP_ENV production, the
-// application starts and logs a warning.
+// application starts and logs a warning. So it does with
+// MONOBANK_INSTALLMENT_STORE_ID and MONOBANK_INSTALLMENT_SECRET set to a
+// test store the installment spec publishes (the sandbox's or the
+// stage's) and APP_ENV production.
 //
 // Register makes no call to the bank.
 func (m *Monobank) Register(app *laravel.Registrar) error {
@@ -104,8 +108,13 @@ func (m *Monobank) Register(app *laravel.Registrar) error {
 	app.Services(m)
 	app.Errors(web.Errors{Respond: respondBankError})
 	m.mountWebhooks(app)
-	if cfg.AcquiringTestToken != "" && app.Config() != nil && app.Config().App.Env == config.Production {
-		app.LogHandler(warnTestToken)
+	if app.Config() != nil && app.Config().App.Env == config.Production {
+		if cfg.AcquiringTestToken != "" {
+			app.LogHandler(warnTestToken)
+		}
+		if cfg.publishedInstallmentStore() {
+			app.LogHandler(warnInstallmentTestStore)
+		}
 	}
 
 	return nil
@@ -119,6 +128,16 @@ func (m *Monobank) Register(app *laravel.Registrar) error {
 func warnTestToken(next slog.Handler) slog.Handler {
 	slog.New(next).Warn(envAcquiringTestToken + " is set and APP_ENV is production: " +
 		"the acquiring client uses the test token, in acquiring.ModeTest")
+
+	return next
+}
+
+// warnInstallmentTestStore logs, as warnTestToken does, that a production
+// application uses one of the installment stores the spec publishes for
+// testing.
+func warnInstallmentTestStore(next slog.Handler) slog.Handler {
+	slog.New(next).Warn(envInstallmentStoreID + " and " + envInstallmentSecret +
+		" are test credentials published in the installment spec, and APP_ENV is production")
 
 	return next
 }
@@ -249,6 +268,7 @@ func (m *Monobank) LogValue() slog.Value {
 		slog.Bool("installment", m.installment != nil),
 		slog.Bool("personal_webhook", m.personalWebhook != nil),
 		slog.Bool("acquiring_webhook", m.acquiringWebhook != nil),
+		slog.Bool("installment_callback", m.installmentCallback != nil),
 	)
 }
 

@@ -190,3 +190,26 @@ func TestTheAcquiringTestTokenInProductionLogsAWarning(t *testing.T) {
 	assertNotContains(t, startLog(t, config.Production, map[string]string{"MONOBANK_ACQUIRING_TOKEN": "merchant-token"}),
 		"MONOBANK_ACQUIRING_TEST_TOKEN")
 }
+
+func TestAPublishedInstallmentTestStoreInProductionLogsAWarning(t *testing.T) {
+	const warning = "test credentials published in the installment spec"
+	for _, store := range []map[string]string{
+		{"MONOBANK_INSTALLMENT_STORE_ID": "test_store_with_confirm", "MONOBANK_INSTALLMENT_SECRET": "secret_98765432--123-123"},
+		{"MONOBANK_INSTALLMENT_STORE_ID": "COMFY", "MONOBANK_INSTALLMENT_SECRET": "sign_key"},
+	} {
+		got := startLog(t, config.Production, store)
+		assertContains(t, got, "level=WARN")
+		assertContains(t, got, "MONOBANK_INSTALLMENT_STORE_ID and MONOBANK_INSTALLMENT_SECRET are "+warning)
+		assertNotContains(t, got, store["MONOBANK_INSTALLMENT_SECRET"])
+
+		assertNotContains(t, startLog(t, config.Local, store), warning)
+	}
+	assertNotContains(t, startLog(t, config.Production, map[string]string{
+		"MONOBANK_INSTALLMENT_STORE_ID": "test_store_with_confirm",
+		"MONOBANK_INSTALLMENT_SECRET":   "the-store-own-secret",
+	}), warning)
+	assertNotContains(t, startLog(t, config.Production, map[string]string{
+		"MONOBANK_INSTALLMENT_STORE_ID": "my-store",
+		"MONOBANK_INSTALLMENT_SECRET":   "sign_key",
+	}), warning)
+}

@@ -20,6 +20,22 @@
   `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET`), перевіряє змінні на старті й
   відповідає 502 на помилку банку. Кореневий модуль Laravel Go не імпортує й далі
   збирається на Go 1.26.
+- **`installment.NewCallbackHandler`: готовий `http.Handler` для callback-ів Покупки
+  частинами (#191).** Обмежує тіло (`DefaultCallbackMaxBodyBytes`, 1 MiB), перевіряє
+  заголовок `signature` через `Client.VerifyCallback` на сирому тілі, розбирає callback
+  і передає `*OrderStateInfo` в `CallbackHandlerOptions.OnEvent`: 401 без підпису чи з
+  хибним, 413 на завелике тіло, 400 на тіло без `order_id` чи `state`, 500 на помилку
+  `OnEvent`, інакше 200. `OnEvent` отримує контекст, який не скасовується разом із
+  запитом (`EventTimeout`, 30 с), а callback-и одного `order_id` в межах обробника
+  виконуються по одному. Нові `CallbackHandler`, `CallbackHandlerOptions`,
+  `ErrNilClient`, `ErrNilOnEvent`.
+- **`laravelmonobank`: маршрут `POST /webhooks/monobank/installment`** (ім'я
+  `InstallmentCallbackRoute`) з `installment.CallbackHandler`, коли задано
+  `Config.InstallmentCallback.OnEvent`. Без секрету в адресі: callback підписано
+  секретом магазину. Підпис перевіряє клієнт із `MONOBANK_INSTALLMENT_STORE_ID` і
+  `MONOBANK_INSTALLMENT_SECRET`, без них застосунок не стартує. Коли ці змінні —
+  тестовий магазин зі специфікації (sandbox чи stage), а `APP_ENV=production`,
+  застосунок стартує й пише попередження.
 - **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
   рахунками, які створив застосунок, і перевірте суму й валюту.**
 

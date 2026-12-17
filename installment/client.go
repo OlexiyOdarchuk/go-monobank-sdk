@@ -311,11 +311,16 @@ func (c *Client) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogVa
 // key returns the HMAC key: the secret of a Client built by [New], or
 // [randomKey] for any other Client, including a nil one.
 func (c *Client) key() []byte {
-	if c == nil || c.secret == nil || *c.secret == "" {
+	if !c.hasSecret() {
 		return randomKey()
 	}
 
 	return []byte(*c.secret)
+}
+
+// hasSecret reports whether c was built by [New], with a store secret.
+func (c *Client) hasSecret() bool {
+	return c != nil && c.secret != nil && *c.secret != ""
 }
 
 // randomKey is the key of a Client that has no secret. It is generated
@@ -339,12 +344,14 @@ var randomKey = sync.OnceValue(func() []byte {
 // request headers, query parameters, path, method, or timestamp.
 // Mono uses this primitive both for outgoing requests (the SDK
 // computes it before sending) and for incoming callbacks (the SDK
-// verifies it via [Client.VerifyCallback]). If you need replay
-// protection on callbacks, deduplicate at your application layer —
-// for example by (order_id, state, order_sub_state), which is the
-// whole documented callback body; no nonce or timestamp is
-// documented — because two requests with identical bodies produce
-// identical signatures.
+// verifies it via [Client.VerifyCallback]). No nonce or timestamp is
+// documented, so two requests with identical bodies have identical
+// signatures. Take a callback as a hint and read the order's state
+// with [Client.OrderState] before acting on it. Deduplicating by
+// (order_id, state, order_sub_state), the whole documented callback
+// body, drops repeated deliveries, but it does not replace that check:
+// a deduper's records can expire, and an in-memory one does not
+// survive a restart.
 //
 // Sign needs the secret, so only a client created by [New] signs with
 // it. Any other client, including a nil one or a zero value, signs with
@@ -382,7 +389,7 @@ func (c *Client) Sign(body []byte) string {
 func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 	// The mismatch sentinel is wrapped too, so callers that reject only
 	// on the documented sentinels still reject here.
-	if c == nil || c.secret == nil || *c.secret == "" {
+	if !c.hasSecret() {
 		return fmt.Errorf("%w: %w", ErrCallbackSignatureMismatch, ErrEmptySecret)
 	}
 	const wantLen = 44 // base64.StdEncoding.EncodedLen(sha256.Size)

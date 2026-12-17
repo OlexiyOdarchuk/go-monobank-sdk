@@ -10,6 +10,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
@@ -27,9 +28,19 @@ const (
 	AcquiringWebhookRoute = "monobank.webhooks.acquiring"
 )
 
+// InstallmentCallbackRoute is the name of the route of Покупка частинами
+// callbacks, for urls.Route without parameters, to build an order's
+// result_callback:
+//
+//	url, err := urls.Route(ctx, laravelmonobank.InstallmentCallbackRoute)
+const InstallmentCallbackRoute = "monobank.webhooks.installment"
+
 const (
 	personalWebhookPrefix  = "/webhooks/monobank/personal/"
 	acquiringWebhookPrefix = "/webhooks/monobank/acquiring/"
+	// installmentCallbackPath has no secret segment: a callback is signed
+	// with the store's own secret, so one that verifies is this store's.
+	installmentCallbackPath = "/webhooks/monobank/installment"
 	// dedupCapacity is the size of the in-memory deduper a handler gets
 	// when the application sets none, as in the webhook example.
 	dedupCapacity = 1024
@@ -37,9 +48,9 @@ const (
 
 // buildWebhooks builds the handler of each webhook route that cfg mounts,
 // and refuses a route that would answer the bank 200 and lose its events,
-// has no secret path, or could not fetch the key.
+// has no secret path, or could not fetch the key or check the signature.
 func (m *Monobank) buildWebhooks(cfg *Config) error {
-	return errors.Join(m.buildPersonalWebhook(cfg), m.buildAcquiringWebhook(cfg))
+	return errors.Join(m.buildPersonalWebhook(cfg), m.buildAcquiringWebhook(cfg), m.buildInstallmentCallback(cfg))
 }
 
 // webhookSecret returns the route's path secret, or why the route cannot be
@@ -110,6 +121,30 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 	return nil
 }
 
+// buildInstallmentCallback builds the handler of the installment route when
+// cfg.InstallmentCallback.OnEvent is set. It checks callbacks with the
+// package's installment client unless the application set its own.
+func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
+	opts := cfg.InstallmentCallback
+	if opts.OnEvent == nil {
+		return nil
+	}
+	if opts.Client == nil {
+		if m.installment == nil {
+			return fmt.Errorf("laravelmonobank.Config.InstallmentCallback.OnEvent is set, but %s and %s are not, "+
+				"and the route checks each callback with that store's secret", envInstallmentStoreID, envInstallmentSecret)
+		}
+		opts.Client = m.installment
+	}
+	handler, err := installment.NewCallbackHandler(opts)
+	if err != nil {
+		return fmt.Errorf("laravelmonobank: installment callback: %w", err)
+	}
+	m.installmentCallback = handler
+
+	return nil
+}
+
 // mountWebhooks adds the webhook routes as bare routes: without the web
 // group's session and CSRF check, which would answer the bank's POST 403,
 // and without the API group's middleware, such as an application's own
@@ -121,7 +156,8 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 	personalHandler, personalSecret := m.personalWebhook, m.personalWebhookSecret
 	acquiringHandler, acquiringSecret := m.acquiringWebhook, m.acquiringWebhookSecret
-	if personalHandler == nil && acquiringHandler == nil {
+	installmentHandler := m.installmentCallback
+	if personalHandler == nil && acquiringHandler == nil && installmentHandler == nil {
 		return
 	}
 	app.Bare(func(route *routing.Router, _ *config.Config) {
@@ -135,6 +171,9 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 		if acquiringHandler != nil {
 			route.Post(acquiringWebhookPrefix+"{secret}", secretRoute(acquiringSecret, acquiringHandler)).
 				Name(AcquiringWebhookRoute)
+		}
+		if installmentHandler != nil {
+			route.Post(installmentCallbackPath, web.WrapHandler(installmentHandler)).Name(InstallmentCallbackRoute)
 		}
 	})
 }
