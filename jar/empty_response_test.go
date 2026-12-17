@@ -85,6 +85,24 @@ func TestResponse200WithOneJarField(t *testing.T) {
 	}
 }
 
+// No successful /bank/jar body has been seen live, so its descriptive
+// fields mark a jar too.
+func TestByLongID_descriptiveFieldMarksJar(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want jar.Info
+	}{
+		{`{"title":"Збір"}`, jar.Info{Title: "Збір"}},
+		{`{"ownerName":"Власник"}`, jar.Info{OwnerName: "Власник"}},
+		{`{"currency":980}`, jar.Info{Currency: 980}},
+	} {
+		info, err := clientFor(t, tc.body).ByLongID(context.Background(), "abc123")
+		if assert.NoError(t, err, tc.body) {
+			assert.Equal(t, &tc.want, info, tc.body)
+		}
+	}
+}
+
 // The fields and their types as send.monobank.ua answered for public
 // jars on 2026-12-17; the values are made up.
 func TestByShortID_realResponseShape(t *testing.T) {

@@ -343,8 +343,8 @@ func isInsecureBaseURL(u string) bool {
 // or obtain it from [Client.ByShortID].
 //
 // A 200 answer with a non-empty errCode, or without any of jarId,
-// amount and goal, is not returned as a jar: the error wraps an
-// [*APIError] with StatusCode 200.
+// amount, goal, title, ownerName and currency, is not returned as a
+// jar: the error wraps an [*APIError] with StatusCode 200.
 func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) {
 	if longJarID == "" {
 		return nil, ErrEmptyJarID
@@ -378,7 +378,7 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("jar: decode response: %w", err)
 	}
-	if err := requireJarField(body, "jarId", "amount", "goal"); err != nil {
+	if err := requireJarField(body, "jarId", "amount", "goal", "title", "ownerName", "currency"); err != nil {
 		return nil, err
 	}
 	return &out, nil
