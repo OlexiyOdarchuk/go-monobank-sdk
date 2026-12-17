@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,7 +59,7 @@ type fakeBank struct {
 	statusBody  string
 }
 
-func (f *fakeBank) serve(t *testing.T, statusPath string) *Client {
+func (f *fakeBank) serve(t *testing.T, statusPath string, extra ...func(*http.Client) monobank.Option) *Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -82,11 +83,15 @@ func (f *fakeBank) serve(t *testing.T, statusPath string) *Client {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	cli := New(
+	opts := []monobank.Option{
 		monobank.WithBaseURL(srv.URL),
 		monobank.WithHTTPClient(srv.Client()),
 		monobank.WithRetry(2, time.Millisecond, time.Millisecond),
-	)
+	}
+	for _, o := range extra {
+		opts = append(opts, o(srv.Client()))
+	}
+	cli := New(opts...)
 	t.Cleanup(func() { _ = cli.Close() })
 
 	return cli
@@ -189,6 +194,70 @@ func TestDelete_retried5xxIsKept(t *testing.T) {
 			err := tc.call(context.Background(), cli)
 			assertStatusError(t, err, http.StatusBadGateway)
 			assert.Equal(t, 0, f.statusCalls)
+		})
+	}
+}
+
+// readBody reads the request body through GetBody, as a body-logging
+// hook or doer does.
+func readBody(r *http.Request) {
+	if r.GetBody != nil {
+		if b, err := r.GetBody(); err == nil {
+			_, _ = io.Copy(io.Discard, b)
+			_ = b.Close()
+		}
+	}
+}
+
+// getBodyDoer reads the body through GetBody before sending, as a
+// body-logging doer or one that follows a 307 does.
+type getBodyDoer struct{ next *http.Client }
+
+func (d getBodyDoer) Do(r *http.Request) (*http.Response, error) {
+	readBody(r)
+
+	return d.next.Do(r)
+}
+
+// A 4xx on the only attempt stays the bank's answer whatever else
+// touches the request: a caller's hook or doer that calls GetBody does
+// not make it a repeated attempt.
+func TestDelete_first4xxWithGetBodyReaders(t *testing.T) {
+	for _, tc := range deleteCases {
+		for name, opt := range map[string]func(*http.Client) monobank.Option{
+			"hook": func(*http.Client) monobank.Option { return monobank.WithRequestHook(readBody) },
+			"doer": func(hc *http.Client) monobank.Option { return monobank.WithHTTPDoer(getBodyDoer{hc}) },
+		} {
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				f := &fakeBank{deletes: []int{http.StatusBadRequest}, statusCode: http.StatusOK, statusBody: tc.done}
+				cli := f.serve(t, tc.statusPath, opt)
+
+				err := tc.call(context.Background(), cli)
+				assertStatusError(t, err, http.StatusBadRequest)
+				assert.Equal(t, 1, f.deleteCalls)
+				assert.Equal(t, 0, f.statusCalls)
+			})
+		}
+	}
+}
+
+// The attempt counter composes with a request hook the caller
+// installed: both run, and a retried 4xx is still checked.
+func TestDelete_retried4xxWithCallerHook(t *testing.T) {
+	for _, tc := range deleteCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var hookCalls atomic.Int32
+			f := &fakeBank{
+				deletes:    []int{http.StatusBadGateway, http.StatusBadRequest},
+				statusCode: http.StatusOK, statusBody: tc.done,
+			}
+			cli := f.serve(t, tc.statusPath, func(*http.Client) monobank.Option {
+				return monobank.WithRequestHook(func(*http.Request) { hookCalls.Add(1) })
+			})
+
+			require.NoError(t, tc.call(context.Background(), cli))
+			// Two DELETEs and one status read.
+			assert.Equal(t, int32(3), hookCalls.Load(), "the caller's hook still runs on every attempt")
 		})
 	}
 }

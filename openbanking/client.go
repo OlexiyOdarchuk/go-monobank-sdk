@@ -95,7 +95,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -223,7 +222,12 @@ func New(opts ...monobank.Option) *Client {
 		monobank.WithAuth(RequestIDAuth{}),
 	}
 
-	return &Client{c: monobank.New(append(base, opts...)...)}
+	cl := &Client{c: monobank.New(append(base, opts...)...)}
+	// Chained after the options, so a hook from WithRequestHook still
+	// runs, first. See countAttempt.
+	cl.c.ChainRequestHook(countAttempt)
+
+	return cl
 }
 
 // NewMTLS returns a [Client] aimed at [BaseURLProduction] that presents
@@ -369,22 +373,28 @@ func badPathSegment(s string) bool {
 	return s == "" || s == "." || s == ".."
 }
 
-// sendCounted sends req through c.c.Do and reports whether it took more
-// than one attempt. Client.Do resets the body through GetBody before
-// every attempt, so counting those calls counts the attempts; a body
-// the transport rewinds to send again on a new connection counts too,
-// as it should, since the first send may have reached the bank.
+// attemptsKey keys the per-call attempt counter in a request's
+// context.
+type attemptsKey struct{}
+
+// countAttempt is the request hook [New] chains after the caller's
+// own. Client.Do calls the hook once per attempt, right before the
+// request is sent, so it counts sends; a caller's hook or doer that
+// reads the body does not. Every way the count can go wrong leaves it
+// too low (a context replaced by one not derived from it, a resend
+// inside the transport), and a low count only keeps a 4xx an error
+// without reading the status back.
+func countAttempt(r *http.Request) {
+	if n, ok := r.Context().Value(attemptsKey{}).(*atomic.Int32); ok {
+		n.Add(1)
+	}
+}
+
+// sendCounted sends req through c.c.Do and reports whether it was sent
+// more than once.
 func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
 	var attempts atomic.Int32
-	getBody := req.GetBody
-	req.GetBody = func() (io.ReadCloser, error) {
-		attempts.Add(1)
-		if getBody == nil {
-			return http.NoBody, nil
-		}
-
-		return getBody()
-	}
+	req = req.WithContext(context.WithValue(req.Context(), attemptsKey{}, &attempts))
 	err = c.c.Do(req, nil, expected...)
 
 	return attempts.Load() > 1, err
