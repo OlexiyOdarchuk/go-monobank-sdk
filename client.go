@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -225,6 +226,10 @@ type Client struct {
 	logger *slog.Logger
 	onReq  func(*http.Request)
 	onResp func(*http.Response, error)
+
+	// acquiring is what the options of package acquiring set. Only that
+	// package reads it, through package acquiringopt.
+	acquiring acquiringopt.Settings
 }
 
 // ChainRequestHook composes fn on top of the client's existing

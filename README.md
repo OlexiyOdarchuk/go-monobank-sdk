@@ -677,6 +677,34 @@ sentinels дозволяють security-телеметрії розрізнят�
   провайдер ключа падає) — 503, і Mono повторить доставку. Кожен
   відхилений POST іде в `OnError` (без тіла).
 
+### `acquiring` — тестовий токен
+
+Тестовий токен еквайрингу видає https://api.monobank.ua/. Хост і шляхи ті
+самі, гроші не списуються. За самим токеном SDK не бачить, що він тестовий,
+тож режим оголошуєте ви:
+
+```go
+cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TEST_TOKEN"),
+    acquiring.WithMode(acquiring.ModeTest))
+
+_, err := cli.SplitReceivers(ctx)
+errors.Is(err, acquiring.ErrTestMode) // true, запит не надсилався
+```
+
+Запити до банку в обох режимах однакові. Клієнт у `ModeTest` лише не
+надсилає:
+
+| Виклик | Чому | Як дозволити |
+|---|---|---|
+| `SplitReceivers`, `SplitReceiverByID` | за повідомленнями розробників, split на тестовому токені не вимикається, і кожен наступний рахунок вимагає `basketOrder` | `acquiring.WithSplitOnTestToken()`, з токеном, якого не шкода |
+| `CreateInvoice`, `PaymentDirect`, `SyncPayment`, `WalletPayment` з `SplitReceiverID` у будь-якому рядку кошика | те саме | те саме |
+| `Receipt` | monobank не підтримує квитанції з тестовим токеном | ніяк; замокайте через `monobanktest` або перевірте на бойовому токені |
+
+Звичайні рахунки, зокрема з `basketOrder` без split, надсилаються. Режим
+повертає `cli.Mode()`, його видно при друку клієнта через `fmt` і в записах
+`monobank.WithLogger` (`mode=test`). Бойовий токен, оголошений як
+`ModeTest`, списує справжні гроші.
+
 ### `acquiring` — серверні helper-и та звірка
 
 Поверх самих ендпоінтів еквайринг має батарейки для типових production-задач:

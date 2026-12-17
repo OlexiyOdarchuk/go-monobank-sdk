@@ -53,8 +53,12 @@ type SplitReceiverDetails struct {
 
 // SplitReceivers returns the list of recipients for payment
 // splitting (submerchants). Only available to merchants whose
-// split scheme has been configured.
+// split scheme has been configured. A client in [ModeTest] refuses the
+// call; see [ErrTestMode].
 func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
+	if err := c.guardSplit("SplitReceivers"); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/split-receiver/list", http.NoBody)
 	if err != nil {
@@ -69,10 +73,14 @@ func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
 
 // SplitReceiverByID returns one split receiver by its id. The docs
 // say it returns the receiver in any status. An unknown id is a 404
-// ([IsNotFound]).
+// ([IsNotFound]). A client in [ModeTest] refuses the call; see
+// [ErrTestMode].
 //
 // https://monobank.ua/api-docs/acquiring/methods/split/get--api--merchant--split-receiver--get-by-id
 func (c *Client) SplitReceiverByID(ctx context.Context, splitReceiverID string) (*SplitReceiverDetails, error) {
+	if err := c.guardSplit("SplitReceiverByID"); err != nil {
+		return nil, err
+	}
 	if splitReceiverID == "" {
 		return nil, ErrEmptyID
 	}

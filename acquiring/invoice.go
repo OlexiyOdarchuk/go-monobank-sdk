@@ -26,11 +26,15 @@ var ErrInvalidAmount = errors.New("acquiring: invalid amount")
 // CreateInvoice creates a new invoice and returns its id and the URL
 // to show the client (Mono's checkout page). PaymentType selects the
 // scenario: PaymentDebit captures immediately, PaymentHold
-// authorizes followed by [Client.FinalizeInvoice].
+// authorizes followed by [Client.FinalizeInvoice]. A client in
+// [ModeTest] refuses a basket with split lines; see [ErrTestMode].
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := c.guardSplitLines("CreateInvoice", in.MerchantPaymInfo); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -311,7 +315,8 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 
 // Receipt returns the base64-encoded PDF receipt for an invoice. If
 // email is non-empty, the bank also sends a copy by email. The docs
-// note that this method does not work with a test token.
+// note that this method does not work with a test token, and a client
+// in [ModeTest] refuses the call; see [ErrTestMode].
 //
 // With an email the request is sent once, without the client's
 // automatic retries: it is a GET, but it makes the bank send a letter,
@@ -323,6 +328,9 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // acceptable. Without an email the call is retried as usual.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--receipt
 func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*ReceiptResponse, error) {
+	if err := c.guardReceipt(); err != nil {
+		return nil, err
+	}
 	if invoiceID == "" {
 		return nil, ErrEmptyID
 	}
@@ -350,11 +358,15 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // PaymentDirect charges a card by its raw details (raw PAN/exp/CVV).
 // CAUTION: requires PCI DSS certification — your environment must
 // be allowed to handle card data. If not, use [Client.CreateInvoice]
-// (where Mono collects the card data for you).
+// (where Mono collects the card data for you). A client in [ModeTest]
+// refuses a basket with split lines; see [ErrTestMode].
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := c.guardSplitLines("PaymentDirect", in.MerchantPaymInfo); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -379,7 +391,8 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // crypto-container (DPAN token, ECI, cryptogram) — see
 // [ApplePayPayload]. The current Apple Pay and Google Pay guides send
 // the raw encrypted token through [Client.WalletPayment] instead
-// (AToken / GToken).
+// (AToken / GToken). A client in [ModeTest] refuses a basket with split
+// lines; see [ErrTestMode].
 //
 // Described only in the older ReDoc spec: monobank.ua/api-docs has
 // no page for this endpoint.
@@ -387,6 +400,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := c.guardSplitLines("SyncPayment", in.MerchantPaymInfo); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
