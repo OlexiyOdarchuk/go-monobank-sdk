@@ -104,6 +104,9 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // not mean that nothing happened. Its absence does not mean that
 // either: a request that timed out or got a 5xx may have been carried
 // out as well. The methods that change an order say what to do then.
+//
+// [ParseCallback] wraps it too, for an incoming callback body that does
+// not decode or has no order_id or no state.
 var ErrIncompleteResponse = errors.New("installment: incomplete response")
 
 // MaxJSONResponseBytes caps the JSON response size for installment
@@ -362,11 +365,22 @@ func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 // typed counterpart to [Client.VerifyCallback] — verify the signature
 // first, then parse. Kept a free function (no client state needed) so
 // it composes with any transport.
+//
+// A body that does not decode, or has no order_id or no state, is
+// [ErrIncompleteResponse].
 func ParseCallback(body []byte) (*OrderStateInfo, error) {
 	var info OrderStateInfo
 	if err := json.Unmarshal(body, &info); err != nil {
-		return nil, fmt.Errorf("installment: parse callback: %w", err)
+		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, err)
 	}
+	// {} and null decode without an error and leave info empty.
+	if info.OrderID == "" {
+		return nil, fmt.Errorf("%w: callback has no order_id", ErrIncompleteResponse)
+	}
+	if info.State == "" {
+		return nil, fmt.Errorf("%w: callback has no state", ErrIncompleteResponse)
+	}
+
 	return &info, nil
 }
 
