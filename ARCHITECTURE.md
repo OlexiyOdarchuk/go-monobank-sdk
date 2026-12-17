@@ -23,6 +23,7 @@ openbanking            PSD2 (client certificate)                             mon
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
 jar                    public jar lookups, own HTTP client                   internal
 webhook                personal webhooks                                     bank, internal
+webhook/relay          relay/1 event filter (shared with monobank-rs)        internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/keylock       per-key lock that serializes webhook deliveries       -
@@ -232,6 +233,15 @@ better than a second payment. An error when recording after the function succeed
 reported and still answered with 200; the handler then remembers the key in memory, so
 this process does not run the function for it again, while other processes and a
 restarted one only see the store.
+
+`webhook/relay` holds the filter of the webhook relay protocol `relay/1`, which
+monobank-rs implements too; both must select the same events. It reads JSON token by token
+into a tree that keeps repeated keys, because `encoding/json` matches names without regard
+to case, keeps the last of two equal keys, reads `null` into a pointer as "unset" and takes
+`-0` for an `int64`, and the protocol refuses all four; it also refuses a lone UTF-16
+surrogate escape such as `\ud800`, which `encoding/json` reads as U+FFFD. A filter is matched against the raw
+event body, not `bank.Transaction`, which cannot tell an absent field from its zero value:
+an event without a field the filter tests does not match it. Forwarding is not there yet.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
