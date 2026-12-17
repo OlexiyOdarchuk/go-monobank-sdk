@@ -4,9 +4,25 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
+
+// ErrInvalidWebHook is returned by [Client.SetWebHook] when a non-empty
+// address cannot be parsed, is not an absolute http(s) URL with a host,
+// or contains userinfo or a fragment. The error text does not contain
+// the address.
+var ErrInvalidWebHook = errors.New("corporate: invalid webhook address")
+
+// ErrInsecureWebHook is returned by [Client.SetWebHook] when the
+// address is http:// on a host that is not loopback: the statement
+// events of every client of the service would travel to it in plain
+// text. The error text does not contain the address.
+// [Client.AllowInsecureCallback] does not lift this check.
+var ErrInsecureWebHook = errors.New("corporate: webhook address must be https for non-loopback hosts")
 
 // Settings is the payload of /personal/corp/settings: the profile of
 // the company registered with Mono. Permission is the list of
@@ -55,6 +71,12 @@ type webhookRequest struct {
 // map it back to the client. An empty uri deletes the webhook, for all
 // of those clients at once.
 //
+// A non-empty uri must be https, or http on localhost or a loopback IP,
+// without userinfo or a fragment. Otherwise nothing is sent and the
+// error matches [ErrInsecureWebHook] (http on another host) or
+// [ErrInvalidWebHook]. Neither error contains the uri, whose path may
+// hold a secret.
+//
 // Per the spec the bank first sends the address a test POST without a
 // body, with a timeout of 5 s. The call fails if that request cannot be
 // completed (a connection error or a timeout), so the endpoint must
@@ -63,6 +85,9 @@ type webhookRequest struct {
 // Like [Client.GetSettings], the call has no X-Request-Id.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1webhook/post
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
+	if err := webhookurl.Check(uri, ErrInvalidWebHook, ErrInsecureWebHook); err != nil {
+		return err
+	}
 	body, err := json.Marshal(webhookRequest{WebHookURL: uri})
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
