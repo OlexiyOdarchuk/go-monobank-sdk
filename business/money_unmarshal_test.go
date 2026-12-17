@@ -2,6 +2,7 @@ package business_test
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
 func TestStatementItem_propagatesCurrencyString(t *testing.T) {
@@ -55,4 +57,31 @@ func TestBalancePoint_Money(t *testing.T) {
 	m := bp.Money(currency.USD)
 	assert.Equal(t, int64(4250), m.Minor)
 	assert.Equal(t, currency.USD, m.Code)
+}
+
+func TestBalanceMoney_rounding(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		balance float64
+		code    currency.Code
+		want    int64
+	}{
+		{"half up", 1.005, currency.UAH, 101},
+		{"negative half", -1.005, currency.UAH, -101},
+		{"half on three decimals", 1.0005, currency.KWD, 1001},
+		{"half on no decimals", -12.5, currency.JPY, -13},
+		{"too large", 1e300, currency.UAH, math.MaxInt64},
+		{"too small", -1e300, currency.UAH, math.MinInt64},
+		{"+Inf", math.Inf(1), currency.UAH, math.MaxInt64},
+		{"-Inf", math.Inf(-1), currency.UAH, math.MinInt64},
+		{"NaN", math.NaN(), currency.UAH, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := money.New(tc.want, tc.code)
+			account := business.Account{Currency: int(tc.code), Balance: tc.balance}
+			assert.Equal(t, want, account.BalanceMoney(), "Account.BalanceMoney")
+			point := business.BalancePoint{Balance: tc.balance}
+			assert.Equal(t, want, point.Money(tc.code), "BalancePoint.Money")
+		})
+	}
 }
