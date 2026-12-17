@@ -273,10 +273,13 @@ dedupKey := inv.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // off: modifiedDate is when the invoice changed, not when it was sent.
 ```
 
-Covered scenarios: one-shot debit, auth-then-capture (hold + finalize),
+Covered scenarios: one-shot debit, auth-then-capture (hold +
+`FinalizeInvoice`; a partial capture with `FinalizeInvoicePartial`),
 recurrent payments via tokenized cards, scheduled subscriptions
 (`SubscriptionCreate/Edit/Remove/Status/List/Payments`), QR cashboxes,
-refunds, fiscal receipts, statement export for reconciliation, direct PAN
+refunds (full with `CancelInvoice`, partial with `CancelInvoicePartial`;
+both `*Partial` methods return `ErrInvalidAmount` for an amount of 0 and
+send nothing), fiscal receipts, statement export for reconciliation, direct PAN
 flows (for merchants in PCI DSS scope), monopay button
 (`MonoPayKeyImport/Delete/List`), split payments (`SplitReceivers`),
 T2P terminals (`Terminals`, `T2PPaymentStatus`), POS transaction

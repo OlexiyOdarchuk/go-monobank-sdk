@@ -49,9 +49,9 @@ func TestFinalizeInvoice_negativeAmountNotSent(t *testing.T) {
 }
 
 // A zero Amount still leaves the field off the wire: for cancel the
-// docs define that as a full refund. Whether zero should be refused
-// instead is open in #62; this pins today's behavior so a change to it
-// is deliberate.
+// docs define that as a full refund. The maintainer kept this (#103)
+// and added CancelInvoicePartial, which refuses zero; this pins
+// CancelInvoice's behavior so a change to it is deliberate.
 func TestCancelInvoice_zeroAmountOmitted(t *testing.T) {
 	srv := monobanktest.NewServer(t)
 	var body string
