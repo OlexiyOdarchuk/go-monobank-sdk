@@ -73,3 +73,53 @@ func ExampleClient_VerifyCallback() {
 			callback.OrderID, callback.State, callback.OrderSubState)
 	})
 }
+
+// A ready handler does the same: it verifies the signature over the raw
+// body, parses it and passes it to OnEvent. OnEvent here only records the
+// order for a worker, which confirms it with the bank before the goods
+// are handed over; the callback is answered at once.
+func ExampleNewCallbackHandler() {
+	cli, err := installment.New(
+		os.Getenv("CHAST_STORE_ID"),
+		os.Getenv("CHAST_SECRET"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	toConfirm := make(chan string, 100)
+	h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
+		Client: cli,
+		OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
+			if info.OrderSubState != installment.SubWaitingForStoreConfirm {
+				return nil
+			}
+			select {
+			case toConfirm <- info.OrderID:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+		OnError: func(err error) { log.Print(err) },
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	http.Handle("POST /installment/callback", h)
+
+	go func() {
+		for orderID := range toConfirm {
+			// The bank's answer, not the callback, says whether the order
+			// is now active.
+			state, err := cli.ConfirmOrder(context.Background(), orderID)
+			if err != nil {
+				log.Print(err)
+				continue
+			}
+			if state.State.IsSuccess() {
+				log.Printf("order %s is active: hand over the goods", orderID)
+			}
+		}
+	}()
+}

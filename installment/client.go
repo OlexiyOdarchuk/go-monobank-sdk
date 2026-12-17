@@ -311,11 +311,16 @@ func (c *Client) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogVa
 // key returns the HMAC key: the secret of a Client built by [New], or
 // [randomKey] for any other Client, including a nil one.
 func (c *Client) key() []byte {
-	if c == nil || c.secret == nil || *c.secret == "" {
+	if !c.hasSecret() {
 		return randomKey()
 	}
 
 	return []byte(*c.secret)
+}
+
+// hasSecret reports whether c was built by [New], with a store secret.
+func (c *Client) hasSecret() bool {
+	return c != nil && c.secret != nil && *c.secret != ""
 }
 
 // randomKey is the key of a Client that has no secret. It is generated
@@ -382,7 +387,7 @@ func (c *Client) Sign(body []byte) string {
 func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 	// The mismatch sentinel is wrapped too, so callers that reject only
 	// on the documented sentinels still reject here.
-	if c == nil || c.secret == nil || *c.secret == "" {
+	if !c.hasSecret() {
 		return fmt.Errorf("%w: %w", ErrCallbackSignatureMismatch, ErrEmptySecret)
 	}
 	const wantLen = 44 // base64.StdEncoding.EncodedLen(sha256.Size)
