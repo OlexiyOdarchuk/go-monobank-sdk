@@ -1,6 +1,6 @@
 {
   "corp-api": {
-    "sha256": "9ce4a10e32ac64ef6273202c8463a6fcb1ff47b106ea64c8a81b94a74493c633",
+    "sha256": "8e40cedf44673d3c258361d8aa2f35eb219010dae307acde668cdcef20be29f2",
     "version": ""
   },
   "personal": {
@@ -12,8 +12,8 @@
     "version": "v2410"
   },
   "corporate": {
-    "sha256": "28c3a19ab5c548f111e22396dc4083bc547deac335fc2d50dc62ab743e889bd7",
-    "version": "v260831"
+    "sha256": "c3e7e84fa8e2c02a7ad43efd42348fc12cade1cd69ed9c30ea6aa4c00c2451e6",
+    "version": "v261113"
   },
   "openbanking": {
     "sha256": "5fa6ae01c2bd08a8c590cfc6e3e69fe2e206598f14bbf783f098f351c3af4f12",

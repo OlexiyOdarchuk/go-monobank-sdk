@@ -9,6 +9,12 @@
 
 ### Fixed
 
+- **`scripts/check-spec-drift.py` читає corporate-специфікацію з
+  `https://api.monobank.ua/docs/corporate.json`:** сторінка
+  `corporate.html` більше не містить специфікації у вигляді стану ReDoc,
+  і скрипт завершувався помилкою. Відбитки corporate (v261113) і corp-api
+  у `testdata/spec-checksums.json` оновлено після звірки пакетів
+  `corporate` і `business` з новими специфікаціями.
 - **`money.ParseMajor` для рядка з двома крапками (`"1.2.3"`) повертає
   `is not a valid amount`,** а не `has more than 2 fractional digits`.
   `currency.Parse("+980")` більше не приймає код зі знаком: цифровий код
