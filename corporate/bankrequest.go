@@ -15,6 +15,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 )
 
 // Errors of [VerifyBankSignature] and [BankRequestHandler].
@@ -102,9 +103,8 @@ const statementItemType = "StatementItem"
 const DefaultBankRequestMaxBodyBytes = 1 << 20
 
 // defaultBankRequestEventTimeout is [BankRequestOptions.EventTimeout]
-// when it is not set. The bank's first retry comes right away, so no
-// value keeps it from overlapping OnRequest; 30 s keeps that clear of the
-// retry 60 s later.
+// when it is not set. The bank's first retry comes right away and waits
+// for OnRequest; 30 s keeps OnRequest clear of the retry 60 s later.
 const defaultBankRequestEventTimeout = 30 * time.Second
 
 // BankRequestOptions configures [NewBankRequestHandler].
@@ -145,9 +145,14 @@ type BankRequestOptions struct {
 	// … ON CONFLICT DO NOTHING or Redis SET NX, and act only if this
 	// request took it; do not check first and record after. The bank's
 	// first retry comes right away, after a 5 s timeout, and OnRequest is
-	// not stopped when that request ends (see EventTimeout), so a retry
-	// can run alongside the first OnRequest for the same event. The
-	// handler does not serialize them.
+	// not stopped when that request ends (see EventTimeout). Within this
+	// handler, deliveries of an event with the same statementItem.id run
+	// OnRequest one at a time: the retry waits for the first to return,
+	// and if its own request ends first, it is answered 503 (and OnError
+	// is called), so the bank delivers it again later. Other bodies, and
+	// an event without statementItem.id, are not serialized. This does
+	// not extend across processes: with several replicas, two of them can
+	// run OnRequest for the same event at once.
 	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnRequest func(ctx context.Context, body []byte) error
@@ -185,21 +190,24 @@ type BankRequestOptions struct {
 	// when the request does: the bank stops waiting after 5 s, and a slow
 	// database write in OnRequest still finishes. The bank retries a
 	// failed event right away, after 60 s and after 600 s, so the first
-	// retry can arrive while OnRequest still runs for the same event:
-	// take the dedup key atomically (see OnRequest). Keep EventTimeout
-	// below 60 s, so the second retry does not overlap too. The timeout
-	// only ends the context: an OnRequest that ignores ctx runs on.
+	// retry can arrive while OnRequest still runs for the same event; it
+	// then waits (see OnRequest). Keep EventTimeout below 60 s, so the
+	// second retry finds the first OnRequest finished. The timeout only
+	// ends the context: an OnRequest that ignores ctx runs on.
 	//
 	// The handler answers after OnRequest returns. http.Server.Shutdown
 	// waits for it, so give Shutdown's context more than EventTimeout to
 	// let requests finish; a server WriteTimeout or the bank hanging up
-	// only means the answer does not arrive.
+	// only means the answer does not arrive. A retry still waiting for
+	// the first delivery waits on its own request and gets 503 when that
+	// ends.
 	EventTimeout time.Duration
 
 	// OnError is optional. It receives every rejected request (with
 	// one of the errors of [VerifyBankSignature], a key-fetch error or
-	// *http.MaxBytesError) and errors from OnRequest. The errors never
-	// include the body.
+	// *http.MaxBytesError), a retry that stopped waiting for the first
+	// delivery (with its request's context error) and errors from
+	// OnRequest. The errors never include the body.
 	OnError func(err error)
 
 	// MaxBodyBytes caps the request body; 0 or less means
@@ -234,6 +242,8 @@ var (
 //   - body over the limit → 413;
 //   - an event on an account outside [BankRequestOptions.Accounts] →
 //     200 without OnRequest;
+//   - a retry of an event whose request ends while it waits for the
+//     first delivery's OnRequest → 503 without OnRequest;
 //   - OnRequest returned an error → 500; otherwise 200.
 //
 // A POST with an empty body gets 200 without a signature check and
@@ -251,6 +261,10 @@ type BankRequestHandler struct {
 	// every event.
 	accounts map[string]struct{}
 	keys     keycache.Cache[bank.ServerKey]
+	// inflight serializes deliveries of an event with the same
+	// statementItem.id, so a retry does not run OnRequest alongside the
+	// first delivery.
+	inflight keylock.Map
 }
 
 // NewBankRequestHandler validates opts and returns a handler.
@@ -309,25 +323,40 @@ func accountSet(ids []string) (map[string]struct{}, error) {
 	return set, nil
 }
 
-// otherAccount reports whether body is a StatementItem event on an
-// account outside h.accounts. Only that type is filtered: a monoKEP
-// callback, a body that is not JSON, or an event type added later, which
-// may have no data.account, is the caller's to judge, as without
-// Accounts.
-func (h *BankRequestHandler) otherAccount(body []byte) bool {
-	if h.accounts == nil {
-		return false
-	}
+// parseEvent reads data.account and data.statementItem.id of a
+// StatementItem event; ok is false for any other body. Only that type is
+// filtered and serialized: a monoKEP callback, a body that is not JSON,
+// or an event type added later, which may have no data.account, is the
+// caller's to judge, as without Accounts.
+func parseEvent(body []byte) (account, id string, ok bool) {
 	var ev struct {
 		Type string `json:"type"`
 		Data struct {
-			Account string `json:"account"`
+			Account       string          `json:"account"`
+			StatementItem json.RawMessage `json:"statementItem"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(body, &ev) != nil || ev.Type != statementItemType {
+		return "", "", false
+	}
+	// Read on its own, so an item of an unexpected shape still leaves the
+	// account to filter by; such an event is only not serialized.
+	var item struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(ev.Data.StatementItem, &item) == nil {
+		id = item.ID
+	}
+
+	return ev.Data.Account, id, true
+}
+
+// otherAccount reports whether account is outside h.accounts.
+func (h *BankRequestHandler) otherAccount(account string) bool {
+	if h.accounts == nil {
 		return false
 	}
-	_, ok := h.accounts[ev.Data.Account]
+	_, ok := h.accounts[account]
 
 	return !ok
 }
@@ -391,13 +420,35 @@ func (h *BankRequestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.otherAccount(body) {
+	account, id, isEvent := parseEvent(body)
+	if isEvent && h.otherAccount(account) {
 		if h.opts.OnOtherAccount != nil {
 			h.opts.OnOtherAccount(r.Context(), body)
 		}
 		w.WriteHeader(http.StatusOK)
 
 		return
+	}
+
+	h.deliver(w, r, id, body)
+}
+
+// deliver runs OnRequest for a verified body. Deliveries of an event
+// with the same statementItem.id (id is "" for any other body) run one
+// at a time within this handler: a retry that arrives while OnRequest
+// still runs for the first waits on its own request's context and gets
+// 503 when that ends, so the bank delivers it again.
+func (h *BankRequestHandler) deliver(w http.ResponseWriter, r *http.Request, id string, body []byte) {
+	if id != "" {
+		unlock, err := h.inflight.Lock(r.Context(), id)
+		if err != nil {
+			h.reportError(fmt.Errorf("corporate: wait for a concurrent delivery of the same event: %w", err))
+			http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)
+
+			return
+		}
+		// Deferred so a panicking OnRequest still releases the id.
+		defer unlock()
 	}
 
 	timeout := h.opts.EventTimeout
