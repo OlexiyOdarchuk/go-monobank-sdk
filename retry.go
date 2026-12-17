@@ -194,10 +194,10 @@ func (e *transientStatus) Unwrap() error { return e.cause }
 const maxRetryAfter = 24 * time.Hour
 
 // parseRetryAfter parses a Retry-After header value per RFC 7231 §7.1.3.
-// Without Retry-After it falls back to X-Rate-Limit-Retry-After-Seconds,
-// which corp-api sends on 429 instead. Returns the duration the client
-// should wait. Special cases:
-//   - header missing or unparseable → [noRetryAfter] (-1)
+// If Retry-After is missing or unparseable it falls back to
+// X-Rate-Limit-Retry-After-Seconds, which corp-api sends on 429 instead.
+// Returns the duration the client should wait. Special cases:
+//   - both headers missing or unparseable → [noRetryAfter] (-1)
 //   - explicit "0" or HTTP-date in the past → 0 (retry immediately)
 //   - any positive value → that value, clamped to [maxRetryAfter]
 //
@@ -206,14 +206,21 @@ const maxRetryAfter = 24 * time.Hour
 // when it said "retry now". The 24-hour ceiling protects against a
 // malicious or misconfigured proxy returning a multi-day wait.
 func parseRetryAfter(h http.Header) time.Duration {
-	v := strings.TrimSpace(h.Get("Retry-After"))
-	if v == "" {
-		v = strings.TrimSpace(h.Get("X-Rate-Limit-Retry-After-Seconds"))
+	if d := parseRetryHint(h.Get("Retry-After")); d != noRetryAfter {
+		return d
 	}
+
+	return parseRetryHint(h.Get("X-Rate-Limit-Retry-After-Seconds"))
+}
+
+// parseRetryHint parses the value of one header for [parseRetryAfter].
+func parseRetryHint(v string) time.Duration {
+	v = strings.TrimSpace(v)
 	if v == "" {
 		return noRetryAfter
 	}
-	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
+	secs, err := strconv.Atoi(v)
+	if err == nil && secs >= 0 {
 		// Clamp in seconds, before the multiply. time.Duration(secs) *
 		// time.Second overflows int64 past ~9.2e9 seconds and wraps
 		// negative, which a post-multiply ceiling check silently misses:
@@ -223,6 +230,11 @@ func parseRetryAfter(h http.Header) time.Duration {
 			return maxRetryAfter
 		}
 		return time.Duration(secs) * time.Second
+	}
+	// Atoi returns ErrRange as soon as the value overflows, without
+	// reading the rest of the string, so the digits are checked here.
+	if errors.Is(err, strconv.ErrRange) && strings.Trim(strings.TrimPrefix(v, "+"), "0123456789") == "" {
+		return maxRetryAfter
 	}
 	if t, err := http.ParseTime(v); err == nil {
 		if d := time.Until(t); d > 0 {
