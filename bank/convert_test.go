@@ -271,6 +271,34 @@ func TestConvert_nonFiniteRate(t *testing.T) {
 	}
 }
 
+func TestConvert_negativeRate(t *testing.T) {
+	const usd, uah = currency.USD, currency.UAH
+	cases := []struct {
+		name  string
+		rates Rates
+		in    money.Money
+		to    currency.Code
+	}{
+		{"buy", Rates{{CurrencyCodeA: 840, CurrencyCodeB: 980, RateBuy: -41.5, RateSell: 42}}, money.New(100, usd), uah},
+		{"sell", Rates{{CurrencyCodeA: 840, CurrencyCodeB: 980, RateBuy: 41.5, RateSell: -42}}, money.New(4200, uah), usd},
+		{"cross, multiply", crossRate(usd, uah, -41.5), money.New(100, usd), uah},
+		{"cross, divide", crossRate(usd, uah, -41.5), money.New(4150, uah), usd},
+		{"negative amount", crossRate(usd, uah, -41.5), money.New(-100, usd), uah},
+		{"zero amount", crossRate(usd, uah, -41.5), money.New(0, usd), uah},
+		{"max amount", crossRate(usd, uah, -1), money.New(math.MaxInt64, usd), uah},
+		{"min amount", crossRate(usd, uah, -1), money.New(math.MinInt64, usd), uah},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out, err := c.rates.Convert(c.in, c.to)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, ErrNoRate)
+			assert.NotErrorIs(t, err, money.ErrOverflow)
+			assert.Zero(t, out)
+		})
+	}
+}
+
 func TestConvert_emptyInput(t *testing.T) {
 	_, err := Rates(nil).Convert(money.New(100, currency.USD), currency.UAH)
 	require.ErrorIs(t, err, ErrNoRate)

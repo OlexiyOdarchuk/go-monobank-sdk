@@ -63,8 +63,8 @@ var ErrNoRate = errors.New("bank: no rate for the requested currency pair")
 // JPY at 0.2766 UAH is 27660 kopecks.
 //
 // If the pair is absent, returns [ErrNoRate]. If the result does not
-// fit in int64, returns an error that wraps [money.ErrOverflow]. A NaN
-// or infinite rate is an error as well.
+// fit in int64, returns an error that wraps [money.ErrOverflow]. A
+// negative, NaN or infinite rate is an error as well.
 func (rs Rates) Convert(amount money.Money, to currency.Code) (money.Money, error) {
 	if amount.Code == to {
 		return amount, nil
@@ -108,6 +108,9 @@ func (rs Rates) Convert(amount money.Money, to currency.Code) (money.Money, erro
 func convertAt(amount money.Money, to currency.Code, rate float64, divide bool) (money.Money, error) {
 	if math.IsNaN(rate) || math.IsInf(rate, 0) {
 		return money.Money{}, fmt.Errorf("bank: rate %v for %s → %s is not a finite number", rate, amount.Code, to)
+	}
+	if rate < 0 {
+		return money.Money{}, fmt.Errorf("bank: rate %v for %s → %s is negative", rate, amount.Code, to)
 	}
 
 	// The shortest decimal form is the number the bank sent. Neither the
