@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -306,14 +308,25 @@ func (c *Client) GoString() string { return c.String() }
 // Format prints the masked form of [Client.String] for every verb.
 func (c *Client) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
-// key returns the HMAC key, or nil for a Client not built by [New].
+// key returns the HMAC key: the secret of a Client built by [New], or
+// [randomKey] for any other Client, including a nil one.
 func (c *Client) key() []byte {
-	if c.secret == nil {
-		return nil
+	if c == nil || c.secret == nil || *c.secret == "" {
+		return randomKey()
 	}
 
 	return []byte(*c.secret)
 }
+
+// randomKey is the key of a Client that has no secret. It is generated
+// once per process and never leaves it, so its signatures match no
+// store's secret and the bank rejects them.
+var randomKey = sync.OnceValue(func() []byte {
+	k := make([]byte, sha256.BlockSize)
+	_, _ = rand.Read(k) // never returns an error; crashes the program if it cannot read
+
+	return k
+})
 
 // Sign computes base64(HMAC-SHA256(body, secret)). Exported for
 // tests and for verifying incoming callback requests (the signature
@@ -332,6 +345,10 @@ func (c *Client) key() []byte {
 // whole documented callback body; no nonce or timestamp is
 // documented — because two requests with identical bodies produce
 // identical signatures.
+//
+// Sign needs the secret, so only a client created by [New] signs with
+// it. Any other client, including a nil one or a zero value, signs with
+// a random key generated once per process.
 func (c *Client) Sign(body []byte) string {
 	mac := hmac.New(sha256.New, c.key())
 	mac.Write(body)

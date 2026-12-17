@@ -533,6 +533,11 @@
   через `installment.New`.** Клієнт без секрету (`nil`, нульове значення,
   `new(installment.Client)`) відхиляє кожен callback з помилкою, яка
   відповідає і `ErrCallbackSignatureMismatch`, і `ErrEmptySecret`.
+- **`installment.Client.Sign` на клієнті без секрету підписує випадковим
+  ключем.** Клієнт, створений не через `installment.New` (`nil`, нульове
+  значення, `new(installment.Client)`), підписує ключем, який генерується
+  один раз за запуск програми; `nil`-клієнт підписує так само. Підпис
+  клієнта з `New` не змінився.
 
 - **`installment.ParseCallback` не приймає неповний callback.** Раніше
   `{}`, `null` і тіло без `order_id` чи `state` розбиралися без помилки в
