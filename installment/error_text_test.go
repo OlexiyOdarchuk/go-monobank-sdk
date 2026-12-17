@@ -51,24 +51,32 @@ func TestNewInsecureBaseURLErrorMasksURL(t *testing.T) {
 	assert.Contains(t, err.Error(), "http://inst.example/***")
 }
 
-func TestTransportErrorMasksBaseURL(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	host := strings.TrimPrefix(srv.URL, "http://")
-	srv.Close() // connection refused from now on
-	base := "http://" + baseUser + ":" + basePass + "@" + host + "/" + basePrefix
+// refuseConn fails every request the way dialing a closed port does. It
+// opens no socket: the port of a closed httptest.Server can be taken by
+// another test's server before the request is sent.
+var refuseConn = roundTripFunc(func(*http.Request) (*http.Response, error) {
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+})
 
-	c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(base))
+func TestTransportErrorMasksBaseURL(t *testing.T) {
+	const host = "inst.example"
+	base := "https://" + baseUser + ":" + basePass + "@" + host + "/" + basePrefix
+
+	c, err := installment.New(testStoreID, testSecret,
+		installment.WithBaseURL(base),
+		installment.WithHTTPClient(&http.Client{Transport: refuseConn}),
+	)
 	require.NoError(t, err)
 
 	_, err = c.OrderState(context.Background(), "order-1")
 	assertBaseURLMasked(t, err)
-	assert.Contains(t, err.Error(), "http://"+host+"/***/api/order/state")
+	assert.Contains(t, err.Error(), "https://"+host+"/***/api/order/state")
 	var opErr *net.OpError
 	assert.ErrorAs(t, err, &opErr, "the cause stays reachable")
 
 	_, err = c.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "order-1"})
 	assertBaseURLMasked(t, err)
-	assert.Contains(t, err.Error(), "http://"+host+"/***/api/order/guarantee/letter")
+	assert.Contains(t, err.Error(), "https://"+host+"/***/api/order/guarantee/letter")
 	assert.ErrorAs(t, err, &opErr, "the cause stays reachable")
 }
 
