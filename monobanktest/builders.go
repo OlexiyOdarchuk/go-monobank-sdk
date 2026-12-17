@@ -17,6 +17,66 @@ func (s *Server) WithClientInfo(info *bank.ClientInfo) *Server {
 	return s
 }
 
+// WithClientInfoWithoutBalances is [Server.WithClientInfo] for accounts
+// that come without balance and creditLimit, as the corporate API lists
+// them with the permissions "S" or "F" alone. Both fields are left out
+// of every account, those of managed clients included, whatever their
+// values in info, so the decoded accounts have [bank.Account.HasBalance]
+// and [bank.Account.HasCreditLimit] false. Jars keep their balance.
+func (s *Server) WithClientInfoWithoutBalances(info *bank.ClientInfo) *Server {
+	s.Handle(http.MethodGet, "/personal/client-info", ResponderFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Built per request: like WithClientInfo, it serves info as it
+		// is at the time of the call.
+		JSON(withoutBalances(info)).RespondHTTP(w, r)
+	}))
+	return s
+}
+
+// The *WithoutBalances types encode like the bank types they embed,
+// except for the fields declared here: these hide the embedded fields
+// with the same JSON names.
+type accountWithoutBalances struct {
+	bank.Account
+	Balance     *struct{} `json:"balance,omitempty"`
+	CreditLimit *struct{} `json:"creditLimit,omitempty"`
+}
+
+type managedClientWithoutBalances struct {
+	bank.ManagedClient
+	Accounts []accountWithoutBalances `json:"accounts"`
+}
+
+type clientInfoWithoutBalances struct {
+	bank.ClientInfo
+	Accounts       []accountWithoutBalances       `json:"accounts"`
+	ManagedClients []managedClientWithoutBalances `json:"managedClients,omitempty"`
+}
+
+func withoutBalances(info *bank.ClientInfo) any {
+	if info == nil {
+		return info
+	}
+	out := clientInfoWithoutBalances{ClientInfo: *info, Accounts: accountsWithoutBalances(info.Accounts)}
+	for _, m := range info.ManagedClients {
+		out.ManagedClients = append(out.ManagedClients, managedClientWithoutBalances{
+			ManagedClient: m,
+			Accounts:      accountsWithoutBalances(m.Accounts),
+		})
+	}
+	return out
+}
+
+func accountsWithoutBalances(accounts bank.Accounts) []accountWithoutBalances {
+	if accounts == nil {
+		return nil
+	}
+	out := make([]accountWithoutBalances, len(accounts))
+	for i, a := range accounts {
+		out[i] = accountWithoutBalances{Account: a}
+	}
+	return out
+}
+
 // WithRates binds the response of GET /bank/currency to the given
 // list of rates. Use with bank.Client.Rates or as a source for
 // [bank.Rates.Convert] in tests.
