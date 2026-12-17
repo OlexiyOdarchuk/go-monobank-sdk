@@ -830,7 +830,6 @@
   `corporate.ErrEmptyAuthMaker` має префікс пакета:**
   `business: request body is nil`, `corporate: request body is nil` і
   `corporate: authMaker is nil`. `errors.Is` працює, як і раніше.
-
 - **Повторений `DELETE` більше не перетворює успіх на 404.** З
   увімкненими повторами (`WithRetry`) перша спроба могла видалити
   ресурс, а проксі відповісти 502 чи 504; повтор отримував 404, і
