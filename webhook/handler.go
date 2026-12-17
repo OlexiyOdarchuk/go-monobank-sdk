@@ -57,6 +57,13 @@ type Options struct {
 	// payload. If it returns a non-nil error, the handler responds
 	// 500 and Mono retries delivery; nil → 200 (ack).
 	//
+	// A valid signature says that the event comes from monobank. Whether
+	// the event concerns you is a separate check, and the handler does
+	// not make it: before acting on an event (crediting a balance,
+	// marking an order paid), check that Data.AccountID is one of the
+	// account or jar ids you expect events for, and return nil without
+	// acting on any other.
+	//
 	// OnEvent runs synchronously inside the HTTP request, and the spec
 	// gives the whole response 5 s ("Якщо сервіс користувача не
 	// відповість протягом 5с…"). Hand slow work off to a queue.

@@ -143,11 +143,16 @@ import (
 
 func main() {
     keys := bank.New() // KeyProvider — тягне публічний ключ /bank/sync і кешує
+    // id рахунків і банок із client-info, події яких треба обробляти.
+    mine := map[string]bool{"id-вашого-рахунку": true}
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
         Keys:  keys,
         Dedup: webhook.NewMemoryDeduper(1024),
         OnEvent: func(_ context.Context, e *webhook.Response) error {
+            if !mine[e.Data.AccountID] {
+                return nil // подія не про ваш рахунок
+            }
             t := e.Data.Transaction
             // Сума у валюті операції; валюта рахунку — в client-info.
             log.Printf("%s · %s · %s",
@@ -180,6 +185,11 @@ func main() {
 - парсить payload у типізований `Response`,
 - консультується з `Deduper`, щоб Mono-ретраї не виконали ваш callback двічі,
 - повертає 200/400/401/405/413/500/503 відповідно до результату.
+
+Правильний підпис означає, що подію сформував monobank. Чи вона про ваш
+рахунок, `Handler` не перевіряє: звірте `e.Data.AccountID` зі своїми рахунками
+й банками (jars), перш ніж зараховувати гроші чи позначати замовлення
+оплаченим. На чужу подію поверніть `nil`, щоб банк не повторював доставку.
 
 ## Швидкий старт: Corporate API (ECDSA)
 
@@ -857,7 +867,7 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 | `examples/webhook` | HTTP-сервер з ECDSA-верифікацією і дедупом |
 
 Кожен — `go run ./examples/<name>` з відповідною env-змінною (`MONO_TOKEN`,
-`MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`, `LONG_JAR_ID` тощо).
+`MONO_ACCOUNT_IDS`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`, `LONG_JAR_ID` тощо).
 
 ## Документація
 
