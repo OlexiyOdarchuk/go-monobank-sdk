@@ -23,7 +23,7 @@ openbanking            PSD2 (client certificate)                             mon
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
 jar                    public jar lookups, own HTTP client                   internal
 webhook                personal webhooks                                     bank, internal
-webhook/relay          relay/1 event filter (shared with monobank-rs)        internal
+webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/keylock       per-key lock that serializes webhook deliveries       -
@@ -242,7 +242,25 @@ to case, keeps the last of two equal keys, reads `null` into a pointer as "unset
 `-0` for an `int64`, and the protocol refuses all four; it also refuses a lone UTF-16
 surrogate escape such as `\ud800`, which `encoding/json` reads as U+FFFD. A filter is matched against the raw
 event body, not `bank.Transaction`, which cannot tell an absent field from its zero value:
-an event without a field the filter tests does not match it. Forwarding is not there yet.
+an event without a field the filter tests does not match it. Of the body only `type`,
+`data`, `account`, `statementItem`, `amount`, `currencyCode`, `mcc` and `hold` are read, as
+monobank-rs reads them; a key that is absent, of another JSON type, out of range or repeated
+in its object fails only the filters that test it, and a body without the string `type`
+`StatementItem` passes only the empty filter.
+
+The relay is an option of the handler, not a wrapper around it: `webhook.Options.Relay`
+is a two-method interface (`Stopping`, `Forward`) declared in `webhook`, which `relay.New`
+implements, so `webhook` does not import `relay` and the signature is checked once. The
+handler calls `Forward` after the signature and the age check (`MaxEventAge`, 24 h with a
+relay), with a deduper after the id is claimed, and before the caller's function; an
+error from it releases the claim and is answered 500 (503 while stopping), so the bank
+delivers the event again. A signed body `Parse` refuses is given to `Forward` too and then
+answered 400 as before. `Forward` never waits for a target: it reads client-info (the
+account rule) until 3 s after the delivery arrived at most, checks its own record of
+relayed events (`relay|` plus the dedup key, in memory and optionally in a
+`ContextDeduper`), serialized per key with `internal/keylock`, and queues the event. A
+repeat of an event already queued, such as the bank's redelivery after a failed
+`OnEvent`, is not queued again.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
@@ -256,6 +274,19 @@ again, but only a limited number of times:
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a
   delivery that arrives late fails it on every attempt; its godoc recommends leaving it
   off.
+
+## Background work
+
+The SDK starts no goroutines of its own, with one opt-in exception: `relay.Relay`. A
+target with deliveries queued or due has one worker goroutine, plus one per delivery in
+flight (at most 4); a target with nothing left has none, so an idle relay has no
+goroutines. Retries wait in the worker, at most 600 s. `Relay.Shutdown(ctx)` sets the stop
+flag under a lock that `Forward` read-holds from its stop check to its last enqueue, so
+an event is either queued before the workers drain or refused with 503; it then waits
+for the workers until `ctx` ends, cancels the attempts in flight if it does, closes the
+idle connections of the relay's own HTTP client, and counts what was not sent as
+dropped. When it returns, no goroutine of the relay is left. `http.Server.Shutdown` does
+not wait for them, so the relay is stopped first.
 
 ## Staying true to the API
 

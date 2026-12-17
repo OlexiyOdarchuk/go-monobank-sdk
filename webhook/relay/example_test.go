@@ -1,11 +1,19 @@
 package relay_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook/relay"
 )
 
@@ -53,4 +61,52 @@ func ExampleFilter_UnmarshalJSON() {
 	// relay: bad filter: unknown field "directon"
 	// relay: bad filter: the filter has a key more than once
 	// <nil> 2 false
+}
+
+func ExampleNew() {
+	ctx := context.Background()
+	minDonation := int64(100_00)
+	r, err := relay.New(relay.Options{
+		// Only events of the owner's own accounts and jars. A client of
+		// its own: it shares the token's client-info limit, not a limiter.
+		Owner: personal.New(os.Getenv("MONO_TOKEN")),
+		Targets: []relay.Target{
+			// Money in, to the budget app.
+			{URL: "https://budget.example/mono/hook-secret", Filter: relay.Filter{Direction: relay.Credit}},
+			// Donations of 100 UAH or more to the charity event's jar, to the
+			// program that sends a ticket for each.
+			{
+				URL:           "http://tickets:8080/hook",
+				AllowInsecure: true, // a container network
+				Filter: relay.Filter{
+					Accounts:  []string{os.Getenv("EVENT_JAR_ID")},
+					Direction: relay.Credit,
+					MinAmount: &minDonation,
+				},
+			},
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	h, err := webhook.NewHandler(ctx, webhook.Options{
+		Keys:    bank.New(),
+		Dedup:   webhook.NewMemoryDeduper(10_000),
+		Relay:   r,
+		OnEvent: func(context.Context, *webhook.Response) error { return nil },
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := &http.Server{Addr: ":8443", Handler: h, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.ListenAndServe() }()
+
+	// When the program stops: the relay first (the bank gets 503 and
+	// delivers again later), then the server.
+	stop, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := r.Shutdown(stop); err != nil {
+		log.Print(err)
+	}
+	_ = srv.Shutdown(stop)
 }

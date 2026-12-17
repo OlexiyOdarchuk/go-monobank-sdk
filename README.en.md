@@ -65,6 +65,7 @@ go-monobank-sdk/
 │                   consents, accounts, payments; mTLS-only auth (QWAC)
 ├── jar/            public jars: /bank/jar/{id} + send.monobank.ua/api/handler
 ├── webhook/        Verify, Parse, http.Handler, Deduper for personal webhook
+│   └── relay/      forwarding events to other programs (relay/1) + Filter
 ├── monobanktest/   fake monobank server + builders for testing
 ├── money/          typed Money + currency-aware arithmetic
 ├── currency/       ISO 4217 numeric code + alpha-3 name
@@ -699,6 +700,51 @@ Other useful sentinel errors:
   after `Warm`, or while the key provider fails) the answer is 503 and
   Mono retries. Every rejected POST is reported to `OnError`, without
   the body.
+- `Options.MaxEventAge` — an event older than this (by
+  `statementItem.time`) gets 200 and goes nowhere (`ErrEventTooOld` in
+  `OnError`). Off by default; 24 h with `Options.Relay`.
+
+### `webhook/relay` — forwarding events to other programs
+
+monobank keeps one webhook per token, and one account often has several
+programs. `relay.New` forwards every verified event to URLs set in code,
+each with its own filter (protocol `relay/1`, shared with monobank-rs):
+
+```go
+r, err := relay.New(relay.Options{
+    Owner: personal.New(token), // only events of the owner's accounts and jars
+    Targets: []relay.Target{
+        {URL: "https://budget.example/mono/<secret>", Filter: relay.Filter{Direction: relay.Credit}},
+        {URL: "http://tickets:8080/hook", AllowInsecure: true}, // a charity event ticket for a donation
+    },
+})
+h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
+// When stopping, before http.Server.Shutdown:
+err = r.Shutdown(ctxWithDeadline)
+```
+
+- A target gets the bank's request unchanged: the body byte for byte,
+  `X-Sign` and `X-Key-Id`. Any receiver that checks the bank's signature
+  works as a target unchanged; it takes the bank's key from
+  `api.monobank.ua`, never from the relay.
+- The bank's answer does not wait for targets. Retries 60 and 600 s after
+  a network error, a timeout (5 s), 408, 429 or 5xx; up to 4 deliveries
+  at once and 1024 queued per target; no redirects, no proxies from the
+  environment. The queue is in memory.
+- Only events of the owner's accounts and jars (from client-info through
+  `Owner`, at most once a minute) and of the ids in `Accounts` are
+  forwarded; `AnyAccount` forwards all. When client-info cannot be read,
+  the event gets 200 but is not forwarded, and the bank will not repeat
+  it: to miss nothing, list the owner's ids in `Accounts`. Give `Owner` a
+  client of its own, without a rate limiter shared with your program.
+- The bank's redelivery after a failed `OnEvent` is not forwarded again
+  (a record in memory and, optionally, in `Options.Record`).
+  `X-Mono-Relay-Hops` keeps relays from looping (at most 4).
+- `Shutdown(ctx)` stops accepting (503, the bank retries later) and waits
+  for the queue until `ctx`'s deadline. It is the one place in the SDK
+  that starts goroutines of its own.
+- Targets see the personal data of the events their filter lets through:
+  tell whoever runs them.
 
 ### `acquiring` — test token
 

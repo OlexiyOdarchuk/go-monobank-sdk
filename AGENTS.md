@@ -29,7 +29,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `openbanking/` | Open Banking (PSD2) over mTLS. |
 | `jar/` | Public jar lookups. Has its own HTTP client. |
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
-| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs). So far only the event filter. |
+| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter and forwarding to targets set in code. The only package that starts goroutines. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
 | `internal/` | Shared by the `webhook`, `acquiring` and `corporate` handlers: key cache (`keycache`), per-key lock (`keylock`). Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Access for `acquiring`'s own options to the root client (`acquiringopt`). |
