@@ -16,10 +16,12 @@ import (
 // is passed.
 var ErrNilRequest = errors.New("request body is nil")
 
-// ErrInvalidAmount is returned by [Client.CancelInvoice] and
-// [Client.FinalizeInvoice], before any request is sent, when Amount is
-// negative. Nothing was refunded or captured.
-var ErrInvalidAmount = errors.New("acquiring: amount must not be negative")
+// ErrInvalidAmount is returned before any request is sent, so nothing
+// was refunded or captured: by [Client.CancelInvoice] and
+// [Client.FinalizeInvoice] when Amount is negative, and by
+// [Client.CancelInvoicePartial] and [Client.FinalizeInvoicePartial]
+// when Amount is zero or negative.
+var ErrInvalidAmount = errors.New("acquiring: invalid amount")
 
 // CreateInvoice creates a new invoice and returns its id and the URL
 // to show the client (Mono's checkout page). PaymentType selects the
@@ -73,15 +75,15 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 	return &out, nil
 }
 
-// CancelInvoice cancels (or partially refunds) a paid invoice. Pass
-// Amount < the original amount for a partial refund. A zero Amount is
-// left off the wire, which the docs define as a full refund: when you
-// compute a partial amount, check that it is positive before the call,
-// or a bug that yields 0 refunds everything. ExtRef is optional on the
-// wire, but set a unique one on every refund: it is the only way to
-// find this refund in the CancelList of [Client.InvoiceStatus]. The
-// bank documents no deduplication by ExtRef, so sending the same
-// request twice can refund twice.
+// CancelInvoice refunds a paid invoice in full: leave Amount zero, and
+// it stays off the wire, which the docs define as a full refund. For a
+// partial refund use [Client.CancelInvoicePartial], which refuses a
+// zero amount; here a bug that computes a partial amount of 0 refunds
+// everything. ExtRef is optional on the wire, but set a unique one on
+// every refund: it is the only way to find this refund in the
+// CancelList of [Client.InvoiceStatus]. The bank documents no
+// deduplication by ExtRef, so sending the same request twice can
+// refund twice.
 //
 // What each outcome means:
 //   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
@@ -126,13 +128,14 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 	return &out, nil
 }
 
-// FinalizeInvoice finalizes (captures) a hold invoice — captures the
-// previously authorized amount. You may pass Amount less than the
-// original — only that amount is then captured from the card, the
-// remainder of the authorized funds is released (partial
-// finalization). The current docs mark Amount as required; see
-// [FinalizeRequest.Amount]. Items are needed for fiscalization when
-// the finalized amount differs from the original payment.
+// FinalizeInvoice finalizes (captures) a hold invoice in full: it
+// captures the previously authorized amount. For a partial capture,
+// where the rest of the authorized funds is released, use
+// [Client.FinalizeInvoicePartial], which refuses a zero amount instead
+// of leaving it off the wire. The current docs mark Amount as
+// required; see [FinalizeRequest.Amount]. Items are needed for
+// fiscalization when the finalized amount differs from the original
+// payment.
 //
 // What each outcome means:
 //   - [ErrNilRequest] or [ErrInvalidAmount] (a negative Amount):
@@ -171,6 +174,87 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 		return nil, err
 	}
 	return &out, nil
+}
+
+// CancelInvoicePartial refunds part of a paid invoice: exactly
+// in.Amount, in minor units. Unlike [Client.CancelInvoice], it never
+// leaves the amount off the wire, so it cannot turn into a full refund:
+// a zero or negative Amount returns [ErrInvalidAmount] and nothing is
+// sent. It calls the same endpoint as CancelInvoice, and the same rules
+// apply: set a unique ExtRef on every refund, since the bank documents
+// no deduplication by it; for a split-scheme invoice give Items with
+// SplitReceiverID (see [CancelItem]).
+//
+// What each outcome means:
+//   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or
+//     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
+//   - any other result: as for [Client.CancelInvoice], including what
+//     to do after a timeout or a 5xx.
+//
+// https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
+func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequest) (*CancelResponse, error) {
+	if in == nil {
+		return nil, ErrNilRequest
+	}
+	if in.InvoiceID == "" {
+		return nil, ErrEmptyID
+	}
+	if in.Amount <= 0 {
+		return nil, fmt.Errorf("%w: a partial refund needs a positive amount, got %d", ErrInvalidAmount, in.Amount)
+	}
+	var out CancelResponse
+	if err := c.postJSON(ctx, "/api/merchant/invoice/cancel", in, &out); err != nil {
+		return nil, err
+	}
+
+	return &out, nil
+}
+
+// FinalizeInvoicePartial captures part of a hold: exactly in.Amount, in
+// minor units, and the bank releases the rest of the authorized funds.
+// Unlike [Client.FinalizeInvoice], it never leaves the amount off the
+// wire: a zero or negative Amount returns [ErrInvalidAmount] and
+// nothing is sent. Give Items for fiscalization when the captured
+// amount differs from the original payment.
+//
+// What each outcome means:
+//   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or
+//     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
+//   - any other result: as for [Client.FinalizeInvoice], including
+//     what to do after a timeout or a 5xx.
+//
+// https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
+func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalizeRequest) (*FinalizeResponse, error) {
+	if in == nil {
+		return nil, ErrNilRequest
+	}
+	if in.InvoiceID == "" {
+		return nil, ErrEmptyID
+	}
+	if in.Amount <= 0 {
+		return nil, fmt.Errorf("%w: a partial capture needs a positive amount, got %d", ErrInvalidAmount, in.Amount)
+	}
+	var out FinalizeResponse
+	if err := c.postJSON(ctx, "/api/merchant/invoice/finalize", in, &out); err != nil {
+		return nil, err
+	}
+
+	return &out, nil
+}
+
+// postJSON sends in as the JSON body of a POST to path and decodes the
+// 200 response into out.
+func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+
+	return c.c.Do(req, out, http.StatusOK)
 }
 
 // RemoveInvoice invalidates an unpaid invoice. After that the

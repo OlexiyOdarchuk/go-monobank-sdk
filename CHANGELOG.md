@@ -334,6 +334,15 @@
 
 ### Added
 
+- **`acquiring.Client.CancelInvoicePartial` і `FinalizeInvoicePartial`**
+  — часткове повернення і часткове списання холду. Сума обовʼязкова
+  (`PartialCancelRequest.Amount`, `PartialFinalizeRequest.Amount`): на 0
+  або відʼємну суму метод повертає `ErrInvalidAmount` і нічого не
+  надсилає, тож помилка в розрахунку суми не перетворюється на повне
+  повернення чи списання. `CancelInvoice` і `FinalizeInvoice` не
+  змінилися: нульовий `Amount`, як і раніше, не надсилається, і для
+  `cancel` це повне повернення. **Увага:** методи додано в інтерфейс
+  `acquiring.API`, тож власні реалізації (моки) треба доповнити.
 - **`Handler.Warm(ctx)` / `WebhookHandler.Warm(ctx)`** завантажують
   ключ, якщо його ще нема, і повертають помилку отримання; якщо ключ
   уже є, нічого не роблять. Пауза після невдалої спроби на `Warm` не

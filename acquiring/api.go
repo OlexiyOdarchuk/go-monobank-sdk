@@ -24,6 +24,8 @@ type API interface {
 	InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceStatusResponse, error)
 	CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelResponse, error)
 	FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*FinalizeResponse, error)
+	CancelInvoicePartial(ctx context.Context, in *PartialCancelRequest) (*CancelResponse, error)
+	FinalizeInvoicePartial(ctx context.Context, in *PartialFinalizeRequest) (*FinalizeResponse, error)
 	RemoveInvoice(ctx context.Context, invoiceID string) error
 	FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCheck, error)
 	Receipt(ctx context.Context, invoiceID, email string) (*ReceiptResponse, error)

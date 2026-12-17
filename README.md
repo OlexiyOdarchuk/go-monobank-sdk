@@ -274,9 +274,12 @@ dedupKey := inv.InvoiceID + "|" + hex.EncodeToString(sum[:])
 ```
 
 Покриті сценарії: одношагова оплата (debit), auth-then-capture (hold +
-finalize), рекурент через токенізовані картки, регулярні платежі
+`FinalizeInvoice`; часткове списання холду — `FinalizeInvoicePartial`),
+рекурент через токенізовані картки, регулярні платежі
 (`SubscriptionCreate/Edit/Remove/Status/List/Payments`), QR-каси,
-повернення, фіскальні чеки, період-виписка для звірки, прямі PAN-потоки
+повернення (повне — `CancelInvoice`, часткове — `CancelInvoicePartial`;
+обидва `*Partial` на суму 0 повертають `ErrInvalidAmount` і нічого не
+надсилають), фіскальні чеки, період-виписка для звірки, прямі PAN-потоки
 (для мерчантів з PCI DSS scope), monopay-кнопка (`MonoPayKeyImport/Delete/List`),
 розщеплення платежів (`SplitReceivers`), T2P-термінали (`Terminals`,
 `T2PPaymentStatus`), повернення за POS-транзакцією
