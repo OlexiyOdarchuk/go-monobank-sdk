@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +12,23 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
 )
+
+func TestSignerLogValueMasksCompanyLikeName(t *testing.T) {
+	s := fmtSignerValue()
+	s.Company = "ТОВ Приклад"
+
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "v", s)
+	var rec struct {
+		V struct {
+			Company string `json:"company"`
+		} `json:"v"`
+	}
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), buf.String())
+	assert.Equal(t, "Т"+strings.Repeat("*", 10), rec.V.Company)
+
+	assert.NotContains(t, printedAll(s), "Приклад")
+}
 
 // A list used to be a []slog.Value, which the JSON handler wrote as
 // [{}]: nothing leaked, but nothing was logged either.
@@ -45,7 +63,7 @@ func TestLists_LogValueUnderEveryHandler(t *testing.T) {
 	} {
 		check := func(t *testing.T, out string) {
 			t.Helper()
-			for _, s := range []string{"Шевченко", fmtTIN, fmtEDRPOU, fmtSignature, fmtCert, "Директор", "secret-path"} {
+			for _, s := range []string{"Шевченко", "Приклад", fmtTIN, fmtEDRPOU, fmtSignature, fmtCert, "Директор", "secret-path"} {
 				assert.NotContains(t, out, s)
 			}
 		}

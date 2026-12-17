@@ -18,7 +18,8 @@ import (
 
 // LogValue implements [slog.LogValuer]. The tax number, the company
 // code and the certificate serial identify the signer and are hidden;
-// the signature is logged as its length.
+// the name and the company are masked; the signature is logged as its
+// length.
 func (s Signer) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("name", redact.Name(s.Name)),
@@ -27,7 +28,7 @@ func (s Signer) LogValue() slog.Value {
 		slog.Int("signatureLen", len(s.Signature)),
 		slog.String("date", s.Date),
 		slog.String("edrpou", redact.ID(s.EDRPOU)),
-		slog.String("company", s.Company),
+		slog.String("company", redact.Name(s.Company)),
 		slog.Bool("postSet", s.Post != ""),
 	)
 }
