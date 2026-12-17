@@ -422,6 +422,12 @@
 
 ### Fixed
 
+- **`installment.ParseCallback` не приймає неповний callback.** Раніше
+  `{}`, `null` і тіло без `order_id` чи `state` розбиралися без помилки в
+  `OrderStateInfo` з порожніми полями. Тепер таке тіло, як і JSON, який
+  не розбирається, — помилка, що обгортає
+  `installment.ErrIncompleteResponse`.
+
 - **`bank.ManagedClient` приймає `tin` і як рядок, і як число.**
   Специфікація описує `managedClients[].tin` як рядок, але в прикладі
   дає число `1234567890`; раніше таке число ламало розбір усього
