@@ -32,9 +32,10 @@
 // of access logs; if it leaks, set a new one with
 // personal.Client.SetWebHook.
 //
-// Do not filter events by the accounts listed in client-info: events
-// also arrive for accounts that are not listed there, such as a card
-// somebody shared with you.
+// To receive only some accounts' events, list them in
+// [Options.Accounts]. Take the ids from client-info, and add the ones it
+// does not list: events also arrive for a card somebody shared with you
+// and for some jars.
 //
 // When an event should trigger something of its own, check what that
 // depends on. For a charity event where a donation gets a ticket, that
