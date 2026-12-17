@@ -3,6 +3,7 @@ package corporate
 import (
 	"context"
 	"net/http"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -61,4 +62,25 @@ func TestRegistrationFailed_isNotTerminalState(t *testing.T) {
 	// FAILED belongs to the registration answer, not to an application;
 	// Register never hands it to a poller.
 	assert.False(t, RegistrationFailed.IsTerminal())
+}
+
+// The spec takes a logo of up to 200 KB. A larger one is refused before
+// the signed request goes out. The sizes are literal, so that the test
+// also pins the value of MaxRegistrationLogoBytes.
+func TestRegister_logoSizeLimit(t *testing.T) {
+	var requests atomic.Int32
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"status":"Draft"}`))
+	})
+
+	out, err := c.Register(context.Background(), &RegistrationRequest{Logo: make([]byte, 200*1024)})
+	require.NoError(t, err)
+	assert.Equal(t, RegistrationDraft, out.Status)
+	assert.EqualValues(t, 1, requests.Load())
+
+	out, err = c.Register(context.Background(), &RegistrationRequest{Logo: make([]byte, 200*1024+1)})
+	require.ErrorIs(t, err, ErrLogoTooLarge)
+	assert.Nil(t, out)
+	assert.EqualValues(t, 1, requests.Load(), "an oversized logo must not be sent")
 }
