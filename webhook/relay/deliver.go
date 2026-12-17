@@ -1,0 +1,347 @@
+package relay
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"runtime/debug"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
+)
+
+const (
+	// deliveryTimeout bounds an attempt up to the target's status line,
+	// as the bank bounds its own webhooks.
+	deliveryTimeout = 5 * time.Second
+	// maxInFlight is how many deliveries to one target run at once.
+	maxInFlight = 4
+	// maxQueued is how many deliveries wait for one target; past it the
+	// oldest is dropped.
+	maxQueued = 1024
+	// answerLimit is how much of a target's answer is read and dropped.
+	answerLimit = 4 << 10
+)
+
+// retryDelays are the pauses before the second and the third attempt,
+// counted from the end of the one before: the bank's own timing.
+var retryDelays = [...]time.Duration{60 * time.Second, 600 * time.Second}
+
+// userAgent is "monobank-relay/<version of this module>".
+var userAgent = sync.OnceValue(func() string {
+	v := "(devel)"
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/OlexiyOdarchuk/go-monobank-sdk/v2" {
+				v = dep.Version
+				break
+			}
+		}
+	}
+
+	return "monobank-relay/" + v
+})
+
+// forward is one event to forward, shared by the targets that get it.
+type forward struct {
+	body  []byte
+	sign  string
+	keyID string
+	// hops is the value of HopsHeader to send: what came in plus one.
+	hops int
+}
+
+// job is a delivery of one event to one target.
+type job struct {
+	fwd       *forward
+	attempts  int
+	notBefore time.Time
+}
+
+// target is a static target with its queue.
+type target struct {
+	url    string
+	host   string
+	filter Filter
+	match  func(*webhook.Response) bool
+
+	mu        sync.Mutex
+	waiting   []*job // oldest first
+	inFlight  int
+	delivered uint64
+	dropped   uint64
+	// running is whether the target's worker goroutine is alive.
+	running bool
+	// wake tells the worker that something changed: a new job, an
+	// attempt that ended, Shutdown.
+	wake chan struct{}
+}
+
+func (t *target) signal() {
+	select {
+	case t.wake <- struct{}{}:
+	default:
+	}
+}
+
+// push queues j, dropping the oldest waiting job when the queue is full;
+// t.mu is held. It reports whether one was dropped.
+func (t *target) push(j *job) bool {
+	dropped := false
+	if len(t.waiting) >= maxQueued {
+		t.waiting[0] = nil
+		t.waiting = t.waiting[1:]
+		t.dropped++
+		dropped = true
+	}
+	t.waiting = append(t.waiting, j)
+
+	return dropped
+}
+
+// enqueue queues j for t and starts t's worker if it is not running.
+func (r *Relay) enqueue(t *target, j *job) {
+	t.mu.Lock()
+	dropped := t.push(j)
+	if !t.running {
+		t.running = true
+		r.wg.Add(1)
+		go r.run(t)
+	}
+	t.mu.Unlock()
+	t.signal()
+	if dropped {
+		r.reportError(fmt.Errorf("relay: the queue of the target at %s is full; its oldest delivery was dropped", t.host))
+	}
+}
+
+// run is the worker of one target: it starts due jobs, at most
+// maxInFlight at a time, and waits for retries. It ends when nothing is
+// queued or in flight, or, while stopping, when nothing left is due
+// before Shutdown stops waiting, or when Shutdown ran out of time.
+func (r *Relay) run(t *target) {
+	defer r.wg.Done()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for {
+		t.mu.Lock()
+		if r.ctx.Err() != nil {
+			// Shutdown ran out of time; it counts what is left.
+			t.running = false
+			t.mu.Unlock()
+
+			return
+		}
+		now := time.Now()
+		for t.inFlight < maxInFlight {
+			i := dueIndex(t.waiting, now)
+			if i < 0 {
+				break
+			}
+			j := t.waiting[i]
+			t.waiting = append(t.waiting[:i], t.waiting[i+1:]...)
+			t.inFlight++
+			r.wg.Add(1)
+			go r.attempt(t, j)
+		}
+		if t.inFlight == 0 && (len(t.waiting) == 0 || r.letsEnd(t.waiting)) {
+			t.running = false
+			t.mu.Unlock()
+
+			return
+		}
+		var next time.Time
+		if t.inFlight < maxInFlight {
+			next = earliest(t.waiting)
+		}
+		t.mu.Unlock()
+
+		var due <-chan time.Time
+		if !next.IsZero() {
+			d := time.Until(next)
+			if timer == nil {
+				timer = time.NewTimer(d)
+			} else {
+				timer.Reset(d)
+			}
+			due = timer.C
+		}
+		select {
+		case <-t.wake:
+		case <-due:
+		case <-r.ctx.Done():
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+	}
+}
+
+// letsEnd reports whether a worker may end with waiting left: Shutdown
+// has a deadline and none of them is due before it (those are dropped
+// then). Without a deadline Shutdown waits for every retry.
+func (r *Relay) letsEnd(waiting []*job) bool {
+	if !r.Stopping() {
+		return false
+	}
+	d := r.deadline.Load()
+	if d == nil {
+		return false
+	}
+	for _, j := range waiting {
+		if !j.notBefore.After(*d) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func dueIndex(waiting []*job, now time.Time) int {
+	for i, j := range waiting {
+		if !j.notBefore.After(now) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+func earliest(waiting []*job) time.Time {
+	var first time.Time
+	for _, j := range waiting {
+		if first.IsZero() || j.notBefore.Before(first) {
+			first = j.notBefore
+		}
+	}
+
+	return first
+}
+
+// attempt makes one attempt of j and records what came of it.
+func (r *Relay) attempt(t *target, j *job) {
+	defer r.wg.Done()
+	j.attempts++
+	o := r.send(r.ctx, t, j.fwd)
+	r.finish(t, j, o)
+}
+
+// finish records what came of an attempt: done, queued again for later,
+// or dropped.
+func (r *Relay) finish(t *target, j *job, o outcome) {
+	t.mu.Lock()
+	t.inFlight--
+	var report error
+	switch {
+	case o.kind == delivered:
+		t.delivered++
+	case o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil:
+		j.notBefore = time.Now().Add(retryDelays[j.attempts-1])
+		if t.push(j) {
+			report = fmt.Errorf("relay: the queue of the target at %s is full; its oldest delivery was dropped", t.host)
+		}
+	default:
+		t.dropped++
+		report = fmt.Errorf("relay: an event was dropped for the target at %s after %d attempts: %s",
+			t.host, j.attempts, o.reason)
+	}
+	t.mu.Unlock()
+	t.signal()
+	if report != nil {
+		r.reportError(report)
+	}
+}
+
+type outcomeKind int
+
+const (
+	delivered outcomeKind = iota + 1
+	// retry is worth another attempt: a network error, a timeout, 408,
+	// 429, 5xx.
+	retry
+	// refused is not: any other answer.
+	refused
+)
+
+// outcome is what came of one attempt. reason names what failed, never
+// anything from the target's URL or answer body.
+type outcome struct {
+	kind   outcomeKind
+	reason string
+}
+
+func classify(status int) outcome {
+	reason := "HTTP " + strconv.Itoa(status)
+	switch {
+	case status >= 200 && status < 300:
+		return outcome{kind: delivered}
+	case status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500:
+		return outcome{kind: retry, reason: reason}
+	default:
+		return outcome{kind: refused, reason: reason}
+	}
+}
+
+// newHTTPClient is the client of deliveries: no redirects, no proxies
+// from the environment, no Accept-Encoding of its own.
+func newHTTPClient() *http.Client {
+	var tr *http.Transport
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = dt.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.Proxy = nil
+	tr.DisableCompression = true
+
+	return &http.Client{
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// post makes one POST of the bank's request to t.
+func (r *Relay) post(ctx context.Context, t *target, f *forward) outcome {
+	// One deadline for the connection, TLS and the status line, and what
+	// is left of it for reading a little of the answer, so the
+	// connection can be reused.
+	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, bytes.NewReader(f.body))
+	if err != nil {
+		return outcome{kind: refused, reason: "the request could not be built"}
+	}
+	req.Header = http.Header{
+		"Content-Type": {"application/json"},
+		"User-Agent":   {userAgent()},
+		"X-Sign":       {f.sign},
+		HopsHeader:     {strconv.Itoa(f.hops)},
+	}
+	if f.keyID != "" {
+		req.Header["X-Key-Id"] = []string{f.keyID}
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		// The error names the URL: it is not reported.
+		if errors.Is(err, context.DeadlineExceeded) {
+			return outcome{kind: retry, reason: "timeout"}
+		}
+
+		return outcome{kind: retry, reason: "network error"}
+	}
+	_, _ = io.CopyN(io.Discard, resp.Body, answerLimit)
+	_ = resp.Body.Close()
+
+	return classify(resp.StatusCode)
+}

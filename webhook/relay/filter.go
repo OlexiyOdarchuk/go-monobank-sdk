@@ -1,13 +1,3 @@
-// Package relay holds the event filter of the webhook relay protocol
-// relay/1, shared with monobank-rs: which personal webhook events a
-// program behind a relay receives. Both SDKs select the same events with
-// the same filter.
-//
-// A [Filter] is written in code or read from JSON with
-// [Filter.UnmarshalJSON], which refuses what the protocol refuses: an
-// unknown field, a key that appears twice, null, a list with no values,
-// a value out of range. A typo therefore never widens what a program
-// receives.
 package relay
 
 import (

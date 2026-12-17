@@ -136,6 +136,28 @@ type Options struct {
 	// for logging / metrics.
 	OnError func(err error)
 
+	// Relay is optional. When set, the handler passes every verified new
+	// event to it (relay.New in the webhook/relay package forwards it to
+	// other programs), before OnEvent, OnUnknownType or OnOtherAccount;
+	// see [Relay] for when it is called and how its errors are answered.
+	// While the relay is stopping every POST is answered 503. Setting
+	// Relay turns the age check on: see MaxEventAge.
+	Relay Relay
+
+	// MaxEventAge, when above 0, makes the handler ignore events older
+	// than this by the time they carry (statementItem.time): answered
+	// 200, reported to OnError as [ErrEventTooOld], and given to neither
+	// the deduper, Relay nor the caller's functions. It keeps someone who
+	// captured a signed event from replaying it after the deduper forgot
+	// it. 0 or a negative value means no check, or [DefaultMaxEventAge]
+	// (24 h) when Relay is set. Keep the deduper's keys at least this
+	// long. An event that carries no time is not checked.
+	//
+	// The bank's own redeliveries come within about 11 minutes, so a
+	// handler behind a relay (which could replay what it forwards) can
+	// set this too.
+	MaxEventAge time.Duration
+
 	// Dedup is optional. When set, the handler consults it before
 	// OnEvent and skips duplicates (responding 200 so Mono stops
 	// retrying). Without a deduper, an event OnEvent processed
@@ -230,6 +252,10 @@ type Options struct {
 //     malformed body → 400; body too large → 413; an account outside
 //     [Options.Accounts] → 200 without OnEvent; OnEvent returned an
 //     error → 500; otherwise 200.
+//   - With [Options.Relay]: while the relay is stopping, every POST →
+//     503; an event older than [Options.MaxEventAge] → 200 and nothing
+//     else; the relay could not take the event → 500 (503 when it
+//     started stopping meanwhile).
 //
 // The key is loaded lazily: [NewHandler] does no network I/O, and the
 // first POST that needs the key fetches it (one fetch for concurrent
@@ -269,6 +295,8 @@ type Handler struct {
 	// accounts is the set from Options.Accounts; nil delivers every event.
 	accounts     map[string]struct{}
 	eventTimeout time.Duration
+	// maxEventAge is the age check; 0 is none.
+	maxEventAge time.Duration
 
 	keys keycache.Cache[bank.ServerKey]
 	// inflight serializes deliveries that share a transaction id, so
@@ -329,7 +357,13 @@ func NewHandler(_ context.Context, opts Options) (*Handler, error) {
 	if maxBody <= 0 {
 		maxBody = DefaultMaxBodyBytes
 	}
-	h := &Handler{opts: opts, maxBodyBytes: maxBody, accounts: accounts, eventTimeout: opts.EventTimeout}
+	h := &Handler{
+		opts:         opts,
+		maxBodyBytes: maxBody,
+		accounts:     accounts,
+		eventTimeout: opts.EventTimeout,
+		maxEventAge:  maxEventAge(&opts),
+	}
 	switch {
 	case opts.Dedup != nil:
 		h.dedup = recordOnly{legacyDeduper{opts.Dedup}}
@@ -429,6 +463,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Taken before anything else, so a key fetched from here on counts
 	// as fetched after this request arrived.
 	mark := h.keys.Mark()
+	arrived := time.Now()
+
+	if h.opts.Relay != nil && h.opts.Relay.Stopping() {
+		// The process is stopping: the bank delivers the event again,
+		// to the next instance, after 60 s.
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", ErrShuttingDown))
+		http.Error(w, "shutting down", http.StatusServiceUnavailable)
+
+		return
+	}
 
 	if h.opts.Keys == nil {
 		// A Handler{} built without NewHandler has nothing to verify
@@ -499,20 +543,40 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	event, err := Parse(body)
-	if errors.Is(err, ErrUnknownType) {
+	unknown := errors.Is(err, ErrUnknownType)
+	if err != nil && !unknown {
+		h.reportError(fmt.Errorf("parse webhook: %w", err))
+		http.Error(w, "malformed payload", http.StatusBadRequest)
+		return
+	}
+	if unknown {
+		event = nil
+	}
+	if h.tooOld(event, body) {
+		// 200: an error answer would only make the bank deliver it
+		// again, and a replay is not the bank's.
+		h.reportError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
+		w.WriteHeader(http.StatusOK)
+
+		return
+	}
+	if unknown {
+		if !h.relayDetached(w, r, nil, body, arrived) {
+			return
+		}
 		if h.opts.OnUnknownType != nil {
 			h.opts.OnUnknownType(r.Context(), body)
 		}
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	if err != nil {
-		h.reportError(fmt.Errorf("parse webhook: %w", err))
-		http.Error(w, "malformed payload", http.StatusBadRequest)
-		return
-	}
 	if h.accounts != nil {
 		if _, ok := h.accounts[event.Data.AccountID]; !ok {
+			// Accounts limits what OnEvent gets, not what the relay
+			// passes on: that has its own rule.
+			if !h.relayDetached(w, r, event, body, arrived) {
+				return
+			}
 			if h.opts.OnOtherAccount != nil {
 				h.opts.OnOtherAccount(r.Context(), event)
 			}
@@ -522,7 +586,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.deliver(w, r, event)
+	h.deliver(w, r, event, body, arrived)
+}
+
+// relayDetached is relay on a context of its own, for the events that do
+// not go through deliver.
+func (h *Handler) relayDetached(w http.ResponseWriter, r *http.Request, event *Response, body []byte,
+	arrived time.Time,
+) bool {
+	if h.opts.Relay == nil {
+		return true
+	}
+	ctx, cancel := h.eventContext(r)
+	defer cancel()
+
+	return h.relay(ctx, w, r, event, body, arrived)
 }
 
 // deliver runs OnEvent for a verified event, consulting the deduper
@@ -537,7 +615,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // bank gave up on stops waiting. From the deduper's check on it runs on
 // eventContext: once a delivery holds the id, the bank hanging up
 // cannot leave it claimed but neither completed nor released.
-func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Response) {
+func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) {
 	id := event.Data.Transaction.ID
 	dedup := h.dedup
 	if id == "" {
@@ -553,6 +631,9 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 	if dedup == nil {
 		ctx, cancel := h.eventContext(r)
 		defer cancel()
+		if !h.relay(ctx, w, r, event, body, arrived) {
+			return
+		}
 		if err := h.opts.OnEvent(ctx, event); err != nil {
 			h.reportError(fmt.Errorf("OnEvent: %w", err))
 			// Non-200 → Mono retries (after 60 s and 600 s, then
@@ -595,6 +676,12 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 			h.releaseClaim(ctx, dedup, id)
 		}
 	}()
+	// After the claim, so a delivery already processed is not passed on;
+	// a failure releases the claim (above), so the bank's redelivery is
+	// processed.
+	if !h.relay(ctx, w, r, event, body, arrived) {
+		return
+	}
 	if err = h.opts.OnEvent(ctx, event); err != nil {
 		h.reportError(fmt.Errorf("OnEvent: %w", err))
 		// Non-200 → Mono retries (after 60 s and 600 s, then disables

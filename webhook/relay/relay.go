@@ -1,0 +1,586 @@
+package relay
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
+)
+
+// HopsHeader counts the relays an event went through. Absent is 0; a
+// relay sends the value it got plus one, and does not relay an event
+// whose value is malformed or 4 or more.
+const HopsHeader = "X-Mono-Relay-Hops"
+
+const (
+	// maxHops is the hop limit: an event that has been through this many
+	// relays is processed but not relayed again.
+	maxHops = 4
+	// recordCapacity is how many relayed events the in-memory record
+	// keeps, as many as monobank-rs's default deduper.
+	recordCapacity = 10_000
+	// recordAddTimeout bounds Record.Add, as the handler bounds its own.
+	recordAddTimeout = 2 * time.Second
+)
+
+// Configuration errors of [New].
+var (
+	// ErrInvalidTarget indicates a target whose URL or filter cannot be
+	// used. The error names the target by its index, never by its URL.
+	ErrInvalidTarget = errors.New("relay: invalid target")
+	// ErrInvalidAccounts indicates targets with no way to tell whose
+	// events they get (none of Options.Owner, Options.Accounts and
+	// Options.AnyAccount), or an empty id in Options.Accounts.
+	ErrInvalidAccounts = errors.New("relay: invalid accounts")
+)
+
+// errInsecure marks a target URL that is plain http to another host.
+var errInsecure = errors.New("relay: insecure target")
+
+// Target is a program the relay forwards events to.
+//
+// [Target.LogValue] and [Target.Format] show only the URL's scheme and
+// host: the path of a webhook URL is often its secret.
+type Target struct {
+	// URL is where events are POSTed: an absolute https URL with a host,
+	// without user information or a fragment. Plain http is allowed to
+	// this machine (localhost, a loopback address), and to other hosts
+	// with AllowInsecure.
+	URL string
+	// Filter selects the events the target gets; the zero Filter passes
+	// all of them. It must pass [Filter.Validate].
+	Filter Filter
+	// Match, when set, must also return true for the target to get an
+	// event. It is called only for StatementItem events, inside the
+	// bank's 5 s: keep it quick. Events of other types never reach a
+	// target with Match.
+	Match func(*webhook.Response) bool
+	// AllowInsecure allows plain http to any host, such as a container
+	// network (http://budget:8080/hook). The events travel unencrypted.
+	AllowInsecure bool
+}
+
+// LogValue implements [slog.LogValuer]: the URL's scheme and host, the
+// masked filter, and whether Match is set.
+func (t Target) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("url", redact.URL(t.URL)),
+		slog.Any("filter", t.Filter),
+		slog.Bool("match", t.Match != nil),
+		slog.Bool("allowInsecure", t.AllowInsecure),
+	)
+}
+
+// Format prints, for every verb, the masked view that [Target.LogValue]
+// gives slog.
+func (t Target) Format(s fmt.State, verb rune) { redact.Format(s, verb, t.LogValue()) }
+
+// Options configures [New].
+//
+// [Options.LogValue] and [Options.Format] mask the targets' URLs and the
+// account ids.
+type Options struct {
+	// Targets are the programs events are forwarded to.
+	Targets []Target
+
+	// Owner reads the owner's accounts and jars from client-info
+	// (accounts[].id and jars[].id; managed clients are other people's
+	// FOP accounts and are left out). Usually personal.New(token), with
+	// a client of its own. See "Whose events" in the package
+	// documentation.
+	Owner ClientInfoReader
+
+	// Accounts are more account and jar ids whose events are relayed: a
+	// card someone shared with the owner and jars that client-info does
+	// not list, or the owner's ids when no event may wait for a read.
+	// New copies the list.
+	Accounts []string
+
+	// AnyAccount relays the events of every account the token's webhook
+	// carries, events without an account, and events of types the SDK
+	// does not know yet. Owner and Accounts are then not needed.
+	AnyAccount bool
+
+	// Record is optional: a store that remembers the events the relay
+	// queued, under the keys described in "Events relayed once" in the
+	// package documentation, so the bank's redelivery of an event whose
+	// OnEvent failed is not relayed again, also after a restart. It may
+	// be the store of the handler's DedupContext: the keys differ. Keep
+	// the keys at least webhook.Options.MaxEventAge (24 h).
+	//
+	// When Has fails, Forward returns the error and the handler answers
+	// 500, so the bank delivers the event again. When Add fails, the
+	// event is already queued; the error goes to OnError.
+	Record webhook.ContextDeduper
+
+	// OnError is optional. It receives what the relay cannot answer the
+	// bank with: an event dropped for a target, deliveries lost at
+	// Shutdown, client-info that could not be read, a Record.Add that
+	// failed. The errors name a target by its host only.
+	OnError func(err error)
+}
+
+// LogValue implements [slog.LogValuer]: the targets masked as in
+// [Target.LogValue], how many accounts are listed, never their ids.
+func (o Options) LogValue() slog.Value {
+	targets := make([]any, len(o.Targets))
+	for i, t := range o.Targets {
+		targets[i] = t
+	}
+
+	return slog.GroupValue(
+		slog.Any("targets", targets),
+		slog.Bool("owner", o.Owner != nil),
+		slog.Int("accounts", len(o.Accounts)),
+		slog.Bool("anyAccount", o.AnyAccount),
+		slog.Bool("record", o.Record != nil),
+	)
+}
+
+// Format prints, for every verb, the masked view that [Options.LogValue]
+// gives slog.
+func (o Options) Format(s fmt.State, verb rune) { redact.Format(s, verb, o.LogValue()) }
+
+// Relay forwards verified events to static targets. Set it as
+// [webhook.Options.Relay]; it implements [webhook.Relay]. Build it with
+// [New]; it is safe for concurrent use and may serve several handlers.
+//
+// [Relay.LogValue] and [Relay.Format] show the targets' hosts and
+// counters, never their URLs.
+type Relay struct {
+	targets  []*target
+	accounts *accounts // nil: every account
+	record   webhook.ContextDeduper
+	memory   *webhook.MemoryDeduper
+	// recordLocks serializes Forward per record key, so two concurrent
+	// deliveries of one event do not both queue it.
+	recordLocks keylock.Map
+	onError     func(error)
+	client      *http.Client
+	// send makes one attempt; a field so tests can answer in process.
+	send func(ctx context.Context, t *target, f *forward) outcome
+
+	// stopping is set once, by Shutdown, while it holds gate.
+	stopping atomic.Bool
+	// gate is read-held by Forward from its last stop check to its last
+	// enqueue, and taken by Shutdown to set stopping: once Shutdown has
+	// it, every event that got past the check is queued.
+	gate sync.RWMutex
+	// deadline is when Shutdown stops waiting; zero for none. Written
+	// under gate before workers are woken, read by workers under their
+	// target's lock after they see stopping.
+	deadline atomic.Pointer[time.Time]
+	// ctx ends the attempts in flight when Shutdown runs out of time.
+	ctx    context.Context
+	cancel context.CancelFunc
+	// wg counts every goroutine the relay started.
+	wg sync.WaitGroup
+	// shutdownMu makes a second Shutdown wait for the first.
+	shutdownMu sync.Mutex
+}
+
+// New checks opts and returns a Relay. It does no I/O and starts no
+// goroutines: those start with the first event for a target.
+//
+// It fails with [ErrInvalidTarget] for a target URL that is not an
+// absolute URL with a host, has user information or a fragment, or is
+// plain http to another host without AllowInsecure, and for a filter
+// that does not pass [Filter.Validate]; and with [ErrInvalidAccounts]
+// when there are targets but none of Owner, Accounts and AnyAccount, or
+// an id in Accounts is empty.
+func New(opts Options) (*Relay, error) {
+	targets := make([]*target, len(opts.Targets))
+	for i, t := range opts.Targets {
+		parsed, err := newTarget(t)
+		if err != nil {
+			return nil, fmt.Errorf("%w %d: %w", ErrInvalidTarget, i, err)
+		}
+		targets[i] = parsed
+	}
+	accounts, err := newAccounts(&opts, len(targets) > 0)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &Relay{
+		targets:  targets,
+		accounts: accounts,
+		record:   opts.Record,
+		memory:   webhook.NewMemoryDeduper(recordCapacity),
+		onError:  opts.OnError,
+		client:   newHTTPClient(),
+		ctx:      ctx,
+		cancel:   cancel,
+	}
+	r.send = r.post
+
+	return r, nil
+}
+
+func newTarget(t Target) (*target, error) {
+	if t.URL == "" {
+		return nil, errors.New("the URL is empty")
+	}
+	err := webhookurl.Check(t.URL, errors.New("the URL"), errInsecure)
+	if errors.Is(err, errInsecure) {
+		if !t.AllowInsecure {
+			return nil, errors.New("the URL is plain http to another host; set AllowInsecure to allow it")
+		}
+		err = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := t.Filter.Validate(); err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(t.URL)
+	if err != nil {
+		return nil, errors.New("the URL cannot be parsed")
+	}
+
+	return &target{
+		url:    t.URL,
+		host:   u.Hostname(),
+		filter: cloneFilter(t.Filter),
+		match:  t.Match,
+		wake:   make(chan struct{}, 1),
+	}, nil
+}
+
+// cloneFilter copies the lists of f, so a caller changing its own
+// Target afterwards does not change what the relay sends.
+func cloneFilter(f Filter) Filter {
+	f.Accounts = cloneSlice(f.Accounts)
+	f.CurrencyCodes = cloneSlice(f.CurrencyCodes)
+	f.MCC = cloneSlice(f.MCC)
+	f.Categories = cloneSlice(f.Categories)
+	if f.MinAmount != nil {
+		v := *f.MinAmount
+		f.MinAmount = &v
+	}
+	if f.MaxAmount != nil {
+		v := *f.MaxAmount
+		f.MaxAmount = &v
+	}
+	if f.Hold != nil {
+		v := *f.Hold
+		f.Hold = &v
+	}
+
+	return f
+}
+
+func cloneSlice[T any](s []T) []T {
+	if s == nil {
+		return nil
+	}
+
+	return append(make([]T, 0, len(s)), s...)
+}
+
+// Stopping reports whether [Relay.Shutdown] has been called. The handler
+// then answers every POST 503.
+func (r *Relay) Stopping() bool { return r.stopping.Load() }
+
+// Forward queues a verified delivery for every target that wants it, once
+// per event. The handler calls it; see [webhook.Relay]. It returns at
+// once and never waits for a target; it may wait for client-info until
+// 3 s after d.Arrived, and for Record.
+//
+// It returns nil, without queuing anything, for an event no target wants,
+// one at the hop limit, one of an account whose events are not relayed,
+// and one queued before. It returns an error wrapping
+// [webhook.ErrShuttingDown] once Shutdown has been called, and the error
+// of Record.Has.
+func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
+	if d == nil || len(r.targets) == 0 {
+		return nil
+	}
+	hops, ok := incomingHops(d.Header)
+	if !ok || hops >= maxHops {
+		return nil
+	}
+	wanted := r.wanted(d)
+	if len(wanted) == 0 {
+		return nil
+	}
+	sign := d.Header.Get("X-Sign")
+	if sign == "" {
+		// The handler verified it, so this does not happen.
+		return nil
+	}
+	if !r.accounts.allow(ctx, d, r.reportError) {
+		return nil
+	}
+	if r.Stopping() {
+		return webhook.ErrShuttingDown
+	}
+	key := recordKey(d)
+	unlock, err := r.recordLocks.Lock(ctx, key)
+	if err != nil {
+		return fmt.Errorf("relay: wait for a concurrent delivery of the same event: %w", err)
+	}
+	defer unlock()
+	if r.memory.Has(key) {
+		return nil
+	}
+	if r.record != nil {
+		seen, err := r.record.Has(ctx, key)
+		if err != nil {
+			return fmt.Errorf("relay: record check: %w", err)
+		}
+		if seen {
+			return nil
+		}
+	}
+	f := &forward{
+		body:  append([]byte(nil), d.Body...),
+		sign:  sign,
+		keyID: d.Header.Get("X-Key-Id"),
+		hops:  hops + 1,
+	}
+	if !r.enqueueAll(wanted, f) {
+		// Nothing was queued, so nothing is recorded: the bank's
+		// redelivery is relayed by the next instance.
+		return webhook.ErrShuttingDown
+	}
+	r.memory.Add(key)
+	if r.record != nil {
+		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordAddTimeout)
+		err := r.record.Add(actx, key)
+		cancel()
+		if err != nil {
+			r.reportError(fmt.Errorf("relay: record a queued event: %w", err))
+		}
+	}
+
+	return nil
+}
+
+// wanted returns the targets whose filter and Match let d through.
+func (r *Relay) wanted(d *webhook.RelayDelivery) []*target {
+	e, ok := readEvent(d.Body)
+	if !ok {
+		return nil
+	}
+	var out []*target
+	for _, t := range r.targets {
+		if !t.filter.matches(&e) {
+			continue
+		}
+		if t.match != nil &&
+			(d.Event == nil || d.Event.Type != webhook.TypeStatementItem || !t.match(d.Event)) {
+			continue
+		}
+		out = append(out, t)
+	}
+
+	return out
+}
+
+// enqueueAll queues f for every target in ts, unless the relay is
+// stopping; it reports whether it did.
+func (r *Relay) enqueueAll(ts []*target, f *forward) bool {
+	// Held from the stop check to the last enqueue, with nothing that
+	// waits in between: Shutdown takes the write side to set stopping,
+	// so an event never lands in a queue nobody drains.
+	r.gate.RLock()
+	defer r.gate.RUnlock()
+	if r.Stopping() {
+		return false
+	}
+	now := time.Now()
+	for _, t := range ts {
+		r.enqueue(t, &job{fwd: f, notBefore: now})
+	}
+
+	return true
+}
+
+// recordKey is the relay's record key of an event: the handler's dedup
+// key (the transaction id) prefixed with "relay|", or the SHA-256 of the
+// body for an event without one.
+func recordKey(d *webhook.RelayDelivery) string {
+	if d.Event != nil && d.Event.Type == webhook.TypeStatementItem && d.Event.Data.Transaction.ID != "" {
+		return "relay|" + d.Event.Data.Transaction.ID
+	}
+	sum := sha256.Sum256(d.Body)
+
+	return "relay|sha256:" + hex.EncodeToString(sum[:])
+}
+
+// incomingHops reads HopsHeader: absent is 0; ok is false when it is
+// repeated or not a plain decimal number.
+func incomingHops(h http.Header) (int, bool) {
+	values := h.Values(HopsHeader)
+	switch len(values) {
+	case 0:
+		return 0, true
+	case 1:
+	default:
+		return 0, false
+	}
+	v := values[0]
+	if v == "" || len(v) > 9 {
+		return 0, false
+	}
+	for i := range len(v) {
+		if v[i] < '0' || v[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(v)
+
+	return n, err == nil
+}
+
+// Shutdown stops the relay: from now on the handler answers every POST
+// 503 ([webhook.ErrShuttingDown]), so the bank delivers it again later,
+// to the next instance of your program, and the queued deliveries get
+// until ctx ends to be sent. Retries due after ctx's deadline are not
+// hurried: they are dropped. When ctx ends first, the attempts in flight
+// are cancelled. What is not sent is dropped, counted in
+// [TargetStatus.Dropped] and reported to OnError per target.
+//
+// A delivery the handler is relaying while Shutdown starts is either
+// queued before Shutdown takes the queues, and then sent like the rest,
+// or answered 503. Shutdown returns when every goroutine of the relay
+// has ended: when everything is sent, when all that is left are retries
+// due after the deadline, or when ctx ends, then with ctx.Err(). Without
+// a deadline it waits for the retries too, up to 11 minutes.
+//
+// Call it before http.Server.Shutdown, which does not wait for the
+// relay. A second call waits for the first to end, then finds nothing
+// left. A stopped relay does not start again.
+func (r *Relay) Shutdown(ctx context.Context) error {
+	r.shutdownMu.Lock()
+	defer r.shutdownMu.Unlock()
+
+	r.gate.Lock()
+	if !r.stopping.Load() {
+		if d, ok := ctx.Deadline(); ok {
+			r.deadline.Store(&d)
+		}
+		r.stopping.Store(true)
+	}
+	r.gate.Unlock()
+	for _, t := range r.targets {
+		t.signal()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+	var err error
+	select {
+	case <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+		// Ends the attempts in flight; their goroutines then return.
+		r.cancel()
+		<-done
+	}
+	r.cancel()
+	r.client.CloseIdleConnections()
+
+	for _, t := range r.targets {
+		t.mu.Lock()
+		lost := len(t.waiting)
+		t.waiting = nil
+		t.dropped += uint64(lost)
+		t.mu.Unlock()
+		if lost > 0 {
+			r.reportError(fmt.Errorf("relay: %d deliveries to %s not sent before Shutdown ended were dropped",
+				lost, t.host))
+		}
+	}
+
+	return err
+}
+
+// TargetStatus is how a target is doing, from [Relay.Targets].
+type TargetStatus struct {
+	// Host is the target's host, never its path or query, which may be
+	// secret.
+	Host string
+	// Queued counts the deliveries waiting: new ones and retries not due
+	// yet.
+	Queued int
+	// InFlight counts the deliveries being sent now, at most 4.
+	InFlight int
+	// Delivered counts the events the target accepted with 2xx.
+	Delivered uint64
+	// Dropped counts the events dropped for the target: failed three
+	// times, refused with an answer that is not retried, pushed out of a
+	// full queue, or not sent before Shutdown ended.
+	Dropped uint64
+}
+
+// Targets returns how each target is doing, in the order of
+// Options.Targets.
+func (r *Relay) Targets() []TargetStatus {
+	out := make([]TargetStatus, len(r.targets))
+	for i, t := range r.targets {
+		t.mu.Lock()
+		out[i] = TargetStatus{
+			Host:      t.host,
+			Queued:    len(t.waiting),
+			InFlight:  t.inFlight,
+			Delivered: t.delivered,
+			Dropped:   t.dropped,
+		}
+		t.mu.Unlock()
+	}
+
+	return out
+}
+
+// LogValue implements [slog.LogValuer]: each target's host and counters,
+// and whether the relay is stopping.
+func (r *Relay) LogValue() slog.Value {
+	if r == nil {
+		return slog.GroupValue()
+	}
+	status := r.Targets()
+	targets := make([]slog.Attr, len(status))
+	for i, s := range status {
+		targets[i] = slog.Group(strconv.Itoa(i),
+			slog.String("host", s.Host),
+			slog.Int("queued", s.Queued),
+			slog.Int("inFlight", s.InFlight),
+			slog.Uint64("delivered", s.Delivered),
+			slog.Uint64("dropped", s.Dropped),
+		)
+	}
+
+	return slog.GroupValue(
+		slog.Attr{Key: "targets", Value: slog.GroupValue(targets...)},
+		slog.Bool("stopping", r.Stopping()),
+	)
+}
+
+// Format prints, for every verb, the masked view that [Relay.LogValue]
+// gives slog.
+func (r *Relay) Format(s fmt.State, verb rune) { redact.Format(s, verb, r.LogValue()) }
+
+func (r *Relay) reportError(err error) {
+	if r.onError != nil {
+		r.onError(err)
+	}
+}
