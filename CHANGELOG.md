@@ -371,6 +371,21 @@
 
 ### Added
 
+- **Тестовий режим еквайрингу:
+  `acquiring.New(token, acquiring.WithMode(acquiring.ModeTest))`.** Для
+  тестового токена з https://api.monobank.ua/. Такий клієнт ще до
+  відправки відмовляє викликам, які з тестовим токеном ідуть не так:
+  `SplitReceivers`, `SplitReceiverByID`; `CreateInvoice`, `PaymentDirect`,
+  `SyncPayment` і `WalletPayment`, якщо в кошику є рядок зі
+  `SplitReceiverID` (за повідомленнями розробників, split на тестовому
+  токені не вимикається); `Receipt` (банк не підтримує квитанції з
+  тестовим токеном). Помилка обгортає `acquiring.ErrTestMode` і пояснює,
+  як це перевірити. Split-виклики дозволяє
+  `acquiring.WithSplitOnTestToken()`, для `Receipt` винятку немає.
+  Запити до банку не змінюються, клієнт без `WithMode` працює, як раніше.
+  Режим повертає `Client.Mode()` (в інтерфейс `acquiring.API` метод не
+  додано), його видно при друку клієнта через `fmt` і в записах
+  `monobank.WithLogger` (`mode=test`).
 - **Перевірка підпису запитів банку в `corporate`:** `VerifyBankSignature`
   і `BankRequestHandler` (`NewBankRequestHandler`, `BankRequestOptions`)
   для подій corporate-вебхука й callback-ів monoKEP. За специфікацією

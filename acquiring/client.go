@@ -14,7 +14,10 @@
 //
 // Authorization is a single X-Token issued for a specific merchant.
 // This token is NOT the Personal API token and NOT the business
-// (corp-api) token — keep them separate.
+// (corp-api) token — keep them separate. The exception is testing: the
+// test token is the one issued at https://api.monobank.ua/, on the same
+// host and paths. Declare it with [WithMode]; the client then refuses
+// the calls that are known to go wrong with it (see [ErrTestMode]).
 //
 // Webhook verification uses ECDSA-SHA256 with NIST P-256 (an ASN.1
 // DER signature in the X-Sign header). The key from [Client.PubKey]
@@ -84,6 +87,7 @@ import (
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -113,11 +117,15 @@ const BaseURL = "https://api.monobank.ua"
 // error mapping) plus typed methods and DTOs for acquiring.
 type Client struct {
 	c monobank.Client
+	// mode is a string so that fmt, which calls no methods on unexported
+	// fields, prints it by name.
+	mode             Mode
+	splitOnTestToken bool
 }
 
 // New returns a [Client] authorized with the given X-Token. Extra
 // options (HTTP client, retry policy) are forwarded to
-// [monobank.New].
+// [monobank.New]; [WithMode] declares a test token.
 //
 //	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 //	out, err := cli.MerchantDetails(ctx)
@@ -126,7 +134,16 @@ func New(token string, opts ...monobank.Option) *Client {
 		monobank.WithBaseURL(BaseURL),
 		monobank.WithAuth(heldToken{token: &token}),
 	}
-	return &Client{c: monobank.New(append(base, opts...)...)}
+	cli := &Client{c: monobank.New(append(base, opts...)...), mode: ModeProduction}
+
+	set := *acquiringopt.Of(&cli.c)
+	if set.Mode != "" && Mode(set.Mode) != ModeProduction {
+		cli.mode = ModeTest
+		cli.splitOnTestToken = set.SplitOnTestToken
+		acquiringopt.AddLogAttr(&cli.c, slog.String("mode", string(ModeTest)))
+	}
+
+	return cli
 }
 
 // Close releases the client's background resources (see

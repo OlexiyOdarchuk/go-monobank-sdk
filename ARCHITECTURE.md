@@ -23,6 +23,7 @@ openbanking            PSD2 (client certificate)                             mon
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
 jar                    public jar lookups, own HTTP client                   internal
 webhook                personal webhooks                                     bank, internal
+internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/keylock       per-key lock for webhook deduplication                -
 internal/redact        masking rules; masked text for fmt and error chains   -
@@ -45,12 +46,18 @@ TLS handshake, and the authorizer only adds headers.
 options and error type, so `monobank.Option`s (retries, hooks, tracing) do not apply to
 them.
 
-Clients are configured with functional options. A plain `http://` base URL is refused
-unless the host is loopback or the caller opts in: requests carry tokens and signatures,
-and responses carry balances. No client follows redirects, because the APIs do not
-redirect: a 3xx answer is an error. A caller's `*http.Client` is copied with its own
-`CheckRedirect`, and the caller's value is left as is; a custom `monobank.HTTPDoer` that
-is not an `*http.Client` keeps its own policy.
+Clients are configured with functional options. The options of `acquiring` that are not
+about HTTP (`WithMode`, `WithSplitOnTestToken`) are `monobank.Option`s too, because that is
+what `acquiring.New` takes: they record their value in an unexported field of
+`monobank.Client`, which `acquiring` reaches through `internal/acquiringopt`. Test mode
+changes nothing on the wire. It is a declaration by the caller, on which the client refuses
+a few calls before sending them (`acquiring.ErrTestMode`).
+
+A plain `http://` base URL is refused unless the host is loopback or the caller opts in:
+requests carry tokens and signatures, and responses carry balances. No client follows
+redirects, because the APIs do not redirect: a 3xx answer is an error. A caller's
+`*http.Client` is copied with its own `CheckRedirect`, and the caller's value is left as
+is; a custom `monobank.HTTPDoer` that is not an `*http.Client` keeps its own policy.
 
 The path of a base URL is a prefix for a reverse proxy that routes by it and removes it.
 The request is authorized before the prefix is added, so a corporate signature covers the
