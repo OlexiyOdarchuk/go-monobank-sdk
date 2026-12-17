@@ -361,6 +361,60 @@ func TestDo_errorChainOmitsRequestValues(t *testing.T) {
 	}
 }
 
+// A base URL with userinfo: no level of the error shows it, whatever
+// the path.
+func TestDo_errorChainOmitsUserinfo(t *testing.T) {
+	const (
+		user = "user-MARK-5"
+		pass = "pass-MARK-6"
+	)
+	cases := []struct {
+		name string
+		opt  Option
+	}{
+		{"default transport", WithHTTPClient(&http.Client{Timeout: time.Second})},
+		{"round tripper", WithRoundTripper(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("%s %s (%s) via %s@%s", r.Method, r.URL, r.URL.Redacted(), r.URL.User, r.URL.Host)
+		}))},
+		{"doer", WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, &url.Error{Op: "Get", URL: r.URL.String(), Err: fmt.Errorf("auth %s@%s", r.URL.User, r.URL.Host)}
+		}))},
+	}
+	for pname, path := range map[string]string{"no values": "/bank/currency", "values": markPath} {
+		for _, tc := range cases {
+			t.Run(pname+"/"+tc.name, func(t *testing.T) {
+				c := New(WithBaseURL("http://"+user+":"+pass+"@127.0.0.1:1"), WithRetry(1, time.Millisecond, time.Millisecond), tc.opt)
+				req, _ := http.NewRequest(http.MethodGet, path, http.NoBody)
+				err := c.Do(req, nil)
+				require.Error(t, err)
+				walkChain(err, func(e error) {
+					assert.NotContains(t, e.Error(), "MARK")
+					if ue, ok := e.(*url.Error); ok { //nolint:errorlint // each level is checked
+						assert.NotContains(t, ue.URL, "MARK")
+					}
+				})
+			})
+		}
+	}
+}
+
+// Userinfo is replaced where it is followed by "@": a username on its
+// own, often a common word, leaves the rest of the text as it is.
+func TestRedactError_userinfoInContext(t *testing.T) {
+	for _, name := range []string{"api", "proxy", "user", "tcp"} {
+		for _, userinfo := range []string{name, name + ":pw-MARK-9"} {
+			t.Run(userinfo, func(t *testing.T) {
+				u, err := url.Parse("https://" + userinfo + "@api.monobank.ua/bank/currency")
+				require.NoError(t, err)
+				const text = "lookup api.monobank.ua: dial tcp 10.0.0.1:443: proxy refused for user api"
+				got := redactError(fmt.Errorf("%s; get %s; redacted %s; via %s@%s", text, u, u.Redacted(), u.User, u.Host), u)
+				assert.Equal(t, text+"; get https://api.monobank.ua/bank/currency"+
+					"; redacted https://api.monobank.ua/bank/currency; via [redacted]@api.monobank.ua", got.Error())
+			})
+		}
+	}
+}
+
 // The default transport's error stays a *url.Error at the top, with
 // its *net.OpError below.
 func TestDo_transportErrorKeepsTypes(t *testing.T) {
