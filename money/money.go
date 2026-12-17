@@ -167,17 +167,17 @@ func ParseMajor(s string, code currency.Code) (Money, error) {
 
 	intPart, fracPart, _ := strings.Cut(s, ".")
 	if intPart == "" && fracPart == "" {
-		return Money{}, fmt.Errorf("money: %q is not a valid amount", s)
+		return Money{}, fmt.Errorf("money: %q is not a valid amount", input)
 	}
 
 	decimals := code.Decimals()
 	if len(fracPart) > decimals {
-		return Money{}, fmt.Errorf("money: %q has more than %d fractional digits for %s", s, decimals, code)
+		return Money{}, fmt.Errorf("money: %q has more than %d fractional digits for %s", input, decimals, code)
 	}
 
 	for _, r := range intPart + fracPart {
 		if _, err := digit(r); err != nil {
-			return Money{}, fmt.Errorf("money: %q is not a valid amount: %w", s, err)
+			return Money{}, fmt.Errorf("money: %q is not a valid amount: %w", input, err)
 		}
 	}
 
