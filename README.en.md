@@ -142,11 +142,16 @@ import (
 
 func main() {
     keys := bank.New() // KeyProvider — fetches /bank/sync public key and caches it
+    // The account and jar ids from client-info to process events for.
+    mine := map[string]bool{"your-account-id": true}
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
         Keys:  keys,
         Dedup: webhook.NewMemoryDeduper(1024),
         OnEvent: func(_ context.Context, e *webhook.Response) error {
+            if !mine[e.Data.AccountID] {
+                return nil // not an event for your account
+            }
             t := e.Data.Transaction
             // The amount in the operation's currency; the account's is in client-info.
             log.Printf("%s · %s · %s",
@@ -179,6 +184,11 @@ Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://you/webhook"
 - parses the payload into a typed `Response`,
 - consults `Deduper` so monobank retries don't run your callback twice,
 - returns 200/400/401/405/413/500/503 according to the result.
+
+A valid signature means the event comes from monobank. `Handler` does not check
+whether it concerns your account: compare `e.Data.AccountID` with your own
+accounts and jars before crediting money or marking an order paid. For any
+other event return `nil`, so that the bank does not retry the delivery.
 
 ## Quick start: Corporate API (ECDSA)
 
@@ -860,7 +870,7 @@ Runnable programs in [`examples/`](examples/):
 | `examples/webhook` | HTTP server with ECDSA verification + dedup |
 
 Each one runs as `go run ./examples/<name>` with the matching env
-(`MONO_TOKEN`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
+(`MONO_TOKEN`, `MONO_ACCOUNT_IDS`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
 `LONG_JAR_ID`, etc.).
 
 ## Documentation

@@ -12,11 +12,16 @@ import (
 func ExampleNewHandler() {
 	// bank.Client implements webhook.KeyProvider via /bank/sync.
 	keys := bank.New()
+	// The account and jar ids from client-info that events are expected for.
+	mine := map[string]bool{"your-account-id": true}
 
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
 		Keys:  keys,
 		Dedup: webhook.NewMemoryDeduper(1024),
 		OnEvent: func(_ context.Context, e *webhook.Response) error {
+			if !mine[e.Data.AccountID] {
+				return nil // acknowledged, not processed
+			}
 			t := e.Data.Transaction
 			log.Printf("%s · %d %d", e.Data.AccountID, t.Amount, t.Currency)
 			return nil
@@ -53,7 +58,8 @@ func ExampleVerify() {
 		log.Printf("invalid signature: %v", err)
 		return
 	}
-	// safe to trust body now
+	// The body comes from monobank. Parse it and check that its account
+	// is one of yours before acting on it.
 }
 
 func ExampleParse() {

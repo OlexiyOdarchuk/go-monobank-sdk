@@ -57,6 +57,9 @@ const rawSigLen = 64
 // You typically do not call Verify directly because [Handler] does
 // it for you. Exceptions: integration into an external HTTP
 // framework or writing test helpers.
+//
+// Verify checks only the signature. Before acting on the event, also
+// check that its account is one of yours (see [Options.OnEvent]).
 func Verify(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	if pub == nil {
 		return ErrMissingPubKey
