@@ -655,11 +655,15 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// SetAccountCurrency sets Code on Amount and Balance, the fields in the
-// account currency, which the statement row does not carry, whether or
-// not decoding tagged them. Pass the [Account.Currency] of the account
-// the statement or webhook is for. The other money fields are left as
-// they are.
+// SetAccountCurrency sets Code on Amount, Balance and CommissionRate,
+// the fields in the account currency, which the statement row does not
+// carry, whether or not decoding tagged them. Pass the
+// [Account.Currency] of the account the statement or webhook is for.
+//
+// CashbackAmount gets code only if it already has a Code, so that the
+// operation's currency from decoding does not stay on it. An untagged
+// one stays untagged: cashback may be in hryvnias on a foreign-currency
+// account. OperationAmount is left as it is.
 //
 // The Code does not survive a JSON round trip: the wire format has no
 // account currency, so a Transaction encoded and decoded again is
@@ -668,6 +672,10 @@ func (t *Transaction) UnmarshalJSON(data []byte) error {
 func (t *Transaction) SetAccountCurrency(code currency.Code) {
 	t.Amount.Code = code
 	t.Balance.Code = code
+	t.CommissionRate.Code = code
+	if t.CashbackAmount.Code != 0 {
+		t.CashbackAmount.Code = code
+	}
 }
 
 // Transactions is a slice of [Transaction].

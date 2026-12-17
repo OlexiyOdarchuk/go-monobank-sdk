@@ -104,8 +104,9 @@ wait between their own requests, because the bank allows one statement call a mi
   `currencyCode` too. Otherwise they stay at code 0, so `Rates.Convert` returns
   `ErrNoRate` instead of a wrong number; 0 is excluded because a 0 USD card check would
   tag a UAH balance as USD. The limit: a foreign row whose two amounts coincide is
-  tagged with the operation's currency. `SetAccountCurrency` sets `Amount` and
-  `Balance` from the account in either case.
+  tagged with the operation's currency. `SetAccountCurrency` sets `Amount`, `Balance`
+  and commission from the account in either case, and cashback only if decoding
+  tagged it.
 - Values the bank may extend (statuses, types) are string types, so a new value from the
   bank is not a decoding error.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against

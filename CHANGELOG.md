@@ -412,9 +412,11 @@
   `ErrOverflow`, коли він не вміщується в int64, і окрема помилка для NaN
   та `0 × ±Inf`.
 - **`Transaction.SetAccountCurrency` і `Transactions.SetAccountCurrency`**
-  ставлять валюту рахунку в `Amount` і `Balance` рядків виписки, зокрема
-  тих, що отримали валюту операції за правилом рівних сум (див.
-  «Changed»). Валюту беруть з `Account.Currency` у client-info.
+  ставлять валюту рахунку в `Amount`, `Balance` і `CommissionRate` рядків
+  виписки, зокрема тих, що отримали валюту операції за правилом рівних
+  сум (див. «Changed»). `CashbackAmount` отримує валюту рахунку лише
+  замість валюти операції за тим самим правилом, а без валюти так і
+  лишається. Валюту беруть з `Account.Currency` у client-info.
 
 - **`currency.Parse` і `currency.FromAlpha3` знають усі 178 кодів ISO 4217**
   (List One від 2026-09-17), раніше 17. Рядок виписки corp-api з `"VND"`
