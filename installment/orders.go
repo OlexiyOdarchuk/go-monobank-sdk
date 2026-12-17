@@ -112,6 +112,13 @@ func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateIn
 // order's returns with [Client.OrderData] (OrderShortInfo.ReverseList)
 // before repeating the call: a repeat may refund twice.
 //
+// The spec documents one value of ReturnResponse.Status, "OK"
+// (success), and gives refusals as 4xx answers; it does not say
+// whether a 200 can carry anything else. ReturnOrder does not check
+// Status: a 200 is returned with a nil error whatever Status holds,
+// empty included. Treat a value other than "OK" like an error whose
+// outcome is unknown, and check the order's returns as above.
+//
 // POST /api/order/return  (200 → ReturnResponse)
 func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnResponse, error) {
 	if in == nil {
