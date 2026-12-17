@@ -174,6 +174,17 @@ func (c *Client) PaymentStatus(
 // the spec defines for that outcome. The bank answers 204 with no
 // body. The spec states no precondition, so which payments are still
 // cancellable is up to the bank — check the status afterwards.
+//
+// With retries on ([monobank.WithRetry]) the first attempt may cancel
+// the payment while a gateway answers 502, and the repeated attempt
+// then gets a 4xx for a payment that is no longer cancellable. So when
+// a repeated attempt ends in a 4xx, CancelPayment reads
+// [Client.PaymentStatus]: [StatusCancelled] is success, any other
+// status returns the bank's 4xx, and a failed read returns an error
+// wrapping [ErrOutcomeUnknown], the 4xx [monobank.APIError] and the
+// read's error. A 4xx on the first attempt is returned as it is.
+// After any other error, a timeout or a 5xx included, the payment may
+// or may not have been cancelled: read its status before acting.
 func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paymentID string) error {
 	uri, err := paymentPath(product, paymentID, "")
 	if err != nil {
@@ -184,7 +195,19 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	return c.c.Do(req, nil, http.StatusNoContent)
+	repeated, err := c.sendCounted(req, http.StatusNoContent)
+	if !repeated || !isClientError(err) {
+		return err
+	}
+	st, stErr := c.PaymentStatus(ctx, product, paymentID)
+	if stErr != nil {
+		return fmt.Errorf("%w: %w; status read: %w", ErrOutcomeUnknown, err, stErr)
+	}
+	if st.TransactionStatus == StatusCancelled {
+		return nil
+	}
+
+	return err
 }
 
 // StartPaymentAuthorisation opens the SCA process for a payment.

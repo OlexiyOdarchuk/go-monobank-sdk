@@ -94,9 +94,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -168,6 +170,12 @@ var (
 	// ErrInvalidCA is returned by [NewMTLSHTTPClient] when
 	// [MTLSConfig.RootCAsPEM] contains no parsable certificate.
 	ErrInvalidCA = errors.New("openbanking: no certificates found in RootCAsPEM")
+	// ErrOutcomeUnknown is wrapped, together with the bank's answer and
+	// the error of the status read, in the error of a request that an
+	// earlier attempt may have applied: it is not known whether the
+	// change was made. Read the state back before repeating or giving
+	// up on it. See [Client.CancelPayment] and [Client.RevokeConsent].
+	ErrOutcomeUnknown = errors.New("openbanking: an earlier attempt may have applied the request")
 )
 
 // Client talks to the monobank Open Banking API. It wraps
@@ -317,6 +325,34 @@ func newUUIDv4() string {
 // than assumed.
 func badPathSegment(s string) bool {
 	return s == "" || s == "." || s == ".."
+}
+
+// sendCounted sends req through c.c.Do and reports whether it took more
+// than one attempt. Client.Do resets the body through GetBody before
+// every attempt, so counting those calls counts the attempts; a body
+// the transport rewinds to send again on a new connection counts too,
+// as it should, since the first send may have reached the bank.
+func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
+	var attempts atomic.Int32
+	getBody := req.GetBody
+	req.GetBody = func() (io.ReadCloser, error) {
+		attempts.Add(1)
+		if getBody == nil {
+			return http.NoBody, nil
+		}
+
+		return getBody()
+	}
+	err = c.c.Do(req, nil, expected...)
+
+	return attempts.Load() > 1, err
+}
+
+// isClientError reports whether err is a 4xx answer of the bank.
+func isClientError(err error) bool {
+	var apiErr *monobank.APIError
+
+	return errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500
 }
 
 // MTLSConfig describes the QWAC the TPP presents to the bank.
