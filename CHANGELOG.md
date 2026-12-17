@@ -15,7 +15,7 @@
   звичайний `DELETE`, і якщо банк виконав запит, а відповідь загубилась,
   повтор міг повернути помилку. Після таймауту чи 5xx стан перевіряйте
   через `Wallet` або `SignatureStatus`.
-- **`personal.Client.SetWebHook` і `corporate.Client.SetWebHook`
+- **Увага: `personal.Client.SetWebHook` і `corporate.Client.SetWebHook`
   перевіряють адресу до відправки.** Вона має бути `https`, `http`
   дозволений лише для `localhost` і loopback-адрес, userinfo і фрагмент
   не дозволені. Інакше запит не надсилається, а метод повертає
