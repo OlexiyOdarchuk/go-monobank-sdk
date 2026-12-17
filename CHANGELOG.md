@@ -623,6 +623,14 @@
   (обірване або з `message` не рядком), дає порожнє `Message`, а не свої
   перші 64 байти. Відповідь з помилкою на запит PDF читається до 1 МіБ, а
   не до 50 МіБ.
+- **Помилки читання й розбору тіла відповіді показують URL так само, як
+  помилки транспорту.** У `monobank.Client.Do` помилки
+  `read response body`, `copy response body` і `decode response`
+  проходять те саме очищення значень запиту, а в `installment` помилки
+  `read response body` (і ті, що обгортають `ErrIncompleteResponse`)
+  показують базовий URL лише як схему й хост. `errors.Is` на
+  `ErrResponseTooLarge`, `ErrEmptyResponse`, `ErrIncompleteResponse` і
+  причину помилки працює як раніше.
 - **`jar.WithHTTPClient(nil)` більше не призводить до паніки** на першому
   запиті. `nil` ігнорується, як у `monobank.WithHTTPClient`: лишається
   попередній клієнт, а без нього — стандартний.
