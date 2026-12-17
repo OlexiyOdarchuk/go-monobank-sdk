@@ -13,6 +13,16 @@
   `is not a valid amount`,** а не `has more than 2 fractional digits`.
   `currency.Parse("+980")` більше не приймає код зі знаком: цифровий код
   ISO 4217 складається лише з цифр.
+- **`jar.ErrNotFound` спрацьовує в `ByLongID` для банки, якої не
+  існує.** `api.monobank.ua` відповідає на таку банку не 404, а 400 з
+  `errCode` `DEFAULT_ERROR` і `errText` `invalid alias`. Тепер для неї
+  `errors.Is(err, jar.ErrNotFound)` істинне, а `errors.As` до
+  `*jar.APIError`, як і раніше, дає відповідь банку. Інші 400 не
+  змінилися. `ByShortID` для короткого id без банки й далі повертає
+  `*jar.APIError` з `ErrCode == "7014"`, а не `ErrNotFound`: цей код банк
+  описує як тимчасову помилку («спробуйте пізніше»), і відрізнити
+  відсутню банку від збою за ним не можна.
+
 - **Документація `installment.Client.ReturnOrder` описує поле `status`.**
   Специфікація документує лише `OK`. Метод поля не перевіряє: відповідь
   200 повертається без помилки за будь-якого `status`. Інше значення
