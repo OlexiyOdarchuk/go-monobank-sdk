@@ -156,6 +156,34 @@ func TestString_currencyAwareDecimals(t *testing.T) {
 		"UAH має 2 знаки після коми")
 }
 
+func TestString_exact(t *testing.T) {
+	cases := []struct {
+		minor int64
+		code  currency.Code
+		want  string
+	}{
+		{9007199254740993, currency.UAH, "90071992547409.93 UAH"},
+		{-9007199254740993, currency.UAH, "-90071992547409.93 UAH"},
+		{math.MaxInt64, currency.UAH, "92233720368547758.07 UAH"},
+		{math.MinInt64, currency.UAH, "-92233720368547758.08 UAH"},
+		{5, currency.UAH, "0.05 UAH"},
+		{-5, currency.UAH, "-0.05 UAH"},
+		{-100, currency.UAH, "-1.00 UAH"},
+		{0, currency.JPY, "0 JPY"},
+		{-5, currency.JPY, "-5 JPY"},
+		{math.MaxInt64, currency.JPY, "9223372036854775807 JPY"},
+		{math.MinInt64, currency.JPY, "-9223372036854775808 JPY"},
+		{0, currency.KWD, "0.000 KWD"},
+		{-5, currency.KWD, "-0.005 KWD"},
+		{1050, currency.KWD, "1.050 KWD"},
+		{math.MaxInt64, currency.KWD, "9223372036854775.807 KWD"},
+		{math.MinInt64, currency.KWD, "-9223372036854775.808 KWD"},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, New(tc.minor, tc.code).String())
+	}
+}
+
 // Major для звичайних сум (UAH/USD/EUR) дає той самий результат, що
 // й банальне ділення на 100 — math.Pow10(2) точно дорівнює 100.
 // Це фіксація для випадку, якщо хтось колись захоче змінити реалізацію.
