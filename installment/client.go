@@ -94,7 +94,8 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // ErrIncompleteResponse is wrapped by every error that happens after
 // the bank answered with the expected status: the body could not be
 // read to the end, is empty where the API documents one, is too long,
-// does not decode, or has no order_id ([Client.CreateOrder]), no id
+// is not a PDF ([Client.GuaranteeLetterPDF]), does not decode, or has
+// no order_id ([Client.CreateOrder]), no id
 // ([Client.CreateQRCartWithResponse]) or no state ([Client.OrderState],
 // [Client.ConfirmOrder], [Client.RejectOrder]). The cause is wrapped
 // too, so errors.Is also matches, for example, [ErrResponseTooLarge] or
@@ -482,6 +483,11 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	}
 	if len(pdf) == 0 {
 		return nil, fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+	}
+	// A proxy or a gateway can answer 200 with a page of its own.
+	if !bytes.HasPrefix(pdf, []byte("%PDF")) {
+		return nil, fmt.Errorf("%w: body is not a PDF (Content-Type %q)",
+			ErrIncompleteResponse, resp.Header.Get("Content-Type"))
 	}
 
 	return pdf, nil

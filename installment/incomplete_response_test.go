@@ -98,6 +98,44 @@ func TestGuaranteeLetterPDF_emptyBodyIsAnError(t *testing.T) {
 	assert.Nil(t, pdf)
 }
 
+func TestGuaranteeLetterPDF_notAPDFIsAnError(t *testing.T) {
+	cases := map[string]struct{ contentType, body string }{
+		"gateway page":            {"text/html; charset=utf-8", "<!DOCTYPE html><title>Sign in</title>"},
+		"page labelled as PDF":    {"application/pdf", "<html>Bad gateway</html>"},
+		"JSON":                    {"application/json", `{"message":"ok"}`},
+		"shorter than the marker": {"application/pdf", "%PD"},
+		"marker not at the start": {"text/html", "<pre>%PDF-1.4</pre>"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", c.contentType)
+				_, _ = w.Write([]byte(c.body))
+			})
+			pdf, err := cli.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "o"})
+			require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+			assert.Nil(t, pdf)
+			assert.NotContains(t, err.Error(), c.body)
+		})
+	}
+}
+
+// Only the body decides: a PDF is returned whatever it is labelled as.
+func TestGuaranteeLetterPDF_contentTypeIsNotChecked(t *testing.T) {
+	const body = "%PDF-1.7\n\x00\xff binary\n%%EOF\n"
+	for _, contentType := range []string{"application/pdf", "application/octet-stream", "text/plain"} {
+		t.Run(contentType, func(t *testing.T) {
+			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", contentType)
+				_, _ = w.Write([]byte(body))
+			})
+			pdf, err := cli.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "o"})
+			require.NoError(t, err)
+			assert.Equal(t, []byte(body), pdf)
+		})
+	}
+}
+
 func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 	required := map[string][]string{
 		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`},
