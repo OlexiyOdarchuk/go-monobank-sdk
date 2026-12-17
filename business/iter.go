@@ -2,6 +2,7 @@ package business
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"time"
 )
@@ -46,142 +47,152 @@ func (c *Client) ContactsAll(ctx context.Context, pageSize int) iter.Seq2[Contac
 
 // StatementAll lazily paginates operations within [from, to] on
 // account, pulling pages via [Client.Statement] with pageSize (0 → API
-// default). If to is zero, the window ends now.
+// default). A pageSize above [StatementMaxLimit] is sent as
+// StatementMaxLimit: a bank that caps the page there would otherwise
+// seem to have sent the last page. If to is zero, the window ends at
+// the moment each range over the iterator starts.
 //
 //	for op, err := range cli.StatementAll(ctx, "acc-1", from, time.Time{}, 500) {
 //	    if err != nil { return err }
 //	    process(op)
 //	}
 //
-// Page order: the spec describes direction=DOWN (the API default) as
-// "спочатку повертати старі операції" (oldest first), while earlier
-// SDK versions assumed newest first, and the live behavior has not
-// been confirmed (see TestIntegration_Statement_directionOrder). The
-// iterator therefore does not depend on it: it reads the order from
-// each page and narrows the window from the side the page came from —
-// the upper bound down to the oldest item for a newest-first page, the
-// lower bound up to the newest item for an oldest-first page. A page
-// whose items share one second does not reveal an order; until one
-// does, newest first is assumed. Items are yielded in the order the
-// API returns them.
+// The API takes the window in whole Unix seconds, so both bounds are
+// truncated to the second and both are inclusive: from == to returns
+// the operations of that second. A to before from yields nothing.
 //
-// The window keeps the boundary second (both bounds are inclusive), so
-// operations sharing a second with the page edge are not lost; the IDs
-// already yielded at that second are skipped when they come back.
+// Order: the iterator asks for direction=DOWN, which the spec
+// describes as "спочатку повертати старі операції" (oldest first), and
+// relies on it: each page continues from the second of its newest
+// operation. Operations of that second that come back on the next page
+// are skipped by ID. A page whose times go down is not what the spec
+// promises, and the iterator then yields an error wrapping
+// [ErrStatementOrder] and stops rather than guess which operations it
+// would miss. Operations are yielded oldest first.
 //
-// Same-second overflow: the endpoint has no offset, so when a single
-// second holds more operations than one page, only the first page of
-// them is reachable. The iterator then steps past that second and
-// carries on with the rest of the window rather than stopping.
+// A full page whose operations all share one second shows neither the
+// order nor what follows that second. The iterator then asks for the
+// same window once more with the largest page the API allows
+// ([StatementMaxLimit]), so a burst of up to that many operations in
+// one second costs one extra request and nothing is lost.
+//
+// Same-second overflow: the endpoint has no offset, so when one second
+// holds [StatementMaxLimit] operations or more, the rest of that second
+// cannot be fetched. After yielding the operations it could fetch, the
+// iterator yields a [*StatementOverflowError] (errors.Is
+// [ErrStatementOverflow]) naming that second. A loop that stops on the
+// error stops the iterator; a loop that goes on after it gets the rest
+// of the window, starting at the next second.
 func (c *Client) StatementAll(ctx context.Context, account string, from, to time.Time, pageSize int) iter.Seq2[StatementItem, error] {
 	return func(yield func(StatementItem, error) bool) {
-		lo, hi := from, to
-		if hi.IsZero() {
-			hi = time.Now()
+		end := to
+		if end.IsZero() {
+			end = time.Now()
 		}
-		// order is the page order seen so far: -1 newest first,
-		// +1 oldest first, 0 not known yet.
-		order := 0
-		// seen holds the IDs already yielded at boundary, the second
-		// the window was last narrowed to.
+		// lo and hi are the window still to read, in whole seconds,
+		// both inclusive.
+		lo, hi := from.Unix(), end.Unix()
+		// seen holds the IDs already yielded at second lo.
 		seen := make(map[string]struct{})
-		var boundary time.Time
-		for {
+		maxed := false // the next request asks for StatementMaxLimit rows
+		for lo <= hi {
 			if err := ctx.Err(); err != nil {
 				_ = yield(StatementItem{}, err)
 				return
 			}
-			if !hi.After(lo) {
-				return
+			limit := min(pageSize, StatementMaxLimit)
+			if maxed {
+				limit = StatementMaxLimit
 			}
-			page, err := c.Statement(ctx, account, lo, hi, StatementDown, pageSize)
+			maxed = false
+			// The API refuses from == to. A one-second window is asked
+			// for as [lo, lo+1]: rows of lo come first, and rows past hi
+			// are dropped below.
+			reqHi := max(hi, lo+1)
+			// A zero from reaches Statement as a negative second, which
+			// it reports as ErrInvalidTimeRange.
+			raw, err := c.Statement(ctx, account, time.Unix(lo, 0), time.Unix(reqHi, 0), StatementDown, limit)
 			if err != nil {
 				_ = yield(StatementItem{}, err)
 				return
 			}
-			if len(page) == 0 {
+			if err := checkOldestFirst(raw); err != nil {
+				_ = yield(StatementItem{}, err)
 				return
 			}
+			// limit <= 0 is the API default, whose size the iterator
+			// does not rely on: any such page may be full.
+			full := len(raw) > 0 && (limit <= 0 || len(raw) >= limit)
+			// Rows before lo are outside the window the iterator asked
+			// for; dropping them keeps every step moving forward.
+			page := raw
+			for len(page) > 0 && page[0].Time.Unix() < lo {
+				page = page[1:]
+			}
+			if len(page) == 0 {
+				if full {
+					_ = yield(StatementItem{}, fmt.Errorf("%w: a full page for [%d, %d] holds no operation in it",
+						ErrStatementOrder, lo, reqHi))
+				}
+				return
+			}
+			first, last := page[0].Time.Unix(), page[len(page)-1].Time.Unix()
+			if full && first == last && limit < StatementMaxLimit {
+				// Nothing is yielded from this page: the larger one
+				// starts with the same rows.
+				maxed = true
 
-			oldest, newest := page[0].Time.Time, page[0].Time.Time
-			fresh := 0
+				continue
+			}
+
 			for _, item := range page {
-				ts := item.Time.Time
-				if ts.Before(oldest) {
-					oldest = ts
+				ts := item.Time.Unix()
+				if ts > hi {
+					break
 				}
-				if ts.After(newest) {
-					newest = ts
-				}
-				if _, dup := seen[item.ID]; dup {
+				if _, dup := seen[item.ID]; dup && ts == lo {
 					continue
 				}
 				if !yield(item, nil) {
 					return
 				}
-				fresh++
 			}
-			switch first, last := page[0].Time.Time, page[len(page)-1].Time.Time; {
-			case first.After(last):
-				order = -1
-			case first.Before(last):
-				order = 1
+			if !full || last > hi {
+				// The page reached the end of the window.
+				return
 			}
-			newestFirst := order <= 0
-
-			// pageSize <= 0 means "API default": the page size is
-			// unknown, so any page may be full.
-			full := pageSize <= 0 || len(page) >= pageSize
-			if fresh == 0 {
-				if !full {
-					// Only the boundary items came back: the window
-					// is exhausted.
+			if first == last {
+				// A full page of the largest size, all in one second.
+				if !yield(StatementItem{}, &StatementOverflowError{Second: time.Unix(last, 0)}) {
 					return
 				}
-				// A full page of items already yielded: one second
-				// holds more than a page. Step past it.
-				if newestFirst {
-					next := oldest.Add(-time.Second)
-					if !next.Before(hi) {
-						return
-					}
-					hi = next
-				} else {
-					next := newest.Add(time.Second)
-					if !next.After(lo) {
-						return
-					}
-					lo = next
-				}
+				lo = last + 1
 				clear(seen)
-				boundary = time.Time{}
 				continue
 			}
-
-			b := newest
-			if newestFirst {
-				b = oldest
-				if b.After(hi) {
-					return // the server answered outside the window
-				}
-				hi = b
-			} else {
-				if b.Before(lo) {
-					return
-				}
-				lo = b
-			}
-			if !b.Equal(boundary) {
-				clear(seen)
-				boundary = b
-			}
+			// last > lo here, since first >= lo.
+			lo = last
+			clear(seen)
 			for _, item := range page {
-				if item.Time.Equal(b) {
+				if item.Time.Unix() == lo {
 					seen[item.ID] = struct{}{}
 				}
 			}
 		}
 	}
+}
+
+// checkOldestFirst returns an error wrapping [ErrStatementOrder] when
+// the times of page go down anywhere.
+func checkOldestFirst(page StatementItems) error {
+	for i := 1; i < len(page); i++ {
+		if page[i].Time.Before(page[i-1].Time.Time) {
+			return fmt.Errorf("%w: operation %d is at %d, after one at %d",
+				ErrStatementOrder, i, page[i].Time.Unix(), page[i-1].Time.Unix())
+		}
+	}
+
+	return nil
 }
 
 // SearchContactsAll is the [Client.ContactsAll] counterpart for

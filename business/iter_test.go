@@ -114,42 +114,6 @@ func TestContactsAll_contextCancel(t *testing.T) {
 	}
 }
 
-// StatementAll лінько пагінує операції через DOWN-курсор.
-func TestStatementAll_paginatesDownByTime(t *testing.T) {
-	from := time.Unix(1_700_000_000, 0)
-	to := time.Unix(1_700_009_000, 0)
-
-	// Симулюємо 3 сторінки по 2 елементи, з спаданням time-у.
-	pages := [][]int64{
-		{1_700_008_000, 1_700_007_000},
-		{1_700_006_000, 1_700_005_000},
-		{1_700_004_000, 1_700_003_000},
-	}
-	var pageIdx atomic.Int32
-	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		idx := int(pageIdx.Add(1)) - 1
-		if idx >= len(pages) {
-			_, _ = w.Write([]byte(`[]`))
-			return
-		}
-		var items []string
-		for _, ts := range pages[idx] {
-			items = append(items,
-				fmt.Sprintf(`{"id":"op-%d","time":%d,"amount":-100,"currencyCode":"UAH"}`, ts, ts))
-		}
-		_, _ = w.Write([]byte("[" + strings.Join(items, ",") + "]"))
-	})
-
-	var got []string
-	for op, err := range c.StatementAll(context.Background(), "acc-1", from, to, 0) {
-		require.NoError(t, err)
-		got = append(got, op.ID)
-	}
-	require.Len(t, got, 6)
-	assert.Equal(t, "op-1700008000", got[0])
-	assert.Equal(t, "op-1700003000", got[5])
-}
-
 // порожня сторінка зупиняє ітерацію.
 func TestStatementAll_stopsOnEmptyPage(t *testing.T) {
 	from := time.Unix(1_700_000_000, 0)
@@ -173,8 +137,8 @@ func TestStatementAll_breakStops(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		_, _ = w.Write([]byte(
-			`[{"id":"a","time":1700009000,"amount":-1,"currencyCode":"UAH"},` +
-				`{"id":"b","time":1700008000,"amount":-1,"currencyCode":"UAH"}]`))
+			`[{"id":"a","time":1700008000,"amount":-1,"currencyCode":"UAH"},` +
+				`{"id":"b","time":1700009000,"amount":-1,"currencyCode":"UAH"}]`))
 	})
 	var seen int
 	for _, err := range c.StatementAll(context.Background(), "x", from, to, 0) {
@@ -200,52 +164,6 @@ func TestStatementAll_propagatesError(t *testing.T) {
 		require.Error(t, err)
 	}
 	assert.Equal(t, 1, iters)
-}
-
-// Regression: ALL operations on a single second must be yielded, not
-// only the first pageSize of them. Earlier code did
-// cursorTo = oldest.Time - 1s after every page, dropping the
-// remainder of any second that had more than pageSize ops.
-func TestStatementAll_sameSecondOverflow_yieldsAll(t *testing.T) {
-	from := time.Unix(1_700_000_000, 0)
-	to := time.Unix(1_700_009_000, 0)
-	const pageSize = 5
-	const totalAtSameSecond = 12
-	const sameTS = int64(1_700_008_000)
-
-	// Build a slice of 12 ops, all at sameTS.
-	allItems := make([]string, totalAtSameSecond)
-	for i := range totalAtSameSecond {
-		allItems[i] = fmt.Sprintf(
-			`{"id":"op-%d","time":%d,"amount":-100,"currencyCode":"UAH"}`,
-			i, sameTS)
-	}
-
-	// Server returns the first pageSize ops on every request — the
-	// real bank would do that, since there is no offset for
-	// /statement: items are filtered by from/to and the order is
-	// stable. After the iterator reports every ID as seen, it must
-	// stop and not loop forever.
-	var calls atomic.Int32
-	c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		_, _ = w.Write([]byte("[" + strings.Join(allItems[:pageSize], ",") + "]"))
-	})
-
-	got := map[string]struct{}{}
-	for op, err := range c.StatementAll(context.Background(), "acc-1", from, to, pageSize) {
-		require.NoError(t, err)
-		got[op.ID] = struct{}{}
-	}
-	// The iterator can yield at most pageSize items in this synthetic
-	// fake, but it MUST NOT loop forever: one fetch, one re-fetch of the
-	// same second that finds only seen IDs, and one fetch after stepping
-	// past that second (which this fake, ignoring the window, answers
-	// with the same page again). TestStatementAll_sameSecondOverflow_
-	// continuesPastIt covers the same case against a window-aware fake.
-	assert.LessOrEqual(t, calls.Load(), int32(3),
-		"same-second overflow must not produce an infinite refetch loop")
-	assert.Equal(t, pageSize, len(got))
 }
 
 // Regression: a page where the oldest item is BEFORE cursorTo by

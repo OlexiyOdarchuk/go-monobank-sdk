@@ -15,7 +15,8 @@ import (
 // describes as "буде підставлено поточний час" (the current time).
 // limit and direction map to the matching query parameters; pass
 // StatementDirection("") for the API default (DOWN). The spec caps
-// limit at 500 (default 10); see [StatementDirection] for the order.
+// limit at [StatementMaxLimit] (default 10); see [StatementDirection]
+// for the order. The API takes both bounds in whole seconds.
 //
 // The spec states no maximum window, unlike the 31-day limit of the
 // Personal/Corporate Open API; it is not known whether the server
@@ -31,8 +32,11 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	if from.IsZero() || from.Unix() < 0 {
 		return nil, fmt.Errorf("%w: from must be a real (post-epoch) time", ErrInvalidTimeRange)
 	}
-	if !to.IsZero() && !to.After(from) {
-		return nil, fmt.Errorf("%w: to must be strictly after from", ErrInvalidTimeRange)
+	// The URL carries whole seconds, so compare those: a to later than
+	// from within the same second would reach the bank as from == to,
+	// which it refuses with 400.
+	if !to.IsZero() && to.Unix() <= from.Unix() {
+		return nil, fmt.Errorf("%w: to must be at least a second after from", ErrInvalidTimeRange)
 	}
 
 	uri := "/ext/v1/statement/" + url.PathEscape(account) + "/" + strconv.FormatInt(from.Unix(), 10)
@@ -60,6 +64,38 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	}
 	return out, nil
 }
+
+// StatementMaxLimit is the largest limit the spec allows for
+// [Client.Statement].
+const StatementMaxLimit = 500
+
+// ErrStatementOrder is wrapped by the error [Client.StatementAll]
+// yields when a page is not oldest first, as the spec describes
+// direction=DOWN. The iterator pages by the time of the newest
+// operation on each page, so on a page in another order it would skip
+// operations; it stops instead.
+var ErrStatementOrder = errors.New("business: statement page is not oldest first")
+
+// ErrStatementOverflow is matched by [*StatementOverflowError].
+var ErrStatementOverflow = errors.New("business: statement has too many operations in one second")
+
+// StatementOverflowError is yielded by [Client.StatementAll] for a
+// second that holds [StatementMaxLimit] operations or more. The
+// endpoint pages only by time, so the operations of that second past
+// the first page cannot be fetched. The ones that could be fetched were
+// yielded before the error.
+type StatementOverflowError struct {
+	// Second is the second that overflowed.
+	Second time.Time
+}
+
+func (e *StatementOverflowError) Error() string {
+	return fmt.Sprintf("business: %d or more operations at %s (%d); the statement cannot page within one second",
+		StatementMaxLimit, e.Second.UTC().Format(time.RFC3339), e.Second.Unix())
+}
+
+// Is makes [errors.Is] match [ErrStatementOverflow].
+func (e *StatementOverflowError) Is(target error) bool { return target == ErrStatementOverflow }
 
 // ErrOperationRefRequired is returned by [Client.Operation] when both
 // id and externalReference are empty.
