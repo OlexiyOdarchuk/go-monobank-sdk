@@ -98,6 +98,75 @@ func TestGuaranteeLetterPDF_emptyBodyIsAnError(t *testing.T) {
 	assert.Nil(t, pdf)
 }
 
+// signedDataOID is 1.2.840.113549.1.7.2 in DER, the content type of CMS
+// SignedData.
+const signedDataOID = "\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02"
+
+func TestGuaranteeLetterPDF_notALetterIsAnError(t *testing.T) {
+	cases := map[string]struct{ contentType, body string }{
+		"gateway page":            {"text/html; charset=utf-8", "<!DOCTYPE html><title>Sign in</title>"},
+		"page labelled as PDF":    {"application/pdf", "<html>Bad gateway</html>"},
+		"JSON":                    {"application/json", `{"message":"ok"}`},
+		"shorter than the marker": {"application/pdf", "%PD"},
+		"marker not at the start": {"text/html", "<pre>%PDF-1.4</pre>"},
+		"SEQUENCE without an OID": {"application/pdf", "\x30\x83\x01\x02\x03 something else"},
+		"CMS data, not signed": {
+			"application/pdf", "\x30\x83\x01\x02\x03\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01\xa0",
+		},
+		"OID without a SEQUENCE": {"application/pdf", "\x31\x83\x01\x02\x03" + signedDataOID},
+		"OID cut short":          {"application/pdf", "\x30\x83\x01\x02\x03" + signedDataOID[:10]},
+		"OID past 20 bytes":      {"application/pdf", "\x30\x88\x01\x02\x03\x04\x05\x06\x07\x08" + signedDataOID},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", c.contentType)
+				_, _ = w.Write([]byte(c.body))
+			})
+			pdf, err := cli.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "o"})
+			require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+			assert.Nil(t, pdf)
+			assert.NotContains(t, err.Error(), c.body)
+		})
+	}
+}
+
+// Only the body decides: a PDF is returned whatever it is labelled as.
+func TestGuaranteeLetterPDF_contentTypeIsNotChecked(t *testing.T) {
+	const body = "%PDF-1.7\n\x00\xff binary\n%%EOF\n"
+	for _, contentType := range []string{"application/pdf", "application/octet-stream", "text/plain"} {
+		t.Run(contentType, func(t *testing.T) {
+			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", contentType)
+				_, _ = w.Write([]byte(body))
+			})
+			pdf, err := cli.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "o"})
+			require.NoError(t, err)
+			assert.Equal(t, []byte(body), pdf)
+		})
+	}
+}
+
+// The bank can answer with the PDF inside a CMS SignedData envelope.
+// Only the beginning of the envelope is checked, so the bodies are
+// synthetic: a SEQUENCE header, the OID and a few bytes.
+func TestGuaranteeLetterPDF_signedPDFIsReturnedAsIs(t *testing.T) {
+	const rest = "\xa0\x80%PDF-1.7\x00\xff"
+	bodies := map[string]string{
+		"3-byte length":        "\x30\x83\x01\x02\x03" + signedDataOID + rest,
+		"2-byte length":        "\x30\x82\x01\x02" + signedDataOID + rest,
+		"OID ends at 20 bytes": "\x30\x87\x01\x02\x03\x04\x05\x06\x07" + signedDataOID + rest,
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			cli := clientReturning(t, http.StatusOK, body)
+			letter, err := cli.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "o"})
+			require.NoError(t, err)
+			assert.Equal(t, []byte(body), letter)
+		})
+	}
+}
+
 func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 	required := map[string][]string{
 		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`},
