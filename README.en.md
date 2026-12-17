@@ -649,6 +649,34 @@ Other useful sentinel errors:
   Mono retries. Every rejected POST is reported to `OnError`, without
   the body.
 
+### `acquiring` — test token
+
+The acquiring test token is issued at https://api.monobank.ua/. Same host
+and paths, and no money is taken. The SDK cannot tell from the token that it
+is a test one, so you declare the mode:
+
+```go
+cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TEST_TOKEN"),
+    acquiring.WithMode(acquiring.ModeTest))
+
+_, err := cli.SplitReceivers(ctx)
+errors.Is(err, acquiring.ErrTestMode) // true, nothing was sent
+```
+
+The requests to the bank are the same in both modes. A client in `ModeTest`
+only refuses to send:
+
+| Call | Why | How to allow it |
+|---|---|---|
+| `SplitReceivers`, `SplitReceiverByID` | developers report that split cannot be switched off on a test token, and every later invoice then needs `basketOrder` | `acquiring.WithSplitOnTestToken()`, with a token you can spare |
+| `CreateInvoice`, `PaymentDirect`, `SyncPayment`, `WalletPayment` with a `SplitReceiverID` in any basket line | the same | the same |
+| `Receipt` | monobank does not support receipts with a test token | no way; mock it with `monobanktest` or check it with a production token |
+
+Ordinary invoices, including ones with a `basketOrder` without split, are
+sent. `cli.Mode()` returns the mode, and it shows when the client is printed
+with `fmt` and in the records of `monobank.WithLogger` (`mode=test`). A
+production token declared `ModeTest` moves real money.
+
 ### `acquiring` — server-side helpers & reconciliation
 
 Beyond the raw endpoints, acquiring ships batteries for the common

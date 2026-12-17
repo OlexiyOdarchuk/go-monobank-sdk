@@ -9,9 +9,15 @@
 // no-op until someone supplies credentials. CI runs it weekly — see
 // .github/workflows/integration.yaml.
 //
-// Read-only by default. The one call that moves money
-// ([Client.POSTransactionCancelWithResponse]) additionally requires an explicit
-// opt-in and an RRN the operator chose; it will never pick one itself.
+// With a production token the suite is read-only by default. The two
+// tests that move money need MONO_ALLOW_REFUND on top of the token:
+// [TestIntegration_POSTransactionCancel], which also wants an RRN the
+// operator chose and will never pick one itself, and
+// [TestIntegrationReceipt], which waits for the operator to pay a small
+// invoice and refunds it.
+//
+// [TestIntegration_TestMode] is the one test on a test token. It reads
+// MONO_ACQUIRING_TEST_TOKEN, takes no money and never touches split.
 package acquiring_test
 
 import (
@@ -107,6 +113,119 @@ func TestIntegration_T2PPaymentStatus_unknownID(t *testing.T) {
 	require.Error(t, err, "an unknown externalPaymentId must not succeed")
 	assert.True(t, acquiring.IsNotFound(err) || acquiring.IsBadRequest(err),
 		"unknown id should map to a typed 404/400, got %v", err)
+}
+
+// liveBasket is one line of 1 UAH without a split receiver. A test token
+// that has ever used split accepts only invoices with a basket.
+func liveBasket(t *testing.T) []acquiring.BasketItem {
+	t.Helper()
+	items, err := acquiring.NewBasket().AddItem("go-monobank-sdk test", "sdk-test", 1, 100).Build(100)
+	require.NoError(t, err)
+
+	return items
+}
+
+// An invoice on a test token, created, read back and removed. Nobody
+// pays it. No split call belongs here: one can change the token for good.
+func TestIntegration_TestMode(t *testing.T) {
+	cli := acquiring.New(envOrSkip(t, "MONO_ACQUIRING_TEST_TOKEN"), acquiring.WithMode(acquiring.ModeTest))
+	t.Cleanup(func() { _ = cli.Close() })
+	ctx := liveContext(t)
+
+	_, err := cli.MerchantDetails(ctx)
+	require.NoError(t, err, "live /api/merchant/details call must succeed on a test token")
+
+	inv, err := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
+		Amount:           100,
+		Validity:         600,
+		MerchantPaymInfo: &acquiring.MerchantPaymInfo{BasketOrder: liveBasket(t)},
+	})
+	require.NoError(t, err, "live invoice create must succeed on a test token")
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		assert.NoError(t, cli.RemoveInvoice(ctx, inv.InvoiceID), "the unpaid invoice must be removed")
+	})
+
+	out, err := cli.InvoiceStatus(ctx, inv.InvoiceID)
+	require.NoError(t, err, "live invoice status call must succeed on a test token")
+	assert.Equal(t, acquiring.InvoiceCreated, out.Status)
+}
+
+// TestIntegrationReceipt TAKES A REAL PAYMENT of 1 UAH and refunds it:
+// the receipt endpoint does not work with a test token. The test prints
+// a payment page and waits for the operator to pay it, so it needs -v;
+// without -v go test shows nothing until the test is over.
+//
+//	MONO_ACQUIRING_TOKEN=... MONO_ALLOW_REFUND=yes-refund-real-money \
+//		go test -tags=integration -v -run IntegrationReceipt ./acquiring/...
+//
+// Whether the bank keeps its fee on the refund has not been checked.
+func TestIntegrationReceipt(t *testing.T) {
+	if os.Getenv("MONO_ALLOW_REFUND") != refundOptIn {
+		t.Skipf("this test takes a real payment and refunds it; set MONO_ALLOW_REFUND=%s to run", refundOptIn)
+	}
+	cli := liveClient(t)
+	if !testing.Verbose() {
+		t.Skip("run with -v: the test prints a payment page and waits until it is paid")
+	}
+
+	// Well under go test's own 10-minute timeout, which would end the
+	// run without the refund.
+	const wait = 5 * time.Minute
+
+	inv, err := cli.CreateInvoice(liveContext(t), &acquiring.CreateInvoiceRequest{
+		Amount:           100,
+		Validity:         int64(wait / time.Second),
+		MerchantPaymInfo: &acquiring.MerchantPaymInfo{BasketOrder: liveBasket(t)},
+	})
+	require.NoError(t, err, "live invoice create must succeed")
+	t.Cleanup(func() { settleInvoice(t, cli, inv.InvoiceID) })
+
+	t.Logf("pay 1 UAH within %s, the test refunds it: %s", wait, inv.PageURL)
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	paid, err := cli.PollInvoice(ctx, inv.InvoiceID, acquiring.PollOptions{Interval: 5 * time.Second})
+	require.NoError(t, err, "the invoice must be paid before the wait is over")
+	require.Equal(t, acquiring.InvoiceSuccess, paid.Status)
+
+	out, err := cli.Receipt(liveContext(t), inv.InvoiceID, "")
+	require.NoError(t, err, "live /api/merchant/invoice/receipt call must succeed")
+	assert.NotEmpty(t, out.File, "the receipt must come back")
+}
+
+// settleInvoice runs after [TestIntegrationReceipt], passed or failed: a
+// paid invoice is refunded and an unpaid one is removed. Anything else
+// fails the test with the invoice id, for the operator to look at.
+func settleInvoice(t *testing.T, cli *acquiring.Client, id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	inv, err := cli.InvoiceStatus(ctx, id)
+	if err != nil {
+		t.Errorf("check invoice %s by hand and refund it if it is paid: status unknown: %v", id, err)
+		return
+	}
+	switch inv.Status {
+	case acquiring.InvoiceSuccess:
+		out, err := cli.CancelInvoice(ctx, &acquiring.CancelRequest{InvoiceID: id, ExtRef: "sdk-receipt-test-" + id})
+		switch {
+		case err != nil:
+			t.Errorf("check invoice %s by hand: it is paid and the outcome of the refund is unknown: %v", id, err)
+		case out.Status == acquiring.StatusFailure:
+			t.Errorf("refund invoice %s by hand: the bank answered %s", id, out.Status)
+		default:
+			t.Logf("refund of invoice %s: %s", id, out.Status)
+		}
+	case acquiring.InvoiceCreated:
+		if err := cli.RemoveInvoice(ctx, id); err != nil {
+			t.Errorf("check invoice %s by hand: it was not removed and may still be paid: %v", id, err)
+		}
+	case acquiring.InvoiceFailure, acquiring.InvoiceExpired, acquiring.InvoiceReversed:
+		// Nothing was taken, or it is already back.
+	default:
+		t.Errorf("check invoice %s by hand and refund it if it is paid: status is %s", id, inv.Status)
+	}
 }
 
 // TestIntegration_POSTransactionCancel issues a REAL REFUND against a
