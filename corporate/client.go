@@ -36,6 +36,9 @@
 //   - monoKEP: [Client.SignatureCreate] / [Client.SignatureStatus] /
 //     [Client.SignatureCancel] — create a deeplink that the signer
 //     opens in the Mono mobile app to sign documents.
+//   - Requests the bank sends to you (webhook events, monoKEP
+//     callbacks) are signed with the bank key: check them with
+//     [VerifyBankSignature] or serve them with [BankRequestHandler].
 package corporate
 
 import (

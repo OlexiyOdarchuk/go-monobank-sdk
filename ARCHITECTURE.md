@@ -159,6 +159,13 @@ the caller's deadline or 10 s, but a request that joins its fetch still waits at
 handler stops calling it until one returns. Both handlers share this logic through
 `internal/keycache`.
 
+`corporate` has a third handler, `BankRequestHandler`, for corporate webhook events and
+monoKEP callbacks. It uses the same key cache and the same 503 rule below, but it does not
+parse or deduplicate: it passes the verified raw body to the caller. Unlike the personal
+handler it requires `X-Key-Id`, as the corporate spec does, accepts only the 64-byte
+`r||s` signature, and answers an empty `POST` (the bank's test request when the webhook
+is set) with 200 without checking it.
+
 A signature is answered 401 only after it failed against a key fetched after the request
 arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check runs when
 `X-Key-Id` differs from the cached key). When the throttle allows no such fetch yet, or
