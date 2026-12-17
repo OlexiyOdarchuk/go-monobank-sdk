@@ -384,7 +384,20 @@ func (m Money) Major() float64 {
 // matches the currency — 2 for UAH, 0 for JPY etc.). Handy for logs
 // and debugging.
 func (m Money) String() string {
-	return fmt.Sprintf("%.*f %s", m.Code.Decimals(), m.Major(), m.Code)
+	// Integer arithmetic: going through Major loses minor units on
+	// large amounts.
+	sign, abs := "", uint64(m.Minor)
+	if m.Minor < 0 {
+		// Negated as uint64: math.MinInt64 has no positive int64.
+		sign, abs = "-", -abs
+	}
+	decimals := m.Code.Decimals()
+	if decimals == 0 {
+		return fmt.Sprintf("%s%d %s", sign, abs, m.Code)
+	}
+	perMajor := uint64(m.Code.MinorPerMajor())
+
+	return fmt.Sprintf("%s%d.%0*d %s", sign, abs/perMajor, decimals, abs%perMajor, m.Code)
 }
 
 // MarshalJSON serializes Money as a bare count of minor units —
