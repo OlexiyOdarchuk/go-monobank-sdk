@@ -40,6 +40,28 @@ func TestCheckAuthStatus(t *testing.T) {
 	}
 }
 
+// A 200 whose body does not decode still means access is granted: the
+// zero status comes back with an error that says so.
+func TestCheckAuthStatus_unreadableBody(t *testing.T) {
+	for name, body := range map[string]string{
+		"not JSON":         `<html>ok</html>`,
+		"wrong date":       `{"validUntil":"31.01.2027"}`,
+		"wrong field type": `{"prolongStatus":5}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			})
+
+			got, err := c.CheckAuthStatus(context.Background(), "rq-1")
+			require.ErrorIs(t, err, ErrAccessStatusUnreadable)
+			require.NotNil(t, got)
+			assert.Equal(t, AccessStatus{}, *got)
+			assert.Empty(t, AuthReasonOf(err))
+		})
+	}
+}
+
 func TestCheckAuthStatus_rejected(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)

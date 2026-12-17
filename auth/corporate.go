@@ -120,12 +120,40 @@ func (c *CorpAuthMaker) clock() time.Time {
 	return time.Now()
 }
 
+// ecPrivateKey is ECPrivateKey from SEC1. The curve and the public key
+// are raw: the curve may be a named-curve OID or explicit parameters
+// (openssl ec -param_enc explicit), and decoding a SEQUENCE into an
+// OID field would leave both fields empty without an error.
 type ecPrivateKey struct {
-	Version       int
-	PrivateKey    []byte
-	NamedCurveOID asn1.ObjectIdentifier `asn1:"optional,explicit,tag:0"`
-	PublicKey     asn1.BitString        `asn1:"optional,explicit,tag:1"`
+	Version    int
+	PrivateKey []byte
+	Params     asn1.RawValue `asn1:"optional,explicit,tag:0"`
+	PublicKey  asn1.RawValue `asn1:"optional,explicit,tag:1"`
 }
+
+// specifiedECDomain is SpecifiedECDomain (SEC1 C.2), the explicit form
+// of the curve parameters.
+type specifiedECDomain struct {
+	Version  int
+	FieldID  ecFieldID
+	Curve    ecCurve
+	Base     []byte
+	Order    *big.Int
+	Cofactor *big.Int `asn1:"optional"`
+}
+
+type ecFieldID struct {
+	FieldType asn1.ObjectIdentifier
+	Prime     *big.Int
+}
+
+type ecCurve struct {
+	A, B []byte
+	Seed asn1.BitString `asn1:"optional"`
+}
+
+// oidPrimeField is prime-field (X9.62), the field type of secp256k1.
+var oidPrimeField = asn1.ObjectIdentifier{1, 2, 840, 10045, 1, 1}
 
 // pkcs8PrivateKey is PrivateKeyInfo from RFC 5208. The optional
 // attributes that may follow are not needed and are ignored.
@@ -147,7 +175,8 @@ const (
 // ("PRIVATE KEY", what openssl genpkey writes). Other PEM blocks, such
 // as "EC PARAMETERS", are skipped.
 //
-// The key is checked before use: a curve named in the key must be
+// The key is checked before use: the curve in the key, given as an OID
+// or as explicit parameters (openssl ec -param_enc explicit), must be
 // secp256k1, the scalar must be in [1, n), and a public key stored
 // with it must match the one derived from the scalar. A key for
 // another curve would otherwise load and sign with a different key
@@ -352,12 +381,11 @@ func parsePKCS8PrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	if !key.Algo.Algorithm.Equal(oidPublicKeyECDSA) {
 		return nil, fmt.Errorf("%w: PKCS#8 algorithm %v is not EC", ErrInvalidEC, key.Algo.Algorithm)
 	}
-	var curve asn1.ObjectIdentifier
-	if _, err := asn1.Unmarshal(key.Algo.Parameters.FullBytes, &curve); err != nil {
-		return nil, fmt.Errorf("%w: PKCS#8 key without a named curve: %w", ErrInvalidEC, err)
+	if len(key.Algo.Parameters.FullBytes) == 0 {
+		return nil, fmt.Errorf("%w: PKCS#8 key without curve parameters", ErrInvalidEC)
 	}
-	if !curve.Equal(oidSecp256k1) {
-		return nil, fmt.Errorf("%w: curve %v, want secp256k1", ErrInvalidEC, curve)
+	if err := checkSecp256k1(key.Algo.Parameters.FullBytes); err != nil {
+		return nil, err
 	}
 
 	return parseECPrivateKey(key.PrivateKey)
@@ -376,8 +404,16 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	// The curve is optional in SEC1 (PKCS#8 names it outside), but when
 	// it is there it must be secp256k1: the scalar of a P-256 key is a
 	// valid secp256k1 scalar too and would load as a different key.
-	if len(privKey.NamedCurveOID) > 0 && !privKey.NamedCurveOID.Equal(oidSecp256k1) {
-		return nil, fmt.Errorf("%w: curve %v, want secp256k1", ErrInvalidEC, privKey.NamedCurveOID)
+	if len(privKey.Params.FullBytes) > 0 {
+		if err := checkSecp256k1(privKey.Params.Bytes); err != nil {
+			return nil, err
+		}
+	}
+	var pub asn1.BitString
+	if len(privKey.PublicKey.FullBytes) > 0 {
+		if rest, err := asn1.Unmarshal(privKey.PublicKey.Bytes, &pub); err != nil || len(rest) > 0 {
+			return nil, fmt.Errorf("%w: stored public key is not a BIT STRING", ErrInvalidEC)
+		}
 	}
 
 	//nolint:staticcheck // SA1019: Mono signs on secp256k1; the deprecated S256() is the only way to get an elliptic.Curve for crypto/ecdsa interop.
@@ -400,8 +436,8 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	copy(padded[expected-len(raw):], raw)
 
 	priv := secp256k1.PrivKeyFromBytes(padded)
-	if len(privKey.PublicKey.Bytes) > 0 {
-		stored, err := secp256k1.ParsePubKey(privKey.PublicKey.Bytes)
+	if len(pub.Bytes) > 0 {
+		stored, err := secp256k1.ParsePubKey(pub.Bytes)
 		if err != nil {
 			return nil, fmt.Errorf("%w: stored public key: %w", ErrInvalidEC, err)
 		}
@@ -411,4 +447,67 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	}
 
 	return priv.ToECDSA(), nil
+}
+
+// checkSecp256k1 accepts the DER of ECParameters that name secp256k1,
+// by OID or by explicit parameters equal to those of secp256k1, and
+// refuses everything else (another curve, implicitCA) with
+// [ErrInvalidEC].
+func checkSecp256k1(der []byte) error {
+	var raw asn1.RawValue
+	if rest, err := asn1.Unmarshal(der, &raw); err != nil || len(rest) > 0 {
+		return fmt.Errorf("%w: unreadable curve parameters", ErrInvalidEC)
+	}
+	if raw.Class != asn1.ClassUniversal {
+		return fmt.Errorf("%w: unsupported curve parameters", ErrInvalidEC)
+	}
+	switch raw.Tag {
+	case asn1.TagOID:
+		var oid asn1.ObjectIdentifier
+		if _, err := asn1.Unmarshal(der, &oid); err != nil {
+			return fmt.Errorf("%w: unreadable curve OID", ErrInvalidEC)
+		}
+		if !oid.Equal(oidSecp256k1) {
+			return fmt.Errorf("%w: curve %v, want secp256k1", ErrInvalidEC, oid)
+		}
+
+		return nil
+	case asn1.TagSequence:
+		var d specifiedECDomain
+		if _, err := asn1.Unmarshal(der, &d); err != nil {
+			return fmt.Errorf("%w: unreadable explicit curve parameters", ErrInvalidEC)
+		}
+		if !isSecp256k1Domain(&d) {
+			return fmt.Errorf("%w: explicit curve parameters are not those of secp256k1", ErrInvalidEC)
+		}
+
+		return nil
+	default:
+		return fmt.Errorf("%w: unsupported curve parameters", ErrInvalidEC)
+	}
+}
+
+// isSecp256k1Domain compares explicit parameters with secp256k1:
+// y^2 = x^3 + 7 over the field of p, base point G, order n, cofactor 1.
+func isSecp256k1Domain(d *specifiedECDomain) bool {
+	k1 := secp256k1.Params()
+	if !d.FieldID.FieldType.Equal(oidPrimeField) || d.FieldID.Prime == nil || d.FieldID.Prime.Cmp(k1.P) != 0 {
+		return false
+	}
+	if new(big.Int).SetBytes(d.Curve.A).Sign() != 0 || new(big.Int).SetBytes(d.Curve.B).Cmp(big.NewInt(7)) != 0 {
+		return false
+	}
+	if d.Order == nil || d.Order.Cmp(k1.N) != 0 {
+		return false
+	}
+	if d.Cofactor != nil && d.Cofactor.Cmp(big.NewInt(int64(k1.H))) != 0 {
+		return false
+	}
+	g, err := secp256k1.ParsePubKey(d.Base)
+	if err != nil {
+		return false
+	}
+	gx, gy := g.X(), g.Y()
+
+	return gx.Cmp(k1.Gx) == 0 && gy.Cmp(k1.Gy) == 0
 }

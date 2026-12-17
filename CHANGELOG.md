@@ -292,8 +292,10 @@
 - **Увага: в інтерфейс `corporate.API` додано метод `CheckAuthStatus`.**
   Власні реалізації інтерфейсу (моки) мають його додати.
 - **`auth.NewCorpAuthMaker` перевіряє ключ і каже, що з ним не так.**
-  Ключ іншої кривої (наприклад P-256), нульовий скаляр і відкритий
-  ключ, що не відповідає закритому, тепер відхиляються: раніше такий
+  Ключ іншої кривої (наприклад P-256, зокрема з явними параметрами
+  кривої, `openssl ec -param_enc explicit`), нульовий скаляр і
+  відкритий ключ, що не відповідає закритому, тепер відхиляються; ключ
+  secp256k1 з явними параметрами завантажується, як і раніше. Раніше такий
   ключ завантажувався й підписував іншим ключем, ніж зареєстрований у
   банку. Помилка, як і раніше, відповідає `errors.Is(err,
   auth.ErrDecodePrivateKey)`, а тепер ще й `ErrNoPrivateKey`,
@@ -379,7 +381,9 @@
 - **`corporate.Client.CheckAuthStatus`** — `CheckAuth`, що повертає
   тіло відповіді 200: до коли діє доступ (`ValidUntil`) і чи клієнту
   запропоновано його продовжити (`ProlongStatus`,
-  `ProlongWaitDecision`).
+  `ProlongWaitDecision`). Якщо тіло 200 не вдалося розібрати, метод
+  повертає нульовий статус разом із помилкою
+  `corporate.ErrAccessStatusUnreadable`: доступ однаково надано.
 - **`corporate.AuthReasonOf` і тип `AuthReason`** — причина 401 для
   `X-Request-Id` (`AuthReasonPending`, `AuthReasonRejected`,
   `AuthReasonExpired`, `AuthReasonAccessPeriodExpired`,

@@ -1,7 +1,9 @@
 package corporate
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -195,21 +197,36 @@ type AccessStatus struct {
 	ProlongStatus ProlongStatus `json:"prolongStatus,omitempty"`
 }
 
+// ErrAccessStatusUnreadable is returned by [Client.CheckAuthStatus]
+// when the bank answered 200, so access is granted, but the body could
+// not be decoded. The status returned with it is the zero value.
+var ErrAccessStatusUnreadable = errors.New("corporate: access is granted, but its status could not be read")
+
 // CheckAuthStatus is [Client.CheckAuth] that also returns the body of
 // the 200: until when the access is valid and whether the client has
-// been offered to prolong it. Errors are the same as for CheckAuth.
+// been offered to prolong it. Errors are the same as for CheckAuth,
+// with one more: if the 200 body cannot be decoded, CheckAuthStatus
+// returns a zero [AccessStatus] together with an error that matches
+// [ErrAccessStatusUnreadable], because access is granted all the same.
+// An empty body is not an error: CheckAuth takes any 200 as granted.
 // https://api.monobank.ua/docs/corporate.html#tag/Klyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out AccessStatus
-	err = c.do(req, c.authMaker.New(requestID), &out, http.StatusOK)
-	// CheckAuth takes any 200 as granted, so an empty body is not an
-	// error here either.
-	if err != nil && !errors.Is(err, monobank.ErrEmptyResponse) {
+	// The body is read raw so that a 200 that does not decode can be
+	// told apart from a request the bank refused.
+	var body []byte
+	if err := c.do(req, c.authMaker.New(requestID), &body, http.StatusOK); err != nil {
 		return nil, err
+	}
+	var out AccessStatus
+	if len(bytes.TrimSpace(body)) == 0 {
+		return &out, nil
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return &AccessStatus{}, fmt.Errorf("%w: %w", ErrAccessStatusUnreadable, err)
 	}
 
 	return &out, nil
