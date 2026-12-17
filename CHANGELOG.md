@@ -7,6 +7,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`laravelmonobank`: пакет для [Laravel Go](https://github.com/laravel/go-framework),
+  окремий модуль `github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank` (Go 1.27).**
+  `laravelmonobank.New()` у `laravel.Options.Packages` створює клієнти з
+  `MONOBANK_PERSONAL_TOKEN`, `MONOBANK_ACQUIRING_TOKEN` або
+  `MONOBANK_ACQUIRING_TEST_TOKEN` (клієнт у `acquiring.ModeTest`),
+  `MONOBANK_BUSINESS_TOKEN` і пари `MONOBANK_INSTALLMENT_STORE_ID` та
+  `MONOBANK_INSTALLMENT_SECRET`, монтує вебхуки personal і еквайрингу поза CSRF,
+  перевіряє змінні на старті й відповідає 502 на помилку банку. Кореневий модуль
+  Laravel Go не імпортує й далі збирається на Go 1.26.
+
 ### Changed
 
 - **Увага: `openbanking.Client.TestCertificateStatus` повертає сертифікат у

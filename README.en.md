@@ -69,7 +69,8 @@ go-monobank-sdk/
 ├── money/          typed Money + currency-aware arithmetic
 ├── currency/       ISO 4217 numeric code + alpha-3 name
 ├── mcc/            ISO 18245 enum + Category (Groceries, Fuel, Restaurants…)
-└── otelmonobank/   (separate sub-module) OpenTelemetry integration
+├── otelmonobank/   (separate sub-module) OpenTelemetry integration
+└── laravelmonobank/ (separate sub-module, Go 1.27) package for Laravel Go
 ```
 
 Each subpackage imports independently — pull only what you need.

@@ -70,7 +70,8 @@ go-monobank-sdk/
 ├── money/          типізована грошова сума з валютою + арифметика
 ├── currency/       ISO 4217 числовий код + alpha-3 ім'я
 ├── mcc/            ISO 18245 enum + Category (Groceries, Fuel, Restaurants…)
-└── otelmonobank/   (окремий sub-module) OpenTelemetry-інтеграція
+├── otelmonobank/   (окремий sub-module) OpenTelemetry-інтеграція
+└── laravelmonobank/ (окремий sub-module, Go 1.27) пакет для Laravel Go
 ```
 
 Кожен підпакет імпортується незалежно — беріть рівно те, що потрібно.

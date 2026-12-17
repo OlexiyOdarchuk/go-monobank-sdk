@@ -58,6 +58,34 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
+  laravelmonobank:
+    name: laravelmonobank (Go 1.27)
+    # A module of its own: Laravel Go needs Go 1.27, and the root module
+    # must keep building on 1.26 without the framework. It builds against
+    # the root module in this checkout (replace ../ in its go.mod).
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+    defaults:
+      run:
+        working-directory: laravelmonobank
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          check-latest: true
+          cache: true
+          cache-dependency-path: laravelmonobank/go.sum
+      - run: go vet ./...
+      - run: go test -race ./...
+      - name: govulncheck
+        # Allowed to fail, as the root module's govulncheck job is.
+        continue-on-error: true
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
   race-stress:
     name: race-stress (10x)
     # 10× repeat of the race-detected test suite. Catches schedule-

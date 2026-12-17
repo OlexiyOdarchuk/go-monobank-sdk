@@ -1,0 +1,109 @@
+# laravelmonobank
+
+🇺🇦 Українська · [🇬🇧 English](README.en.md)
+
+monobank для [Laravel Go](https://github.com/laravel/go-framework) (`go.laravel.com`
+v0.4): клієнти SDK зі змінних середовища, маршрути вебхуків поза CSRF, перевірки на
+старті й 502 на помилку банку. Потрібен Go 1.27, як і Laravel Go.
+
+```sh
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank
+```
+
+```go
+// bootstrap/app.go
+laravel.Options{
+	Packages: []laravel.Package{laravelmonobank.New()},
+}
+```
+
+У `.env` по одній змінній на кожен доступ і лише для тих API, якими користуєтеся:
+
+| API | Змінні | Клієнт |
+|---|---|---|
+| personal | `MONOBANK_PERSONAL_TOKEN` | `personal.Client` |
+| еквайринг | `MONOBANK_ACQUIRING_TOKEN` | `acquiring.Client` |
+| еквайринг, тест | `MONOBANK_ACQUIRING_TEST_TOKEN` | `acquiring.Client` у `acquiring.ModeTest` |
+| corp-api | `MONOBANK_BUSINESS_TOKEN` | `business.Client` |
+| Покупка частинами | `MONOBANK_INSTALLMENT_STORE_ID`, `MONOBANK_INSTALLMENT_SECRET` | `installment.Client` |
+
+Жодна змінна не підставляється замість іншої. Обробник бере клієнт із запиту:
+
+```go
+func Balance(r *web.Request) *web.Response {
+	client, err := laravelmonobank.From(r).Personal()
+	if err != nil {
+		return web.Fail(err) // змінна не задана: 500
+	}
+	info, err := client.ClientInfo(r)
+	if err != nil {
+		return web.Fail(err) // помилка банку: 502
+	}
+
+	return web.Text(fmt.Sprintf("%d рахунків", len(info.Accounts)))
+}
+```
+
+- Клієнт є, лише коли задані всі його змінні; інакше метод (`Personal`, `Acquiring`,
+  `Business`, `Installment`) повертає помилку з `ErrNotConfigured`, яка називає змінну.
+- Відповідь банку, якої SDK не чекав (`*monobank.APIError`, `*acquiring.APIError`,
+  `*installment.APIError`), дає 502 замість 500. Свій статус застосунок ставить у
+  `Errors.Respond`, який виконується після пакета.
+- Застосунок не стартує, коли змінна задана, але порожня (пробіли в лапках; порожнє
+  значення чи `null` Laravel і так читає як «не задано»), задана лише половина пари
+  Покупки частинами, задані обидві змінні еквайрингу, `MONOBANK_ACQUIRING_TOKEN`
+  дорівнює `MONOBANK_PERSONAL_TOKEN` (тестовий токен на місці бойового: оплати не
+  списують гроші) або маршрут вебхука змонтовано без `OnEvent` чи без його змінних.
+  Повідомлення називає змінну й ніколи її значення. На старті пакет не звертається до
+  банку.
+- Будь-яке поле `Config` можна змінити в коді: `laravelmonobank.New(func(cfg
+  *laravelmonobank.Config) { ... })`. `ClientOptions` передаються клієнтам (наприклад,
+  адреса тестового сервера).
+
+## Вебхуки
+
+Маршрут монтується, коли застосунок задає його `OnEvent`. Це «голий» маршрут Laravel
+(`Registrar.Bare`): без сесії, без перевірки CSRF, без middleware групи API. У групі
+`web` CSRF відповів би банку 403.
+
+| Маршрут | Обробник | Ім'я |
+|---|---|---|
+| `GET`, `POST /webhooks/monobank/personal/<MONOBANK_PERSONAL_WEBHOOK_SECRET>` | `webhook.Handler` | `monobank.webhooks.personal` |
+| `POST /webhooks/monobank/acquiring` | `acquiring.WebhookHandler` | `monobank.webhooks.acquiring` |
+
+```go
+laravelmonobank.New(func(cfg *laravelmonobank.Config) {
+	cfg.PersonalWebhook.OnEvent = tickets.FromDonation
+})
+```
+
+Підпис доводить, що подію надіслав monobank, а не що вона для вашого сервера, тому
+адреса personal-вебхука містить секрет: `MONOBANK_PERSONAL_WEBHOOK_SECRET`, щонайменше
+32 літери, цифри, `-` або `_` (`openssl rand -hex 32`). Адреса потрапляє в журнал
+запитів Laravel (поза локальною розробкою на рівні debug) і в журнали платформи:
+тримайте їх закритими. Адресу для `personal.Client.SetWebHook` дає
+`urls.Route(ctx, laravelmonobank.PersonalWebhookRoute)`.
+
+Коли подія щось запускає, перевірте, від чого це залежить. Для благодійного заходу,
+де за донат дають квиток, це банка, на яку прийшли гроші, сума й коментар, а квиток
+видається один раз на id транзакції.
+
+- Банк отримує 200 (подію оброблено або це повтор), 401 (немає підпису або він не
+  банку), 500, коли `OnEvent` повернув помилку (банк надішле подію ще раз), і решту
+  статусів, описаних в обробниках SDK.
+- `ctx` в `OnEvent` несе застосунок: працюють `laravelmonobank.From(ctx)`, база,
+  черга.
+- Без власного дедуплікатора обробник бере той, що в пам'яті процесу: після
+  перезапуску повтор може вдруге запустити `OnEvent`. Зробіть його безпечним для
+  повтору або задайте постійний `Dedup`, `DedupContext` чи `DedupClaim`.
+- Ключ еквайрингу береться клієнтом еквайрингу, тож маршрут потребує
+  `MONOBANK_ACQUIRING_TOKEN` або `MONOBANK_ACQUIRING_TEST_TOKEN`.
+- Маршруту для Покупки частинами немає: у SDK ще немає обробника її callback.
+
+## Версії
+
+Тег `laravelmonobank/v0.Y.Z`, де `Y` — мінорна версія Laravel Go: `v0.4.x` працює з
+Laravel Go v0.4.
+
+Частина [go-monobank-sdk](https://github.com/OlexiyOdarchuk/go-monobank-sdk),
+неофіційного Go SDK для API monobank.
