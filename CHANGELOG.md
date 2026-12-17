@@ -581,6 +581,8 @@
 
 ### Fixed
 
+- **`mcc.Code(5295).Category()` повертає `mcc.CategoryRetail`,** а не
+  `mcc.CategoryHealth`: код випадково стояв серед винятків «здоров'я».
 - **`openbanking.CardTransactionDetails.MCCCode` читає код лише з рівно
   чотирьох цифр,** як описує специфікація. Раніше `"12"`, `"007"` і `"+123"`
   ставали кодами 12, 7 і 123; тепер це `mcc.Code(0)`.

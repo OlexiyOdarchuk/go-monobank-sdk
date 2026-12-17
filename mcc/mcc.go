@@ -43,7 +43,6 @@ const (
 var healthMCC = map[Code]struct{}{
 	5122: {}, // drugs / pharmaceutical wholesale
 	5292: {}, // cosmetic/beauty supply (drugstore-adjacent)
-	5295: {}, // pet stores — kept Retail; documented exclusion
 	5912: {}, // drug stores / pharmacies
 	5975: {}, // hearing aids
 	5976: {}, // orthopedic goods
