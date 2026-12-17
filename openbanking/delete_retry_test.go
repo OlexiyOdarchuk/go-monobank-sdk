@@ -83,11 +83,12 @@ func (f *fakeBank) serve(t *testing.T, statusPath string, extra ...func(*http.Cl
 		}
 	}))
 	t.Cleanup(srv.Close)
-	opts := []monobank.Option{
+	opts := make([]monobank.Option, 0, 3+len(extra))
+	opts = append(opts,
 		monobank.WithBaseURL(srv.URL),
 		monobank.WithHTTPClient(srv.Client()),
 		monobank.WithRetry(2, time.Millisecond, time.Millisecond),
-	}
+	)
 	for _, o := range extra {
 		opts = append(opts, o(srv.Client()))
 	}
