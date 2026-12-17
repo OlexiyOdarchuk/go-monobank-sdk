@@ -21,6 +21,25 @@
 // [ContextDeduper], and invokes your callback. If you integrate it into your own HTTP
 // framework with your own routing, use the lower-level [Verify] and
 // [Parse] directly.
+//
+// # Receiving events
+//
+// A valid signature says that an event comes from monobank, not that it
+// is meant for your server. So give the bank an address that cannot be
+// guessed, with a random segment in the path
+// (https://example.com/webhook/<output of openssl rand -hex 32>), and
+// mount the handler on that path only. Keep the address private, and out
+// of access logs; if it leaks, set a new one with
+// personal.Client.SetWebHook.
+//
+// Do not filter events by the accounts listed in client-info: events
+// also arrive for accounts that are not listed there, such as a card
+// somebody shared with you.
+//
+// When an event should trigger something of its own, check what that
+// depends on. For a charity event where a donation gets a ticket, that
+// is the jar the money came to, the amount and the comment, and the
+// ticket is issued once per transaction id.
 package webhook
 
 import (
@@ -58,8 +77,8 @@ const rawSigLen = 64
 // it for you. Exceptions: integration into an external HTTP
 // framework or writing test helpers.
 //
-// Verify checks only the signature. Before acting on the event, also
-// check that its account is one of yours (see [Options.OnEvent]).
+// Verify checks only the signature. See "Receiving events" in the
+// package documentation before acting on an event.
 func Verify(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	if pub == nil {
 		return ErrMissingPubKey

@@ -2,9 +2,11 @@
 // prints a one-line summary of each transaction. It uses webhook.Handler
 // which takes care of signature verification, key rotation and parsing.
 //
-// MONO_ACCOUNT_IDS holds the account and jar ids (from client-info) to
-// process events for, comma-separated. Events for any other account are
-// acknowledged and skipped.
+// MONO_WEBHOOK_SECRET is the last segment of the webhook address: a
+// random string that only you and the bank know. Generate it once
+// (openssl rand -hex 32) and give the bank the full address:
+//
+//	personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)
 package main
 
 import (
@@ -12,12 +14,17 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
+
+// The secret becomes part of a ServeMux pattern, so it must not be empty
+// (that would match all of /webhook/) and must not contain "/" or "{".
+var secretFormat = regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`)
 
 func sanitizeForLog(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
@@ -26,25 +33,17 @@ func sanitizeForLog(s string) string {
 }
 
 func main() {
-	mine := map[string]bool{}
-	for _, id := range strings.Split(os.Getenv("MONO_ACCOUNT_IDS"), ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			mine[id] = true
-		}
-	}
-	if len(mine) == 0 {
-		log.Fatal("set MONO_ACCOUNT_IDS to the account and jar ids to process events for, comma-separated")
+	secret := os.Getenv("MONO_WEBHOOK_SECRET")
+	if !secretFormat.MatchString(secret) {
+		log.Fatal("set MONO_WEBHOOK_SECRET to a random string of at least 32 letters and digits, for example from: openssl rand -hex 32")
 	}
 
 	keys := bank.New()
 
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
-		Keys: keys,
+		Keys:  keys,
+		Dedup: webhook.NewMemoryDeduper(1024),
 		OnEvent: func(_ context.Context, event *webhook.Response) error {
-			// Check the account before acting on the event.
-			if !mine[event.Data.AccountID] {
-				return nil
-			}
 			// bank.Transaction prints masked: the amount and ids stay,
 			// the description, comment and counterparty do not. Do not
 			// log the account id or the description yourself.
@@ -65,7 +64,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/webhook", h)
+	mux.Handle("/webhook/"+secret, h)
 	// ReadHeaderTimeout is required to defend against Slowloris-style
 	// header-by-header attacks. http.ListenAndServe's default Server
 	// leaves all timeouts at zero (unlimited) — fine for development,

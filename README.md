@@ -136,6 +136,7 @@ import (
     "context"
     "log"
     "net/http"
+    "os"
 
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -143,20 +144,19 @@ import (
 
 func main() {
     keys := bank.New() // KeyProvider — тягне публічний ключ /bank/sync і кешує
-    // id рахунків і банок із client-info, події яких треба обробляти.
-    mine := map[string]bool{"id-вашого-рахунку": true}
+    // Випадковий рядок, який знаєте тільки ви й банк: openssl rand -hex 32
+    secret := os.Getenv("MONO_WEBHOOK_SECRET")
+    if len(secret) < 32 {
+        log.Fatal("задайте MONO_WEBHOOK_SECRET")
+    }
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
         Keys:  keys,
         Dedup: webhook.NewMemoryDeduper(1024),
         OnEvent: func(_ context.Context, e *webhook.Response) error {
-            if !mine[e.Data.AccountID] {
-                return nil // подія не про ваш рахунок
-            }
-            t := e.Data.Transaction
-            // Сума у валюті операції; валюта рахунку — в client-info.
-            log.Printf("%s · %s · %s",
-                e.Data.AccountID, t.OperationAmount, t.MCCCode().Category())
+            // Транзакція друкується замаскованою: без опису, коментаря
+            // й контрагента.
+            log.Printf("транзакція %v", e.Data.Transaction)
             return nil
         },
     })
@@ -170,12 +170,12 @@ func main() {
         log.Fatal(err)
     }
 
-    http.Handle("/webhook", h)
+    http.Handle("/webhook/"+secret, h)
     log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 
-Підписатись на URL — один раз: `personal.New(token).SetWebHook(ctx, "https://you/webhook")`.
+Підписатись на URL — один раз: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
 
 `webhook.Handler` сам:
 - завантажує ключ через `Keys.ServerKey` на першому POST, якому він
@@ -186,10 +186,35 @@ func main() {
 - консультується з `Deduper`, щоб Mono-ретраї не виконали ваш callback двічі,
 - повертає 200/400/401/405/413/500/503 відповідно до результату.
 
-Правильний підпис означає, що подію сформував monobank. Чи вона про ваш
-рахунок, `Handler` не перевіряє: звірте `e.Data.AccountID` зі своїми рахунками
-й банками (jars), перш ніж зараховувати гроші чи позначати замовлення
-оплаченим. На чужу подію поверніть `nil`, щоб банк не повторював доставку.
+Правильний підпис означає, що подію сформував monobank, але не те, що вона
+призначена вашому серверу. Тому дайте банку адресу, яку неможливо вгадати: з
+випадковим шматком у шляху, як у прикладі вище. Не публікуйте її (і не пишіть
+у журнали доступу), а якщо вона кудись потрапила, поставте нову через `SetWebHook`.
+
+Не фільтруйте події за списком рахунків із client-info: вони приходять і по
+рахунках, яких там немає, наприклад по картці, якою з вами поділилися.
+
+### Благодійний захід: квиток за донат
+
+Якщо подія має щось запустити, звірте те, від чого це залежить. Квиток на
+благодійний захід за донат від 500 ₴ залежить від банки, суми й коментаря:
+
+```go
+OnEvent: func(ctx context.Context, e *webhook.Response) error {
+    t := e.Data.Transaction
+    // jarID — id гривневої банки збору, сума в копійках.
+    if e.Data.AccountID != jarID || t.Amount.Minor < 500_00 {
+        return nil // це не донат за квиток
+    }
+    // У коментарі код учасника. IssueTicket видає квиток один раз на t.ID
+    // і пам'ятає це в базі: та сама подія може прийти вдруге.
+    return tickets.IssueTicket(ctx, t.ID, t.Comment)
+},
+```
+
+> Банка — для зборів. Приймати на неї оплату за товари чи послуги — неофіційний
+> спосіб, а приймання платежів регулює НБУ. Так робити не варто, а якщо робите,
+> це на вашій совісті. Для продажів є [еквайринг](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring).
 
 ## Швидкий старт: Corporate API (ECDSA)
 
@@ -358,6 +383,10 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
 
 Обидва ендпоінти без авторизації, read-only. Ліміти на `send.monobank.ua`
 суворіші — кешуй `LongJarID` і ходи лише в `ByLongID` для регулярних оновлень.
+
+> Банка — для зборів. Приймати на неї оплату за товари чи послуги — неофіційний
+> спосіб, а приймання платежів регулює НБУ. Так робити не варто, а якщо робите,
+> це на вашій совісті. Для продажів є [еквайринг](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring).
 
 ## Можливості
 
@@ -867,7 +896,7 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 | `examples/webhook` | HTTP-сервер з ECDSA-верифікацією і дедупом |
 
 Кожен — `go run ./examples/<name>` з відповідною env-змінною (`MONO_TOKEN`,
-`MONO_ACCOUNT_IDS`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`, `LONG_JAR_ID` тощо).
+`MONO_WEBHOOK_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`, `LONG_JAR_ID` тощо).
 
 ## Документація
 
