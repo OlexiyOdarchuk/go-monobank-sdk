@@ -16,7 +16,9 @@
 //
 // [ClientInfo], [Account], [Jar] and [Transaction] are used
 // identically by the personal and corporate clients (each one only
-// adds its own authorization — the response shapes are identical).
+// adds its own authorization). The shapes differ only where the
+// corporate permissions leave fields out or add them: see
+// [Account.HasBalance] and [ClientInfo.IsAdult].
 package bank
 
 import (
@@ -66,6 +68,12 @@ type ClientInfo struct {
 	// this way, so their state has to be read rather than awaited. The
 	// spec does not say which read path covers them.
 	ManagedClients ManagedClients `json:"managedClients,omitempty"`
+	// IsAdult tells whether the client is 18 or older. Only the
+	// corporate API sends it, and only with the permission "A"
+	// (auth.Permission("A")); without it the field is nil, which does
+	// not mean the client is a minor. Per the spec false means the
+	// client is under 18 or their date of birth is unknown.
+	IsAdult *bool `json:"isAdult,omitempty"`
 }
 
 // Account returns the client's account by id (shorthand for
@@ -221,6 +229,12 @@ func redactCardMask(m string) string {
 // minor units with the currency in a separate currencyCode field.
 // A custom UnmarshalJSON transparently attaches the [currency.Code]
 // to the amounts.
+//
+// The corporate API sends balance and creditLimit only with the
+// permissions "s" or "f"; with "S" or "F" alone it lists the accounts
+// without them. A missing amount decodes as zero, so check HasBalance
+// and HasCreditLimit before treating Balance or CreditLimit as data.
+// The personal spec names no such condition.
 type Account struct {
 	AccountID    string        `json:"id"`
 	SendID       string        `json:"sendId"`
@@ -231,17 +245,38 @@ type Account struct {
 	CardMasks    []string      `json:"maskedPan"` // masked card numbers
 	Type         CardType      `json:"type"`
 	IBAN         string        `json:"iban"`
+	// HasBalance reports whether the response carried balance. Set by
+	// UnmarshalJSON; not part of the wire format.
+	HasBalance bool `json:"-"`
+	// HasCreditLimit reports whether the response carried creditLimit.
+	// Set by UnmarshalJSON; not part of the wire format.
+	HasCreditLimit bool `json:"-"`
 }
 
-// UnmarshalJSON decodes Account and additionally sets Code on the
-// money-typed fields from the adjacent Currency.
+// UnmarshalJSON decodes Account, records whether balance and
+// creditLimit were present, and sets Code on the money-typed fields
+// from the adjacent Currency.
 func (a *Account) UnmarshalJSON(data []byte) error {
 	type raw Account
-	var r raw
+	var r struct {
+		raw
+		// Shallower than raw's fields, so encoding/json fills these: a
+		// nil pointer tells an absent (or null) amount from a zero one.
+		Balance     *int64 `json:"balance"`
+		CreditLimit *int64 `json:"creditLimit"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*a = Account(r)
+	*a = Account(r.raw)
+	if r.Balance != nil {
+		a.Balance.Minor = *r.Balance
+		a.HasBalance = true
+	}
+	if r.CreditLimit != nil {
+		a.CreditLimit.Minor = *r.CreditLimit
+		a.HasCreditLimit = true
+	}
 	a.Balance.Code = a.Currency
 	a.CreditLimit.Code = a.Currency
 	return nil

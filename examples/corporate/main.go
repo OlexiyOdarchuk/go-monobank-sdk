@@ -110,6 +110,12 @@ func main() {
 	// letter.
 	fmt.Printf("\nClient: %v\n", info)
 	for _, a := range info.Accounts {
+		// Without "s" or "f" the bank sends no balance; a zero Balance
+		// would then not be real data.
+		if !a.HasBalance {
+			fmt.Printf("  %s %s\n", a.Type, maskIBAN(a.IBAN))
+			continue
+		}
 		fmt.Printf("  %s %s · balance %s\n", a.Type, maskIBAN(a.IBAN), a.Balance.String())
 	}
 }
