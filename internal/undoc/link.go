@@ -78,9 +78,12 @@ func (rep *Report) Reason() string {
 		}
 		b.WriteString(", which the SDK does not know")
 	case Unparsed:
-		if rep.got == 0 {
+		switch {
+		case rep.got == 0 && rep.respBody == nil:
 			b.WriteString(", and the body is not JSON the SDK can read")
-		} else {
+		case rep.got == 0:
+			b.WriteString(", and the SDK could not tell which field differs")
+		default:
 			where := path
 			if rep.inMap {
 				where = "a value in " + path

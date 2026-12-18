@@ -465,3 +465,17 @@ func TestIntegerOutOfRange(t *testing.T) {
 	require.NoError(t, rep.Validate(vocab))
 	assert.Contains(t, string(rep.JSON()), `"expected":{"path":"[].amount","type":"integer"},"got":{"type":"integer"}`)
 }
+
+func TestReasonWithoutAField(t *testing.T) {
+	r := registry()
+	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200, BodyType: reflect.TypeFor[[]statementItem]()}
+	for body, want := range map[string]string{
+		`not json`:       "and the body is not JSON the SDK can read;",
+		`[{"amount":1}]`: "and the SDK could not tell which field differs;",
+		`[{"amount":"` + strings.Repeat("a", undoc.MaxScan) + `"}]`: "and the SDK could not tell which field differs;",
+	} {
+		s.Body = []byte(body)
+		rep := r.Build(testEnv, undoc.Unparsed, whereStatement, undoc.ReturnedDecodeError, s, nil, nil)
+		assert.Contains(t, rep.Reason(), want, "%.20s", body)
+	}
+}

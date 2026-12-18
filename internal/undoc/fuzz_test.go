@@ -51,7 +51,7 @@ func fuzzRegistry() *undoc.Registry {
 var reasonWords = strings.Fields(`delivered an event answered and the body was a value which SDK does not know is
 	JSON can read where expects status or error expect had field holding string number integer boolean null
 	object array of another kind with fraction exponent out range decoded as unknown returned decode API passed
-	to OnUnparsed OnUnknownType raw OnRequest 200 400 500`)
+	to OnUnparsed OnUnknownType raw OnRequest could tell differs in An endpoint list 200 400 500`)
 
 // FuzzReport builds a report of a random kind from a random body
 // against a random model. Every string in the payload and in the link's
