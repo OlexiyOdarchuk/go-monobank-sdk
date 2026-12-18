@@ -56,7 +56,7 @@ func TestShape(t *testing.T) {
 	for body, want := range map[string]string{
 		// Model order, the SDK's spelling, other keys merged into "?" last.
 		`{"KIND":"x","name":"a","zz":1,"Name":"b","yy":"s","promoted":true}`://
-		`{"name":"string","promoted":"bool","kind":"string","?":"integer|string"}`,
+		`{"name":"string","promoted":"boolean","kind":"string","?":"integer|string"}`,
 		// Arrays merge their elements; recursion follows the model.
 		`{"children":[{"name":"a","q":1},{"children":[],"name":null}]}`: `{"children":[{"name":"null|string","children":[],"?":"integer"}]}`,
 		// Map keys, opaque and own-decoder values: every key below is "?".
@@ -170,12 +170,12 @@ func TestEnumRegistry(t *testing.T) {
 
 func TestJSONTypes(t *testing.T) {
 	for s, ok := range map[string]bool{
-		"string": true, "integer|string": true, "array|bool|integer|null|number|object|string": true,
-		"string|integer": false, "boolean": false, "": false, "string|": false, "string|string": false,
+		"string": true, "integer|string": true, "array|boolean|integer|null|number|object|string": true, "bool": false,
+		"string|integer": false, "": false, "string|": false, "string|string": false,
 	} {
 		_, got := undoc.ParseTypes(s)
 		assert.Equal(t, ok, got, s)
 	}
-	assert.Equal(t, "bool", undoc.Bool.String())
+	assert.Equal(t, "boolean", undoc.Bool.String())
 	assert.Equal(t, "integer|string", (undoc.Integer | undoc.String).String())
 }

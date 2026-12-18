@@ -110,7 +110,7 @@ const (
 
 // typeNames is the one place the type names are spelled: shapes, the
 // expected and got types, the validator and the tests all read it.
-var typeNames = [...]string{"array", "bool", "integer", "null", "number", "object", "string"}
+var typeNames = [...]string{"array", "boolean", "integer", "null", "number", "object", "string"}
 
 // single reports whether t is exactly one type.
 func (t JSONType) single() bool { return t != 0 && t&(t-1) == 0 && t < 1<<len(typeNames) }
