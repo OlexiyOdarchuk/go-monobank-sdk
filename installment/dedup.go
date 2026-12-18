@@ -172,6 +172,7 @@ func NewMemoryDeduper(capacity int) *MemoryDeduper {
 	if capacity <= 0 {
 		capacity = 1024
 	}
+
 	return &MemoryDeduper{
 		capacity: capacity,
 		order:    list.New(),
@@ -200,6 +201,7 @@ func (d *MemoryDeduper) Has(key string) bool {
 	if ok {
 		d.order.MoveToFront(el)
 	}
+
 	return ok
 }
 
@@ -214,6 +216,7 @@ func (d *MemoryDeduper) Add(key string) {
 
 	if el, ok := d.index[key]; ok {
 		d.order.MoveToFront(el)
+
 		return
 	}
 	if d.order.Len() == d.capacity {
@@ -229,5 +232,6 @@ func (d *MemoryDeduper) Add(key string) {
 func (d *MemoryDeduper) Len() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+
 	return d.order.Len()
 }

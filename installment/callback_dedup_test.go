@@ -396,24 +396,22 @@ func TestCallbackHandler_failingDeduper(t *testing.T) {
 
 	t.Run("DedupClaim", func(t *testing.T) {
 		for name, tc := range map[string]struct {
-			setup    func(*sharedClaims)
-			first    int
-			runs     int32
-			repeat   int
-			releases int
+			setup     func(*sharedClaims)
+			first     int
+			runs      int32
+			repeat    int
+			releases  int
+			failFirst int32 // OnEvent fails its first runs
 		}{
-			"Claim fails":    {func(s *sharedClaims) { s.claimErr = storeErr }, 500, 0, 500, 0},
-			"unknown state":  {func(s *sharedClaims) { s.claimAs = 42 }, 500, 0, 500, 0},
-			"Complete fails": {func(s *sharedClaims) { s.doneErr = storeErr }, 200, 1, 200, 0},
-			"Release fails":  {func(s *sharedClaims) { s.releaseErr = storeErr }, 500, 1, 200, 1},
-			"claim is busy":  {func(s *sharedClaims) { s.claimAs = ClaimBusy }, 503, 0, 503, 0},
-			"claim is done":  {func(s *sharedClaims) { s.claimAs = ClaimDone }, 200, 0, 200, 0},
+			"Claim fails":    {func(s *sharedClaims) { s.claimErr = storeErr }, 500, 0, 500, 0, 0},
+			"unknown state":  {func(s *sharedClaims) { s.claimAs = 42 }, 500, 0, 500, 0, 0},
+			"Complete fails": {func(s *sharedClaims) { s.doneErr = storeErr }, 200, 1, 200, 0, 0},
+			"Release fails":  {func(s *sharedClaims) { s.releaseErr = storeErr }, 500, 1, 200, 1, 1},
+			"claim is busy":  {func(s *sharedClaims) { s.claimAs = ClaimBusy }, 503, 0, 503, 0, 0},
+			"claim is done":  {func(s *sharedClaims) { s.claimAs = ClaimDone }, 200, 0, 200, 0, 0},
 		} {
 			t.Run(name, func(t *testing.T) {
-				runs := counter{}
-				if name == "Release fails" {
-					runs.failFirst = 1
-				}
+				runs := counter{failFirst: tc.failFirst}
 				var log errorLog
 				store := newSharedClaims()
 				tc.setup(store)
@@ -426,7 +424,7 @@ func TestCallbackHandler_failingDeduper(t *testing.T) {
 				assert.Equal(t, tc.first, post(h, c, cbBody))
 				assert.Equal(t, tc.runs, runs.n.Load())
 				assert.Equal(t, tc.releases, store.releases)
-				if name == "Release fails" {
+				if store.releaseErr != nil {
 					// The failed release left the key held in the store.
 					assert.Equal(t, ClaimBusy, store.state[DedupKey(&OrderStateInfo{
 						OrderID: cbOrderID, State: StateInProcess, OrderSubState: SubWaitingForStoreConfirm,

@@ -383,7 +383,7 @@ func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *
 	defer cancel()
 
 	if h.dedup == nil {
-		if err := h.opts.OnEvent(ctx, info); err != nil {
+		if err = h.opts.OnEvent(ctx, info); err != nil {
 			h.reportError(fmt.Errorf("installment: OnEvent: %w", err))
 			http.Error(w, "callback failed", http.StatusInternalServerError)
 
@@ -415,7 +415,7 @@ func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *
 			h.releaseClaim(ctx, key)
 		}
 	}()
-	if err := h.opts.OnEvent(ctx, info); err != nil {
+	if err = h.opts.OnEvent(ctx, info); err != nil {
 		h.reportError(fmt.Errorf("installment: OnEvent: %w", err))
 		// The key is released, not recorded, so a callback sent again
 		// runs OnEvent again.
