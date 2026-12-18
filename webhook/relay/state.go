@@ -142,14 +142,51 @@ func (sk *stateKey) key() (*apiKey, error) {
 	return k, nil
 }
 
-// save writes the keys to the state file, if there is one; a.mu is held.
-// The file is replaced atomically: a temporary file in the same
-// directory, made with mode 0600 (target URLs will be stored here too,
-// and they are often secrets), synced, then renamed over the old one.
-func (a *api) save() error {
+// changed records a change of the keys; a.mu is held for writing. It
+// returns the change's generation, for commit.
+func (a *api) changed() uint64 {
+	a.gen++
+
+	return a.gen
+}
+
+// commit saves the keys after the change of generation gen, made under
+// a.mu, which is not held now. The file is written under saveMu alone, so
+// a slow disk holds up other changes but not the requests that check a
+// key. The snapshot is taken under saveMu: files are written in the order
+// of their generations, and a change already in a file written by a later
+// commit is not written again. When the write fails, undo reverts the
+// change (under a.mu) before any other commit takes a snapshot.
+func (a *api) commit(gen uint64, undo func()) error {
 	if a.stateFile == "" {
 		return nil
 	}
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
+	if a.savedGen >= gen {
+		return nil
+	}
+	a.mu.RLock()
+	data, snapGen, err := a.snapshot()
+	a.mu.RUnlock()
+	if err == nil {
+		err = a.write(a.stateFile, data)
+	}
+	if err != nil {
+		a.mu.Lock()
+		undo()
+		a.gen++
+		a.mu.Unlock()
+
+		return err
+	}
+	a.savedGen = snapGen
+
+	return nil
+}
+
+// snapshot is the state file's content and its generation; a.mu is held.
+func (a *api) snapshot() ([]byte, uint64, error) {
 	st := stateFile{Version: stateVersion, Keys: make([]stateKey, 0, len(a.keys))}
 	for _, k := range a.keys {
 		info := k.info()
@@ -166,10 +203,10 @@ func (a *api) save() error {
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
-		return fmt.Errorf("%w: %w", errState, err)
+		return nil, 0, fmt.Errorf("%w: %w", errState, err)
 	}
 
-	return writeFileAtomic(a.stateFile, data, a.report)
+	return data, a.gen, nil
 }
 
 // writeFileAtomic replaces path with data: the file at path is either the

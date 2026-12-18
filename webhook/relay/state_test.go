@@ -160,3 +160,112 @@ func TestStateFileThatCannotBeReadIsRefused(t *testing.T) {
 	require.ErrorIs(t, err, errState, "a directory is not a state file")
 	assert.NotContains(t, err.Error(), dir)
 }
+
+// waitForGen waits until the relay has recorded n changes.
+func waitForGen(t *testing.T, a *api, n uint64) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+
+		return a.gen >= n
+	}, 5*time.Second, time.Millisecond)
+}
+
+func TestSlowStateFileDoesNotHoldUpKeyChecks(t *testing.T) {
+	r, err := stateRelay(t, filepath.Join(t.TempDir(), "relay.json"), nil)
+	require.NoError(t, err)
+	ctx := context.Background()
+	known, err := r.IssueKey(ctx, KeyRequest{})
+	require.NoError(t, err)
+
+	entered := make(chan struct{}, 16)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var written []int // how many keys each write held, in order
+	real := r.api.write
+	r.api.write = func(path string, data []byte) error {
+		entered <- struct{}{}
+		<-release
+		mu.Lock()
+		written = append(written, strings.Count(string(data), `"sha256"`))
+		mu.Unlock()
+
+		return real(path, data)
+	}
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			_, err := r.IssueKey(ctx, KeyRequest{})
+			assert.NoError(t, err)
+		})
+	}
+	<-entered // one write waits on the disk
+	waitForGen(t, r.api, 6)
+
+	done := make(chan int, 1)
+	go func() {
+		done <- call(t, r.APIHandler(), http.MethodGet, "/relay/v1/whoami", known.Key.Reveal(), "").Code
+	}()
+	select {
+	case code := <-done:
+		assert.Equal(t, http.StatusOK, code)
+	case <-time.After(5 * time.Second):
+		t.Fatal("a key check waited for the state file")
+	}
+
+	close(release)
+	wg.Wait()
+	require.NotEmpty(t, written)
+	for i := 1; i < len(written); i++ {
+		assert.Greater(t, written[i], written[i-1], "a later state is never followed by an earlier one")
+	}
+	assert.Equal(t, 6, written[len(written)-1], "the last write holds every key")
+
+	again, err := stateRelay(t, r.api.stateFile, nil)
+	require.NoError(t, err)
+	keys, err := again.Keys()
+	require.NoError(t, err)
+	assert.Len(t, keys, 6)
+}
+
+func TestFailedWriteUndoesOnlyItsOwnChange(t *testing.T) {
+	r, err := stateRelay(t, filepath.Join(t.TempDir(), "relay.json"), nil)
+	require.NoError(t, err)
+	ctx := context.Background()
+	entered := make(chan struct{}, 4)
+	release := make(chan struct{})
+	real := r.api.write
+	var calls int
+	r.api.write = func(path string, data []byte) error {
+		calls++ // writes are serialized by saveMu
+		if calls == 1 {
+			entered <- struct{}{}
+			<-release
+
+			return errState
+		}
+
+		return real(path, data)
+	}
+	var first, second IssuedKey
+	var firstErr, secondErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { first, firstErr = r.IssueKey(ctx, KeyRequest{Name: "first"}) })
+	<-entered
+	wg.Go(func() { second, secondErr = r.IssueKey(ctx, KeyRequest{Name: "second"}) })
+	waitForGen(t, r.api, 2) // the second key is in memory, waiting to be saved
+	close(release)
+	wg.Wait()
+
+	require.ErrorIs(t, firstErr, errState)
+	assert.Empty(t, first.Key.Reveal())
+	require.NoError(t, secondErr)
+	keys, err := r.Keys()
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	assert.Equal(t, second.Info.ID, keys[0].ID)
+	data, err := os.ReadFile(r.api.stateFile)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(data), `"sha256"`), "the file holds the second key only")
+}

@@ -118,9 +118,19 @@ type api struct {
 
 	failures failureLimiter
 
-	// mu guards keys (other than their lastUsed) and the state file.
+	// mu guards keys (other than their lastUsed) and gen.
 	mu   sync.RWMutex
 	keys map[string]*apiKey
+	// gen counts changes of keys.
+	gen uint64
+
+	// saveMu serializes writes of the state file; it is taken before mu,
+	// never while mu is held.
+	saveMu sync.Mutex
+	// savedGen is the generation in the state file; guarded by saveMu.
+	savedGen uint64
+	// write replaces the state file; a field so tests can slow it down.
+	write func(path string, data []byte) error
 }
 
 func newAPI(o *APIOptions, report func(error)) (*api, error) {
@@ -138,6 +148,7 @@ func newAPI(o *APIOptions, report func(error)) (*api, error) {
 		maxKeys:      o.MaxKeys,
 		report:       report,
 	}
+	a.write = func(path string, data []byte) error { return writeFileAtomic(path, data, report) }
 	if a.maxKeys < 0 {
 		return nil, fmt.Errorf("%w: MaxKeys is negative", ErrInvalidAPIOptions)
 	}

@@ -255,6 +255,9 @@ type apiKey struct {
 	// lastUsed is unix seconds, 0 for never. Atomic: it is set by
 	// requests that only read-hold api.mu.
 	lastUsed atomic.Int64
+	// version counts changes of meta, so a failed save undoes only its
+	// own change.
+	version uint64
 }
 
 // keyMeta is what KeyUpdate may change.
@@ -364,9 +367,10 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 	}
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.dropExpired(now)
 	if len(a.keys) >= a.maxKeys {
+		a.mu.Unlock()
+
 		return IssuedKey{}, ErrTooManyKeys
 	}
 	id := newKeyID()
@@ -386,13 +390,18 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 		},
 	}
 	a.keys[id] = k
-	if err := a.save(); err != nil {
-		delete(a.keys, id)
-
+	info := k.info()
+	gen := a.changed()
+	a.mu.Unlock()
+	if err := a.commit(gen, func() {
+		if a.keys[id] == k {
+			delete(a.keys, id)
+		}
+	}); err != nil {
 		return IssuedKey{}, err
 	}
 
-	return IssuedKey{Info: k.info(), Key: NewSecret(key)}, nil
+	return IssuedKey{Info: info, Key: NewSecret(key)}, nil
 }
 
 // Keys returns the keys the relay holds, without their secrets, oldest
@@ -456,10 +465,11 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 	}
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.dropExpired(time.Now())
 	k := a.keys[id]
 	if k == nil {
+		a.mu.Unlock()
+
 		return KeyInfo{}, ErrKeyNotFound
 	}
 	before := k.meta
@@ -475,13 +485,23 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 	if u.ExpiresAt != nil {
 		k.meta.expiresAt = expiresAt
 	}
-	if err := a.save(); err != nil {
-		k.meta = before
-
+	k.version++
+	version := k.version
+	info := k.info()
+	gen := a.changed()
+	a.mu.Unlock()
+	if err := a.commit(gen, func() {
+		// Only if nothing changed the key since: a later change keeps its
+		// own outcome.
+		if a.keys[id] == k && k.version == version {
+			k.meta = before
+			k.version++
+		}
+	}); err != nil {
 		return KeyInfo{}, err
 	}
 
-	return k.info(), nil
+	return info, nil
 }
 
 // RevokeKey removes the key with the given id: from then on it is
@@ -498,18 +518,20 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 		return err
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.dropExpired(time.Now())
 	k := a.keys[id]
 	if k == nil {
+		a.mu.Unlock()
+
 		return ErrKeyNotFound
 	}
 	delete(a.keys, id)
-	if err := a.save(); err != nil {
-		a.keys[id] = k
+	gen := a.changed()
+	a.mu.Unlock()
 
-		return err
-	}
-
-	return nil
+	return a.commit(gen, func() {
+		if a.keys[id] == nil {
+			a.keys[id] = k
+		}
+	})
 }
