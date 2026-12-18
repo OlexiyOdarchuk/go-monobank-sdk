@@ -162,12 +162,21 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 	case opaqueNode:
 		return Mismatch{}, false
 	default:
-		if decodes(raw, n.typ) {
+		if n.quoted && decodesQuoted(raw, n.typ) || !n.quoted && decodes(raw, n.typ) {
 			return Mismatch{}, false
 		}
 
 		return at(path, n, raw), true
 	}
+}
+
+// decodesQuoted reports whether raw decodes into a field of type t with
+// the ",string" option.
+func decodesQuoted(raw []byte, t reflect.Type) bool {
+	st := reflect.StructOf([]reflect.StructField{{Name: "V", Type: t, Tag: `json:"v,string"`}})
+	obj := append(append([]byte(`{"v":`), raw...), '}')
+
+	return json.Unmarshal(obj, reflect.New(st).Interface()) == nil
 }
 
 func at(path Path, n *node, raw []byte) Mismatch {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/vtopc/epoch"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
@@ -230,4 +231,54 @@ func strangers(t *testing.T, doc []byte, ok func(string, bool) bool) []string {
 	slices.Sort(bad)
 
 	return bad
+}
+
+// sdkModels are the SDK's own response models in these tests; the
+// endpoint table brings the full list.
+var sdkModels = []reflect.Type{
+	reflect.TypeFor[webhook.Response](),
+	reflect.TypeFor[bank.ClientInfo](),
+	reflect.TypeFor[[]bank.Transaction](),
+	reflect.TypeFor[acquiring.InvoiceStatusResponse](),
+	reflect.TypeFor[installment.OrderStateInfo](),
+}
+
+// untaggedOK are exported fields of the SDK's models that are left
+// without a json tag on purpose: the decoder fills them by other means.
+var untaggedOK = map[string]bool{
+	// money.Money reads a bare integer through its own UnmarshalJSON.
+	"money.Money.Minor": true,
+	"money.Money.Code":  true,
+}
+
+// Every exported field of the SDK's models has a json tag, so the
+// allowlist, which is built from tags, names every key the SDK reads.
+func TestModelFieldsAreTagged(t *testing.T) {
+	const module = "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	seen := map[reflect.Type]bool{}
+	var walk func(reflect.Type)
+	walk = func(typ reflect.Type) {
+		for typ.Kind() == reflect.Pointer || typ.Kind() == reflect.Slice || typ.Kind() == reflect.Array ||
+			typ.Kind() == reflect.Map {
+			typ = typ.Elem()
+		}
+		if typ.Kind() != reflect.Struct || seen[typ] || !strings.HasPrefix(typ.PkgPath(), module) {
+			return
+		}
+		seen[typ] = true
+		for i := range typ.NumField() {
+			f := typ.Field(i)
+			if !f.IsExported() {
+				continue
+			}
+			if _, ok := f.Tag.Lookup("json"); !ok && !f.Anonymous && !untaggedOK[typ.String()+"."+f.Name] {
+				t.Errorf("%s.%s has no json tag: tag it, or list it in untaggedOK", typ, f.Name)
+			}
+			walk(f.Type)
+		}
+	}
+	for _, m := range sdkModels {
+		walk(m)
+	}
+	assert.Greater(t, len(seen), 5)
 }

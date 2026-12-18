@@ -14,6 +14,7 @@ import (
 
 type ownDecoder struct {
 	Hidden string `json:"hidden"`
+	Plain  string `json:"Plain"`
 }
 
 func (o *ownDecoder) UnmarshalJSON([]byte) error { return nil }
@@ -205,5 +206,58 @@ func TestEnumClass(t *testing.T) {
 		"New_card": "other", "_": "other", "a b": "other", "Карта": "other", "1abc": "lowercase", "9Ab": "other",
 	} {
 		assert.Equal(t, want, undoc.EnumClass(v), v)
+	}
+}
+
+type InnerA struct {
+	ID    string `json:"id"`
+	Same  string `json:"same"`
+	Twice string `json:"twice"`
+}
+
+type InnerB struct {
+	Same   int    `json:"same"`
+	Twice  string // untagged: loses to the tagged one at its depth
+	Hidden string `json:"hidden"`
+	Plain  string `json:"Plain"`
+}
+
+type conflicts struct {
+	InnerA
+	*InnerB
+	ID    int    `json:"id"` // shallower: hides InnerA's id
+	Plain string // untagged and shallower: hides InnerB's Plain, shown as "?"
+	Count int64  `json:"count,string"`
+	Flag  bool   `json:"flag,omitempty,string"`
+}
+
+// The allowlist follows encoding/json: shallower fields win, ambiguous
+// ones are dropped, an untagged winner is never named, and ",string"
+// fields read a string.
+func TestCollectFollowsEncodingJSON(t *testing.T) {
+	r := registry()
+	typ := reflect.TypeFor[conflicts]()
+	got := r.Names(typ).List()
+	assert.Equal(t, []string{"count", "flag", "hidden", "id", "twice"}, got)
+
+	shape, ok, _ := r.Shape(typ, []byte(`{"id":1,"same":"x","twice":"t","Plain":"p","count":"5","flag":"true"}`))
+	require.True(t, ok)
+	assert.Equal(t, `{"twice":"string","id":"integer","count":"string","flag":"string","?":"string"}`, shape)
+
+	for body, want := range map[string]string{
+		`{"id":"x"}`:    "id: expected an integer, got a string",
+		`{"count":5}`:   "count: expected a string, got a number",
+		`{"count":"x"}`: "count: expected a string, got a string",
+		`{"twice":1}`:   "twice: expected a string, got a number",
+	} {
+		m, ok := r.Mismatch([]byte(body), typ)
+		require.True(t, ok, body)
+		assert.Equal(t, want, m.Text(), body)
+	}
+	for _, body := range []string{`{"count":"5","flag":"false","same":[1],"Plain":"p"}`} {
+		var v conflicts
+		require.NoError(t, json.Unmarshal([]byte(body), &v), body)
+		_, ok := r.Mismatch([]byte(body), typ)
+		assert.False(t, ok, body)
 	}
 }

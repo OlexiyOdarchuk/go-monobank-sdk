@@ -101,6 +101,9 @@ type node struct {
 	enum bool
 	// typ is the Go type a leaf decodes into.
 	typ reflect.Type
+	// quoted is a leaf with the ",string" option: its value comes as a
+	// JSON string that holds it.
+	quoted bool
 	// fields are a struct's fields in declaration order, embedded
 	// structs' fields in their place.
 	fields []field
@@ -212,8 +215,7 @@ func (r *Registry) build(t reflect.Type, memo map[reflect.Type]*node) *node {
 // names stays a leaf of unknown type: it is a single value on the wire
 // with its own decoder.
 func (r *Registry) fillStruct(n *node, w reflect.Type, memo map[reflect.Type]*node) {
-	var fields []field
-	r.collect(w, memo, &fields, map[reflect.Type]bool{})
+	fields := r.collect(w, memo)
 	if len(fields) == 0 {
 		return
 	}
@@ -229,37 +231,137 @@ func (r *Registry) fillStruct(n *node, w reflect.Type, memo map[reflect.Type]*no
 	}
 }
 
-// collect appends the fields of the struct t that have a JSON name, and
-// those of embedded structs without a tag, which encoding/json promotes.
-// A field without a json tag is left out: the allowlist is the models'
-// tags.
-func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node, out *[]field, seen map[reflect.Type]bool) {
-	if seen[t] {
-		return
-	}
-	seen[t] = true
-	for i := range t.NumField() {
-		f := t.Field(i)
-		tag, tagged := f.Tag.Lookup("json")
-		name, _, _ := strings.Cut(tag, ",")
-		if name == "-" && !strings.Contains(tag, ",") {
-			continue
-		}
-		if f.Anonymous && name == "" {
-			et := f.Type
-			if et.Kind() == reflect.Pointer {
-				et = et.Elem()
-			}
-			if et.Kind() == reflect.Struct {
-				r.collect(et, memo, out, seen)
+// candidate is a field encoding/json may decode into, by its name.
+type candidate struct {
+	name   string
+	tagged bool
+	index  []int
+	f      reflect.StructField
+	quoted bool
+}
 
+// collect is the fields of the struct t that encoding/json decodes into,
+// by its rules: embedded structs without a tag are promoted, a
+// shallower field hides a deeper one of the same name, and of several
+// at one depth the single tagged one wins, else none. A winner without
+// a json tag is left out, so its key shows as "?": the allowlist is
+// the models' tags. The fields are in encoding/json's order.
+func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node) []field {
+	type level struct {
+		typ   reflect.Type
+		index []int
+	}
+	var all []candidate
+	seen := map[reflect.Type]bool{}
+	for next := []level{{typ: t}}; len(next) > 0; {
+		current := next
+		next = nil
+		depthNames := map[string][]candidate{}
+		var order []string
+		for _, l := range current {
+			if seen[l.typ] {
 				continue
 			}
+			seen[l.typ] = true
+			for i := range l.typ.NumField() {
+				f := l.typ.Field(i)
+				ft := f.Type
+				if ft.Name() == "" && ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+				if f.Anonymous {
+					if !f.IsExported() && ft.Kind() != reflect.Struct {
+						continue
+					}
+				} else if !f.IsExported() {
+					continue
+				}
+				tag := f.Tag.Get("json")
+				if tag == "-" {
+					continue
+				}
+				name, opts, _ := strings.Cut(tag, ",")
+				index := append(append([]int{}, l.index...), i)
+				if name == "" && f.Anonymous && ft.Kind() == reflect.Struct {
+					next = append(next, level{typ: ft, index: index})
+
+					continue
+				}
+				c := candidate{name: name, tagged: name != "", index: index, f: f}
+				if !c.tagged {
+					c.name = f.Name
+				}
+				c.quoted = hasOption(opts, "string") && quotable(ft)
+				if _, ok := depthNames[c.name]; !ok {
+					order = append(order, c.name)
+				}
+				depthNames[c.name] = append(depthNames[c.name], c)
+			}
 		}
-		if !tagged || name == "" || !f.IsExported() {
+		for _, name := range order {
+			cs := depthNames[name]
+			if hidden(all, name) {
+				continue
+			}
+			var win []candidate
+			for _, c := range cs {
+				if c.tagged {
+					win = append(win, c)
+				}
+			}
+			switch {
+			case len(cs) == 1:
+				all = append(all, cs[0])
+			case len(win) == 1:
+				all = append(all, win[0])
+			default:
+				// Ambiguous: encoding/json decodes none of them. Keep the
+				// name taken so a deeper field does not show it either.
+				all = append(all, candidate{name: name})
+			}
+		}
+	}
+	slices.SortFunc(all, func(a, b candidate) int { return slices.Compare(a.index, b.index) })
+	out := make([]field, 0, len(all))
+	for _, c := range all {
+		if !c.tagged {
 			continue
 		}
-		*out = append(*out, field{name: name, node: r.build(f.Type, memo)})
+		n := r.build(c.f.Type, memo)
+		if c.quoted {
+			n = &node{kind: leafNode, jt: String, typ: n.typ, quoted: true}
+		}
+		out = append(out, field{name: c.name, node: n})
+	}
+
+	return out
+}
+
+// hidden reports whether a shallower field already took name.
+func hidden(all []candidate, name string) bool {
+	return slices.ContainsFunc(all, func(c candidate) bool { return c.name == name })
+}
+
+func hasOption(opts, opt string) bool {
+	for o := range strings.SplitSeq(opts, ",") {
+		if o == opt {
+			return true
+		}
+	}
+
+	return false
+}
+
+// quotable reports whether the ",string" option applies to a field of
+// type t: encoding/json honours it for strings, numbers and booleans.
+func quotable(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Bool, reflect.String, reflect.Float32, reflect.Float64,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return true
+	default:
+		return false
 	}
 }
 
