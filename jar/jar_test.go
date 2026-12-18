@@ -145,7 +145,7 @@ func TestByShortID_errCodeIn200WithoutErrText(t *testing.T) {
 		{"empty errText", `{"errCode":"NOT_FOUND","errText":""}`, "jar: 200 NOT_FOUND"},
 		{"null errText", `{"errCode":"NOT_FOUND","errText":null}`, "jar: 200 NOT_FOUND"},
 		{"errText not a string", `{"errCode":"NOT_FOUND","errText":123}`, "jar: 200 NOT_FOUND"},
-		{"errorDescription", `{"errCode":"TMR","errorDescription":"Too many requests"}`, "jar: 200 TMR: Too many requests"},
+		{"errorDescription", `{"errCode":"TMR","errorDescription":"Too many requests"}`, "jar: rate limited: jar: 200 TMR: Too many requests"},
 		{"other fields", `{"errCode":"NOT_FOUND","longJarId":"longABC123","name":"Bake Sale"}`, "jar: 200 NOT_FOUND"},
 	}
 	for _, tc := range cases {

@@ -39,7 +39,7 @@ func TestByLongID_errCodeIn200(t *testing.T) {
 		{"errCode only", `{"errCode":"NOT_FOUND"}`, "jar: 200 NOT_FOUND"},
 		{"with errText", `{"errCode":"NOT_FOUND","errText":"jar not found"}`, "jar: 200 NOT_FOUND: jar not found"},
 		{"errText not a string", `{"errCode":"NOT_FOUND","errText":123}`, "jar: 200 NOT_FOUND"},
-		{"with jar fields", `{"errCode":"TMR","jarId":"abc123","amount":1}`, "jar: 200 TMR"},
+		{"with jar fields", `{"errCode":"TMR","jarId":"abc123","amount":1}`, "jar: rate limited: jar: 200 TMR"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			info, err := clientFor(t, tc.body).ByLongID(context.Background(), "abc123")
