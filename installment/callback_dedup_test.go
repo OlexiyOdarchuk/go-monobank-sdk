@@ -556,3 +556,31 @@ func TestCallbackHandler_dedupErrorsDoNotCarryTheKey(t *testing.T) {
 		}
 	}
 }
+
+// A zero-value MemoryDeduper records keys: Add after OnEvent must not
+// panic, or the callback would run OnEvent on every resend.
+func TestCallbackHandler_zeroMemoryDeduperRecords(t *testing.T) {
+	var runs counter
+	h, err := NewCallbackHandler(CallbackHandlerOptions{
+		Client: cbClient(t), OnEvent: runs.onEvent, Dedup: &MemoryDeduper{},
+	})
+	require.NoError(t, err)
+	c := cbClient(t)
+
+	for range 3 {
+		assert.Equal(t, http.StatusOK, post(h, c, cbBody))
+	}
+	assert.Equal(t, int32(1), runs.n.Load())
+}
+
+func TestMemoryDeduper_zeroValue(t *testing.T) {
+	var d MemoryDeduper
+	assert.Equal(t, 0, d.Len())
+	assert.False(t, d.Has("a"))
+	for i := range defaultMemoryCapacity + 1 {
+		d.Add(string(rune('a')) + strings.Repeat("x", i))
+	}
+	assert.Equal(t, defaultMemoryCapacity, d.Len(), "the default capacity")
+	assert.False(t, d.Has("a"), "the oldest key was evicted")
+	assert.True(t, d.Has("a"+strings.Repeat("x", defaultMemoryCapacity)))
+}

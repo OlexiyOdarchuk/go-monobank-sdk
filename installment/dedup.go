@@ -166,27 +166,42 @@ func DedupKey(info *OrderStateInfo) string {
 	return info.OrderID + "|" + string(info.State) + "|" + string(info.OrderSubState)
 }
 
+// defaultMemoryCapacity is the capacity of a [MemoryDeduper] built with
+// a capacity ≤ 0, or used as a zero value.
+const defaultMemoryCapacity = 1024
+
 // NewMemoryDeduper returns an in-memory LRU [Deduper] with the given
 // capacity. A capacity ≤ 0 falls back to 1024.
 func NewMemoryDeduper(capacity int) *MemoryDeduper {
-	if capacity <= 0 {
-		capacity = 1024
-	}
+	d := &MemoryDeduper{}
+	d.init(capacity)
 
-	return &MemoryDeduper{
-		capacity: capacity,
-		order:    list.New(),
-		index:    make(map[string]*list.Element, capacity),
-	}
+	return d
 }
 
 // MemoryDeduper is a fixed-size LRU set of strings, safe for
-// concurrent use.
+// concurrent use. The zero value is ready to use, with a capacity of
+// 1024.
 type MemoryDeduper struct {
 	mu       sync.Mutex
 	capacity int
 	order    *list.List
 	index    map[string]*list.Element
+}
+
+// init sets the deduper up once, so a zero value records keys instead
+// of panicking in Add after OnEvent has run. Called with mu held, or
+// before d is shared.
+func (d *MemoryDeduper) init(capacity int) {
+	if d.order != nil {
+		return
+	}
+	if capacity <= 0 {
+		capacity = defaultMemoryCapacity
+	}
+	d.capacity = capacity
+	d.order = list.New()
+	d.index = make(map[string]*list.Element, capacity)
 }
 
 // Has reports whether key is currently in the set, refreshing its
@@ -213,6 +228,7 @@ func (d *MemoryDeduper) Add(key string) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.init(d.capacity)
 
 	if el, ok := d.index[key]; ok {
 		d.order.MoveToFront(el)
@@ -232,6 +248,9 @@ func (d *MemoryDeduper) Add(key string) {
 func (d *MemoryDeduper) Len() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.order == nil {
+		return 0
+	}
 
 	return d.order.Len()
 }
