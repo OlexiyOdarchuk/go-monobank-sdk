@@ -119,8 +119,8 @@ type CallbackHandlerOptions struct {
 	// It is not a protection against a replayed request: the signature
 	// covers no time, so a callback someone captured verifies for as
 	// long as the store's secret is the same, and the in-memory
-	// [NewMemoryDeduper] forgets its keys on restart and when they are
-	// evicted. Read the order's state with [Client.OrderState] before
+	// [NewMemoryDeduper] forgets its keys on restart, and its oldest key
+	// once it holds more than its capacity. Read the order's state with [Client.OrderState] before
 	// acting, as OnEvent says. The spec does not say whether the bank
 	// sends a callback again at all; a deduper catches repeats that
 	// would otherwise run OnEvent twice.
@@ -167,8 +167,10 @@ type CallbackHandlerOptions struct {
 	//
 	// ClaimDone → 200 without OnEvent. ClaimBusy → 503 without OnEvent.
 	// A Claim error or an unknown state → 500 without OnEvent. After
-	// ClaimAcquired, an OnEvent error (or panic) releases the key and
-	// answers 500; a success completes it and answers 200. A failed
+	// ClaimAcquired, an OnEvent error releases the key and answers 500;
+	// a panic releases the key and then propagates as a panic of the
+	// handler (net/http aborts the connection, no answer is sent); a
+	// success completes it and answers 200. A failed
 	// Complete is reported to OnError, still answered 200, and
 	// remembered in memory as for DedupContext; until the lease runs
 	// out other replicas see the key as busy. A failed Release is
@@ -183,8 +185,10 @@ type CallbackHandlerOptions struct {
 	// *http.MaxBytesError), a callback that stopped waiting for another
 	// of its order (with its request's context error), errors from
 	// OnEvent and from the deduper (a failed check, record or release,
-	// and a key that is busy elsewhere). The errors never include the
-	// body or the dedup key. Use it for logging and metrics.
+	// and a key that is busy elsewhere). The handler adds neither the
+	// dedup key nor values from the body to the errors it makes; errors
+	// of OnEvent and of the deduper are passed on as they are. Use it
+	// for logging and metrics.
 	OnError func(err error)
 
 	// MaxBodyBytes caps the request body; 0 or less means

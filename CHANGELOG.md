@@ -42,7 +42,9 @@
   `ClaimDeduper`, `ClaimState` (`ClaimAcquired`, `ClaimDone`, `ClaimBusy`),
   `NewMemoryDeduper` / `MemoryDeduper`, `DedupKey`, `ErrDedupConflict`. Ключ —
   `order_id|state|order_sub_state`, як у monobank-rs. Повторний callback отримує 200
-  без `OnEvent`; помилка чи паніка `OnEvent` звільняє ключ, щоб повтор відпрацював.
+  без `OnEvent`; помилка `OnEvent` звільняє ключ і дає 500, щоб повтор відпрацював, а
+  паніка звільняє ключ і йде далі як паніка обробника. Нульове значення
+  `MemoryDeduper` готове до роботи (місткість 1024).
   Це не захист від повтору чужого запиту: підпис не покриває часу, тож перед дією
   читайте стан через `OrderState`. `laravelmonobank` дає маршруту Покупки частинами
   дедуплікатор у пам'яті, коли застосунок не задав свого, як для personal і

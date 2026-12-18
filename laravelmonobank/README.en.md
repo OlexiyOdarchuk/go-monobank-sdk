@@ -95,8 +95,9 @@ In an acquiring event, match `invoiceId` against the invoices the application cr
 and check that the amount and currency are the ones of that invoice.
 
 The bank gets 200 for a handled event or a repeat, 401 for a missing or wrong signature,
-and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one is used,
-so a repeat after a restart can run `OnEvent` again. With
+and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one of 1024 keys
+is used, so a repeat after a restart, or after its key was evicted as the oldest, can run
+`OnEvent` again. With
 `MONOBANK_ACQUIRING_TEST_TOKEN` set and `APP_ENV=production`, the app starts and logs a
 warning; so it does when `MONOBANK_INSTALLMENT_STORE_ID` and `MONOBANK_INSTALLMENT_SECRET`
 are a test store published in the installment spec (sandbox or stage).
