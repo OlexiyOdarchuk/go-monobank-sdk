@@ -14,8 +14,10 @@ const webhookPathMask = "***"
 // personal.Client.SetWebHook or an invoice's WebHookURL.
 //
 // The secret is the address's only protection, so the type hides it. fmt and
-// slog print the path with its last segment as ***, also in an exported
-// field of another struct and in the text of an error. Where fmt cannot call
+// slog's text handler print the path with its last segment as ***, also in an
+// exported field of another struct and in the text of an error; slog's JSON
+// handler prints an empty object for the path inside a struct, and the mask
+// for the path as an attribute of its own. Where fmt cannot call
 // methods (a value in an unexported field of another struct, or a verb it
 // rejects, such as %p, or %w with a value that is no error) it prints the
 // fields instead, and the secret, kept behind a pointer, shows as an

@@ -1,6 +1,7 @@
 package laravelmonobank_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,11 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
 )
 
 // pathOf calls a path helper and fails the test on its error.
@@ -258,6 +264,44 @@ func TestAWebhookPathKeepsTheSecretOutOfFmtsFieldDump(t *testing.T) {
 			}
 		})
 	}
+}
+
+// slog's JSON handler marshals a struct with encoding/json, so the path in a
+// struct is an empty object there; as an attribute of its own it is the mask.
+func TestSlogsJSONHandlerPrintsNoSecretForAPathInAStruct(t *testing.T) {
+	var r runs
+	client := webhookApp(t, &r, monobanktest.NewAcquiringWebhookSigner(t))
+	path := pathOf(t, laravelmonobank.From(client.Context()).PersonalWebhookPath)
+	holder := struct{ Path laravelmonobank.WebhookPath }{path}
+
+	var logged strings.Builder
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("set", "holder", holder, "path", path)
+
+	assertNotContains(t, logged.String(), webhookSecret)
+	assertContains(t, logged.String(), `"holder":{"Path":{}}`)
+	assertContains(t, logged.String(), `"path":"/webhooks/monobank/personal/***"`)
+}
+
+// With a fallback route of the application, a GET to an unknown path gets the
+// fallback's answer, while a GET with a wrong secret gets the route's 404:
+// the documentation says that the 404 shows the prefix exists.
+func TestAFallbackRouteAnswersUnknownGetsButNotAWrongSecret(t *testing.T) {
+	var r runs
+	signer := monobanktest.NewAcquiringWebhookSigner(t)
+	srv := bank(t, signer)
+	client := newAppWith(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+		route.Fallback(func(*web.Request) *web.Response { return web.Text("fallback") })
+	}}}, map[string]string{
+		"MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET": webhookSecret,
+	}, func(cfg *laravelmonobank.Config) {
+		cfg.ClientOptions = append(cfg.ClientOptions, srv.Option())
+		cfg.PersonalWebhook.OnEvent = func(context.Context, *webhook.Response) error { return r.run() }
+	})
+	path := pathOf(t, laravelmonobank.From(client.Context()).PersonalWebhookPath)
+
+	client.Do(fromTheBank(http.MethodGet, "/no/such/path", "", nil)).AssertStatus(http.StatusOK).AssertSee("fallback")
+	client.Do(fromTheBank(http.MethodGet, path.Reveal()+"x", "", nil)).AssertStatus(http.StatusNotFound)
+	client.Do(fromTheBank(http.MethodGet, path.Reveal(), "", nil)).AssertStatus(http.StatusOK)
 }
 
 // The zero value holds no path: it prints the mask, as every value does,

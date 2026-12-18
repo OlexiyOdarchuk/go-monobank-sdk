@@ -41,20 +41,24 @@
 // meant for this application, so a webhook lives at an address that cannot
 // be guessed. Any wrong secret is answered 404 with the same body. A method
 // the route does not have gets 405 with an Allow header, and OPTIONS gets 200
-// with one; both show only that the prefix exists. The routes are
-// registered with a {secret} parameter, so route:list, a route conflict at
-// startup and the trace's route name show {secret}, not the secret. The full
+// with one; both show only that the prefix exists. When the application has
+// a fallback route, a GET to any other unknown path gets the fallback's
+// answer, so the 404 for a GET with a wrong secret shows that the prefix
+// exists too. The routes are registered with a {secret} parameter, so
+// route:list, a route conflict at startup and the trace's route name show
+// {secret}, not the secret. The full
 // address still appears in Laravel's request log (at debug level outside
 // local development), in the url.path of a trace, in the platform's access
 // logs, in error reports sent to a third-party service and in log lines
 // written while a request is handled: keep all of them as private as .env.
 //
 // [Monobank.PersonalWebhookPath] and [Monobank.AcquiringWebhookPath] return
-// the path to give to the bank, as a [WebhookPath]. fmt and slog print it
-// with *** instead of the secret, also inside another struct and in an error
-// (see [WebhookPath] for where fmt can only print an address). A program that
-// reads fields through reflection can still read the secret, so keep the
-// result out of dumps. [WebhookPath.Reveal] returns the real path, for the
+// the path to give to the bank, as a [WebhookPath]. fmt and slog's text
+// handler print it with *** instead of the secret, also inside another
+// struct and in an error; slog's JSON handler prints an empty object for it
+// inside a struct (see [WebhookPath] for where fmt can only print an
+// address). A program that reads fields through reflection can still read
+// the secret, so keep the result out of dumps. [WebhookPath.Reveal] returns the real path, for the
 // bank only; the application adds the host:
 //
 //	path, err := laravelmonobank.From(ctx).PersonalWebhookPath()
