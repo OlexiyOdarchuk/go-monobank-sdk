@@ -17,6 +17,7 @@ import (
 )
 
 func TestUnparsedReason(t *testing.T) {
+	const fraction = "data.statementItem.amount: expected an integer, got a number with a fraction or an exponent"
 	item := func(fields string) string {
 		return `{"type":"StatementItem","data":{"account":"a","statementItem":{"id":"x",` + fields + `}}}`
 	}
@@ -32,8 +33,8 @@ func TestUnparsedReason(t *testing.T) {
 		`{"type":"StatementItem","data":{"account":7}}`:        "data.account: expected a string, got a number",
 		`{"type":"StatementItem","data":{"statementItem":[]}}`: "data.statementItem: expected an object, got an array",
 		item(`"amount":"-100"`):                                "data.statementItem.amount: expected an integer, got a string",
-		item(`"amount":1.5`):                                   "data.statementItem.amount: expected an integer, got a number with a fraction or an exponent",
-		item(`"amount":1e400`):                                 "data.statementItem.amount: expected an integer, got a number with a fraction or an exponent",
+		item(`"amount":1.5`):                                   fraction,
+		item(`"amount":1e400`):                                 fraction,
 		item(`"mcc":98765432198765`):                           "data.statementItem.mcc: expected an integer, got an integer out of range",
 		item(`"time":"1554466347"`):                            "data.statementItem.time: expected an integer, got a string",
 		item(`"hold":"no"`):                                    "data.statementItem.hold: expected a boolean, got a string",
@@ -71,8 +72,8 @@ func TestEventShape(t *testing.T) {
 
 	for _, typ := range []string{`"UA213223130000026007233566001"`, `"Statement Item"`, `"Іван"`, `7`,
 		`"` + strings.Repeat("A", 33) + `"`} {
-		shape, _, _ := eventShape([]byte(`{"type":`+typ+`}`), maxIssueURL)
-		assert.NotContains(t, string(shape), strings.Trim(typ, `"`))
+		got, _, _ := eventShape([]byte(`{"type":`+typ+`}`), maxIssueURL)
+		assert.NotContains(t, string(got), strings.Trim(typ, `"`))
 	}
 
 	shape, isJSON, _ = eventShape([]byte(`{"a":`), maxIssueURL)
@@ -103,6 +104,7 @@ var leakMarkers = []string{
 func leakyBodies() []string {
 	iban, name, amount, balance, comment, card := leakMarkers[0], leakMarkers[1], leakMarkers[2],
 		leakMarkers[3], leakMarkers[4], leakMarkers[5]
+
 	return []string{
 		// The amount is a fraction: the decoder's error quotes it.
 		fmt.Sprintf(`{"type":"StatementItem","data":{"account":%q,"statementItem":{"id":%q,"amount":%s.5,"balance":%s,`+
@@ -112,7 +114,7 @@ func leakyBodies() []string {
 		fmt.Sprintf(`{"type":"StatementItem","data":{"account":%q,"statementItem":{"amount":%s%s%s,"counterName":%q}}}`,
 			iban, amount, balance, amount, name),
 		// time as a string: epoch.Seconds' error quotes the value.
-		fmt.Sprintf(`{"type":"StatementItem","data":{"statementItem":{"time":"%s","comment":%q}}}`, balance, comment),
+		fmt.Sprintf(`{"type":"StatementItem","data":{"statementItem":{"time":%q,"comment":%q}}}`, balance, comment),
 		// The type is a value too; data is broken.
 		fmt.Sprintf(`{"type":%q,"data":{%q:%q,"account":[%q]}}`, iban, name, comment, card),
 		// Keys only.
@@ -246,7 +248,11 @@ func TestHandler_Unparsed(t *testing.T) {
 
 	t.Run("not JSON", func(t *testing.T) {
 		var got *Unparsed
-		h := newRelayHandler(t, Options{OnUnparsed: func(_ context.Context, u *Unparsed) error { got = u; return nil }})
+		h := newRelayHandler(t, Options{OnUnparsed: func(_ context.Context, u *Unparsed) error {
+			got = u
+
+			return nil
+		}})
 		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, "{oops")))
 		require.NotNil(t, got)
 		assert.Equal(t, "{oops", string(got.Body))
@@ -256,8 +262,16 @@ func TestHandler_Unparsed(t *testing.T) {
 	t.Run("a field of another type", func(t *testing.T) {
 		var got *Unparsed
 		h := newRelayHandler(t, Options{
-			OnUnparsed: func(_ context.Context, u *Unparsed) error { got = u; return nil },
-			OnEvent:    func(context.Context, *Response) error { t.Error("OnEvent called"); return nil },
+			OnUnparsed: func(_ context.Context, u *Unparsed) error {
+				got = u
+
+				return nil
+			},
+			OnEvent: func(context.Context, *Response) error {
+				t.Error("OnEvent called")
+
+				return nil
+			},
 		})
 		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, broken)))
 		require.NotNil(t, got)
@@ -294,6 +308,7 @@ func TestHandler_Unparsed(t *testing.T) {
 	t.Run("unsigned", func(t *testing.T) {
 		h := newRelayHandler(t, Options{OnUnparsed: func(context.Context, *Unparsed) error {
 			t.Error("OnUnparsed called")
+
 			return nil
 		}})
 		r := freshPOST(t, broken)
@@ -306,7 +321,11 @@ func TestHandler_Unparsed(t *testing.T) {
 	t.Run("an unknown type is not unparsed", func(t *testing.T) {
 		var unknown int
 		h := newRelayHandler(t, Options{
-			OnUnparsed:    func(context.Context, *Unparsed) error { t.Error("OnUnparsed called"); return nil },
+			OnUnparsed: func(context.Context, *Unparsed) error {
+				t.Error("OnUnparsed called")
+
+				return nil
+			},
 			OnUnknownType: func(context.Context, []byte) { unknown++ },
 		})
 		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, `{"type":"NewKind","data":{"x":1}}`)))
@@ -320,7 +339,11 @@ func TestHandler_Unparsed(t *testing.T) {
 		h := newRelayHandler(t, Options{
 			Accounts:       []string{"mine"},
 			OnOtherAccount: func(context.Context, *Response) { t.Error("OnOtherAccount called") },
-			OnUnparsed:     func(context.Context, *Unparsed) error { calls++; return nil },
+			OnUnparsed: func(context.Context, *Unparsed) error {
+				calls++
+
+				return nil
+			},
 		})
 		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, broken)))
 		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, strings.Replace(broken, `"acc"`, `"mine"`, 1))))
@@ -332,7 +355,11 @@ func TestHandler_Unparsed(t *testing.T) {
 		h := newRelayHandler(t, Options{
 			MaxEventAge: time.Hour,
 			OnError:     log.add,
-			OnUnparsed:  func(context.Context, *Unparsed) error { t.Error("OnUnparsed called"); return nil },
+			OnUnparsed: func(context.Context, *Unparsed) error {
+				t.Error("OnUnparsed called")
+
+				return nil
+			},
 		})
 		old := fmt.Sprintf(`{"type":"StatementItem","data":{"statementItem":{"time":%d,"amount":1.5}}}`,
 			time.Now().Add(-2*time.Hour).Unix())
@@ -392,7 +419,11 @@ func (c *countingDeduper) Has(_ context.Context, k string) (bool, error) {
 	return c.d.Has(k), nil
 }
 
-func (c *countingDeduper) Add(_ context.Context, k string) error { c.d.Add(k); return nil }
+func (c *countingDeduper) Add(_ context.Context, k string) error {
+	c.d.Add(k)
+
+	return nil
+}
 
 func TestHandler_UnparsedDedupByBodyHash(t *testing.T) {
 	broken := `{"type":"StatementItem","data":{"statementItem":{"id":"tx","amount":"x"}}}`

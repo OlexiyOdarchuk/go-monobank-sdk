@@ -215,14 +215,19 @@ func TestUnparsedRedeliveryIsProcessedButNotRelayedAgain(t *testing.T) {
 	})
 	var calls atomic.Int32
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
-		Keys:         bankKeys{},
-		OnEvent:      func(context.Context, *webhook.Response) error { t.Error("OnEvent called"); return nil },
+		Keys: bankKeys{},
+		OnEvent: func(context.Context, *webhook.Response) error {
+			t.Error("OnEvent called")
+
+			return nil
+		},
 		DedupContext: memoryRecord{webhook.NewMemoryDeduper(64)},
 		Relay:        r,
-		OnUnparsed: func(_ context.Context, u *webhook.Unparsed) error {
+		OnUnparsed: func(context.Context, *webhook.Unparsed) error {
 			if calls.Add(1) == 1 {
 				return errors.New("database down")
 			}
+
 			return nil
 		},
 	})

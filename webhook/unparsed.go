@@ -188,92 +188,113 @@ func eventShape(body []byte, limit int) (shape []byte, isJSON, cut bool) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
-	type level struct {
-		object bool
-		// key is true when the next token of an object is a key.
-		key   bool
-		first bool
-	}
-	var (
-		stack   []level
-		b       []byte
-		keyType bool // the next value is that of the top-level "type"
-	)
-	// done ends a value: in an object, a key comes next.
-	done := func() {
-		if n := len(stack); n > 0 && stack[n-1].object {
-			stack[n-1].key = true
-		}
-	}
-	for len(b) <= limit {
+	var w shapeWriter
+	for len(w.b) <= limit {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
-			return b, true, false
+			return w.b, true, false
 		}
 		if err != nil {
 			// json.Valid said otherwise; show what was rendered.
-			return b, true, true
+			return w.b, true, true
 		}
-		if d, ok := tok.(json.Delim); ok && (d == '}' || d == ']') {
-			b = append(b, byte(d))
-			stack = stack[:len(stack)-1]
-			done()
-
-			continue
-		}
-		var top *level
-		if n := len(stack); n > 0 {
-			top = &stack[n-1]
-		}
-		if top != nil && top.object && top.key {
-			k, _ := tok.(string)
-			if !top.first {
-				b = append(b, ',')
-			}
-			top.first, top.key = false, false
-			keyType = len(stack) == 1 && k == "type"
-			if !plainWord(k) {
-				k = "?"
-			}
-			b = append(b, '"')
-			b = append(b, k...)
-			b = append(b, '"', ':')
-
-			continue
-		}
-		if top != nil && !top.object {
-			if !top.first {
-				b = append(b, ',')
-			}
-			top.first = false
-		}
-		keepType := keyType
-		keyType = false
-		switch v := tok.(type) {
-		case json.Delim:
-			b = append(b, byte(v))
-			stack = append(stack, level{object: v == '{', key: v == '{', first: true})
-
-			continue
-		case string:
-			if keepType && plainWord(v) {
-				b = append(b, '"')
-				b = append(b, v...)
-				b = append(b, '"')
-			} else {
-				b = append(b, "string"...)
-			}
-		case json.Number:
-			b = append(b, "number"...)
-		case bool:
-			b = append(b, "boolean"...)
-		default:
-			b = append(b, "null"...)
-		}
-		done()
+		w.token(tok)
 	}
 
-	return b[:limit], true, true
+	return w.b[:limit], true, true
+}
+
+// shapeLevel is an open object or array.
+type shapeLevel struct {
+	object bool
+	// key is true when the next token of an object is a key.
+	key   bool
+	first bool
+}
+
+// shapeWriter renders the tokens of a JSON value as eventShape says.
+type shapeWriter struct {
+	b     []byte
+	stack []shapeLevel
+	// keyType is true when the next value is that of the top-level "type".
+	keyType bool
+}
+
+func (w *shapeWriter) token(tok json.Token) {
+	if d, ok := tok.(json.Delim); ok && (d == '}' || d == ']') {
+		w.b = append(w.b, byte(d))
+		w.stack = w.stack[:len(w.stack)-1]
+		w.done()
+
+		return
+	}
+	var top *shapeLevel
+	if n := len(w.stack); n > 0 {
+		top = &w.stack[n-1]
+	}
+	if top != nil && top.object && top.key {
+		k, _ := tok.(string)
+		w.key(top, k)
+
+		return
+	}
+	if top != nil && !top.object {
+		w.comma(top)
+	}
+	keepType := w.keyType
+	w.keyType = false
+	if d, ok := tok.(json.Delim); ok {
+		w.b = append(w.b, byte(d))
+		w.stack = append(w.stack, shapeLevel{object: d == '{', key: d == '{', first: true})
+
+		return
+	}
+	w.value(tok, keepType)
+	w.done()
+}
+
+// value writes the JSON type of a scalar token, or the token itself for
+// the top-level "type" when it is a plain word.
+func (w *shapeWriter) value(tok json.Token, keepType bool) {
+	switch v := tok.(type) {
+	case string:
+		if keepType && plainWord(v) {
+			w.b = strconv.AppendQuote(w.b, v)
+		} else {
+			w.b = append(w.b, "string"...)
+		}
+	case json.Number:
+		w.b = append(w.b, "number"...)
+	case bool:
+		w.b = append(w.b, "boolean"...)
+	default:
+		w.b = append(w.b, "null"...)
+	}
+}
+
+func (w *shapeWriter) key(top *shapeLevel, k string) {
+	w.comma(top)
+	top.key = false
+	w.keyType = len(w.stack) == 1 && k == "type"
+	if !plainWord(k) {
+		k = "?"
+	}
+	w.b = strconv.AppendQuote(w.b, k)
+	w.b = append(w.b, ':')
+}
+
+func (w *shapeWriter) comma(top *shapeLevel) {
+	if !top.first {
+		w.b = append(w.b, ',')
+	}
+	top.first = false
+}
+
+// done ends a value: in an object, a key comes next.
+func (w *shapeWriter) done() {
+	if n := len(w.stack); n > 0 && w.stack[n-1].object {
+		w.stack[n-1].key = true
+	}
 }
 
 // unparsedKey is the deduper's key of a body Parse refused: it has no
@@ -322,7 +343,8 @@ func mismatch(raw []byte, t reflect.Type, path string) (string, bool) {
 		return pathName(path) + ": expected an object, got " + found(raw, t), true
 	}
 	for i := range t.NumField() {
-		name := jsonName(t.Field(i))
+		f := t.Field(i)
+		name := jsonName(&f)
 		if name == "" {
 			continue
 		}
@@ -334,7 +356,7 @@ func mismatch(raw []byte, t reflect.Type, path string) (string, bool) {
 		if path != "" {
 			sp = path + "." + name
 		}
-		if r, ok := mismatch(sub, t.Field(i).Type, sp); ok {
+		if r, ok := mismatch(sub, f.Type, sp); ok {
 			return r, true
 		}
 	}
@@ -350,7 +372,7 @@ func descends(t reflect.Type) bool {
 		return false
 	}
 	for i := range t.NumField() {
-		if jsonName(t.Field(i)) != "" {
+		if f := t.Field(i); jsonName(&f) != "" {
 			return true
 		}
 	}
@@ -358,7 +380,7 @@ func descends(t reflect.Type) bool {
 	return false
 }
 
-func jsonName(f reflect.StructField) string {
+func jsonName(f *reflect.StructField) string {
 	tag, ok := f.Tag.Lookup("json")
 	if !ok || !f.IsExported() {
 		return ""
