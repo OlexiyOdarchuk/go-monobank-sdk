@@ -192,12 +192,13 @@ refetching (at most one call per 5 s, whatever the outcome), so forged requests 
 most one call to the bank per 5 s. The constructors do no I/O: the key is loaded on the
 first `POST` that needs it, or when the caller calls `Warm`, which is recommended at
 startup to fail early and to keep the fetch out of the first delivery. A `GET`, another
-method, an oversized body, an empty `POST` or a missing `X-Sign` is answered without the
-key; while it cannot be fetched, a `POST` gets 503. The personal handler answers an empty
-`POST` (zero bytes, the bank's test request for a webhook address) with 200 before the
-signature check and calls neither the deduper, the relay nor the caller's functions;
-a body of one space or `{}` is not empty and is verified as any other. Concurrent requests share one fetch, which is not
-tied to the request that started it. On the request path it is bounded by 3 s, inside
+method, an oversized body or a missing `X-Sign` is answered without the key; while it
+cannot be fetched, a `POST` gets 503. The personal handler also answers an empty `POST`
+(zero bytes, the test request the corporate spec describes for a webhook address) with
+200 before the signature check, again without the key, and calls neither the deduper,
+the relay nor the caller's functions; a body of one space or `{}` is not empty and is
+verified as any other. Concurrent requests share one fetch, which is not tied to the
+request that started it. On the request path it is bounded by 3 s, inside
 monobank's 5 s budget for the whole response; `Warm` runs outside that budget and uses
 the caller's deadline or 10 s, but a request that joins its fetch still waits at most
 3 s. A provider that never returns is abandoned at the bound; after four such calls the

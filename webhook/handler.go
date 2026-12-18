@@ -289,9 +289,9 @@ type Options struct {
 //     Neither needs the bank key.
 //   - A POST with an empty body (zero bytes) gets 200 before the
 //     signature is checked, and does not reach the deduper, the relay, any
-//     function of the caller or OnError. The bank checks a webhook address
-//     with such a request: the corporate spec (v261113) calls it a "test
-//     POST without a body" with a 5 s timeout, and
+//     function of the caller or OnError. The bank checks a corporate
+//     webhook address with such a request: the corporate spec (v261113)
+//     calls it a "test POST without a body" with a 5 s timeout, and
 //     corporate.BankRequestHandler answers it the same way, so one address
 //     works behind either handler. An empty body is not an event the bank
 //     signed, so nothing is trusted or acted on. A body of one space, or
