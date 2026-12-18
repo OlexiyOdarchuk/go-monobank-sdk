@@ -299,8 +299,8 @@ func TestTargetDialerChecksEverySocket(t *testing.T) {
 	t.Cleanup(func() { _ = ln.Close() })
 	accepted := make(chan struct{}, 1)
 	go func() {
-		conn, err := ln.Accept()
-		if err == nil {
+		conn, acceptErr := ln.Accept()
+		if acceptErr == nil {
 			accepted <- struct{}{}
 			_ = conn.Close()
 		}

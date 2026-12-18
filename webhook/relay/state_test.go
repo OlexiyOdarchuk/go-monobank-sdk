@@ -183,7 +183,7 @@ func TestSlowStateFileDoesNotHoldUpKeyChecks(t *testing.T) {
 	release := make(chan struct{})
 	var mu sync.Mutex
 	var written []int // how many keys each write held, in order
-	real := r.api.write
+	writeFile := r.api.write
 	r.api.write = func(path string, data []byte) error {
 		entered <- struct{}{}
 		<-release
@@ -191,13 +191,13 @@ func TestSlowStateFileDoesNotHoldUpKeyChecks(t *testing.T) {
 		written = append(written, strings.Count(string(data), `"sha256"`))
 		mu.Unlock()
 
-		return real(path, data)
+		return writeFile(path, data)
 	}
 	var wg sync.WaitGroup
 	for range 5 {
 		wg.Go(func() {
-			_, err := r.IssueKey(ctx, KeyRequest{})
-			assert.NoError(t, err)
+			_, issueErr := r.IssueKey(ctx, KeyRequest{})
+			assert.NoError(t, issueErr)
 		})
 	}
 	<-entered // one write waits on the disk
@@ -235,7 +235,7 @@ func TestFailedWriteUndoesOnlyItsOwnChange(t *testing.T) {
 	ctx := context.Background()
 	entered := make(chan struct{}, 4)
 	release := make(chan struct{})
-	real := r.api.write
+	writeFile := r.api.write
 	var calls int
 	r.api.write = func(path string, data []byte) error {
 		calls++ // writes are serialized by saveMu
@@ -246,7 +246,7 @@ func TestFailedWriteUndoesOnlyItsOwnChange(t *testing.T) {
 			return errState
 		}
 
-		return real(path, data)
+		return writeFile(path, data)
 	}
 	var first, second IssuedKey
 	var firstErr, secondErr error
