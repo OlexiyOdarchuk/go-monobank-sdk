@@ -41,6 +41,21 @@
 
 ### Changed
 
+- **Увага: `acquiring.SyncPaymentRequest.MerchantPaymInfo` має тип
+  `*acquiring.SyncMerchantPaymInfo` замість `*acquiring.MerchantPaymInfo`.**
+  Специфікація `invoice/sync-payment` (ReDoc-сторінка й прихований
+  машиночитний текст сторінки payment-direct на monobank.ua/api-docs) дає в
+  `merchantPaymInfo` лише `reference` і `destination`, а `*MerchantPaymInfo`
+  дозволяв надіслати ще кошик, знижки, коментар, пошту покупця й `metadata`,
+  яких цей запит не описує. Новий `SyncMerchantPaymInfo` має тільки
+  `Reference` і `Destination`. Що змінити в коді: замість `&acquiring.MerchantPaymInfo{Reference: …, Destination: …}`
+  у `SyncPaymentRequest` писати `&acquiring.SyncMerchantPaymInfo{Reference: …,
+  Destination: …}`, а решту полів (`BasketOrder`, `Discounts`, `Comment`,
+  `CustomerEmails`, `Metadata`) з цього запиту прибрати. Для `CreateInvoice`,
+  `PaymentDirect` і `WalletPayment` тип не змінився. Підпис
+  `Client.SyncPayment` і інтерфейс `API` ті самі. Разом із цим `SyncPayment`
+  більше не повертає `ErrTestMode` для клієнта в `ModeTest`: перевіряти
+  split-рядки кошика в цьому запиті нема в чому.
 - **`acquiring.Client.DeleteCard` і `corporate.Client.SignatureCancel`
   надсилаються один раз, без автоматичних повторів,** зокрема з
   `monobank.WithUnsafeRetries`. Раніше `WithRetry` повторював їх як
