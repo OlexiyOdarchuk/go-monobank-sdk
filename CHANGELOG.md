@@ -789,6 +789,7 @@
 
 ### Fixed
 
+- **`null` у полі часу більше не ламає розбір (#218).** `bank.Transaction` (`time`), `bank.Rate` (`date`) і `business.StatementItem` (`time`, `completedTime`) читають `null` як незаданий час, нуль `time.Time`, так само як відсутнє поле, а не помилку `epoch.Seconds`; подія вебхука з `"time":null` доходить до `OnEvent`, а не до `OnUnparsed`. Якщо час потрібен, перевіряйте `Time.IsZero()`. Не `null` (`""`, рядок, дріб) і далі помилка. Додано метод `(*bank.Rate).UnmarshalJSON`.
 - **`acquiring.Client.Receipt` з email не надсилається двічі й через `net/http`
   (#186).** Власні повтори клієнта для нього вже вимкнено, але `http.Transport`
   сам надсилає `GET` ще раз, якщо перевикористане keep-alive з'єднання обірвалося

@@ -655,14 +655,24 @@ type Transaction struct {
 }
 
 // UnmarshalJSON decodes Transaction and attaches Currency to the money
-// fields by the rule in the note on [Transaction].
+// fields by the rule in the note on [Transaction]. A null time leaves
+// Time zero, as an absent one does; epoch.Seconds alone would fail on it.
 func (t *Transaction) UnmarshalJSON(data []byte) error {
 	type raw Transaction
-	var r raw
+	var r struct {
+		raw
+		// Shallower than raw.Time, so encoding/json fills this one: a
+		// nil pointer tells a null time from a value, and null never
+		// reaches epoch.Seconds, which fails on it.
+		Time *epoch.Seconds `json:"time"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*t = Transaction(r)
+	*t = Transaction(r.raw)
+	if r.Time != nil {
+		t.Time = *r.Time
+	}
 	c := t.Currency
 	t.OperationAmount.Code = c
 	if t.Amount.Minor == t.OperationAmount.Minor && t.Amount.Minor != 0 {
