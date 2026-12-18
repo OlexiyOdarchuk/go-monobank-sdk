@@ -2,9 +2,10 @@
 // prints a one-line summary of each transaction. It uses webhook.Handler
 // which takes care of signature verification, key rotation and parsing.
 //
-// MONO_WEBHOOK_SECRET is the last segment of the webhook address: a
-// random string that only you and the bank know. Generate it once
-// (openssl rand -hex 32) and give the bank the full address:
+// MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET is the last segment of the webhook
+// address: at least 32 letters, digits, "-" or "_" that only you and the
+// bank know. Generate it once (openssl rand -hex 32) and give the bank the
+// full address:
 //
 //	personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)
 package main
@@ -33,9 +34,9 @@ func sanitizeForLog(s string) string {
 }
 
 func main() {
-	secret := os.Getenv("MONO_WEBHOOK_SECRET")
+	secret := os.Getenv("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
 	if !secretFormat.MatchString(secret) {
-		log.Fatal("set MONO_WEBHOOK_SECRET to a random string of at least 32 letters and digits, for example from: openssl rand -hex 32")
+		log.Fatal("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET must be at least 32 letters, digits, - or _, for example from: openssl rand -hex 32")
 	}
 
 	keys := bank.New()

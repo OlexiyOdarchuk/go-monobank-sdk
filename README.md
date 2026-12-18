@@ -139,6 +139,7 @@ import (
     "log"
     "net/http"
     "os"
+    "regexp"
 
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -146,10 +147,11 @@ import (
 
 func main() {
     keys := bank.New() // KeyProvider — тягне публічний ключ /bank/sync і кешує
-    // Випадковий рядок, який знаєте тільки ви й банк: openssl rand -hex 32
-    secret := os.Getenv("MONO_WEBHOOK_SECRET")
-    if len(secret) < 32 {
-        log.Fatal("задайте MONO_WEBHOOK_SECRET")
+    // Остання частина адреси вебхука: щонайменше 32 літери, цифри, "-" або "_",
+    // які знаєте тільки ви й банк: openssl rand -hex 32
+    secret := os.Getenv("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
+    if !regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`).MatchString(secret) {
+        log.Fatal("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET: щонайменше 32 літери, цифри, - або _")
     }
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
@@ -1016,7 +1018,8 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 | `examples/webhook` | HTTP-сервер з ECDSA-верифікацією і дедупом |
 
 Кожен — `go run ./examples/<name>` з відповідною env-змінною (`MONO_TOKEN`,
-`MONO_WEBHOOK_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`, `LONG_JAR_ID` тощо).
+`MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
+`LONG_JAR_ID` тощо).
 
 ## Документація
 
