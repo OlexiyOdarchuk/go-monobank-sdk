@@ -22,14 +22,18 @@ const (
 )
 
 // installmentApp is an application with the installment client and the
-// installment route, whose OnEvent counts in r.
-func installmentApp(t *testing.T, r *runs) *laraveltest.Client {
+// installment route, whose OnEvent counts in r; configure, when given,
+// changes the rest of the route's options.
+func installmentApp(t *testing.T, r *runs, configure ...func(cfg *laravelmonobank.Config)) *laraveltest.Client {
 	t.Helper()
 
 	return newApp(t, map[string]string{
 		"MONOBANK_INSTALLMENT_STORE_ID": "test_store_with_confirm",
 		"MONOBANK_INSTALLMENT_SECRET":   installmentSecret,
 	}, func(cfg *laravelmonobank.Config) {
+		for _, c := range configure {
+			c(cfg)
+		}
 		cfg.InstallmentCallback.OnEvent = func(ctx context.Context, info *installment.OrderStateInfo) error {
 			// The ctx carries the application.
 			if _, err := laravelmonobank.From(ctx).Installment(); err != nil {
@@ -53,12 +57,16 @@ func postInstallment(client *laraveltest.Client, signature, body string) int {
 	return client.Do(fromTheBank(http.MethodPost, installmentPath, body, header)).Status
 }
 
-func TestASignedInstallmentCallbackRunsOnEvent(t *testing.T) {
+func TestASignedInstallmentCallbackRunsOnEventOnce(t *testing.T) {
 	var r runs
 	client := installmentApp(t, &r)
 
 	if got := postInstallment(client, installmentSignature, installmentBody); got != http.StatusOK {
 		t.Errorf("status %d, want 200", got)
+	}
+	// The same callback again: the in-memory deduper answers it.
+	if got := postInstallment(client, installmentSignature, installmentBody); got != http.StatusOK {
+		t.Errorf("repeat: status %d, want 200", got)
 	}
 	if got := r.count.Load(); got != 1 {
 		t.Errorf("OnEvent ran %d times, want 1", got)
@@ -81,19 +89,37 @@ func TestAnUnsignedOrForgedInstallmentCallbackIs401(t *testing.T) {
 	}
 }
 
-func TestAFailedInstallmentOnEventAnswers500(t *testing.T) {
+func TestAFailedInstallmentOnEventAnswers500AndTheRepeatRunsItAgain(t *testing.T) {
 	r := runs{failFirst: 1}
 	client := installmentApp(t, &r)
 
 	if got := postInstallment(client, installmentSignature, installmentBody); got != http.StatusInternalServerError {
 		t.Errorf("status %d, want 500", got)
 	}
-	// No deduper: the same callback sent again runs OnEvent again.
-	if got := postInstallment(client, installmentSignature, installmentBody); got != http.StatusOK {
-		t.Errorf("status %d, want 200", got)
+	// The failure left the key unrecorded: the same callback runs OnEvent
+	// again, and once that succeeded, a third one does not.
+	for range 2 {
+		if got := postInstallment(client, installmentSignature, installmentBody); got != http.StatusOK {
+			t.Errorf("status %d, want 200", got)
+		}
 	}
 	if got := r.count.Load(); got != 2 {
 		t.Errorf("OnEvent ran %d times, want 2", got)
+	}
+}
+
+func TestTheInstallmentRouteKeepsTheApplicationsDeduper(t *testing.T) {
+	var r runs
+	own := installment.NewMemoryDeduper(8)
+	client := installmentApp(t, &r, func(cfg *laravelmonobank.Config) {
+		cfg.InstallmentCallback.Dedup = own
+	})
+
+	if got := postInstallment(client, installmentSignature, installmentBody); got != http.StatusOK {
+		t.Errorf("status %d, want 200", got)
+	}
+	if got := own.Len(); got != 1 {
+		t.Errorf("the application's deduper has %d keys, want 1", got)
 	}
 }
 

@@ -36,6 +36,19 @@
   `MONOBANK_INSTALLMENT_SECRET`, без них застосунок не стартує. Коли ці змінні —
   тестовий магазин зі специфікації (sandbox чи stage), а `APP_ENV=production`,
   застосунок стартує й пише попередження.
+- **`installment.CallbackHandler`: необов'язковий дедуплікатор (#198).** Нові поля
+  `CallbackHandlerOptions.Dedup`, `DedupContext` і `DedupClaim` з тими самими
+  відповідями, що в `acquiring`, і власні типи пакета: `Deduper`, `ContextDeduper`,
+  `ClaimDeduper`, `ClaimState` (`ClaimAcquired`, `ClaimDone`, `ClaimBusy`),
+  `NewMemoryDeduper` / `MemoryDeduper`, `DedupKey`, `ErrDedupConflict`. Ключ —
+  `order_id|state|order_sub_state`, як у monobank-rs. Повторний callback отримує 200
+  без `OnEvent`; помилка `OnEvent` звільняє ключ і дає 500, щоб повтор відпрацював, а
+  паніка звільняє ключ і йде далі як паніка обробника. Нульове значення
+  `MemoryDeduper` готове до роботи (місткість 1024).
+  Це не захист від повтору чужого запиту: підпис не покриває часу, тож перед дією
+  читайте стан через `OrderState`. `laravelmonobank` дає маршруту Покупки частинами
+  дедуплікатор у пам'яті, коли застосунок не задав свого, як для personal і
+  еквайрингу. Інтерфейс `installment.API` не змінився.
 - **`laravelmonobank`: `Monobank.PersonalWebhookPath` і
   `Monobank.AcquiringWebhookPath` повертають шлях вебхука з налаштованого секрету**
   (для `personal.Client.SetWebHook` і `WebHookURL` рахунку; хост додає застосунок).
@@ -765,6 +778,11 @@
   `jar.ErrRateLimited` і не `jar.ErrNotFound`, навіть коли повторений ключ починався з
   `TMR`; так само для будь-якого статусу. `errCode: null` помилкою не є, як і
   `errCode: ""`: це «коду немає». Тіло без `errCode` декодується, як і раніше.
+- **`laravelmonobank.Monobank` тримає секрети адрес вебхуків за вказівником,**
+  як `auth.Personal` тримає токен. Тож `Monobank` у неекспортованому полі іншої
+  структури, у `fmt.Errorf("%w", …)` чи з `%p` друкує на їхньому місці адресу, а
+  не текст, як і з будь-яким іншим дієсловом.
+
 - **`corporate.ErrInvalidCallback` і `corporate.ErrInsecureCallback`
   повертаються зі сталим текстом.** `errors.Is` працює як раніше.
 

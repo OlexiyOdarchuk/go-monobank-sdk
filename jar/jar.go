@@ -27,6 +27,16 @@
 // regulated by the National Bank of Ukraine. Don't sell through a jar;
 // if you do, that is on your conscience. To sell, use the acquiring
 // package.
+//
+// # Error text
+//
+// An error from the transport (a failed request or read) has the
+// request URL scrubbed by the package, and in [Client.ByLongID] the jar
+// id in it. The short clientId of [Client.ByShortID] travels in the
+// request body and is not scrubbed. The text the bank sends in a
+// non-success answer, [APIError.ErrText], is printed as it is: jar
+// links are public by design, so the package does not strip them from
+// it.
 package jar
 
 import (
@@ -101,6 +111,12 @@ const MaxResponseBytes = 1 << 20
 // response (up to [MaxResponseBytes]). [APIError.Error] never includes
 // Body: a proxy page or a partial answer can carry personal data, and
 // error text tends to end up in logs.
+//
+// ErrText and ErrorDescription are the bank's own text and are printed
+// as sent, not scrubbed: jar links are public by design, so a link or
+// jar id the bank repeats there reaches the error text. Only errors
+// from the transport are scrubbed, of the request URL and, in
+// [Client.ByLongID], the jar id.
 type APIError struct {
 	StatusCode int
 	// ErrCode is the errCode field. It is empty when the body has none
@@ -116,7 +132,8 @@ type APIError struct {
 }
 
 // Error implements error. It holds the status, the error code and the
-// error text the bank sent, but not the raw body.
+// error text the bank sent, but not the raw body. The text is printed
+// as sent, without scrubbing.
 func (e *APIError) Error() string {
 	detail := e.ErrText
 	if detail == "" {
@@ -141,6 +158,11 @@ func (e *APIError) Error() string {
 // target, a nested client in a custom transport) keeps only scheme and
 // host. See [redact.Error] for what stays reachable with errors.Is and
 // errors.As.
+//
+// It is applied to errors from the transport only, and only
+// [Client.ByLongID] passes it the jar id: the short clientId of
+// [Client.ByShortID] is in the request body, which it does not see. The
+// text the bank sends in an [*APIError] is not scrubbed.
 func scrubURL(err error, reqURL, safeURL string, secrets ...string) error {
 	if err == nil {
 		return nil

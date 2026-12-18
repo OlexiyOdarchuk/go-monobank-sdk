@@ -375,10 +375,19 @@ For the `result_callback` address there is a ready `http.Handler`,
 over the raw body, parses the callback and passes it to `OnEvent` (an error →
 500, otherwise 200). Callbacks of one `order_id` run one at a time, and
 `OnEvent`'s `ctx` is not cancelled when the bank hangs up (bounded by
-`EventTimeout`, 30 s). The handler has no deduper: record the key `order_id` +
-`state` + `order_sub_state` in the same transaction as the work, or delete it
-when the work fails; otherwise a repeated callback gets 200 without being
-handled. Take a callback as a hint: read the state with `OrderState`, on
+`EventTimeout`, 30 s). A deduper is optional: `Dedup`, `DedupContext` or
+`DedupClaim`, as in acquiring, keyed by `order_id|state|order_sub_state`
+(`installment.DedupKey`). A repeated callback gets 200 without `OnEvent`; an
+`OnEvent` error releases the key and answers 500, because a key left recorded
+after a failure would answer the repeated callback 200 without handling it. A
+panic in `OnEvent` releases the key too, then propagates as a panic of the
+handler (`net/http` aborts the connection without an answer). Without a
+deduper, record that key in the same transaction as the work, or delete it when
+the work fails. The deduper is not a protection against a replayed request: the
+signature covers no time, and an in-memory deduper forgets its keys on restart
+and its oldest key once it holds more than its capacity (1024 by default), so a
+repeated callback can run `OnEvent` again.
+Take a callback as a hint: read the state with `OrderState`, on
 `WAITING_FOR_STORE_CONFIRM` hand over the goods (once per `order_id`), then
 call `ConfirmOrder`, as the spec's flow has it. If `ConfirmOrder` fails, check
 the order with `OrderState` again. Check an order whose callback did not
@@ -390,6 +399,7 @@ h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
     OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
         return orders.QueueCheck(ctx, info.OrderID) // your queue
     },
+    Dedup: installment.NewMemoryDeduper(1024), // or a persistent DedupContext/DedupClaim
 })
 if err != nil { return err }
 http.Handle("POST /api/chast/cb", h)
