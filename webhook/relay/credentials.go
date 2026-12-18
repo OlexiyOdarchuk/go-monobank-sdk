@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -32,8 +33,7 @@ const (
 	failureLimit  = 10
 	failureWindow = time.Minute
 	// maxFailureClients bounds the addresses the limiter remembers. When
-	// it is full of addresses with recent failures, new addresses share
-	// one counter.
+	// it is full, the address whose last failure is oldest is forgotten.
 	maxFailureClients = 10_000
 
 	// bankCheckInterval is the relay's own limit on asking the bank about
@@ -205,11 +205,17 @@ func (a *api) checkKey(id, v string, now time.Time) (KeyInfo, bool) {
 }
 
 // clientKey is the counter of req's client in the failure limiter: its
-// address, an IPv6 address by its /64, or "" when the address is not
-// known.
+// address, an IPv6 address by its /64, "unknown@<proxy>" for a client
+// whose trusted proxy named it in a form that is not an address, or ""
+// when the direct peer itself is not an address (all such requests share
+// one counter).
 func (a *api) clientKey(req *http.Request) string {
-	addr, ok := a.clientAddr(req)
+	addr, via, ok := a.clientAddr(req)
 	if !ok {
+		if via.IsValid() {
+			return "unknown@" + via.String()
+		}
+
 		return ""
 	}
 	if addr.Is6() {
@@ -226,14 +232,18 @@ func (a *api) clientKey(req *http.Request) string {
 
 // clientAddr is the address of req's client: the direct peer, or, when
 // the peer is a trusted proxy, the right-most address in X-Forwarded-For
-// that is not a trusted proxy. ok is false when it cannot be told.
-func (a *api) clientAddr(req *http.Request) (netip.Addr, bool) {
+// that is not a trusted proxy. A hop may carry a port ("1.2.3.4:5678",
+// "[2001:db8::1]:443"). When the client cannot be told, ok is false and
+// via is the trusted proxy that named it (invalid when the direct peer is
+// not an address): a hop such as "unknown" is then counted per proxy,
+// apart from every other client.
+func (a *api) clientAddr(req *http.Request) (addr, via netip.Addr, ok bool) {
 	peer, ok := parseAddr(req.RemoteAddr)
 	if !ok {
-		return netip.Addr{}, false
+		return netip.Addr{}, netip.Addr{}, false
 	}
 	if !a.trusted(peer) {
-		return peer, true
+		return peer, netip.Addr{}, true
 	}
 	var hops []string
 	for _, v := range req.Header.Values("X-Forwarded-For") {
@@ -241,26 +251,26 @@ func (a *api) clientAddr(req *http.Request) (netip.Addr, bool) {
 	}
 	last := peer
 	for i := len(hops) - 1; i >= 0; i-- {
-		addr, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
-		if err != nil {
-			return netip.Addr{}, false
+		hop, ok := parseAddr(strings.TrimSpace(hops[i]))
+		if !ok {
+			return netip.Addr{}, last, false
 		}
-		addr = addr.Unmap().WithZone("")
-		if !a.trusted(addr) {
-			return addr, true
+		if !a.trusted(hop) {
+			return hop, netip.Addr{}, true
 		}
-		last = addr
+		last = hop
 	}
 
 	// Every hop is a trusted proxy: the left-most one is the client.
-	return last, true
+	return last, netip.Addr{}, true
 }
 
 func (a *api) trusted(addr netip.Addr) bool {
 	return slices.ContainsFunc(a.trustedProxies, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
-// parseAddr reads an http.Request.RemoteAddr: "ip:port", or a bare IP.
+// parseAddr reads an address with or without a port: "ip:port",
+// "[ipv6]:port", or a bare IP.
 func parseAddr(s string) (netip.Addr, bool) {
 	var addr netip.Addr
 	if ap, err := netip.ParseAddrPort(s); err == nil {
@@ -277,19 +287,31 @@ func parseAddr(s string) (netip.Addr, bool) {
 // failureLimiter counts failed credentials per client. An attempt is
 // counted while it is checked, so parallel attempts cannot pass the
 // limit together; one that succeeds is then taken back.
+//
+// It holds only clients with an attempt in progress or a failure in the
+// last minute: a client whose attempts all succeeded takes no room. The
+// clients with failures are kept in the order of their last failure, so
+// when the table is full the one whose last failure is oldest makes room,
+// without a scan of the table.
 type failureLimiter struct {
 	mu      sync.Mutex
 	clients map[string]*failures
+	// byLastFailure holds the clients with failures, oldest last failure
+	// first.
+	byLastFailure list.List
 }
 
 type failures struct {
+	key     string
 	times   []time.Time // within the window, oldest first
 	pending int
+	// elem is the client's place in byLastFailure; nil without failures.
+	elem *list.Element
 }
 
-// overflowClient is the shared counter of new addresses while the
-// limiter is full; no address prints as "*".
-const overflowClient = "*"
+// evictScan bounds how many clients with an attempt in progress a full
+// table steps over to find one to evict.
+const evictScan = 16
 
 // begin starts an attempt of client and returns the counter it is
 // counted in, for end. It returns false and how long to wait when the
@@ -303,18 +325,14 @@ func (l *failureLimiter) begin(client string, now time.Time) (slot string, wait 
 	f := l.clients[client]
 	if f == nil {
 		if len(l.clients) >= maxFailureClients {
-			l.prune(now)
+			l.evict()
 		}
-		if len(l.clients) >= maxFailureClients {
-			client = overflowClient
-			f = l.clients[client]
-		}
-		if f == nil {
-			f = &failures{}
-			l.clients[client] = f
-		}
+		// When every client in the table has an attempt in progress, the
+		// table grows past its bound by those attempts, which end soon.
+		f = &failures{key: client}
+		l.clients[client] = f
 	}
-	f.expire(now)
+	l.expire(f, now)
 	if len(f.times)+f.pending >= failureLimit {
 		wait = time.Second
 		if len(f.times) > 0 {
@@ -340,24 +358,52 @@ func (l *failureLimiter) end(slot string, failed bool, now time.Time) {
 	f.pending--
 	if failed {
 		f.times = append(f.times, now)
+		if f.elem == nil {
+			f.elem = l.byLastFailure.PushBack(f)
+		} else {
+			l.byLastFailure.MoveToBack(f.elem)
+		}
 	}
+	l.expire(f, now)
+	l.dropIfIdle(f)
 }
 
-func (f *failures) expire(now time.Time) {
+// expire forgets f's failures older than the window.
+func (l *failureLimiter) expire(f *failures, now time.Time) {
 	i := 0
 	for i < len(f.times) && !now.Before(f.times[i].Add(failureWindow)) {
 		i++
 	}
 	f.times = f.times[i:]
+	if len(f.times) == 0 && f.elem != nil {
+		l.byLastFailure.Remove(f.elem)
+		f.elem = nil
+	}
 }
 
-// prune drops clients with no recent failure and no attempt in progress.
-func (l *failureLimiter) prune(now time.Time) {
-	for k, f := range l.clients {
-		f.expire(now)
-		if len(f.times) == 0 && f.pending == 0 {
-			delete(l.clients, k)
+// dropIfIdle removes f when it holds nothing.
+func (l *failureLimiter) dropIfIdle(f *failures) {
+	if len(f.times) == 0 && f.pending == 0 {
+		delete(l.clients, f.key)
+	}
+}
+
+// evict removes the client whose last failure is oldest and that has no
+// attempt in progress, looking at no more than evictScan clients.
+func (l *failureLimiter) evict() {
+	e := l.byLastFailure.Front()
+	for range evictScan {
+		if e == nil {
+			return
 		}
+		f, _ := e.Value.(*failures)
+		if f != nil && f.pending == 0 {
+			l.byLastFailure.Remove(e)
+			delete(l.clients, f.key)
+
+			return
+		}
+		e = e.Next()
 	}
 }
 

@@ -244,34 +244,34 @@ func TestFailedCredentialsAreLimited(t *testing.T) {
 		bank := &fakeBank{}
 		r := accountRelay(t, bank, nil)
 		h := r.APIHandler()
-		const attacker, other = "198.51.100.7:4000", "203.0.113.5:4000"
+		const limited, other = "198.51.100.7:4000", "203.0.113.5:4000"
 
 		for range 3 {
-			require.Equal(t, http.StatusUnauthorized, call(t, h, http.MethodGet, "/relay/v1/whoami", "", "", attacker).Code,
+			require.Equal(t, http.StatusUnauthorized, call(t, h, http.MethodGet, "/relay/v1/whoami", "", "", limited).Code,
 				"a missing token is not a failed credential")
 		}
 		for i := range failureLimit {
-			rec := call(t, h, http.MethodGet, "/relay/v1/whoami", wrongKey(i), "", attacker)
+			rec := call(t, h, http.MethodGet, "/relay/v1/whoami", wrongKey(i), "", limited)
 			require.Equal(t, http.StatusForbidden, rec.Code, "attempt %d", i)
 		}
-		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", wrongKey(99), "", attacker)
+		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", wrongKey(99), "", limited)
 		assert.Equal(t, http.StatusTooManyRequests, rec.Code)
 		assert.Equal(t, "RATE_LIMITED", errCode(t, rec))
 		assert.Equal(t, "60", rec.Header().Get("Retry-After"))
 
 		// Over the limit, nothing is checked: not the admin secret, not the
 		// account token, and the bank is not called.
-		assert.Equal(t, http.StatusTooManyRequests, call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", attacker).Code)
-		assert.Equal(t, http.StatusTooManyRequests, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "", attacker).Code)
+		assert.Equal(t, http.StatusTooManyRequests, call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", limited).Code)
+		assert.Equal(t, http.StatusTooManyRequests, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "", limited).Code)
 		assert.Zero(t, bank.calls.Load())
 		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", other).Code,
 			"another address has its own counter")
 
 		time.Sleep(30 * time.Second)
-		rec = call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", attacker)
+		rec = call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", limited)
 		assert.Equal(t, "30", rec.Header().Get("Retry-After"))
 		time.Sleep(30 * time.Second)
-		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", attacker).Code,
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", limited).Code,
 			"a minute after the failures the address may try again")
 	})
 }
@@ -333,26 +333,84 @@ func (r *recorder) Header() http.Header         { return r.header }
 func (r *recorder) Write(b []byte) (int, error) { return len(b), nil }
 func (r *recorder) WriteHeader(status int)      { r.status = status }
 
-func TestFailureLimiterSharesACounterWhenFull(t *testing.T) {
+func TestFullFailureLimiterForgetsTheOldestFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var l failureLimiter
-		now := time.Now()
-		for i := range maxFailureClients {
-			slot, _, ok := l.begin(fmt.Sprint(i), now)
+		fail := func(client string) {
+			t.Helper()
+			slot, _, ok := l.begin(client, time.Now())
 			require.True(t, ok)
-			l.end(slot, true, now)
+			require.Equal(t, client, slot, "every client has a counter of its own")
+			l.end(slot, true, time.Now())
 		}
-		slot, _, ok := l.begin("new", now)
-		require.True(t, ok)
-		assert.Equal(t, overflowClient, slot, "a full limiter counts new addresses together")
-		l.end(slot, true, now)
+		fail("first")
+		time.Sleep(time.Second)
+		for i := range maxFailureClients - 1 {
+			fail(fmt.Sprint(i))
+		}
+		require.Len(t, l.clients, maxFailureClients)
+		// "first" is made to fail again, so its last failure is the newest;
+		// "0" now has the oldest one.
+		time.Sleep(time.Second)
+		fail("first")
+		fail("new")
+		assert.Len(t, l.clients, maxFailureClients)
+		assert.Contains(t, l.clients, "first")
+		assert.Contains(t, l.clients, "new")
+		assert.NotContains(t, l.clients, "0", "the client whose last failure is oldest made room")
+	})
+}
 
-		later := now.Add(failureWindow)
-		slot, _, ok = l.begin("new", later)
+func TestSucceedingClientsTakeNoRoomInTheLimiter(t *testing.T) {
+	var l failureLimiter
+	now := time.Now()
+	for i := range 3 * maxFailureClients {
+		slot, _, ok := l.begin(fmt.Sprint(i), now)
 		require.True(t, ok)
-		assert.Equal(t, "new", slot, "expired counters make room")
-		l.end(slot, false, later)
-		assert.LessOrEqual(t, len(l.clients), 2)
+		l.end(slot, false, now)
+	}
+	assert.Empty(t, l.clients)
+	assert.Zero(t, l.byLastFailure.Len())
+
+	slot, _, _ := l.begin("failing", now)
+	l.end(slot, true, now)
+	later := now.Add(failureWindow)
+	slot, _, _ = l.begin("failing", later)
+	l.end(slot, false, later)
+	assert.Empty(t, l.clients, "a client whose failures expired is dropped")
+}
+
+func TestUnknownHopsAreCountedPerProxy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newAPIRelay(t, APIOptions{
+			AdminSecret:    NewSecret(adminSecret),
+			TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
+		})
+		h := r.APIHandler()
+		viaProxy := func(token, xff string) int {
+			req, _ := http.NewRequest(http.MethodGet, "/relay/v1/whoami", nil)
+			req.RemoteAddr = "10.0.0.1:5000"
+			req.Header.Set("X-Forwarded-For", xff)
+			req.Header.Set("X-Token", token)
+			rec := newRecorder()
+			h.ServeHTTP(rec, req)
+
+			return rec.status
+		}
+		for i := range failureLimit {
+			require.Equal(t, http.StatusForbidden, viaProxy(wrongKey(i), "unknown"))
+		}
+		assert.Equal(t, http.StatusTooManyRequests, viaProxy(adminSecret, "unknown"))
+		assert.Equal(t, http.StatusOK, viaProxy(adminSecret, "203.0.113.9:4444"), "a hop with a port is its address")
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", "pipe").Code,
+			"unknown hops do not share the counter of peers without an address")
+		assert.Equal(t, "unknown@10.0.0.1", r.api.clientKey(func() *http.Request {
+			req, _ := http.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = "10.0.0.1:5000"
+			req.Header.Set("X-Forwarded-For", "unknown")
+
+			return req
+		}()))
 	})
 }
 
@@ -376,7 +434,9 @@ func TestClientAddress(t *testing.T) {
 		{"several headers", "10.0.0.1:5000", []string{"1.1.1.1", "203.0.113.9"}, "203.0.113.9"},
 		{"all trusted", "10.0.0.1:5000", []string{"10.0.0.3, 10.0.0.2"}, "10.0.0.3"},
 		{"trusted proxy without header", "10.0.0.1:5000", nil, "10.0.0.1"},
-		{"malformed hop", "10.0.0.1:5000", []string{"203.0.113.9:80"}, ""},
+		{"hop with a port", "10.0.0.1:5000", []string{"203.0.113.9:80"}, "203.0.113.9"},
+		{"IPv6 hop with a port", "10.0.0.1:5000", []string{"[2001:db8::7]:443"}, "2001:db8::7"},
+		{"unknown hop", "10.0.0.1:5000", []string{"unknown"}, ""},
 		{"IPv6 behind an IPv6 proxy", "[fd00::1]:5000", []string{"2001:db8::7"}, "2001:db8::7"},
 	}
 	for _, tt := range tests {
@@ -386,7 +446,7 @@ func TestClientAddress(t *testing.T) {
 			for _, v := range tt.xff {
 				req.Header.Add("X-Forwarded-For", v)
 			}
-			addr, ok := a.clientAddr(req)
+			addr, _, ok := a.clientAddr(req)
 			if tt.want == "" {
 				assert.False(t, ok)
 

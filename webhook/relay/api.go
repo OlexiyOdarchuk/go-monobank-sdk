@@ -67,7 +67,12 @@ type APIOptions struct {
 
 	// TrustedProxies are the reverse proxies in front of the API. Only
 	// when a request comes from one of them is X-Forwarded-For read, for
-	// the client address the limit on failed credentials counts by.
+	// the client address the limit on failed credentials counts by; the
+	// proxy must set or append that header. Without this option every
+	// client behind a proxy has the proxy's address and shares its
+	// counter. A hop in X-Forwarded-For may carry a port; a hop that is
+	// not an address (such as "unknown") is counted per proxy that sent
+	// it, apart from every other client.
 	TrustedProxies []netip.Prefix
 
 	// AllowPrivateTargets lets the account and the admin register
