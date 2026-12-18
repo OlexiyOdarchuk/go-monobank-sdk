@@ -58,48 +58,58 @@ func Is(ctx context.Context) bool {
 // body and no GetBody is never repeated, whatever its method, because
 // the transport cannot send the body twice; its other retry, after a
 // write that put nothing on the wire, needs a zero length or GetBody
-// too. HTTP/2 follows the same rule for its own retry (a refused
-// stream, GOAWAY).
+// too. HTTP/2 follows the same rule for its own retry.
 //
-// So a request with a body loses its GetBody, and a body-less one that
-// the transport would repeat gets an empty body that is not
-// [http.NoBody]. This touches only the request, so it works with any
-// Client, Transport or RoundTripper the caller passes. For GET, HEAD,
-// OPTIONS and DELETE the HTTP/1 transport reads one byte of such a
-// body, sees EOF and sends the request without a body, as before.
-// HTTP/2 sends an empty DATA frame that ends the stream. Any other
-// method would go out with an empty chunked body; the SDK marks no such
-// request. A request the transport would not repeat anyway is left
-// alone.
+// So a request with a body loses its GetBody, and a body-less GET,
+// HEAD, OPTIONS or DELETE gets an empty body that is not [http.NoBody].
+// Those four are sealed whatever their headers: the request's headers
+// are not final, because a RoundTripper of the caller's may add an
+// Idempotency-Key after this runs. On HTTP/1.1 the transport reads one
+// byte of such a body, sees EOF and sends the request without a body,
+// byte for byte as with http.NoBody. If the process is frozen for more
+// than 200 ms at that moment, the transport gives up waiting for the
+// byte and sends the GET with an empty chunked body, which the real API
+// accepts. HTTP/2 sends an empty DATA frame that ends the stream.
 //
-// The cost is a request the transport could have retried safely,
-// because it had written nothing yet, which now fails. Callers of a
-// marked endpoint already read any error as "the action may or may not
-// have happened".
+// Other body-less methods are left alone. A POST, PUT or PATCH would go
+// out with an empty chunked body in place of Content-Length: 0, and
+// TRACE must not carry a body at all. The SDK marks no such request;
+// whoever marks one decides how it is sent. The transport repeats such
+// a request when it carries an Idempotency-Key, so the mark alone does
+// not cover it.
+//
+// Limits. This works with a caller's http.Client and Transport. A
+// RoundTripper that replaces the body or sets GetBody, as one that
+// buffers the body to log or sign it may, makes the request replayable
+// again. A retry layer of the caller's own (a retrying RoundTripper, an
+// HTTPDoer) is outside the mark.
+//
+// HTTP/2. The SDK's default client speaks HTTP/2 to the real API. There
+// Go repeats a request only when the protocol guarantees the server did
+// not process it: a refused stream, a GOAWAY, an unusable connection. A
+// sealed request is repeated only in the last case, where nothing was
+// sent. In the others the call now fails with an error that says
+// "cannot retry ... define Request.GetBody". That advice does not apply
+// here: a GetBody is what would allow the repeat. Read the error as for
+// any marked request: if it came after the request was written, the
+// action may have happened. Go 1.26 also repeats a request after an
+// HTTP/2 stream reset with PROTOCOL_ERROR, which the server may have
+// processed; this closes that repeat.
+//
+// The cost is a request the transport could have retried safely, as it
+// had written nothing yet or the server refused it, which now fails.
+// Callers of a marked endpoint already read any error as "the action may
+// or may not have happened".
 func DisableReplay(req *http.Request) {
 	if req.Body != nil && req.Body != http.NoBody {
 		req.GetBody = nil
 
 		return
 	}
-	if !transportWouldReplay(req) {
-		return
-	}
-	req.Body = emptyBody{}
-}
-
-// transportWouldReplay reports whether net/http would repeat a
-// body-less req. It restates Request.isReplayable, which is not
-// exported; a change there shows up in the transport test of the root
-// package, which fails when a marked request reaches the server twice.
-func transportWouldReplay(req *http.Request) bool {
 	switch req.Method {
-	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
-		return true
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodDelete:
+		req.Body = emptyBody{}
 	}
-
-	return len(req.Header.Values("Idempotency-Key")) > 0 ||
-		len(req.Header.Values("X-Idempotency-Key")) > 0
 }
 
 // emptyBody is a body with no bytes. It must not be [http.NoBody]: the

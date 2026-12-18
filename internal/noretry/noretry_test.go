@@ -42,33 +42,38 @@ func newRequest(t *testing.T, method, header, body string) *http.Request {
 	return req
 }
 
-// A body-less request that net/http would repeat gets a body that is
-// empty, is not http.NoBody and cannot be reopened; every other request
-// stays as it was, so only the requests that need it change.
+// A body-less GET, HEAD, OPTIONS or DELETE gets a body that is empty,
+// is not http.NoBody and cannot be reopened, whatever its headers: a
+// RoundTripper of the caller's may add an Idempotency-Key later. A
+// request with a body keeps it and loses GetBody. Other body-less
+// methods are left as they are.
 func TestDisableReplay(t *testing.T) {
 	cases := []struct {
-		name         string
-		method       string
-		header       string
-		body         string
-		wantSealed   bool // Body replaced by an empty one
-		wantGetBody  bool // GetBody still set
-		wantBodyKept bool // a given body is still readable
+		name       string
+		method     string
+		header     string
+		body       string
+		wantSealed bool // Body replaced by an empty one
+		wantKept   bool // the given body is still readable
 	}{
 		{name: "GET", method: http.MethodGet, wantSealed: true},
 		{name: "HEAD", method: http.MethodHead, wantSealed: true},
 		{name: "OPTIONS", method: http.MethodOptions, wantSealed: true},
-		{name: "TRACE", method: http.MethodTrace, wantSealed: true},
+		{name: "DELETE", method: http.MethodDelete, wantSealed: true},
+		{name: "GET with Idempotency-Key", method: http.MethodGet, header: "Idempotency-Key", wantSealed: true},
 		{name: "DELETE with Idempotency-Key", method: http.MethodDelete, header: "Idempotency-Key", wantSealed: true},
-		{name: "POST with X-Idempotency-Key", method: http.MethodPost, header: "X-Idempotency-Key", wantSealed: true},
-		// The transport does not repeat these, so they are not touched.
-		{name: "DELETE", method: http.MethodDelete},
+		// Not sealed: with no body they would go out with an empty
+		// chunked body instead of Content-Length: 0 (TRACE must have none).
 		{name: "POST", method: http.MethodPost},
+		{name: "PUT", method: http.MethodPut},
+		{name: "PATCH", method: http.MethodPatch},
+		{name: "TRACE", method: http.MethodTrace},
+		{name: "POST with Idempotency-Key", method: http.MethodPost, header: "Idempotency-Key"},
 		// A body stays; only GetBody goes, which is what makes the
 		// transport refuse to repeat the request.
 		{name: "POST with Idempotency-Key and a body", method: http.MethodPost, header: "Idempotency-Key",
-			body: `{"a":1}`, wantBodyKept: true},
-		{name: "GET with a body", method: http.MethodGet, body: `{"a":1}`, wantBodyKept: true},
+			body: `{"a":1}`, wantKept: true},
+		{name: "GET with a body", method: http.MethodGet, body: `{"a":1}`, wantKept: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,23 +82,36 @@ func TestDisableReplay(t *testing.T) {
 			DisableReplay(req)
 
 			assert.Nil(t, req.GetBody, "a request must not be reopenable after DisableReplay")
-			if tc.wantSealed {
+			switch {
+			case tc.wantSealed:
 				require.NotNil(t, req.Body)
 				assert.NotEqual(t, http.NoBody, req.Body, "the transport must not see NoBody")
 				got, err := io.ReadAll(req.Body)
 				require.NoError(t, err)
 				assert.Empty(t, got)
 				require.NoError(t, req.Body.Close())
-			} else if !tc.wantBodyKept {
-				assert.Equal(t, http.NoBody, req.Body, "a request the transport never repeats is left alone")
-			}
-			if tc.wantBodyKept {
+			case tc.wantKept:
 				got, err := io.ReadAll(req.Body)
 				require.NoError(t, err)
 				assert.Equal(t, tc.body, string(got))
+			default:
+				assert.Equal(t, http.NoBody, req.Body, "a method that is not sealed is left alone")
 			}
 		})
 	}
+}
+
+// A body that cannot be reopened already stops the transport, so
+// DisableReplay leaves it as it is.
+func TestDisableReplay_bodyWithoutGetBody(t *testing.T) {
+	req := newRequest(t, http.MethodPost, "Idempotency-Key", "")
+	body := io.NopCloser(strings.NewReader("x"))
+	req.Body, req.GetBody = body, nil
+
+	DisableReplay(req)
+
+	assert.Equal(t, body, req.Body)
+	assert.Nil(t, req.GetBody)
 }
 
 // A second call changes nothing, so a request that passes through

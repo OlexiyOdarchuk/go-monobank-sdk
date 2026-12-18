@@ -232,24 +232,26 @@ func TestClient_Do_unmarkedGetIsReplayedByTransport(t *testing.T) {
 // replayCases are requests that differ in what net/http looks at when
 // it decides to send one again: the method, an idempotency header and
 // the body. replayed is what the transport does with the request
-// without the mark, so this also pins down the rules DisableReplay
-// restates. A marked request must reach the server once in every case.
+// without the mark, which pins down the rules DisableReplay relies on.
+// A marked request must reach the server once in every case but the
+// last: a body-less POST is not sealed (see DisableReplay).
 var replayCases = []struct {
 	name     string
 	method   string
 	header   string // an idempotency header to set, if any
 	body     string
 	replayed bool // net/http sends the unmarked request again
+	unsealed bool // DisableReplay leaves the marked request alone
 }{
-	{"GET", http.MethodGet, "", "", true},
-	{"HEAD", http.MethodHead, "", "", true},
-	{"OPTIONS", http.MethodOptions, "", "", true},
-	{"DELETE", http.MethodDelete, "", "", false},
-	{"DELETE with Idempotency-Key", http.MethodDelete, "Idempotency-Key", "", true},
-	{"POST with a body", http.MethodPost, "", `{"a":1}`, false},
-	{"POST with Idempotency-Key and a body", http.MethodPost, "Idempotency-Key", `{"a":1}`, true},
-	{"PUT with X-Idempotency-Key and a body", http.MethodPut, "X-Idempotency-Key", `{"a":1}`, true},
-	{"POST with Idempotency-Key, no body", http.MethodPost, "Idempotency-Key", "", true},
+	{"GET", http.MethodGet, "", "", true, false},
+	{"HEAD", http.MethodHead, "", "", true, false},
+	{"OPTIONS", http.MethodOptions, "", "", true, false},
+	{"DELETE", http.MethodDelete, "", "", false, false},
+	{"DELETE with Idempotency-Key", http.MethodDelete, "Idempotency-Key", "", true, false},
+	{"POST with a body", http.MethodPost, "", `{"a":1}`, false, false},
+	{"POST with Idempotency-Key and a body", http.MethodPost, "Idempotency-Key", `{"a":1}`, true, false},
+	{"PUT with X-Idempotency-Key and a body", http.MethodPut, "X-Idempotency-Key", `{"a":1}`, true, false},
+	{"POST with Idempotency-Key, no body", http.MethodPost, "Idempotency-Key", "", true, true},
 }
 
 func replayRequest(t *testing.T, method, header, body string, marked bool) *http.Request {
@@ -276,6 +278,9 @@ func replayRequest(t *testing.T, method, header, body string, marked bool) *http
 func TestClient_Do_markedRequestIsNotReplayedByTransport(t *testing.T) {
 	srv := newDropServer(t, false)
 	for _, tc := range replayCases {
+		if tc.unsealed {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			c := New(WithBaseURL(srv.URL), WithHTTPClient(&http.Client{Transport: &http.Transport{}}),
 				WithRetry(1, time.Millisecond, time.Millisecond))
@@ -286,6 +291,10 @@ func TestClient_Do_markedRequestIsNotReplayedByTransport(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Equal(t, int32(1), srv.target.Load())
+			if tc.body == "" {
+				assert.Equal(t, []string{"plain"}, srv.shapes(),
+					"a body-less marked request must look the same on the wire as without the mark")
+			}
 		})
 	}
 }
@@ -315,13 +324,54 @@ func TestClient_Do_unmarkedRequestReplayRules(t *testing.T) {
 	}
 }
 
+// A caller's RoundTripper may add an idempotency header to the requests
+// it passes on, which makes net/http deem a body-less DELETE replayable.
+// The mark must hold then too: DisableReplay runs before the
+// RoundTripper, so it cannot look for the header.
+func TestClient_Do_markedRequestWithKeyAddingRoundTripper(t *testing.T) {
+	base := &http.Transport{}
+	keyed := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.Header.Set("Idempotency-Key", "k1")
+
+		return base.RoundTrip(r)
+	})
+	newClient := func(srv *dropServer) Client {
+		return New(WithBaseURL(srv.URL), WithHTTPClient(&http.Client{Transport: keyed}),
+			WithRetry(1, time.Millisecond, time.Millisecond))
+	}
+	srv := newDropServer(t, false)
+
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodDelete} {
+		t.Run("marked "+method, func(t *testing.T) {
+			err := srv.do(t, newClient(srv), func() *http.Request {
+				return replayRequest(t, method, "", "", true)
+			})
+
+			require.Error(t, err)
+			assert.Equal(t, int32(1), srv.target.Load())
+		})
+	}
+
+	// The same DELETE without the mark is replayed, so the cases above
+	// pass because of the mark and not because the setup is inert.
+	t.Run("unmarked DELETE", func(t *testing.T) {
+		err := srv.do(t, newClient(srv), func() *http.Request {
+			return replayRequest(t, http.MethodDelete, "", "", false)
+		})
+
+		require.NoError(t, err)
+		assert.Equal(t, int32(2), srv.target.Load())
+	})
+}
+
 // A marked GET over HTTP/2 works: the server gets a GET with an empty
 // body. Unlike HTTP/1, where the request on the wire is unchanged,
 // HTTP/2 sends the empty body as a DATA frame that ends the stream, so
-// the server sees an unknown length instead of 0. net/http's HTTP/2
-// transport has its own retry, for a request the server did not
-// process (GOAWAY, REFUSED_STREAM); a request with a body and no
-// GetBody is refused there too, so the mark holds on both protocols.
+// the server sees an unknown length instead of 0. The price is that
+// net/http's HTTP/2 transport no longer repeats such a request after a
+// refused stream or a GOAWAY, which it does for any other GET; the
+// retry of those cases cannot be shown with a net/http server.
 func TestClient_Do_markedGetOverHTTP2(t *testing.T) {
 	type seen struct {
 		proto, method string
