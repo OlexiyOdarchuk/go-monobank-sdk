@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -258,12 +259,24 @@ func TestSeen_Masked(t *testing.T) {
 
 		seen := s.Seen()
 		type holder struct {
-			Seen  undoc.Seen
-			Parts undoc.SeenParts
-			seen  undoc.Seen
+			Seen undoc.Seen
+			seen undoc.Seen
 		}
-		h := holder{Seen: seen, Parts: s, seen: seen}
-		out := fmt.Sprintf("%v %+v %#v %s %v %+v %#v", seen, seen, seen, seen, h, h, &h)
+		h := holder{Seen: seen, seen: seen}
+		// SeenParts masks itself only where fmt can call its methods: in an
+		// exported field, never stored in an unexported one.
+		type parts struct{ Parts undoc.SeenParts }
+		p := parts{s}
+		var out string
+		for _, v := range []any{seen, h, &h, struct{ h holder }{h}, struct{ h *holder }{&h}, &s, &p} {
+			out += sprintVerbs(v, allVerbs...)
+		}
+		// Under %p fmt prints a struct value without calling any Format
+		// inside it, so only Seen, whose parts sit behind a func, holds
+		// there; SeenParts is checked with the other verbs.
+		for _, v := range []any{s, p} {
+			out += sprintVerbs(v, slices.DeleteFunc(slices.Clone(allVerbs), func(v string) bool { return v == "%p" })...)
+		}
 		for _, v := range []any{seen, s, h, &h} {
 			j, err := json.Marshal(v)
 			require.NoError(t, err)
@@ -282,4 +295,17 @@ func TestSeen_Masked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(j), `"bodyBytes":0`)
 	assert.Contains(t, fmt.Sprint(zero), "bodyBytes:0")
+}
+
+// allVerbs are fmt's verbs: a value fmt follows under one verb only is
+// still caught.
+var allVerbs = []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%p", "%t", "%c", "%b", "%o", "%e", "%U"}
+
+func sprintVerbs(v any, verbs ...string) string {
+	var b strings.Builder
+	for _, verb := range verbs {
+		fmt.Fprintf(&b, verb+" ", v)
+	}
+
+	return b.String()
 }

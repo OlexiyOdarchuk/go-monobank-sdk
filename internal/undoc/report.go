@@ -33,7 +33,8 @@ const maxPayload = 16 << 10
 // takes from it only names from fixed lists, the JSON types of the
 // bodies, the status, the handler's answer and the attempt number:
 // never a value. Fill it where the behaviour is noticed and pass on
-// only [SeenParts.Seen].
+// only [SeenParts.Seen]: fmt prints the fields of a SeenParts stored in
+// an unexported field.
 type SeenParts struct {
 	// Client is the package whose client made the request; zero for a
 	// webhook.
@@ -63,22 +64,23 @@ type SeenParts struct {
 	Answer int
 }
 
-// Seen is [SeenParts] behind a pointer. fmt prints a pointer nested in a
-// struct as an address, so a Seen held in any struct, in an exported
-// field or not, prints no value from the request or the response; slog
-// and encoding/json get the masked view. The zero Seen is empty.
-type Seen struct{ p *SeenParts }
+// Seen is [SeenParts] behind a func. fmt prints a func as an address
+// under every verb, while a pointer it may follow, so a Seen held in any
+// struct, in an exported field or not, prints no value from the request
+// or the response; slog and encoding/json get the masked view. The zero
+// Seen is empty.
+type Seen struct{ get func() *SeenParts }
 
 // Seen copies the parts into a [Seen]. The maps and slices are shared,
 // not copied: a report reads them once, while it is built.
-func (p SeenParts) Seen() Seen { return Seen{&p} }
+func (p SeenParts) Seen() Seen { return Seen{func() *SeenParts { return &p }} }
 
 func (s Seen) parts() SeenParts {
-	if s.p == nil {
+	if s.get == nil {
 		return SeenParts{}
 	}
 
-	return *s.p
+	return *s.get()
 }
 
 // seenView is the masked view of [SeenParts]: what LogValue, Format and
