@@ -269,9 +269,16 @@ it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
 (`ClaimDeduper`): checking and recording are one atomic `Claim` in the shared store,
 which answers acquired, done or busy. Busy is answered 503 without the caller's function;
-a failed function releases the claim, a successful one completes it. A claim that is
-never completed or released is the store's to expire after a lease. Internally every
-deduper goes through the same claim path; `Dedup` and `DedupContext` are adapted to it.
+a function that returns an error releases the claim and is answered 500, one that panics
+releases it and the panic goes on as a panic of the handler (`net/http` aborts the
+response: the connection on HTTP/1.x, the stream on HTTP/2), a successful one completes
+it. A claim that is never completed or released is the store's to expire after a lease.
+Internally every deduper goes through the same claim path; `Dedup` and `DedupContext` are
+adapted to it.
+`MemoryDeduper` (in `webhook`, `acquiring` and `installment`) is a fixed-size LRU whose
+zero value is ready to use, with a capacity of 1024; it forgets its least recently used
+key at capacity and everything on restart, so a repeat whose key was forgotten runs the
+function again.
 
 A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
 answered with 500 without calling the caller's function, because a later redelivery is

@@ -715,7 +715,10 @@ Other useful sentinel errors:
 - `NewMemoryDeduper(n)` — LRU set keyed on `Data.Transaction.ID` (the
   transaction id inside the payload). Swap in your own `Deduper` for
   Redis/SQL — the in-memory variant loses state on restart, which makes
-  replay of a previously-valid webhook possible.
+  replay of a previously-valid webhook possible. The zero value of
+  `MemoryDeduper` is ready to use too (capacity 1024); once more keys are
+  recorded than its capacity, the least recently used one is forgotten, and a redelivery
+  with that key runs `OnEvent` again.
 - `Options.MaxBodyBytes` — request-body cap (default 1 MiB via
   `DefaultMaxBodyBytes`). Protects a publicly-exposed webhook URL from
   OOM by a hostile POST.
@@ -729,7 +732,9 @@ Other useful sentinel errors:
   (`ClaimDeduper`): an atomic `Claim` in the shared store, then
   `Complete` or `Release`; a delivery held by another replica gets 503.
   The store's lease must be longer than `EventTimeout` plus 2 s and
-  shorter than 60 s.
+  shorter than 60 s. An `OnEvent` error releases the key and answers 500;
+  a panic releases it too and then goes on as a panic of the handler
+  (`net/http` aborts the response: the connection on HTTP/1.x, the stream on HTTP/2).
 - `Options.Accounts` — ids of accounts and jars; `nil` passes every
   event, an empty list or an empty id is `ErrInvalidAccounts`. Events on
   other accounts get 200 without the deduper or `OnEvent` and go to
@@ -905,7 +910,13 @@ case acquiring.HealthActive:       // ok
   `invoiceId|modifiedDate|status|walletData.status` is for code without
   the body. `DedupContext` (`ContextDeduper`) for Redis/SQL: a `Has`
   error → 500 without `OnEvent`, an `Add` error → 200 and `OnError`.
-  `DedupClaim` (`ClaimDeduper`) for several replicas sharing a store.
+  `DedupClaim` (`ClaimDeduper`) for several replicas sharing a store: an
+  `OnEvent` error releases the key and answers 500; a panic releases it too
+  and then goes on as a panic of the handler (`net/http` aborts the
+  response: the connection on HTTP/1.x, the stream on HTTP/2). The zero value
+  of `MemoryDeduper` is ready to use (capacity 1024); once more keys are
+  recorded than its capacity, the least recently used one is forgotten, and a
+  redelivery with that key runs `OnEvent` again.
 - `EventTimeout` (30 s by default) works as in `webhook`: a dropped
   connection does not interrupt `OnEvent`, only this timeout does.
 - A bad signature is answered 503, not 401, while the key cannot be
