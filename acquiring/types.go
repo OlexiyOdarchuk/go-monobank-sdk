@@ -742,19 +742,29 @@ type StatementInvoice struct {
 	// payment; empty outside the split scheme.
 	SplitReceiverList []StatementSplitReceiver `json:"splitReceiverList,omitempty"`
 	// Metadata echoes back the key→value map (string values) sent in
-	// MerchantPaymInfo.Metadata when the invoice was created.
+	// MerchantPaymInfo.Metadata when the invoice was created. The docs
+	// type it only as "object", so a row whose metadata is anything other
+	// than an object of strings (a string, an array, a number as a value)
+	// gets a nil Metadata, and the rest of the row decodes as usual.
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 // UnmarshalJSON attaches Currency to every monetary field — Amount,
-// ProfitAmount, AgentFee and the SplitReceiverList amounts.
+// ProfitAmount, AgentFee and the SplitReceiverList amounts — and
+// decodes Metadata leniently, so that one unexpected metadata value
+// does not fail the whole statement.
 func (s *StatementInvoice) UnmarshalJSON(data []byte) error {
 	type raw StatementInvoice
-	var r raw
+	var r struct {
+		raw
+		// Shadows raw.Metadata: the shallower field wins in encoding/json.
+		Metadata json.RawMessage `json:"metadata"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*s = StatementInvoice(r)
+	*s = StatementInvoice(r.raw)
+	s.Metadata = stringMapOrNil(r.Metadata)
 	c := s.Currency
 	s.Amount.Code = c
 	s.ProfitAmount.Code = c
@@ -766,6 +776,19 @@ func (s *StatementInvoice) UnmarshalJSON(data []byte) error {
 		sr.AgentFee.Code = c
 	}
 	return nil
+}
+
+// stringMapOrNil decodes an object of strings and returns nil for
+// anything else, null and an absent field included.
+func stringMapOrNil(b json.RawMessage) map[string]string {
+	if len(b) == 0 {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil
+	}
+	return m
 }
 
 // StatementSplitReceiver is one receiver's share of a split payment in

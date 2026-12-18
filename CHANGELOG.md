@@ -89,6 +89,13 @@
 
 ### Changed
 
+- **Увага: `acquiring` перевіряє суму до відправки в решті викликів, що рухають гроші
+  (#171).** `PaymentDirect`, `SyncPayment`, `WalletPayment`, `SubscriptionCreate`,
+  `POSTransactionCancel` і `POSTransactionCancelWithResponse` на суму 0 чи відʼємну
+  повертають `acquiring.ErrInvalidAmount` і нічого не надсилають: документація не
+  надає нулю на цих endpoint-ах жодного змісту. `SubscriptionEdit` відкидає відʼємний
+  `RefundAmount`; нуль, як і раніше, не потрапляє в запит і означає «без повернення».
+
 - **Увага: `acquiring.SyncPaymentRequest.MerchantPaymInfo` має тип
   `*acquiring.SyncMerchantPaymInfo` замість `*acquiring.MerchantPaymInfo`.**
   Специфікація `invoice/sync-payment` (ReDoc-сторінка й прихований
@@ -793,6 +800,12 @@
   не потрібен, і для власного транспорту.
 
 ### Fixed
+
+- **`acquiring.Client.Statement`: незвичне `metadata` в одному рядку не ламає всієї
+  виписки (#170).** Раніше `metadata`, що не є обʼєктом рядків (`""`, `[]`,
+  `{"a":1}`), давало помилку декодування на всю виписку. Тепер у такого рядка
+  `StatementInvoice.Metadata` дорівнює `nil`, а решта рядка й інші рядки читаються як
+  завжди. Тип поля не змінився.
 
 - **`acquiring.Client.Receipt` з email не надсилається двічі й через `net/http`
   (#186).** Власні повтори клієнта для нього вже вимкнено, але `http.Transport`
