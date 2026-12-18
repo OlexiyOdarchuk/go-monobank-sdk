@@ -1,0 +1,60 @@
+name: Undocumented API behaviour
+description: monobank did something this SDK does not describe or handle. Opened from the link in a report the SDK gave you, such as Unparsed.IssueURL().
+labels: ["undocumented behaviour"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Цей звіт підготував SDK, і посилання з нього заповнює поля нижче. У жодному з них
+        немає значень із запиту чи відповіді: форма тіла показує лише імена полів і JSON-типи.
+        Перш ніж надіслати, прочитайте звіт. Не вставляйте сюди тіла, токени, id, суми, імена
+        чи IBAN: це issue публічне.
+  - type: input
+    id: sdk
+    attributes:
+      label: SDK
+      description: The module and its version.
+      placeholder: go-monobank-sdk v2.3.0
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: The OS and architecture, and the Go version.
+      placeholder: linux/amd64 go1.26.2
+  - type: input
+    id: kind
+    attributes:
+      label: Kind
+      description: What kind of behaviour, such as unparsed.
+      placeholder: unparsed
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Where the SDK saw it, such as webhook:personal.
+      placeholder: webhook:personal
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Reason
+      description: What the SDK expected and what came, such as the field path, the expected type and the type that came.
+      placeholder: "data.statementItem.amount: expected an integer, got a string"
+    validations:
+      required: true
+  - type: textarea
+    id: shape
+    attributes:
+      label: Shape
+      description: The body with every value replaced by its JSON type. Keys the SDK does not read are shown as "?".
+      render: json
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Optional. When it started, how often it comes.

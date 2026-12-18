@@ -213,27 +213,29 @@ func TestUnparsed_ReportAndLink(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/new", link.Scheme+"://"+link.Host+link.Path)
 	q := link.Query()
-	assert.ElementsMatch(t, []string{"template", "title", "sdk", "platform", "reason", "shape"}, keys(q))
-	assert.Equal(t, "unparsed-event.yml", q.Get("template"))
-	assert.Equal(t, "Unparsed webhook event: data.statementItem.amount", q.Get("title"))
-	assert.Equal(t, "go-monobank-sdk (devel), "+runtime.Version(), q.Get("sdk"))
-	assert.Equal(t, runtime.GOOS+"/"+runtime.GOARCH, q.Get("platform"))
+	assert.ElementsMatch(t, []string{"template", "title", "sdk", "platform", "kind", "where", "reason", "shape"}, keys(q))
+	assert.Equal(t, "undocumented.yml", q.Get("template"))
+	assert.Equal(t, "Undocumented behaviour: unparsed webhook:personal (data.statementItem.amount)", q.Get("title"))
+	assert.Equal(t, "go-monobank-sdk (devel)", q.Get("sdk"))
+	assert.Equal(t, runtime.GOOS+"/"+runtime.GOARCH+" "+runtime.Version(), q.Get("platform"))
+	assert.Equal(t, "unparsed", q.Get("kind"))
+	assert.Equal(t, "webhook:personal", q.Get("where"))
 	assert.Equal(t, u.Reason, q.Get("reason"))
 	shape := `{"type":"StatementItem","data":{"account":string,"statementItem":{"id":string,"amount":string,"hold":boolean}}}`
 	assert.Equal(t, shape, q.Get("shape"))
 	// Report holds each field, to paste by hand.
-	for _, k := range []string{"title", "sdk", "platform", "reason", "shape"} {
+	for _, k := range []string{"title", "sdk", "platform", "kind", "where", "reason", "shape"} {
 		assert.Contains(t, u.Report(), q.Get(k)+"\n", k)
 	}
 	assert.NotContains(t, u.Report(), "cut to fit")
 
 	// The form the link opens has these fields.
-	form, err := os.ReadFile("../.github/ISSUE_TEMPLATE/unparsed-event.yml")
+	form, err := os.ReadFile("../.github/ISSUE_TEMPLATE/undocumented.yml")
 	require.NoError(t, err)
-	for _, id := range []string{"sdk", "platform", "reason", "shape"} {
+	for _, id := range []string{"sdk", "platform", "kind", "where", "reason", "shape"} {
 		assert.Contains(t, string(form), "    id: "+id+"\n", id)
 	}
-	assert.Contains(t, string(form), `title: "Unparsed webhook event: "`)
+	assert.Contains(t, string(form), `labels: ["undocumented behaviour"]`)
 
 	assert.Equal(t, ErrUnparsed.Error()+": "+u.Reason+
 		".\nPlease report it so we can fix it (nothing is sent automatically):\n"+u.IssueURL(), u.Message())
@@ -244,7 +246,8 @@ func TestUnparsed_ReportAndLink(t *testing.T) {
 	assert.Contains(t, nj.Report(), fmt.Sprintf("Shape (every value replaced by its JSON type; keys the SDK knows, "+
 		"and the value of \"type\" when it is a type the SDK knows, are kept; other keys are shown as \"?\"):\n"+
 		"The body is not JSON the SDK can decode: %d bytes.\n", len(nj.Body)))
-	assert.True(t, strings.HasSuffix(nj.IssueURL(), "&title=Unparsed+webhook+event%3A+body"), nj.IssueURL())
+	assert.True(t, strings.Contains(nj.IssueURL(), "&title=Undocumented+behaviour%3A+unparsed+webhook%3Apersonal&"),
+		nj.IssueURL())
 
 	// Built by hand, without Reason: worked out from Body.
 	assert.Equal(t, u.Reason, Unparsed{Body: u.Body}.reason())
@@ -255,6 +258,19 @@ func TestUnparsed_ReportAndLink(t *testing.T) {
 	lq, err := url.Parse(long.IssueURL())
 	require.NoError(t, err)
 	assert.True(t, utf8.ValidString(lq.Query().Get("title")))
+
+	// The title takes a path only when every key in it is one the SDK knows.
+	for reason, want := range map[string]string{
+		"data.statementItem.amount: expected an integer, got a string": " (data.statementItem.amount)",
+		"body: expected an object, got an array":                       "",
+		"the body is not JSON":                                         "",
+		"IvanPetrenko.amount: expected an integer, got a string":       "",
+		"data.kKGVoZuHWzqVoZuH: expected a string, got a number":       "",
+	} {
+		lu, err := url.Parse(Unparsed{Body: []byte(body), Reason: reason}.IssueURL())
+		require.NoError(t, err)
+		assert.Equal(t, "Undocumented behaviour: unparsed webhook:personal"+want, lu.Query().Get("title"), reason)
+	}
 }
 
 func keys(q url.Values) []string {

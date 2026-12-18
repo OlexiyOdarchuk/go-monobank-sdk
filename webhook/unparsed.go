@@ -35,16 +35,23 @@ var ErrUnparsed = errors.New("monobank sent an event this SDK could not read")
 var ErrUnparsedOtherAccount = errors.New("webhook: skipped an event this SDK could not read: its account is not in Accounts")
 
 // newIssueURL is the page that opens a new issue in the SDK's
-// repository. The link opens the form for these reports
-// (.github/ISSUE_TEMPLATE/unparsed-event.yml, the same form monobank-rs
+// repository. The link opens the form for undocumented API behaviour
+// (.github/ISSUE_TEMPLATE/undocumented.yml, the same form monobank-rs
 // uses) and fills its fields by their ids.
 const newIssueURL = "https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/new"
 
 // issueTemplate is the form's file name.
-const issueTemplate = "unparsed-event.yml"
+const issueTemplate = "undocumented.yml"
 
-// issueTitle starts the issue's title; the form sets the same prefix.
-const issueTitle = "Unparsed webhook event: "
+// issueTitle starts the issue's title.
+const issueTitle = "Undocumented behaviour: "
+
+// The kind and the place of the behaviour, in the vocabulary shared with
+// monobank-rs: a signed personal webhook event the SDK cannot read.
+const (
+	unparsedKind  = "unparsed"
+	unparsedWhere = "webhook:personal"
+)
 
 // maxPath bounds the field path in the title.
 const maxPath = 100
@@ -93,8 +100,9 @@ func (u Unparsed) err() error {
 }
 
 // Report is what [Unparsed.IssueURL] fills into the form, field by field,
-// so it can also be pasted into the form by hand: the title, the SDK and
-// Go versions, the platform, the reason, and the event with every value
+// so it can also be pasted into the form by hand: the title, the SDK
+// version, the platform and Go version, the kind ("unparsed") and place
+// ("webhook:personal"), the reason, and the event with every value
 // replaced by its JSON type. Keys are kept only when they are JSON names
 // of the SDK's own types ([Response], [Data], [bank.Transaction]), in any
 // case of ASCII letters, as the decoder matches them; other keys are
@@ -104,9 +112,10 @@ func (u Unparsed) err() error {
 // with a note that says so.
 func (u Unparsed) Report() string { return u.issue().report() }
 
-// IssueURL is a link to the SDK repository's form for these reports, with
-// the fields of [Unparsed.Report] filled in. The title holds the field
-// path only. It is under 6 KiB. Opening it sends nothing; read the report
+// IssueURL is a link to the SDK repository's form for undocumented API
+// behaviour, with the fields of [Unparsed.Report] filled in. The title is
+// "Undocumented behaviour: unparsed webhook:personal" and the field path,
+// never a value. It is under 6 KiB. Opening it sends nothing; read the report
 // before submitting the form.
 func (u Unparsed) IssueURL() string { return u.issue().link() }
 
@@ -135,7 +144,7 @@ func (u Unparsed) reason() string {
 
 // issueFields are the fields of the form, by their ids.
 type issueFields struct {
-	title, sdk, platform, reason, shape string
+	title, sdk, platform, kind, where, reason, shape string
 }
 
 // issue fills the form's fields, cutting the event's shape until the
@@ -143,10 +152,15 @@ type issueFields struct {
 func (u Unparsed) issue() *issueFields {
 	reason := cutString(u.reason(), maxReason)
 	f := &issueFields{
-		title:    issueTitle + reasonPath(reason),
+		title:    issueTitle + unparsedKind + " " + unparsedWhere,
 		sdk:      sdkVersion(),
-		platform: runtime.GOOS + "/" + runtime.GOARCH,
+		platform: runtime.GOOS + "/" + runtime.GOARCH + " " + runtime.Version(),
+		kind:     unparsedKind,
+		where:    unparsedWhere,
 		reason:   reason,
+	}
+	if path := reasonPath(reason); path != "" {
+		f.title += " (" + path + ")"
 	}
 	shape, isJSON, cut := eventShape(u.Body, maxIssueURL)
 	if !isJSON {
@@ -176,26 +190,36 @@ func (f *issueFields) link() string {
 		"title":    {f.title},
 		"sdk":      {f.sdk},
 		"platform": {f.platform},
+		"kind":     {f.kind},
+		"where":    {f.where},
 		"reason":   {f.reason},
 		"shape":    {f.shape},
 	}.Encode()
 }
 
 func (f *issueFields) report() string {
-	return "Title: " + f.title + "\nSDK: " + f.sdk + "\nPlatform: " + f.platform + "\nReason: " + f.reason +
+	return "Title: " + f.title + "\nSDK: " + f.sdk + "\nPlatform: " + f.platform + "\nKind: " + f.kind +
+		"\nWhere: " + f.where + "\nReason: " + f.reason +
 		"\nShape (every value replaced by its JSON type; keys the SDK knows, and the value of \"type\" when it " +
 		"is a type the SDK knows, are kept; other keys are shown as \"?\"):\n" + f.shape + "\n"
 }
 
-// reasonPath is the field path that starts a reason, or "body" when the
-// reason has none ("the body is not JSON").
+// reasonPath is the field path that starts a reason, or "" when the
+// reason has none ("the body is not JSON", "body: expected an object")
+// or one of its keys is not a JSON name of the SDK's types, as in an
+// Unparsed built by hand.
 func reasonPath(reason string) string {
 	path, _, found := strings.Cut(reason, ": ")
-	if !found || path == "" || strings.ContainsAny(path, " \t\r\n") {
-		return "body"
+	if !found || len(path) > maxPath {
+		return ""
+	}
+	for _, key := range strings.Split(path, ".") {
+		if !knownKey(key) {
+			return ""
+		}
 	}
 
-	return cutString(path, maxPath)
+	return path
 }
 
 // cutString cuts s to n bytes at a rune boundary, marking the cut.
@@ -210,8 +234,9 @@ func cutString(s string, n int) string {
 	return s[:n] + "..."
 }
 
-// sdkVersion is the module and Go versions, as the User-Agent finds
-// them: "go-monobank-sdk v2.3.0, go1.26.2".
+// sdkVersion is the module and its version, as the User-Agent finds it:
+// "go-monobank-sdk v2.3.0", or "go-monobank-sdk (devel)" when the build
+// does not record one.
 var sdkVersion = sync.OnceValue(func() string {
 	v := "(devel)"
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -224,7 +249,7 @@ var sdkVersion = sync.OnceValue(func() string {
 		}
 	}
 
-	return "go-monobank-sdk " + v + ", " + runtime.Version()
+	return "go-monobank-sdk " + v
 })
 
 // knownKeys is the set of the JSON names of Response and the types under

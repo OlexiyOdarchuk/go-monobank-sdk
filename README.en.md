@@ -726,12 +726,13 @@ Other useful sentinel errors:
   such an event gets 200 and `OnError` gets an error wrapping
   `ErrUnparsed` whose text is `Unparsed.Message()`: the reason and a link
   to a new issue in the SDK's repository with the report filled in
-  (`Unparsed.Report()`: the SDK and Go versions, the platform, the reason,
-  the body with JSON types in place of values; only keys the SDK knows and
-  a known `type` are kept). Nothing is sent by itself. The link opens the
-  repository's form for such events with its fields filled in; if it cannot
-  be opened, paste the parts of `Unparsed.Report()` into the same fields by
-  hand. Read the report before you submit it. The deduper sees such an
+  (`Unparsed.Report()`: the SDK version, the platform and Go version, the
+  kind `unparsed`, the place `webhook:personal`, the reason, the body with
+  JSON types in place of values; only keys the SDK knows and a known `type`
+  are kept). Nothing is sent by itself. The link opens the repository's
+  "Undocumented API behaviour" form (shared with monobank-rs) with its
+  fields filled in; if it cannot be opened, paste the parts of
+  `Unparsed.Report()` into the same fields by hand. Read the report before you submit it. The deduper sees such an
   event under `sha256:<hex SHA-256 of the body>`. With `Accounts`, an event
   whose account can be read from the body (`data.account`, as the relay
   reads it) and is not listed gets 200 without `OnUnparsed`, and `OnError`

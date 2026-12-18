@@ -172,7 +172,8 @@ body's SHA-256. With `Accounts`, its account is read from the body as the relay 
 (`internal/eventjson`); one that can be read and is not listed skips `OnUnparsed`, one that
 cannot be read reaches it. A body whose `type` is a string other than `StatementItem` is an
 unknown type whatever its `data`, and goes to `OnUnknownType`. The report fills the fields
-of the issue form `unparsed-event.yml` (shared with monobank-rs): it replaces every value
+of the issue form `undocumented.yml` (shared with monobank-rs; kind `unparsed`, place
+`webhook:personal`, the title naming the field path): it replaces every value
 with its JSON type, keeps only keys that are JSON names of the SDK's own types (built from
 their struct tags) and a `type` that is a known constant, and is cut so the prefilled link
 stays under 6 KiB. The public key
