@@ -184,6 +184,10 @@ Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/
 - loads the public key via `Keys.ServerKey` on the first POST that needs
   it (or in `Warm`) and refreshes it when `X-Key-Id` rotates; while the
   key is unavailable it answers 503,
+- answers an empty POST (a body of zero bytes, which is how the bank checks
+  a corporate webhook address) with 200 before the signature is checked, and
+  calls nothing: not `OnEvent`, the deduper, the relay or `OnError`; a body of
+  one space or `{}` is not empty and its signature is checked as usual,
 - verifies the ECDSA signature in `X-Sign`,
 - parses the payload into a typed `Response`,
 - when `Accounts` is set, passes only events on those accounts and jars to

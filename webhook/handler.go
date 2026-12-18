@@ -287,6 +287,15 @@ type Options struct {
 //     subscription to verify it, and the spec requires "строго HTTP
 //     статус-кодом 200". Other methods than GET and POST get 405.
 //     Neither needs the bank key.
+//   - A POST with an empty body (zero bytes) gets 200 before the
+//     signature is checked, and does not reach the deduper, the relay, any
+//     function of the caller or OnError. The bank checks a corporate
+//     webhook address with such a request: the corporate spec (v261113)
+//     calls it a "test POST without a body" with a 5 s timeout, and
+//     corporate.BankRequestHandler answers it the same way, so one address
+//     works behind either handler. An empty body is not an event the bank
+//     signed, so nothing is trusted or acted on. A body of one space, or
+//     "{}", is not empty and is checked like any other.
 //   - POST reads the body, rejects a missing X-Sign, loads the bank
 //     key if it is not cached yet, verifies X-Sign (calling
 //     [KeyProvider.ServerKey] again if X-Key-Id changed), parses the
@@ -542,6 +551,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Error(w, "read body", http.StatusBadRequest)
+		return
+	}
+
+	if len(body) == 0 {
+		// The bank's check of the address: a POST without a body (the
+		// corporate spec's test request; the personal address is checked
+		// with the GET above). A body of zero bytes is no signed event, so
+		// nothing in it is trusted or handed on, and no key is fetched for
+		// it. After the shutdown check, so a stopping process still sends
+		// the bank to the next instance.
+		w.WriteHeader(http.StatusOK)
+
 		return
 	}
 
