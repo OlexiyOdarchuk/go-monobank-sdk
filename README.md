@@ -139,6 +139,7 @@ import (
     "log"
     "net/http"
     "os"
+    "regexp"
 
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -149,8 +150,8 @@ func main() {
     // Остання частина адреси вебхука: щонайменше 32 літери, цифри, "-" або "_",
     // які знаєте тільки ви й банк: openssl rand -hex 32
     secret := os.Getenv("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
-    if len(secret) < 32 {
-        log.Fatal("задайте MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
+    if !regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`).MatchString(secret) {
+        log.Fatal("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET: щонайменше 32 літери, цифри, - або _")
     }
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{

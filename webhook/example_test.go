@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -17,8 +18,8 @@ func ExampleNewHandler() {
 	// personal.Client.SetWebHook: at least 32 letters, digits, "-" or "_"
 	// that only you and the bank know (openssl rand -hex 32).
 	secret := os.Getenv("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
-	if len(secret) < 32 {
-		log.Fatal("set MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET to at least 32 letters, digits, - or _")
+	if !regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`).MatchString(secret) {
+		log.Fatal("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET must be at least 32 letters, digits, - or _")
 	}
 
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
