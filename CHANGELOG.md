@@ -43,12 +43,12 @@
 
 - **Увага: `acquiring.SyncPaymentRequest.MerchantPaymInfo` має тип
   `*acquiring.SyncMerchantPaymInfo` замість `*acquiring.MerchantPaymInfo`.**
-  Специфікація `invoice/sync-payment` (ReDoc-сторінка й поточна документація
-  monobank.ua/api-docs) дає в `merchantPaymInfo` лише `reference` і
-  `destination`, а `*MerchantPaymInfo` дозволяв надіслати ще кошик, знижки,
-  коментар, пошту покупця й `metadata`, яких цей запит не описує. Новий
-  `SyncMerchantPaymInfo` має тільки `Reference` і `Destination`. Що змінити
-  в коді: замість `&acquiring.MerchantPaymInfo{Reference: …, Destination: …}`
+  Специфікація `invoice/sync-payment` (ReDoc-сторінка й прихований
+  машиночитний текст сторінки payment-direct на monobank.ua/api-docs) дає в
+  `merchantPaymInfo` лише `reference` і `destination`, а `*MerchantPaymInfo`
+  дозволяв надіслати ще кошик, знижки, коментар, пошту покупця й `metadata`,
+  яких цей запит не описує. Новий `SyncMerchantPaymInfo` має тільки
+  `Reference` і `Destination`. Що змінити в коді: замість `&acquiring.MerchantPaymInfo{Reference: …, Destination: …}`
   у `SyncPaymentRequest` писати `&acquiring.SyncMerchantPaymInfo{Reference: …,
   Destination: …}`, а решту полів (`BasketOrder`, `Discounts`, `Comment`,
   `CustomerEmails`, `Metadata`) з цього запиту прибрати. Для `CreateInvoice`,

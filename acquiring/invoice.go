@@ -398,8 +398,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // no basket the split guard of [ErrTestMode] has nothing to check.
 //
 // The older ReDoc spec describes this endpoint. monobank.ua/api-docs has
-// no page of its own for it: the payment-direct page only mentions it,
-// with the same two merchantPaymInfo fields.
+// no page of its own for it: the payment-direct page carries it only in
+// its hidden machine-readable text, with the same two merchantPaymInfo
+// fields, so a person reading that page will not see it.
 // https://api.monobank.ua/docs/acquiring.html#tag/Vyklyki-dlya-mercha-z-rozshyrenym-dostupom/paths/~1api~1merchant~1invoice~1sync-payment/post
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
 	if in == nil {
