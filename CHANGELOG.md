@@ -65,6 +65,11 @@
   стороннього сервісу та рядки журналу, що пишуться під час запиту.
 - **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
   рахунками, які створив застосунок, і перевірте суму й валюту.**
+- **Godoc `acquiring.PaymentDirectRequest` і `acquiring.CardData` звірено з порталом
+  monobank.ua/api-docs і ReDoc (#205).** Описано: `ccy` необовʼязкове (за
+  замовчуванням 980), усі три поля `cardData` обовʼязкові, `exp` у форматі `mmyy`,
+  `paymentType` лише `debit` чи `hold`, `redirectUrl` обовʼязкове при
+  `initiationKind=client`. Поведінка й типи не змінилися.
 - **`jar.ErrRateLimited`: відповідь «забагато запитів» у `ByLongID` і `ByShortID`
   (#172).** API банок на перевищення ліміту відповідає `429`, а також `200`, з `errCode`
   `TMR` у тілі. Тепер для будь-якого `429` від цих endpoint-ів (і від проксі перед ними)
