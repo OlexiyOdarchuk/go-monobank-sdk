@@ -50,6 +50,9 @@ type Mismatch struct {
 	expected JSONType
 	got      JSONType
 	enum     bool
+	// inMap says the mismatch is inside a value of the map at path: the
+	// path stops at the map, as its keys are data.
+	inMap bool
 }
 
 // Path is where the mismatch is.
@@ -62,6 +65,10 @@ func (m Mismatch) Text() string {
 	path := m.path.String()
 	if path == "" {
 		path = "body"
+	}
+
+	if m.inMap {
+		path += ": a value in the map"
 	}
 
 	return path + ": expected " + m.expected.article() + ", got " + m.gotText()
@@ -87,8 +94,9 @@ func (m Mismatch) gotText() string {
 // does not decode into t: fields are visited in the order the model
 // declares them, elements of an array in order. The types come from the
 // model and from the first byte of each value, never from the decoder's
-// error, which can quote a value. A field inside a map ends the path at
-// the map, as the map's keys are data. ok is false when raw decodes.
+// error, which can quote a value. A field inside a map's value ends the
+// path at the map, as the map's keys are data, and is marked as inside
+// it. ok is false when raw decodes.
 func (r *Registry) Mismatch(raw []byte, t reflect.Type) (m Mismatch, ok bool) {
 	return mismatch(raw, r.schema(t), Path{})
 }
@@ -142,8 +150,9 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 		var found Mismatch
 		hit := false
 		each(raw, func(v json.RawMessage) bool {
-			if !decodes(v, n.elem.typ) {
-				found, hit = at(path, n.elem, v), true
+			if m, ok := mismatch(v, n.elem, Path{}); ok {
+				m.path, m.inMap = path, true
+				found, hit = m, true
 			}
 
 			return !hit

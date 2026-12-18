@@ -388,3 +388,14 @@ func TestVersion(t *testing.T) {
 		assert.Equal(t, "go-monobank-sdk "+strings.TrimPrefix(v, "v"), link.Query().Get("sdk"))
 	}
 }
+
+func TestMapValueReason(t *testing.T) {
+	s := undoc.Seen{
+		Client: undoc.ClientAcquiring, Attempt: 1, Status: 200,
+		BodyType: reflect.TypeFor[invoiceRequest](), Body: []byte(`{"metadata":{"IvanPetrenko":5}}`),
+	}
+	rep := registry().Build(testEnv, undoc.Unparsed, whereClientInfo, undoc.ReturnedDecodeError, s, nil, nil)
+	require.NoError(t, rep.Validate(vocab))
+	assert.Contains(t, rep.Reason(), "and a value in metadata was an integer where the SDK expects a string;")
+	assert.Contains(t, string(rep.JSON()), `"expected":{"path":"metadata","type":"string"},"got":{"type":"integer"}`)
+}

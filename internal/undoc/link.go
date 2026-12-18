@@ -77,7 +77,11 @@ func (rep *Report) Reason() string {
 		if rep.got == 0 {
 			b.WriteString(", and the body is not JSON the SDK can read")
 		} else {
-			b.WriteString(", and " + path + " was " + rep.got.article() + " where the SDK expects " +
+			where := path
+			if rep.inMap {
+				where = "a value in " + path
+			}
+			b.WriteString(", and " + where + " was " + rep.got.article() + " where the SDK expects " +
 				rep.expected.article())
 		}
 	case UnexpectedStatus:

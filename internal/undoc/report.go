@@ -226,6 +226,7 @@ type Report struct {
 	path     Path
 	expected JSONType
 	enum     bool
+	inMap    bool
 	got      JSONType
 	value    string
 	length   int
@@ -290,7 +291,7 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, s Seen, 
 		rep.expected = root.jt
 		if json.Valid(s.Body) {
 			if m, ok := mismatch(s.Body, root, Path{}); ok {
-				rep.path, rep.expected, rep.got, rep.enum = m.path, m.expected, m.got, m.enum
+				rep.path, rep.expected, rep.got, rep.enum, rep.inMap = m.path, m.expected, m.got, m.enum, m.inMap
 			}
 		}
 	case UnexpectedStatus:
