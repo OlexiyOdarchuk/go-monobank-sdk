@@ -83,7 +83,11 @@ a 502 can arrive after the bank has already done the work, and a second attempt 
 second payment. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
-`Idempotency-Key`. The mark is internal, so it adds no public API. Marked are
+`Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
+`GET` again by itself when a reused connection breaks before the first byte of the
+response, so `Client.Do` gives a marked request an empty body without `GetBody`, which the
+transport never repeats (`noretry.DisableReplay`). The mark is internal, so it adds no
+public API. Marked are
 `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
 letter), and two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, where a repeat after a lost answer could report work
