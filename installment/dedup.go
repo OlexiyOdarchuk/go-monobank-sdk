@@ -1,0 +1,233 @@
+package installment
+
+import (
+	"container/list"
+	"context"
+	"sync"
+)
+
+// Deduper is the memory of callbacks the handler has already
+// processed, so a callback that comes again can be short-acknowledged.
+//
+// A callback has no delivery id: it is the order_id, state and
+// order_sub_state of an order, the whole body. [CallbackHandler]
+// therefore keys a callback by those three fields joined with "|"
+// ([DedupKey]), built from the callback after its signature verified.
+// Each change of an order's state is a new key; the same state sent
+// again is the same key.
+//
+// The spec does not say whether the bank sends a callback again, so
+// a deduper catches repeats nobody has seen yet. It is not a
+// protection against a replayed request: the signature covers no
+// time, so a callback someone captured verifies for as long as the
+// store's secret is the same, and a deduper that forgot the key (after
+// a restart, or when the key was evicted or expired) handles it again.
+// Read the order's state with [Client.OrderState] before acting on a
+// callback, deduper or not.
+//
+// The handler calls Has(key) before OnEvent and Add(key) only after
+// OnEvent succeeds: recording before would "poison" the key, so the
+// callback sent again after a 500 would be answered 200 without being
+// handled.
+//
+// The default [NewMemoryDeduper] is an in-memory LRU, safe for
+// concurrent use. For several replicas or across restarts, plug in a
+// persistent implementation (Redis, SQL).
+type Deduper interface {
+	// Has reports whether key was recorded by a previous Add.
+	Has(key string) bool
+	// Add records key as processed. Repeated Adds for the same key
+	// are a no-op.
+	Add(key string)
+}
+
+// ContextDeduper is the variant of [Deduper] for stores whose calls
+// take a context and can fail, such as Redis or SQL. Plug it in via
+// [CallbackHandlerOptions.DedupContext]; the handler uses it in the
+// same order as Deduper: Has before OnEvent, Add only after OnEvent
+// succeeded, with the same keys.
+//
+// See [CallbackHandlerOptions.DedupContext] for how the handler
+// answers when Has or Add fails.
+type ContextDeduper interface {
+	// Has reports whether key was recorded by a previous Add.
+	Has(ctx context.Context, key string) (bool, error)
+	// Add records key as processed. Repeated Adds for the same key
+	// must be safe.
+	Add(ctx context.Context, key string) error
+}
+
+// ClaimState is what [ClaimDeduper.Claim] found for a key.
+type ClaimState int
+
+const (
+	// ClaimAcquired means the caller now holds the key and runs
+	// OnEvent; the handler then calls Complete or Release.
+	ClaimAcquired ClaimState = iota + 1
+	// ClaimDone means the key was completed earlier: the callback is
+	// acknowledged without running OnEvent.
+	ClaimDone
+	// ClaimBusy means someone else (usually another replica) holds the
+	// key and has neither completed nor released it. The handler
+	// answers 503 without running OnEvent.
+	ClaimBusy
+)
+
+// ClaimDeduper is a deduper whose check and record are one atomic
+// step, for several replicas that share one store. Plug it in via
+// [CallbackHandlerOptions.DedupClaim]. Keys are the same as for
+// [Deduper].
+//
+// Claim must be atomic for everyone sharing the store: of several
+// concurrent Claims of an absent key exactly one returns
+// ClaimAcquired (for example Redis SET key value NX PX lease, or SQL
+// INSERT … ON CONFLICT DO NOTHING). A claim that is neither completed
+// nor released should expire after a lease, so a replica that stopped
+// inside OnEvent does not hold the key forever. Make the lease longer
+// than [CallbackHandlerOptions.EventTimeout] plus 2 s (32 s with the
+// default), since OnEvent may run that long after Claim and Complete
+// then gets 2 s: a callback that finds the claim expired runs OnEvent
+// again. Complete marks the key done; Release drops the claim so that
+// the next callback with the key runs OnEvent.
+//
+// Claim runs on the context OnEvent gets
+// ([CallbackHandlerOptions.EventTimeout]). The handler calls Complete
+// or Release only for a key it acquired, once, on a context that the
+// request ending does not cancel, bounded by 2 s. Within one handler a
+// key is held by one request at a time, so an implementation that must
+// not complete or drop a claim that expired and was acquired by someone
+// else can keep a per-key token from Claim until Complete or Release.
+//
+// Keep the lease short, tens of seconds: while it runs, a callback
+// whose key's holder stopped gets 503. A Claim that returns an error
+// may still have taken the key in the store (for example when the
+// reply was lost); the key then stays held until the lease ends. An
+// order whose callback is lost to either case can be checked with
+// [Client.OrderState].
+//
+// See [CallbackHandlerOptions.DedupClaim] for how the handler answers
+// when a call fails.
+type ClaimDeduper interface {
+	// Claim acquires key, or reports that it is done or held by
+	// someone else.
+	Claim(ctx context.Context, key string) (ClaimState, error)
+	// Complete marks an acquired key as processed.
+	Complete(ctx context.Context, key string) error
+	// Release drops an acquired key without marking it processed.
+	Release(ctx context.Context, key string) error
+}
+
+// recordOnly adapts a [ContextDeduper] to [ClaimDeduper] so the
+// handler has a single code path: a key it has not recorded is always
+// acquired, and there is nothing to release.
+type recordOnly struct{ d ContextDeduper }
+
+func (r recordOnly) Claim(ctx context.Context, key string) (ClaimState, error) {
+	seen, err := r.d.Has(ctx, key)
+	switch {
+	case err != nil:
+		return 0, err
+	case seen:
+		return ClaimDone, nil
+	default:
+		return ClaimAcquired, nil
+	}
+}
+
+func (r recordOnly) Complete(ctx context.Context, key string) error { return r.d.Add(ctx, key) }
+
+func (recordOnly) Release(context.Context, string) error { return nil }
+
+// legacyDeduper adapts a [Deduper] to [ContextDeduper] so the handler
+// has a single code path.
+type legacyDeduper struct{ d Deduper }
+
+func (l legacyDeduper) Has(_ context.Context, key string) (bool, error) { return l.d.Has(key), nil }
+
+func (l legacyDeduper) Add(_ context.Context, key string) error {
+	l.d.Add(key)
+
+	return nil
+}
+
+// DedupKey builds the key [CallbackHandler] dedups on from a parsed
+// callback: order_id, state and order_sub_state joined with "|", the
+// same key as monobank-rs. It returns "" for a nil callback or an
+// empty order_id.
+//
+// Use it in OnEvent to record the key together with the work, in the
+// same transaction, when the handler has no deduper. Build it only
+// from a callback whose signature verified.
+func DedupKey(info *OrderStateInfo) string {
+	if info == nil || info.OrderID == "" {
+		return ""
+	}
+
+	return info.OrderID + "|" + string(info.State) + "|" + string(info.OrderSubState)
+}
+
+// NewMemoryDeduper returns an in-memory LRU [Deduper] with the given
+// capacity. A capacity ≤ 0 falls back to 1024.
+func NewMemoryDeduper(capacity int) *MemoryDeduper {
+	if capacity <= 0 {
+		capacity = 1024
+	}
+	return &MemoryDeduper{
+		capacity: capacity,
+		order:    list.New(),
+		index:    make(map[string]*list.Element, capacity),
+	}
+}
+
+// MemoryDeduper is a fixed-size LRU set of strings, safe for
+// concurrent use.
+type MemoryDeduper struct {
+	mu       sync.Mutex
+	capacity int
+	order    *list.List
+	index    map[string]*list.Element
+}
+
+// Has reports whether key is currently in the set, refreshing its
+// recency (a lookup counts as use).
+func (d *MemoryDeduper) Has(key string) bool {
+	if key == "" {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	el, ok := d.index[key]
+	if ok {
+		d.order.MoveToFront(el)
+	}
+	return ok
+}
+
+// Add records key as seen. A no-op for an empty key. When capacity
+// is reached, the least-recently-used entry is evicted.
+func (d *MemoryDeduper) Add(key string) {
+	if key == "" {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if el, ok := d.index[key]; ok {
+		d.order.MoveToFront(el)
+		return
+	}
+	if d.order.Len() == d.capacity {
+		if oldest := d.order.Back(); oldest != nil {
+			delete(d.index, oldest.Value.(string))
+			d.order.Remove(oldest)
+		}
+	}
+	d.index[key] = d.order.PushFront(key)
+}
+
+// Len returns the current number of keys (for diagnostics/metrics).
+func (d *MemoryDeduper) Len() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.order.Len()
+}
