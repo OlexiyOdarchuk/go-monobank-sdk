@@ -113,7 +113,9 @@ func Logger(l *slog.Logger) *slog.Logger {
 // Guard runs f, the report code of one SDK call, so that nothing in it
 // can change what the call returns. A panic in f stops detection for the
 // process and is logged once, at Warn, by its type only; a panic while
-// logging it is dropped. When detection has stopped, f is not run.
+// logging it is dropped. When detection has stopped, f is not run. A
+// runtime.Goexit in f cannot be stopped: it ends the goroutine, as it
+// would without Guard.
 func Guard(l *slog.Logger, f func()) {
 	if stopped.Load() {
 		return
