@@ -391,18 +391,19 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // crypto-container (DPAN token, ECI, cryptogram) — see
 // [ApplePayPayload]. The current Apple Pay and Google Pay guides send
 // the raw encrypted token through [Client.WalletPayment] instead
-// (AToken / GToken). A client in [ModeTest] refuses a basket with split
-// lines; see [ErrTestMode].
+// (AToken / GToken).
 //
-// Described only in the older ReDoc spec: monobank.ua/api-docs has
-// no page for this endpoint.
+// MerchantPaymInfo is a [SyncMerchantPaymInfo], with only Reference and
+// Destination: that is all the spec gives merchantPaymInfo here, and with
+// no basket the split guard of [ErrTestMode] has nothing to check.
+//
+// The older ReDoc spec describes this endpoint. monobank.ua/api-docs has
+// no page of its own for it: the payment-direct page only mentions it,
+// with the same two merchantPaymInfo fields.
 // https://api.monobank.ua/docs/acquiring.html#tag/Vyklyki-dlya-mercha-z-rozshyrenym-dostupom/paths/~1api~1merchant~1invoice~1sync-payment/post
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
-	}
-	if err := c.guardSplitLines("SyncPayment", in.MerchantPaymInfo); err != nil {
-		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

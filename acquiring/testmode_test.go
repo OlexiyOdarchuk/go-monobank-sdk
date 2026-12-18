@@ -115,9 +115,6 @@ func splitCalls() []acquiringCall {
 			acquiringCall{"PaymentDirect/" + b.name, func(ctx context.Context, c *acquiring.Client) error {
 				return errOf(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100, MerchantPaymInfo: info}))
 			}},
-			acquiringCall{"SyncPayment/" + b.name, func(ctx context.Context, c *acquiring.Client) error {
-				return errOf(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, Currency: currency.UAH, MerchantPaymInfo: info}))
-			}},
 			acquiringCall{"WalletPayment/" + b.name, func(ctx context.Context, c *acquiring.Client) error {
 				return errOf(c.WalletPayment(ctx, &acquiring.WalletPaymentRequest{Amount: 100, Currency: currency.UAH, MerchantPaymInfo: info}))
 			}},
@@ -232,11 +229,22 @@ func TestTestModeSendsBasketWithoutSplit(t *testing.T) {
 		require.NoError(t, err)
 		_, err = cli.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100, MerchantPaymInfo: info})
 		require.NoError(t, err)
-		_, err = cli.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, MerchantPaymInfo: info})
-		require.NoError(t, err)
 		_, err = cli.WalletPayment(ctx, &acquiring.WalletPaymentRequest{Amount: 100, MerchantPaymInfo: info})
 		require.NoError(t, err)
-		assert.Len(t, rec.take(), 4)
+		assert.Len(t, rec.take(), 3)
+	}
+}
+
+// sync-payment has no basket, so a test client has no split line to
+// refuse in it: the call is always sent.
+func TestTestModeSendsSyncPayment(t *testing.T) {
+	rec := newRecorder(t)
+	cli := rec.client(acquiring.WithMode(acquiring.ModeTest))
+	ctx := t.Context()
+	for _, info := range []*acquiring.SyncMerchantPaymInfo{nil, {}, {Reference: "ref-1", Destination: "order"}} {
+		_, err := cli.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, Currency: currency.UAH, MerchantPaymInfo: info})
+		require.NoError(t, err)
+		assert.Len(t, rec.take(), 1)
 	}
 }
 
