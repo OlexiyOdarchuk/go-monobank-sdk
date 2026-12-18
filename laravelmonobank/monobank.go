@@ -41,11 +41,24 @@ type Monobank struct {
 	business    *business.Client
 	installment *installment.Client
 
-	personalWebhook        *webhook.Handler
-	personalWebhookSecret  string
+	personalWebhook *webhook.Handler
+	// The path secrets are behind pointers to strings: fmt prints such a
+	// pointer as an address for every verb, also where it does not call
+	// Format, as for a Monobank in another struct's unexported field or
+	// passed to %w.
+	personalWebhookSecret  *string
 	acquiringWebhook       *acquiring.WebhookHandler
-	acquiringWebhookSecret string
+	acquiringWebhookSecret *string
 	installmentCallback    *installment.CallbackHandler
+}
+
+// heldSecret returns the path secret, or "" when none is held.
+func heldSecret(secret *string) string {
+	if secret == nil {
+		return ""
+	}
+
+	return *secret
 }
 
 // New returns the package. Each configure function runs after the package
