@@ -794,7 +794,7 @@ only refuses to send:
 | Call | Why | How to allow it |
 |---|---|---|
 | `SplitReceivers`, `SplitReceiverByID` | developers report that split cannot be switched off on a test token, and every later invoice then needs `basketOrder` | `acquiring.WithSplitOnTestToken()`, with a token you can spare |
-| `CreateInvoice`, `PaymentDirect`, `SyncPayment`, `WalletPayment` with a `SplitReceiverID` in any basket line | the same | the same |
+| `CreateInvoice`, `PaymentDirect`, `WalletPayment` with a `SplitReceiverID` in any basket line | the same | the same |
 | `Receipt` | monobank does not support receipts with a test token | no way; mock it with `monobanktest` or check it with a production token |
 
 Ordinary invoices, including ones with a `basketOrder` without split, are

@@ -31,8 +31,8 @@ const (
 // Refused are:
 //
 //   - [Client.SplitReceivers] and [Client.SplitReceiverByID];
-//   - [Client.CreateInvoice], [Client.PaymentDirect], [Client.SyncPayment]
-//     and [Client.WalletPayment], when any line of
+//   - [Client.CreateInvoice], [Client.PaymentDirect] and
+//     [Client.WalletPayment], when any line of
 //     MerchantPaymInfo.BasketOrder has a SplitReceiverID;
 //   - [Client.Receipt], with or without an email: monobank's docs say the
 //     endpoint does not work with a test token.

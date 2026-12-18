@@ -68,7 +68,8 @@ func cardRequests() (acquiring.PaymentDirectRequest, acquiring.SyncPaymentReques
 		InitiationKind:   acquiring.InitClient,
 	}
 	sync := acquiring.SyncPaymentRequest{
-		Amount: 4200, Currency: currency.UAH, MerchantPaymInfo: info,
+		Amount: 4200, Currency: currency.UAH,
+		MerchantPaymInfo: &acquiring.SyncMerchantPaymInfo{Reference: "ref-1", Destination: "order"},
 		CardData: &acquiring.SyncCardData{
 			PAN: fmtPAN, Type: acquiring.FPAN, Exp: fmtExp, CVV: fmtCVV,
 			EciIndicator: "05", Cavv: fmtCavv, Tavv: fmtTavv,
@@ -117,7 +118,7 @@ func TestCardRequestJSONUnchanged(t *testing.T) {
 		`{"amount":4200,"ccy":980,"cardData":{"pan":"4111111111111111","exp":"0931","cvv":"739"},` +
 			`"merchantPaymInfo":{"reference":"ref-1","customerEmails":["buyer@example.com"]},` +
 			`"webHookUrl":"https://shop.example.com/hook","initiationKind":"client"}`,
-		`{"amount":4200,"ccy":980,"merchantPaymInfo":{"reference":"ref-1","customerEmails":["buyer@example.com"]},` +
+		`{"amount":4200,"ccy":980,"merchantPaymInfo":{"reference":"ref-1","destination":"order"},` +
 			`"cardData":{"pan":"4111111111111111","type":"FPAN","exp":"0931","cvv":"739","eciIndicator":"05",` +
 			`"cavv":"AAABBEg0VhI0VniQEjRWAAAAAAA=","tavv":"AgAAAAAABk4DWZ4C28yUQAAAAAA="},` +
 			`"applePay":{"token":"4111111111111111","exp":"0931","eciIndicator":"05","cryptogram":"AgAAAAAAAIR8CQrXcIhbQAAAAAA="},` +

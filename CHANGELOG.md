@@ -46,9 +46,31 @@
   Збіг визначає лише `errCode`, не статус; інші коди й `429` без `errCode` лишаються
   звичайним `*jar.APIError`. Повторів клієнт не робить: перед наступним викликом варто
   зачекати.
+- **`bank.Rebuilding`, `bank.ATB` і `bank.MadeInUkraine`: решта значень `Account.type`
+  з корпоративної специфікації (#203).** Enum типу рахунку в специфікації v261113:
+  `black`, `white`, `platinum`, `iron`, `yellow`, `fop`, `eAid`, `rebuilding`, `atb`,
+  `madeInUkraine`, `diia`; у `bank.CardType` бракувало `rebuilding`, `atb` і
+  `madeInUkraine` (значення `"rebuilding"`, `"atb"`, `"madeInUkraine"`). Тип лишається
+  рядковим, тож нове значення банку й далі декодується. В enum особистої специфікації
+  (v250818) цих значень немає, як і `diia`.
 
 ### Changed
 
+- **Увага: `acquiring.SyncPaymentRequest.MerchantPaymInfo` має тип
+  `*acquiring.SyncMerchantPaymInfo` замість `*acquiring.MerchantPaymInfo`.**
+  Специфікація `invoice/sync-payment` (ReDoc-сторінка й прихований
+  машиночитний текст сторінки payment-direct на monobank.ua/api-docs) дає в
+  `merchantPaymInfo` лише `reference` і `destination`, а `*MerchantPaymInfo`
+  дозволяв надіслати ще кошик, знижки, коментар, пошту покупця й `metadata`,
+  яких цей запит не описує. Новий `SyncMerchantPaymInfo` має тільки
+  `Reference` і `Destination`. Що змінити в коді: замість `&acquiring.MerchantPaymInfo{Reference: …, Destination: …}`
+  у `SyncPaymentRequest` писати `&acquiring.SyncMerchantPaymInfo{Reference: …,
+  Destination: …}`, а решту полів (`BasketOrder`, `Discounts`, `Comment`,
+  `CustomerEmails`, `Metadata`) з цього запиту прибрати. Для `CreateInvoice`,
+  `PaymentDirect` і `WalletPayment` тип не змінився. Підпис
+  `Client.SyncPayment` і інтерфейс `API` ті самі. Разом із цим `SyncPayment`
+  більше не повертає `ErrTestMode` для клієнта в `ModeTest`: перевіряти
+  split-рядки кошика в цьому запиті нема в чому.
 - **`acquiring.Client.DeleteCard` і `corporate.Client.SignatureCancel`
   надсилаються один раз, без автоматичних повторів,** зокрема з
   `monobank.WithUnsafeRetries`. Раніше `WithRetry` повторював їх як

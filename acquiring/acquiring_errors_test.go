@@ -172,6 +172,10 @@ func TestAcquiring_errorPaths(t *testing.T) {
 		_, err := errorClient(t).Receipt(ctx, "i1", "")
 		assertAPIError(t, err)
 	})
+	t.Run("SyncPayment", func(t *testing.T) {
+		_, err := errorClient(t).SyncPayment(ctx, &SyncPaymentRequest{Amount: 100, Currency: 980})
+		assertAPIError(t, err)
+	})
 	t.Run("PaymentDirect", func(t *testing.T) {
 		_, err := errorClient(t).PaymentDirect(ctx, &PaymentDirectRequest{CardData: CardData{PAN: "4111", Exp: "0130", CVV: "123"}})
 		assertAPIError(t, err)
