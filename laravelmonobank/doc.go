@@ -39,13 +39,36 @@
 //
 // A valid signature says that an event comes from monobank, not that it is
 // meant for this application, so a webhook lives at an address that cannot
-// be guessed. A wrong secret is answered 404, as a path no route has. The
-// routes are registered with a {secret} parameter, so route:list, a route
-// conflict at startup and the trace's route name show {secret}, not the
-// secret. The full address still appears in Laravel's request log (at debug
-// level outside local development), in the url.path of a trace and in the
-// platform's access logs: keep them private. [PersonalWebhookRoute] and
-// [AcquiringWebhookRoute] build the address with urls.Route and the secret.
+// be guessed. Any wrong secret is answered 404 with the same body. A method
+// the route does not have gets 405 with an Allow header, and OPTIONS gets 200
+// with one; both show only that the prefix exists. When the application has
+// a fallback route, a GET to any other unknown path gets the fallback's
+// answer, so the 404 for a GET with a wrong secret shows that the prefix
+// exists too. The routes are registered with a {secret} parameter, so
+// route:list, a route conflict at startup and the trace's route name show
+// {secret}, not the secret. The full
+// address still appears in Laravel's request log (at debug level outside
+// local development), in the url.path of a trace, in the platform's access
+// logs, in error reports sent to a third-party service and in log lines
+// written while a request is handled: keep all of them as private as .env.
+//
+// [Monobank.PersonalWebhookPath] and [Monobank.AcquiringWebhookPath] return
+// the path to give to the bank, as a [WebhookPath]. fmt and slog's text
+// handler print it with *** instead of the secret, also inside another
+// struct and in an error; slog's JSON handler prints an empty object for it
+// inside a struct (see [WebhookPath] for where fmt can only print an
+// address). A program that reads fields through reflection can still read
+// the secret, so keep the result out of dumps. [WebhookPath.Reveal] returns the real path, for the
+// bank only; the application adds the host:
+//
+//	path, err := laravelmonobank.From(ctx).PersonalWebhookPath()
+//	if err != nil {
+//		return err // the route is not mounted: the error names the variable
+//	}
+//	err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
+//
+// [PersonalWebhookRoute] and [AcquiringWebhookRoute] build the whole address
+// with urls.Route and the secret.
 //
 // Setting InstallmentCallback.OnEvent mounts POST
 // /webhooks/monobank/installment, handled by installment.CallbackHandler;
@@ -58,13 +81,15 @@
 // for a missing or wrong signature, 500 when OnEvent returned an error (the
 // bank then sends the event again), and the other statuses the SDK's
 // handlers document. OnEvent's ctx carries the application, so it may use
-// [From], the database or the queue. The default deduper keeps ids in the
-// process's memory: after a restart a repeat can run OnEvent again, so make
-// it safe to repeat, or set a persistent deduper. The installment handler
-// has no deduper, and the spec does not say whether the bank sends a
-// callback again after an error: deduplicate in OnEvent, recording the key
-// in the same transaction as the work or deleting it when the work fails,
-// and poll the order's state for a callback that did not arrive or failed.
+// [From], the database or the queue. The default deduper keeps the last
+// 1024 keys in the process's memory: after a restart, or once a key was
+// evicted as the oldest, a repeat can run OnEvent again, so make it safe
+// to repeat, or set a persistent deduper. The installment handler's
+// deduper keys a callback by order id, state and sub-state; it is not a
+// protection against a replayed callback, whose signature covers no time,
+// so read the order's state before acting. The spec does not say whether
+// the bank sends a callback again after an error: poll the order's state
+// for a callback that did not arrive or failed.
 //
 // In an acquiring event, match the invoice id against the invoices the
 // application created, and check that the amount and currency are the ones

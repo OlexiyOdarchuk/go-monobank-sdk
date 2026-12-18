@@ -477,8 +477,26 @@ const (
 	FOP      CardType = "fop" // FOP (card for sole proprietors)
 	Yellow   CardType = "yellow"
 	EAid     CardType = "eAid" // єПідтримка
-	// Diia (Дія.Картка) is in the account type enum of the corporate
-	// spec; the personal spec's enum does not list it.
+	// Rebuilding is the єВідновлення card, which receives the state
+	// compensation for damaged housing. It is in the account type enum
+	// of the corporate spec; the personal spec's enum does not list it.
+	// The spec does not describe the product: the description comes
+	// from monobank's product pages (monobank.ua/rebuilding).
+	Rebuilding CardType = "rebuilding"
+	// ATB is the joint mono × ATB card. It is in the account type enum
+	// of the corporate spec; the personal spec's enum does not list it.
+	// The spec does not describe the product: the description comes
+	// from monobank's product pages.
+	ATB CardType = "atb"
+	// MadeInUkraine is the card with cashback on goods made in Ukraine.
+	// It is in the account type enum of the corporate spec; the
+	// personal spec's enum does not list it. The spec does not describe
+	// the product: the description comes from monobank's product pages.
+	MadeInUkraine CardType = "madeInUkraine"
+	// Diia is the Дія.Картка card. It is in the account type enum of
+	// the corporate spec; the personal spec's enum does not list it.
+	// The spec does not describe the product: the description comes
+	// from monobank's product pages.
 	Diia CardType = "diia"
 )
 

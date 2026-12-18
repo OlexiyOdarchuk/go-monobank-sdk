@@ -17,7 +17,7 @@
 //
 // The rate limits on send.monobank.ua are more aggressive than those
 // on /bank/jar — for repeated requests, cache longJarId and use only
-// /bank/jar.
+// /bank/jar. A request over the limit fails with [ErrRateLimited].
 //
 // # Selling through a jar
 //
@@ -27,6 +27,16 @@
 // regulated by the National Bank of Ukraine. Don't sell through a jar;
 // if you do, that is on your conscience. To sell, use the acquiring
 // package.
+//
+// # Error text
+//
+// An error from the transport (a failed request or read) has the
+// request URL scrubbed by the package, and in [Client.ByLongID] the jar
+// id in it. The short clientId of [Client.ByShortID] travels in the
+// request body and is not scrubbed. The text the bank sends in a
+// non-success answer, [APIError.ErrText], is printed as it is: jar
+// links are public by design, so the package does not strip them from
+// it.
 package jar
 
 import (
@@ -64,6 +74,16 @@ const (
 // uses for a temporary failure; see [Client.ByShortID].
 var ErrNotFound = errors.New("jar: not found")
 
+// ErrRateLimited indicates the bank refused the request as over its
+// limit: any 429 from the jar endpoints (also one from a proxy in front
+// of them), or an answer with errCode TMR, which comes with a 429 and
+// with a 200 as well. The error also wraps the [*APIError], so the
+// status, code and text stay reachable with errors.As. A 200 with TMR
+// is an error even when its body carries jar fields: [Client.ByLongID]
+// and [Client.ByShortID] return no jar with it. The client does not
+// retry; wait before calling again.
+var ErrRateLimited = errors.New("jar: rate limited")
+
 // ErrEmptyJarID indicates that an empty longJarID was passed to
 // [Client.ByLongID].
 var ErrEmptyJarID = errors.New("jar: empty longJarID")
@@ -91,6 +111,12 @@ const MaxResponseBytes = 1 << 20
 // response (up to [MaxResponseBytes]). [APIError.Error] never includes
 // Body: a proxy page or a partial answer can carry personal data, and
 // error text tends to end up in logs.
+//
+// ErrText and ErrorDescription are the bank's own text and are printed
+// as sent, not scrubbed: jar links are public by design, so a link or
+// jar id the bank repeats there reaches the error text. Only errors
+// from the transport are scrubbed, of the request URL and, in
+// [Client.ByLongID], the jar id.
 type APIError struct {
 	StatusCode int
 	ErrCode    string `json:"errCode"`
@@ -103,7 +129,8 @@ type APIError struct {
 }
 
 // Error implements error. It holds the status, the error code and the
-// error text the bank sent, but not the raw body.
+// error text the bank sent, but not the raw body. The text is printed
+// as sent, without scrubbing.
 func (e *APIError) Error() string {
 	detail := e.ErrText
 	if detail == "" {
@@ -128,6 +155,11 @@ func (e *APIError) Error() string {
 // target, a nested client in a custom transport) keeps only scheme and
 // host. See [redact.Error] for what stays reachable with errors.Is and
 // errors.As.
+//
+// It is applied to errors from the transport only, and only
+// [Client.ByLongID] passes it the jar id: the short clientId of
+// [Client.ByShortID] is in the request body, which it does not see. The
+// text the bank sends in an [*APIError] is not scrubbed.
 func scrubURL(err error, reqURL, safeURL string, secrets ...string) error {
 	if err == nil {
 		return nil
@@ -358,7 +390,8 @@ func isInsecureBaseURL(u string) bool {
 //
 // A 200 answer with a non-empty errCode, or without any of jarId,
 // amount, goal, title, ownerName and currency, is not returned as a
-// jar: the error wraps an [*APIError] with StatusCode 200.
+// jar: the error wraps an [*APIError] with StatusCode 200. With errCode
+// TMR it is [ErrRateLimited], even if the body also has jar fields.
 func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) {
 	if longJarID == "" {
 		return nil, ErrEmptyJarID
@@ -421,10 +454,11 @@ type shortIDRequest struct {
 //
 // A 200 answer with a non-empty errCode, or without any of extJarId,
 // longJarId, jarAmount and jarGoal, is not returned as a jar: the error
-// wraps an [*APIError] with StatusCode 200. A clientId with no jar
-// currently comes back that way, with ErrCode "7014", not as
-// [ErrNotFound]: the bank words 7014 as a temporary error ("try again
-// later"), so it cannot be told from a real failure.
+// wraps an [*APIError] with StatusCode 200. With errCode TMR it is
+// [ErrRateLimited], even if the body also has jar fields. A clientId
+// with no jar currently comes back that way, with ErrCode "7014", not
+// as [ErrNotFound]: the bank words 7014 as a temporary error ("try
+// again later"), so it cannot be told from a real failure.
 func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, error) {
 	if clientID == "" {
 		return nil, ErrEmptyClientID
@@ -512,5 +546,8 @@ func decodeAPIError(status int, body []byte) error {
 	_ = json.Unmarshal(body, &e) // best effort; Body keeps the original
 	e.StatusCode = status
 	e.Body = body
+	if isRateLimited(&e) {
+		return fmt.Errorf("%w: %w", ErrRateLimited, &e)
+	}
 	return notFoundOr(&e)
 }

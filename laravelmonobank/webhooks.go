@@ -23,6 +23,10 @@ import (
 // personal.Client.SetWebHook or an invoice's WebHookURL:
 //
 //	url, err := urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)
+//
+// [Monobank.PersonalWebhookPath] and [Monobank.AcquiringWebhookPath] return
+// the path alone, from the configured secret and with the secret masked in
+// logs.
 const (
 	PersonalWebhookRoute  = "monobank.webhooks.personal"
 	AcquiringWebhookRoute = "monobank.webhooks.acquiring"
@@ -90,7 +94,7 @@ func (m *Monobank) buildPersonalWebhook(cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: personal webhook: %w", err)
 	}
-	m.personalWebhook, m.personalWebhookSecret = handler, secret
+	m.personalWebhook, m.personalWebhookSecret = handler, &secret
 
 	return nil
 }
@@ -116,14 +120,15 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: acquiring webhook: %w", err)
 	}
-	m.acquiringWebhook, m.acquiringWebhookSecret = handler, secret
+	m.acquiringWebhook, m.acquiringWebhookSecret = handler, &secret
 
 	return nil
 }
 
 // buildInstallmentCallback builds the handler of the installment route when
 // cfg.InstallmentCallback.OnEvent is set. It checks callbacks with the
-// package's installment client unless the application set its own.
+// package's installment client unless the application set its own, and
+// gives the handler an in-memory deduper unless the application set one.
 func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 	opts := cfg.InstallmentCallback
 	if opts.OnEvent == nil {
@@ -135,6 +140,9 @@ func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 				"and the route checks each callback with that store's secret", envInstallmentStoreID, envInstallmentSecret)
 		}
 		opts.Client = m.installment
+	}
+	if opts.Dedup == nil && opts.DedupContext == nil && opts.DedupClaim == nil {
+		opts.Dedup = installment.NewMemoryDeduper(dedupCapacity)
 	}
 	handler, err := installment.NewCallbackHandler(opts)
 	if err != nil {
@@ -154,8 +162,8 @@ func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 // route's pattern ({secret}) is what route:list, a route conflict at
 // startup and the trace's route name show, never the secret itself.
 func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
-	personalHandler, personalSecret := m.personalWebhook, m.personalWebhookSecret
-	acquiringHandler, acquiringSecret := m.acquiringWebhook, m.acquiringWebhookSecret
+	personalHandler, personalSecret := m.personalWebhook, heldSecret(m.personalWebhookSecret)
+	acquiringHandler, acquiringSecret := m.acquiringWebhook, heldSecret(m.acquiringWebhookSecret)
 	installmentHandler := m.installmentCallback
 	if personalHandler == nil && acquiringHandler == nil && installmentHandler == nil {
 		return
@@ -179,7 +187,8 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 }
 
 // secretRoute serves handler when the request's {secret} is secret, and
-// answers anything else as Laravel answers a path no route has: 404.
+// answers anything else with Laravel's own 404, whose body does not depend
+// on the guess.
 //
 // The route is not a standard one (Router.Handle), because only a
 // web.Handler can answer with Laravel's own 404. Laravel reads a body only

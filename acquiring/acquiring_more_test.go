@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 func TestReceipt(t *testing.T) {
@@ -95,6 +97,64 @@ func TestSyncPayment_appleFlow(t *testing.T) {
 	assert.Equal(t, InvoiceSuccess, out.Status)
 	require.NotNil(t, out.PaymentInfo)
 	assert.Equal(t, MethodApple, out.PaymentInfo.PaymentMethod)
+}
+
+// merchantPaymInfo of sync-payment carries the two fields of the spec and
+// nothing else, so the body the bank gets has exactly those keys.
+func TestSyncPayment_merchantPaymInfoOnWire(t *testing.T) {
+	var got map[string]json.RawMessage
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/merchant/invoice/sync-payment", r.URL.Path)
+		body, _ := io.ReadAll(r.Body)
+		require.NoError(t, json.Unmarshal(body, &got))
+		_, _ = w.Write([]byte(`{"invoiceId":"i-sync","status":"success","amount":4200,"ccy":980}`))
+	})
+
+	out, err := c.SyncPayment(context.Background(), &SyncPaymentRequest{
+		Amount:           4200,
+		Currency:         980,
+		MerchantPaymInfo: &SyncMerchantPaymInfo{Reference: "order-7", Destination: "Покупка щастя"},
+		GooglePay:        &GooglePayPayload{Token: "tok-google", Exp: "1228", EciIndicator: "05"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "i-sync", out.InvoiceID)
+	assert.Equal(t, InvoiceSuccess, out.Status)
+	assert.JSONEq(t, `{"reference":"order-7","destination":"Покупка щастя"}`, string(got["merchantPaymInfo"]))
+}
+
+// Without order information the key is left out, not sent as null or {}.
+func TestSyncPayment_merchantPaymInfoOmitted(t *testing.T) {
+	var got map[string]json.RawMessage
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		require.NoError(t, json.Unmarshal(body, &got))
+		_, _ = w.Write([]byte(`{"invoiceId":"i-sync","status":"processing"}`))
+	})
+
+	_, err := c.SyncPayment(context.Background(), &SyncPaymentRequest{
+		Amount:   100,
+		Currency: 980,
+		ApplePay: &ApplePayPayload{Token: "tok-apple", Exp: "1228", EciIndicator: "05"},
+	})
+	require.NoError(t, err)
+	assert.NotContains(t, got, "merchantPaymInfo")
+}
+
+func TestSyncPayment_apiError(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errCode":"BAD_REQUEST","errText":"cardData, applePay or googlePay is required"}`))
+	})
+
+	out, err := c.SyncPayment(context.Background(), &SyncPaymentRequest{
+		Amount:           100,
+		Currency:         980,
+		MerchantPaymInfo: &SyncMerchantPaymInfo{Reference: "order-8"},
+	})
+	assert.Nil(t, out)
+	var apiErr *monobank.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 }
 
 func TestSyncPayment_nil(t *testing.T) {

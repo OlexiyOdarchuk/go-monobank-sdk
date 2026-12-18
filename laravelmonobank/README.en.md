@@ -42,12 +42,37 @@ API middleware), handled by the SDK's handler:
 A valid signature says an event comes from monobank, not that it is meant for you, so
 the last path segment of the personal and acquiring webhooks is a secret of at least 32 letters, digits, `-` or `_`
 (`openssl rand -hex 32`). An `OnEvent` without its secret, or a secret without its
-`OnEvent`, stops the start. A wrong secret gets 404, as a path no route has. The routes
-are registered with a `{secret}` parameter, so `route:list`, a route conflict at startup
-and the trace's route name show `{secret}`, not the secret. The full address still
-appears in Laravel's request log (at debug level outside local development), in a
-trace's `url.path` and in the platform's access logs: keep them private. Build the
-address with `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)`.
+`OnEvent`, stops the start. Any wrong secret gets 404 with the same body. A method the
+route does not have gets 405 with an `Allow` header, and `OPTIONS` gets 200 with one;
+both show only that the prefix exists. When the application has a fallback route, a
+`GET` to any other unknown path gets the fallback's answer, so the 404 for a `GET` with a
+wrong secret shows that the prefix exists too. The routes are registered with a
+`{secret}` parameter, so `route:list`, a route conflict at startup and the trace's route
+name show `{secret}`, not the secret. The full address still appears in Laravel's request log (at debug level
+outside local development), in a trace's `url.path`, in the platform's access logs, in
+error reports sent to a third-party service and in log lines written while a request is
+handled: keep all of them as private as `.env`.
+
+`laravelmonobank.From(ctx).PersonalWebhookPath()` and `AcquiringWebhookPath()` return the
+path to give to the bank for `personal.Client.SetWebHook` or an invoice's `WebHookURL`,
+as a `laravelmonobank.WebhookPath`. `fmt` and `slog`'s text handler print it with `***`
+instead of the secret, also inside another struct and in an error's text; `slog`'s JSON
+handler prints an empty object for it inside a struct. Where `fmt` cannot call methods
+(an unexported field, a wrong verb) it prints a pointer's address, not the secret. A program that reads fields through reflection can still read the secret, so
+keep the result out of dumps. Only `Reveal()` returns the real path. You add the host.
+When the route is not mounted, the error wraps `ErrNotConfigured` and names the
+variable:
+
+```go
+path, err := laravelmonobank.From(ctx).PersonalWebhookPath()
+if err != nil {
+	return err
+}
+err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
+```
+
+`urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)` builds the whole address
+with the host.
 
 The installment callback route is mounted when `cfg.InstallmentCallback.OnEvent` is set;
 give its address as an order's `result_callback`
@@ -58,19 +83,21 @@ store. The installment client checks the signature, so the route needs
 `cfg.InstallmentCallback.Client`). In a callback, match `order_id` against the orders the
 application created and read the state with `OrderState`: on
 `WAITING_FOR_STORE_CONFIRM` hand over the goods once per `order_id`, then call
-`ConfirmOrder`, and if it fails, check the order again. The handler has no deduper, and
-the spec does not say whether the bank sends a callback again after an error:
-deduplicate in `OnEvent` by `order_id`, `state` and `order_sub_state`, recording the key
-in the same transaction as the work or deleting it when the work fails (otherwise a
-repeated callback gets 200 without being handled), and poll `OrderState` for an order whose callback did not arrive
-or failed.
+`ConfirmOrder`, and if it fails, check the order again. The handler gets an in-memory
+deduper keyed by `order_id|state|order_sub_state`, as the other routes do; an `OnEvent`
+error releases the key, since otherwise a repeated callback would get 200 without being
+handled. It is not a protection against a replayed request: the signature covers no
+time, so read the state with `OrderState` before acting. The spec does not say whether
+the bank sends a callback again after an error: poll `OrderState` for an order whose
+callback did not arrive or failed.
 
 In an acquiring event, match `invoiceId` against the invoices the application created,
 and check that the amount and currency are the ones of that invoice.
 
 The bank gets 200 for a handled event or a repeat, 401 for a missing or wrong signature,
-and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one is used,
-so a repeat after a restart can run `OnEvent` again. With
+and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one of 1024 keys
+is used, so a repeat after a restart, or after its key was evicted as the oldest, can run
+`OnEvent` again. With
 `MONOBANK_ACQUIRING_TEST_TOKEN` set and `APP_ENV=production`, the app starts and logs a
 warning; so it does when `MONOBANK_INSTALLMENT_STORE_ID` and `MONOBANK_INSTALLMENT_SECRET`
 are a test store published in the installment spec (sandbox or stage).

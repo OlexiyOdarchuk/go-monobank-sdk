@@ -36,11 +36,69 @@
   `MONOBANK_INSTALLMENT_SECRET`, без них застосунок не стартує. Коли ці змінні —
   тестовий магазин зі специфікації (sandbox чи stage), а `APP_ENV=production`,
   застосунок стартує й пише попередження.
+- **`installment.CallbackHandler`: необов'язковий дедуплікатор (#198).** Нові поля
+  `CallbackHandlerOptions.Dedup`, `DedupContext` і `DedupClaim` з тими самими
+  відповідями, що в `acquiring`, і власні типи пакета: `Deduper`, `ContextDeduper`,
+  `ClaimDeduper`, `ClaimState` (`ClaimAcquired`, `ClaimDone`, `ClaimBusy`),
+  `NewMemoryDeduper` / `MemoryDeduper`, `DedupKey`, `ErrDedupConflict`. Ключ —
+  `order_id|state|order_sub_state`, як у monobank-rs. Повторний callback отримує 200
+  без `OnEvent`; помилка `OnEvent` звільняє ключ і дає 500, щоб повтор відпрацював, а
+  паніка звільняє ключ і йде далі як паніка обробника. Нульове значення
+  `MemoryDeduper` готове до роботи (місткість 1024).
+  Це не захист від повтору чужого запиту: підпис не покриває часу, тож перед дією
+  читайте стан через `OrderState`. `laravelmonobank` дає маршруту Покупки частинами
+  дедуплікатор у пам'яті, коли застосунок не задав свого, як для personal і
+  еквайрингу. Інтерфейс `installment.API` не змінився.
+- **`laravelmonobank`: `Monobank.PersonalWebhookPath` і
+  `Monobank.AcquiringWebhookPath` повертають шлях вебхука з налаштованого секрету**
+  (для `personal.Client.SetWebHook` і `WebHookURL` рахунку; хост додає застосунок).
+  Результат, `WebhookPath`, `fmt` і текстовий обробник `slog` друкують із `***` замість
+  секрету, зокрема в полі іншої структури й у тексті помилки, а JSON-обробник `slog`
+  друкує для нього всередині структури порожній об'єкт; секрет лежить за вказівником,
+  тож там, де `fmt` не може викликати методи, він друкує адресу, а не секрет. Програма, що читає
+  поля через reflection, секрет усе ж прочитає. Справжній шлях віддає лише `Reveal()`.
+  Коли маршрут не змонтовано, помилка з `ErrNotConfigured` називає змінну й не містить
+  значень. Документація (`doc.go`, обидва README) уточнює відповіді на хибний секрет
+  (404 з тим самим тілом, 405 із `Allow` на метод, якого маршрут не має, 200 із
+  `Allow` на `OPTIONS`; коли в застосунку є запасний маршрут, 404 на `GET` із хибним
+  секретом теж показує існування префікса) і додає до місць, де видно повну адресу, звіти про помилки для
+  стороннього сервісу та рядки журналу, що пишуться під час запиту.
 - **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
   рахунками, які створив застосунок, і перевірте суму й валюту.**
+- **`jar.ErrRateLimited`: відповідь «забагато запитів» у `ByLongID` і `ByShortID`
+  (#172).** API банок на перевищення ліміту відповідає `429`, а також `200`, з `errCode`
+  `TMR` у тілі. Тепер для будь-якого `429` від цих endpoint-ів (і від проксі перед ними)
+  та для відповіді з `errCode` `TMR` будь-яким статусом `errors.Is(err, jar.ErrRateLimited)`
+  істинне, а `errors.As` до `*jar.APIError`, як і раніше, дає відповідь банку. `200` з
+  `TMR` — це помилка, навіть коли в тілі є поля банки: методи не повертають за нього
+  дані. Інші статуси й коди лишаються звичайним `*jar.APIError`. Повторів клієнт не
+  робить: перед наступним викликом варто зачекати. Текст `Error()` такої помилки тепер
+  починається з `jar: rate limited: `; порівнюйте через `errors.Is`.
+- **`bank.Rebuilding`, `bank.ATB` і `bank.MadeInUkraine`: решта значень `Account.type`
+  з корпоративної специфікації (#203).** Enum типу рахунку в специфікації v261113:
+  `black`, `white`, `platinum`, `iron`, `yellow`, `fop`, `eAid`, `rebuilding`, `atb`,
+  `madeInUkraine`, `diia`; у `bank.CardType` бракувало `rebuilding`, `atb` і
+  `madeInUkraine` (значення `"rebuilding"`, `"atb"`, `"madeInUkraine"`). Тип лишається
+  рядковим, тож нове значення банку й далі декодується. В enum особистої специфікації
+  (v250818) цих значень немає, як і `diia`.
 
 ### Changed
 
+- **Увага: `acquiring.SyncPaymentRequest.MerchantPaymInfo` має тип
+  `*acquiring.SyncMerchantPaymInfo` замість `*acquiring.MerchantPaymInfo`.**
+  Специфікація `invoice/sync-payment` (ReDoc-сторінка й прихований
+  машиночитний текст сторінки payment-direct на monobank.ua/api-docs) дає в
+  `merchantPaymInfo` лише `reference` і `destination`, а `*MerchantPaymInfo`
+  дозволяв надіслати ще кошик, знижки, коментар, пошту покупця й `metadata`,
+  яких цей запит не описує. Новий `SyncMerchantPaymInfo` має тільки
+  `Reference` і `Destination`. Що змінити в коді: замість `&acquiring.MerchantPaymInfo{Reference: …, Destination: …}`
+  у `SyncPaymentRequest` писати `&acquiring.SyncMerchantPaymInfo{Reference: …,
+  Destination: …}`, а решту полів (`BasketOrder`, `Discounts`, `Comment`,
+  `CustomerEmails`, `Metadata`) з цього запиту прибрати. Для `CreateInvoice`,
+  `PaymentDirect` і `WalletPayment` тип не змінився. Підпис
+  `Client.SyncPayment` і інтерфейс `API` ті самі. Разом із цим `SyncPayment`
+  більше не повертає `ErrTestMode` для клієнта в `ModeTest`: перевіряти
+  split-рядки кошика в цьому запиті нема в чому.
 - **`acquiring.Client.DeleteCard` і `corporate.Client.SignatureCancel`
   надсилаються один раз, без автоматичних повторів,** зокрема з
   `monobank.WithUnsafeRetries`. Раніше `WithRetry` повторював їх як
@@ -90,8 +148,13 @@
   з першим `OnEvent`; цьому запобігає лише `DedupClaim` (#175, #188).
 - **`webhook`: документація, README і `examples/webhook` показують вебхук на
   адресі з випадковим шляхом і приклад благодійного заходу «квиток за донат».**
-  `examples/webhook` читає кінець адреси з `MONO_WEBHOOK_SECRET`. У README і
-  godoc `jar` дописано, що продавати через банку не варто.
+  `examples/webhook` читає кінець адреси з `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`.
+  У README і godoc `jar` дописано, що продавати через банку не варто.
+- **Змінна секретної частини адреси вебхука в `examples/webhook`, README і godoc
+  `webhook` тепер `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` (раніше
+  `MONO_WEBHOOK_SECRET`) (#193).** Назва та сама, що в `laravelmonobank`: щонайменше
+  32 літери, цифри, `-` або `_` (`openssl rand -hex 32`). Хто запускав приклад з
+  `main`, нехай перейменує змінну в середовищі; бібліотеки це не стосується.
 - **Чи можна повторити запит, тепер вирішується за ендпоінтом, а не лише
   за HTTP-методом.** Пакет позначає запит до ендпоінта, який небезпечно
   повторювати, і `Client.Do` надсилає такий запит один раз, хоч би що
@@ -727,6 +790,11 @@
   могла виконатися. Повтор Go 1.26 після скидання потоку HTTP/2 з
   `PROTOCOL_ERROR`, який сервер міг уже обробити, цією зміною теж закрито.
 
+- **`laravelmonobank.Monobank` тримає секрети адрес вебхуків за вказівником,**
+  як `auth.Personal` тримає токен. Тож `Monobank` у неекспортованому полі іншої
+  структури, у `fmt.Errorf("%w", …)` чи з `%p` друкує на їхньому місці адресу, а
+  не текст, як і з будь-яким іншим дієсловом.
+
 - **`corporate.ErrInvalidCallback` і `corporate.ErrInsecureCallback`
   повертаються зі сталим текстом.** `errors.Is` працює як раніше.
 
@@ -758,6 +826,8 @@
   `*jar.APIError` з `ErrCode == "7014"`, а не `ErrNotFound`: цей код банк
   описує як тимчасову помилку («спробуйте пізніше»), і відрізнити
   відсутню банку від збою за ним не можна.
+  Текст `Error()` помилки для відсутньої банки тепер починається з
+  `jar: not found: `; порівнюйте через `errors.Is`.
 - **Документація `installment.Client.ReturnOrder` описує поле `status`.**
   Специфікація документує лише `OK`. Метод поля не перевіряє: відповідь
   200 повертається без помилки за будь-якого `status`. Інше значення

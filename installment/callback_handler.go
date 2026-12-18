@@ -21,6 +21,19 @@ const DefaultCallbackMaxBodyBytes = 1 << 20
 // when it is not set, the same as in the SDK's other handlers.
 const defaultCallbackEventTimeout = 30 * time.Second
 
+// dedupAddTimeout bounds [ContextDeduper.Add], [ClaimDeduper.Complete]
+// and [ClaimDeduper.Release] after OnEvent. They run detached from the
+// request, so a client that hangs up right after OnEvent does not
+// cancel the record; the bound keeps a stuck store from holding the
+// request indefinitely.
+const dedupAddTimeout = 2 * time.Second
+
+// unrecordedCapacity bounds the in-memory set of keys whose OnEvent
+// succeeded but whose DedupContext.Add or DedupClaim.Complete failed.
+// It only has to bridge callbacks to this process until the store
+// records the key again, so a small LRU is enough.
+const unrecordedCapacity = 1024
+
 // CallbackHandler configuration errors.
 var (
 	// ErrNilClient indicates that CallbackHandlerOptions.Client is not
@@ -29,6 +42,9 @@ var (
 	// ErrNilOnEvent indicates that CallbackHandlerOptions.OnEvent is not
 	// set.
 	ErrNilOnEvent = errors.New("installment: CallbackHandlerOptions.OnEvent is required")
+	// ErrDedupConflict indicates that more than one of
+	// CallbackHandlerOptions.Dedup, DedupContext and DedupClaim is set.
+	ErrDedupConflict = errors.New("installment: CallbackHandlerOptions: set at most one of Dedup, DedupContext and DedupClaim")
 )
 
 // CallbackHandlerOptions configures [NewCallbackHandler].
@@ -60,40 +76,119 @@ type CallbackHandlerOptions struct {
 	// keep the order and check it with OrderState again, as its godoc
 	// says. Slow work, such as these requests, belongs in a queue.
 	//
-	// Deduplicate by order_id, state and order_sub_state: the whole
-	// body. Keep the key in a persistent store, and record it together
-	// with the work, in the same transaction, or delete it when the work
-	// fails and return the error. A key that stays recorded after a
-	// failure answers the next callback with the same body 200 without
-	// handling it. Within this handler, callbacks of one order_id run
-	// OnEvent one at a time; one that waits and whose request ends
-	// meanwhile is answered 503 (and OnError is called). This does not
-	// extend across processes: with several replicas, two of them can
-	// run OnEvent for the same order at once.
+	// Deduplicate by order_id, state and order_sub_state, the whole
+	// body ([DedupKey]): set Dedup, DedupContext or DedupClaim, or do it
+	// in OnEvent. In OnEvent, keep the key in a persistent store, and
+	// record it together with the work, in the same transaction, or
+	// delete it when the work fails and return the error. A key that
+	// stays recorded after a failure answers the next callback with the
+	// same body 200 without handling it, which is why a deduper set here
+	// records the key only after OnEvent succeeds and releases its claim
+	// when OnEvent returns an error or panics. Within this handler,
+	// callbacks of one order_id run OnEvent one at a time; one that
+	// waits and whose request ends meanwhile is answered 503 (and
+	// OnError is called). This does not extend across processes: with
+	// several replicas, two of them can run OnEvent for the same order
+	// at once; only DedupClaim keeps them from doing so for the same
+	// callback.
 	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, info *OrderStateInfo) error
 
-	// EventTimeout bounds OnEvent. 0 or a negative value means 30 s.
+	// EventTimeout bounds the handling of a callback once the handler
+	// has taken it up: the deduper's check (Has or Claim) and OnEvent.
+	// 0 or a negative value means 30 s.
 	//
-	// OnEvent's context keeps the request's values but does not end when
-	// the request does, so a database write in OnEvent still finishes
-	// when the bank stops waiting or the connection drops. The timeout
-	// only ends the context: an OnEvent that ignores ctx runs on.
+	// That context, which OnEvent receives, keeps the request's values
+	// but does not end when the request does, so a database write in
+	// OnEvent still finishes, and is recorded by the deduper, when the
+	// bank stops waiting or the connection drops. Make the lease of a
+	// [ClaimDeduper] longer than EventTimeout plus 2 s. The timeout only
+	// ends the context: an OnEvent that ignores ctx runs on.
 	//
 	// The handler answers after OnEvent returns. http.Server.Shutdown
 	// waits for it, so give Shutdown's context more than EventTimeout to
 	// let callbacks finish.
 	EventTimeout time.Duration
 
+	// Dedup is optional. When set, the handler skips a callback whose
+	// key ([DedupKey]) a previous OnEvent processed successfully,
+	// answering 200 without running OnEvent. Set at most one of Dedup,
+	// DedupContext and DedupClaim.
+	//
+	// It is not a protection against a replayed request: the signature
+	// covers no time, so a callback someone captured verifies for as
+	// long as the store's secret is the same, and the in-memory
+	// [NewMemoryDeduper] forgets its keys on restart, and its oldest key
+	// once it holds more than its capacity. Read the order's state with [Client.OrderState] before
+	// acting, as OnEvent says. The spec does not say whether the bank
+	// sends a callback again at all; a deduper catches repeats that
+	// would otherwise run OnEvent twice.
+	//
+	// Callbacks of one order_id are serialized within this
+	// CallbackHandler (see OnEvent): the second waits for the first to
+	// finish, then checks Has, so OnEvent runs once for the same
+	// callback. This does not extend across processes: with several
+	// replicas, two of them can still receive the same callback at once
+	// and both run OnEvent. Make OnEvent idempotent, or use DedupClaim,
+	// if that matters.
+	Dedup Deduper
+
+	// DedupContext is the alternative to Dedup for stores whose calls
+	// take a context and can fail (Redis, SQL). Setting both is an
+	// error ([ErrDedupConflict]). It is serialized per order_id in the
+	// same way as Dedup.
+	//
+	// When Has fails, the handler responds 500 without running OnEvent
+	// and reports the error to OnError, as the SDK's other handlers do:
+	// a callback that is not handled is better than a second handover.
+	// When Add fails after OnEvent succeeded, the handler still responds
+	// 200 and reports the error. Add runs on a context that the request
+	// ending does not cancel, bounded by 2 s.
+	//
+	// After a failed Add the handler remembers the key in memory (the
+	// last 1024 such keys), so later callbacks with it to this handler,
+	// including one already waiting for the first, are acknowledged
+	// without running OnEvent. Other processes, and this one after a
+	// restart, only see the store and may run OnEvent for it again.
+	//
+	// The spec does not say whether the bank sends a callback again
+	// after a 500, so one refused while the store is down may not come
+	// back: poll [Client.OrderState] for its order.
+	DedupContext ContextDeduper
+
+	// DedupClaim is the alternative to Dedup and DedupContext for
+	// several replicas that share one store: checking and recording a
+	// key is one atomic Claim, so two replicas that receive the same
+	// callback at once do not both run OnEvent (see [ClaimDeduper]).
+	// Setting more than one of the three is an error
+	// ([ErrDedupConflict]). Within this handler callbacks are
+	// serialized per order_id as with Dedup.
+	//
+	// ClaimDone → 200 without OnEvent. ClaimBusy → 503 without OnEvent.
+	// A Claim error or an unknown state → 500 without OnEvent. After
+	// ClaimAcquired, an OnEvent error releases the key and answers 500;
+	// a panic releases the key and then propagates as a panic of the
+	// handler (net/http aborts the connection, no answer is sent); a
+	// success completes it and answers 200. A failed
+	// Complete is reported to OnError, still answered 200, and
+	// remembered in memory as for DedupContext; until the lease runs
+	// out other replicas see the key as busy. A failed Release is
+	// reported to OnError; the key is then busy until its lease runs
+	// out.
+	DedupClaim ClaimDeduper
+
 	// OnError is optional. It receives every rejected request (a missing
 	// signature header, wrapping [ErrCallbackBadLength]; a bad signature,
 	// [ErrCallbackBadLength] or [ErrCallbackSignatureMismatch]; a body
 	// that is not a callback, [ErrIncompleteResponse]; an oversized one,
 	// *http.MaxBytesError), a callback that stopped waiting for another
-	// of its order (with its request's context error) and errors from
-	// OnEvent. The errors never include the body. Use it for logging and
-	// metrics.
+	// of its order (with its request's context error), errors from
+	// OnEvent and from the deduper (a failed check, record or release,
+	// and a key that is busy elsewhere). The handler adds neither the
+	// dedup key nor values from the body to the errors it makes; errors
+	// of OnEvent and of the deduper are passed on as they are. Use it
+	// for logging and metrics.
 	OnError func(err error)
 
 	// MaxBodyBytes caps the request body; 0 or less means
@@ -114,6 +209,9 @@ type CallbackHandlerOptions struct {
 //   - a signed body that is not a callback (no order_id or state) → 400;
 //   - a callback whose request ends while it waits for another of its
 //     order → 503 without OnEvent;
+//   - with a deduper: a callback already processed → 200 without
+//     OnEvent; one held by another replica ([ClaimBusy]) → 503; a
+//     failed check → 500, both without OnEvent;
 //   - OnEvent returned an error → 500; otherwise 200.
 //
 // Other methods get 405: the spec describes only the POST.
@@ -133,8 +231,14 @@ type CallbackHandler struct {
 	opts    CallbackHandlerOptions
 	maxBody int64
 	timeout time.Duration
+	dedup   ClaimDeduper // from Dedup, DedupContext or DedupClaim; nil if none
+	// unrecorded holds keys whose OnEvent succeeded but whose
+	// DedupContext.Add or DedupClaim.Complete failed, so this process
+	// does not run OnEvent for them again. Nil with Dedup or no deduper.
+	unrecorded *MemoryDeduper
 	// inflight serializes the callbacks of one order_id, so a repeated
-	// callback does not run OnEvent alongside the first.
+	// callback does not run OnEvent alongside the first, and the
+	// deduper's check, OnEvent and its record run as a unit.
 	inflight keylock.Map
 }
 
@@ -157,7 +261,8 @@ type CallbackHandler struct {
 //	http.Handle("POST /installment/callback", h)
 //
 // A client not built by [New], which has no secret, is refused with an
-// error wrapping [ErrEmptySecret].
+// error wrapping [ErrEmptySecret]; more than one deduper, with
+// [ErrDedupConflict].
 func NewCallbackHandler(opts CallbackHandlerOptions) (*CallbackHandler, error) {
 	if opts.Client == nil {
 		return nil, ErrNilClient
@@ -168,6 +273,15 @@ func NewCallbackHandler(opts CallbackHandlerOptions) (*CallbackHandler, error) {
 	if opts.OnEvent == nil {
 		return nil, ErrNilOnEvent
 	}
+	set := 0
+	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil} {
+		if ok {
+			set++
+		}
+	}
+	if set > 1 {
+		return nil, ErrDedupConflict
+	}
 	maxBody := opts.MaxBodyBytes
 	if maxBody <= 0 {
 		maxBody = DefaultCallbackMaxBodyBytes
@@ -177,7 +291,19 @@ func NewCallbackHandler(opts CallbackHandlerOptions) (*CallbackHandler, error) {
 		timeout = defaultCallbackEventTimeout
 	}
 
-	return &CallbackHandler{opts: opts, maxBody: maxBody, timeout: timeout}, nil
+	h := &CallbackHandler{opts: opts, maxBody: maxBody, timeout: timeout}
+	switch {
+	case opts.Dedup != nil:
+		h.dedup = recordOnly{legacyDeduper{opts.Dedup}}
+	case opts.DedupContext != nil:
+		h.dedup = recordOnly{opts.DedupContext}
+		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
+	case opts.DedupClaim != nil:
+		h.dedup = opts.DedupClaim
+		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
+	}
+
+	return h, nil
 }
 
 // ServeHTTP implements http.Handler.
@@ -233,8 +359,17 @@ func (h *CallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // deliver runs OnEvent for a verified callback, one at a time per
-// order_id. A callback that waits does so on its own request's context
-// and is answered 503 when that ends.
+// order_id, consulting the deduper around it. A callback that waits
+// does so on its own request's context and is answered 503 when that
+// ends. A callback that waited for the first with the same key then
+// sees the key recorded and acks without running OnEvent; if the
+// first one's OnEvent failed, it runs OnEvent; if only recording the
+// key failed, it still acks (see unrecorded). Across processes, only a
+// [ClaimDeduper] keeps two callbacks from both running it.
+//
+// From the deduper's check on it runs on a context the request ending
+// does not cancel: once a callback holds the key, a dropped connection
+// cannot leave it claimed but neither completed nor released.
 func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *OrderStateInfo) {
 	unlock, err := h.inflight.Lock(r.Context(), info.OrderID)
 	if err != nil {
@@ -250,13 +385,101 @@ func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *
 	// OnEvent halfway through a write.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.timeout)
 	defer cancel()
-	if err := h.opts.OnEvent(ctx, info); err != nil {
+
+	if h.dedup == nil {
+		if err = h.opts.OnEvent(ctx, info); err != nil {
+			h.reportError(fmt.Errorf("installment: OnEvent: %w", err))
+			http.Error(w, "callback failed", http.StatusInternalServerError)
+
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+
+		return
+	}
+
+	// Built from the parsed body of a callback whose signature verified:
+	// ParseCallback refuses an empty order_id, so the key is never "".
+	key := DedupKey(info)
+	if h.unrecorded != nil && h.unrecorded.Has(key) {
+		// OnEvent already succeeded here; only the store missed it.
+		w.WriteHeader(http.StatusOK)
+
+		return
+	}
+	if !h.claim(ctx, w, key) {
+		return
+	}
+
+	completed := false
+	// Deferred so a panicking OnEvent releases the claim too; registered
+	// after unlock, so it runs first and a waiter here sees it released.
+	defer func() {
+		if !completed {
+			h.releaseClaim(ctx, key)
+		}
+	}()
+	if err = h.opts.OnEvent(ctx, info); err != nil {
 		h.reportError(fmt.Errorf("installment: OnEvent: %w", err))
+		// The key is released, not recorded, so a callback sent again
+		// runs OnEvent again.
 		http.Error(w, "callback failed", http.StatusInternalServerError)
 
 		return
 	}
+	completed = true
+	// OnEvent has run; failing the response now would only invite the
+	// callback again. Complete gets its own bound, not what is left of
+	// EventTimeout, so an OnEvent that used it up is recorded.
+	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), dedupAddTimeout)
+	err = h.dedup.Complete(rctx, key)
+	rcancel()
+	if err != nil {
+		h.reportError(fmt.Errorf("installment: dedup record: %w", err))
+		if h.unrecorded != nil {
+			h.unrecorded.Add(key)
+		}
+	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// claim claims key in the deduper. It returns true when the caller now
+// holds the key and runs OnEvent; otherwise it has answered the
+// request. Its errors do not include the key.
+func (h *CallbackHandler) claim(ctx context.Context, w http.ResponseWriter, key string) bool {
+	st, err := h.dedup.Claim(ctx, key)
+	if err != nil {
+		// Fail closed, as the SDK's other handlers do: a callback that
+		// is not handled is better than a second handover.
+		h.reportError(fmt.Errorf("installment: dedup check: %w", err))
+		http.Error(w, "dedup check failed", http.StatusInternalServerError)
+
+		return false
+	}
+	switch st {
+	case ClaimAcquired:
+		return true
+	case ClaimDone:
+		w.WriteHeader(http.StatusOK)
+	case ClaimBusy:
+		h.reportError(errors.New("installment: callback is being processed elsewhere"))
+		http.Error(w, "callback in progress", http.StatusServiceUnavailable)
+	default:
+		h.reportError(fmt.Errorf("installment: dedup check: unknown claim state %d", st))
+		http.Error(w, "dedup check failed", http.StatusInternalServerError)
+	}
+
+	return false
+}
+
+// releaseClaim drops a claim whose OnEvent did not succeed, with its
+// own bound like Complete, so a timed-out OnEvent is still released.
+func (h *CallbackHandler) releaseClaim(ctx context.Context, key string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dedupAddTimeout)
+	defer cancel()
+	if err := h.dedup.Release(ctx, key); err != nil {
+		h.reportError(fmt.Errorf("installment: dedup release: %w", err))
+	}
 }
 
 // withoutBody returns ParseCallback's error with the decoder's message

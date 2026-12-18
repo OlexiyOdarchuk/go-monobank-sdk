@@ -138,6 +138,7 @@ import (
     "log"
     "net/http"
     "os"
+    "regexp"
 
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -145,10 +146,11 @@ import (
 
 func main() {
     keys := bank.New() // KeyProvider — fetches /bank/sync public key and caches it
-    // A random string only you and the bank know: openssl rand -hex 32
-    secret := os.Getenv("MONO_WEBHOOK_SECRET")
-    if len(secret) < 32 {
-        log.Fatal("set MONO_WEBHOOK_SECRET")
+    // The last segment of the webhook address: at least 32 letters, digits, "-"
+    // or "_" that only you and the bank know: openssl rand -hex 32
+    secret := os.Getenv("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
+    if !regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`).MatchString(secret) {
+        log.Fatal("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET must be at least 32 letters, digits, - or _")
     }
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
@@ -373,10 +375,19 @@ For the `result_callback` address there is a ready `http.Handler`,
 over the raw body, parses the callback and passes it to `OnEvent` (an error →
 500, otherwise 200). Callbacks of one `order_id` run one at a time, and
 `OnEvent`'s `ctx` is not cancelled when the bank hangs up (bounded by
-`EventTimeout`, 30 s). The handler has no deduper: record the key `order_id` +
-`state` + `order_sub_state` in the same transaction as the work, or delete it
-when the work fails; otherwise a repeated callback gets 200 without being
-handled. Take a callback as a hint: read the state with `OrderState`, on
+`EventTimeout`, 30 s). A deduper is optional: `Dedup`, `DedupContext` or
+`DedupClaim`, as in acquiring, keyed by `order_id|state|order_sub_state`
+(`installment.DedupKey`). A repeated callback gets 200 without `OnEvent`; an
+`OnEvent` error releases the key and answers 500, because a key left recorded
+after a failure would answer the repeated callback 200 without handling it. A
+panic in `OnEvent` releases the key too, then propagates as a panic of the
+handler (`net/http` aborts the connection without an answer). Without a
+deduper, record that key in the same transaction as the work, or delete it when
+the work fails. The deduper is not a protection against a replayed request: the
+signature covers no time, and an in-memory deduper forgets its keys on restart
+and its oldest key once it holds more than its capacity (1024 by default), so a
+repeated callback can run `OnEvent` again.
+Take a callback as a hint: read the state with `OrderState`, on
 `WAITING_FOR_STORE_CONFIRM` hand over the goods (once per `order_id`), then
 call `ConfirmOrder`, as the spec's flow has it. If `ConfirmOrder` fails, check
 the order with `OrderState` again. Check an order whose callback did not
@@ -388,6 +399,7 @@ h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
     OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
         return orders.QueueCheck(ctx, info.OrderID) // your queue
     },
+    Dedup: installment.NewMemoryDeduper(1024), // or a persistent DedupContext/DedupClaim
 })
 if err != nil { return err }
 http.Handle("POST /api/chast/cb", h)
@@ -661,7 +673,7 @@ Other useful sentinel errors:
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
-- `jar.{ErrNotFound, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
 ### `bank` — public endpoints
@@ -794,7 +806,7 @@ only refuses to send:
 | Call | Why | How to allow it |
 |---|---|---|
 | `SplitReceivers`, `SplitReceiverByID` | developers report that split cannot be switched off on a test token, and every later invoice then needs `basketOrder` | `acquiring.WithSplitOnTestToken()`, with a token you can spare |
-| `CreateInvoice`, `PaymentDirect`, `SyncPayment`, `WalletPayment` with a `SplitReceiverID` in any basket line | the same | the same |
+| `CreateInvoice`, `PaymentDirect`, `WalletPayment` with a `SplitReceiverID` in any basket line | the same | the same |
 | `Receipt` | monobank does not support receipts with a test token | no way; mock it with `monobanktest` or check it with a production token |
 
 Ordinary invoices, including ones with a `basketOrder` without split, are
@@ -1025,8 +1037,8 @@ Runnable programs in [`examples/`](examples/):
 | `examples/webhook` | HTTP server with ECDSA verification + dedup |
 
 Each one runs as `go run ./examples/<name>` with the matching env
-(`MONO_TOKEN`, `MONO_WEBHOOK_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
-`LONG_JAR_ID`, etc.).
+(`MONO_TOKEN`, `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_ACQUIRING_TOKEN`,
+`CHAST_STORE_ID`+`CHAST_SECRET`, `LONG_JAR_ID`, etc.).
 
 ## Documentation
 

@@ -3,11 +3,14 @@ package corporate
 import (
 	"context"
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 )
 
@@ -42,6 +45,42 @@ func TestClientInfo_balanceOnlyWhenSent(t *testing.T) {
 	assert.True(t, zero.HasBalance, "a zero balance that was sent is data")
 	assert.Equal(t, int64(0), zero.Balance.Minor)
 	assert.False(t, zero.HasCreditLimit)
+}
+
+// The corporate client decodes every value of the spec's Account.type
+// enum (v261113) into its bank.CardType constant.
+func TestClientInfo_decodesCardTypes(t *testing.T) {
+	types := []struct {
+		wire string
+		want bank.CardType
+	}{
+		{"black", bank.Black},
+		{"white", bank.White},
+		{"platinum", bank.Platinum},
+		{"iron", bank.Iron},
+		{"yellow", bank.Yellow},
+		{"fop", bank.FOP},
+		{"eAid", bank.EAid},
+		{"rebuilding", bank.Rebuilding},
+		{"atb", bank.ATB},
+		{"madeInUkraine", bank.MadeInUkraine},
+		{"diia", bank.Diia},
+	}
+	accounts := make([]string, 0, len(types))
+	for i, tc := range types {
+		accounts = append(accounts, `{"id":"a`+strconv.Itoa(i)+`","sendId":"","currencyCode":980,"maskedPan":[],"type":"`+tc.wire+`","iban":"UA1","balance":0,"creditLimit":0}`)
+	}
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"permissions":"sSF","webHookUrl":"","accounts":[` + strings.Join(accounts, ",") + `]}`))
+	})
+
+	info, err := c.ClientInfo(context.Background(), "rq-1")
+	require.NoError(t, err)
+	require.Len(t, info.Accounts, len(types))
+	for i, tc := range types {
+		assert.Equal(t, tc.want, info.Accounts[i].Type, tc.wire)
+		assert.Equal(t, tc.wire, string(info.Accounts[i].Type))
+	}
 }
 
 // isAdult comes only with the permission "A"; absent is not "minor".

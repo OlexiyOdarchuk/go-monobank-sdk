@@ -139,6 +139,7 @@ import (
     "log"
     "net/http"
     "os"
+    "regexp"
 
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -146,10 +147,11 @@ import (
 
 func main() {
     keys := bank.New() // KeyProvider — тягне публічний ключ /bank/sync і кешує
-    // Випадковий рядок, який знаєте тільки ви й банк: openssl rand -hex 32
-    secret := os.Getenv("MONO_WEBHOOK_SECRET")
-    if len(secret) < 32 {
-        log.Fatal("задайте MONO_WEBHOOK_SECRET")
+    // Остання частина адреси вебхука: щонайменше 32 літери, цифри, "-" або "_",
+    // які знаєте тільки ви й банк: openssl rand -hex 32
+    secret := os.Getenv("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
+    if !regexp.MustCompile(`^[A-Za-z0-9_-]{32,}$`).MatchString(secret) {
+        log.Fatal("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET: щонайменше 32 літери, цифри, - або _")
     }
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
@@ -370,10 +372,19 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
 `installment.NewCallbackHandler`: він обмежує розмір тіла, перевіряє підпис на
 сирому тілі, розбирає callback і передає його в `OnEvent` (помилка → 500, інакше
 200). Callback-и одного `order_id` обробляються по одному, а `ctx` в `OnEvent` не
-скасовується, коли банк розриває з'єднання (межа — `EventTimeout`, 30 с). Дедуплікатора
-в обробнику немає: ключ `order_id` + `state` + `order_sub_state` записуйте в тій самій
-транзакції, що й роботу, або видаляйте, коли робота не вдалася, інакше повторний
-callback отримає 200 без обробки. Callback — лише підказка: прочитайте стан через
+скасовується, коли банк розриває з'єднання (межа — `EventTimeout`, 30 с). Дедуплікатор
+необов'язковий: `Dedup`, `DedupContext` або `DedupClaim`, як в еквайрингу, з ключем
+`order_id|state|order_sub_state` (`installment.DedupKey`). Повторний callback отримує
+200 без `OnEvent`; помилка `OnEvent` звільняє ключ і дає 500, бо ключ, що лишився
+записаним після збою, відповів би на повторний callback 200 без обробки. Паніка
+`OnEvent` теж звільняє ключ, а тоді йде далі як паніка обробника (`net/http` обриває
+з'єднання без відповіді). Без
+дедуплікатора записуйте цей ключ у тій самій транзакції, що й роботу, або видаляйте,
+коли робота не вдалася. Дедуплікатор не захищає від повтору чужого запиту: підпис не
+покриває часу, а дедуплікатор у пам'яті забуває ключі після перезапуску й
+найстаріший ключ, коли їх більше за місткість (типово 1024), тож повторний callback
+може знову запустити `OnEvent`. Callback —
+лише підказка: прочитайте стан через
 `OrderState`, на `WAITING_FOR_STORE_CONFIRM` видайте товар (один раз на `order_id`) і
 тоді викличте `ConfirmOrder`, як у схемі зі специфікації. Якщо `ConfirmOrder` повернув
 помилку, перевірте замовлення через `OrderState` ще раз. Замовлення, callback якого не
@@ -385,6 +396,7 @@ h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
     OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
         return orders.QueueCheck(ctx, info.OrderID) // ваша черга
     },
+    Dedup: installment.NewMemoryDeduper(1024), // або постійний DedupContext/DedupClaim
 })
 if err != nil { return err }
 http.Handle("POST /api/chast/cb", h)
@@ -656,7 +668,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
-- `jar.{ErrNotFound, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
 ### `bank` — публічні endpoint-и
@@ -787,7 +799,7 @@ errors.Is(err, acquiring.ErrTestMode) // true, запит не надсилав�
 | Виклик | Чому | Як дозволити |
 |---|---|---|
 | `SplitReceivers`, `SplitReceiverByID` | за повідомленнями розробників, split на тестовому токені не вимикається, і кожен наступний рахунок вимагає `basketOrder` | `acquiring.WithSplitOnTestToken()`, з токеном, якого не шкода |
-| `CreateInvoice`, `PaymentDirect`, `SyncPayment`, `WalletPayment` з `SplitReceiverID` у будь-якому рядку кошика | те саме | те саме |
+| `CreateInvoice`, `PaymentDirect`, `WalletPayment` з `SplitReceiverID` у будь-якому рядку кошика | те саме | те саме |
 | `Receipt` | monobank не підтримує квитанції з тестовим токеном | ніяк; замокайте через `monobanktest` або перевірте на бойовому токені |
 
 Звичайні рахунки, зокрема з `basketOrder` без split, надсилаються. Режим
@@ -1016,7 +1028,8 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 | `examples/webhook` | HTTP-сервер з ECDSA-верифікацією і дедупом |
 
 Кожен — `go run ./examples/<name>` з відповідною env-змінною (`MONO_TOKEN`,
-`MONO_WEBHOOK_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`, `LONG_JAR_ID` тощо).
+`MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
+`LONG_JAR_ID` тощо).
 
 ## Документація
 
