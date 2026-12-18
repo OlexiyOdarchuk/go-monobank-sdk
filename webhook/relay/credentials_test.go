@@ -1,0 +1,469 @@
+package relay
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+)
+
+const (
+	ownerToken = "owner-token-uX7q"
+	otherToken = "other-account-token-9Kd"
+	ownerID    = "owner-client-id"
+)
+
+// fakeBank answers GET /personal/client-info in process. It counts calls
+// and never keeps the tokens it gets.
+type fakeBank struct {
+	calls atomic.Int32
+	// down, when set, answers every call with this status (0: no error).
+	down       atomic.Int32
+	retryAfter string
+	unreached  atomic.Bool
+}
+
+func (b *fakeBank) RoundTrip(req *http.Request) (*http.Response, error) {
+	b.calls.Add(1)
+	if b.unreached.Load() {
+		return nil, errors.New("connection refused")
+	}
+	if req.URL.Path != "/personal/client-info" || req.Method != http.MethodGet {
+		return answer(http.StatusNotFound, `{}`, nil), nil
+	}
+	if s := int(b.down.Load()); s != 0 {
+		h := http.Header{}
+		if b.retryAfter != "" {
+			h.Set("Retry-After", b.retryAfter)
+		}
+
+		return answer(s, `{"errorDescription":"try later"}`, h), nil
+	}
+	switch req.Header.Get("X-Token") {
+	case ownerToken:
+		return answer(http.StatusOK, `{"clientId":"`+ownerID+`","name":"Owner","webHookUrl":"","accounts":[]}`, nil), nil
+	case otherToken:
+		return answer(http.StatusOK, `{"clientId":"someone-else","name":"Other"}`, nil), nil
+	default:
+		return answer(http.StatusForbidden, `{"errorDescription":"Unknown 'X-Token'"}`, nil), nil
+	}
+}
+
+func answer(status int, body string, h http.Header) *http.Response {
+	if h == nil {
+		h = http.Header{}
+	}
+	h.Set("Content-Type", "application/json")
+
+	return &http.Response{
+		StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body)),
+		ContentLength: int64(len(body)),
+	}
+}
+
+// accountRelay is a relay with the admin secret and the account-token
+// check against bank; errs collects what OnError gets.
+func accountRelay(t *testing.T, bank *fakeBank, errs *[]error) *Relay {
+	t.Helper()
+	var mu sync.Mutex
+	r, err := New(Options{
+		OnError: func(err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if errs != nil {
+				*errs = append(*errs, err)
+			}
+		},
+		API: &APIOptions{
+			IngressURL:  "https://relay.example/mono/hook",
+			AdminSecret: NewSecret(adminSecret),
+			AccountCheck: &AccountCheck{
+				ClientID: ownerID,
+				Options:  []monobank.Option{monobank.WithHTTPClient(&http.Client{Transport: bank})},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	return r
+}
+
+func TestAccountTokenIsCheckedWithTheBank(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bank := &fakeBank{}
+		h := accountRelay(t, bank, nil).APIHandler()
+
+		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.JSONEq(t, `{"kind":"account","id":"account","name":"account","scope":{},"maxTargets":1,"expiresAt":null}`,
+			rec.Body.String())
+		rec = call(t, h, http.MethodGet, "/relay/v1/keys", ownerToken, "")
+		require.Equal(t, http.StatusOK, rec.Code, "the account manages keys")
+		assert.Equal(t, int32(1), bank.calls.Load(), "an accepted token is kept for 10 minutes")
+
+		time.Sleep(10 * time.Minute)
+		require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+		assert.Equal(t, int32(2), bank.calls.Load(), "after 10 minutes the bank is asked again")
+
+		time.Sleep(bankCheckInterval)
+		rec = call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "")
+		assert.Equal(t, http.StatusForbidden, rec.Code, "another account's token")
+		assert.Equal(t, "FORBIDDEN", errCode(t, rec))
+		rec = call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "")
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+		assert.Equal(t, int32(3), bank.calls.Load(), "a refused token is kept for a minute")
+
+		time.Sleep(time.Minute)
+		require.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "").Code)
+		assert.Equal(t, int32(4), bank.calls.Load())
+
+		time.Sleep(bankCheckInterval)
+		rec = call(t, h, http.MethodGet, "/relay/v1/whoami", "a-token-the-bank-does-not-know", "")
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+	})
+}
+
+func TestBankChecksAreLimitedToOnePerFiveSeconds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bank := &fakeBank{}
+		h := accountRelay(t, bank, nil).APIHandler()
+		require.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/relay/v1/whoami", "random-1", "").Code)
+		time.Sleep(2 * time.Second)
+		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "BANK_UNAVAILABLE", errCode(t, rec))
+		assert.Equal(t, "3", rec.Header().Get("Retry-After"))
+		assert.Equal(t, int32(1), bank.calls.Load(), "the bank is not asked within 5 s")
+
+		time.Sleep(3 * time.Second)
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+		assert.Equal(t, int32(2), bank.calls.Load())
+	})
+}
+
+func TestBankThatCannotAnswerGives503(t *testing.T) {
+	tests := []struct {
+		name       string
+		set        func(*fakeBank)
+		retryAfter string
+	}{
+		{"5xx", func(b *fakeBank) { b.down.Store(http.StatusBadGateway) }, "5"},
+		{"429 with Retry-After", func(b *fakeBank) { b.down.Store(http.StatusTooManyRequests); b.retryAfter = "42" }, "42"},
+		{"408", func(b *fakeBank) { b.down.Store(http.StatusRequestTimeout) }, "5"},
+		{"network error", func(b *fakeBank) { b.unreached.Store(true) }, "5"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				bank := &fakeBank{}
+				tt.set(bank)
+				var errs []error
+				r := accountRelay(t, bank, &errs)
+				rec := call(t, r.APIHandler(), http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+				assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+				assert.Equal(t, "BANK_UNAVAILABLE", errCode(t, rec))
+				assert.Equal(t, tt.retryAfter, rec.Header().Get("Retry-After"))
+				require.Len(t, errs, 1)
+				assert.NotContains(t, errs[0].Error(), ownerToken)
+
+				// Not cached and not counted as a failed credential: the
+				// same token is accepted once the bank answers.
+				bank.down.Store(0)
+				bank.unreached.Store(false)
+				time.Sleep(time.Minute)
+				assert.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+				assert.Empty(t, failureTimes(r.api, "192.0.2.1"))
+			})
+		})
+	}
+}
+
+func TestClientInfoWithoutClientIDGives503(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		rt := roundTripFunc(func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+
+			return answer(http.StatusOK, `{"name":"x"}`, nil), nil
+		})
+		r, err := New(Options{API: &APIOptions{
+			IngressURL: "https://relay.example/hook",
+			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
+				monobank.WithHTTPClient(&http.Client{Transport: rt}),
+				monobank.WithRetry(3, time.Millisecond, time.Millisecond),
+			}},
+		}})
+		require.NoError(t, err)
+		rec := call(t, r.APIHandler(), http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, int32(1), calls.Load(), "the check is sent once, whatever the options say")
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAccountTokenIsRefusedWithoutTheCheck(t *testing.T) {
+	r := adminRelay(t)
+	rec := call(t, r.APIHandler(), http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+// failureTimes returns the failures counted for a client key.
+func failureTimes(a *api, client string) []time.Time {
+	a.failures.mu.Lock()
+	defer a.failures.mu.Unlock()
+	if f := a.failures.clients[client]; f != nil {
+		return append([]time.Time(nil), f.times...)
+	}
+
+	return nil
+}
+
+// wrongKey is in the relay-key form and is no key of the relay.
+func wrongKey(i int) string {
+	return fmt.Sprintf("mrk_zzzzzzzzzz_%043d", i)
+}
+
+func TestFailedCredentialsAreLimited(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bank := &fakeBank{}
+		r := accountRelay(t, bank, nil)
+		h := r.APIHandler()
+		const attacker, other = "198.51.100.7:4000", "203.0.113.5:4000"
+
+		for range 3 {
+			require.Equal(t, http.StatusUnauthorized, call(t, h, http.MethodGet, "/relay/v1/whoami", "", "", attacker).Code,
+				"a missing token is not a failed credential")
+		}
+		for i := range failureLimit {
+			rec := call(t, h, http.MethodGet, "/relay/v1/whoami", wrongKey(i), "", attacker)
+			require.Equal(t, http.StatusForbidden, rec.Code, "attempt %d", i)
+		}
+		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", wrongKey(99), "", attacker)
+		assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+		assert.Equal(t, "RATE_LIMITED", errCode(t, rec))
+		assert.Equal(t, "60", rec.Header().Get("Retry-After"))
+
+		// Over the limit, nothing is checked: not the admin secret, not the
+		// account token, and the bank is not called.
+		assert.Equal(t, http.StatusTooManyRequests, call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", attacker).Code)
+		assert.Equal(t, http.StatusTooManyRequests, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "", attacker).Code)
+		assert.Zero(t, bank.calls.Load())
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", other).Code,
+			"another address has its own counter")
+
+		time.Sleep(30 * time.Second)
+		rec = call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", attacker)
+		assert.Equal(t, "30", rec.Header().Get("Retry-After"))
+		time.Sleep(30 * time.Second)
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", attacker).Code,
+			"a minute after the failures the address may try again")
+	})
+}
+
+func TestFailureLimitCountsIPv6By64AndUnknownAddressesTogether(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := adminRelay(t).APIHandler()
+		for i := range failureLimit {
+			call(t, h, http.MethodGet, "/relay/v1/whoami", wrongKey(i), "", fmt.Sprintf("[2001:db8:1:2::%x]:443", i+1))
+		}
+		assert.Equal(t, http.StatusTooManyRequests,
+			call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", "[2001:db8:1:2:ffff::1]:443").Code)
+		assert.Equal(t, http.StatusOK,
+			call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", "[2001:db8:1:3::1]:443").Code)
+
+		for i := range failureLimit {
+			call(t, h, http.MethodGet, "/relay/v1/whoami", wrongKey(i), "", "pipe")
+		}
+		assert.Equal(t, http.StatusTooManyRequests,
+			call(t, h, http.MethodGet, "/relay/v1/whoami", adminSecret, "", "").Code,
+			"requests without a known address share one counter")
+	})
+}
+
+func TestParallelAttemptsCannotPassTheLimit(t *testing.T) {
+	h := adminRelay(t).APIHandler()
+	var forbidden, limited atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 64 {
+		wg.Go(func() {
+			req, _ := http.NewRequest(http.MethodGet, "/relay/v1/whoami", nil)
+			req.RemoteAddr = "198.51.100.7:1"
+			req.Header.Set("X-Token", wrongKey(i))
+			rec := newRecorder()
+			h.ServeHTTP(rec, req)
+			switch rec.status {
+			case http.StatusForbidden:
+				forbidden.Add(1)
+			case http.StatusTooManyRequests:
+				limited.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	assert.LessOrEqual(t, forbidden.Load(), int32(failureLimit))
+	assert.Equal(t, int32(64), forbidden.Load()+limited.Load())
+}
+
+// recorder is a minimal ResponseWriter safe to use from a goroutine of
+// its own.
+type recorder struct {
+	header http.Header
+	status int
+}
+
+func newRecorder() *recorder { return &recorder{header: http.Header{}} }
+
+func (r *recorder) Header() http.Header         { return r.header }
+func (r *recorder) Write(b []byte) (int, error) { return len(b), nil }
+func (r *recorder) WriteHeader(status int)      { r.status = status }
+
+func TestFailureLimiterSharesACounterWhenFull(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var l failureLimiter
+		now := time.Now()
+		for i := range maxFailureClients {
+			slot, _, ok := l.begin(fmt.Sprint(i), now)
+			require.True(t, ok)
+			l.end(slot, true, now)
+		}
+		slot, _, ok := l.begin("new", now)
+		require.True(t, ok)
+		assert.Equal(t, overflowClient, slot, "a full limiter counts new addresses together")
+		l.end(slot, true, now)
+
+		later := now.Add(failureWindow)
+		slot, _, ok = l.begin("new", later)
+		require.True(t, ok)
+		assert.Equal(t, "new", slot, "expired counters make room")
+		l.end(slot, false, later)
+		assert.LessOrEqual(t, len(l.clients), 2)
+	})
+}
+
+func TestClientAddress(t *testing.T) {
+	a := &api{trustedProxies: []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/8"),
+		netip.MustParsePrefix("fd00::/8"),
+	}}
+	tests := []struct {
+		name, remote string
+		xff          []string
+		want         string // "" for unknown
+	}{
+		{"direct peer", "203.0.113.9:5000", nil, "203.0.113.9"},
+		{"untrusted peer: X-Forwarded-For ignored", "203.0.113.9:5000", []string{"1.1.1.1"}, "203.0.113.9"},
+		{"IPv4-mapped peer", "[::ffff:203.0.113.9]:5000", nil, "203.0.113.9"},
+		{"bare address", "203.0.113.9", nil, "203.0.113.9"},
+		{"no address", "", nil, ""},
+		{"trusted proxy", "10.0.0.1:5000", []string{"203.0.113.9"}, "203.0.113.9"},
+		{"right-most untrusted", "10.0.0.1:5000", []string{"1.1.1.1, 203.0.113.9, 10.0.0.2"}, "203.0.113.9"},
+		{"several headers", "10.0.0.1:5000", []string{"1.1.1.1", "203.0.113.9"}, "203.0.113.9"},
+		{"all trusted", "10.0.0.1:5000", []string{"10.0.0.3, 10.0.0.2"}, "10.0.0.3"},
+		{"trusted proxy without header", "10.0.0.1:5000", nil, "10.0.0.1"},
+		{"malformed hop", "10.0.0.1:5000", []string{"203.0.113.9:80"}, ""},
+		{"IPv6 behind an IPv6 proxy", "[fd00::1]:5000", []string{"2001:db8::7"}, "2001:db8::7"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, _ := http.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = tt.remote
+			for _, v := range tt.xff {
+				req.Header.Add("X-Forwarded-For", v)
+			}
+			addr, ok := a.clientAddr(req)
+			if tt.want == "" {
+				assert.False(t, ok)
+
+				return
+			}
+			require.True(t, ok)
+			assert.Equal(t, tt.want, addr.String())
+		})
+	}
+}
+
+func TestNewChecksAPIOptions(t *testing.T) {
+	tests := []struct {
+		name string
+		api  APIOptions
+	}{
+		{"no ingress", APIOptions{}},
+		{"ingress not a URL", APIOptions{IngressURL: "relay.example/hook"}},
+		{"short admin secret", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret("short-secret")}},
+		{"admin secret in the key form", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret(sampleKey)}},
+		{"account check without client id", APIOptions{IngressURL: "https://r.example/h", AccountCheck: &AccountCheck{}}},
+		{"invalid proxy", APIOptions{IngressURL: "https://r.example/h", TrustedProxies: []netip.Prefix{{}}}},
+		{"negative MaxKeys", APIOptions{IngressURL: "https://r.example/h", MaxKeys: -1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := New(Options{API: &tt.api})
+			require.ErrorIs(t, err, ErrInvalidAPIOptions)
+			assert.NotContains(t, err.Error(), "short-secret")
+			assert.NotContains(t, err.Error(), sampleKey)
+		})
+	}
+	_, err := New(Options{API: &APIOptions{IngressURL: "http://localhost:8080/hook", AdminSecret: NewSecret(adminSecret)}})
+	require.NoError(t, err, "a plain http ingress is the operator's choice")
+}
+
+func TestAPIOptionsMaskSecrets(t *testing.T) {
+	o := Options{API: &APIOptions{
+		IngressURL:   "https://relay.example/mono/path-secret",
+		AdminSecret:  NewSecret(adminSecret),
+		AccountCheck: &AccountCheck{ClientID: ownerID},
+		StateFile:    "/var/lib/relay/state.json",
+	}}
+	for _, out := range []string{fmt.Sprintf("%v %+v %#v", o, o, *o.API), fmt.Sprint(o.API)} {
+		assert.NotContains(t, out, adminSecret)
+		assert.NotContains(t, out, "path-secret")
+		assert.NotContains(t, out, ownerID)
+		assert.NotContains(t, out, "/var/lib")
+	}
+}
+
+// The bank-check client must not outlive a cancelled request.
+func TestAccountCheckFollowsTheRequestContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		block := make(chan struct{})
+		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			select {
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			case <-block:
+				return answer(http.StatusOK, `{"clientId":"`+ownerID+`"}`, nil), nil
+			}
+		})
+		r, err := New(Options{API: &APIOptions{
+			IngressURL: "https://relay.example/hook",
+			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
+				monobank.WithHTTPClient(&http.Client{Transport: rt}),
+			}},
+		}})
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "/relay/v1/whoami", nil)
+		req.Header.Set("X-Token", ownerToken)
+		rec := newRecorder()
+		r.APIHandler().ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusServiceUnavailable, rec.status)
+		close(block)
+	})
+}
