@@ -711,7 +711,8 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `Options.Accounts` — список id рахунків і банок; `nil` пропускає всі
   події, порожній список чи порожній id — помилка `ErrInvalidAccounts`.
   Події по інших рахунках отримують 200 без дедуплікатора й `OnEvent` і
-  йдуть в `OnOtherAccount`.
+  йдуть в `OnOtherAccount`; подія, яку `Parse` не розбирає, туди не йде, а
+  потрапляє в `OnError` з `ErrUnparsedOtherAccount`.
 - `Options.OnUnparsed` отримує підписану подію, яку `Parse` не розбирає
   (`*webhook.Unparsed`): сире тіло `Body` і причину `Reason` — шлях поля й
   JSON-типи, без значень із тіла. Повернув `nil` — 200, помилку — 500, і

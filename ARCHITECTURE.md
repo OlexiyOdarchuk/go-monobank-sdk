@@ -217,7 +217,9 @@ the body.
 
 The personal and corporate handlers take an optional list of accounts (`Accounts`). An
 event on another account is checked after the signature and answered 200, never an error
-code, without the deduper or the caller's function, and goes to `OnOtherAccount`. A nil list
+code, without the deduper or the caller's function, and goes to `OnOtherAccount` (a personal
+event `Parse` refuses has no parsed value to give it and goes to `OnError` with
+`ErrUnparsedOtherAccount`). A nil list
 passes every event; an empty one is a constructor error.
 
 The caller's function (`OnEvent`, `OnRequest`) runs on a context that keeps the request's

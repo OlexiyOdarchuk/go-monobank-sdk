@@ -111,7 +111,9 @@ type Options struct {
 	// OnOtherAccount is optional. It receives the events that Accounts
 	// leaves out, before the handler answers 200, on the request's
 	// context, like OnUnknownType; keep it quick. Without Accounts it is
-	// never called.
+	// never called. A signed event [Parse] refuses that Accounts leaves out
+	// does not reach it, as there is no [Response] to give: it is reported
+	// to OnError ([ErrUnparsedOtherAccount]).
 	OnOtherAccount func(ctx context.Context, event *Response)
 
 	// EventTimeout bounds the handling of a delivery once the handler
@@ -170,8 +172,9 @@ type Options struct {
 	// key-fetch failure), for every rejected POST: missing or
 	// invalid X-Sign (wrapping [ErrBadSignature] or
 	// [ErrBadSignatureEncoding]) and an oversized body
-	// (*http.MaxBytesError), and for a signed event the SDK cannot read
-	// when OnUnparsed is not set ([ErrUnparsed]). The errors never
+	// (*http.MaxBytesError), for a signed event the SDK cannot read when
+	// OnUnparsed is not set ([ErrUnparsed]), and for one whose account
+	// Accounts leaves out ([ErrUnparsedOtherAccount]). The errors never
 	// include the body or a value from it. Use for logging / metrics.
 	OnError func(err error)
 

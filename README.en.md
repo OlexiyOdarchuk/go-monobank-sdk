@@ -717,7 +717,8 @@ Other useful sentinel errors:
 - `Options.Accounts` — ids of accounts and jars; `nil` passes every
   event, an empty list or an empty id is `ErrInvalidAccounts`. Events on
   other accounts get 200 without the deduper or `OnEvent` and go to
-  `OnOtherAccount`.
+  `OnOtherAccount`; one that `Parse` refuses goes to `OnError` with
+  `ErrUnparsedOtherAccount` instead.
 - `Options.OnUnparsed` receives a signed event that `Parse` refuses
   (`*webhook.Unparsed`): the raw `Body` and the `Reason`, which names the
   field path and the JSON types, never a value from the body. `nil` → 200,

@@ -281,6 +281,22 @@ func TestKnownKeysAreTheSDKsJSONNames(t *testing.T) {
 		}
 	}
 	assert.Equal(t, want, knownKeys())
+
+	// collectKeys follows plain struct fields only. A nested type with JSON
+	// names behind a pointer, slice, array or map would have its keys shown
+	// as "?"; fail so that it is added on purpose.
+	for _, typ := range []reflect.Type{reflect.TypeFor[Response](), reflect.TypeFor[Data](), reflect.TypeFor[bank.Transaction]()} {
+		for _, f := range reflect.VisibleFields(typ) {
+			elem, wrapped := f.Type, false
+			for elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Slice || elem.Kind() == reflect.Array ||
+				elem.Kind() == reflect.Map {
+				elem, wrapped = elem.Elem(), true
+			}
+			assert.False(t, wrapped && descends(elem),
+				"%s.%s holds %s with JSON names behind a %s: extend the key set and collectKeys for it on purpose",
+				typ.Name(), f.Name, elem, f.Type.Kind())
+		}
+	}
 	for _, k := range []string{"statementItem", "counterIban", "originalMcc", "type", "data", "account"} {
 		assert.True(t, knownKey(k), k)
 		assert.True(t, knownKey(strings.ToUpper(k)), k)
