@@ -58,13 +58,14 @@
 // for a missing or wrong signature, 500 when OnEvent returned an error (the
 // bank then sends the event again), and the other statuses the SDK's
 // handlers document. OnEvent's ctx carries the application, so it may use
-// [From], the database or the queue. The default deduper keeps ids in the
+// [From], the database or the queue. The default deduper keeps keys in the
 // process's memory: after a restart a repeat can run OnEvent again, so make
-// it safe to repeat, or set a persistent deduper. The installment handler
-// has no deduper, and the spec does not say whether the bank sends a
-// callback again after an error: deduplicate in OnEvent, recording the key
-// in the same transaction as the work or deleting it when the work fails,
-// and poll the order's state for a callback that did not arrive or failed.
+// it safe to repeat, or set a persistent deduper. The installment handler's
+// deduper keys a callback by order id, state and sub-state; it is not a
+// protection against a replayed callback, whose signature covers no time,
+// so read the order's state before acting. The spec does not say whether
+// the bank sends a callback again after an error: poll the order's state
+// for a callback that did not arrive or failed.
 //
 // In an acquiring event, match the invoice id against the invoices the
 // application created, and check that the amount and currency are the ones

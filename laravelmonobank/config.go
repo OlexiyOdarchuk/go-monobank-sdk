@@ -114,9 +114,7 @@ type Config struct {
 	// the route, which has no path secret. When Client is nil, callbacks
 	// are checked with the installment client, so
 	// MONOBANK_INSTALLMENT_STORE_ID and MONOBANK_INSTALLMENT_SECRET must be
-	// set. The handler has no deduper: OnEvent deduplicates, recording
-	// the key in the same transaction as the work or deleting it when the
-	// work fails, as its godoc says.
+	// set. When no deduper is set, an in-memory one is used.
 	InstallmentCallback installment.CallbackHandlerOptions
 }
 
