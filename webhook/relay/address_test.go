@@ -196,19 +196,21 @@ func targetClient(d *targetDialer, cfg *tls.Config) *http.Client {
 
 func TestTargetDialerRefusesForbiddenAddresses(t *testing.T) {
 	var hits sync.Map
-	srv, cfg := tlsTarget(t, func(w http.ResponseWriter, r *http.Request) { hits.Store(r.URL.Path, true) })
+	srv, cfg := tlsTarget(t, func(_ http.ResponseWriter, r *http.Request) { hits.Store(r.URL.Path, true) })
 
-	_, err := targetClient(newTargetDialer(false), cfg).Get(srv.URL + "/strict")
+	resp, err := targetClient(newTargetDialer(false), cfg).Get(srv.URL + "/strict")
+	closeBody(resp)
 	require.ErrorIs(t, err, errAddressForbidden)
 	_, hit := hits.Load("/strict")
 	assert.False(t, hit, "nothing reached the target")
 
 	// localhost is a name: its addresses are checked when connecting.
 	port := srv.URL[strings.LastIndexByte(srv.URL, ':')+1:]
-	_, err = targetClient(newTargetDialer(false), cfg).Get("https://localhost:" + port + "/name")
+	resp, err = targetClient(newTargetDialer(false), cfg).Get("https://localhost:" + port + "/name")
+	closeBody(resp)
 	require.ErrorIs(t, err, errAddressForbidden)
 
-	resp, err := targetClient(newTargetDialer(true), cfg).Get(srv.URL + "/private")
+	resp, err = targetClient(newTargetDialer(true), cfg).Get(srv.URL + "/private")
 	require.NoError(t, err, "the operator's switch allows private addresses")
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -280,4 +282,10 @@ func TestTargetClientFollowsNoRedirectAndNoProxy(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusFound, resp.StatusCode)
 	assert.False(t, followed)
+}
+
+func closeBody(resp *http.Response) {
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 }

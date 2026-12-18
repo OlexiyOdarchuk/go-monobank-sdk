@@ -146,9 +146,9 @@ func TestCredentialsThatAreNotAccepted(t *testing.T) {
 		"anything else":          "some-token",
 		"admin secret as a key":  "mrk_" + adminSecret,
 	} {
-		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", token, "")
-		assert.Equal(t, http.StatusForbidden, rec.Code, name)
-		assert.Equal(t, "FORBIDDEN", errCode(t, rec), name)
+		got := call(t, h, http.MethodGet, "/relay/v1/whoami", token, "")
+		assert.Equal(t, http.StatusForbidden, got.Code, name)
+		assert.Equal(t, "FORBIDDEN", errCode(t, got), name)
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/relay/v1/whoami", nil)
@@ -209,9 +209,9 @@ func TestKeysOverHTTP(t *testing.T) {
 		{http.MethodPatch, "/relay/v1/keys/" + issued.ID, `{"maxTargets":9}`},
 		{http.MethodDelete, "/relay/v1/keys/" + issued.ID, ""},
 	} {
-		rec := call(t, h, tc.method, tc.path, issued.Key, tc.body)
-		assert.Equal(t, http.StatusForbidden, rec.Code, "%s %s", tc.method, tc.path)
-		assert.Equal(t, "FORBIDDEN", errCode(t, rec))
+		got := call(t, h, tc.method, tc.path, issued.Key, tc.body)
+		assert.Equal(t, http.StatusForbidden, got.Code, "%s %s", tc.method, tc.path)
+		assert.Equal(t, "FORBIDDEN", errCode(t, got))
 	}
 
 	rec = call(t, h, http.MethodPatch, "/relay/v1/keys/"+issued.ID, adminSecret,

@@ -313,7 +313,7 @@ repeat of an event already queued, such as the bank's redelivery after a failed
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
 host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
-and is recognised in a fixed order: a relay key (`mrk_` + 10-character id + `_` + 43
+and is recognized in a fixed order: a relay key (`mrk_` + 10-character id + `_` + 43
 characters, parsed by position; stored as its SHA-256), the admin secret (kept as its
 SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank's
 client-info with it, at most once per 5 s for the whole relay, and caches the answer by the

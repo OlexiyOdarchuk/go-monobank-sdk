@@ -183,12 +183,12 @@ func TestUpdateAndRevokeKey(t *testing.T) {
 	assert.True(t, info.ExpiresAt.IsZero(), "a pointer to the zero time removes the expiry")
 
 	// The key still works after the change.
-	cred, aerr := r.api.recognise(ctx, []string{issued.Key.Reveal()})
+	cred, aerr := r.api.recognize(ctx, []string{issued.Key.Reveal()})
 	require.Nil(t, aerr)
 	assert.Equal(t, "renamed", cred.key.Name)
 
 	require.NoError(t, r.RevokeKey(ctx, issued.Info.ID))
-	_, aerr = r.api.recognise(ctx, []string{issued.Key.Reveal()})
+	_, aerr = r.api.recognize(ctx, []string{issued.Key.Reveal()})
 	assert.Equal(t, errForbidden, aerr)
 }
 

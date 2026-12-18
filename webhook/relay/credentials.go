@@ -121,7 +121,7 @@ var (
 	errNotAllowed   = &apiError{status: http.StatusForbidden, code: "FORBIDDEN", text: "the credential may not do this"}
 )
 
-// authenticate recognises the X-Token of req, in the order of relay/1: a
+// authenticate recognizes the X-Token of req, in the order of relay/1: a
 // relay key, the admin secret, the account's token. A failure counts
 // toward the client address's limit; an address over it gets 429 before
 // its credential is looked at.
@@ -137,13 +137,13 @@ func (a *api) authenticate(req *http.Request) (credential, *apiError) {
 			text: "too many failed credentials; try again later", retryAfter: wait,
 		}
 	}
-	cred, aerr := a.recognise(req.Context(), values)
+	cred, aerr := a.recognize(req.Context(), values)
 	a.failures.end(slot, aerr == errForbidden, time.Now())
 
 	return cred, aerr
 }
 
-func (a *api) recognise(ctx context.Context, values []string) (credential, *apiError) {
+func (a *api) recognize(ctx context.Context, values []string) (credential, *apiError) {
 	if len(values) != 1 {
 		return credential{}, errForbidden
 	}
@@ -173,6 +173,7 @@ func (a *api) recognise(ctx context.Context, values []string) (credential, *apiE
 				status: http.StatusServiceUnavailable, code: "BANK_UNAVAILABLE",
 				text: "the bank could not check the token now; try again later", retryAfter: wait,
 			}
+		case checkRefused:
 		}
 	}
 

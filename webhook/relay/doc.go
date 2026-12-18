@@ -107,7 +107,7 @@
 //
 // # Events relayed once
 //
-//   - Forged events, duplicates the handler's deduper recognises, and the
+//   - Forged events, duplicates the handler's deduper recognizes, and the
 //     bank's validation GET are never relayed.
 //   - If OnEvent fails, the handler answers 500 and releases the event, so
 //     the bank's redelivery runs OnEvent again; that redelivery is not
@@ -157,7 +157,7 @@
 //	// give k.Key.Reveal() to the program; the relay cannot show it again
 //	go (&http.Server{Addr: ":8443", Handler: r.APIHandler()}).ListenAndServe()
 //
-// X-Token holds one of three credentials, recognised in this order:
+// X-Token holds one of three credentials, recognized in this order:
 //
 //   - A relay key, issued by [Relay.IssueKey] or POST /relay/v1/keys:
 //     "mrk_", a 10-character id, "_", 43 characters of 256 random bits.
