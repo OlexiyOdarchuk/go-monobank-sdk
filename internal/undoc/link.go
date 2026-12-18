@@ -19,8 +19,13 @@ const (
 	MaxIssueURL = 6 << 10
 )
 
+// ReadmeAnchor is the anchor of the README section on these reports, in
+// README.en.md. The warn links to it, so the section's heading must keep
+// it.
+const ReadmeAnchor = "undocumented-behaviour-reports"
+
 // readmeURL is the README section on these reports.
-const readmeURL = "https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/README.en.md#undocumented-behaviour-reports"
+const readmeURL = "https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/README.en.md#" + ReadmeAnchor
 
 // WarnMessage is the message of the warn record.
 const WarnMessage = "monobank: undocumented API behaviour"
