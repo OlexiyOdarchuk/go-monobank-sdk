@@ -58,7 +58,8 @@ func TestResponse200WithoutJarFields(t *testing.T) {
 		{"jar fields are null", `{"jarId":null,"amount":null,"extJarId":null,"jarAmount":null}`, noFields},
 		{"empty errCode only", `{"errCode":""}`, noFields},
 		{"errorDescription", `{"errorDescription":"Too many requests"}`, noFields + ": Too many requests"},
-		{"errCode not a string", `{"errCode":404,"errText":"not found"}`, noFields + ": not found"},
+		// Reported as the errCode, which is the better reason; see errcode_type_test.go.
+		{"errCode not a string", `{"errCode":404,"errText":"not found"}`, "jar: errCode is not a string: jar: 200: not found"},
 	} {
 		t.Run(tc.name+"/ByLongID", func(t *testing.T) {
 			info, err := clientFor(t, tc.body).ByLongID(context.Background(), "abc123")
