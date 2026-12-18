@@ -197,7 +197,6 @@ func TestValidate_RejectsEachField(t *testing.T) {
 		{"action", wb, set("kind", "unexpected-status")},
 		{"action", base, set("action", "returned-api-error")},
 		{"action", newField, set("action", "returned-decode-error")},
-		{"got", unparsed, in("got", "type", "integer")},
 		{"date", base, set("date", "2099-01-01")},
 		{"date", base, set("date", "2025-12-31")},
 		{"got", unparsed, in("got", "value", "newCard")},

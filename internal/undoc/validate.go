@@ -103,9 +103,6 @@ func Validate(payload []byte, v Vocab) error {
 	if verr := validGot(top["got"], kind, enum); verr != nil {
 		return invalid("got", verr.Error())
 	}
-	if kind == Unparsed && bytes.Equal(typeField(top["expected"]), typeField(top["got"])) {
-		return invalid("got", "the type the model expects")
-	}
 
 	return nil
 }
@@ -128,16 +125,6 @@ var kindActions = map[Kind][]Action{
 // answerOf is the answer each handler action implies.
 var answerOf = map[Action]int{
 	Answered200ToOnUnparsed: 200, Answered200ToOnUnknownType: 200, Answered400: 400, Answered500: 500,
-}
-
-// typeField is the raw "type" member of an object, or nil.
-func typeField(raw json.RawMessage) []byte {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil {
-		return nil
-	}
-
-	return m["type"]
 }
 
 func invalid(field, why string) error { return fmt.Errorf("%w: %s: %s", ErrInvalid, field, why) }

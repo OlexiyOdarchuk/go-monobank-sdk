@@ -453,3 +453,15 @@ func TestSchemaCache(t *testing.T) {
 	assert.Equal(t, `{"own":{"?":"string"}}`, before)
 	assert.Equal(t, `{"own":{"hidden":"string"}}`, after)
 }
+
+// An integer out of range is a change in the API too: its report has the
+// same expected and got types and is still valid.
+func TestIntegerOutOfRange(t *testing.T) {
+	s := undoc.Seen{
+		Client: undoc.ClientPersonal, Attempt: 1, Status: 200,
+		BodyType: reflect.TypeFor[[]statementItem](), Body: []byte(`[{"amount":98765432109876543210}]`),
+	}
+	rep := registry().Build(testEnv, undoc.Unparsed, whereStatement, undoc.ReturnedDecodeError, s, nil, nil)
+	require.NoError(t, rep.Validate(vocab))
+	assert.Contains(t, string(rep.JSON()), `"expected":{"path":"[].amount","type":"integer"},"got":{"type":"integer"}`)
+}

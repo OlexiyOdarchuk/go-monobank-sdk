@@ -141,10 +141,9 @@ func FuzzReport(f *testing.F) {
 				isValue && str == hit.Value() && (str == "?" || undoc.EnumValueShown(str))
 		}
 		if err := rep.Validate(fuzzVocab); err != nil {
-			// Dropped by design: no type to report, or an integer out of
-			// range, whose expected and got types are the same.
+			// Dropped by design: no type to report.
 			exp, got := rep.Types()
-			if exp != 0 && got != 0 && exp != got {
+			if exp != 0 && got != 0 {
 				t.Fatalf("a report with types does not validate: %v: %s", err, payload)
 			}
 		}
