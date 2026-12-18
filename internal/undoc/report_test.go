@@ -271,6 +271,7 @@ func TestWebhookReport(t *testing.T) {
 	assert.Nil(t, resp["status"])
 	assert.Equal(t, map[string]any{"path": "data.statementItem.amount", "type": "integer"}, p["expected"])
 	assert.Equal(t, map[string]any{"type": "number"}, p["got"])
+	assert.Equal(t, "Undocumented behaviour: unparsed webhook:statement (data.statementItem.amount)", rep.Title())
 	assert.Equal(t, "webhook:statement delivered an event, and data.statementItem.amount was a number where the "+
 		"SDK expects an integer; answered 200 and passed the event to OnUnparsed.", rep.Reason())
 

@@ -25,8 +25,27 @@ const readmeURL = "https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/R
 // WarnMessage is the message of the warn record.
 const WarnMessage = "monobank: undocumented API behaviour"
 
-// Title is the issue's title: "Undocumented behaviour: <kind> <where>".
-func (rep *Report) Title() string { return IssueTitlePrefix + rep.kind.String() + " " + rep.where.s }
+// maxTitlePath bounds the field path in the title.
+const maxTitlePath = 100
+
+// Title is the issue's title: "Undocumented behaviour: <kind> <where>",
+// then " (<path>)" when the path is at most 100 bytes of the SDK's names
+// joined by ".", with no array element and no unknown key, as
+// webhook.Unparsed writes it.
+func (rep *Report) Title() string {
+	t := IssueTitlePrefix + rep.kind.String() + " " + rep.where.s
+	p := rep.path.String()
+	if p == "" || len(p) > maxTitlePath || strings.Contains(p, "[") {
+		return t
+	}
+	for seg := range strings.SplitSeq(p, ".") {
+		if !nameRe.MatchString(seg) {
+			return t
+		}
+	}
+
+	return t + " (" + p + ")"
+}
 
 // Reason is one sentence on what happened, from the where, the expected
 // and the got parts and the action, such as "GET /personal/client-info
