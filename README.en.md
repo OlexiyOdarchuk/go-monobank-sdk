@@ -663,7 +663,7 @@ Other useful sentinel errors:
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
-- `jar.{ErrNotFound, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
 ### `bank` — public endpoints
