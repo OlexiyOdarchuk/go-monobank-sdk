@@ -124,7 +124,9 @@ type KeyRequest struct {
 	// MaxTargets is how many targets the key may register; 0 means 1.
 	MaxTargets int
 	// ExpiresAt is when the key stops working; the zero time means never.
-	// It is kept in whole seconds, and must be in the future.
+	// It is kept in whole seconds, and must be in the future. An expired
+	// key is then treated as revoked: it is removed, and cannot be
+	// changed back.
 	ExpiresAt time.Time
 }
 
@@ -284,6 +286,18 @@ func (k *apiKey) expired(now time.Time) bool {
 	return !k.meta.expiresAt.IsZero() && !now.Before(k.meta.expiresAt)
 }
 
+// dropExpired forgets the keys that have expired: an expired key is as
+// good as revoked, so it cannot be changed back to life, and it does not
+// count toward MaxKeys. a.mu is held for writing. The state file loses
+// them at its next write.
+func (a *api) dropExpired(now time.Time) {
+	for id, k := range a.keys {
+		if k.expired(now) {
+			delete(a.keys, id)
+		}
+	}
+}
+
 // seconds drops the fraction of a second: times go over the wire and
 // into the state file as unix seconds. The zero time stays zero.
 func seconds(t time.Time) time.Time {
@@ -351,6 +365,7 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.dropExpired(now)
 	if len(a.keys) >= a.maxKeys {
 		return IssuedKey{}, ErrTooManyKeys
 	}
@@ -381,16 +396,20 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 }
 
 // Keys returns the keys the relay holds, without their secrets, oldest
-// first. It fails only with [ErrNoAPI].
+// first; expired keys are left out, as revoked ones are. It fails only
+// with [ErrNoAPI].
 func (r *Relay) Keys() ([]KeyInfo, error) {
 	a := r.api
 	if a == nil {
 		return nil, ErrNoAPI
 	}
+	now := time.Now()
 	a.mu.RLock()
 	out := make([]KeyInfo, 0, len(a.keys))
 	for _, k := range a.keys {
-		out = append(out, k.info())
+		if !k.expired(now) {
+			out = append(out, k.info())
+		}
 	}
 	a.mu.RUnlock()
 	slices.SortFunc(out, func(x, y KeyInfo) int {
@@ -406,6 +425,7 @@ func (r *Relay) Keys() ([]KeyInfo, error) {
 
 // UpdateKey changes the key with the given id without reissuing it, and
 // saves the change in the state file. The key keeps working as before.
+// An expired key is gone, as a revoked one is: [ErrKeyNotFound].
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], [ErrInvalidKeyRequest], or
 // the error of the state file, then leaving the key unchanged.
@@ -437,6 +457,7 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.dropExpired(time.Now())
 	k := a.keys[id]
 	if k == nil {
 		return KeyInfo{}, ErrKeyNotFound
@@ -478,6 +499,7 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.dropExpired(time.Now())
 	k := a.keys[id]
 	if k == nil {
 		return ErrKeyNotFound

@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -242,4 +246,45 @@ func TestKeyErrorsDoNotQuoteValues(t *testing.T) {
 	assert.NotContains(t, err.Error(), "secret name")
 	assert.NotContains(t, err.Error(), "acc-1")
 	assert.True(t, errors.Is(err, ErrInvalidKeyRequest))
+}
+
+func TestExpiredKeyIsGoneLikeARevokedOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "relay.json")
+		r, err := stateRelay(t, path, nil)
+		require.NoError(t, err)
+		r.api.maxKeys = 1
+		ctx := context.Background()
+		old, err := r.IssueKey(ctx, KeyRequest{ExpiresAt: time.Now().Add(time.Minute)})
+		require.NoError(t, err)
+
+		time.Sleep(time.Minute)
+		keys, err := r.Keys()
+		require.NoError(t, err)
+		assert.Empty(t, keys, "an expired key is not listed")
+		_, err = r.UpdateKey(ctx, old.Info.ID, KeyUpdate{ExpiresAt: ptr(time.Time{})})
+		require.ErrorIs(t, err, ErrKeyNotFound, "an expired key cannot be changed back to life")
+		require.ErrorIs(t, r.RevokeKey(ctx, old.Info.ID), ErrKeyNotFound)
+		rec := call(t, r.APIHandler(), http.MethodPatch, "/relay/v1/keys/"+old.Info.ID, adminSecret, `{"expiresAt":null}`)
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+
+		fresh, err := r.IssueKey(ctx, KeyRequest{})
+		require.NoError(t, err, "an expired key does not count toward MaxKeys")
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.NotContains(t, string(data), old.Info.ID, "the next write drops the expired key")
+		assert.Contains(t, string(data), fresh.Info.ID)
+	})
+}
+
+func TestExpiredKeysAreDroppedAtLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.json")
+	content := `{"version":1,"keys":[{"id":"abcdefgh23","sha256":"` + strings.Repeat("ab", sha256.Size) +
+		`","maxTargets":1,"expiresAt":1,"createdAt":0}]}`
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	r, err := stateRelay(t, path, nil)
+	require.NoError(t, err)
+	r.api.mu.RLock()
+	defer r.api.mu.RUnlock()
+	assert.Empty(t, r.api.keys)
 }

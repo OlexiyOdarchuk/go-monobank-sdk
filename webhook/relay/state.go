@@ -101,6 +101,13 @@ func loadState(path string) (map[string]*apiKey, error) {
 		}
 		keys[k.id] = k
 	}
+	now := time.Now()
+	for id, k := range keys {
+		// Expired keys are revoked; the file loses them at its next write.
+		if k.expired(now) {
+			delete(keys, id)
+		}
+	}
 
 	return keys, nil
 }
