@@ -90,8 +90,8 @@ var (
 
 // vocab is the test models' names and where values, as the SDK's own
 // list would be.
-var vocab = undoc.Vocab{Where: allowed, Names: registry().NamesOf(reflect.TypeFor[clientInfo](),
-	reflect.TypeFor[[]statementItem](), reflect.TypeFor[invoiceRequest](), reflect.TypeFor[event](), reflect.TypeFor[tree]())}
+var vocab = undoc.NewVocab(allowed, registry(), reflect.TypeFor[clientInfo](),
+	reflect.TypeFor[[]statementItem](), reflect.TypeFor[invoiceRequest](), reflect.TypeFor[event](), reflect.TypeFor[tree]())
 
 func registry() *undoc.Registry {
 	r := undoc.NewRegistry()
@@ -252,6 +252,22 @@ func TestCallersOwnModel(t *testing.T) {
 	err = undoc.Validate(encode(t, m), vocab)
 	require.ErrorIs(t, err, undoc.ErrInvalid)
 	assert.Contains(t, err.Error(), "expected", "the path secretNested.amount is not the SDK's")
+}
+
+func TestNewVocab(t *testing.T) {
+	type own struct {
+		Own string `json:"ownField"`
+	}
+	r := registry()
+	v := undoc.NewVocab(allowed, r, reflect.TypeFor[clientInfo]())
+	assert.Equal(t, r.NamesOf(reflect.TypeFor[clientInfo]()).List(), v.Names.List())
+
+	// Building a report from another model leaves the vocabulary as it was.
+	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200,
+		BodyType: reflect.TypeFor[own](), Body: []byte(`{"ownField":1}`)}
+	rep := r.Build(testEnv, undoc.Unparsed, whereClientInfo, undoc.ReturnedDecodeError, s, nil, nil)
+	assert.False(t, v.Names.Has("ownField"))
+	require.ErrorIs(t, rep.Validate(v), undoc.ErrInvalid)
 }
 
 func TestWebhookReport(t *testing.T) {

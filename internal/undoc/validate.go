@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,10 +19,17 @@ var ErrInvalid = errors.New("undoc: report outside the shared vocabulary")
 
 // Vocab is what a report may name besides the fixed lists: the where
 // values the report server accepts, and the JSON names of the SDK's own
-// models.
+// models. Build it with [NewVocab].
 type Vocab struct {
 	Where WhereSet
 	Names Names
+}
+
+// NewVocab builds the vocabulary once, from the SDK's fixed list of
+// models. The names never come from a report's own body type: that type
+// may be the caller's model, and its names are not the SDK's to send.
+func NewVocab(where WhereSet, r *Registry, models ...reflect.Type) Vocab {
+	return Vocab{Where: where, Names: r.NamesOf(models...)}
 }
 
 // Validate checks a payload against the vocabulary the report server
