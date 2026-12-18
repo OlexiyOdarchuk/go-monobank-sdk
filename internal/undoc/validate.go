@@ -358,7 +358,7 @@ func validGot(raw json.RawMessage, kind Kind, enum bool) error {
 	var m map[string]json.RawMessage
 	keys := []string{"type"}
 	if kind == UnknownValue {
-		keys = append(keys, "value")
+		keys = append(keys, "class", "length")
 	}
 	if err := strictObject(raw, &m, keys...); err != nil {
 		return err
@@ -368,9 +368,12 @@ func validGot(raw json.RawMessage, kind Kind, enum bool) error {
 		return errors.New("type not one type")
 	}
 	if kind == UnknownValue {
-		v, err := str(m["value"])
-		if err != nil || !enum || v != unknownSeg && !enumValueShown(v) {
-			return errors.New("value not a plain word")
+		class, err := str(m["class"])
+		if err != nil || !enum || index(enumClasses, class) < 0 {
+			return errors.New("class not in the list")
+		}
+		if _, err := integer(m["length"], 0, maxEnumLength); err != nil {
+			return fmt.Errorf("length: %w", err)
 		}
 	}
 

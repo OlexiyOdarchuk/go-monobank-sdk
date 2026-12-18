@@ -127,7 +127,7 @@ func (rep *Report) linkShape(respDepth, reqDepth int) string {
 	}
 	b.WriteString(`  "response": ` + string(marshal(w.Response)) + ",\n")
 	b.WriteString(`  "expected": ` + string(marshal(w.Expected)) + ",\n")
-	b.WriteString(`  "got": ` + string(marshal(w.Got)) + "\n}")
+	b.WriteString(`  "got": ` + string(marshal(linkGot{Type: w.Got.Type, Value: rep.value})) + "\n}")
 
 	return b.String()
 }

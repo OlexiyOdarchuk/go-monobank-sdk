@@ -39,13 +39,14 @@ func Vocabulary() []string {
 	out = append(out, headerNames...)
 	out = append(out, contentTypes...)
 	out = append(out, otherContentType, "valid")
+	out = append(out, enumClasses...)
 	out = append(out, queryNames...)
 	out = append(out, knownOS...)
 	out = append(out, knownArch...)
 	out = append(out, "v", "sdk", "platform", "os", "arch", "date", "kind", "where", "options", "request",
 		"client", "query", "body", "attempt", "webhook", "signature", "answer", "response", "status",
 		"contentType", "headers", "otherHeaders", "rateLimitHeaders", "retryAfter", "bodyCut", "expected",
-		"path", "type", "enum", "got", "value", "action")
+		"path", "type", "enum", "got", "class", "length", "action")
 
 	return out
 }
@@ -63,6 +64,9 @@ func (r *Registry) Shape(t reflect.Type, body []byte) (shape string, ok, cut boo
 
 	return string(s.appendJSON(nil, s.depth()+1)), true, cut
 }
+
+// EnumClass is the character class of v.
+var EnumClass = enumClass
 
 // Value is the value the hit keeps: the enum value, or "?".
 func (h EnumHit) Value() string { return h.value }

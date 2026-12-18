@@ -55,12 +55,13 @@
       "type": "string"
     },
     "got": {
-      "type": "string",
-      "value": "newCard"
+      "class": "camelCase",
+      "length": 7,
+      "type": "string"
     },
     "action": "decoded-as-unknown"
   },
-  "signature": "52d4317ff396f82eaf79e3ba84c9d461aaede6b6125d8b89c0c84c8ca53a6a16",
+  "signature": "41f53ea20618daa25d3384373307db535e5b070f9e3a4fcc160b76e48213a29a",
   "issue": {
     "kind": "unknown-value",
     "platform": "linux/amd64 go1.26.2",

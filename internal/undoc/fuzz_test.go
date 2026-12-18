@@ -117,9 +117,6 @@ func FuzzReport(f *testing.F) {
 			if _, t := undoc.ParseTypes(str); t {
 				return true
 			}
-			if isValue && (str == "?" || undoc.EnumValueShown(str)) && str == hit.Value() {
-				return true
-			}
 
 			return pathOfNames(str, names)
 		}
@@ -130,6 +127,11 @@ func FuzzReport(f *testing.F) {
 		}
 		if bad := strangers(t, payload, ok); len(bad) > 0 {
 			t.Fatalf("payload holds %q: %s", bad, payload)
+		}
+		// The local link may show the enum value when it is a plain word.
+		okLink := func(str string, isValue bool) bool {
+			return ok(str, isValue) || !isValue && str == "value" ||
+				isValue && str == hit.Value() && (str == "?" || undoc.EnumValueShown(str))
 		}
 		if err := rep.Validate(allowed); err != nil {
 			exp, got := rep.Types()
@@ -148,7 +150,7 @@ func FuzzReport(f *testing.F) {
 		}
 		q := u.Query()
 		if sh := q.Get("shape"); sh != "" {
-			if bad := strangers(t, []byte(sh), ok); len(bad) > 0 {
+			if bad := strangers(t, []byte(sh), okLink); len(bad) > 0 {
 				t.Fatalf("link's shape holds %q: %s", bad, sh)
 			}
 		}

@@ -177,7 +177,7 @@ func TestReport_EnumValueRule(t *testing.T) {
 		hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), m)
 		rep := r.Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, s, &hit, nil)
 		require.NoError(t, rep.Validate(allowed), m)
-		assert.Contains(t, string(rep.JSON()), `"got":{"type":"string","value":"?"}`, m)
+		assert.Contains(t, string(rep.JSON()), `"got":{"class":"`, m)
 		assert.Contains(t, rep.Reason(), "accounts[].type was a value, which", m)
 		if m != "" {
 			assert.NotContains(t, rep.IssueURL(), url.QueryEscape(m), m)
@@ -185,6 +185,13 @@ func TestReport_EnumValueRule(t *testing.T) {
 	}
 	for _, v := range []string{"newCard", "fop", "eAid", "UAH_2", "card1234", strings.Repeat("a", 32)} {
 		assert.True(t, undoc.EnumValueShown(v), v)
+		// Shown in the local link, never in the payload.
+		hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), v)
+		rep := r.Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, s, &hit, nil)
+		require.NoError(t, rep.Validate(allowed), v)
+		assert.NotContains(t, string(rep.JSON()), `"`+v+`"`, v)
+		assert.Contains(t, rep.IssueURL(), url.QueryEscape(`"value":"`+v+`"`), v)
+		assert.Contains(t, rep.Reason(), `"`+v+`"`, v)
 	}
 	for _, v := range []string{"card12345", "12345", "a.b", "a-b", "ї", "a b", "", strings.Repeat("a", 33)} {
 		assert.False(t, undoc.EnumValueShown(v), v)

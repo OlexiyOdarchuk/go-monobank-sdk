@@ -197,7 +197,7 @@ func TestSignature(t *testing.T) {
 	reps := snapshotReports()
 	rep := reps["unknown-value"]
 	in := `v1|unknown-value|GET /personal/client-info|{"enum":true,"path":"accounts[].type","type":"string"}|` +
-		`{"type":"string","value":"newCard"}|decoded-as-unknown`
+		`{"class":"camelCase","length":7,"type":"string"}|decoded-as-unknown`
 	sum := sha256.Sum256([]byte(in))
 	assert.Equal(t, hex.EncodeToString(sum[:]), rep.Signature())
 

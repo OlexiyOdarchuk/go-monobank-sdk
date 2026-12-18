@@ -179,3 +179,13 @@ func TestJSONTypes(t *testing.T) {
 	assert.Equal(t, "boolean", undoc.Bool.String())
 	assert.Equal(t, "integer|string", (undoc.Integer | undoc.String).String())
 }
+
+func TestEnumClass(t *testing.T) {
+	for v, want := range map[string]string{
+		"": "empty", "black": "lowercase", "fop2": "lowercase", "UAH": "UPPERCASE", "newCard": "camelCase",
+		"NewCard": "PascalCase", "new_card": "snake_case", "NEW_CARD": "SCREAMING_SNAKE_CASE", "12345": "digits",
+		"New_card": "other", "_": "other", "a b": "other", "Карта": "other", "1abc": "lowercase", "9Ab": "other",
+	} {
+		assert.Equal(t, want, undoc.EnumClass(v), v)
+	}
+}

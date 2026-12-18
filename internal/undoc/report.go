@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxPayload bounds a report's JSON. The body shapes are cut to fit,
@@ -51,23 +52,82 @@ type Seen struct {
 }
 
 // EnumHit is a value of a registered enum that the registry does not
-// know, at a path. Its value is kept only when it is a plain word: at
-// most 32 ASCII letters, digits and underscores, fewer than 5 of them
-// digits. Any other value is "?".
+// know, at a path. The payload carries only the value's length and
+// character class. The local link and warn show the value itself when
+// it is a plain word: at most 32 ASCII letters, digits and underscores,
+// fewer than 5 of them digits. Any other value is "?" there.
 type EnumHit struct {
-	path  Path
-	value string
+	path   Path
+	value  string
+	length int
+	class  string
+}
+
+// maxEnumLength bounds the length a payload gives.
+const maxEnumLength = 64
+
+// The character classes of an enum value, the only thing besides its
+// length that the payload says about it.
+var enumClasses = []string{
+	"empty", "lowercase", "UPPERCASE", "camelCase", "PascalCase", "snake_case", "SCREAMING_SNAKE_CASE",
+	"digits", "other",
 }
 
 func newEnumHit(path Path, value string) EnumHit {
+	h := EnumHit{path: path, value: value, length: min(utf8.RuneCountInString(value), maxEnumLength), class: enumClass(value)}
 	if !enumValueShown(value) {
-		value = unknownSeg
+		h.value = unknownSeg
 	}
 
-	return EnumHit{path: path, value: value}
+	return h
 }
 
-// enumValueShown reports whether an enum value may appear in a report.
+// enumClass is the character class of v: how it is written, never what
+// it says.
+func enumClass(v string) string {
+	if v == "" {
+		return "empty"
+	}
+	var lower, upper, digit, under bool
+	for i := range len(v) {
+		switch c := v[i]; {
+		case 'a' <= c && c <= 'z':
+			lower = true
+		case 'A' <= c && c <= 'Z':
+			upper = true
+		case '0' <= c && c <= '9':
+			digit = true
+		case c == '_':
+			under = true
+		default:
+			return "other"
+		}
+	}
+	first := v[0]
+	switch {
+	case !lower && !upper && !under && digit:
+		return "digits"
+	case under && !upper && lower:
+		return "snake_case"
+	case under && upper && !lower:
+		return "SCREAMING_SNAKE_CASE"
+	case under:
+		return "other"
+	case !upper:
+		return "lowercase"
+	case !lower:
+		return "UPPERCASE"
+	case 'a' <= first && first <= 'z':
+		return "camelCase"
+	case 'A' <= first && first <= 'Z':
+		return "PascalCase"
+	default:
+		return "other"
+	}
+}
+
+// enumValueShown reports whether an enum value may appear in the local
+// link and warn; the payload never carries it.
 // The rule keeps names such as "newCard" and leaves out anything that
 // looks like an id, a number or text. It is the one place the rule is
 // written: newEnumHit applies it, and the validator checks it.
@@ -131,6 +191,8 @@ type Report struct {
 	enum     bool
 	got      JSONType
 	value    string
+	length   int
+	class    string
 
 	// payload is the report's JSON, cut to maxPayload when the shapes
 	// allow it, with the depths of the shapes in it.
@@ -201,7 +263,7 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, s Seen, 
 		}
 	case UnknownValue:
 		rep.path, rep.expected, rep.enum = eh.path, String, true
-		rep.got, rep.value = String, eh.value
+		rep.got, rep.value, rep.length, rep.class = String, eh.value, eh.length, eh.class
 	case NewField:
 		rep.path, rep.expected, rep.got = fh.path, Object, fh.got
 	}
@@ -322,7 +384,17 @@ type wireExpected struct {
 	Type string `json:"type"`
 }
 
+// wireGot is the got part. For an unknown enum value it has the value's
+// class and length, never the value.
 type wireGot struct {
+	Class  string `json:"class,omitempty"`
+	Length *int   `json:"length,omitempty"`
+	Type   string `json:"type"`
+}
+
+// linkGot is the got part of the local link: the value itself, when it
+// is a plain word, in place of its class and length.
+type linkGot struct {
 	Type  string `json:"type"`
 	Value string `json:"value,omitempty"`
 }
@@ -379,7 +451,13 @@ func (rep *Report) wireExpected() wireExpected {
 }
 
 func (rep *Report) wireGot() wireGot {
-	return wireGot{Type: rep.got.String(), Value: rep.value}
+	g := wireGot{Type: rep.got.String()}
+	if rep.kind == UnknownValue {
+		n := rep.length
+		g.Class, g.Length = rep.class, &n
+	}
+
+	return g
 }
 
 // marshal is v as compact JSON, without escaping <, > and &, the way
