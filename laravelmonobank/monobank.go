@@ -20,7 +20,8 @@ import (
 )
 
 // ErrNotConfigured is wrapped by the error of an accessor whose client has
-// no credentials. The error names the variables to set.
+// no credentials, and of a webhook path helper whose route is not mounted.
+// The error names the variables to set.
 var ErrNotConfigured = errors.New("laravelmonobank: client not configured")
 
 // bankErrorStatus is the status of a request that failed with the bank's

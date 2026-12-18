@@ -1,0 +1,274 @@
+package laravelmonobank_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
+)
+
+// pathOf calls a path helper and fails the test on its error.
+func pathOf(t *testing.T, helper func() (laravelmonobank.WebhookPath, error)) laravelmonobank.WebhookPath {
+	t.Helper()
+	path, err := helper()
+	if err != nil {
+		t.Fatalf("the path helper failed: %v", err)
+	}
+
+	return path
+}
+
+// The helper returns the path the route is mounted at: a request to it
+// reaches the handler, and the same path with another secret gets 404.
+func TestThePersonalWebhookPathIsWhatTheRouteServes(t *testing.T) {
+	var r runs
+	client := webhookApp(t, &r, monobanktest.NewAcquiringWebhookSigner(t))
+	path := pathOf(t, laravelmonobank.From(client.Context()).PersonalWebhookPath)
+
+	if got := path.Reveal(); got != personalPath {
+		t.Errorf("Reveal: got %q, want %q", got, personalPath)
+	}
+	signed := map[string]string{"X-Key-Id": personalKeyID, "X-Sign": personalSign}
+	// The bank checks the address with a GET first.
+	client.Do(fromTheBank(http.MethodGet, path.Reveal(), "", nil)).AssertStatus(http.StatusOK)
+	client.Do(fromTheBank(http.MethodPost, path.Reveal(), personalBody, signed)).AssertStatus(http.StatusOK)
+	if got := r.count.Load(); got != 1 {
+		t.Errorf("OnEvent ran %d times, want 1", got)
+	}
+
+	for _, wrong := range []string{
+		path.Reveal() + "x",
+		strings.TrimSuffix(path.Reveal(), webhookSecret) + acquiringSecret,
+	} {
+		client.Do(fromTheBank(http.MethodPost, wrong, personalBody, signed)).AssertStatus(http.StatusNotFound)
+	}
+	if got := r.count.Load(); got != 1 {
+		t.Errorf("OnEvent ran %d times after wrong secrets, want 1", got)
+	}
+}
+
+func TestTheAcquiringWebhookPathIsWhatTheRouteServes(t *testing.T) {
+	var r runs
+	signer := monobanktest.NewAcquiringWebhookSigner(t)
+	client := webhookApp(t, &r, signer)
+	path := pathOf(t, laravelmonobank.From(client.Context()).AcquiringWebhookPath)
+
+	if got := path.Reveal(); got != acquiringPath {
+		t.Errorf("Reveal: got %q, want %q", got, acquiringPath)
+	}
+	signed := map[string]string{"X-Sign": signer.Sign(t, []byte(acquiringBody))}
+	client.Do(fromTheBank(http.MethodPost, path.Reveal(), acquiringBody, signed)).AssertStatus(http.StatusOK)
+	if got := r.count.Load(); got != 1 {
+		t.Errorf("OnEvent ran %d times, want 1", got)
+	}
+
+	for _, wrong := range []string{
+		path.Reveal() + "x",
+		strings.TrimSuffix(path.Reveal(), acquiringSecret) + webhookSecret,
+	} {
+		client.Do(fromTheBank(http.MethodPost, wrong, acquiringBody, signed)).AssertStatus(http.StatusNotFound)
+	}
+	if got := r.count.Load(); got != 1 {
+		t.Errorf("OnEvent ran %d times after wrong secrets, want 1", got)
+	}
+}
+
+// The path secret of a Config set in code is the one that is mounted and the
+// one the helper returns, not only one read from the environment.
+func TestTheWebhookPathFollowsTheSecretSetInCode(t *testing.T) {
+	const fromCode = "abcdefghijklmnopqrstuvwxyz012345"
+	client := newApp(t, map[string]string{"MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET": webhookSecret},
+		func(cfg *laravelmonobank.Config) {
+			cfg.ClientOptions = append(cfg.ClientOptions, bank(t, monobanktest.NewAcquiringWebhookSigner(t)).Option())
+			cfg.PersonalWebhook.OnEvent = onPersonal
+			cfg.PersonalWebhookPathSecret = fromCode
+		})
+	path := pathOf(t, laravelmonobank.From(client.Context()).PersonalWebhookPath)
+
+	if got, want := path.Reveal(), "/webhooks/monobank/personal/"+fromCode; got != want {
+		t.Errorf("Reveal: got %q, want %q", got, want)
+	}
+	client.Do(fromTheBank(http.MethodGet, path.Reveal(), "", nil)).AssertStatus(http.StatusOK)
+	client.Do(fromTheBank(http.MethodGet, personalPath, "", nil)).AssertStatus(http.StatusNotFound)
+}
+
+// scalarVerbs print the path alone, so the result is the masked path.
+var scalarVerbs = []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%10.3v", "%-40s", "%t"}
+
+func TestAWebhookPathMasksItself(t *testing.T) {
+	var r runs
+	client := webhookApp(t, &r, monobanktest.NewAcquiringWebhookSigner(t))
+	m := laravelmonobank.From(client.Context())
+
+	for _, tc := range []struct {
+		name   string
+		helper func() (laravelmonobank.WebhookPath, error)
+		secret string
+		want   string
+	}{
+		{"personal", m.PersonalWebhookPath, webhookSecret, "/webhooks/monobank/personal/***"},
+		{"acquiring", m.AcquiringWebhookPath, acquiringSecret, "/webhooks/monobank/acquiring/***"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := pathOf(t, tc.helper)
+
+			if got := path.String(); got != tc.want {
+				t.Errorf("String: got %q, want %q", got, tc.want)
+			}
+			if got := fmt.Sprint(path); got != tc.want {
+				t.Errorf("Sprint: got %q, want %q", got, tc.want)
+			}
+			if got := fmt.Sprint(&path); got != tc.want {
+				t.Errorf("Sprint of a pointer: got %q, want %q", got, tc.want)
+			}
+			for _, verb := range scalarVerbs {
+				for name, arg := range map[string]any{"value": path, "pointer": &path} {
+					if got := fmt.Sprintf(verb, arg); got != tc.want {
+						t.Errorf("Sprintf(%q, %s): got %q, want %q", verb, name, got, tc.want)
+					}
+				}
+			}
+
+			// Inside other values: a field, a slice and a map, and as an
+			// error argument.
+			holder := struct{ Path laravelmonobank.WebhookPath }{path}
+			var logged, loggedJSON strings.Builder
+			slog.New(slog.NewTextHandler(&logged, nil)).Info("set", "path", path, "ptr", &path, slog.Any("any", path))
+			slog.New(slog.NewJSONHandler(&loggedJSON, nil)).Info("set", "path", path, slog.Group("g", "path", path))
+			encoded, err := json.Marshal(holder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, shown := range map[string]string{
+				"struct field": fmt.Sprintf("%v %+v %#v", holder, holder, holder),
+				"slice":        fmt.Sprintf("%v %+v %#v", []laravelmonobank.WebhookPath{path}, []laravelmonobank.WebhookPath{path}, []laravelmonobank.WebhookPath{path}),
+				"map":          fmt.Sprintf("%v %+v %#v", map[string]laravelmonobank.WebhookPath{"k": path}, map[string]laravelmonobank.WebhookPath{"k": path}, map[string]laravelmonobank.WebhookPath{"k": path}),
+				"error":        fmt.Errorf("could not set %v: %w", path, errors.ErrUnsupported).Error(),
+				"slog text":    logged.String(),
+				"slog json":    loggedJSON.String(),
+				"json":         string(encoded),
+			} {
+				assertNotContains(t, shown, tc.secret)
+				if name != "json" {
+					assertContains(t, shown, tc.want)
+				}
+			}
+			if got := strings.Count(logged.String(), tc.want); got != 3 {
+				t.Errorf("the text log shows the masked path %d times, want 3: %s", got, logged.String())
+			}
+
+			// Reveal is the one way to the secret.
+			if got, want := path.Reveal(), strings.TrimSuffix(tc.want, "***")+tc.secret; got != want {
+				t.Errorf("Reveal: got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A method that returns the path in another way would be a second way out
+// for the secret: adding one has to be a decision, so this list fails.
+func TestAWebhookPathHasOnlyTheMaskingMethodsAndReveal(t *testing.T) {
+	// The pointer's method set holds the value's methods and the pointer's
+	// own.
+	typ := reflect.TypeFor[*laravelmonobank.WebhookPath]()
+	var got []string
+	for method := range typ.Methods() {
+		got = append(got, method.Name)
+	}
+	if want := []string{"Format", "LogValue", "Reveal", "String"}; !slices.Equal(got, want) {
+		t.Errorf("methods: got %v, want %v", got, want)
+	}
+	fields := typ.Elem()
+	if fields.NumField() != 2 {
+		t.Fatalf("fields: got %d, want 2", fields.NumField())
+	}
+	for field := range fields.Fields() {
+		if field.IsExported() {
+			t.Errorf("field %s is exported: the secret would be readable without Reveal", field.Name)
+		}
+	}
+}
+
+func TestTheZeroWebhookPathIsEmpty(t *testing.T) {
+	var path laravelmonobank.WebhookPath
+
+	if got := path.Reveal(); got != "" {
+		t.Errorf("Reveal: got %q", got)
+	}
+	if got := fmt.Sprintf("%v|%+v|%#v|%s", path, path, path, path); got != "|||" {
+		t.Errorf("printed: got %q, want empty values", got)
+	}
+}
+
+// A route that is not mounted has no path: the error names the variable and
+// the field, wraps ErrNotConfigured, and holds the value of no secret.
+func TestAnUnmountedRouteHasNoWebhookPath(t *testing.T) {
+	signer := monobanktest.NewAcquiringWebhookSigner(t)
+	srv := bank(t, signer)
+	onlyAcquiring := newApp(t, map[string]string{
+		"MONOBANK_ACQUIRING_TOKEN":               "merchant-token",
+		"MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET": acquiringSecret,
+	}, func(cfg *laravelmonobank.Config) {
+		cfg.ClientOptions = append(cfg.ClientOptions, srv.Option())
+		cfg.AcquiringWebhook.OnEvent = onAcquiring
+	})
+	onlyPersonal := newApp(t, map[string]string{
+		"MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET": webhookSecret,
+	}, func(cfg *laravelmonobank.Config) {
+		cfg.ClientOptions = append(cfg.ClientOptions, srv.Option())
+		cfg.PersonalWebhook.OnEvent = onPersonal
+	})
+	nothing := newApp(t, nil)
+
+	for _, tc := range []struct {
+		name     string
+		m        *laravelmonobank.Monobank
+		helper   func(*laravelmonobank.Monobank) (laravelmonobank.WebhookPath, error)
+		variable string
+		field    string
+		secrets  []string
+	}{
+		{"personal, only acquiring is mounted", laravelmonobank.From(onlyAcquiring.Context()),
+			(*laravelmonobank.Monobank).PersonalWebhookPath,
+			"MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET", "PersonalWebhook.OnEvent", []string{acquiringSecret}},
+		{"acquiring, only personal is mounted", laravelmonobank.From(onlyPersonal.Context()),
+			(*laravelmonobank.Monobank).AcquiringWebhookPath,
+			"MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET", "AcquiringWebhook.OnEvent", []string{webhookSecret}},
+		{"personal, nothing is mounted", laravelmonobank.From(nothing.Context()),
+			(*laravelmonobank.Monobank).PersonalWebhookPath,
+			"MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET", "PersonalWebhook.OnEvent", nil},
+		{"acquiring, nothing is mounted", laravelmonobank.From(nothing.Context()),
+			(*laravelmonobank.Monobank).AcquiringWebhookPath,
+			"MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET", "AcquiringWebhook.OnEvent", nil},
+		{"personal, before Register", laravelmonobank.New(),
+			(*laravelmonobank.Monobank).PersonalWebhookPath,
+			"MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET", "PersonalWebhook.OnEvent", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, err := tc.helper(tc.m)
+
+			if err == nil {
+				t.Fatalf("got the path %v, want an error", path)
+			}
+			if !errors.Is(err, laravelmonobank.ErrNotConfigured) {
+				t.Errorf("the error does not wrap ErrNotConfigured: %v", err)
+			}
+			assertContains(t, err.Error(), tc.variable)
+			assertContains(t, err.Error(), tc.field)
+			for _, secret := range tc.secrets {
+				assertNotContains(t, err.Error(), secret)
+			}
+			if got := path.Reveal(); got != "" {
+				t.Errorf("Reveal of the path next to an error: got %q, want empty", got)
+			}
+		})
+	}
+}
