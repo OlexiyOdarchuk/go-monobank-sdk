@@ -30,10 +30,20 @@ type other string
 
 const otherOne other = "one"
 
+type colorAlias = color
+
+const (
+	colorParen               = (color)("paren")
+	colorViaAlias colorAlias = "viaAlias"
+	colorParenLit color      = ("parenLit")
+)
+
+var colorVar = color("var")
+
 func TestMissingEnums(t *testing.T) {
 	pkg := reflect.TypeFor[color]().PkgPath()
 	reg := undoc.NewRegistry()
-	undoc.Enum(reg, colorRed, colorGreen, colorBlue, colorTyped, colorJoin)
+	undoc.Enum(reg, colorRed, colorGreen, colorBlue, colorTyped, colorJoin, colorParen, colorViaAlias, colorParenLit, colorVar)
 	got, err := MissingEnums(".", pkg, reg)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"colorJoin = (not a string literal)"}, got)
@@ -43,7 +53,8 @@ func TestMissingEnums(t *testing.T) {
 	got, err = MissingEnums(".", pkg, reg)
 	require.NoError(t, err)
 	assert.Equal(t, []string{`colorBlue = "blue"`, "colorGreen = \"green\"", "colorJoin = (not a string literal)",
-		`colorTyped = "typed"`}, got)
+		`colorParen = "paren"`, `colorParenLit = "parenLit"`, `colorTyped = "typed"`, `colorVar = "var"`,
+		`colorViaAlias = "viaAlias"`}, got)
 
 	// Types that are not registered are not checked.
 	assert.NotContains(t, got, `otherOne = "one"`)
