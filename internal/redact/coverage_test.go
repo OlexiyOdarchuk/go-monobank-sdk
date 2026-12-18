@@ -14,7 +14,7 @@ import (
 // data.
 var maskedPackages = []string{
 	"auth", "bank", "business", "acquiring", "openbanking", "installment", "corporate", "webhook",
-	"internal/undoc",
+	"internal/undoc", "undocumented",
 }
 
 type pkgTypes struct {
