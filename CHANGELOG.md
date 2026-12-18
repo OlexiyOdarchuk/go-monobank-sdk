@@ -9,6 +9,9 @@
 
 ### Added
 
+- **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
+  поведінку API monobank, а також тип `Report` і `Kind`. Поки що SDK нічого не виявляє й
+  нічого не надсилає: `Configure` лише зберігає налаштування.
 - **`laravelmonobank`: пакет для [Laravel Go](https://github.com/laravel/go-framework),
   окремий модуль `github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank` (Go 1.27).**
   `laravelmonobank.New()` у `laravel.Options.Packages` створює клієнти з
