@@ -22,8 +22,24 @@ func TestWindow(t *testing.T) {
 	if w.start != t0.Add(time.Hour) || w.count != 1 {
 		t.Fatalf("window %v %d", w.start, w.count)
 	}
-	if !w.take(t0, 3) {
+}
+
+func TestWindow_ClockGoesBack(t *testing.T) {
+	t0 := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	var w window
+	for range 3 {
+		if !w.take(t0, 3) {
+			t.Fatal("send refused")
+		}
+	}
+	// The window is full. Without a new window, a clock set back would
+	// keep it closed until the clock passes the old start plus an hour.
+	back := t0.Add(-time.Minute)
+	if !w.take(back, 3) {
 		t.Fatal("a clock that went back does not open a new window")
+	}
+	if w.start != back || w.count != 1 {
+		t.Fatalf("window %v %d", w.start, w.count)
 	}
 }
 
