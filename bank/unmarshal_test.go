@@ -219,3 +219,46 @@ func TestClientInfo_UnmarshalJSON_managedClientsAbsent(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"clientId":"c1","accounts":[],"jars":[]}`), &info))
 	assert.Nil(t, info.ManagedClients)
 }
+
+// specCardTypes is the corporate spec's Account.type enum (v261113),
+// in the spec's order. The personal spec's enum (v250818) is shorter:
+// black, white, platinum, iron, fop, yellow, eAid.
+var specCardTypes = []struct {
+	wire string
+	want CardType
+}{
+	{"black", Black},
+	{"white", White},
+	{"platinum", Platinum},
+	{"iron", Iron},
+	{"yellow", Yellow},
+	{"fop", FOP},
+	{"eAid", EAid},
+	{"rebuilding", Rebuilding},
+	{"atb", ATB},
+	{"madeInUkraine", MadeInUkraine},
+	{"diia", Diia},
+}
+
+// Every value of the spec's Account.type enum decodes into its
+// constant, and the constant keeps the exact wire spelling.
+func TestAccount_UnmarshalJSON_cardTypeSpecValues(t *testing.T) {
+	for _, tc := range specCardTypes {
+		t.Run(tc.wire, func(t *testing.T) {
+			in := []byte(`{"id":"a1","currencyCode":980,"balance":0,"creditLimit":0,"type":"` + tc.wire + `","iban":"UA1"}`)
+
+			var acc Account
+			require.NoError(t, json.Unmarshal(in, &acc))
+			assert.Equal(t, tc.want, acc.Type)
+			assert.Equal(t, tc.wire, string(tc.want))
+		})
+	}
+}
+
+// The bank may add account types later: an unknown value must still
+// decode, as the plain string it was sent as.
+func TestAccount_UnmarshalJSON_cardTypeUnknownDecodes(t *testing.T) {
+	var acc Account
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"a1","currencyCode":980,"type":"newProduct","iban":"UA1"}`), &acc))
+	assert.Equal(t, CardType("newProduct"), acc.Type)
+}

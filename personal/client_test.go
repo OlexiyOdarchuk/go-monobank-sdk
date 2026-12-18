@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 )
 
 func newTestClient(t *testing.T, h http.HandlerFunc) *Client {
@@ -40,6 +41,43 @@ func TestClientInfo_sendsToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "c1", out.ID)
 	assert.Equal(t, "Test", out.Name)
+}
+
+// The personal client decodes every value of the spec's account type
+// enum. The personal enum lists seven of them; the rest come from the
+// corporate enum and must decode too.
+func TestClientInfo_decodesCardTypes(t *testing.T) {
+	types := []struct {
+		wire string
+		want bank.CardType
+	}{
+		{"black", bank.Black},
+		{"white", bank.White},
+		{"platinum", bank.Platinum},
+		{"iron", bank.Iron},
+		{"yellow", bank.Yellow},
+		{"fop", bank.FOP},
+		{"eAid", bank.EAid},
+		{"rebuilding", bank.Rebuilding},
+		{"atb", bank.ATB},
+		{"madeInUkraine", bank.MadeInUkraine},
+		{"diia", bank.Diia},
+	}
+	accounts := make([]string, 0, len(types))
+	for i, tc := range types {
+		accounts = append(accounts, `{"id":"a`+strconv.Itoa(i)+`","sendId":"","currencyCode":980,"balance":0,"creditLimit":0,"maskedPan":[],"type":"`+tc.wire+`","iban":"UA1"}`)
+	}
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"clientId":"c1","name":"Test","accounts":[` + strings.Join(accounts, ",") + `]}`))
+	})
+
+	out, err := c.ClientInfo(context.Background())
+	require.NoError(t, err)
+	require.Len(t, out.Accounts, len(types))
+	for i, tc := range types {
+		assert.Equal(t, tc.want, out.Accounts[i].Type, tc.wire)
+		assert.Equal(t, tc.wire, string(out.Accounts[i].Type))
+	}
 }
 
 func TestTransactions(t *testing.T) {
