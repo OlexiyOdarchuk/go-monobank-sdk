@@ -65,7 +65,7 @@
   `OnError` отримує помилку з `webhook.ErrUnparsed`: причину й посилання на
   нову форму issue «Undocumented API behaviour»
   (`.github/ISSUE_TEMPLATE/undocumented.yml`, спільну з monobank-rs; вид
-  `unparsed`, місце `webhook:personal`) із заповненими полями. Саме
+  `unparsed`, місце `webhook:statement`) із заповненими полями. Саме
   нічого не надсилається. `Unparsed.Message`, `Report` і `IssueURL` дають
   той самий текст програмно. Звіт містить версію SDK, платформу й версію Go,
   причину й тіло, де всі значення замінені на їхній JSON-тип, а ключі

@@ -215,11 +215,11 @@ func TestUnparsed_ReportAndLink(t *testing.T) {
 	q := link.Query()
 	assert.ElementsMatch(t, []string{"template", "title", "sdk", "platform", "kind", "where", "reason", "shape"}, keys(q))
 	assert.Equal(t, "undocumented.yml", q.Get("template"))
-	assert.Equal(t, "Undocumented behaviour: unparsed webhook:personal (data.statementItem.amount)", q.Get("title"))
+	assert.Equal(t, "Undocumented behaviour: unparsed webhook:statement (data.statementItem.amount)", q.Get("title"))
 	assert.Equal(t, "go-monobank-sdk (devel)", q.Get("sdk"))
 	assert.Equal(t, runtime.GOOS+"/"+runtime.GOARCH+" "+runtime.Version(), q.Get("platform"))
 	assert.Equal(t, "unparsed", q.Get("kind"))
-	assert.Equal(t, "webhook:personal", q.Get("where"))
+	assert.Equal(t, "webhook:statement", q.Get("where"))
 	assert.Equal(t, u.Reason, q.Get("reason"))
 	shape := `{"type":"StatementItem","data":{"account":string,"statementItem":{"id":string,"amount":string,"hold":boolean}}}`
 	assert.Equal(t, shape, q.Get("shape"))
@@ -246,7 +246,7 @@ func TestUnparsed_ReportAndLink(t *testing.T) {
 	assert.Contains(t, nj.Report(), fmt.Sprintf("Shape (every value replaced by its JSON type; keys the SDK knows, "+
 		"and the value of \"type\" when it is a type the SDK knows, are kept; other keys are shown as \"?\"):\n"+
 		"The body is not JSON the SDK can decode: %d bytes.\n", len(nj.Body)))
-	assert.True(t, strings.Contains(nj.IssueURL(), "&title=Undocumented+behaviour%3A+unparsed+webhook%3Apersonal&"),
+	assert.True(t, strings.Contains(nj.IssueURL(), "&title=Undocumented+behaviour%3A+unparsed+webhook%3Astatement&"),
 		nj.IssueURL())
 
 	// Built by hand, without Reason: worked out from Body.
@@ -269,7 +269,7 @@ func TestUnparsed_ReportAndLink(t *testing.T) {
 	} {
 		lu, err := url.Parse(Unparsed{Body: []byte(body), Reason: reason}.IssueURL())
 		require.NoError(t, err)
-		assert.Equal(t, "Undocumented behaviour: unparsed webhook:personal"+want, lu.Query().Get("title"), reason)
+		assert.Equal(t, "Undocumented behaviour: unparsed webhook:statement"+want, lu.Query().Get("title"), reason)
 	}
 }
 

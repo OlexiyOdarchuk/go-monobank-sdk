@@ -727,7 +727,7 @@ Other useful sentinel errors:
   `ErrUnparsed` whose text is `Unparsed.Message()`: the reason and a link
   to a new issue in the SDK's repository with the report filled in
   (`Unparsed.Report()`: the SDK version, the platform and Go version, the
-  kind `unparsed`, the place `webhook:personal`, the reason, the body with
+  kind `unparsed`, the place `webhook:statement`, the reason, the body with
   JSON types in place of values; only keys the SDK knows and a known `type`
   are kept). Nothing is sent by itself. The link opens the repository's
   "Undocumented API behaviour" form (shared with monobank-rs) with its

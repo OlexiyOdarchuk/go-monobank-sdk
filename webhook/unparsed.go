@@ -47,10 +47,11 @@ const issueTemplate = "undocumented.yml"
 const issueTitle = "Undocumented behaviour: "
 
 // The kind and the place of the behaviour, in the vocabulary shared with
-// monobank-rs: a signed personal webhook event the SDK cannot read.
+// monobank-rs: a signed statement webhook event the SDK cannot read
+// (personal and corporate statement webhooks share "webhook:statement").
 const (
 	unparsedKind  = "unparsed"
-	unparsedWhere = "webhook:personal"
+	unparsedWhere = "webhook:statement"
 )
 
 // maxPath bounds the field path in the title.
@@ -102,7 +103,7 @@ func (u Unparsed) err() error {
 // Report is what [Unparsed.IssueURL] fills into the form, field by field,
 // so it can also be pasted into the form by hand: the title, the SDK
 // version, the platform and Go version, the kind ("unparsed") and place
-// ("webhook:personal"), the reason, and the event with every value
+// ("webhook:statement"), the reason, and the event with every value
 // replaced by its JSON type. Keys are kept only when they are JSON names
 // of the SDK's own types ([Response], [Data], [bank.Transaction]), in any
 // case of ASCII letters, as the decoder matches them; other keys are
@@ -114,7 +115,7 @@ func (u Unparsed) Report() string { return u.issue().report() }
 
 // IssueURL is a link to the SDK repository's form for undocumented API
 // behaviour, with the fields of [Unparsed.Report] filled in. The title is
-// "Undocumented behaviour: unparsed webhook:personal" and the field path,
+// "Undocumented behaviour: unparsed webhook:statement" and the field path,
 // never a value. It is under 6 KiB. Opening it sends nothing; read the report
 // before submitting the form.
 func (u Unparsed) IssueURL() string { return u.issue().link() }

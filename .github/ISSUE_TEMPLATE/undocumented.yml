@@ -35,8 +35,8 @@ body:
     id: where
     attributes:
       label: Where
-      description: Where the SDK saw it, such as webhook:personal.
-      placeholder: webhook:personal
+      description: Where the SDK saw it, such as webhook:statement.
+      placeholder: webhook:statement
     validations:
       required: true
   - type: textarea
