@@ -68,7 +68,7 @@ func FuzzReport(f *testing.F) {
 	f.Add([]byte(`[{"q":1}]}`), uint8(0x87), uint8(1), uint16(200), "x", "")
 
 	r := fuzzRegistry()
-	fuzzVocab := undoc.Vocab{Where: allowed, Names: r.NamesOf(append(fuzzRoots, reflect.TypeFor[clientInfo]())...)}
+	fuzzVocab := undoc.NewVocab(allowed, r, append(fuzzRoots, reflect.TypeFor[clientInfo]())...)
 	f.Fuzz(func(t *testing.T, body []byte, root, kind uint8, status uint16, value, hdr string) {
 		rt := fuzzRoots[int(root)%len(fuzzRoots)]
 		if root&0x80 != 0 {

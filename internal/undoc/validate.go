@@ -19,26 +19,27 @@ var ErrInvalid = errors.New("undoc: report outside the shared vocabulary")
 
 // Vocab is what a report may name besides the fixed lists: the where
 // values the report server accepts, and the JSON names of the SDK's own
-// models. Build it with [NewVocab].
+// models. Build it with [NewVocab]; its fields are unexported so that
+// nothing can widen it afterwards.
 type Vocab struct {
-	Where WhereSet
-	Names Names
+	where WhereSet
+	names Names
 }
 
 // NewVocab builds the vocabulary once, from the SDK's fixed list of
 // models. The names never come from a report's own body type: that type
 // may be the caller's model, and its names are not the SDK's to send.
 func NewVocab(where WhereSet, r *Registry, models ...reflect.Type) Vocab {
-	return Vocab{Where: where, Names: r.NamesOf(models...)}
+	return Vocab{where: where, names: r.NamesOf(models...)}
 }
 
 // Validate checks a payload against the vocabulary the report server
 // accepts, field by field, and refuses anything else: an unknown or
 // missing field, a string outside the fixed lists, a where outside
-// v.Where, a key or a path segment outside v.Names, a shape that is not
+// the vocabulary's where values, a key or a path segment outside its names, a shape that is not
 // names and types. A report that fails is never sent.
 func Validate(payload []byte, v Vocab) error {
-	allowed := v.Where
+	allowed := v.where
 	if len(payload) > maxPayload {
 		return invalid("payload", "longer than 16 KiB")
 	}
@@ -95,16 +96,16 @@ func Validate(payload []byte, v Vocab) error {
 	if verr := validSortedNames(top["options"], optionNames); verr != nil {
 		return invalid("options", verr.Error())
 	}
-	if verr := validRequest(top["request"], webhook, v.Names); verr != nil {
+	if verr := validRequest(top["request"], webhook, v.names); verr != nil {
 		return invalid("request", verr.Error())
 	}
 	if verr := validWebhook(top["webhook"], webhook, action); verr != nil {
 		return invalid("webhook", verr.Error())
 	}
-	if verr := validResponse(top["response"], webhook, v.Names); verr != nil {
+	if verr := validResponse(top["response"], webhook, v.names); verr != nil {
 		return invalid("response", verr.Error())
 	}
-	enum, err := validExpected(top["expected"], kind, v.Names)
+	enum, err := validExpected(top["expected"], kind, v.names)
 	if err != nil {
 		return invalid("expected", err.Error())
 	}

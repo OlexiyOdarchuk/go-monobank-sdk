@@ -76,3 +76,10 @@ var EnumClass = enumClass
 
 // Value is the value the hit keeps: the enum value, or "?".
 func (h EnumHit) Value() string { return h.value }
+
+// VocabOf is a vocabulary of the given parts, for tests that need one
+// [NewVocab] would not build.
+func VocabOf(where WhereSet, names Names) Vocab { return Vocab{where: where, names: names} }
+
+// Names are the vocabulary's names.
+func (v Vocab) Names() Names { return v.names }

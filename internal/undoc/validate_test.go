@@ -235,12 +235,12 @@ func TestValidate_RejectsEachField(t *testing.T) {
 	} {
 		require.ErrorIs(t, undoc.Validate(p, vocab), undoc.ErrInvalid)
 	}
-	require.ErrorIs(t, undoc.Validate(base, undoc.Vocab{Names: vocab.Names}), undoc.ErrInvalid)
-	require.ErrorIs(t, undoc.Validate(base, undoc.Vocab{
-		Where: undoc.NewWhereSet("GET /personal/statement/{account}/{from}/{to}"), Names: vocab.Names,
-	}), undoc.ErrInvalid)
+	require.ErrorIs(t, undoc.Validate(base, undoc.VocabOf(undoc.WhereSet{}, vocab.Names())), undoc.ErrInvalid)
+	require.ErrorIs(t, undoc.Validate(base, undoc.VocabOf(
+		undoc.NewWhereSet("GET /personal/statement/{account}/{from}/{to}"), vocab.Names(),
+	)), undoc.ErrInvalid)
 	// Names spelled otherwise than the models spell them.
-	require.ErrorIs(t, undoc.Validate(base, undoc.Vocab{Where: allowed}), undoc.ErrInvalid)
+	require.ErrorIs(t, undoc.Validate(base, undoc.VocabOf(allowed, undoc.Names{})), undoc.ErrInvalid)
 	m := decode(t, base)
 	sub(m, "expected")["path"] = "Accounts[].type"
 	require.ErrorIs(t, undoc.Validate(encode(t, m), vocab), undoc.ErrInvalid)

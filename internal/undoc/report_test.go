@@ -260,13 +260,13 @@ func TestNewVocab(t *testing.T) {
 	}
 	r := registry()
 	v := undoc.NewVocab(allowed, r, reflect.TypeFor[clientInfo]())
-	assert.Equal(t, r.NamesOf(reflect.TypeFor[clientInfo]()).List(), v.Names.List())
+	assert.Equal(t, r.NamesOf(reflect.TypeFor[clientInfo]()).List(), v.Names().List())
 
 	// Building a report from another model leaves the vocabulary as it was.
 	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200,
 		BodyType: reflect.TypeFor[own](), Body: []byte(`{"ownField":1}`)}
 	rep := r.Build(testEnv, undoc.Unparsed, whereClientInfo, undoc.ReturnedDecodeError, s, nil, nil)
-	assert.False(t, v.Names.Has("ownField"))
+	assert.False(t, v.Names().Has("ownField"))
 	require.ErrorIs(t, rep.Validate(v), undoc.ErrInvalid)
 }
 
@@ -442,7 +442,7 @@ func TestClampsAndCopies(t *testing.T) {
 }
 
 func TestUnlistedEndpoint(t *testing.T) {
-	all := undoc.Vocab{Where: undoc.NewWhereSet(undoc.UnlistedEndpoint.String()), Names: vocab.Names}
+	all := undoc.VocabOf(undoc.NewWhereSet(undoc.UnlistedEndpoint.String()), vocab.Names())
 	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 409, Body: []byte(`{"errCode":"x"}`)}
 	rep := registry().Build(testEnv, undoc.UnexpectedStatus, undoc.UnlistedEndpoint, undoc.ReturnedAPIError, s, nil, nil)
 	require.ErrorIs(t, rep.Validate(all), undoc.ErrInvalid, "never sent, even when listed")
