@@ -84,7 +84,7 @@ func Validate(payload []byte, v Vocab) error {
 	if !slices.Contains(kindActions[kind], action) {
 		return invalid("action", "not one for this kind")
 	}
-	if verr := validNames(top["options"], optionNames, true); verr != nil {
+	if verr := validSortedNames(top["options"], optionNames); verr != nil {
 		return invalid("options", verr.Error())
 	}
 	if verr := validRequest(top["request"], webhook, v.Names); verr != nil {
@@ -254,6 +254,19 @@ func validPlatform(raw json.RawMessage) error {
 	return nil
 }
 
+// validSortedNames checks a sorted array of distinct names from list.
+func validSortedNames(raw json.RawMessage, list []string) error {
+	if err := validNames(raw, list, false); err != nil {
+		return err
+	}
+	var names []string
+	if json.Unmarshal(raw, &names) != nil || !slices.IsSorted(names) {
+		return errors.New("names not sorted")
+	}
+
+	return nil
+}
+
 // validNames checks an array of distinct names from list, in the list's
 // order when ordered.
 func validNames(raw json.RawMessage, list []string, ordered bool) error {
@@ -304,7 +317,7 @@ func validRequest(raw json.RawMessage, webhook bool, names Names) error {
 	if err := validShape(m["body"], names); err != nil {
 		return fmt.Errorf("body: %w", err)
 	}
-	if _, err := integer(m["attempt"], 1, 100); err != nil {
+	if _, err := integer(m["attempt"], 1, maxAttempt); err != nil {
 		return fmt.Errorf("attempt: %w", err)
 	}
 
@@ -362,7 +375,7 @@ func validResponse(raw json.RawMessage, webhook bool, names Names) error {
 	if json.Unmarshal(m["headers"], &headers) != nil || !slices.IsSorted(headers) {
 		return errors.New("headers not sorted")
 	}
-	if _, err := integer(m["otherHeaders"], 0, 10000); err != nil {
+	if _, err := integer(m["otherHeaders"], 0, maxOtherHeaders); err != nil {
 		return fmt.Errorf("otherHeaders: %w", err)
 	}
 	for _, k := range []string{"rateLimitHeaders", "retryAfter", "bodyCut"} {

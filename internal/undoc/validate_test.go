@@ -97,7 +97,7 @@ func TestValidate_RejectsEachField(t *testing.T) {
 		{"where", set("where", "GET /personal/client-info ")},
 		{"options", set("options", []any{"proxy"})},
 		{"options", set("options", []any{"retry", "retry"})},
-		{"options", set("options", []any{"rate-limiter", "retry"})},
+		{"options", set("options", []any{"retry", "rate-limiter"})},
 		{"options", set("options", "retry")},
 		{"request", set("request", nil)},
 		{"request", in("request", "client", "monobank")},

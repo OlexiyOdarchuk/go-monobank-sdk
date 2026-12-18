@@ -18,6 +18,13 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
+// The counts a report gives are clamped to these, which the validator
+// accepts: a larger count says nothing more.
+const (
+	maxAttempt      = 100
+	maxOtherHeaders = 10000
+)
+
 // maxPayload bounds a report's JSON. The body shapes are cut to fit,
 // the response's first.
 const maxPayload = 16 << 10
@@ -266,11 +273,12 @@ func (r *Registry) NewField(where Where, action Action, s Seen, hit FieldHit) *R
 func (r *Registry) report(e env, kind Kind, where Where, action Action, s Seen, eh *EnumHit, fh *FieldHit) *Report {
 	rep := &Report{
 		kind: kind, where: where, action: action, env: e,
-		client: s.Client, options: s.Options, attempt: s.Attempt,
+		client: s.Client, options: s.Options, attempt: min(max(s.Attempt, 1), maxAttempt),
 		status: s.Status, answer: s.Answer,
 	}
 	rep.query = queryFacts(s.Query)
 	rep.contentType, rep.headers, rep.otherHeaders, rep.rateLimit, rep.retryAfter = headerFacts(s.Header)
+	rep.otherHeaders = min(rep.otherHeaders, maxOtherHeaders)
 	if s.RequestType != nil && len(s.RequestBody) > 0 {
 		if sh, ok, _ := bodyShape(s.RequestBody, r.schema(s.RequestType)); ok {
 			rep.reqBody = sh
@@ -517,8 +525,8 @@ func (rep *Report) Kind() Kind { return rep.kind }
 // Where is where the SDK saw it.
 func (rep *Report) Where() Where { return rep.where }
 
-// JSON is the payload. Callers must not change it.
-func (rep *Report) JSON() []byte { return rep.payload }
+// JSON is a copy of the payload.
+func (rep *Report) JSON() []byte { return bytes.Clone(rep.payload) }
 
 // Signature identifies the behaviour, the same for every process and
 // build that sees it: the hex sha256 of

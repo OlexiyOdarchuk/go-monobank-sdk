@@ -10,8 +10,8 @@
     "kind": "unparsed",
     "where": "GET /personal/statement/{account}/{from}/{to}",
     "options": [
-      "retry",
-      "rate-limiter"
+      "rate-limiter",
+      "retry"
     ],
     "request": {
       "client": "personal",

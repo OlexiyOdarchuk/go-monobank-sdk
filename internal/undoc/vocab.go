@@ -2,6 +2,7 @@ package undoc
 
 import (
 	"math/bits"
+	"slices"
 	"strings"
 )
 
@@ -220,7 +221,8 @@ var optionNames = []string{
 	"logger", "request-hook", "response-hook", "max-response-size", "user-agent",
 }
 
-// names lists the options that are set, in the order of the constants.
+// names lists the options that are set, sorted, as query and headers
+// are.
 func (o Options) names() []string {
 	out := make([]string, 0, bits.OnesCount16(uint16(o)))
 	for i, n := range optionNames {
@@ -228,6 +230,7 @@ func (o Options) names() []string {
 			out = append(out, n)
 		}
 	}
+	slices.Sort(out)
 
 	return out
 }

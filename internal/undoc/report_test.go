@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -398,4 +399,27 @@ func TestMapValueReason(t *testing.T) {
 	require.NoError(t, rep.Validate(vocab))
 	assert.Contains(t, rep.Reason(), "and a value in metadata was an integer where the SDK expects a string;")
 	assert.Contains(t, string(rep.JSON()), `"expected":{"path":"metadata","type":"string"},"got":{"type":"integer"}`)
+}
+
+func TestClampsAndCopies(t *testing.T) {
+	h := http.Header{}
+	for i := range 10050 {
+		h.Set("X-H-"+strconv.Itoa(i), "v")
+	}
+	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1000, Status: 200, Header: h,
+		Options: undoc.OptUserAgent | undoc.OptBaseURL | undoc.OptRetry}
+	rep := registry().Build(testEnv, undoc.UnexpectedStatus, whereClientInfo, undoc.ReturnedAPIError, s, nil, nil)
+	m := decode(t, rep.JSON())
+	assert.Equal(t, json.Number("100"), sub(m, "request")["attempt"])
+	assert.Equal(t, json.Number("10000"), sub(m, "response")["otherHeaders"])
+	assert.Equal(t, []any{"base-url", "retry", "user-agent"}, m["options"])
+
+	s.Attempt = 0
+	rep = registry().Build(testEnv, undoc.UnexpectedStatus, whereClientInfo, undoc.ReturnedAPIError, s, nil, nil)
+	assert.Equal(t, json.Number("1"), sub(decode(t, rep.JSON()), "request")["attempt"])
+
+	// The payload cannot be changed through JSON.
+	b := rep.JSON()
+	b[0] = 'x'
+	assert.Equal(t, byte('{'), rep.JSON()[0])
 }

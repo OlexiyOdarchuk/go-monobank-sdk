@@ -10,8 +10,8 @@
     "kind": "unknown-value",
     "where": "GET /personal/client-info",
     "options": [
-      "retry",
-      "rate-limiter"
+      "rate-limiter",
+      "retry"
     ],
     "request": {
       "client": "personal",
