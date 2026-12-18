@@ -1,0 +1,270 @@
+package undoc
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"reflect"
+	"strconv"
+	"strings"
+)
+
+// Path is the path of a field: the SDK's JSON names joined by ".", with
+// "[]" for an element of an array and "?" for a key the SDK does not
+// know. It is built only from a model's schema, never from a body's
+// keys.
+type Path struct{ segs []string }
+
+const (
+	elemSeg    = "[]"
+	unknownSeg = "?"
+)
+
+func (p Path) with(seg string) Path {
+	segs := make([]string, len(p.segs), len(p.segs)+1)
+	copy(segs, p.segs)
+
+	return Path{append(segs, seg)}
+}
+
+// String is the path as a report writes it, such as "accounts[].type";
+// "" is the body itself.
+func (p Path) String() string {
+	var b strings.Builder
+	for i, s := range p.segs {
+		if i > 0 && s != elemSeg {
+			b.WriteByte('.')
+		}
+		b.WriteString(s)
+	}
+
+	return b.String()
+}
+
+// Mismatch is the first field of a body that does not decode into the
+// model, by its path, the JSON type the model expects there and the
+// type that came. It holds no value from the body.
+type Mismatch struct {
+	path     Path
+	expected JSONType
+	got      JSONType
+	enum     bool
+	// inMap says the mismatch is inside a value of the map at path: the
+	// path stops at the map, as its keys are data.
+	inMap bool
+}
+
+// Path is where the mismatch is.
+func (m Mismatch) Path() Path { return m.path }
+
+// Text says what the mismatch is, for example
+// "data.statementItem.amount: expected an integer, got a string". It is
+// the text webhook.Unparsed.Reason has always had.
+func (m Mismatch) Text() string {
+	path := m.path.String()
+	if path == "" {
+		path = "body"
+	}
+
+	if m.inMap {
+		path += ": a value in the map"
+	}
+
+	return path + ": expected " + m.expected.article() + ", got " + m.gotText()
+}
+
+// gotText names the type that came. For a number where an integer was
+// expected it says why it does not fit, without its digits.
+func (m Mismatch) gotText() string {
+	if m.got != Integer && m.got != Number {
+		return m.got.article()
+	}
+	switch {
+	case m.expected != Integer:
+		return "a number"
+	case m.got == Number:
+		return "a number with a fraction or an exponent"
+	default:
+		return "an integer out of range"
+	}
+}
+
+// Mismatch finds the first field of raw, a valid JSON document, that
+// does not decode into t: fields are visited in the order the model
+// declares them, elements of an array in order. The types come from the
+// model and from the first byte of each value, never from the decoder's
+// error, which can quote a value. A field inside a map's value ends the
+// path at the map, as the map's keys are data, and is marked as inside
+// it. ok is false when raw decodes, and when raw is longer than the
+// shape writer reads: the walk decodes each field again, so it is
+// bounded the same way.
+func (r *Registry) Mismatch(raw []byte, t reflect.Type) (m Mismatch, ok bool) {
+	if len(raw) > maxScan {
+		return Mismatch{}, false
+	}
+
+	return mismatch(raw, r.schema(t), Path{})
+}
+
+func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
+	switch n.kind {
+	case structNode:
+		switch firstByte(raw) {
+		case '{':
+		case 'n':
+			return Mismatch{}, false // null leaves the struct as it is
+		default:
+			return at(path, n, raw), true
+		}
+		for _, f := range n.fields {
+			sub := member(raw, f.name)
+			if sub == nil {
+				continue
+			}
+			if m, ok := mismatch(sub, f.node, path.with(f.name)); ok {
+				return m, true
+			}
+		}
+
+		return Mismatch{}, false
+	case listNode:
+		switch firstByte(raw) {
+		case '[':
+		case 'n':
+			return Mismatch{}, false
+		default:
+			return at(path, n, raw), true
+		}
+		var found Mismatch
+		hit := false
+		each(raw, func(v json.RawMessage) bool {
+			found, hit = mismatch(v, n.elem, path.with(elemSeg))
+
+			return !hit
+		})
+
+		return found, hit
+	case mapNode:
+		switch firstByte(raw) {
+		case '{':
+		case 'n':
+			return Mismatch{}, false
+		default:
+			return at(path, n, raw), true
+		}
+		var found Mismatch
+		hit := false
+		each(raw, func(v json.RawMessage) bool {
+			if m, ok := mismatch(v, n.elem, Path{}); ok {
+				m.path, m.inMap = path, true
+				found, hit = m, true
+			}
+
+			return !hit
+		})
+
+		return found, hit
+	case opaqueNode:
+		return Mismatch{}, false
+	default:
+		if n.quoted && decodesQuoted(raw, n.typ) || !n.quoted && decodes(raw, n.typ) {
+			return Mismatch{}, false
+		}
+
+		return at(path, n, raw), true
+	}
+}
+
+// decodesQuoted reports whether raw decodes into a field of type t with
+// the ",string" option.
+func decodesQuoted(raw []byte, t reflect.Type) bool {
+	st := reflect.StructOf([]reflect.StructField{{Name: "V", Type: t, Tag: `json:"v,string"`}})
+	obj := append(append([]byte(`{"v":`), raw...), '}')
+
+	return json.Unmarshal(obj, reflect.New(st).Interface()) == nil
+}
+
+func at(path Path, n *node, raw []byte) Mismatch {
+	return Mismatch{path: path, expected: n.jt, got: typeOf(raw), enum: n.enum}
+}
+
+func decodes(raw []byte, t reflect.Type) bool {
+	return json.Unmarshal(raw, reflect.New(t).Interface()) == nil
+}
+
+// each calls f with each element of the array, or each value of the
+// object, raw, in order, until f returns false.
+func each(raw []byte, f func(json.RawMessage) bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil {
+		return
+	}
+	object := firstByte(raw) == '{'
+	for dec.More() {
+		if object {
+			if _, err := dec.Token(); err != nil {
+				return
+			}
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil || !f(v) {
+			return
+		}
+	}
+}
+
+// typeOf is the JSON type of the valid JSON value raw. A number is an
+// integer when it has neither a fraction nor an exponent.
+func typeOf(raw []byte) JSONType {
+	raw = bytes.TrimLeft(raw, " \t\r\n")
+	switch firstByte(raw) {
+	case '"':
+		return String
+	case '{':
+		return Object
+	case '[':
+		return Array
+	case 't', 'f':
+		return Bool
+	case 'n':
+		return Null
+	case 0:
+		return 0
+	}
+	if bytes.ContainsAny(bytes.TrimRight(raw, " \t\r\n"), ".eE") {
+		return Number
+	}
+
+	return Integer
+}
+
+// member is the value of key name in the object obj as the decoder would
+// take it (a case-insensitive match, the last of repeated keys), or nil
+// when there is none.
+func member(obj []byte, name string) json.RawMessage {
+	st := reflect.StructOf([]reflect.StructField{{
+		Name: "V",
+		Type: reflect.TypeFor[json.RawMessage](),
+		Tag:  reflect.StructTag(`json:` + strconv.Quote(name)),
+	}})
+	v := reflect.New(st)
+	if json.Unmarshal(obj, v.Interface()) != nil {
+		return nil
+	}
+	raw, _ := v.Elem().Field(0).Interface().(json.RawMessage)
+
+	return raw
+}
+
+func firstByte(raw []byte) byte {
+	raw = bytes.TrimLeft(raw, " \t\r\n")
+	if len(raw) == 0 {
+		return 0
+	}
+
+	return raw[0]
+}
+
+// isEOF reports whether err ends a well-formed stream.
+func isEOF(err error) bool { return errors.Is(err, io.EOF) }

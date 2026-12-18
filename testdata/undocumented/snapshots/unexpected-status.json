@@ -1,0 +1,69 @@
+{
+  "payload": {
+    "v": 1,
+    "sdk": "go-monobank-sdk 2.4.0",
+    "platform": {
+      "os": "linux",
+      "arch": "amd64"
+    },
+    "date": "2026-12-18",
+    "kind": "unexpected-status",
+    "where": "POST /api/merchant/invoice/create",
+    "options": [
+      "http-client",
+      "logger"
+    ],
+    "request": {
+      "client": "acquiring",
+      "query": [],
+      "body": {
+        "amount": "integer",
+        "ccy": "integer",
+        "merchantPaymInfo": {
+          "reference": "string",
+          "destination": "string"
+        },
+        "metadata": {
+          "?": "string"
+        }
+      },
+      "attempt": 1
+    },
+    "webhook": null,
+    "response": {
+      "status": 409,
+      "contentType": "application/json",
+      "headers": [
+        "Content-Type",
+        "X-Request-Id"
+      ],
+      "otherHeaders": 0,
+      "rateLimitHeaders": false,
+      "retryAfter": false,
+      "body": {
+        "?": "string"
+      },
+      "bodyCut": false
+    },
+    "expected": {
+      "path": "",
+      "type": "object"
+    },
+    "got": {
+      "type": "object"
+    },
+    "action": "returned-api-error"
+  },
+  "signature": "31651cfaedba30a4f669be48f60134f2336234f28e9f1ad1ef8d18c6359dc022",
+  "issue": {
+    "kind": "unexpected-status",
+    "platform": "linux/amd64 go1.26.2",
+    "reason": "POST /api/merchant/invoice/create answered 409, a status or an error body the SDK does not expect; returned an API error.",
+    "sdk": "go-monobank-sdk 2.4.0",
+    "shape": "{\n  \"request\": {\"client\":\"acquiring\",\"query\":[],\"body\":{\"amount\":\"integer\",\"ccy\":\"integer\",\"merchantPaymInfo\":{\"reference\":\"string\",\"destination\":\"string\"},\"metadata\":{\"?\":\"string\"}},\"attempt\":1},\n  \"response\": {\"status\":409,\"contentType\":\"application/json\",\"headers\":[\"Content-Type\",\"X-Request-Id\"],\"otherHeaders\":0,\"rateLimitHeaders\":false,\"retryAfter\":false,\"body\":{\"?\":\"string\"},\"bodyCut\":false},\n  \"expected\": {\"path\":\"\",\"type\":\"object\"},\n  \"got\": {\"type\":\"object\"}\n}",
+    "template": "undocumented.yml",
+    "title": "Undocumented behaviour: unexpected-status POST /api/merchant/invoice/create",
+    "where": "POST /api/merchant/invoice/create"
+  },
+  "warn": "monobank did something this SDK does not describe: POST /api/merchant/invoice/create answered 409, a status or an error body the SDK does not expect; returned an API error. Report it here, nothing has been sent: https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/new?kind=unexpected-status&platform=linux%2Famd64+go1.26.2&reason=POST+%2Fapi%2Fmerchant%2Finvoice%2Fcreate+answered+409%2C+a+status+or+an+error+body+the+SDK+does+not+expect%3B+returned+an+API+error.&sdk=go-monobank-sdk+2.4.0&shape=%7B%0A++%22request%22%3A+%7B%22client%22%3A%22acquiring%22%2C%22query%22%3A%5B%5D%2C%22body%22%3A%7B%22amount%22%3A%22integer%22%2C%22ccy%22%3A%22integer%22%2C%22merchantPaymInfo%22%3A%7B%22reference%22%3A%22string%22%2C%22destination%22%3A%22string%22%7D%2C%22metadata%22%3A%7B%22%3F%22%3A%22string%22%7D%7D%2C%22attempt%22%3A1%7D%2C%0A++%22response%22%3A+%7B%22status%22%3A409%2C%22contentType%22%3A%22application%2Fjson%22%2C%22headers%22%3A%5B%22Content-Type%22%2C%22X-Request-Id%22%5D%2C%22otherHeaders%22%3A0%2C%22rateLimitHeaders%22%3Afalse%2C%22retryAfter%22%3Afalse%2C%22body%22%3A%7B%22%3F%22%3A%22string%22%7D%2C%22bodyCut%22%3Afalse%7D%2C%0A++%22expected%22%3A+%7B%22path%22%3A%22%22%2C%22type%22%3A%22object%22%7D%2C%0A++%22got%22%3A+%7B%22type%22%3A%22object%22%7D%0A%7D&template=undocumented.yml&title=Undocumented+behaviour%3A+unexpected-status+POST+%2Fapi%2Fmerchant%2Finvoice%2Fcreate&where=POST+%2Fapi%2Fmerchant%2Finvoice%2Fcreate. To send such reports automatically (names and types only, no values), see https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/README.en.md#undocumented-behaviour-reports."
+}
