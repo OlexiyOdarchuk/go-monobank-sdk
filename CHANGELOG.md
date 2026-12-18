@@ -84,6 +84,13 @@
 
 ### Changed
 
+- **Увага: `acquiring` перевіряє суму до відправки в решті викликів, що рухають гроші
+  (#171).** `PaymentDirect`, `SyncPayment`, `WalletPayment`, `SubscriptionCreate`,
+  `POSTransactionCancel` і `POSTransactionCancelWithResponse` на суму 0 чи відʼємну
+  повертають `acquiring.ErrInvalidAmount` і нічого не надсилають: документація не
+  надає нулю на цих endpoint-ах жодного змісту. `SubscriptionEdit` відкидає відʼємний
+  `RefundAmount`; нуль, як і раніше, не потрапляє в запит і означає «без повернення».
+
 - **Увага: `acquiring.SyncPaymentRequest.MerchantPaymInfo` має тип
   `*acquiring.SyncMerchantPaymInfo` замість `*acquiring.MerchantPaymInfo`.**
   Специфікація `invoice/sync-payment` (ReDoc-сторінка й прихований
