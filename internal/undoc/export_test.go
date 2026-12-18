@@ -1,0 +1,52 @@
+package undoc
+
+// Test hooks: the endpoint table and the walks that make hits come
+// later, so tests build these parts directly.
+
+var (
+	Endpoint       = endpoint
+	NewEnumHit     = newEnumHit
+	NewFieldHit    = newFieldHit
+	EnumValueShown = enumValueShown
+)
+
+const MaxPayload = maxPayload
+
+// PathOf is a path of the given segments.
+func PathOf(segs ...string) Path { return Path{segs} }
+
+// Env is a fixed build and day for reproducible reports.
+type Env struct{ Version, OS, Arch, GoVersion, Date string }
+
+// Build makes a report as the exported builders do, with a fixed Env.
+func (r *Registry) Build(e Env, kind Kind, where Where, action Action, s Seen, eh *EnumHit, fh *FieldHit) *Report {
+	return r.report(env{version: e.Version, goos: e.OS, goarch: e.Arch, goVersion: e.GoVersion, date: e.Date},
+		kind, where, action, s, eh, fh)
+}
+
+// Types are the expected and the got types of a report.
+func (rep *Report) Types() (expected, got JSONType) { return rep.expected, rep.got }
+
+// Vocabulary is every fixed string a payload may hold.
+func Vocabulary() []string {
+	var out []string
+	out = append(out, kindNames[1:]...)
+	out = append(out, actionNames[1:]...)
+	out = append(out, clientNames[1:]...)
+	out = append(out, optionNames...)
+	out = append(out, headerNames...)
+	out = append(out, contentTypes...)
+	out = append(out, otherContentType, "valid")
+	out = append(out, queryNames...)
+	out = append(out, knownOS...)
+	out = append(out, knownArch...)
+	out = append(out, "v", "sdk", "platform", "os", "arch", "date", "kind", "where", "options", "request",
+		"client", "query", "body", "attempt", "webhook", "signature", "answer", "response", "status",
+		"contentType", "headers", "otherHeaders", "rateLimitHeaders", "retryAfter", "bodyCut", "expected",
+		"path", "type", "enum", "got", "value", "action")
+
+	return out
+}
+
+// ParseTypes reads a type or a union of types.
+func ParseTypes(s string) (JSONType, bool) { return parseTypes(s) }
