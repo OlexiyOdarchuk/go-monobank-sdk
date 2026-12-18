@@ -83,19 +83,21 @@ store. The installment client checks the signature, so the route needs
 `cfg.InstallmentCallback.Client`). In a callback, match `order_id` against the orders the
 application created and read the state with `OrderState`: on
 `WAITING_FOR_STORE_CONFIRM` hand over the goods once per `order_id`, then call
-`ConfirmOrder`, and if it fails, check the order again. The handler has no deduper, and
-the spec does not say whether the bank sends a callback again after an error:
-deduplicate in `OnEvent` by `order_id`, `state` and `order_sub_state`, recording the key
-in the same transaction as the work or deleting it when the work fails (otherwise a
-repeated callback gets 200 without being handled), and poll `OrderState` for an order whose callback did not arrive
-or failed.
+`ConfirmOrder`, and if it fails, check the order again. The handler gets an in-memory
+deduper keyed by `order_id|state|order_sub_state`, as the other routes do; an `OnEvent`
+error releases the key, since otherwise a repeated callback would get 200 without being
+handled. It is not a protection against a replayed request: the signature covers no
+time, so read the state with `OrderState` before acting. The spec does not say whether
+the bank sends a callback again after an error: poll `OrderState` for an order whose
+callback did not arrive or failed.
 
 In an acquiring event, match `invoiceId` against the invoices the application created,
 and check that the amount and currency are the ones of that invoice.
 
 The bank gets 200 for a handled event or a repeat, 401 for a missing or wrong signature,
-and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one is used,
-so a repeat after a restart can run `OnEvent` again. With
+and 500 when `OnEvent` failed. Without a deduper of your own, an in-memory one of 1024 keys
+is used, so a repeat after a restart, or after its key was evicted as the oldest, can run
+`OnEvent` again. With
 `MONOBANK_ACQUIRING_TEST_TOKEN` set and `APP_ENV=production`, the app starts and logs a
 warning; so it does when `MONOBANK_INSTALLMENT_STORE_ID` and `MONOBANK_INSTALLMENT_SECRET`
 are a test store published in the installment spec (sandbox or stage).

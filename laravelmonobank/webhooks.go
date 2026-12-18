@@ -127,7 +127,8 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 
 // buildInstallmentCallback builds the handler of the installment route when
 // cfg.InstallmentCallback.OnEvent is set. It checks callbacks with the
-// package's installment client unless the application set its own.
+// package's installment client unless the application set its own, and
+// gives the handler an in-memory deduper unless the application set one.
 func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 	opts := cfg.InstallmentCallback
 	if opts.OnEvent == nil {
@@ -139,6 +140,9 @@ func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 				"and the route checks each callback with that store's secret", envInstallmentStoreID, envInstallmentSecret)
 		}
 		opts.Client = m.installment
+	}
+	if opts.Dedup == nil && opts.DedupContext == nil && opts.DedupClaim == nil {
+		opts.Dedup = installment.NewMemoryDeduper(dedupCapacity)
 	}
 	handler, err := installment.NewCallbackHandler(opts)
 	if err != nil {

@@ -190,10 +190,16 @@ is set) with 200 without checking it.
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
 with the store's secret, so it needs no key cache: it checks the `signature` header with
 `Client.VerifyCallback`, parses the body with `ParseCallback` and passes it to `OnEvent`.
-It has no deduper and serializes callbacks by `order_id` within the process; `OnEvent`
-gets the same detached context, bounded by `EventTimeout`. The spec documents neither a
-timeout for the answer nor redelivery after an error, so the godoc points to polling
-`OrderState` for a callback that did not arrive or failed.
+It serializes callbacks by `order_id` within the process, and `OnEvent` gets the same
+detached context, bounded by `EventTimeout`. A deduper is optional, with the same three
+kinds and answers as in `acquiring` (`Dedup`, `DedupContext`, `DedupClaim`); the package
+has its own copies of the types, as `webhook` and `acquiring` do. The key is
+`order_id|state|order_sub_state` (`DedupKey`, the key of monobank-rs), built from the
+parsed callback after its signature verified. The signature covers no time, so the deduper
+does not stop a replayed callback; the godoc says to read `OrderState` before acting.
+The spec documents neither a timeout for the answer nor redelivery after an error, so the
+godoc points to polling `OrderState` for a callback that did not arrive or failed.
+`laravelmonobank` gives the route an in-memory deduper unless the application sets one.
 
 A signature is answered 401 only after it failed against a key fetched after the request
 arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check runs when
