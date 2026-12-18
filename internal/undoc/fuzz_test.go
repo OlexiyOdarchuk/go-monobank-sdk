@@ -64,10 +64,15 @@ func FuzzReport(f *testing.F) {
 	f.Add([]byte(`{"errCode":"x"}`), uint8(3), uint8(2), uint16(409), "UA21", "X-Rate-Limit-Remaining")
 	f.Add([]byte(`not json`), uint8(9), uint8(3), uint16(500), "IvanPetrenko", "Retry-After")
 	f.Add([]byte(`{"dict":{"a":{"children":[{"own":{}}]}}}`), uint8(7), uint8(3), uint16(201), "x", "Server")
+	f.Add([]byte(`[{"q":1}]}`), uint8(0x87), uint8(1), uint16(200), "x", "")
 
 	r := fuzzRegistry()
 	f.Fuzz(func(t *testing.T, body []byte, root, kind uint8, status uint16, value, hdr string) {
 		rt := fuzzRoots[int(root)%len(fuzzRoots)]
+		if root&0x80 != 0 {
+			// Longer than the shape writer reads, cut inside a value.
+			body = append([]byte(`{"name":"`+strings.Repeat("a", undoc.MaxScan)+`","x":`), body...)
+		}
 		k := undoc.Kind(kind%4 + 1)
 		where, action := whereClientInfo, undoc.ReturnedDecodeError
 		if status%3 == 0 {

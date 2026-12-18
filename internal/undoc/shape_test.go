@@ -99,6 +99,23 @@ func TestShape(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, cut)
 	assert.Equal(t, `{"children":[{"name":"string"}]}`, got)
+
+	// Cut inside the first key's value, or inside the first element: what
+	// has no type yet is left out.
+	pad := strings.Repeat("a", undoc.MaxScan+1000)
+	for body, want := range map[string]string{
+		`{"name":"` + pad + `"}`:                  `{}`,
+		`{"zz":[{"q":"` + pad + `"}]}`:            `{"?":[{}]}`,
+		`[{"children":["` + pad + `"]}]`:          `[{"?":[]}]`,
+		`["` + pad + `"]`:                         `[]`,
+		`"` + pad + `"`:                           `null`,
+		`{"name":"a","children":[{"name":"` + pad: `{"name":"string","children":[{}]}`,
+	} {
+		got, ok, cut := r.Shape(typ, []byte(body))
+		require.True(t, ok)
+		assert.True(t, cut)
+		assert.Equal(t, want, got)
+	}
 }
 
 func TestNames(t *testing.T) {

@@ -12,7 +12,10 @@ var (
 	EnumValueShown = enumValueShown
 )
 
-const MaxPayload = maxPayload
+const (
+	MaxPayload = maxPayload
+	MaxScan    = maxScan
+)
 
 // PathOf is a path of the given segments.
 func PathOf(segs ...string) Path { return Path{segs} }

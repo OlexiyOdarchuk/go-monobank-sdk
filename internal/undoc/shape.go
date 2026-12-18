@@ -198,18 +198,25 @@ func (s *shape) depth() int {
 // appendJSON writes the shape as JSON: a type string for a value of one
 // scalar type or of several types, an object or an array for one of
 // those types. Below maxDepth levels an object or an array is written
-// as its type alone. A nil shape is null.
+// as its type alone. A nil shape, or one the reader stopped in before
+// it saw any type, is null. Members and elements without a type are
+// left out: the reader stopped inside them.
 func (s *shape) appendJSON(b []byte, maxDepth int) []byte {
-	if s == nil {
+	if s == nil || s.types == 0 {
 		return append(b, "null"...)
 	}
 	switch {
 	case s.types == Object && maxDepth > 0:
 		b = append(b, '{')
-		for i, f := range s.fields {
-			if i > 0 {
+		first := true
+		for _, f := range s.fields {
+			if f.val.types == 0 {
+				continue
+			}
+			if !first {
 				b = append(b, ',')
 			}
+			first = false
 			b = strconv.AppendQuote(b, f.name)
 			b = append(b, ':')
 			b = f.val.appendJSON(b, maxDepth-1)
