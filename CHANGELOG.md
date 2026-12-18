@@ -47,11 +47,47 @@
   читайте стан через `OrderState`. `laravelmonobank` дає маршруту Покупки частинами
   дедуплікатор у пам'яті, коли застосунок не задав свого, як для personal і
   еквайрингу. Інтерфейс `installment.API` не змінився.
+- **`laravelmonobank`: `Monobank.PersonalWebhookPath` і
+  `Monobank.AcquiringWebhookPath` повертають шлях вебхука з налаштованого секрету**
+  (для `personal.Client.SetWebHook` і `WebHookURL` рахунку; хост додає застосунок).
+  Результат, `WebhookPath`, `fmt` і текстовий обробник `slog` друкують із `***` замість
+  секрету, зокрема в полі іншої структури й у тексті помилки, а JSON-обробник `slog`
+  друкує для нього всередині структури порожній об'єкт; секрет лежить за вказівником,
+  тож там, де `fmt` не може викликати методи, він друкує адресу, а не секрет. Програма, що читає
+  поля через reflection, секрет усе ж прочитає. Справжній шлях віддає лише `Reveal()`.
+  Коли маршрут не змонтовано, помилка з `ErrNotConfigured` називає змінну й не містить
+  значень. Документація (`doc.go`, обидва README) уточнює відповіді на хибний секрет
+  (404 з тим самим тілом, 405 із `Allow` на метод, якого маршрут не має, 200 із
+  `Allow` на `OPTIONS`; коли в застосунку є запасний маршрут, 404 на `GET` із хибним
+  секретом теж показує існування префікса) і додає до місць, де видно повну адресу, звіти про помилки для
+  стороннього сервісу та рядки журналу, що пишуться під час запиту.
 - **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
   рахунками, які створив застосунок, і перевірте суму й валюту.**
+- **`bank.Rebuilding`, `bank.ATB` і `bank.MadeInUkraine`: решта значень `Account.type`
+  з корпоративної специфікації (#203).** Enum типу рахунку в специфікації v261113:
+  `black`, `white`, `platinum`, `iron`, `yellow`, `fop`, `eAid`, `rebuilding`, `atb`,
+  `madeInUkraine`, `diia`; у `bank.CardType` бракувало `rebuilding`, `atb` і
+  `madeInUkraine` (значення `"rebuilding"`, `"atb"`, `"madeInUkraine"`). Тип лишається
+  рядковим, тож нове значення банку й далі декодується. В enum особистої специфікації
+  (v250818) цих значень немає, як і `diia`.
 
 ### Changed
 
+- **Увага: `acquiring.SyncPaymentRequest.MerchantPaymInfo` має тип
+  `*acquiring.SyncMerchantPaymInfo` замість `*acquiring.MerchantPaymInfo`.**
+  Специфікація `invoice/sync-payment` (ReDoc-сторінка й прихований
+  машиночитний текст сторінки payment-direct на monobank.ua/api-docs) дає в
+  `merchantPaymInfo` лише `reference` і `destination`, а `*MerchantPaymInfo`
+  дозволяв надіслати ще кошик, знижки, коментар, пошту покупця й `metadata`,
+  яких цей запит не описує. Новий `SyncMerchantPaymInfo` має тільки
+  `Reference` і `Destination`. Що змінити в коді: замість `&acquiring.MerchantPaymInfo{Reference: …, Destination: …}`
+  у `SyncPaymentRequest` писати `&acquiring.SyncMerchantPaymInfo{Reference: …,
+  Destination: …}`, а решту полів (`BasketOrder`, `Discounts`, `Comment`,
+  `CustomerEmails`, `Metadata`) з цього запиту прибрати. Для `CreateInvoice`,
+  `PaymentDirect` і `WalletPayment` тип не змінився. Підпис
+  `Client.SyncPayment` і інтерфейс `API` ті самі. Разом із цим `SyncPayment`
+  більше не повертає `ErrTestMode` для клієнта в `ModeTest`: перевіряти
+  split-рядки кошика в цьому запиті нема в чому.
 - **`acquiring.Client.DeleteCard` і `corporate.Client.SignatureCancel`
   надсилаються один раз, без автоматичних повторів,** зокрема з
   `monobank.WithUnsafeRetries`. Раніше `WithRetry` повторював їх як

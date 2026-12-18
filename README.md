@@ -793,7 +793,7 @@ errors.Is(err, acquiring.ErrTestMode) // true, запит не надсилав�
 | Виклик | Чому | Як дозволити |
 |---|---|---|
 | `SplitReceivers`, `SplitReceiverByID` | за повідомленнями розробників, split на тестовому токені не вимикається, і кожен наступний рахунок вимагає `basketOrder` | `acquiring.WithSplitOnTestToken()`, з токеном, якого не шкода |
-| `CreateInvoice`, `PaymentDirect`, `SyncPayment`, `WalletPayment` з `SplitReceiverID` у будь-якому рядку кошика | те саме | те саме |
+| `CreateInvoice`, `PaymentDirect`, `WalletPayment` з `SplitReceiverID` у будь-якому рядку кошика | те саме | те саме |
 | `Receipt` | monobank не підтримує квитанції з тестовим токеном | ніяк; замокайте через `monobanktest` або перевірте на бойовому токені |
 
 Звичайні рахунки, зокрема з `basketOrder` без split, надсилаються. Режим

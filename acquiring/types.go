@@ -658,14 +658,27 @@ type GooglePayPayload struct {
 	Cryptogram   string `json:"cryptogram,omitempty"`
 }
 
+// SyncMerchantPaymInfo is the order information of a [SyncPaymentRequest].
+// The sync-payment spec lists only these two fields of merchantPaymInfo,
+// unlike the invoice, payment-direct and wallet/payment requests, which
+// take the whole [MerchantPaymInfo]. A type with just the two keeps a
+// basket or an email from being sent to an endpoint that has no place
+// for them.
+type SyncMerchantPaymInfo struct {
+	// Reference is the order or receipt number of the merchant.
+	Reference string `json:"reference,omitempty"`
+	// Destination is the purpose of the payment, set by the merchant.
+	Destination string `json:"destination,omitempty"`
+}
+
 // SyncPaymentRequest is the body of POST /api/merchant/invoice/sync-payment.
 type SyncPaymentRequest struct {
-	Amount           int64             `json:"amount"`
-	Currency         currency.Code     `json:"ccy"`
-	MerchantPaymInfo *MerchantPaymInfo `json:"merchantPaymInfo,omitempty"`
-	CardData         *SyncCardData     `json:"cardData,omitempty"`
-	ApplePay         *ApplePayPayload  `json:"applePay,omitempty"`
-	GooglePay        *GooglePayPayload `json:"googlePay,omitempty"`
+	Amount           int64                 `json:"amount"`
+	Currency         currency.Code         `json:"ccy"`
+	MerchantPaymInfo *SyncMerchantPaymInfo `json:"merchantPaymInfo,omitempty"`
+	CardData         *SyncCardData         `json:"cardData,omitempty"`
+	ApplePay         *ApplePayPayload      `json:"applePay,omitempty"`
+	GooglePay        *GooglePayPayload     `json:"googlePay,omitempty"`
 }
 
 // SyncPaymentResponse mirrors InvoiceStatusResponse for the sync-payment case.

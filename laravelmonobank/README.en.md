@@ -42,12 +42,37 @@ API middleware), handled by the SDK's handler:
 A valid signature says an event comes from monobank, not that it is meant for you, so
 the last path segment of the personal and acquiring webhooks is a secret of at least 32 letters, digits, `-` or `_`
 (`openssl rand -hex 32`). An `OnEvent` without its secret, or a secret without its
-`OnEvent`, stops the start. A wrong secret gets 404, as a path no route has. The routes
-are registered with a `{secret}` parameter, so `route:list`, a route conflict at startup
-and the trace's route name show `{secret}`, not the secret. The full address still
-appears in Laravel's request log (at debug level outside local development), in a
-trace's `url.path` and in the platform's access logs: keep them private. Build the
-address with `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)`.
+`OnEvent`, stops the start. Any wrong secret gets 404 with the same body. A method the
+route does not have gets 405 with an `Allow` header, and `OPTIONS` gets 200 with one;
+both show only that the prefix exists. When the application has a fallback route, a
+`GET` to any other unknown path gets the fallback's answer, so the 404 for a `GET` with a
+wrong secret shows that the prefix exists too. The routes are registered with a
+`{secret}` parameter, so `route:list`, a route conflict at startup and the trace's route
+name show `{secret}`, not the secret. The full address still appears in Laravel's request log (at debug level
+outside local development), in a trace's `url.path`, in the platform's access logs, in
+error reports sent to a third-party service and in log lines written while a request is
+handled: keep all of them as private as `.env`.
+
+`laravelmonobank.From(ctx).PersonalWebhookPath()` and `AcquiringWebhookPath()` return the
+path to give to the bank for `personal.Client.SetWebHook` or an invoice's `WebHookURL`,
+as a `laravelmonobank.WebhookPath`. `fmt` and `slog`'s text handler print it with `***`
+instead of the secret, also inside another struct and in an error's text; `slog`'s JSON
+handler prints an empty object for it inside a struct. Where `fmt` cannot call methods
+(an unexported field, a wrong verb) it prints a pointer's address, not the secret. A program that reads fields through reflection can still read the secret, so
+keep the result out of dumps. Only `Reveal()` returns the real path. You add the host.
+When the route is not mounted, the error wraps `ErrNotConfigured` and names the
+variable:
+
+```go
+path, err := laravelmonobank.From(ctx).PersonalWebhookPath()
+if err != nil {
+	return err
+}
+err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
+```
+
+`urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)` builds the whole address
+with the host.
 
 The installment callback route is mounted when `cfg.InstallmentCallback.OnEvent` is set;
 give its address as an order's `result_callback`

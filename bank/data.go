@@ -477,6 +477,18 @@ const (
 	FOP      CardType = "fop" // FOP (card for sole proprietors)
 	Yellow   CardType = "yellow"
 	EAid     CardType = "eAid" // єПідтримка
+	// Rebuilding is in the account type enum of the corporate spec; the
+	// personal spec's enum does not list it. The spec does not say
+	// what the product is.
+	Rebuilding CardType = "rebuilding"
+	// ATB is in the account type enum of the corporate spec; the
+	// personal spec's enum does not list it. The spec does not say
+	// what the product is.
+	ATB CardType = "atb"
+	// MadeInUkraine is in the account type enum of the corporate spec;
+	// the personal spec's enum does not list it. The spec does not say
+	// what the product is.
+	MadeInUkraine CardType = "madeInUkraine"
 	// Diia (Дія.Картка) is in the account type enum of the corporate
 	// spec; the personal spec's enum does not list it.
 	Diia CardType = "diia"
