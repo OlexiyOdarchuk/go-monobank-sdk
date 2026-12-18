@@ -756,6 +756,15 @@
 
 ### Fixed
 
+- **`jar.Client.ByLongID` і `ByShortID` не повертають банку за відповідь 200, у якій
+  `errCode` не рядок (#216).** `errCode` числом чи повторений ключ
+  (`{"errCode":"TMR","errCode":1,"jarId":"x"}`) раніше проходили як успіх: перевірка
+  `errCode` падала на типі, і тіло декодувалось як банка. Тепер це помилка
+  `jar: errCode is not a string: …` з `*jar.APIError` (статус 200, порожній `ErrCode`:
+  код невідомий, сире тіло в `Body`, значення поля в тексті помилки немає). Це не
+  `jar.ErrRateLimited` і не `jar.ErrNotFound`, навіть коли повторений ключ починався з
+  `TMR`; так само для будь-якого статусу. `errCode: null` помилкою не є, як і
+  `errCode: ""`: це «коду немає». Тіло без `errCode` декодується, як і раніше.
 - **`corporate.ErrInvalidCallback` і `corporate.ErrInsecureCallback`
   повертаються зі сталим текстом.** `errors.Is` працює як раніше.
 
