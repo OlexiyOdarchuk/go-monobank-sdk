@@ -151,12 +151,14 @@ type WebhookHandlerOptions struct {
 	// so Mono delivers the body again later, by when the holder has
 	// completed or released it or its lease has run out. A Claim error
 	// or an unknown state → 500 without OnEvent. After ClaimAcquired,
-	// an OnEvent error (or panic) releases the key and answers 500; a
-	// success completes it and answers 200. A failed Complete is
-	// reported to OnError, still answered 200, and remembered in memory
-	// as for DedupContext; until the lease runs out other replicas see
-	// the key as busy. A failed Release is reported to OnError; the key
-	// is then busy until its lease runs out.
+	// an OnEvent error releases the key and answers 500; a panic
+	// releases the key and then propagates as a panic of the handler
+	// (net/http aborts the connection, no answer is sent); a success
+	// completes it and answers 200. A failed Complete is reported to
+	// OnError, still answered 200, and remembered in memory as for
+	// DedupContext; until the lease runs out other replicas see the key
+	// as busy. A failed Release is reported to OnError; the key is then
+	// busy until its lease runs out.
 	DedupClaim ClaimDeduper
 
 	// MaxAge, when > 0, rejects payloads whose modifiedDate is older
