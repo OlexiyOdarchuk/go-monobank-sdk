@@ -13,11 +13,12 @@ import (
 func ExampleNewHandler() {
 	// bank.Client implements webhook.KeyProvider via /bank/sync.
 	keys := bank.New()
-	// A random string that only you and the bank know. The address given
-	// to personal.Client.SetWebHook ends with it.
-	secret := os.Getenv("MONO_WEBHOOK_SECRET")
+	// The last segment of the webhook address given to
+	// personal.Client.SetWebHook: at least 32 letters, digits, "-" or "_"
+	// that only you and the bank know (openssl rand -hex 32).
+	secret := os.Getenv("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
 	if len(secret) < 32 {
-		log.Fatal("set MONO_WEBHOOK_SECRET to at least 32 random characters")
+		log.Fatal("set MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET to at least 32 letters, digits, - or _")
 	}
 
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{

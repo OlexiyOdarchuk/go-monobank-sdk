@@ -145,10 +145,11 @@ import (
 
 func main() {
     keys := bank.New() // KeyProvider — fetches /bank/sync public key and caches it
-    // A random string only you and the bank know: openssl rand -hex 32
-    secret := os.Getenv("MONO_WEBHOOK_SECRET")
+    // The last segment of the webhook address: at least 32 letters, digits, "-"
+    // or "_" that only you and the bank know: openssl rand -hex 32
+    secret := os.Getenv("MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
     if len(secret) < 32 {
-        log.Fatal("set MONO_WEBHOOK_SECRET")
+        log.Fatal("set MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET")
     }
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
@@ -1025,8 +1026,8 @@ Runnable programs in [`examples/`](examples/):
 | `examples/webhook` | HTTP server with ECDSA verification + dedup |
 
 Each one runs as `go run ./examples/<name>` with the matching env
-(`MONO_TOKEN`, `MONO_WEBHOOK_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
-`LONG_JAR_ID`, etc.).
+(`MONO_TOKEN`, `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_ACQUIRING_TOKEN`,
+`CHAST_STORE_ID`+`CHAST_SECRET`, `LONG_JAR_ID`, etc.).
 
 ## Documentation
 
