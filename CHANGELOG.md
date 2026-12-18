@@ -36,6 +36,17 @@
   `MONOBANK_INSTALLMENT_SECRET`, без них застосунок не стартує. Коли ці змінні —
   тестовий магазин зі специфікації (sandbox чи stage), а `APP_ENV=production`,
   застосунок стартує й пише попередження.
+- **`installment.CallbackHandler`: необов'язковий дедуплікатор (#198).** Нові поля
+  `CallbackHandlerOptions.Dedup`, `DedupContext` і `DedupClaim` з тими самими
+  відповідями, що в `acquiring`, і власні типи пакета: `Deduper`, `ContextDeduper`,
+  `ClaimDeduper`, `ClaimState` (`ClaimAcquired`, `ClaimDone`, `ClaimBusy`),
+  `NewMemoryDeduper` / `MemoryDeduper`, `DedupKey`, `ErrDedupConflict`. Ключ —
+  `order_id|state|order_sub_state`, як у monobank-rs. Повторний callback отримує 200
+  без `OnEvent`; помилка чи паніка `OnEvent` звільняє ключ, щоб повтор відпрацював.
+  Це не захист від повтору чужого запиту: підпис не покриває часу, тож перед дією
+  читайте стан через `OrderState`. `laravelmonobank` дає маршруту Покупки частинами
+  дедуплікатор у пам'яті, коли застосунок не задав свого, як для personal і
+  еквайрингу. Інтерфейс `installment.API` не змінився.
 - **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
   рахунками, які створив застосунок, і перевірте суму й валюту.**
 

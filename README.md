@@ -370,10 +370,15 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
 `installment.NewCallbackHandler`: він обмежує розмір тіла, перевіряє підпис на
 сирому тілі, розбирає callback і передає його в `OnEvent` (помилка → 500, інакше
 200). Callback-и одного `order_id` обробляються по одному, а `ctx` в `OnEvent` не
-скасовується, коли банк розриває з'єднання (межа — `EventTimeout`, 30 с). Дедуплікатора
-в обробнику немає: ключ `order_id` + `state` + `order_sub_state` записуйте в тій самій
-транзакції, що й роботу, або видаляйте, коли робота не вдалася, інакше повторний
-callback отримає 200 без обробки. Callback — лише підказка: прочитайте стан через
+скасовується, коли банк розриває з'єднання (межа — `EventTimeout`, 30 с). Дедуплікатор
+необов'язковий: `Dedup`, `DedupContext` або `DedupClaim`, як в еквайрингу, з ключем
+`order_id|state|order_sub_state` (`installment.DedupKey`). Повторний callback отримує
+200 без `OnEvent`; помилка чи паніка `OnEvent` звільняє ключ, бо ключ, що лишився
+записаним після збою, відповів би на повторний callback 200 без обробки. Без
+дедуплікатора записуйте цей ключ у тій самій транзакції, що й роботу, або видаляйте,
+коли робота не вдалася. Дедуплікатор не захищає від повтору чужого запиту: підпис не
+покриває часу, а дедуплікатор у пам'яті забуває ключі після перезапуску. Callback —
+лише підказка: прочитайте стан через
 `OrderState`, на `WAITING_FOR_STORE_CONFIRM` видайте товар (один раз на `order_id`) і
 тоді викличте `ConfirmOrder`, як у схемі зі специфікації. Якщо `ConfirmOrder` повернув
 помилку, перевірте замовлення через `OrderState` ще раз. Замовлення, callback якого не
@@ -385,6 +390,7 @@ h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
     OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
         return orders.QueueCheck(ctx, info.OrderID) // ваша черга
     },
+    Dedup: installment.NewMemoryDeduper(1024), // або постійний DedupContext/DedupClaim
 })
 if err != nil { return err }
 http.Handle("POST /api/chast/cb", h)
