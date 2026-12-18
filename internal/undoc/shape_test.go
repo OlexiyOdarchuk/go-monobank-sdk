@@ -261,3 +261,14 @@ func TestCollectFollowsEncodingJSON(t *testing.T) {
 		assert.False(t, ok, body)
 	}
 }
+
+// The mismatch walk reads no more than the shape writer.
+func TestMismatchBounded(t *testing.T) {
+	r := registry()
+	long := []byte(`[{"amount":"x","comment":"` + strings.Repeat("a", undoc.MaxScan) + `"}]`)
+	_, ok := r.Mismatch(long, reflect.TypeFor[[]statementItem]())
+	assert.False(t, ok)
+	m, ok := r.Mismatch([]byte(`[{"amount":"x"}]`), reflect.TypeFor[[]statementItem]())
+	require.True(t, ok)
+	assert.Equal(t, "[].amount", m.Path().String())
+}

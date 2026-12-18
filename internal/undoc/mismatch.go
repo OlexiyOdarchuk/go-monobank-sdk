@@ -96,8 +96,14 @@ func (m Mismatch) gotText() string {
 // model and from the first byte of each value, never from the decoder's
 // error, which can quote a value. A field inside a map's value ends the
 // path at the map, as the map's keys are data, and is marked as inside
-// it. ok is false when raw decodes.
+// it. ok is false when raw decodes, and when raw is longer than the
+// shape writer reads: the walk decodes each field again, so it is
+// bounded the same way.
 func (r *Registry) Mismatch(raw []byte, t reflect.Type) (m Mismatch, ok bool) {
+	if len(raw) > maxScan {
+		return Mismatch{}, false
+	}
+
 	return mismatch(raw, r.schema(t), Path{})
 }
 

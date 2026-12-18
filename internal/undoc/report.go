@@ -289,7 +289,7 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, s Seen, 
 	switch kind {
 	case Unparsed:
 		rep.expected = root.jt
-		if json.Valid(s.Body) {
+		if len(s.Body) <= maxScan && json.Valid(s.Body) {
 			if m, ok := mismatch(s.Body, root, Path{}); ok {
 				rep.path, rep.expected, rep.got, rep.enum, rep.inMap = m.path, m.expected, m.got, m.enum, m.inMap
 			}
