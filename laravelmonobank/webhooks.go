@@ -23,6 +23,10 @@ import (
 // personal.Client.SetWebHook or an invoice's WebHookURL:
 //
 //	url, err := urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)
+//
+// [Monobank.PersonalWebhookPath] and [Monobank.AcquiringWebhookPath] return
+// the path alone, from the configured secret and with the secret masked in
+// logs.
 const (
 	PersonalWebhookRoute  = "monobank.webhooks.personal"
 	AcquiringWebhookRoute = "monobank.webhooks.acquiring"

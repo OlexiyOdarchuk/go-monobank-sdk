@@ -39,13 +39,30 @@
 //
 // A valid signature says that an event comes from monobank, not that it is
 // meant for this application, so a webhook lives at an address that cannot
-// be guessed. A wrong secret is answered 404, as a path no route has. The
-// routes are registered with a {secret} parameter, so route:list, a route
-// conflict at startup and the trace's route name show {secret}, not the
-// secret. The full address still appears in Laravel's request log (at debug
-// level outside local development), in the url.path of a trace and in the
-// platform's access logs: keep them private. [PersonalWebhookRoute] and
-// [AcquiringWebhookRoute] build the address with urls.Route and the secret.
+// be guessed. Any wrong segment is answered 404 with the same body. A method
+// the route does not have gets 405 with an Allow header, which shows only
+// that the prefix exists. The headers of the answer to a wrong secret may
+// differ from those of the answer to an unknown path. The routes are
+// registered with a {secret} parameter, so route:list, a route conflict at
+// startup and the trace's route name show {secret}, not the secret. The full
+// address still appears in Laravel's request log (at debug level outside
+// local development), in the url.path of a trace, in the platform's access
+// logs, in error reports sent to a third-party service and in log lines
+// written while a request is handled: keep all of them as private as .env.
+//
+// [Monobank.PersonalWebhookPath] and [Monobank.AcquiringWebhookPath] return
+// the path to give to the bank, as a [WebhookPath] that shows *** instead of
+// the secret in String, fmt and slog. [WebhookPath.Reveal] returns the real
+// path, for the bank only; the application adds the host:
+//
+//	path, err := laravelmonobank.From(ctx).PersonalWebhookPath()
+//	if err != nil {
+//		return err // the route is not mounted: the error names the variable
+//	}
+//	err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
+//
+// [PersonalWebhookRoute] and [AcquiringWebhookRoute] build the whole address
+// with urls.Route and the secret.
 //
 // Setting InstallmentCallback.OnEvent mounts POST
 // /webhooks/monobank/installment, handled by installment.CallbackHandler;
