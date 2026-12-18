@@ -475,7 +475,9 @@ func unparsedReason(body []byte) string {
 // JSON.
 func mismatch(raw []byte, t reflect.Type, path string) (string, bool) {
 	if !descends(t) {
-		if json.Unmarshal(raw, reflect.New(t).Interface()) == nil {
+		// The structs that hold these fields read null as unset, even
+		// where the field's own type (epoch.Seconds) would refuse it.
+		if firstByte(raw) == 'n' || json.Unmarshal(raw, reflect.New(t).Interface()) == nil {
 			return "", false
 		}
 

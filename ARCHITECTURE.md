@@ -113,7 +113,9 @@ window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a
 an order the corporate spec says not to rely on, so a full page moves `to` to its oldest
 row by `time`, and repeats of that one second are dropped by id. When a full page lies
 within one second, the rest of that second cannot be fetched, and the drain stops with
-`bank.ErrStatementOverflow` rather than lose rows without saying so. An open-ended `to` is
+`bank.ErrStatementOverflow` rather than lose rows without saying so. A row without a time
+(`time` missing or `null`, read as the zero time) cannot be placed in the window, so it
+stops the drain with an error too. An open-ended `to` is
 fixed when a call, or each range over an iterator, starts. The `personal` helpers also
 wait between their own requests, because the bank allows one statement call a minute.
 

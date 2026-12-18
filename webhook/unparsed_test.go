@@ -52,6 +52,8 @@ func TestUnparsedReason(t *testing.T) {
 		item(`"amount":5,"amount":"x"`): "data.statementItem.amount: expected an integer, got a string",
 		// The first broken field in the order of the SDK's fields.
 		item(`"balance":"x","amount":"y"`): "data.statementItem.amount: expected an integer, got a string",
+		// A null time is read as unset, so it is not the broken field.
+		item(`"time":null,"amount":"y"`): "data.statementItem.amount: expected an integer, got a string",
 	} {
 		_, err := Parse([]byte(body))
 		require.Error(t, err, body)
@@ -377,6 +379,27 @@ func TestHandler_Unparsed(t *testing.T) {
 		require.NotNil(t, got)
 		assert.Equal(t, broken, string(got.Body))
 		assert.Equal(t, "data.statementItem.amount: expected an integer, got a string", got.Reason)
+	})
+
+	t.Run("a null time is read, not unparsed", func(t *testing.T) {
+		var got *Response
+		h := newRelayHandler(t, Options{
+			OnUnparsed: func(context.Context, *Unparsed) error {
+				t.Error("OnUnparsed called")
+
+				return nil
+			},
+			OnEvent: func(_ context.Context, r *Response) error {
+				got = r
+
+				return nil
+			},
+		})
+		body := `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"tx","time":null,"amount":-100}}}`
+		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, body)))
+		require.NotNil(t, got)
+		assert.Equal(t, "tx", got.Data.Transaction.ID)
+		assert.True(t, got.Data.Transaction.Time.IsZero())
 	})
 
 	t.Run("the callback fails", func(t *testing.T) {
