@@ -86,6 +86,11 @@ var (
 		"webhook:statement", "webhook:acquiring", "webhook:installment", "webhook:business")
 )
 
+// vocab is the test models' names and where values, as the SDK's own
+// list would be.
+var vocab = undoc.Vocab{Where: allowed, Names: registry().NamesOf(reflect.TypeFor[clientInfo](),
+	reflect.TypeFor[[]statementItem](), reflect.TypeFor[invoiceRequest](), reflect.TypeFor[event](), reflect.TypeFor[tree]())}
+
 func registry() *undoc.Registry {
 	r := undoc.NewRegistry()
 	undoc.Enum(r, accountBlack, accountWhite)
@@ -163,7 +168,7 @@ type snapshot struct {
 func TestSnapshots(t *testing.T) {
 	for kind, rep := range snapshotReports() {
 		t.Run(kind, func(t *testing.T) {
-			require.NoError(t, rep.Validate(allowed))
+			require.NoError(t, rep.Validate(vocab))
 			assert.Equal(t, kind, rep.Kind().String())
 			link, err := url.Parse(rep.IssueURL())
 			require.NoError(t, err)
@@ -215,6 +220,38 @@ func TestSignature(t *testing.T) {
 	assert.NotEqual(t, rep.Signature(), reps["new-field"].Signature())
 }
 
+// A model of the caller's own, with names the SDK does not have, gives
+// a report that does not validate against the SDK's names.
+func TestCallersOwnModel(t *testing.T) {
+	type secret struct {
+		SecretField string `json:"secretField"`
+		Amount      int64  `json:"amount"`
+	}
+	s := undoc.Seen{
+		Client: undoc.ClientPersonal, Attempt: 1, Status: 200,
+		BodyType: reflect.TypeFor[secret](), Body: []byte(`{"secretField":"x","amount":"y"}`),
+	}
+	r := registry()
+	rep := r.Build(testEnv, undoc.Unparsed, whereClientInfo, undoc.ReturnedDecodeError, s, nil, nil)
+	err := rep.Validate(vocab)
+	require.ErrorIs(t, err, undoc.ErrInvalid)
+	assert.Contains(t, err.Error(), "response")
+
+	s.BodyType = reflect.TypeFor[struct {
+		Nested secret `json:"secretNested"`
+	}]()
+	s.Body = []byte(`{"secretNested":{"amount":"y"}}`)
+	rep = r.Build(testEnv, undoc.Unparsed, whereClientInfo, undoc.ReturnedDecodeError, s, nil, nil)
+	err = rep.Validate(vocab)
+	require.ErrorIs(t, err, undoc.ErrInvalid)
+	assert.Contains(t, err.Error(), "response")
+	m := decode(t, rep.JSON())
+	sub(m, "response")["body"] = nil
+	err = undoc.Validate(encode(t, m), vocab)
+	require.ErrorIs(t, err, undoc.ErrInvalid)
+	assert.Contains(t, err.Error(), "expected", "the path secretNested.amount is not the SDK's")
+}
+
 func TestWebhookReport(t *testing.T) {
 	r := registry()
 	s := undoc.Seen{
@@ -225,7 +262,7 @@ func TestWebhookReport(t *testing.T) {
 			`{"id":"x","amount":-1.5,"counterIban":"UA213223130000026007233566001"}}}`),
 	}
 	rep := r.Build(testEnv, undoc.Unparsed, undoc.WebhookStatement, undoc.Answered200ToOnUnparsed, s, nil, nil)
-	require.NoError(t, rep.Validate(allowed))
+	require.NoError(t, rep.Validate(vocab))
 	var p map[string]any
 	require.NoError(t, json.Unmarshal(rep.JSON(), &p))
 	assert.Nil(t, p["request"])
@@ -241,13 +278,13 @@ func TestWebhookReport(t *testing.T) {
 	// the report does not validate.
 	s.Body = []byte("<html>Петренко Іван</html>")
 	rep = r.Build(testEnv, undoc.Unparsed, undoc.WebhookStatement, undoc.Answered200ToOnUnparsed, s, nil, nil)
-	require.ErrorIs(t, rep.Validate(allowed), undoc.ErrInvalid)
+	require.ErrorIs(t, rep.Validate(vocab), undoc.ErrInvalid)
 	assert.Contains(t, rep.Warn(), "the body is not JSON the SDK can read")
 
 	// A response action at a webhook, or the other way round, is refused.
 	s.Body = []byte(`{"type":"StatementItem","data":{"statementItem":{"amount":"x"}}}`)
 	require.ErrorIs(t, r.Build(testEnv, undoc.Unparsed, undoc.WebhookStatement, undoc.ReturnedDecodeError, s, nil, nil).
-		Validate(allowed), undoc.ErrInvalid)
+		Validate(vocab), undoc.ErrInvalid)
 }
 
 // A devel build gives the warn and the link, but never a report that
@@ -258,7 +295,7 @@ func TestDevelVersionIsNotSent(t *testing.T) {
 	hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), "newCard")
 	rep := registry().Build(e, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown,
 		undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}, &hit, nil)
-	err := rep.Validate(allowed)
+	err := rep.Validate(vocab)
 	require.ErrorIs(t, err, undoc.ErrInvalid)
 	assert.Contains(t, err.Error(), "sdk")
 	assert.Contains(t, rep.IssueURL(), "sdk=go-monobank-sdk+%28devel%29")
@@ -287,7 +324,7 @@ func TestLinkAndPayloadBounds(t *testing.T) {
 	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200, BodyType: big, Body: []byte(body.String())}
 	rep := registry().Build(testEnv, undoc.UnexpectedStatus, whereClientInfo, undoc.ReturnedAPIError, s, nil, nil)
 	assert.LessOrEqual(t, len(rep.JSON()), undoc.MaxPayload)
-	require.NoError(t, rep.Validate(allowed))
+	require.NoError(t, rep.Validate(vocab))
 	var p struct {
 		Response struct {
 			BodyCut bool `json:"bodyCut"`
@@ -344,7 +381,7 @@ func TestVersion(t *testing.T) {
 		e := testEnv
 		e.Version = v
 		rep := registry().Build(e, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, s, &hit, nil)
-		assert.Equal(t, ok, rep.Validate(allowed) == nil, v)
+		assert.Equal(t, ok, rep.Validate(vocab) == nil, v)
 		link, err := url.Parse(rep.IssueURL())
 		require.NoError(t, err)
 		assert.Equal(t, "go-monobank-sdk "+strings.TrimPrefix(v, "v"), link.Query().Get("sdk"))

@@ -16,12 +16,21 @@ import (
 // the field, never the field's value.
 var ErrInvalid = errors.New("undoc: report outside the shared vocabulary")
 
+// Vocab is what a report may name besides the fixed lists: the where
+// values the report server accepts, and the JSON names of the SDK's own
+// models.
+type Vocab struct {
+	Where WhereSet
+	Names Names
+}
+
 // Validate checks a payload against the vocabulary the report server
 // accepts, field by field, and refuses anything else: an unknown or
 // missing field, a string outside the fixed lists, a where outside
-// allowed, a shape that is not names and types. A report that fails is
-// never sent.
-func Validate(payload []byte, allowed WhereSet) error {
+// v.Where, a key or a path segment outside v.Names, a shape that is not
+// names and types. A report that fails is never sent.
+func Validate(payload []byte, v Vocab) error {
+	allowed := v.Where
 	if len(payload) > maxPayload {
 		return invalid("payload", "longer than 16 KiB")
 	}
@@ -65,16 +74,16 @@ func Validate(payload []byte, allowed WhereSet) error {
 	if verr := validNames(top["options"], optionNames, true); verr != nil {
 		return invalid("options", verr.Error())
 	}
-	if verr := validRequest(top["request"], webhook); verr != nil {
+	if verr := validRequest(top["request"], webhook, v.Names); verr != nil {
 		return invalid("request", verr.Error())
 	}
 	if verr := validWebhook(top["webhook"], webhook); verr != nil {
 		return invalid("webhook", verr.Error())
 	}
-	if verr := validResponse(top["response"], webhook); verr != nil {
+	if verr := validResponse(top["response"], webhook, v.Names); verr != nil {
 		return invalid("response", verr.Error())
 	}
-	enum, err := validExpected(top["expected"], kind)
+	enum, err := validExpected(top["expected"], kind, v.Names)
 	if err != nil {
 		return invalid("expected", err.Error())
 	}
@@ -86,7 +95,7 @@ func Validate(payload []byte, allowed WhereSet) error {
 }
 
 // Validate checks the report's payload; see [Validate].
-func (rep *Report) Validate(allowed WhereSet) error { return Validate(rep.payload, allowed) }
+func (rep *Report) Validate(v Vocab) error { return Validate(rep.payload, v) }
 
 func invalid(field, why string) error { return fmt.Errorf("%w: %s: %s", ErrInvalid, field, why) }
 
@@ -226,7 +235,7 @@ func validNames(raw json.RawMessage, list []string, ordered bool) error {
 	return nil
 }
 
-func validRequest(raw json.RawMessage, webhook bool) error {
+func validRequest(raw json.RawMessage, webhook bool, names Names) error {
 	if webhook || isNull(raw) {
 		if !webhook || !isNull(raw) {
 			return errors.New("must be null exactly for a webhook")
@@ -249,7 +258,7 @@ func validRequest(raw json.RawMessage, webhook bool) error {
 	if json.Unmarshal(m["query"], &query) != nil || !slices.IsSorted(query) {
 		return errors.New("query not sorted")
 	}
-	if err := validShape(m["body"], true); err != nil {
+	if err := validShape(m["body"], names); err != nil {
 		return fmt.Errorf("body: %w", err)
 	}
 	if _, err := integer(m["attempt"], 1, 100); err != nil {
@@ -282,7 +291,7 @@ func validWebhook(raw json.RawMessage, webhook bool) error {
 	return nil
 }
 
-func validResponse(raw json.RawMessage, webhook bool) error {
+func validResponse(raw json.RawMessage, webhook bool, names Names) error {
 	var m map[string]json.RawMessage
 	if err := strictObject(raw, &m, "status", "contentType", "headers", "otherHeaders", "rateLimitHeaders",
 		"retryAfter", "body", "bodyCut"); err != nil {
@@ -315,7 +324,7 @@ func validResponse(raw json.RawMessage, webhook bool) error {
 			return fmt.Errorf("%s: %w", k, err)
 		}
 	}
-	if err := validShape(m["body"], true); err != nil {
+	if err := validShape(m["body"], names); err != nil {
 		return fmt.Errorf("body: %w", err)
 	}
 
@@ -323,7 +332,7 @@ func validResponse(raw json.RawMessage, webhook bool) error {
 }
 
 // validExpected checks expected and says whether it is an enum.
-func validExpected(raw json.RawMessage, kind Kind) (bool, error) {
+func validExpected(raw json.RawMessage, kind Kind, names Names) (bool, error) {
 	enum := false
 	var m map[string]json.RawMessage
 	if err := object(raw, &m, []string{"path", "type"}, []string{"enum"}); err != nil {
@@ -336,7 +345,7 @@ func validExpected(raw json.RawMessage, kind Kind) (bool, error) {
 		enum = true
 	}
 	path, err := str(m["path"])
-	if err != nil || !validPath(path, kind) {
+	if err != nil || !validPath(path, kind, names) {
 		return false, errors.New("path not a path of names")
 	}
 	t, err := str(m["type"])
@@ -382,11 +391,11 @@ func validGot(raw json.RawMessage, kind Kind, enum bool) error {
 // nameRe is a JSON name of the SDK's models.
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 
-// validPath checks a path of names joined by ".", with "[]" after a
-// name, or alone at the start, for an array element. "?" is allowed
-// only as the last segment of a new field's path, and a new field's
-// path ends with it.
-func validPath(p string, kind Kind) bool {
+// validPath checks a path of the SDK's names joined by ".", with "[]"
+// after a name, or alone at the start, for an array element. "?" is
+// allowed only as the last segment of a new field's path, and a new
+// field's path ends with it.
+func validPath(p string, kind Kind, names Names) bool {
 	if p == "" {
 		return kind != NewField
 	}
@@ -409,7 +418,7 @@ func validPath(p string, kind Kind) bool {
 			if i != 0 || part == "" {
 				return false
 			}
-		case !nameRe.MatchString(base):
+		case !nameRe.MatchString(base) || !names.hasExact(base):
 			return false
 		}
 	}
@@ -421,11 +430,11 @@ func validPath(p string, kind Kind) bool {
 // deeper shapes.
 const maxValidDepth = maxShapeDepth + 2
 
-// validShape checks a body shape: null where allowed, a type or a union
-// of types as a string, an object of names (or "?") to shapes, an array
-// of at most one shape.
-func validShape(raw json.RawMessage, nullable bool) error {
-	if nullable && isNull(raw) {
+// validShape checks a body shape: null, a type or a union of types as a
+// string, an object of the SDK's names (or "?") to shapes, an array of
+// at most one shape.
+func validShape(raw json.RawMessage, names Names) error {
+	if isNull(raw) {
 		return nil
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -463,7 +472,7 @@ func validShape(raw json.RawMessage, nullable bool) error {
 						return errors.New("not JSON")
 					}
 					k, _ := tok.(string)
-					if k != unknownSeg && !nameRe.MatchString(k) || keys[k] {
+					if k != unknownSeg && (!nameRe.MatchString(k) || !names.hasExact(k)) || keys[k] {
 						return errors.New("a key that is not a name")
 					}
 					keys[k] = true

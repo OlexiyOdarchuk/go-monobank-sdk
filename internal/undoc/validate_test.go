@@ -51,7 +51,7 @@ func deepShape(n int) any {
 // the error names the field, never its value.
 func TestValidate_RejectsEachField(t *testing.T) {
 	base := snapshotReports()["unknown-value"].JSON()
-	require.NoError(t, undoc.Validate(base, allowed))
+	require.NoError(t, undoc.Validate(base, vocab))
 	set := func(key string, v any) func(map[string]any) {
 		return func(m map[string]any) { m[key] = v }
 	}
@@ -164,7 +164,7 @@ func TestValidate_RejectsEachField(t *testing.T) {
 		m := decode(t, base)
 		tc.mutate(m)
 		p := encode(t, m)
-		err := undoc.Validate(p, allowed)
+		err := undoc.Validate(p, vocab)
 		require.ErrorIs(t, err, undoc.ErrInvalid, "%s: %s", tc.field, p)
 		assert.True(t, strings.HasPrefix(err.Error(), undoc.ErrInvalid.Error()+": "+tc.field+": "), "%s: %v", tc.field, err)
 		for _, mk := range markers {
@@ -178,7 +178,7 @@ func TestValidate_RejectsEachField(t *testing.T) {
 		Body: []byte(`{"type":"StatementItem","data":{"statementItem":{"amount":"x"}}}`),
 	}
 	wb := registry().Build(testEnv, undoc.Unparsed, undoc.WebhookStatement, undoc.Answered200ToOnUnparsed, webhook, nil, nil).JSON()
-	require.NoError(t, undoc.Validate(wb, allowed))
+	require.NoError(t, undoc.Validate(wb, vocab))
 	unparsed := snapshotReports()["unparsed"].JSON()
 	newField := snapshotReports()["new-field"].JSON()
 	for _, tc := range []struct {
@@ -202,7 +202,7 @@ func TestValidate_RejectsEachField(t *testing.T) {
 	} {
 		m := decode(t, tc.payload)
 		tc.mutate(m)
-		err := undoc.Validate(encode(t, m), allowed)
+		err := undoc.Validate(encode(t, m), vocab)
 		require.ErrorIs(t, err, undoc.ErrInvalid, tc.field)
 		assert.True(t, strings.HasPrefix(err.Error(), undoc.ErrInvalid.Error()+": "+tc.field+": "), "%s: %v", tc.field, err)
 	}
@@ -213,8 +213,15 @@ func TestValidate_RejectsEachField(t *testing.T) {
 		[]byte(`[]`), []byte(`null`), append(append([]byte{}, base...), base...),
 		append(append([]byte{}, base...), bytes.Repeat([]byte(" "), undoc.MaxPayload)...),
 	} {
-		require.ErrorIs(t, undoc.Validate(p, allowed), undoc.ErrInvalid)
+		require.ErrorIs(t, undoc.Validate(p, vocab), undoc.ErrInvalid)
 	}
-	require.ErrorIs(t, undoc.Validate(base, undoc.WhereSet{}), undoc.ErrInvalid)
-	require.ErrorIs(t, undoc.Validate(base, undoc.NewWhereSet("GET /personal/statement/{account}/{from}/{to}")), undoc.ErrInvalid)
+	require.ErrorIs(t, undoc.Validate(base, undoc.Vocab{Names: vocab.Names}), undoc.ErrInvalid)
+	require.ErrorIs(t, undoc.Validate(base, undoc.Vocab{
+		Where: undoc.NewWhereSet("GET /personal/statement/{account}/{from}/{to}"), Names: vocab.Names,
+	}), undoc.ErrInvalid)
+	// Names spelled otherwise than the models spell them.
+	require.ErrorIs(t, undoc.Validate(base, undoc.Vocab{Where: allowed}), undoc.ErrInvalid)
+	m := decode(t, base)
+	sub(m, "expected")["path"] = "Accounts[].type"
+	require.ErrorIs(t, undoc.Validate(encode(t, m), vocab), undoc.ErrInvalid)
 }

@@ -263,13 +263,19 @@ func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node, out *[]f
 	}
 }
 
-// Names is the set of JSON names in a model and the types under it,
-// lower-cased.
-type Names struct{ m map[string]struct{} }
+// Names is the set of JSON names in models and the types under them.
+type Names struct {
+	// m holds them lower-cased, exact as the models spell them.
+	m, exact map[string]struct{}
+}
 
 // Names collects the JSON names of t and every type it reaches.
-func (r *Registry) Names(t reflect.Type) Names {
-	set := map[string]struct{}{}
+func (r *Registry) Names(t reflect.Type) Names { return r.NamesOf(t) }
+
+// NamesOf collects the JSON names of every given type and the types
+// they reach: the SDK's own list, for [Vocab].
+func (r *Registry) NamesOf(types ...reflect.Type) Names {
+	set, exact := map[string]struct{}{}, map[string]struct{}{}
 	var walk func(n *node)
 	seen := map[*node]bool{}
 	walk = func(n *node) {
@@ -279,13 +285,24 @@ func (r *Registry) Names(t reflect.Type) Names {
 		seen[n] = true
 		for _, f := range n.fields {
 			set[strings.ToLower(f.name)] = struct{}{}
+			exact[f.name] = struct{}{}
 			walk(f.node)
 		}
 		walk(n.elem)
 	}
-	walk(r.schema(t))
+	for _, t := range types {
+		walk(r.schema(t))
+	}
 
-	return Names{set}
+	return Names{m: set, exact: exact}
+}
+
+// hasExact reports whether k is one of the names, spelled as the model
+// spells it.
+func (n Names) hasExact(k string) bool {
+	_, ok := n.exact[k]
+
+	return ok
 }
 
 // Has reports whether k is one of the names, compared under ASCII case

@@ -176,7 +176,7 @@ func TestReport_EnumValueRule(t *testing.T) {
 		}
 		hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), m)
 		rep := r.Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, s, &hit, nil)
-		require.NoError(t, rep.Validate(allowed), m)
+		require.NoError(t, rep.Validate(vocab), m)
 		assert.Contains(t, string(rep.JSON()), `"got":{"class":"`, m)
 		assert.Contains(t, rep.Reason(), "accounts[].type was a value, which", m)
 		if m != "" {
@@ -188,7 +188,7 @@ func TestReport_EnumValueRule(t *testing.T) {
 		// Shown in the local link, never in the payload.
 		hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), v)
 		rep := r.Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, s, &hit, nil)
-		require.NoError(t, rep.Validate(allowed), v)
+		require.NoError(t, rep.Validate(vocab), v)
 		assert.NotContains(t, string(rep.JSON()), `"`+v+`"`, v)
 		assert.Contains(t, rep.IssueURL(), url.QueryEscape(`"value":"`+v+`"`), v)
 		assert.Contains(t, rep.Reason(), `"`+v+`"`, v)
@@ -229,7 +229,7 @@ func TestReport_SameStructureSameOutput(t *testing.T) {
 			r.Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, s, &hit, nil),
 			r.Build(testEnv, undoc.NewField, whereClientInfo, undoc.DecodedAsUnknown, s, nil, &field),
 		} {
-			require.NoError(t, rep.Validate(allowed))
+			require.NoError(t, rep.Validate(vocab))
 			outs[i] = append(outs[i], string(rep.JSON()), rep.Signature(), rep.IssueURL(), rep.Warn())
 		}
 	}
