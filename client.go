@@ -504,6 +504,12 @@ func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatu
 			slog.String("url", withoutQuery(req.URL)))
 	}
 
+	// The mark stops this client's retries; the transport has its own,
+	// which resends a GET after a broken reused connection.
+	if noretry.Is(req.Context()) {
+		noretry.DisableReplay(req)
+	}
+
 	start := time.Now()
 	resp, rawErr := c.http.Do(req)
 	dur := time.Since(start)

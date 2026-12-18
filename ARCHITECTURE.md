@@ -83,7 +83,17 @@ a 502 can arrive after the bank has already done the work, and a second attempt 
 second payment. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
-`Idempotency-Key`. The mark is internal, so it adds no public API. Marked are
+`Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
+`GET` again by itself when a reused connection breaks before the first byte of the
+response, so a body-less marked `GET`, `HEAD`, `OPTIONS` or `DELETE` gets an empty body it
+cannot reopen; one with a body only loses `GetBody` (`noretry.DisableReplay`). The cost is
+on HTTP/2, which the default client speaks to the real API: there Go repeats only what
+the protocol says the server did not process (a refused stream, a `GOAWAY`), and a marked
+request now gets an error instead; the repeat that Go 1.26 makes after a `PROTOCOL_ERROR`
+reset, which the server may have processed, is closed too. A `RoundTripper` of the
+caller's that replaces the body or
+`GetBody`, or a retry layer of the caller's own (`WithHTTPDoer`), is outside the mark. The
+mark is internal, so it adds no public API. Marked are
 `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
 letter), and two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, where a repeat after a lost answer could report work

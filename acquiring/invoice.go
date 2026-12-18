@@ -325,7 +325,11 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // means no letter was sent. After any other error, a timeout or a 5xx
 // included, the letter may have been sent; call again without email to
 // get the PDF, and repeat the email only if a second letter is
-// acceptable. Without an email the call is retried as usual.
+// acceptable. The letter request is sent once only through the SDK's
+// client and transport; a RoundTripper of yours that replaces the body
+// or sets GetBody, or a retry layer of your own (a retrying round
+// tripper, [monobank.WithHTTPDoer]), can send it again. Without an
+// email the call is retried as usual.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--receipt
 func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*ReceiptResponse, error) {
 	if err := c.guardReceipt(); err != nil {
