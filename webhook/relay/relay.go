@@ -260,7 +260,7 @@ func New(opts Options) (*Relay, error) {
 	}
 	r.send = r.post
 	if opts.API != nil {
-		a, err := newAPI(opts.API, r.reportError)
+		a, err := newAPI(opts.API, apiOwner(&opts, accounts), r.reportError)
 		if err != nil {
 			cancel()
 
@@ -649,4 +649,19 @@ func (r *Relay) reportError(err error) {
 	}
 	defer func() { _ = recover() }()
 	r.onError(err)
+}
+
+// apiOwner is the owner the account-token check reads the clientId with:
+// the account rule's, so the two share one limit of client-info reads,
+// or one of its own when the rule has none (AnyAccount); nil without
+// Options.Owner.
+func apiOwner(opts *Options, a *accounts) *owner {
+	if opts.Owner == nil {
+		return nil
+	}
+	if a != nil && a.owner != nil {
+		return a.owner
+	}
+
+	return &owner{reader: opts.Owner, sem: make(chan struct{}, 1), notOwner: newRecent(notOwnerLimit)}
 }

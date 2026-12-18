@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 )
 
 const (
@@ -558,4 +559,96 @@ func TestBankRefusalIsKeptForAMinute(t *testing.T) {
 			assert.Equal(t, int32(1), bank.calls.Load(), "HTTP %d", status)
 		})
 	}
+}
+
+// ownerReader is an Options.Owner that answers with id, or with err.
+type ownerReader struct {
+	id    string
+	err   error
+	calls atomic.Int32
+}
+
+func (o *ownerReader) ClientInfo(context.Context) (*bank.ClientInfo, error) {
+	o.calls.Add(1)
+	if o.err != nil {
+		return nil, o.err
+	}
+
+	return &bank.ClientInfo{ID: o.id}, nil
+}
+
+func ownerRelay(t *testing.T, bank *fakeBank, owner *ownerReader, clientID string, errs *[]error) *Relay {
+	t.Helper()
+	var mu sync.Mutex
+	r, err := New(Options{
+		Owner: owner,
+		OnError: func(err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if errs != nil {
+				*errs = append(*errs, err)
+			}
+		},
+		API: &APIOptions{
+			IngressURL: "https://relay.example/mono/hook",
+			AccountCheck: &AccountCheck{
+				ClientID: clientID,
+				Options:  []monobank.Option{monobank.WithHTTPClient(&http.Client{Transport: bank})},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	return r
+}
+
+func TestClientIDComesFromOwner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		owner := &ownerReader{id: ownerID}
+		h := ownerRelay(t, &fakeBank{}, owner, "", nil).APIHandler()
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+		time.Sleep(bankCheckInterval)
+		assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "").Code)
+		assert.Equal(t, int32(1), owner.calls.Load(), "the owner's clientId is read once")
+	})
+}
+
+func TestClientIDThatAgreesWithOwnerIsAccepted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := ownerRelay(t, &fakeBank{}, &ownerReader{id: ownerID}, ownerID, nil).APIHandler()
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+	})
+}
+
+func TestClientIDThatIsNotTheOwnersRefusesAccountTokens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var errs []error
+		bank := &fakeBank{}
+		// ClientID names the account of otherToken; the relay serves ownerID.
+		h := ownerRelay(t, bank, &ownerReader{id: ownerID}, "someone-else", &errs).APIHandler()
+		for _, token := range []string{otherToken, ownerToken} {
+			rec := call(t, h, http.MethodGet, "/relay/v1/whoami", token, "")
+			assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			time.Sleep(bankCheckInterval)
+		}
+		assert.Zero(t, bank.calls.Load(), "no token is checked while the two disagree")
+		require.Len(t, errs, 1, "reported once")
+		assert.NotContains(t, errs[0].Error(), ownerID)
+		assert.NotContains(t, errs[0].Error(), "someone-else")
+	})
+}
+
+func TestOwnerThatCannotBeReadGives503(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		owner := &ownerReader{err: errors.New("bank down")}
+		h := ownerRelay(t, &fakeBank{}, owner, "", nil).APIHandler()
+		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "BANK_UNAVAILABLE", errCode(t, rec))
+
+		owner.err = nil
+		owner.id = ownerID
+		time.Sleep(clientInfoInterval)
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+	})
 }

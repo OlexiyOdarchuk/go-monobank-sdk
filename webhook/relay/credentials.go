@@ -83,7 +83,12 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // [AccountCheck.LogValue] and [AccountCheck.Format] mask the ClientID.
 type AccountCheck struct {
 	// ClientID is the clientId of the relay's own account, as
-	// personal.Client.ClientInfo reads it (bank.ClientInfo.ID). Required.
+	// personal.Client.ClientInfo reads it (bank.ClientInfo.ID). When it
+	// is empty, the relay reads it with [Options.Owner] at the first
+	// check; without Owner it is required. When both are set, the relay
+	// reads Owner's clientId too, and while the two differ every account
+	// token is refused (503, reported to OnError): a relay must not
+	// accept the token of an account it does not serve.
 	ClientID string
 	// Options configure the client that calls the bank: a base URL, an
 	// HTTP client. The relay sends each request once, without retries,
@@ -418,7 +423,12 @@ const (
 
 // accountCheck is the state of the account-token check.
 type accountCheck struct {
+	// clientID is AccountCheck.ClientID, "" to take the owner's.
 	clientID string
+	// owner reads the owner's clientId; nil without Options.Owner.
+	owner *owner
+	// mismatch reports, once, a ClientID that is not the owner's.
+	mismatch sync.Once
 	client   monobank.Client
 	// locks lets one check per token run at a time; the others then find
 	// its answer in the cache.
@@ -434,14 +444,15 @@ type cachedCheck struct {
 	until   time.Time
 }
 
-func newAccountCheck(c *AccountCheck) (*accountCheck, error) {
-	if c.ClientID == "" {
-		return nil, fmt.Errorf("%w: AccountCheck.ClientID is empty", ErrInvalidAPIOptions)
+func newAccountCheck(c *AccountCheck, o *owner) (*accountCheck, error) {
+	if c.ClientID == "" && o == nil {
+		return nil, fmt.Errorf("%w: AccountCheck.ClientID is empty and there is no Options.Owner to read it", ErrInvalidAPIOptions)
 	}
 	opts := append(slices.Clone(c.Options), monobank.WithAuth(auth.Public{}))
 
 	return &accountCheck{
 		clientID: c.ClientID,
+		owner:    o,
 		client:   monobank.New(opts...),
 		cache:    make(map[[sha256.Size]byte]cachedCheck),
 	}, nil
@@ -462,10 +473,14 @@ func (c *accountCheck) check(ctx context.Context, v string, report func(error)) 
 	if o, ok := c.cached(digest, time.Now()); ok {
 		return o, 0
 	}
+	want, ok := c.accountID(ctx, report)
+	if !ok {
+		return checkUnavailable, bankCheckInterval
+	}
 	if wait := c.reserve(time.Now()); wait > 0 {
 		return checkUnavailable, wait
 	}
-	o, wait := c.ask(ctx, v, report)
+	o, wait := c.ask(ctx, v, want, report)
 	c.store(digest, o, time.Now())
 
 	return o, wait
@@ -533,8 +548,34 @@ func (c *accountCheck) reserve(now time.Time) time.Duration {
 	return 0
 }
 
-// ask calls the bank's client-info with v as the token.
-func (c *accountCheck) ask(ctx context.Context, v string, report func(error)) (checkOutcome, time.Duration) {
+// accountID is the clientId a token must have: ClientID, or the owner's.
+// ok is false when the owner's cannot be read now, or differs from
+// ClientID.
+func (c *accountCheck) accountID(ctx context.Context, report func(error)) (string, bool) {
+	if c.owner == nil {
+		return c.clientID, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, bankCheckTimeout)
+	defer cancel()
+	id, ok := c.owner.clientID(ctx, report)
+	if !ok {
+		return "", false
+	}
+	if c.clientID != "" && subtle.ConstantTimeCompare([]byte(id), []byte(c.clientID)) != 1 {
+		c.mismatch.Do(func() {
+			report(errors.New("relay: AccountCheck.ClientID is not the clientId of Options.Owner; " +
+				"account tokens are refused"))
+		})
+
+		return "", false
+	}
+
+	return id, true
+}
+
+// ask calls the bank's client-info with v as the token, and accepts it
+// when the answer's clientId is want.
+func (c *accountCheck) ask(ctx context.Context, v, want string, report func(error)) (checkOutcome, time.Duration) {
 	ctx, cancel := context.WithTimeout(noretry.With(ctx), bankCheckTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
@@ -571,7 +612,7 @@ func (c *accountCheck) ask(ctx context.Context, v string, report func(error)) (c
 
 		return checkUnavailable, bankCheckInterval
 	}
-	if subtle.ConstantTimeCompare([]byte(id), []byte(c.clientID)) == 1 {
+	if subtle.ConstantTimeCompare([]byte(id), []byte(want)) == 1 {
 		return checkAccepted, 0
 	}
 

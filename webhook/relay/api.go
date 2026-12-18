@@ -133,7 +133,7 @@ type api struct {
 	write func(path string, data []byte) error
 }
 
-func newAPI(o *APIOptions, report func(error)) (*api, error) {
+func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 	if o.IngressURL == "" {
 		return nil, fmt.Errorf("%w: IngressURL is empty", ErrInvalidAPIOptions)
 	}
@@ -166,7 +166,7 @@ func newAPI(o *APIOptions, report func(error)) (*api, error) {
 		a.admin = &d
 	}
 	if o.AccountCheck != nil {
-		c, err := newAccountCheck(o.AccountCheck)
+		c, err := newAccountCheck(o.AccountCheck, owner)
 		if err != nil {
 			return nil, err
 		}
