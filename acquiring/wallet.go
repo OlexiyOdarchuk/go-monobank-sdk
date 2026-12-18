@@ -69,7 +69,8 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 // confirm (for example, recurring); "client" — the client pays with a
 // saved card on demand. PaymentType accepts debit (default) or hold. A
 // client in [ModeTest] refuses a basket with split lines; see
-// [ErrTestMode].
+// [ErrTestMode]. A zero or negative Amount returns [ErrInvalidAmount]
+// and nothing is sent.
 //
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
 // payment module for a CMS.
@@ -79,6 +80,9 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 		return nil, ErrNilRequest
 	}
 	if err := c.guardSplitLines("WalletPayment", in.MerchantPaymInfo); err != nil {
+		return nil, err
+	}
+	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)

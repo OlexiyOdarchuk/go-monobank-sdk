@@ -252,10 +252,14 @@ type SubscriptionPaymentsOptions struct {
 // the first charge on PageURL; afterwards Mono charges Amount every
 // Interval (for example "1m") against the tokenized card on its own.
 // WebHookURLs.ChargeURL/StatusURL are notified about events; see
-// [SubscriptionWebHookURLs] for how to handle them.
+// [SubscriptionWebHookURLs] for how to handle them. A zero or negative
+// Amount returns [ErrInvalidAmount] and nothing is sent.
 func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateRequest) (*SubscriptionCreateResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := requirePositiveAmount("a subscription", in.Amount); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -277,10 +281,15 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // action currently supported is [SubscriptionCancel], which stops
 // further charges. Already completed charges stay paid unless
 // RefundAmount > 0 is passed, in which case that amount is refunded
-// along with the cancellation.
+// along with the cancellation. A zero RefundAmount stays off the wire,
+// which the docs define as no refund; a negative one returns
+// [ErrInvalidAmount] and nothing is sent.
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
 	if in == nil {
 		return ErrNilRequest
+	}
+	if in.RefundAmount < 0 {
+		return fmt.Errorf("%w: a refund amount cannot be negative, got %d", ErrInvalidAmount, in.RefundAmount)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

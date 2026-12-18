@@ -16,11 +16,19 @@ import (
 // is passed.
 var ErrNilRequest = errors.New("acquiring: request body is nil")
 
-// ErrInvalidAmount is returned before any request is sent, so nothing
-// was refunded or captured: by [Client.CancelInvoice] and
-// [Client.FinalizeInvoice] when Amount is negative, and by
-// [Client.CancelInvoicePartial] and [Client.FinalizeInvoicePartial]
-// when Amount is zero or negative.
+// ErrInvalidAmount is returned before any request is sent, so no money
+// moved:
+//   - by [Client.CancelInvoice] and [Client.FinalizeInvoice] when Amount
+//     is negative (zero means the whole amount there);
+//   - by [Client.SubscriptionEdit] when RefundAmount is negative (zero
+//     means no refund);
+//   - by [Client.CancelInvoicePartial], [Client.FinalizeInvoicePartial],
+//     [Client.PaymentDirect], [Client.SyncPayment],
+//     [Client.WalletPayment], [Client.SubscriptionCreate],
+//     [Client.POSTransactionCancel] and
+//     [Client.POSTransactionCancelWithResponse] when Amount is zero or
+//     negative: the docs give a zero amount no meaning on those
+//     endpoints.
 var ErrInvalidAmount = errors.New("acquiring: invalid amount")
 
 // CreateInvoice creates a new invoice and returns its id and the URL
@@ -252,6 +260,17 @@ func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalize
 	return &out, nil
 }
 
+// requirePositiveAmount returns [ErrInvalidAmount] for an amount of zero
+// or less, so that a bug which computes such an amount stops before the
+// request is sent.
+func requirePositiveAmount(what string, amount int64) error {
+	if amount <= 0 {
+		return fmt.Errorf("%w: %s needs a positive amount, got %d", ErrInvalidAmount, what, amount)
+	}
+
+	return nil
+}
+
 // postJSON sends in as the JSON body of a POST to path and decodes the
 // 200 response into out.
 func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
@@ -363,13 +382,17 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // CAUTION: requires PCI DSS certification — your environment must
 // be allowed to handle card data. If not, use [Client.CreateInvoice]
 // (where Mono collects the card data for you). A client in [ModeTest]
-// refuses a basket with split lines; see [ErrTestMode].
+// refuses a basket with split lines; see [ErrTestMode]. A zero or
+// negative Amount returns [ErrInvalidAmount] and nothing is sent.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
 	}
 	if err := c.guardSplitLines("PaymentDirect", in.MerchantPaymInfo); err != nil {
+		return nil, err
+	}
+	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
@@ -399,7 +422,8 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 //
 // MerchantPaymInfo is a [SyncMerchantPaymInfo], with only Reference and
 // Destination: that is all the spec gives merchantPaymInfo here, and with
-// no basket the split guard of [ErrTestMode] has nothing to check.
+// no basket the split guard of [ErrTestMode] has nothing to check. A zero
+// or negative Amount returns [ErrInvalidAmount] and nothing is sent.
 //
 // The older ReDoc spec describes this endpoint. monobank.ua/api-docs has
 // no page of its own for it: the payment-direct page carries it only in
@@ -409,6 +433,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

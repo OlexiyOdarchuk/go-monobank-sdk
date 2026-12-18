@@ -65,6 +65,11 @@
   стороннього сервісу та рядки журналу, що пишуться під час запиту.
 - **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
   рахунками, які створив застосунок, і перевірте суму й валюту.**
+- **Godoc `acquiring.PaymentDirectRequest` і `acquiring.CardData` звірено з порталом
+  monobank.ua/api-docs і ReDoc (#205).** Описано: `ccy` необовʼязкове (за
+  замовчуванням 980), усі три поля `cardData` обовʼязкові, `exp` у форматі `mmyy`,
+  `paymentType` лише `debit` чи `hold`, `redirectUrl` обовʼязкове при
+  `initiationKind=client`. Поведінка й типи не змінилися.
 - **`jar.ErrRateLimited`: відповідь «забагато запитів» у `ByLongID` і `ByShortID`
   (#172).** API банок на перевищення ліміту відповідає `429`, а також `200`, з `errCode`
   `TMR` у тілі. Тепер для будь-якого `429` від цих endpoint-ів (і від проксі перед ними)
@@ -83,6 +88,13 @@
   (v250818) цих значень немає, як і `diia`.
 
 ### Changed
+
+- **Увага: `acquiring` перевіряє суму до відправки в решті викликів, що рухають гроші
+  (#171).** `PaymentDirect`, `SyncPayment`, `WalletPayment`, `SubscriptionCreate`,
+  `POSTransactionCancel` і `POSTransactionCancelWithResponse` на суму 0 чи відʼємну
+  повертають `acquiring.ErrInvalidAmount` і нічого не надсилають: документація не
+  надає нулю на цих endpoint-ах жодного змісту. `SubscriptionEdit` відкидає відʼємний
+  `RefundAmount`; нуль, як і раніше, не потрапляє в запит і означає «без повернення».
 
 - **Увага: `acquiring.SyncPaymentRequest.MerchantPaymInfo` має тип
   `*acquiring.SyncMerchantPaymInfo` замість `*acquiring.MerchantPaymInfo`.**
@@ -789,6 +801,11 @@
 
 ### Fixed
 
+- **`acquiring.Client.Statement`: незвичне `metadata` в одному рядку не ламає всієї
+  виписки (#170).** Раніше `metadata`, що не є обʼєктом рядків (`""`, `[]`,
+  `{"a":1}`), давало помилку декодування на всю виписку. Тепер у такого рядка
+  `StatementInvoice.Metadata` дорівнює `nil`, а решта рядка й інші рядки читаються як
+  завжди. Тип поля не змінився.
 - **`null` у полі часу більше не ламає розбір (#218).** `bank.Transaction`
   (`time`), `bank.Rate` (`date`) і `business.StatementItem` (`time`,
   `completedTime`) читають `null` як відсутнє значення, нуль `time.Time`, а не
