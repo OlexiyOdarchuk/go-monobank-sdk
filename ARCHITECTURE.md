@@ -322,6 +322,34 @@ body's SHA-256 for an event without an id; in memory and optionally in a
 repeat of an event already queued, such as the bank's redelivery after a failed
 `OnEvent`, is not queued again.
 
+`relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
+host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
+and is recognized in a fixed order: a relay key (`mrk_` + 10-character id + `_` + 43
+characters, parsed by position; stored as its SHA-256), the admin secret (kept as its
+SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank's
+client-info with it, at most once per 5 s for the whole relay, and caches the answer by the
+token's SHA-256). Digests are compared in constant time. Failed credentials are counted
+per client address before the credential is looked at, and an attempt counts while it is
+checked, so parallel attempts cannot pass the limit together. The limiter holds only
+clients with failures in the last minute or an attempt in progress, in the order of their
+last failure, so a full table (10 000) forgets the oldest without a scan. The address is
+`RemoteAddr`, or from `X-Forwarded-For` only behind `TrustedProxies` (a hop may carry a
+port; a hop that is not an address is counted per proxy). The account check takes the
+expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
+account token while the two disagree; only the bank's 401 and 403 refuse a token, and
+nothing else is cached. Request bodies are
+read with one `json.Decoder` token pass at the top level and the filter re-read from its
+exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
+filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,
+`Sync`, rename, directory sync). A change is made under the key lock and written under a
+separate save lock, from a snapshot taken there, so a slow disk does not hold up key
+checks and files are written in the order of their changes; a failed write undoes only
+its own change. An expired key is treated as revoked: dropped at the next change and at
+load. The rules for
+target addresses (the protocol's list of ranges, IP literals in canonical form, a dialer
+that resolves and checks on every connection) are in `address.go`; targets registered over
+HTTP use them. The API starts no goroutines.
+
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
 

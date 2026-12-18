@@ -136,9 +136,16 @@ type Options struct {
 	// OnError is optional. It receives what the relay cannot answer the
 	// bank with: an event dropped for a target, deliveries lost at
 	// Shutdown, client-info that could not be read, a Record.Add that
-	// failed. The errors name a target by its host only. It may be called
-	// from the relay's goroutines; a panic in it is recovered.
+	// failed; and from the HTTP API, a state file that could not be
+	// written and a bank that could not check an account token. The
+	// errors name a target by its host only, and hold no credential,
+	// path or client address. It may be called from the relay's
+	// goroutines; a panic in it is recovered.
 	OnError func(err error)
+
+	// API is optional: it switches on the relay's HTTP API, served by
+	// [Relay.APIHandler]. See "HTTP API" in the package documentation.
+	API *APIOptions
 }
 
 // LogValue implements [slog.LogValuer]: the targets masked as in
@@ -155,7 +162,16 @@ func (o Options) LogValue() slog.Value {
 		slog.Int("accounts", len(o.Accounts)),
 		slog.Bool("anyAccount", o.AnyAccount),
 		slog.Bool("record", o.Record != nil),
+		apiAttr(o.API),
 	)
+}
+
+func apiAttr(o *APIOptions) slog.Attr {
+	if o == nil {
+		return slog.Bool("api", false)
+	}
+
+	return slog.Any("api", *o)
 }
 
 // Format prints, for every verb, the masked view that [Options.LogValue]
@@ -199,17 +215,23 @@ type Relay struct {
 	// shutdownSem makes a second Shutdown wait for the first; a channel,
 	// so the wait can end with the caller's context.
 	shutdownSem chan struct{}
+
+	// api is the HTTP API; nil without Options.API.
+	api *api
 }
 
-// New checks opts and returns a Relay. It does no I/O and starts no
-// goroutines: those start with the first event for a target.
+// New checks opts and returns a Relay. It starts no goroutines: those
+// start with the first event for a target. Its only I/O is reading
+// [APIOptions.StateFile].
 //
 // It fails with [ErrInvalidTarget] for a target URL that is not an
 // absolute URL with a host, has user information or a fragment, or is
 // plain http to another host without AllowInsecure, and for a filter
 // that does not pass [Filter.Validate]; and with [ErrInvalidAccounts]
 // when there are targets but none of Owner, Accounts and AnyAccount, or
-// an id in Accounts is empty.
+// an id in Accounts is empty; with [ErrInvalidAPIOptions] for API
+// options it refuses, and with an error of the state file when the file
+// exists but cannot be read.
 func New(opts Options) (*Relay, error) {
 	targets := make([]*target, len(opts.Targets))
 	for i, t := range opts.Targets {
@@ -237,6 +259,15 @@ func New(opts Options) (*Relay, error) {
 		shutdownSem: make(chan struct{}, 1),
 	}
 	r.send = r.post
+	if opts.API != nil {
+		a, err := newAPI(opts.API, apiOwner(&opts, accounts), r.reportError)
+		if err != nil {
+			cancel()
+
+			return nil, err
+		}
+		r.api = a
+	}
 
 	return r, nil
 }
@@ -618,4 +649,19 @@ func (r *Relay) reportError(err error) {
 	}
 	defer func() { _ = recover() }()
 	r.onError(err)
+}
+
+// apiOwner is the owner the account-token check reads the clientId with:
+// the account rule's, so the two share one limit of client-info reads,
+// or one of its own when the rule has none (AnyAccount); nil without
+// Options.Owner.
+func apiOwner(opts *Options, a *accounts) *owner {
+	if opts.Owner == nil {
+		return nil
+	}
+	if a != nil && a.owner != nil {
+		return a.owner
+	}
+
+	return &owner{reader: opts.Owner, sem: make(chan struct{}, 1), notOwner: newRecent(notOwnerLimit)}
 }

@@ -9,6 +9,21 @@
 
 ### Added
 
+- **`webhook/relay`: HTTP API relay, ключі та облікові дані (#182).** Нове поле
+  `relay.Options.API` (`relay.APIOptions`) і `Relay.APIHandler()`: `GET /relay/v1/info`,
+  `GET /relay/v1/whoami`, `GET`/`POST /relay/v1/keys`, `PATCH`/`DELETE /relay/v1/keys/<id>`;
+  будь-який шлях `/bank/*` — `404`. Облікові дані в `X-Token`: relay-ключ (`mrk_…`, у стані
+  лише його SHA-256), admin-секрет (`relay.NewSecret`, щонайменше 32 символи) і токен
+  власника рахунку, лише з `relay.AccountCheck` (перевірка через client-info банку, не
+  частіше ніж раз на 5 с, з кешем). Після 10 невдалих облікових даних за хвилину з однієї
+  адреси (IPv6 — за /64) — `429` з `Retry-After`; `X-Forwarded-For` читається лише від
+  `TrustedProxies`. Ключі в коді: `Relay.IssueKey`, `Keys`, `UpdateKey`, `RevokeKey`; стан у
+  `APIOptions.StateFile` (атомарний запис, режим `0600`). Тіла запитів читаються так само
+  строго, як фільтр, і не більші за 64 KiB. Нові типи й помилки: `Secret`, `KeyRequest`,
+  `KeyUpdate`, `KeyInfo`, `IssuedKey`, `ProtocolHeader`, `ErrInvalidAPIOptions`, `ErrNoAPI`,
+  `ErrKeyNotFound`, `ErrInvalidKeyRequest`, `ErrTooManyKeys`. Правила адрес цілей (лише
+  `https`, перелік діапазонів із протоколу, перевірка адреси на кожному з'єднанні)
+  підготовлено для реєстрації цілей у наступному кроці.
 - **`laravelmonobank`: пакет для [Laravel Go](https://github.com/laravel/go-framework),
   окремий модуль `github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank` (Go 1.27).**
   `laravelmonobank.New()` у `laravel.Options.Packages` створює клієнти з
