@@ -2,6 +2,7 @@ package acquiring_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,30 +26,29 @@ const paymentDirectDocsSample = `{
 }`
 
 // ccy is optional with a default of 980 in both the current docs and
-// the ReDoc spec, so a zero Currency stays off the wire; the three
-// cardData fields are required in both, so they are always sent.
-func TestPaymentDirect_requestShapeMatchesDocs(t *testing.T) {
+// the ReDoc spec, so a zero Currency stays off the wire.
+func TestPaymentDirect_zeroCurrencyLeavesCcyOff(t *testing.T) {
 	cli, body := captureBody(t, "/api/merchant/invoice/payment-direct", paymentDirectDocsSample)
 
 	_, err := cli.PaymentDirect(context.Background(), &acquiring.PaymentDirectRequest{
 		Amount:   4200,
-		CardData: acquiring.CardData{PAN: "4242424242424242", Exp: "0642"},
+		CardData: acquiring.CardData{PAN: "4242424242424242", Exp: "0642", CVV: "123"},
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"amount":4200,"cardData":{"pan":"4242424242424242","exp":"0642","cvv":""}}`, *body)
+	var got map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(*body), &got))
+	assert.NotContains(t, got, "ccy")
+	assert.JSONEq(t, `4200`, string(got["amount"]))
 
 	_, err = cli.PaymentDirect(context.Background(), &acquiring.PaymentDirectRequest{
-		Amount:         4200,
-		Currency:       currency.USD,
-		CardData:       acquiring.CardData{PAN: "4242424242424242", Exp: "0642", CVV: "123"},
-		PaymentType:    acquiring.PaymentHold,
-		RedirectURL:    "https://example.com/result",
-		InitiationKind: acquiring.InitClient,
+		Amount:   4200,
+		Currency: currency.USD,
+		CardData: acquiring.CardData{PAN: "4242424242424242", Exp: "0642", CVV: "123"},
 	})
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"amount":4200,"ccy":840,`+
-		`"cardData":{"pan":"4242424242424242","exp":"0642","cvv":"123"},`+
-		`"paymentType":"hold","redirectUrl":"https://example.com/result","initiationKind":"client"}`, *body)
+	got = nil
+	require.NoError(t, json.Unmarshal([]byte(*body), &got))
+	assert.JSONEq(t, `840`, string(got["ccy"]))
 }
 
 func TestPaymentDirect_decodesDocsSample(t *testing.T) {

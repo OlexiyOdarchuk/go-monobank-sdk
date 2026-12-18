@@ -579,14 +579,19 @@ const (
 )
 
 // PaymentDirectRequest is the body of POST /api/merchant/invoice/payment-direct.
-// Amount and CardData are required; the other fields are optional.
+// The schema requires Amount and CardData; the other fields are optional
+// there, though the docs make MerchantPaymInfo and RedirectURL required
+// in the cases noted on those fields.
 type PaymentDirectRequest struct {
 	// Amount is the payment in minor units (kopecks for UAH).
 	Amount int64 `json:"amount"`
 	// Currency is optional: zero leaves ccy off the wire, and the docs
 	// define the default as 980 (UAH).
-	Currency         currency.Code     `json:"ccy,omitempty"`
-	CardData         CardData          `json:"cardData"`
+	Currency currency.Code `json:"ccy,omitempty"`
+	CardData CardData      `json:"cardData"`
+	// MerchantPaymInfo is the order information. The docs make it
+	// required while the merchant has an active link to a PRRO (set up in
+	// the web cabinet, web.monobank.ua).
 	MerchantPaymInfo *MerchantPaymInfo `json:"merchantPaymInfo,omitempty"`
 	WebHookURL       string            `json:"webHookUrl,omitempty"`
 	// PaymentType is debit (the default) or hold. The docs list no
@@ -595,7 +600,7 @@ type PaymentDirectRequest struct {
 	SaveCardData *SaveCardData `json:"saveCardData,omitempty"`
 	// RedirectURL is where the client is sent after the payment. The
 	// docs make it required when InitiationKind is client; the SDK does
-	// not check that, and the bank decides.
+	// not check that.
 	RedirectURL    string         `json:"redirectUrl,omitempty"`
 	InitiationKind InitiationKind `json:"initiationKind,omitempty"`
 }
