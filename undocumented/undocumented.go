@@ -34,7 +34,7 @@ import (
 func Configure(c Config) {
 	s := &undoc.Settings{Autoreport: c.Autoreport, Logger: c.Logger}
 	if f := c.OnReport; f != nil {
-		s.OnReport = func(r *undoc.Report) { f(Report{r}) }
+		s.OnReport = func(r *undoc.Report) { f(wrap(r)) }
 	}
 	undoc.Configure(s)
 }
@@ -77,64 +77,84 @@ const (
 // word, and that only in IssueURL and Message. Only the SDK makes
 // reports; the zero Report is empty, and its methods return zero
 // values.
-type Report struct{ r *undoc.Report }
+type Report struct {
+	// get keeps the report behind a func, which fmt prints as an address
+	// under every verb, wherever a Report is held.
+	get func() *undoc.Report
+}
+
+func wrap(r *undoc.Report) Report { return Report{func() *undoc.Report { return r }} }
+
+func (r Report) report() *undoc.Report {
+	if r.get == nil {
+		return nil
+	}
+
+	return r.get()
+}
 
 // Kind is the report's kind.
 func (r Report) Kind() Kind {
-	if r.r == nil {
+	rep := r.report()
+	if rep == nil {
 		return ""
 	}
 
-	return Kind(r.r.Kind().String())
+	return Kind(rep.Kind().String())
 }
 
 // Where is where the SDK saw the behaviour: an endpoint as
 // "METHOD /path/{param}", or "webhook:" and the webhook's name.
 func (r Report) Where() string {
-	if r.r == nil {
+	rep := r.report()
+	if rep == nil {
 		return ""
 	}
 
-	return r.r.Where().String()
+	return rep.Where().String()
 }
 
 // Signature identifies the behaviour: the same hex string in every
 // process and build that sees it, for deduplication.
 func (r Report) Signature() string {
-	if r.r == nil {
+	rep := r.report()
+	if rep == nil {
 		return ""
 	}
 
-	return r.r.Signature()
+	return rep.Signature()
 }
 
 // IssueURL is a link to a prefilled issue that describes the behaviour,
 // at most 6 KiB long.
 func (r Report) IssueURL() string {
-	if r.r == nil {
+	rep := r.report()
+	if rep == nil {
 		return ""
 	}
 
-	return r.r.IssueURL()
+	return rep.IssueURL()
 }
 
 // Message is the text of the warn the SDK logs for the report.
 func (r Report) Message() string {
-	if r.r == nil {
+	rep := r.report()
+	if rep == nil {
 		return ""
 	}
 
-	return r.r.Warn()
+	return rep.Warn()
 }
 
 // JSON is the report's payload, as sending would send it: names and JSON
 // types only. Each call returns a new copy.
 func (r Report) JSON() []byte {
-	if r.r == nil {
+	rep := r.report()
+	if rep == nil {
 		return nil
 	}
 
-	return r.r.JSON()
+	return rep.JSON()
 }
 
 // LogValue implements [slog.LogValuer]: the kind, where, the signature

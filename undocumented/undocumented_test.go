@@ -69,7 +69,11 @@ func TestReport(t *testing.T) {
 		report undocumented.Report
 	}
 	h := holder{rep, rep}
-	fmt.Fprintf(&out, "%v %+v %#v %s %q %v %+v %#v", rep, rep, rep, rep, rep, h, h, &h)
+	for _, v := range []any{rep, &rep, h, &h, struct{ h holder }{h}, struct{ h *holder }{&h}} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%p", "%t", "%c", "%b", "%o", "%e", "%U"} {
+			fmt.Fprintf(&out, verb+" ", v)
+		}
+	}
 	slog.New(slog.NewJSONHandler(&out, nil)).Info("x", "report", rep)
 	slog.New(slog.NewTextHandler(&out, nil)).Info("x", "report", rep)
 	b, err := json.Marshal(h)
@@ -77,6 +81,7 @@ func TestReport(t *testing.T) {
 	out.Write(b)
 	out.WriteString(rep.IssueURL() + rep.Message() + string(rep.JSON()))
 	assert.NotContains(t, out.String(), marker)
+	assert.NotContains(t, out.String(), "undoc.Report=&", "fmt never prints the report's internals")
 	assert.Contains(t, out.String(), rep.Signature())
 }
 
