@@ -113,15 +113,30 @@ func (s *dropServer) reset() {
 	s.mu.Unlock()
 }
 
-// do sends the warm-up request, so the client has a connection to
-// reuse, and then req, which must go to /target.
-func (s *dropServer) do(t *testing.T, c Client, req *http.Request) error {
+// do sends a warm-up request, so the client has a connection to reuse,
+// and then the request mk builds, which must go to /target. net/http
+// puts a connection back in its idle pool a moment after the response
+// is read, so under load the second request can dial a new one, and
+// net/http never replays a request after a new connection fails. Then
+// the case is not what the test is about, and do starts over, until the
+// request comes on the reused connection. It returns that attempt's
+// error; the server's counters describe that attempt only.
+func (s *dropServer) do(t *testing.T, c Client, mk func() *http.Request) error {
 	t.Helper()
-	warm, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/warm", http.NoBody)
-	require.NoError(t, err)
-	require.NoError(t, c.Do(warm, nil, http.StatusOK))
+	for range 100 {
+		s.reset()
+		warm, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/warm", http.NoBody)
+		require.NoError(t, err)
+		require.NoError(t, c.Do(warm, nil, http.StatusOK))
 
-	return c.Do(req, nil, http.StatusOK)
+		err = c.Do(mk(), nil, http.StatusOK)
+		if s.reused() {
+			return err
+		}
+	}
+	require.FailNow(t, "the request never came on a reused connection")
+
+	return nil
 }
 
 // getTarget builds a GET to /target, marked or not.
@@ -177,12 +192,9 @@ func TestClient_Do_markedGetIsNotReplayedByTransport(t *testing.T) {
 			srv := newDropServer(t, reset)
 			for clientName, build := range clients(srv) {
 				t.Run(clientName, func(t *testing.T) {
-					srv.reset()
-
-					err := srv.do(t, build(), getTarget(t, true))
+					err := srv.do(t, build(), func() *http.Request { return getTarget(t, true) })
 
 					require.Error(t, err)
-					assert.True(t, srv.reused(), "the request must come on the reused connection")
 					assert.Equal(t, int32(1), srv.target.Load(), "a marked request must reach the server once")
 					assert.Equal(t, []string{"plain"}, srv.shapes(),
 						"a marked GET must look the same on the wire as any other GET")
@@ -210,9 +222,8 @@ func TestClient_Do_unmarkedGetIsReplayedByTransport(t *testing.T) {
 				WithRetry(1, time.Millisecond, time.Millisecond),
 			)
 
-			require.NoError(t, srv.do(t, c, getTarget(t, false)))
+			require.NoError(t, srv.do(t, c, func() *http.Request { return getTarget(t, false) }))
 
-			assert.True(t, srv.reused(), "the request must come on the reused connection")
 			assert.Equal(t, int32(2), srv.target.Load(), "an ordinary GET is replayed by net/http")
 		})
 	}
@@ -266,14 +277,14 @@ func TestClient_Do_markedRequestIsNotReplayedByTransport(t *testing.T) {
 	srv := newDropServer(t, false)
 	for _, tc := range replayCases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv.reset()
 			c := New(WithBaseURL(srv.URL), WithHTTPClient(&http.Client{Transport: &http.Transport{}}),
 				WithRetry(1, time.Millisecond, time.Millisecond))
 
-			err := srv.do(t, c, replayRequest(t, tc.method, tc.header, tc.body, true))
+			err := srv.do(t, c, func() *http.Request {
+				return replayRequest(t, tc.method, tc.header, tc.body, true)
+			})
 
 			require.Error(t, err)
-			assert.True(t, srv.reused(), "the request must come on the reused connection")
 			assert.Equal(t, int32(1), srv.target.Load())
 		})
 	}
@@ -285,13 +296,13 @@ func TestClient_Do_unmarkedRequestReplayRules(t *testing.T) {
 	srv := newDropServer(t, false)
 	for _, tc := range replayCases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv.reset()
 			c := New(WithBaseURL(srv.URL), WithHTTPClient(&http.Client{Transport: &http.Transport{}}),
 				WithRetry(1, time.Millisecond, time.Millisecond))
 
-			err := srv.do(t, c, replayRequest(t, tc.method, tc.header, tc.body, false))
+			err := srv.do(t, c, func() *http.Request {
+				return replayRequest(t, tc.method, tc.header, tc.body, false)
+			})
 
-			assert.True(t, srv.reused(), "the request must come on the reused connection")
 			if tc.replayed {
 				require.NoError(t, err)
 				assert.Equal(t, int32(2), srv.target.Load())
