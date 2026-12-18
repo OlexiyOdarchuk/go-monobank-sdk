@@ -58,7 +58,7 @@ func Is(ctx context.Context) bool {
 // body and no GetBody is never repeated, whatever its method, because
 // the transport cannot send the body twice; its other retry, after a
 // write that put nothing on the wire, needs a zero length or GetBody
-// too. HTTP/2 follows the same rule for its own retry.
+// too. HTTP/2 also refuses to repeat a body it cannot reopen.
 //
 // So a request with a body loses its GetBody, and a body-less GET,
 // HEAD, OPTIONS or DELETE gets an empty body that is not [http.NoBody].
