@@ -14,13 +14,14 @@ const (
 )
 
 // moduleVersion is the SDK's version as the build records it ("v2.3.0"),
-// or "(devel)" when it records none: in the SDK's own tests, or with a
-// replaced module.
+// or "(devel)" when it records none (the SDK's own tests) or the module
+// is replaced: a replaced module's version does not say which code it
+// is.
 var moduleVersion = sync.OnceValue(func() string {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, dep := range info.Deps {
 			if dep.Path == modulePath {
-				return dep.Version
+				return versionOf(dep)
 			}
 		}
 	}
@@ -28,9 +29,17 @@ var moduleVersion = sync.OnceValue(func() string {
 	return "(devel)"
 })
 
-// SDKField is the SDK and its version for an issue form, as Go spells
-// it: "go-monobank-sdk v2.3.0", or "go-monobank-sdk (devel)".
-func SDKField() string { return sdkName + " " + moduleVersion() }
+func versionOf(dep *debug.Module) string {
+	if dep.Replace != nil || dep.Version == "" {
+		return "(devel)"
+	}
+
+	return dep.Version
+}
+
+// SDKField is the SDK and its version for an issue form, spelled as in
+// a report: "go-monobank-sdk 2.3.0", or "go-monobank-sdk (devel)".
+func SDKField() string { return sdkName + " " + strings.TrimPrefix(moduleVersion(), "v") }
 
 // PlatformField is the OS, the architecture and the Go version for an
 // issue form, such as "linux/amd64 go1.26.2".
@@ -56,12 +65,10 @@ func currentEnv() env {
 	}
 }
 
-// sdk is the SDK and its version on the wire: "go-monobank-sdk 2.3.0".
-// A version Go does not record stays as it is, and validation refuses
-// it.
+// sdk is the SDK and its version, on the wire and in the issue form:
+// "go-monobank-sdk 2.3.0". A version that is not a plain release
+// ("(devel)", a pre-release, a pseudo-version) stays as it is, and
+// validation refuses it, so such a build only warns.
 func (e env) sdk() string { return sdkName + " " + strings.TrimPrefix(e.version, "v") }
-
-// sdkField is the SDK field of the issue form.
-func (e env) sdkField() string { return sdkName + " " + e.version }
 
 func (e env) platformField() string { return e.goos + "/" + e.goarch + " " + e.goVersion }

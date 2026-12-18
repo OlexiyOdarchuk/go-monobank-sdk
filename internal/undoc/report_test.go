@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -326,4 +327,26 @@ func TestReason(t *testing.T) {
 	assert.True(t, strings.HasPrefix(reps["unparsed"].Warn(), "monobank did something this SDK does not describe: "+
 		reps["unparsed"].Reason()+" Report it here, nothing has been sent: https://github.com/"))
 	assert.True(t, bytes.HasPrefix(reps["unparsed"].JSON(), []byte(`{"v":1,"sdk":"go-monobank-sdk 2.4.0",`)))
+}
+
+func TestVersion(t *testing.T) {
+	assert.Equal(t, "v2.4.0", undoc.VersionOf(&debug.Module{Version: "v2.4.0"}))
+	assert.Equal(t, "(devel)", undoc.VersionOf(&debug.Module{Version: "v2.4.0", Replace: &debug.Module{Path: "../sdk"}}))
+	assert.Equal(t, "(devel)", undoc.VersionOf(&debug.Module{}))
+
+	// A pre-release or a pseudo-version warns but never validates; the
+	// link spells the version as the payload does.
+	hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), "newCard")
+	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}
+	for v, ok := range map[string]bool{
+		"v2.4.0": true, "v2.4.0-rc.1": false, "v2.4.1-0.20261218101010-abcdefabcdef": false, "v2.4.0+dirty": false,
+	} {
+		e := testEnv
+		e.Version = v
+		rep := registry().Build(e, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, s, &hit, nil)
+		assert.Equal(t, ok, rep.Validate(allowed) == nil, v)
+		link, err := url.Parse(rep.IssueURL())
+		require.NoError(t, err)
+		assert.Equal(t, "go-monobank-sdk "+strings.TrimPrefix(v, "v"), link.Query().Get("sdk"))
+	}
 }

@@ -174,11 +174,10 @@ func boolean(raw json.RawMessage) error {
 	return nil
 }
 
-// semver is a semantic version (2.0.0) without a leading "v", Go's
-// pseudo-versions included.
-var semver = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)` +
-	`(-(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?` +
-	`(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+// semver is a plain release version without a leading "v": no
+// pre-release tag, no build metadata, so no pseudo-version either. A
+// build of anything else only warns.
+var semver = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$`)
 
 func validSDK(s string) bool {
 	v, ok := strings.CutPrefix(s, sdkName+" ")

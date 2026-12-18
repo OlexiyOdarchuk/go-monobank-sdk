@@ -104,7 +104,7 @@ func (rep *Report) link(shape string) string {
 	return IssueBaseURL + "?" + url.Values{
 		"template": {IssueTemplate},
 		"title":    {rep.Title()},
-		"sdk":      {rep.env.sdkField()},
+		"sdk":      {rep.env.sdk()},
 		"platform": {rep.env.platformField()},
 		"kind":     {rep.kind.String()},
 		"where":    {rep.where.s},
