@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -15,11 +16,17 @@ import (
 // reads.
 //
 // A Registry is filled before use and only read afterwards; it is not
-// safe to register while another goroutine reads.
+// safe to register while another goroutine reads. Reading from several
+// goroutines is safe.
 type Registry struct {
 	enums  map[reflect.Type]map[string]struct{}
 	wire   map[reflect.Type]reflect.Type
 	leaves map[reflect.Type]JSONType
+
+	// schemas caches each type's schema; a schema is never changed once
+	// built. Registering clears it.
+	mu      sync.Mutex
+	schemas map[reflect.Type]*node
 }
 
 // NewRegistry is an empty Registry.
@@ -29,6 +36,13 @@ func NewRegistry() *Registry {
 		wire:   map[reflect.Type]reflect.Type{},
 		leaves: map[reflect.Type]JSONType{},
 	}
+}
+
+// changed drops the cached schemas after a registration.
+func (r *Registry) changed() {
+	r.mu.Lock()
+	r.schemas = nil
+	r.mu.Unlock()
 }
 
 // Enum registers the known values of the string enum T. A value of T
@@ -43,6 +57,7 @@ func Enum[T ~string](r *Registry, values ...T) {
 	for _, v := range values {
 		set[string(v)] = struct{}{}
 	}
+	r.changed()
 }
 
 // EnumTypes lists the registered enum types.
@@ -69,11 +84,17 @@ func (r *Registry) EnumKnown(t reflect.Type, v string) (registered, known bool) 
 // of the struct wire, by wire's JSON tags. A type that decodes through a
 // copy of itself (type raw T) passes itself as wire. Without this, the
 // keys under t are shown as "?".
-func (r *Registry) Keys(t, wire reflect.Type) { r.wire[t] = wire }
+func (r *Registry) Keys(t, wire reflect.Type) {
+	r.wire[t] = wire
+	r.changed()
+}
 
 // Leaf registers that t, which has its own UnmarshalJSON, reads a single
 // value of JSON type jt, such as an integer for money.Money.
-func (r *Registry) Leaf(t reflect.Type, jt JSONType) { r.leaves[t] = jt }
+func (r *Registry) Leaf(t reflect.Type, jt JSONType) {
+	r.leaves[t] = jt
+	r.changed()
+}
 
 // nodeKind says how a model type reads JSON.
 type nodeKind uint8
@@ -140,10 +161,20 @@ var (
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
 
-// schema is the schema of t. It is built anew on each call; callers
-// keep it.
+// schema is the schema of t, built once and cached.
 func (r *Registry) schema(t reflect.Type) *node {
-	return r.build(t, map[reflect.Type]*node{})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n, ok := r.schemas[t]; ok {
+		return n
+	}
+	n := r.build(t, map[reflect.Type]*node{})
+	if r.schemas == nil {
+		r.schemas = map[reflect.Type]*node{}
+	}
+	r.schemas[t] = n
+
+	return n
 }
 
 func (r *Registry) build(t reflect.Type, memo map[reflect.Type]*node) *node {

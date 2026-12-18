@@ -14,6 +14,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -422,4 +423,33 @@ func TestClampsAndCopies(t *testing.T) {
 	b := rep.JSON()
 	b[0] = 'x'
 	assert.Equal(t, byte('{'), rep.JSON()[0])
+}
+
+func TestUnlistedEndpoint(t *testing.T) {
+	all := undoc.Vocab{Where: undoc.NewWhereSet(undoc.UnlistedEndpoint.String()), Names: vocab.Names}
+	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 409, Body: []byte(`{"errCode":"x"}`)}
+	rep := registry().Build(testEnv, undoc.UnexpectedStatus, undoc.UnlistedEndpoint, undoc.ReturnedAPIError, s, nil, nil)
+	require.ErrorIs(t, rep.Validate(all), undoc.ErrInvalid, "never sent, even when listed")
+	assert.True(t, strings.HasPrefix(rep.Reason(), "An endpoint the SDK does not list answered 409,"), rep.Reason())
+	assert.Contains(t, rep.Warn(), rep.IssueURL())
+}
+
+// The cached schemas are shared by goroutines; a registration after use
+// is seen.
+func TestSchemaCache(t *testing.T) {
+	r := registry()
+	typ := reflect.TypeFor[tree]()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			_, _ = r.Mismatch([]byte(`{"children":[{"name":5}]}`), typ)
+			_, _, _ = r.Shape(typ, []byte(`{"own":{"hidden":"x"}}`))
+		})
+	}
+	wg.Wait()
+	before, _, _ := r.Shape(typ, []byte(`{"own":{"hidden":"x"}}`))
+	r.Keys(reflect.TypeFor[ownDecoder](), reflect.TypeFor[ownDecoder]())
+	after, _, _ := r.Shape(typ, []byte(`{"own":{"hidden":"x"}}`))
+	assert.Equal(t, `{"own":{"?":"string"}}`, before)
+	assert.Equal(t, `{"own":{"hidden":"string"}}`, after)
 }

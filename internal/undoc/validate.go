@@ -69,7 +69,7 @@ func Validate(payload []byte, v Vocab) error {
 		return invalid("kind", "not a kind")
 	}
 	where, err := str(top["where"])
-	if err != nil || !allowed.has(where) {
+	if err != nil || !allowed.has(where) || where == UnlistedEndpoint.s {
 		return invalid("where", "not in the list")
 	}
 	webhook := isWebhookWhere(where)

@@ -248,6 +248,12 @@ var (
 	WebhookBusiness    = Where{"webhook:business"}
 )
 
+// UnlistedEndpoint is the Where of a request whose path is not in the
+// endpoint table, such as one built by hand for Client.Do. Its report
+// gives the warn and the link, and never validates, so it is never
+// sent.
+var UnlistedEndpoint = Where{"endpoint:unlisted"}
+
 // endpoint is the Where of an endpoint. Only the endpoint table and the
 // tests build one.
 func endpoint(method, template string) Where { return Where{method + " " + template} }

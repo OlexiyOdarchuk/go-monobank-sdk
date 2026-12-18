@@ -54,6 +54,10 @@ func (rep *Report) Title() string {
 func (rep *Report) Reason() string {
 	var b strings.Builder
 	b.WriteString(rep.where.s)
+	if rep.where == UnlistedEndpoint {
+		b.Reset()
+		b.WriteString("An endpoint the SDK does not list")
+	}
 	if rep.webhook() {
 		b.WriteString(" delivered an event")
 	} else {
