@@ -76,7 +76,7 @@ func (m *Monobank) PersonalWebhookPath() (WebhookPath, error) {
 		return WebhookPath{}, webhookNotMounted("personal", envPersonalWebhookSecret, "PersonalWebhook")
 	}
 	// A copy, so the path does not point into m.
-	secret := m.personalWebhookSecret
+	secret := heldSecret(m.personalWebhookSecret)
 
 	return WebhookPath{prefix: personalWebhookPrefix, secret: &secret}, nil
 }
@@ -90,7 +90,7 @@ func (m *Monobank) AcquiringWebhookPath() (WebhookPath, error) {
 	if m.acquiringWebhook == nil {
 		return WebhookPath{}, webhookNotMounted("acquiring", envAcquiringWebhookSecret, "AcquiringWebhook")
 	}
-	secret := m.acquiringWebhookSecret
+	secret := heldSecret(m.acquiringWebhookSecret)
 
 	return WebhookPath{prefix: acquiringWebhookPrefix, secret: &secret}, nil
 }

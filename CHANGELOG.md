@@ -756,6 +756,11 @@
 
 ### Fixed
 
+- **`laravelmonobank.Monobank` тримає секрети адрес вебхуків за вказівником,**
+  як `auth.Personal` тримає токен. Тож `Monobank` у неекспортованому полі іншої
+  структури, у `fmt.Errorf("%w", …)` чи з `%p` друкує на їхньому місці адресу, а
+  не текст, як і з будь-яким іншим дієсловом.
+
 - **`corporate.ErrInvalidCallback` і `corporate.ErrInsecureCallback`
   повертаються зі сталим текстом.** `errors.Is` працює як раніше.
 

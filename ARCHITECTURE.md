@@ -140,11 +140,11 @@ wait between their own requests, because the bank allows one statement call a mi
   that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
   unexported fields, and for a verb that does not fit it dereferences a pointer to a
   struct. So `monobank.Client` keeps its authorizer behind a pointer to the interface,
-  and `installment` and the authorizers keep a token or secret behind a pointer to a
-  string; fmt prints both as an address for every verb (the corporate key's scalar is
-  itself a pointer). Reflection-based dumpers that bypass methods are not covered. The
-  optional request logger writes method, URL, status and duration, and a URL can
-  contain an account id.
+  and `installment`, the authorizers and `laravelmonobank.Monobank` (its webhook path
+  secrets) keep a token or secret behind a pointer to a string; fmt prints both as an
+  address for every verb (the corporate key's scalar is itself a pointer).
+  Reflection-based dumpers that bypass methods are not covered. The optional request
+  logger writes method, URL, status and duration, and a URL can contain an account id.
 
 ## Webhooks and callbacks
 

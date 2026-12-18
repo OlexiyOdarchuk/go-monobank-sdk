@@ -94,7 +94,7 @@ func (m *Monobank) buildPersonalWebhook(cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: personal webhook: %w", err)
 	}
-	m.personalWebhook, m.personalWebhookSecret = handler, secret
+	m.personalWebhook, m.personalWebhookSecret = handler, &secret
 
 	return nil
 }
@@ -120,7 +120,7 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: acquiring webhook: %w", err)
 	}
-	m.acquiringWebhook, m.acquiringWebhookSecret = handler, secret
+	m.acquiringWebhook, m.acquiringWebhookSecret = handler, &secret
 
 	return nil
 }
@@ -158,8 +158,8 @@ func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 // route's pattern ({secret}) is what route:list, a route conflict at
 // startup and the trace's route name show, never the secret itself.
 func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
-	personalHandler, personalSecret := m.personalWebhook, m.personalWebhookSecret
-	acquiringHandler, acquiringSecret := m.acquiringWebhook, m.acquiringWebhookSecret
+	personalHandler, personalSecret := m.personalWebhook, heldSecret(m.personalWebhookSecret)
+	acquiringHandler, acquiringSecret := m.acquiringWebhook, heldSecret(m.acquiringWebhookSecret)
 	installmentHandler := m.installmentCallback
 	if personalHandler == nil && acquiringHandler == nil && installmentHandler == nil {
 		return
