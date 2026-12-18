@@ -75,9 +75,10 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // accepts it when the answer's clientId is ClientID. It never stores or
 // logs the value: the answer is kept by the value's SHA-256, 10 minutes
 // for a token accepted and 1 minute for one refused. It asks the bank at
-// most once per 5 s; when it may not ask yet, or the bank does not
-// answer (a network error, 408, 429, 5xx), the request gets 503
-// BANK_UNAVAILABLE with Retry-After, never 403.
+// most once per 5 s. Only 401 and 403 from the bank refuse a token; when
+// the relay may not ask yet, or the bank gives any other answer or none,
+// the request gets 503 BANK_UNAVAILABLE with Retry-After, never 403, and
+// nothing is kept.
 //
 // [AccountCheck.LogValue] and [AccountCheck.Format] mask the ClientID.
 type AccountCheck struct {
@@ -465,9 +466,7 @@ func (c *accountCheck) check(ctx context.Context, v string, report func(error)) 
 		return checkUnavailable, wait
 	}
 	o, wait := c.ask(ctx, v, report)
-	if o != checkUnavailable {
-		c.store(digest, o, time.Now())
-	}
+	c.store(digest, o, time.Now())
 
 	return o, wait
 }
@@ -488,7 +487,12 @@ func (c *accountCheck) cached(digest [sha256.Size]byte, now time.Time) (checkOut
 	return e.outcome, true
 }
 
+// store keeps an answer about a token. An answer that the bank could not
+// give is never kept: the next request asks again.
 func (c *accountCheck) store(digest [sha256.Size]byte, o checkOutcome, now time.Time) {
+	if o != checkAccepted && o != checkRefused {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.cache) >= maxCheckCache {
@@ -544,14 +548,16 @@ func (c *accountCheck) ask(ctx context.Context, v string, report func(error)) (c
 	switch {
 	case err == nil:
 	case errors.As(err, &apiErr):
+		// Only 401 and 403 say the token is not valid. Any other answer (a
+		// 404 from a wrong base URL, a 400, a redirect, 429, 5xx) tells
+		// nothing about the token.
 		s := apiErr.StatusCode
-		if s == http.StatusRequestTimeout || s == http.StatusTooManyRequests || s >= 500 {
-			report(fmt.Errorf("relay: the bank could not check an account token: HTTP %d", s))
-
-			return checkUnavailable, max(apiErr.RetryAfter, bankCheckInterval)
+		if s == http.StatusUnauthorized || s == http.StatusForbidden {
+			return checkRefused, 0
 		}
+		report(fmt.Errorf("relay: the bank could not check an account token: HTTP %d", s))
 
-		return checkRefused, 0
+		return checkUnavailable, max(apiErr.RetryAfter, bankCheckInterval)
 	default:
 		// The error is not reported as it is: it may hold the request.
 		report(errors.New("relay: the bank could not be reached to check an account token"))

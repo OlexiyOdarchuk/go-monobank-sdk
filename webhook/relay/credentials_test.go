@@ -164,6 +164,9 @@ func TestBankThatCannotAnswerGives503(t *testing.T) {
 		{"429 with Retry-After", func(b *fakeBank) { b.down.Store(http.StatusTooManyRequests); b.retryAfter = "42" }, "42"},
 		{"408", func(b *fakeBank) { b.down.Store(http.StatusRequestTimeout) }, "5"},
 		{"network error", func(b *fakeBank) { b.unreached.Store(true) }, "5"},
+		{"404 from a wrong base URL", func(b *fakeBank) { b.down.Store(http.StatusNotFound) }, "5"},
+		{"400", func(b *fakeBank) { b.down.Store(http.StatusBadRequest) }, "5"},
+		{"redirect", func(b *fakeBank) { b.down.Store(http.StatusFound) }, "5"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -526,4 +529,33 @@ func TestAccountCheckFollowsTheRequestContext(t *testing.T) {
 		assert.Equal(t, http.StatusServiceUnavailable, rec.status)
 		close(block)
 	})
+}
+
+// An answer the bank could not give is not kept: five seconds later, once
+// the relay may ask again, the same token is checked again.
+func TestUnavailableAnswerIsNotKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bank := &fakeBank{}
+		bank.down.Store(http.StatusServiceUnavailable)
+		h := accountRelay(t, bank, nil).APIHandler()
+		require.Equal(t, http.StatusServiceUnavailable, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+		bank.down.Store(0)
+		time.Sleep(bankCheckInterval)
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+		assert.Equal(t, int32(2), bank.calls.Load())
+	})
+}
+
+func TestBankRefusalIsKeptForAMinute(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		synctest.Test(t, func(t *testing.T) {
+			bank := &fakeBank{}
+			bank.down.Store(int32(status))
+			h := accountRelay(t, bank, nil).APIHandler()
+			require.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+			time.Sleep(bankCheckInterval)
+			require.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+			assert.Equal(t, int32(1), bank.calls.Load(), "HTTP %d", status)
+		})
+	}
 }
