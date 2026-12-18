@@ -15,6 +15,10 @@
 // shape, error format and limits can change without notice. This is a
 // read-only API: jars cannot be created or edited through it.
 //
+// [PayLink] is a separate thing: it builds, without any request, the
+// link that opens a jar's top-up page with an amount and a comment
+// filled in. It is as unofficial as the endpoints above.
+//
 // The rate limits on send.monobank.ua are more aggressive than those
 // on /bank/jar — for repeated requests, cache longJarId and use only
 // /bank/jar. A request over the limit fails with [ErrRateLimited].

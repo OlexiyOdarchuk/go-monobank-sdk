@@ -27,7 +27,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `acquiring/` | Acquiring (`/api/merchant/*`), its webhook handler, polling, reconciliation. |
 | `installment/` | Покупка частинами and its callback verification. Has its own HTTP client. |
 | `openbanking/` | Open Banking (PSD2) over mTLS. |
-| `jar/` | Public jar lookups. Has its own HTTP client. |
+| `jar/` | Public jar lookups and `PayLink`, the link that opens a jar with an amount and a comment. Has its own HTTP client. |
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
 | `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter and forwarding to targets set in code. The only package that starts goroutines. |
 | `undocumented/` | Process-wide settings (`Configure`) and the `Report` type for undocumented API behaviour. No client or handler produces reports yet. |
