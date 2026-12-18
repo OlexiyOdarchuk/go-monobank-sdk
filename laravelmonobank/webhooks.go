@@ -23,6 +23,10 @@ import (
 // personal.Client.SetWebHook or an invoice's WebHookURL:
 //
 //	url, err := urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)
+//
+// [Monobank.PersonalWebhookPath] and [Monobank.AcquiringWebhookPath] return
+// the path alone, from the configured secret and with the secret masked in
+// logs.
 const (
 	PersonalWebhookRoute  = "monobank.webhooks.personal"
 	AcquiringWebhookRoute = "monobank.webhooks.acquiring"
@@ -179,7 +183,8 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 }
 
 // secretRoute serves handler when the request's {secret} is secret, and
-// answers anything else as Laravel answers a path no route has: 404.
+// answers anything else with Laravel's own 404, whose body does not depend
+// on the guess.
 //
 // The route is not a standard one (Router.Handle), because only a
 // web.Handler can answer with Laravel's own 404. Laravel reads a body only
