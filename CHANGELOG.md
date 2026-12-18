@@ -38,6 +38,13 @@
   застосунок стартує й пише попередження.
 - **Godoc `acquiring.WebhookHandlerOptions.OnEvent`: звірте `InvoiceID` події з
   рахунками, які створив застосунок, і перевірте суму й валюту.**
+- **`bank.Rebuilding`, `bank.ATB` і `bank.MadeInUkraine`: решта значень `Account.type`
+  з корпоративної специфікації (#203).** Enum типу рахунку в специфікації v261113:
+  `black`, `white`, `platinum`, `iron`, `yellow`, `fop`, `eAid`, `rebuilding`, `atb`,
+  `madeInUkraine`, `diia`; у `bank.CardType` бракувало `rebuilding`, `atb` і
+  `madeInUkraine` (значення `"rebuilding"`, `"atb"`, `"madeInUkraine"`). Тип лишається
+  рядковим, тож нове значення банку й далі декодується. В enum особистої специфікації
+  (v250818) цих значень немає, як і `diia`.
 
 ### Changed
 
