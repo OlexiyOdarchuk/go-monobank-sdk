@@ -523,8 +523,8 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 // type cannot turn the failure into a success.
 //
 // An errCode that is present but neither a string nor null (a number,
-// or a key repeated with one) is a failure too, with a code we cannot
-// read: it comes back as a *[APIError] with an empty ErrCode, wrapped
+// or a key repeated with one) is a failure too, with an unreadable
+// code: it comes back as an [*APIError] with an empty ErrCode, wrapped
 // in a plain error as for the other 200s of an unexpected shape (see
 // [requireJarField]). It is neither [ErrRateLimited] nor [ErrNotFound]:
 // both are told by the code, which here is unknown, and a repeated key
@@ -553,9 +553,12 @@ func probeErrCode(body []byte) (code string, notString bool) {
 	}
 	err := json.Unmarshal(body, &probe)
 	var typeErr *json.UnmarshalTypeError
-	// Field tells the mismatch of errCode from that of the whole body,
-	// such as an array.
-	if errors.As(err, &typeErr) && typeErr.Field == "errCode" {
+	// A non-empty Field is the mismatch of errCode, the probe's only
+	// field; an empty one is that of the whole body, such as an array.
+	// Not compared with "errCode": Field is the name from the struct tag
+	// under encoding/json, but the key as the body spells it ("ERRCODE")
+	// under GOEXPERIMENT=jsonv2.
+	if errors.As(err, &typeErr) && typeErr.Field != "" {
 		return "", true
 	}
 

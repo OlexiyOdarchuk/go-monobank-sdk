@@ -776,8 +776,11 @@
   `jar: errCode is not a string: …` з `*jar.APIError` (статус 200, порожній `ErrCode`:
   код невідомий, сире тіло в `Body`, значення поля в тексті помилки немає). Це не
   `jar.ErrRateLimited` і не `jar.ErrNotFound`, навіть коли повторений ключ починався з
-  `TMR`; так само для будь-якого статусу. `errCode: null` помилкою не є, як і
-  `errCode: ""`: це «коду немає». Тіло без `errCode` декодується, як і раніше.
+  `TMR`. Для відповідей 4xx/5xx `ErrCode` теж порожній, якщо `errCode` не рядок, тож
+  такий ключ, повторений з `TMR` чи `DEFAULT_ERROR`, не дає `jar.ErrRateLimited` чи
+  `jar.ErrNotFound`; `429` і далі `jar.ErrRateLimited` за статусом. `errCode: null`
+  помилкою не є, як і `errCode: ""`: це «коду немає». Тіло без `errCode` декодується,
+  як і раніше.
 - **`laravelmonobank.Monobank` тримає секрети адрес вебхуків за вказівником,**
   як `auth.Personal` тримає токен. Тож `Monobank` у неекспортованому полі іншої
   структури, у `fmt.Errorf("%w", …)` чи з `%p` друкує на їхньому місці адресу, а

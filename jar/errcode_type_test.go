@@ -2,6 +2,7 @@ package jar_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -65,8 +66,8 @@ func TestErrCodeNotString(t *testing.T) {
 				// The code is unknown: not the one a repeated key began with.
 				assert.Empty(t, apiErr.ErrCode)
 				assert.Equal(t, body, string(apiErr.Body))
+				// ErrNotFound needs a 400, so it is checked with the 400 below.
 				assert.NotErrorIs(t, err, jar.ErrRateLimited)
-				assert.NotErrorIs(t, err, jar.ErrNotFound)
 			})
 		})
 	}
@@ -104,19 +105,43 @@ func TestErrCodeAbsentOrNested(t *testing.T) {
 
 // A non-string errCode is an unknown code with any status: a repeated
 // key must not leave the code it began with, or the answer would be
-// taken for a limit the bank did not report.
+// taken for a limit or a missing jar the bank did not report. A 429 is
+// a limit by its status, whatever the body says.
 func TestErrCodeNotStringWithErrorStatus(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
+	const (
+		invalidAlias = `{"errCode":"DEFAULT_ERROR","errCode":1,"errText":"invalid alias"}`
+		repeatedTMR  = `{"errCode":"TMR","errCode":1,"errText":"x"}`
+	)
+	for _, tc := range []struct {
+		name         string
+		status       int
+		body         string
+		wantText     string
+		wantLimited  bool
+		wantNotFound bool
+	}{
+		{"repeated TMR with 400", http.StatusBadRequest, repeatedTMR, "x", false, false},
+		{"repeated TMR with 500", http.StatusInternalServerError, repeatedTMR, "x", false, false},
+		{"repeated TMR with 429", http.StatusTooManyRequests, repeatedTMR, "x", true, false},
+		{"repeated invalid alias with 400", http.StatusBadRequest, invalidAlias, "invalid alias", false, false},
+		// The same answer with a string code, so that the case above
+		// can fail: it is the one that is a missing jar.
+		{"invalid alias with 400", http.StatusBadRequest, invalidAliasBody, "invalid alias", false, true},
+	} {
 		for name, call := range map[string]func(*jar.Client) error{"ByLongID": byLongID, "ByShortID": byShortID} {
-			t.Run(fmt.Sprintf("%s/%d", name, status), func(t *testing.T) {
-				err := call(clientAnswering(t, status, `{"errCode":"TMR","errCode":1,"errText":"x"}`))
+			t.Run(tc.name+"/"+name, func(t *testing.T) {
+				err := call(clientAnswering(t, tc.status, tc.body))
 				var apiErr *jar.APIError
 				require.ErrorAs(t, err, &apiErr)
-				assert.Equal(t, status, apiErr.StatusCode)
-				assert.Empty(t, apiErr.ErrCode)
-				assert.Equal(t, "x", apiErr.ErrText)
-				assert.NotErrorIs(t, err, jar.ErrRateLimited)
-				assert.NotErrorIs(t, err, jar.ErrNotFound)
+				assert.Equal(t, tc.status, apiErr.StatusCode)
+				assert.Equal(t, tc.wantText, apiErr.ErrText)
+				if tc.wantNotFound {
+					assert.Equal(t, "DEFAULT_ERROR", apiErr.ErrCode)
+				} else {
+					assert.Empty(t, apiErr.ErrCode)
+				}
+				assert.Equal(t, tc.wantLimited, errors.Is(err, jar.ErrRateLimited))
+				assert.Equal(t, tc.wantNotFound, errors.Is(err, jar.ErrNotFound))
 			})
 		}
 	}
