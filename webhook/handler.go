@@ -91,8 +91,18 @@ type Options struct {
 	// fails, as for any event, without the deduper and without OnEvent,
 	// and is passed to OnOtherAccount. The check runs after the signature
 	// and before the deduper. A payload of an unknown type goes to
-	// OnUnknownType, and one [Parse] refuses to OnUnparsed, whatever its
-	// account.
+	// OnUnknownType whatever its account.
+	//
+	// A signed event [Parse] refuses is filtered too when its account can
+	// be read from the body as the relay reads it (a single "type"
+	// "StatementItem" and a non-empty string data.account, keys spelled
+	// exactly): one on another account is answered 200 without the
+	// deduper and without OnUnparsed, relayed by the relay's own rule, and
+	// reported to OnError ([ErrUnparsedOtherAccount]). Like any event of
+	// another account it is not recorded by the deduper, so a later
+	// configuration that lists the account still processes a redelivery.
+	// An event whose account cannot be read (missing, not a string, empty,
+	// invalid UTF-8) goes to OnUnparsed, so no event of your own is lost.
 	//
 	// Accounts does not limit what [Options.Relay] passes on: the relay
 	// applies its own account rule.
@@ -148,10 +158,11 @@ type Options struct {
 	// It runs as OnEvent does: on the context of EventTimeout, after the
 	// age check, the deduper and the relay. The deduper's key is
 	// "sha256:" and the hex SHA-256 of the body, as such a body has no
-	// transaction id that can be read. Accounts does not limit it: the
-	// account cannot be read reliably from a body Parse refuses, so check
-	// data.account in Body yourself if it matters. An event of a type the
-	// SDK does not know goes to OnUnknownType instead.
+	// transaction id that can be read. With Accounts, an event whose
+	// account can be read and is not listed does not reach OnUnparsed (see
+	// Accounts); one whose account cannot be read does. An event whose "type"
+	// is a string other than StatementItem goes to OnUnknownType instead,
+	// whatever the shape of its data.
 	OnUnparsed func(ctx context.Context, u *Unparsed) error
 
 	// OnError is optional. It is invoked for failures the handler
@@ -280,7 +291,8 @@ type Options struct {
 //     503 for a bad signature under a changed X-Key-Id when the key
 //     cannot be refetched yet (below); key unavailable → 503;
 //     body too large → 413; a body that cannot be read → 400; an
-//     account outside [Options.Accounts] → 200 without OnEvent; OnEvent
+//     account outside [Options.Accounts] → 200 without OnEvent or
+//     OnUnparsed; OnEvent
 //     returned an error → 500; otherwise 200. A signed body [Parse]
 //     refuses goes to [Options.OnUnparsed] in place of OnEvent: 200, or
 //     500 when it returns an error.
@@ -576,7 +588,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	event, err := Parse(body)
-	unknown := errors.Is(err, ErrUnknownType)
+	// A type the SDK does not know may carry data of any shape, which
+	// Parse refuses before it looks at the type.
+	unknown := errors.Is(err, ErrUnknownType) || (err != nil && otherType(body))
 	if err != nil {
 		event = nil
 	}
@@ -588,12 +602,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+	if err != nil && !unknown && h.otherAccountUnparsed(body) {
+		// As for a parsed event of another account: relayed by the relay's
+		// own rule, without the deduper, so it is not recorded as handled.
+		if !h.relayDetached(w, r, nil, body, arrived) {
+			return
+		}
+		h.reportError(fmt.Errorf("%w: %s", ErrUnparsedOtherAccount, unparsedReason(body)))
+		w.WriteHeader(http.StatusOK)
+
+		return
+	}
 	if err != nil && !unknown {
 		// The bank signed it: an error answer would only bring it back
 		// and, after three, switch the webhook off. The relay selects by
 		// the body, not by what Parse makes of it, so the targets whose
-		// filter does not test the broken key still get it. Accounts does
-		// not apply: the account cannot be read reliably from it.
+		// filter does not test the broken key still get it. Its account is
+		// in Accounts, cannot be read, or Accounts is not set.
 		u := newUnparsed(body)
 		h.process(w, r, unparsedKey(body), "OnUnparsed", func(ctx context.Context) error {
 			if h.opts.OnUnparsed == nil {
@@ -634,6 +659,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.deliver(w, r, event, body, arrived)
+}
+
+// otherAccountUnparsed reports whether a body Parse refused has a
+// readable data.account that Options.Accounts leaves out. An account that
+// cannot be read gives false, so the application's own events are never
+// dropped.
+func (h *Handler) otherAccountUnparsed(body []byte) bool {
+	if h.accounts == nil {
+		return false
+	}
+	account, ok := unparsedAccount(body)
+	if !ok {
+		return false
+	}
+	_, mine := h.accounts[account]
+
+	return !mine
 }
 
 // relayDetached is relay on a context of its own, for the events that do

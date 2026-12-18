@@ -10,10 +10,6 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 )
 
-// eventTypeStatementItem is the only event type a non-empty filter can
-// match.
-const eventTypeStatementItem = "StatementItem"
-
 // event is what a filter reads from a webhook body. It is read from the
 // raw body, not from webhook.Parse: bank.Transaction cannot tell a field
 // that is absent from its zero value, and an event without a field the
@@ -53,16 +49,13 @@ func readEvent(body []byte) (e event) {
 	if !ok {
 		return event{}
 	}
-	typ, _, single := asObject(root).Member("type")
-	if typeName, isString := typ.(string); !single || !isString || typeName != eventTypeStatementItem {
+	if !eventjson.IsStatementItem(root) {
 		return event{}
 	}
 	e.statementItem = true
 
+	e.account, e.hasAccount = eventjson.Account(root)
 	data := eventjson.Once(root, "data")
-	if account, ok := eventjson.Once(data, "account").(string); ok {
-		e.account, e.hasAccount = account, true
-	}
 	item := asObject(eventjson.Once(data, "statementItem"))
 	for _, key := range [...]string{"amount", "currencyCode", "mcc", "hold"} {
 		v, found, single := item.Member(key)

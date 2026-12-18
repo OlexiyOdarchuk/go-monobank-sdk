@@ -168,9 +168,14 @@ the bank signed that `Parse` refuses is answered 200 (500 when `OnUnparsed` fail
 400, which would only bring it back and switch the webhook off: it goes raw to
 `OnUnparsed` with a reason built from the decoder's expectations and the body's JSON kinds,
 never from the decoder's error text, which can quote a value. The deduper keys it by the
-body's SHA-256. The report for the SDK's issue tracker replaces every value with its JSON
-type, keeps keys and the event's `type` only when they are words of up to 32 Latin
-letters, and is cut so the prefilled link stays under 6 KiB. The public key
+body's SHA-256. With `Accounts`, its account is read from the body as the relay reads it
+(`internal/eventjson`); one that can be read and is not listed skips `OnUnparsed`, one that
+cannot be read reaches it. A body whose `type` is a string other than `StatementItem` is an
+unknown type whatever its `data`, and goes to `OnUnknownType`. The report fills the fields
+of the issue form `unparsed-event.yml` (shared with monobank-rs): it replaces every value
+with its JSON type, keeps only keys that are JSON names of the SDK's own types (built from
+their struct tags) and a `type` that is a known constant, and is cut so the prefilled link
+stays under 6 KiB. The public key
 comes from a provider the caller passes in; the handler caches it and throttles
 refetching (at most one call per 5 s, whatever the outcome), so forged requests cost at
 most one call to the bank per 5 s. The constructors do no I/O: the key is loaded on the

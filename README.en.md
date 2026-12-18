@@ -189,7 +189,7 @@ Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/
 - gives a signed event the SDK cannot parse (a field of another type, or a
   body that is not JSON) to `OnUnparsed` raw, with the reason and a ready
   link to report it; without `OnUnparsed` it answers 200 and passes the
-  reason and the link to `OnError`,
+  reason and the link to `OnError` (read the report before you submit it),
 - consults `Deduper` so monobank retries don't run your callback twice,
 - runs `OnEvent` on a context that is not cancelled when the bank hangs up
   after 5 s, bounded by `EventTimeout` (30 s by default), so a database write
@@ -725,11 +725,18 @@ Other useful sentinel errors:
   such an event gets 200 and `OnError` gets an error wrapping
   `ErrUnparsed` whose text is `Unparsed.Message()`: the reason and a link
   to a new issue in the SDK's repository with the report filled in
-  (`Unparsed.Report()`: the SDK and Go versions, the reason, the body with
-  JSON types in place of values). Nothing is sent by itself. The deduper
-  sees such an event under `sha256:<hex SHA-256 of the body>`; `Accounts`
-  does not filter it, as the account cannot be read reliably from such a
-  body.
+  (`Unparsed.Report()`: the SDK and Go versions, the platform, the reason,
+  the body with JSON types in place of values; only keys the SDK knows and
+  a known `type` are kept). Nothing is sent by itself. The link opens the
+  repository's form for such events with its fields filled in; if it cannot
+  be opened, paste the parts of `Unparsed.Report()` into the same fields by
+  hand. Read the report before you submit it. The deduper sees such an
+  event under `sha256:<hex SHA-256 of the body>`. With `Accounts`, an event
+  whose account can be read from the body (`data.account`, as the relay
+  reads it) and is not listed gets 200 without `OnUnparsed`, and `OnError`
+  gets an error wrapping `ErrUnparsedOtherAccount`; an event whose account
+  cannot be read goes to `OnUnparsed`. An event of a type the SDK does not
+  know goes to `OnUnknownType`, whatever the shape of its `data`.
 - `Options.EventTimeout` (30 s by default) bounds the deduper's check and
   `OnEvent`. Their context keeps the request's values but is not
   cancelled with it. The handler answers after `OnEvent`, so

@@ -7,13 +7,19 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 )
 
 func TestUnparsedReason(t *testing.T) {
@@ -62,16 +68,17 @@ func TestUnparsedReason_Fallback(t *testing.T) {
 
 func TestEventShape(t *testing.T) {
 	body := `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"x","amount":-1.5,"hold":true,` +
-		`"comment":null,"Петро":1,"UA21":2,"list":[1,"a",{"k":false}],"type":"Inner"}},"extra":[]}`
+		`"comment":null,"Петро":1,"UA21":2,"list":[1,"a",{"k":false}],"type":"Inner","COUNTERIBAN":"x"}},"extra":[]}`
 	shape, isJSON, cut := eventShape([]byte(body), maxIssueURL)
 	assert.True(t, isJSON)
 	assert.False(t, cut)
 	assert.Equal(t, `{"type":"StatementItem","data":{"account":string,"statementItem":{"id":string,"amount":number,`+
-		`"hold":boolean,"comment":null,"?":number,"?":number,"list":[number,string,{"k":boolean}],"type":string}},"extra":[]}`,
+		`"hold":boolean,"comment":null,"?":number,"?":number,"?":[number,string,{"?":boolean}],"type":string,`+
+		`"COUNTERIBAN":string}},"?":[]}`,
 		string(shape))
 
 	for _, typ := range []string{`"UA213223130000026007233566001"`, `"Statement Item"`, `"Іван"`, `7`,
-		`"` + strings.Repeat("A", 33) + `"`} {
+		`"kKGVoZuHWzqVoZuH"`, `"IvanPetrenko"`, `"statementitem"`} {
 		got, _, _ := eventShape([]byte(`{"type":`+typ+`}`), maxIssueURL)
 		assert.NotContains(t, string(got), strings.Trim(typ, `"`))
 	}
@@ -86,8 +93,8 @@ func TestEventShape(t *testing.T) {
 }
 
 // leakMarkers are values a real event carries: an IBAN, a name in
-// Cyrillic, an amount and a balance, a comment, a card mask. None is a
-// word of Latin letters, which the report would keep as a key or type.
+// Cyrillic, an amount and a balance, a comment, a card mask, an account
+// id and a name of Latin letters (as monobank's docs give ids).
 var leakMarkers = []string{
 	"UA213223130000026007233566001",
 	"Петренко Іван",
@@ -95,6 +102,8 @@ var leakMarkers = []string{
 	"4567890123",
 	"leak-comment-7f3a",
 	"537541******1234",
+	"kKGVoZuHWzqVoZuH",
+	"IvanPetrenko",
 }
 
 // leakyBodies puts the markers in every position: keys, values, nested
@@ -104,6 +113,7 @@ var leakMarkers = []string{
 func leakyBodies() []string {
 	iban, name, amount, balance, comment, card := leakMarkers[0], leakMarkers[1], leakMarkers[2],
 		leakMarkers[3], leakMarkers[4], leakMarkers[5]
+	id, latin := leakMarkers[6], leakMarkers[7]
 
 	return []string{
 		// The amount is a fraction: the decoder's error quotes it.
@@ -115,10 +125,14 @@ func leakyBodies() []string {
 			iban, amount, balance, amount, name),
 		// time as a string: epoch.Seconds' error quotes the value.
 		fmt.Sprintf(`{"type":"StatementItem","data":{"statementItem":{"time":%q,"comment":%q}}}`, balance, comment),
-		// The type is a value too; data is broken.
-		fmt.Sprintf(`{"type":%q,"data":{%q:%q,"account":[%q]}}`, iban, name, comment, card),
-		// Keys only.
-		fmt.Sprintf(`{%q:1,"data":{%q:{%q:true},"statementItem":{%q:2,"amount":"x"}}}`, iban, name, comment, card),
+		// The type is a value too (not a string, so the event is not of an
+		// unknown type); data is broken.
+		fmt.Sprintf(`{"type":[%q,%q],"data":{%q:%q,"account":[%q]}}`, iban, id, name, comment, card),
+		// Keys only, Latin letters included: an account id and a name used
+		// as keys.
+		fmt.Sprintf(`{%q:1,"data":{%q:{%q:true},"accounts":{%q:{"balance":1}},"counterparties":{%q:"x"},`+
+			`"statementItem":{%q:2,"amount":"x"}}}`, iban, name, comment, id, latin, card),
+		fmt.Sprintf(`{"type":"StatementItem","data":{"account":%q,"statementItem":{"amount":1.5,%q:%q}}}`, id, latin, latin),
 		// Not JSON: a syntax error quotes the byte it stopped at.
 		fmt.Sprintf(`{"type":"StatementItem","data":{"account":%s}}`, comment),
 		fmt.Sprintf(`%s %s`, name, iban),
@@ -199,14 +213,27 @@ func TestUnparsed_ReportAndLink(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/new", link.Scheme+"://"+link.Host+link.Path)
 	q := link.Query()
-	assert.Equal(t, "Webhook event the SDK cannot read: "+u.Reason, q.Get("title"))
-	assert.Equal(t, u.Report(), q.Get("body"))
-	assert.Contains(t, u.Report(), "go-monobank-sdk/")
-	assert.Contains(t, u.Report(), "go1.")
-	assert.Contains(t, u.Report(), u.Reason)
-	assert.Contains(t, u.Report(),
-		`{"type":"StatementItem","data":{"account":string,"statementItem":{"id":string,"amount":string,"hold":boolean}}}`)
-	assert.NotContains(t, u.Report(), "cut")
+	assert.ElementsMatch(t, []string{"template", "title", "sdk", "platform", "reason", "shape"}, keys(q))
+	assert.Equal(t, "unparsed-event.yml", q.Get("template"))
+	assert.Equal(t, "Unparsed webhook event: data.statementItem.amount", q.Get("title"))
+	assert.Equal(t, "go-monobank-sdk (devel), "+runtime.Version(), q.Get("sdk"))
+	assert.Equal(t, runtime.GOOS+"/"+runtime.GOARCH, q.Get("platform"))
+	assert.Equal(t, u.Reason, q.Get("reason"))
+	shape := `{"type":"StatementItem","data":{"account":string,"statementItem":{"id":string,"amount":string,"hold":boolean}}}`
+	assert.Equal(t, shape, q.Get("shape"))
+	// Report holds each field, to paste by hand.
+	for _, k := range []string{"title", "sdk", "platform", "reason", "shape"} {
+		assert.Contains(t, u.Report(), q.Get(k)+"\n", k)
+	}
+	assert.NotContains(t, u.Report(), "cut to fit")
+
+	// The form the link opens has these fields.
+	form, err := os.ReadFile("../.github/ISSUE_TEMPLATE/unparsed-event.yml")
+	require.NoError(t, err)
+	for _, id := range []string{"sdk", "platform", "reason", "shape"} {
+		assert.Contains(t, string(form), "    id: "+id+"\n", id)
+	}
+	assert.Contains(t, string(form), `title: "Unparsed webhook event: "`)
 
 	assert.Equal(t, ErrUnparsed.Error()+": "+u.Reason+
 		".\nPlease report it so we can fix it (nothing is sent automatically):\n"+u.IssueURL(), u.Message())
@@ -214,11 +241,53 @@ func TestUnparsed_ReportAndLink(t *testing.T) {
 
 	// Not JSON: only the length.
 	nj := newUnparsed([]byte("<html>Петренко</html>"))
-	assert.Contains(t, nj.Report(), fmt.Sprintf("%d bytes", len(nj.Body)))
-	assert.NotContains(t, nj.Report(), "```")
+	assert.Contains(t, nj.Report(), fmt.Sprintf("Shape (every value replaced by its JSON type; keys the SDK knows, "+
+		"and the value of \"type\" when it is a type the SDK knows, are kept; other keys are shown as \"?\"):\n"+
+		"The body is not JSON the SDK can decode: %d bytes.\n", len(nj.Body)))
+	assert.True(t, strings.HasSuffix(nj.IssueURL(), "&title=Unparsed+webhook+event%3A+body"), nj.IssueURL())
 
 	// Built by hand, without Reason: worked out from Body.
 	assert.Equal(t, u.Reason, Unparsed{Body: u.Body}.reason())
+
+	// Built by hand with a huge reason: the link still fits.
+	long := Unparsed{Body: []byte(body), Reason: strings.Repeat("ї", 100000)}
+	assert.LessOrEqual(t, len(long.IssueURL()), 6<<10)
+	lq, err := url.Parse(long.IssueURL())
+	require.NoError(t, err)
+	assert.True(t, utf8.ValidString(lq.Query().Get("title")))
+}
+
+func keys(q url.Values) []string {
+	out := make([]string, 0, len(q))
+	for k, v := range q {
+		if len(v) == 1 {
+			out = append(out, k)
+		}
+	}
+
+	return out
+}
+
+// The report keeps exactly the JSON names of the SDK's types: a new field
+// of Response, Data or bank.Transaction is kept without editing a list.
+func TestKnownKeysAreTheSDKsJSONNames(t *testing.T) {
+	want := map[string]struct{}{}
+	for _, typ := range []reflect.Type{reflect.TypeFor[Response](), reflect.TypeFor[Data](), reflect.TypeFor[bank.Transaction]()} {
+		for _, f := range reflect.VisibleFields(typ) {
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name != "" && name != "-" {
+				want[strings.ToLower(name)] = struct{}{}
+			}
+		}
+	}
+	assert.Equal(t, want, knownKeys())
+	for _, k := range []string{"statementItem", "counterIban", "originalMcc", "type", "data", "account"} {
+		assert.True(t, knownKey(k), k)
+		assert.True(t, knownKey(strings.ToUpper(k)), k)
+	}
+	for _, k := range []string{"", "list", "kKGVoZuHWzqVoZuH", "\u212aey", "ıd"} {
+		assert.False(t, knownKey(k), k)
+	}
 }
 
 func TestUnparsed_LinkStaysUnder6KiB(t *testing.T) {
@@ -237,10 +306,9 @@ func TestUnparsed_LinkStaysUnder6KiB(t *testing.T) {
 	assert.Greater(t, len(link), 5<<10, "the shape fills the room it has")
 	parsed, err := url.Parse(link)
 	require.NoError(t, err)
-	report := parsed.Query().Get("body")
-	assert.Equal(t, u.Report(), report)
-	assert.Contains(t, report, "The shape is cut to fit the link.")
-	assert.Contains(t, report, "...\n```")
+	shape := parsed.Query().Get("shape")
+	assert.True(t, strings.HasSuffix(shape, " ... (cut to fit the link)"), shape[len(shape)-40:])
+	assert.Contains(t, u.Report(), "\n"+shape+"\n")
 }
 
 func TestHandler_Unparsed(t *testing.T) {
@@ -330,24 +398,6 @@ func TestHandler_Unparsed(t *testing.T) {
 		})
 		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, `{"type":"NewKind","data":{"x":1}}`)))
 		assert.Equal(t, 1, unknown)
-	})
-
-	// Accounts cannot be applied: the account of a body Parse refuses
-	// cannot be read reliably, and dropping it would lose the event.
-	t.Run("whatever the account", func(t *testing.T) {
-		var calls int
-		h := newRelayHandler(t, Options{
-			Accounts:       []string{"mine"},
-			OnOtherAccount: func(context.Context, *Response) { t.Error("OnOtherAccount called") },
-			OnUnparsed: func(context.Context, *Unparsed) error {
-				calls++
-
-				return nil
-			},
-		})
-		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, broken)))
-		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, strings.Replace(broken, `"acc"`, `"mine"`, 1))))
-		assert.Equal(t, 2, calls)
 	})
 
 	t.Run("too old", func(t *testing.T) {
@@ -470,4 +520,152 @@ func TestHandler_UnparsedDedupByBodyHash(t *testing.T) {
 	for _, c := range rl.forwarded() {
 		assert.Nil(t, c.Event)
 	}
+}
+
+// An event of a type the SDK does not know may carry data of any shape:
+// it goes to OnUnknownType, never to OnUnparsed.
+func TestHandler_UnknownTypeWithAnotherDataShape(t *testing.T) {
+	var unknown []string
+	rl := &fakeRelay{}
+	h := newRelayHandler(t, Options{
+		Relay:         rl,
+		OnUnknownType: func(_ context.Context, raw []byte) { unknown = append(unknown, string(raw)) },
+		OnUnparsed: func(context.Context, *Unparsed) error {
+			t.Error("OnUnparsed called")
+
+			return nil
+		},
+	})
+	body := `{"type":"AccountUpdate","data":{"account":{"id":"a","balance":1}}}`
+	_, err := Parse([]byte(body))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrUnknownType, "Parse fails on data before it looks at the type")
+	assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, body)))
+	assert.Equal(t, []string{body}, unknown)
+	require.Len(t, rl.forwarded(), 1)
+
+	// A type that is not one string is not a type: OnUnparsed gets it.
+	var unparsed int
+	h = newRelayHandler(t, Options{
+		OnUnknownType: func(context.Context, []byte) { t.Error("OnUnknownType called") },
+		OnUnparsed: func(context.Context, *Unparsed) error {
+			unparsed++
+
+			return nil
+		},
+	})
+	for _, b := range []string{
+		`{"type":5,"data":{"account":{}}}`,
+		`{"type":"AccountUpdate","type":"X","data":{"account":{}}}`,
+		`{"type":"StatementItem","data":{"account":{}}}`,
+		`{"data":{"account":{}}}`,
+	} {
+		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, b)), b)
+	}
+	assert.Equal(t, 4, unparsed)
+}
+
+// With Accounts, an unparsed event whose account can be read and is not
+// listed is answered 200 without OnUnparsed; any other goes to
+// OnUnparsed. The relay sees every one once.
+func TestHandler_UnparsedAccounts(t *testing.T) {
+	withAccount := func(account string) string {
+		return `{"type":"StatementItem","data":{` + account + `"statementItem":{"id":"tx","amount":"-100"}}}`
+	}
+	cases := []struct {
+		name, body string
+		callback   bool
+	}{
+		{"another account", withAccount(`"account":"other",`), false},
+		{"listed account", withAccount(`"account":"mine",`), true},
+		{"number", withAccount(`"account":42,`), true},
+		{"null", withAccount(`"account":null,`), true},
+		{"lone surrogate", withAccount(`"account":"\ud800",`), true},
+		{"invalid UTF-8", withAccount("\"account\":\"\xff\","), true},
+		{"empty", withAccount(`"account":"",`), true},
+		{"missing", withAccount(``), true},
+		{"another case", withAccount(`"Account":"other",`), true},
+		{"repeated", withAccount(`"account":"other","account":"other2",`), true},
+		{"type not a string", `{"type":7,"data":{"account":"other","statementItem":{"amount":"x"}}}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var log errLog
+			var calls int
+			rl := &fakeRelay{}
+			h := newRelayHandler(t, Options{
+				Relay:          rl,
+				Accounts:       []string{"mine"},
+				OnError:        log.add,
+				OnOtherAccount: func(context.Context, *Response) { t.Error("OnOtherAccount called") },
+				OnUnparsed: func(context.Context, *Unparsed) error {
+					calls++
+
+					return nil
+				},
+			})
+			_, err := Parse([]byte(tc.body))
+			require.Error(t, err)
+			assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, tc.body)))
+			assert.Len(t, rl.forwarded(), 1, "relayed once")
+			if tc.callback {
+				assert.Equal(t, 1, calls)
+				assert.Empty(t, log.all())
+
+				return
+			}
+			assert.Zero(t, calls)
+			errs := log.all()
+			require.Len(t, errs, 1)
+			assert.ErrorIs(t, errs[0], ErrUnparsedOtherAccount)
+			assert.NotErrorIs(t, errs[0], ErrUnparsed)
+			assert.Equal(t, ErrUnparsedOtherAccount.Error()+": data.statementItem.amount: expected an integer, got a string",
+				errs[0].Error())
+			assert.NotContains(t, errs[0].Error(), "other")
+		})
+	}
+
+	// Without Accounts every unparsed event reaches OnUnparsed.
+	var calls int
+	h := newRelayHandler(t, Options{OnUnparsed: func(context.Context, *Unparsed) error {
+		calls++
+
+		return nil
+	}})
+	assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, withAccount(`"account":"other",`))))
+	assert.Equal(t, 1, calls)
+}
+
+// A skipped event is not recorded by the deduper: a handler that later
+// lists its account, with the same store, still processes it.
+func TestHandler_UnparsedOtherAccountIsNotRecorded(t *testing.T) {
+	body := `{"type":"StatementItem","data":{"account":"other","statementItem":{"id":"tx","amount":"x"}}}`
+	d := &countingDeduper{d: NewMemoryDeduper(16)}
+	skip := newRelayHandler(t, Options{
+		Accounts:     []string{"mine"},
+		DedupContext: d,
+		OnUnparsed: func(context.Context, *Unparsed) error {
+			t.Error("OnUnparsed called")
+
+			return nil
+		},
+	})
+	assert.Equal(t, http.StatusOK, serve(skip, freshPOST(t, body)))
+	d.mu.Lock()
+	assert.Empty(t, d.keys, "the deduper is not consulted")
+	d.mu.Unlock()
+	assert.False(t, d.d.Has(unparsedKey([]byte(body))))
+
+	var calls int
+	later := newRelayHandler(t, Options{
+		Accounts:     []string{"mine", "other"},
+		DedupContext: d,
+		OnUnparsed: func(context.Context, *Unparsed) error {
+			calls++
+
+			return nil
+		},
+	})
+	assert.Equal(t, http.StatusOK, serve(later, freshPOST(t, body)))
+	assert.Equal(t, 1, calls)
 }

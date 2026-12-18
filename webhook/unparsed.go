@@ -11,10 +11,13 @@ import (
 	"log/slog"
 	"net/url"
 	"reflect"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
+	"unicode/utf8"
 
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -24,16 +27,35 @@ import (
 // set. The error's text is [Unparsed.Message].
 var ErrUnparsed = errors.New("monobank sent an event this SDK could not read")
 
+// ErrUnparsedOtherAccount is wrapped by the error [Options.OnError]
+// receives for a signed event that [Parse] refuses whose data.account is
+// readable and not in [Options.Accounts]: the handler answers it 200
+// without calling OnUnparsed. The error carries the reason, never the
+// account or another value from the body.
+var ErrUnparsedOtherAccount = errors.New("webhook: skipped an event this SDK could not read: its account is not in Accounts")
+
 // newIssueURL is the page that opens a new issue in the SDK's
-// repository.
+// repository. The link opens the form for these reports
+// (.github/ISSUE_TEMPLATE/unparsed-event.yml, the same form monobank-rs
+// uses) and fills its fields by their ids.
 const newIssueURL = "https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/new"
+
+// issueTemplate is the form's file name.
+const issueTemplate = "unparsed-event.yml"
+
+// issueTitle starts the issue's title; the form sets the same prefix.
+const issueTitle = "Unparsed webhook event: "
+
+// maxPath bounds the field path in the title.
+const maxPath = 100
 
 // maxIssueURL bounds [Unparsed.IssueURL]. Browsers, proxies and GitHub
 // accept a few KiB of URL; the event's shape is cut to stay below this.
 const maxIssueURL = 6 << 10
 
-// maxWord is the longest key or type value the report keeps.
-const maxWord = 32
+// maxReason bounds the reason in the title and the report, so an
+// Unparsed built by hand with a long Reason still gets a link that fits.
+const maxReason = 200
 
 // Unparsed is a signed event that [Parse] refuses: a value of another
 // JSON type than the SDK expects, or a body that is not JSON. The
@@ -44,7 +66,8 @@ const maxWord = 32
 type Unparsed struct {
 	// Body is the request's body, byte for byte; X-Sign verified it. It
 	// carries the account, the amounts, the balance, and the names and
-	// IBANs of counterparties.
+	// IBANs of counterparties. The handler reads each request into a
+	// buffer of its own, so Body may be kept after OnUnparsed returns.
 	Body []byte
 	// Reason says why Parse refused the body: the path of the field and
 	// what JSON type was expected and what came, for example
@@ -69,26 +92,23 @@ func (u Unparsed) err() error {
 		ErrUnparsed, u.reason(), u.IssueURL())
 }
 
-// Report is the text of the issue that [Unparsed.IssueURL] opens: the
-// SDK and Go versions, the reason, and the event with every value
-// replaced by its JSON type. Keys made of up to 32 Latin letters are
-// kept, other keys are shown as "?", and the value of the top-level
-// "type" is kept when it is such a word too. A body that is not JSON is
-// reported by its length only. The shape is cut so the link stays under
-// 6 KiB; the report then says so.
-func (u Unparsed) Report() string {
-	_, body := u.issue()
+// Report is what [Unparsed.IssueURL] fills into the form, field by field,
+// so it can also be pasted into the form by hand: the title, the SDK and
+// Go versions, the platform, the reason, and the event with every value
+// replaced by its JSON type. Keys are kept only when they are JSON names
+// of the SDK's own types ([Response], [Data], [bank.Transaction]), in any
+// case of ASCII letters, as the decoder matches them; other keys are
+// shown as "?". The value of the top-level "type" is kept only when it is
+// a Type* constant. A body that is not JSON is reported by its length
+// only. The shape is cut so the link stays under 6 KiB; it then ends
+// with a note that says so.
+func (u Unparsed) Report() string { return u.issue().report() }
 
-	return body
-}
-
-// IssueURL is a link to a new issue in the SDK's repository, with the
-// title and [Unparsed.Report] filled in. It is under 6 KiB.
-func (u Unparsed) IssueURL() string {
-	title, body := u.issue()
-
-	return issueLink(title, body)
-}
+// IssueURL is a link to the SDK repository's form for these reports, with
+// the fields of [Unparsed.Report] filled in. The title holds the field
+// path only. It is under 6 KiB. Opening it sends nothing; read the report
+// before submitting the form.
+func (u Unparsed) IssueURL() string { return u.issue().link() }
 
 // LogValue implements [slog.LogValuer]: the reason and the body's size,
 // never the body.
@@ -113,17 +133,35 @@ func (u Unparsed) reason() string {
 	return unparsedReason(u.Body)
 }
 
-// issue is the issue's title and body, the event's shape cut until the
+// issueFields are the fields of the form, by their ids.
+type issueFields struct {
+	title, sdk, platform, reason, shape string
+}
+
+// issue fills the form's fields, cutting the event's shape until the
 // link fits in maxIssueURL.
-func (u Unparsed) issue() (title, body string) {
-	reason := u.reason()
-	title = "Webhook event the SDK cannot read: " + reason
+func (u Unparsed) issue() *issueFields {
+	reason := cutString(u.reason(), maxReason)
+	f := &issueFields{
+		title:    issueTitle + reasonPath(reason),
+		sdk:      sdkVersion(),
+		platform: runtime.GOOS + "/" + runtime.GOARCH,
+		reason:   reason,
+	}
 	shape, isJSON, cut := eventShape(u.Body, maxIssueURL)
+	if !isJSON {
+		f.shape = fmt.Sprintf("The body is not JSON the SDK can decode: %d bytes.", len(u.Body))
+
+		return f
+	}
 	for {
-		body = reportText(reason, len(u.Body), shape, isJSON, cut)
-		over := len(issueLink(title, body)) - maxIssueURL
+		f.shape = string(shape)
+		if cut {
+			f.shape += " ... (cut to fit the link)"
+		}
+		over := len(f.link()) - maxIssueURL
 		if over <= 0 || len(shape) == 0 {
-			return title, body
+			return f
 		}
 		// A byte of the shape is at most 3 in the link (%XX), so this
 		// cuts at least what is needed, and not much more.
@@ -132,50 +170,132 @@ func (u Unparsed) issue() (title, body string) {
 	}
 }
 
-func issueLink(title, body string) string {
-	return newIssueURL + "?" + url.Values{"title": {title}, "body": {body}}.Encode()
+func (f *issueFields) link() string {
+	return newIssueURL + "?" + url.Values{
+		"template": {issueTemplate},
+		"title":    {f.title},
+		"sdk":      {f.sdk},
+		"platform": {f.platform},
+		"reason":   {f.reason},
+		"shape":    {f.shape},
+	}.Encode()
 }
 
-func reportText(reason string, size int, shape []byte, isJSON, cut bool) string {
-	var b strings.Builder
-	b.WriteString("A personal webhook event that the SDK could not read.\n\n")
-	b.WriteString("- SDK: " + monobank.UserAgent() + "\n")
-	b.WriteString("- Reason: " + reason + "\n\n")
-	if !isJSON {
-		fmt.Fprintf(&b, "The body is not JSON the SDK can decode: %d bytes.\n", size)
-
-		return b.String()
-	}
-	b.WriteString("The event, with every value replaced by its JSON type. Keys, and the value of \"type\", " +
-		"are kept when they are words of up to 32 Latin letters; other keys are shown as \"?\".")
-	if cut {
-		b.WriteString(" The shape is cut to fit the link.")
-	}
-	b.WriteString("\n\n```\n")
-	b.Write(shape)
-	if cut {
-		b.WriteString("...")
-	}
-	b.WriteString("\n```\n")
-
-	return b.String()
+func (f *issueFields) report() string {
+	return "Title: " + f.title + "\nSDK: " + f.sdk + "\nPlatform: " + f.platform + "\nReason: " + f.reason +
+		"\nShape (every value replaced by its JSON type; keys the SDK knows, and the value of \"type\" when it " +
+		"is a type the SDK knows, are kept; other keys are shown as \"?\"):\n" + f.shape + "\n"
 }
 
-// plainWord reports whether s is 1 to 32 ASCII letters: a field name or
-// an event type, never an amount, an IBAN, a card number or a name in
-// Cyrillic.
-func plainWord(s string) bool {
-	if s == "" || len(s) > maxWord {
-		return false
+// reasonPath is the field path that starts a reason, or "body" when the
+// reason has none ("the body is not JSON").
+func reasonPath(reason string) string {
+	path, _, found := strings.Cut(reason, ": ")
+	if !found || path == "" || strings.ContainsAny(path, " \t\r\n") {
+		return "body"
 	}
-	for i := range len(s) {
-		c := s[i]
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
-			return false
+
+	return cutString(path, maxPath)
+}
+
+// cutString cuts s to n bytes at a rune boundary, marking the cut.
+func cutString(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+
+	return s[:n] + "..."
+}
+
+// sdkVersion is the module and Go versions, as the User-Agent finds
+// them: "go-monobank-sdk v2.3.0, go1.26.2".
+var sdkVersion = sync.OnceValue(func() string {
+	v := "(devel)"
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/OlexiyOdarchuk/go-monobank-sdk/v2" {
+				v = dep.Version
+
+				break
+			}
 		}
 	}
 
-	return true
+	return "go-monobank-sdk " + v + ", " + runtime.Version()
+})
+
+// knownKeys is the set of the JSON names of Response and the types under
+// it, lower-cased. Only these keys are shown in a report: any other key
+// may be data (an account id or a name used as a key).
+var knownKeys = sync.OnceValue(func() map[string]struct{} {
+	set := map[string]struct{}{}
+	collectKeys(reflect.TypeFor[Response](), set)
+
+	return set
+})
+
+func collectKeys(t reflect.Type, set map[string]struct{}) {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name := jsonName(&f)
+		if name == "" {
+			continue
+		}
+		set[strings.ToLower(name)] = struct{}{}
+		if descends(f.Type) {
+			collectKeys(f.Type, set)
+		}
+	}
+}
+
+// knownKey reports whether k is one of knownKeys, compared under ASCII
+// case folding as the decoder matches keys.
+func knownKey(k string) bool {
+	for i := range len(k) {
+		if k[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	_, ok := knownKeys()[strings.ToLower(k)]
+
+	return ok
+}
+
+// unparsedAccount is data.account of a body Parse refused, read as the
+// relay's account rule reads it (internal/eventjson): the body's "type"
+// is the single string "StatementItem", "data" and "account" appear once,
+// exactly so spelled, and the account is a non-empty valid string. ok is
+// false otherwise.
+func unparsedAccount(body []byte) (account string, ok bool) {
+	root, ok := eventjson.Read(body)
+	if !ok || !eventjson.IsStatementItem(root) {
+		return "", false
+	}
+	account, ok = eventjson.Account(root)
+
+	return account, ok && account != ""
+}
+
+// knownType reports whether s is one of the Type* constants.
+func knownType(s string) bool { return s == TypeStatementItem }
+
+// otherType reports whether body has a single top-level "type" that is a
+// string other than StatementItem, read as the relay reads it. Parse
+// refuses such a body when its data has another shape than Data, but
+// the event is of a type the SDK does not know, not a broken one.
+func otherType(body []byte) bool {
+	root, ok := eventjson.Read(body)
+	if !ok {
+		return false
+	}
+	o, _ := root.(eventjson.Object)
+	v, found, single := o.Member("type")
+	s, isString := v.(string)
+
+	return found && single && isString && s != TypeStatementItem
 }
 
 // eventShape renders body with every value replaced by its JSON type, at
@@ -258,7 +378,7 @@ func (w *shapeWriter) token(tok json.Token) {
 func (w *shapeWriter) value(tok json.Token, keepType bool) {
 	switch v := tok.(type) {
 	case string:
-		if keepType && plainWord(v) {
+		if keepType && knownType(v) {
 			w.b = strconv.AppendQuote(w.b, v)
 		} else {
 			w.b = append(w.b, "string"...)
@@ -276,7 +396,7 @@ func (w *shapeWriter) key(top *shapeLevel, k string) {
 	w.comma(top)
 	top.key = false
 	w.keyType = len(w.stack) == 1 && k == "type"
-	if !plainWord(k) {
+	if !knownKey(k) {
 		k = "?"
 	}
 	w.b = strconv.AppendQuote(w.b, k)
