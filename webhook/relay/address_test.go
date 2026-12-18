@@ -289,3 +289,37 @@ func closeBody(resp *http.Response) {
 		_ = resp.Body.Close()
 	}
 }
+
+// The dialer that newTargetDialer builds checks the socket's address
+// itself, whatever led to it: a dial that skips DialContext's check, to
+// a listener on this machine, is refused before it connects.
+func TestTargetDialerChecksEverySocket(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	accepted := make(chan struct{}, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			accepted <- struct{}{}
+			_ = conn.Close()
+		}
+	}()
+
+	d := newTargetDialer(false)
+	conn, err := d.dialer.DialContext(context.Background(), "tcp", ln.Addr().String())
+	if conn != nil {
+		_ = conn.Close()
+	}
+	require.ErrorIs(t, err, errAddressForbidden)
+	select {
+	case <-accepted:
+		t.Fatal("a forbidden address was connected to")
+	default:
+	}
+
+	open := newTargetDialer(true)
+	conn, err = open.dialer.DialContext(context.Background(), "tcp", ln.Addr().String())
+	require.NoError(t, err, "with private targets allowed the same dial connects")
+	_ = conn.Close()
+}
