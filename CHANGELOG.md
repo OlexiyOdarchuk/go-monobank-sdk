@@ -789,7 +789,19 @@
 
 ### Fixed
 
-- **`null` у полі часу більше не ламає розбір (#218).** `bank.Transaction` (`time`), `bank.Rate` (`date`) і `business.StatementItem` (`time`, `completedTime`) читають `null` як незаданий час, нуль `time.Time`, так само як відсутнє поле, а не помилку `epoch.Seconds`; подія вебхука з `"time":null` доходить до `OnEvent`, а не до `OnUnparsed`. Якщо час потрібен, перевіряйте `Time.IsZero()`. Не `null` (`""`, рядок, дріб) і далі помилка. Додано метод `(*bank.Rate).UnmarshalJSON`.
+- **`null` у полі часу більше не ламає розбір (#218).** `bank.Transaction`
+  (`time`), `bank.Rate` (`date`) і `business.StatementItem` (`time`,
+  `completedTime`) читають `null` як відсутнє значення, нуль `time.Time`, а не
+  як помилку `epoch.Seconds`. Жодна специфікація `null` тут не дозволяє: у
+  схемах personal і corp-api нема списку обовʼязкових полів, а схема corporate
+  Open API вважає `time` і `date` обовʼязковими. Подія вебхука з
+  `"time":null` доходить до `OnEvent`, а не до `OnUnparsed`. Якщо час потрібен,
+  перевіряйте `Time.IsZero()`. `bank.DrainWindow`, а з ним
+  `TransactionsRange` та ітератори `personal` і `corporate`, повертає помилку
+  на рядок виписки без часу: раніше такий рядок мовчки пропускався або достроково
+  завершував вікно. `""`, рядок і дріб, як і раніше, помилка. Додано метод
+  `(*bank.Rate).UnmarshalJSON`: `Decoder.DisallowUnknownFields` на `Rate` більше
+  не діє, невідоме поле ігнорується.
 - **`acquiring.Client.Receipt` з email не надсилається двічі й через `net/http`
   (#186).** Власні повтори клієнта для нього вже вимкнено, але `http.Transport`
   сам надсилає `GET` ще раз, якщо перевикористане keep-alive з'єднання обірвалося

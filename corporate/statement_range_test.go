@@ -121,3 +121,28 @@ func TestTransactionsRangeIter_zeroToIsNowOnEveryRange(t *testing.T) {
 	assert.Equal(t, "/personal/statement/0/1699990000/1700000000", b.requests[0])
 	assert.Equal(t, "/personal/statement/0/1699990000/1700003600", b.requests[1])
 }
+
+// A statement row with "time":null is read as a row without a time, which
+// cannot be placed in the window: the range and the iterator stop with an
+// error, where they would skip it or end early with rows unread.
+func TestTransactionsRange_rowWithNullTimeIsAnError(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"id":"1","time":1700000100,"amount":1},{"id":"no-time","time":null,"amount":1}]`))
+	})
+	from, to := time.Unix(rangeT0, 0), time.Unix(rangeT0+3600, 0)
+
+	got, err := c.TransactionsRange(context.Background(), "rq", "0", from, to)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "row 2 of 2")
+	assert.NotContains(t, err.Error(), "no-time")
+	assert.Empty(t, got)
+
+	var iterErr error
+	for _, err := range c.TransactionsRangeIter(context.Background(), "rq", "0", from, to) {
+		if err != nil {
+			iterErr = err
+		}
+	}
+	require.Error(t, iterErr)
+	assert.Contains(t, iterErr.Error(), "row 2 of 2")
+}
