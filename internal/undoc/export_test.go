@@ -1,5 +1,7 @@
 package undoc
 
+import "reflect"
+
 // Test hooks: the endpoint table and the walks that make hits come
 // later, so tests build these parts directly.
 
@@ -50,3 +52,14 @@ func Vocabulary() []string {
 
 // ParseTypes reads a type or a union of types.
 func ParseTypes(s string) (JSONType, bool) { return parseTypes(s) }
+
+// Shape is the shape of body against the schema of t, as a report
+// writes it; ok is false when body is not JSON.
+func (r *Registry) Shape(t reflect.Type, body []byte) (shape string, ok, cut bool) {
+	s, ok, cut := bodyShape(body, r.schema(t))
+	if !ok {
+		return "", false, false
+	}
+
+	return string(s.appendJSON(nil, s.depth()+1)), true, cut
+}

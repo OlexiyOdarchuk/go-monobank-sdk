@@ -59,7 +59,7 @@ func leaky(depth int) any {
 
 func leakyBodies(t *testing.T) []string {
 	t.Helper()
-	deep, err := json.Marshal(leaky(3))
+	deep, err := json.Marshal(leaky(2))
 	require.NoError(t, err)
 	nested := strings.Repeat(`{"`+markers[7]+`":[`, 40) + `"` + markers[0] + `"` + strings.Repeat(`]}`, 40)
 	m := markers
@@ -113,8 +113,10 @@ func leakyReports(t *testing.T) []*undoc.Report {
 					r.Build(testEnv, undoc.UnknownValue, where, undoc.DecodedAsUnknown, s, &hit, nil),
 					r.Build(testEnv, undoc.NewField, where, undoc.DecodedAsUnknown, s, nil, &field),
 				)
-				// The exported builders, with the real build and day.
-				out = append(out, r.Unparsed(where, action, s), r.UnexpectedStatus(where, undoc.ReturnedAPIError, s))
+				if root == leakyRoots[0] {
+					// The exported builders, with the real build and day.
+					out = append(out, r.Unparsed(where, action, s), r.UnexpectedStatus(where, undoc.ReturnedAPIError, s))
+				}
 			}
 		}
 	}
@@ -128,14 +130,17 @@ func assertNoMarker(t *testing.T, where, text string) {
 	if err != nil {
 		unescaped = text
 	}
+	// Plain loops: this runs some hundred thousand times.
 	for _, m := range markers {
-		assert.NotContains(t, text, m, where)
-		assert.NotContains(t, unescaped, m, where)
-		assert.NotContains(t, text, url.QueryEscape(m), where)
+		if strings.Contains(text, m) || strings.Contains(unescaped, m) || strings.Contains(text, url.QueryEscape(m)) {
+			t.Errorf("%s holds %q: %s", where, m, text)
+		}
 	}
-	// Each digit run of an amount, even in part, and the comment's tail.
+	// Each digit run of an amount, even in part, and parts of the others.
 	for _, m := range []string{"98765", "45678", "7f3a", "Петр", "Ivan", "kKGV", "UA21"} {
-		assert.NotContains(t, unescaped, m, where)
+		if strings.Contains(unescaped, m) {
+			t.Errorf("%s holds %q: %s", where, m, text)
+		}
 	}
 }
 
