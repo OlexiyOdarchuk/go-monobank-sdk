@@ -83,6 +83,27 @@ func Once(v any, key string) any {
 	return value
 }
 
+// IsStatementItem reports whether root has a single "type" that is the
+// string "StatementItem".
+func IsStatementItem(root any) bool {
+	o, _ := root.(Object)
+	typ, _, single := o.Member("type")
+	name, isString := typ.(string)
+
+	return single && isString && name == "StatementItem"
+}
+
+// Account reads data.account of root: ok is false when "data" or
+// "account" is missing or repeated in its object, or the account is not
+// a string (a string that is not valid Unicode is not one). The relay's
+// account rule and the webhook handler's Accounts take the account this
+// way, after IsStatementItem.
+func Account(root any) (account string, ok bool) {
+	account, ok = Once(Once(root, "data"), "account").(string)
+
+	return account, ok
+}
+
 // Int64 reads v as an integer that fits int64, written without a
 // fraction or exponent; "-0" is not one (serde_json reads it as a float).
 func Int64(v any) (int64, bool) {

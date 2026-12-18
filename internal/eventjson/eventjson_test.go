@@ -128,3 +128,35 @@ func FuzzRead(f *testing.F) {
 		}
 	})
 }
+
+func TestStatementItemAndAccount(t *testing.T) {
+	for body, want := range map[string]struct {
+		item    bool
+		account string
+		ok      bool
+	}{
+		`{"type":"StatementItem","data":{"account":"a1"}}`:                {true, "a1", true},
+		`{"type":"StatementItem","data":{"account":""}}`:                  {true, "", true},
+		`{"type":"StatementItem","data":{"account":42}}`:                  {true, "", false},
+		`{"type":"StatementItem","data":{"account":null}}`:                {true, "", false},
+		`{"type":"StatementItem","data":{"account":"\ud800"}}`:            {true, "", false},
+		`{"type":"StatementItem","data":{"Account":"a1"}}`:                {true, "", false},
+		`{"type":"StatementItem","data":{"account":"a1","account":"a2"}}`: {true, "", false},
+		`{"type":"StatementItem","data":{"account":"a1"},"data":{}}`:      {true, "", false},
+		`{"type":"Other","data":{"account":"a1"}}`:                        {false, "a1", true},
+		`{"type":"StatementItem","type":"StatementItem","data":{}}`:       {false, "", false},
+		`{"type":7,"data":{"account":"a1"}}`:                              {false, "a1", true},
+	} {
+		root, ok := Read([]byte(body))
+		if !ok {
+			t.Fatalf("Read(%s) failed", body)
+		}
+		if got := IsStatementItem(root); got != want.item {
+			t.Errorf("IsStatementItem(%s) = %v", body, got)
+		}
+		account, ok := Account(root)
+		if account != want.account || ok != want.ok {
+			t.Errorf("Account(%s) = %q, %v", body, account, ok)
+		}
+	}
+}

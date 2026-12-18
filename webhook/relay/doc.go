@@ -38,9 +38,10 @@
 // fractional amount, a key repeated) still goes to the targets whose
 // filter does not test the broken key; the body only has to follow the
 // JSON grammar, and a broken value no filter reads (invalid UTF-8, a
-// lone surrogate, a huge number, deep nesting) does not hide the rest, before the handler answers it 400
-// as without a relay; the bank's redeliveries of it are not relayed
-// again. [Target.Match] gets only events the SDK parsed.
+// lone surrogate, a huge number, deep nesting) does not hide the rest,
+// before the handler gives it to webhook.Options.OnUnparsed; the bank's
+// redeliveries of it are not relayed again. [Target.Match] gets only
+// events the SDK parsed.
 //
 // The targets see the personal data in the events their filter lets
 // through: say so to whoever runs them.

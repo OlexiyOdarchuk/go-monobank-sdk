@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"testing"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -27,11 +28,24 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(`null`))
 	f.Add([]byte(`{"type":42}`))
 	f.Add([]byte(`{"type":"StatementItem","data":null}`))
+	f.Add([]byte(`{"type":"StatementItem","data":{"statementItem":{"amount":1.5,"x":[{"k":"v"}]}}}`))
+	f.Add([]byte(`[1,{"a":"b"}]`))
 
 	f.Fuzz(func(t *testing.T, body []byte) {
 		// Property: Parse must never panic on arbitrary input.
 		// Errors are fine; crashes are not.
-		_, _ = Parse(body)
+		_, err := Parse(body)
+		if err == nil || errors.Is(err, ErrUnknownType) {
+			return
+		}
+		// A body Parse refuses gets a reason and a link that fits.
+		u := newUnparsed(body)
+		if u.Reason == "" {
+			t.Fatal("empty reason")
+		}
+		if n := len(u.IssueURL()); n > maxIssueURL {
+			t.Fatalf("link of %d bytes", n)
+		}
 	})
 }
 

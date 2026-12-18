@@ -99,6 +99,26 @@
   `Client.SyncPayment` і інтерфейс `API` ті самі. Разом із цим `SyncPayment`
   більше не повертає `ErrTestMode` для клієнта в `ModeTest`: перевіряти
   split-рядки кошика в цьому запиті нема в чому.
+- **Увага: `webhook.Handler` відповідає 200, а не 400, на підписану подію,
+  яку `webhook.Parse` не розбирає (#195),** тож банк більше не вимикає
+  вебхук через три такі події. Подія йде в новий необов'язковий
+  `Options.OnUnparsed` як `*webhook.Unparsed`: сире тіло `Body` і причина
+  `Reason` (шлях поля, що очікувалось і що прийшло, без значень із тіла).
+  `nil` — 200, помилка — 500, і банк повторить доставку. Без `OnUnparsed`
+  `OnError` отримує помилку з `webhook.ErrUnparsed`: причину й посилання на
+  нову форму issue «Undocumented API behaviour»
+  (`.github/ISSUE_TEMPLATE/undocumented.yml`, спільну з monobank-rs; вид
+  `unparsed`, місце `webhook:statement`) із заповненими полями. Саме
+  нічого не надсилається. `Unparsed.Message`, `Report` і `IssueURL` дають
+  той самий текст програмно. Звіт містить версію SDK, платформу й версію Go,
+  причину й тіло, де всі значення замінені на їхній JSON-тип, а ключі
+  лишаються, лише якщо їх знає SDK; посилання коротше за 6 КіБ.
+  Дедуплікатор бачить таку подію під ключем `sha256:<hex SHA-256 тіла>`.
+  `Accounts` фільтрує й такі події, якщо рахунок читається з тіла: подія
+  іншого рахунку отримує 200 без `OnUnparsed`, а `OnError` — помилку з
+  `webhook.ErrUnparsedOtherAccount`; подія, рахунок якої не прочитати, йде в
+  `OnUnparsed`. Подія невідомого типу з іншою формою `data` йде в
+  `OnUnknownType`. Relay, як і раніше, пересилає її за тілом.
 - **`acquiring.Client.DeleteCard` і `corporate.Client.SignatureCancel`
   надсилаються один раз, без автоматичних повторів,** зокрема з
   `monobank.WithUnsafeRetries`. Раніше `WithRetry` повторював їх як

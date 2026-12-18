@@ -352,7 +352,7 @@ func TestHandler_AgeOfUnparsedEventsDespiteBrokenValues(t *testing.T) {
 		} {
 			body := fmt.Sprintf(shape, junk, old, i)
 			code := serve(h, freshPOST(t, body))
-			assert.Contains(t, []int{http.StatusOK, http.StatusBadRequest}, code)
+			assert.Equal(t, http.StatusOK, code)
 		}
 	}
 	assert.Empty(t, rl.forwarded(), "a stale event is not relayed")
@@ -379,14 +379,14 @@ func TestHandler_RelaySeesSignedBodiesParseRefuses(t *testing.T) {
 	_, err := Parse([]byte(body))
 	require.Error(t, err)
 
-	assert.Equal(t, http.StatusBadRequest, serve(h, freshPOST(t, body)), "the bank's answer is as without a relay")
+	assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, body)), "the bank's answer is as without a relay")
 	calls := rl.forwarded()
 	require.Len(t, calls, 1)
 	assert.Nil(t, calls[0].Event)
 	assert.Equal(t, body, string(calls[0].Body))
 
-	// Too old: not relayed, still 400.
-	assert.Equal(t, http.StatusBadRequest, serve(h, freshPOST(t, unparsed(time.Now().Add(-25*time.Hour)))))
+	// Too old: not relayed, answered 200 like any stale event.
+	assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, unparsed(time.Now().Add(-25*time.Hour)))))
 	assert.Len(t, rl.forwarded(), 1)
 
 	// Forged: not relayed.
