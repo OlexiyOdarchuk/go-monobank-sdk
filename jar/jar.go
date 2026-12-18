@@ -31,10 +31,12 @@
 // # Error text
 //
 // An error from the transport (a failed request or read) has the
-// request URL and the jar id scrubbed by the package. The text the
-// bank sends in a non-success answer, [APIError.ErrText], is printed as
-// it is: jar links are public by design, so the package does not strip
-// them from it.
+// request URL scrubbed by the package, and in [Client.ByLongID] the jar
+// id in it. The short clientId of [Client.ByShortID] travels in the
+// request body and is not scrubbed. The text the bank sends in a
+// non-success answer, [APIError.ErrText], is printed as it is: jar
+// links are public by design, so the package does not strip them from
+// it.
 package jar
 
 import (
@@ -103,7 +105,8 @@ const MaxResponseBytes = 1 << 20
 // ErrText and ErrorDescription are the bank's own text and are printed
 // as sent, not scrubbed: jar links are public by design, so a link or
 // jar id the bank repeats there reaches the error text. Only errors
-// from the transport have the jar link scrubbed by the package.
+// from the transport are scrubbed, of the request URL and, in
+// [Client.ByLongID], the jar id.
 type APIError struct {
 	StatusCode int
 	ErrCode    string `json:"errCode"`
@@ -143,8 +146,10 @@ func (e *APIError) Error() string {
 // host. See [redact.Error] for what stays reachable with errors.Is and
 // errors.As.
 //
-// It is applied to errors from the transport only. The text the bank
-// sends in an [*APIError] is not scrubbed.
+// It is applied to errors from the transport only, and only
+// [Client.ByLongID] passes it the jar id: the short clientId of
+// [Client.ByShortID] is in the request body, which it does not see. The
+// text the bank sends in an [*APIError] is not scrubbed.
 func scrubURL(err error, reqURL, safeURL string, secrets ...string) error {
 	if err == nil {
 		return nil
