@@ -51,7 +51,7 @@ func fuzzRegistry() *undoc.Registry {
 var reasonWords = strings.Fields(`delivered an event answered and the body was a value which SDK does not know is
 	JSON can read where expects status or error expect had field holding string number integer boolean null
 	object array of another kind with fraction exponent out range decoded as unknown returned decode API passed
-	to OnUnparsed OnUnknownType raw OnRequest 200 400 500`)
+	to OnUnparsed OnUnknownType raw OnRequest could tell differs in An endpoint list 200 400 500`)
 
 // FuzzReport builds a report of a random kind from a random body
 // against a random model. Every string in the payload and in the link's
@@ -68,7 +68,7 @@ func FuzzReport(f *testing.F) {
 	f.Add([]byte(`[{"q":1}]}`), uint8(0x87), uint8(1), uint16(200), "x", "")
 
 	r := fuzzRegistry()
-	fuzzVocab := undoc.Vocab{Where: allowed, Names: r.NamesOf(append(fuzzRoots, reflect.TypeFor[clientInfo]())...)}
+	fuzzVocab := undoc.NewVocab(allowed, r, append(fuzzRoots, reflect.TypeFor[clientInfo]())...)
 	f.Fuzz(func(t *testing.T, body []byte, root, kind uint8, status uint16, value, hdr string) {
 		rt := fuzzRoots[int(root)%len(fuzzRoots)]
 		if root&0x80 != 0 {
@@ -85,7 +85,7 @@ func FuzzReport(f *testing.F) {
 		} else if k == undoc.UnexpectedStatus && where != undoc.WebhookStatement {
 			action = undoc.ReturnedAPIError
 		}
-		s := undoc.Seen{
+		s := undoc.SeenParts{
 			Client: undoc.ClientPersonal, Options: undoc.Options(status), Attempt: 1,
 			Query:       url.Values{value: {value}, "from": {value}},
 			Header:      http.Header{hdr: {value}, "Content-Type": {value}},
@@ -141,10 +141,9 @@ func FuzzReport(f *testing.F) {
 				isValue && str == hit.Value() && (str == "?" || undoc.EnumValueShown(str))
 		}
 		if err := rep.Validate(fuzzVocab); err != nil {
-			// Dropped by design: no type to report, or an integer out of
-			// range, whose expected and got types are the same.
+			// Dropped by design: no type to report.
 			exp, got := rep.Types()
-			if exp != 0 && got != 0 && exp != got {
+			if exp != 0 && got != 0 {
 				t.Fatalf("a report with types does not validate: %v: %s", err, payload)
 			}
 		}

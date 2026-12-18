@@ -12,7 +12,10 @@
 // report can be checked by [Validate] against the vocabulary shared with
 // monobank-rs and the report server; one that fails is never sent.
 //
-// The package starts no goroutine and keeps no state besides the SDK's
-// version, read once from the build: a [Registry] is a value its owner
-// fills and keeps.
+// The package starts no goroutine. Its process state is one per process,
+// because a warn is given once per process: the [Settings] that the
+// public package undocumented stores, the bounded sets of reports
+// already warned about and sent under one mutex, and a flag that stops
+// detection after a panic in report code ([Guard]) or when a set is
+// full. A [Registry] is a value its owner fills and keeps.
 package undoc

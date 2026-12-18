@@ -19,8 +19,13 @@ const (
 	MaxIssueURL = 6 << 10
 )
 
+// ReadmeAnchor is the anchor of the README section on these reports, in
+// README.en.md. The warn links to it, so the section's heading must keep
+// it.
+const ReadmeAnchor = "undocumented-behaviour-reports"
+
 // readmeURL is the README section on these reports.
-const readmeURL = "https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/README.en.md#undocumented-behaviour-reports"
+const readmeURL = "https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/README.en.md#" + ReadmeAnchor
 
 // WarnMessage is the message of the warn record.
 const WarnMessage = "monobank: undocumented API behaviour"
@@ -78,9 +83,12 @@ func (rep *Report) Reason() string {
 		}
 		b.WriteString(", which the SDK does not know")
 	case Unparsed:
-		if rep.got == 0 {
+		switch {
+		case rep.got == 0 && rep.respBody == nil:
 			b.WriteString(", and the body is not JSON the SDK can read")
-		} else {
+		case rep.got == 0:
+			b.WriteString(", and the SDK could not tell which field differs")
+		default:
 			where := path
 			if rep.inMap {
 				where = "a value in " + path

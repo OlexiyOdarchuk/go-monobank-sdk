@@ -29,11 +29,13 @@ const (
 // the response's first.
 const maxPayload = 16 << 10
 
-// Seen is what the SDK saw when it noticed the behaviour. A report takes
-// from it only names from fixed lists, the JSON types of the bodies,
-// the status, the handler's answer and the attempt number: never a
-// value.
-type Seen struct {
+// SeenParts is what the SDK saw when it noticed the behaviour. A report
+// takes from it only names from fixed lists, the JSON types of the
+// bodies, the status, the handler's answer and the attempt number:
+// never a value. Fill it where the behaviour is noticed and pass on
+// only [SeenParts.Seen]: fmt prints the fields of a SeenParts stored in
+// an unexported field.
+type SeenParts struct {
 	// Client is the package whose client made the request; zero for a
 	// webhook.
 	Client Client
@@ -62,6 +64,50 @@ type Seen struct {
 	Answer int
 }
 
+// Seen is [SeenParts] behind a func. fmt prints a func as an address
+// under every verb, while a pointer it may follow, so a Seen held in any
+// struct, in an exported field or not, prints no value from the request
+// or the response; slog and encoding/json get the masked view. The zero
+// Seen is empty.
+type Seen struct{ get func() *SeenParts }
+
+// Seen copies the parts into a [Seen]. The maps and slices are shared,
+// not copied: a report reads them once, while it is built.
+func (p SeenParts) Seen() Seen { return Seen{func() *SeenParts { return &p }} }
+
+func (s Seen) parts() SeenParts {
+	if s.get == nil {
+		return SeenParts{}
+	}
+
+	return *s.get()
+}
+
+// seenView is the masked view of [SeenParts]: what LogValue, Format and
+// MarshalJSON show.
+type seenView struct {
+	Client           string   `json:"client"`
+	Options          []string `json:"options"`
+	Attempt          int      `json:"attempt"`
+	Status           int      `json:"status"`
+	Answer           int      `json:"answer"`
+	QueryParams      int      `json:"queryParams"`
+	Headers          int      `json:"headers"`
+	RequestType      string   `json:"requestType"`
+	RequestBodyBytes int      `json:"requestBodyBytes"`
+	BodyType         string   `json:"bodyType"`
+	BodyBytes        int      `json:"bodyBytes"`
+}
+
+func (p SeenParts) view() seenView {
+	return seenView{
+		Client: p.Client.String(), Options: p.Options.names(), Attempt: p.Attempt,
+		Status: p.Status, Answer: p.Answer, QueryParams: len(p.Query), Headers: len(p.Header),
+		RequestType: typeName(p.RequestType), RequestBodyBytes: len(p.RequestBody),
+		BodyType: typeName(p.BodyType), BodyBytes: len(p.Body),
+	}
+}
+
 // typeName names a model type for the log, or "" for none.
 func typeName(t reflect.Type) string {
 	if t == nil {
@@ -75,25 +121,41 @@ func typeName(t reflect.Type) string {
 // attempt, the statuses, how many query parameters and headers there
 // were, the model types and the bodies' sizes. Never a body, a header,
 // a query value or a name from them.
-func (s Seen) LogValue() slog.Value {
+func (p SeenParts) LogValue() slog.Value {
+	v := p.view()
+
 	return slog.GroupValue(
-		slog.String("client", s.Client.String()),
-		slog.Any("options", s.Options.names()),
-		slog.Int("attempt", s.Attempt),
-		slog.Int("status", s.Status),
-		slog.Int("answer", s.Answer),
-		slog.Int("queryParams", len(s.Query)),
-		slog.Int("headers", len(s.Header)),
-		slog.String("requestType", typeName(s.RequestType)),
-		slog.Int("requestBodyBytes", len(s.RequestBody)),
-		slog.String("bodyType", typeName(s.BodyType)),
-		slog.Int("bodyBytes", len(s.Body)),
+		slog.String("client", v.Client),
+		slog.Any("options", v.Options),
+		slog.Int("attempt", v.Attempt),
+		slog.Int("status", v.Status),
+		slog.Int("answer", v.Answer),
+		slog.Int("queryParams", v.QueryParams),
+		slog.Int("headers", v.Headers),
+		slog.String("requestType", v.RequestType),
+		slog.Int("requestBodyBytes", v.RequestBodyBytes),
+		slog.String("bodyType", v.BodyType),
+		slog.Int("bodyBytes", v.BodyBytes),
 	)
 }
 
-// Format prints, for every verb, the masked view that [Seen.LogValue]
-// gives slog.
+// Format prints, for every verb, the masked view that
+// [SeenParts.LogValue] gives slog.
+func (p SeenParts) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogValue()) }
+
+// MarshalJSON writes the masked view, so that a SeenParts inside a
+// struct that slog's JSON handler or encoding/json writes shows no
+// value either.
+func (p SeenParts) MarshalJSON() ([]byte, error) { return json.Marshal(p.view()) }
+
+// LogValue is [SeenParts.LogValue].
+func (s Seen) LogValue() slog.Value { return s.parts().LogValue() }
+
+// Format is [SeenParts.Format].
 func (s Seen) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue()) }
+
+// MarshalJSON is [SeenParts.MarshalJSON].
+func (s Seen) MarshalJSON() ([]byte, error) { return s.parts().MarshalJSON() }
 
 // EnumHit is a value of a registered enum that the registry does not
 // know, at a path. The payload carries only the value's length and
@@ -270,7 +332,8 @@ func (r *Registry) NewField(where Where, action Action, s Seen, hit FieldHit) *R
 	return r.report(currentEnv(), NewField, where, action, s, nil, &hit)
 }
 
-func (r *Registry) report(e env, kind Kind, where Where, action Action, s Seen, eh *EnumHit, fh *FieldHit) *Report {
+func (r *Registry) report(e env, kind Kind, where Where, action Action, seen Seen, eh *EnumHit, fh *FieldHit) *Report {
+	s := seen.parts()
 	rep := &Report{
 		kind: kind, where: where, action: action, env: e,
 		client: s.Client, options: s.Options, attempt: min(max(s.Attempt, 1), maxAttempt),
