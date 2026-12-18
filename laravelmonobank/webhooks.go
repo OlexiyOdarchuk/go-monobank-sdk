@@ -183,7 +183,8 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 }
 
 // secretRoute serves handler when the request's {secret} is secret, and
-// answers anything else as Laravel answers a path no route has: 404.
+// answers anything else with Laravel's own 404, whose body does not depend
+// on the guess.
 //
 // The route is not a standard one (Router.Handle), because only a
 // web.Handler can answer with Laravel's own 404. Laravel reads a body only

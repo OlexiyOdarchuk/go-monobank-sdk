@@ -42,11 +42,11 @@ API middleware), handled by the SDK's handler:
 A valid signature says an event comes from monobank, not that it is meant for you, so
 the last path segment of the personal and acquiring webhooks is a secret of at least 32 letters, digits, `-` or `_`
 (`openssl rand -hex 32`). An `OnEvent` without its secret, or a secret without its
-`OnEvent`, stops the start. Any wrong segment gets 404 with the same body. A method the
-route does not have gets 405 with an `Allow` header, which shows only that the prefix
-exists. The headers of the answer to a wrong secret may differ from those of the answer
-to an unknown path. The routes are registered with a `{secret}` parameter, so
-`route:list`, a route conflict at startup and the trace's route name show `{secret}`,
+`OnEvent`, stops the start. Any wrong secret gets 404 with the same body. A method the
+route does not have gets 405 with an `Allow` header, and `OPTIONS` gets 200 with one;
+both show only that the prefix exists. The routes are registered with a `{secret}`
+parameter, so `route:list`, a route conflict at startup and the trace's route name show
+`{secret}`,
 not the secret. The full address still appears in Laravel's request log (at debug level
 outside local development), in a trace's `url.path`, in the platform's access logs, in
 error reports sent to a third-party service and in log lines written while a request is
@@ -54,8 +54,11 @@ handled: keep all of them as private as `.env`.
 
 `laravelmonobank.From(ctx).PersonalWebhookPath()` and `AcquiringWebhookPath()` return the
 path to give to the bank for `personal.Client.SetWebHook` or an invoice's `WebHookURL`,
-as a `laravelmonobank.WebhookPath`. It shows `***` instead of the secret in `String`,
-`fmt` (every verb) and `slog`; only `Reveal()` returns the real path. You add the host.
+as a `laravelmonobank.WebhookPath`. `fmt` and `slog` print it with `***` instead of the
+secret, also inside another struct and in an error's text; where `fmt` cannot call
+methods (an unexported field, a wrong verb) it prints a pointer's address, not the
+secret. A program that reads fields through reflection can still read the secret, so
+keep the result out of dumps. Only `Reveal()` returns the real path. You add the host.
 When the route is not mounted, the error wraps `ErrNotConfigured` and names the
 variable:
 

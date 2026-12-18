@@ -143,9 +143,16 @@ func TestAWebhookPathMasksItself(t *testing.T) {
 			var logged, loggedJSON strings.Builder
 			slog.New(slog.NewTextHandler(&logged, nil)).Info("set", "path", path, "ptr", &path, slog.Any("any", path))
 			slog.New(slog.NewJSONHandler(&loggedJSON, nil)).Info("set", "path", path, slog.Group("g", "path", path))
+			// No MarshalJSON: unexported fields give an empty object.
 			encoded, err := json.Marshal(holder)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if got := string(encoded); got != `{"Path":{}}` {
+				t.Errorf("json.Marshal of a struct with the path: got %s", got)
+			}
+			if direct, err := json.Marshal(path); err != nil || string(direct) != "{}" {
+				t.Errorf("json.Marshal of the path: got %s, %v, want {}", direct, err)
 			}
 			for name, shown := range map[string]string{
 				"struct field": fmt.Sprintf("%v %+v %#v", holder, holder, holder),
@@ -194,18 +201,92 @@ func TestAWebhookPathHasOnlyTheMaskingMethodsAndReveal(t *testing.T) {
 		if field.IsExported() {
 			t.Errorf("field %s is exported: the secret would be readable without Reveal", field.Name)
 		}
+		// fmt prints the fields of a value it cannot call methods on. A plain
+		// string other than the route's fixed prefix would be printed whole.
+		if field.Type.Kind() == reflect.String && field.Name != "prefix" {
+			t.Errorf("field %s is a plain string: only prefix, which is no secret, may be", field.Name)
+		}
 	}
 }
 
-func TestTheZeroWebhookPathIsEmpty(t *testing.T) {
+// fmt cannot call Format on a value in an unexported field of another
+// struct, nor on the operand of a verb it rejects (it prints the fields
+// instead), and slog's text handler prints a struct with %+v. The secret is
+// behind a pointer, so what is printed there holds no secret.
+func TestAWebhookPathKeepsTheSecretOutOfFmtsFieldDump(t *testing.T) {
+	var r runs
+	client := webhookApp(t, &r, monobanktest.NewAcquiringWebhookSigner(t))
+	m := laravelmonobank.From(client.Context())
+
+	// A format that vet would reject, so it is not a constant.
+	badVerbs := []string{"%p", "%w", "%z"}
+	type holder struct{ path laravelmonobank.WebhookPath }
+
+	for _, tc := range []struct {
+		name   string
+		helper func() (laravelmonobank.WebhookPath, error)
+		secret string
+	}{
+		{"personal", m.PersonalWebhookPath, webhookSecret},
+		{"acquiring", m.AcquiringWebhookPath, acquiringSecret},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := pathOf(t, tc.helper)
+			inner := holder{path}
+			var logged, loggedPtr strings.Builder
+			slog.New(slog.NewTextHandler(&logged, nil)).Info("set", "holder", inner)
+			slog.New(slog.NewTextHandler(&loggedPtr, nil)).Info("set", "holder", &inner)
+			shown := map[string]string{
+				"%v":              fmt.Sprintf("%v", inner),
+				"%+v":             fmt.Sprintf("%+v", inner),
+				"%#v":             fmt.Sprintf("%#v", inner),
+				"%v pointer":      fmt.Sprintf("%v", &inner),
+				"%+v pointer":     fmt.Sprintf("%+v", &inner),
+				"%#v pointer":     fmt.Sprintf("%#v", &inner),
+				"slog text":       logged.String(),
+				"slog text, ptr":  loggedPtr.String(),
+				"slice of struct": fmt.Sprintf("%+v %#v", []holder{inner}, []holder{inner}),
+			}
+			for _, verb := range badVerbs {
+				shown["bad verb "+verb] = fmt.Sprintf(verb, path)
+				shown["Errorf "+verb] = fmt.Errorf("could not set: "+verb, path).Error()
+			}
+			for name, got := range shown {
+				if strings.Contains(got, tc.secret) {
+					t.Errorf("%s printed the secret: %s", name, got)
+				}
+			}
+		})
+	}
+}
+
+// The zero value holds no path: it prints the mask, as every value does,
+// Reveal is empty, and nothing panics. Nor does a nil pointer in fmt or slog.
+func TestTheZeroWebhookPathPrintsTheMask(t *testing.T) {
 	var path laravelmonobank.WebhookPath
 
 	if got := path.Reveal(); got != "" {
-		t.Errorf("Reveal: got %q", got)
+		t.Errorf("Reveal: got %q, want empty", got)
 	}
-	if got := fmt.Sprintf("%v|%+v|%#v|%s", path, path, path, path); got != "|||" {
-		t.Errorf("printed: got %q, want empty values", got)
+	for _, verb := range scalarVerbs {
+		if got := fmt.Sprintf(verb, path); got != "***" {
+			t.Errorf("Sprintf(%q): got %q, want ***", verb, got)
+		}
 	}
+	if got := path.String(); got != "***" {
+		t.Errorf("String: got %q, want ***", got)
+	}
+	var logged strings.Builder
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("set", "path", path)
+	assertContains(t, logged.String(), "path=***")
+
+	// A nil *WebhookPath cannot call its value methods: fmt prints <nil>,
+	// slog recovers, and neither shows a path.
+	var nilPath *laravelmonobank.WebhookPath
+	assertContains(t, fmt.Sprintf("%v|%+v|%#v|%s", nilPath, nilPath, nilPath, nilPath), "<nil>")
+	logged.Reset()
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("set", "path", nilPath)
+	assertNotContains(t, logged.String(), "/webhooks")
 }
 
 // A route that is not mounted has no path: the error names the variable and

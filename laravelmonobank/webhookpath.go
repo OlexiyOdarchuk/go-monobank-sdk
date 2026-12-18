@@ -5,31 +5,51 @@ import (
 	"log/slog"
 )
 
+// webhookPathMask replaces the secret in everything a [WebhookPath] prints.
+const webhookPathMask = "***"
+
 // WebhookPath is the path of a webhook route with its path secret, from
 // [Monobank.PersonalWebhookPath] or [Monobank.AcquiringWebhookPath]. The
 // application adds the host and gives the address to the bank, for
 // personal.Client.SetWebHook or an invoice's WebHookURL.
 //
-// The secret is the address's only protection, so the type hides it: String,
-// every fmt verb (%v, %+v, %#v, %s and the rest) and slog show the path with
-// its last segment as ***. [WebhookPath.Reveal] is the one way to the real
-// path: call it where the address is sent to the bank, and never where it
-// could be logged.
+// The secret is the address's only protection, so the type hides it. fmt and
+// slog print the path with its last segment as ***, also in an exported
+// field of another struct and in the text of an error. Where fmt cannot call
+// methods (a value in an unexported field of another struct, or a verb it
+// rejects, such as %p, or %w with a value that is no error) it prints the
+// fields instead, and the secret, kept behind a pointer, shows as an
+// address. A program that reads fields through reflection can still read the
+// secret, so keep the result of the helper out of dumps. [WebhookPath.Reveal]
+// returns the real path: call it where the address is sent to the bank, and
+// never where it could be logged.
+//
+// Compare paths by [WebhookPath.Reveal], not with ==, which compares the
+// pointer.
 type WebhookPath struct {
+	// prefix is the route's fixed part, in the source code of this package:
+	// no secret, so a plain string.
 	prefix string
-	secret string
+	// secret is behind a pointer so that fmt, when it prints the fields of a
+	// value it cannot call methods on, prints an address and not the secret.
+	// It is nil in the zero value.
+	secret *string
 }
 
 // Reveal returns the real path, including the secret, exactly as the route
 // is mounted. It is empty for the zero value.
 func (p WebhookPath) Reveal() string {
-	return p.prefix + p.secret
+	if p.secret == nil {
+		return ""
+	}
+
+	return p.prefix + *p.secret
 }
 
 // String returns the path with the secret replaced by ***. The zero value
-// is empty.
+// prints ***, as every value does.
 func (p WebhookPath) String() string {
-	return p.prefix + masked(p.secret)
+	return p.prefix + webhookPathMask
 }
 
 // LogValue implements [slog.LogValuer]: the same masked path as
@@ -38,7 +58,7 @@ func (p WebhookPath) LogValue() slog.Value {
 	return slog.StringValue(p.String())
 }
 
-// Format implements [fmt.Formatter], so every verb prints the masked
+// Format implements [fmt.Formatter], so fmt prints the masked
 // [WebhookPath.LogValue].
 func (p WebhookPath) Format(f fmt.State, _ rune) {
 	_, _ = fmt.Fprint(f, p.LogValue())
@@ -53,8 +73,10 @@ func (m *Monobank) PersonalWebhookPath() (WebhookPath, error) {
 	if m.personalWebhook == nil {
 		return WebhookPath{}, webhookNotMounted("personal", envPersonalWebhookSecret, "PersonalWebhook")
 	}
+	// A copy, so the path does not point into m.
+	secret := m.personalWebhookSecret
 
-	return WebhookPath{prefix: personalWebhookPrefix, secret: m.personalWebhookSecret}, nil
+	return WebhookPath{prefix: personalWebhookPrefix, secret: &secret}, nil
 }
 
 // AcquiringWebhookPath returns the path of the acquiring webhook route,
@@ -66,8 +88,9 @@ func (m *Monobank) AcquiringWebhookPath() (WebhookPath, error) {
 	if m.acquiringWebhook == nil {
 		return WebhookPath{}, webhookNotMounted("acquiring", envAcquiringWebhookSecret, "AcquiringWebhook")
 	}
+	secret := m.acquiringWebhookSecret
 
-	return WebhookPath{prefix: acquiringWebhookPrefix, secret: m.acquiringWebhookSecret}, nil
+	return WebhookPath{prefix: acquiringWebhookPrefix, secret: &secret}, nil
 }
 
 // webhookNotMounted is the error of a path helper whose route is not

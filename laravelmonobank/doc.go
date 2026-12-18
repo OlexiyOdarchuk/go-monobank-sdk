@@ -39,10 +39,9 @@
 //
 // A valid signature says that an event comes from monobank, not that it is
 // meant for this application, so a webhook lives at an address that cannot
-// be guessed. Any wrong segment is answered 404 with the same body. A method
-// the route does not have gets 405 with an Allow header, which shows only
-// that the prefix exists. The headers of the answer to a wrong secret may
-// differ from those of the answer to an unknown path. The routes are
+// be guessed. Any wrong secret is answered 404 with the same body. A method
+// the route does not have gets 405 with an Allow header, and OPTIONS gets 200
+// with one; both show only that the prefix exists. The routes are
 // registered with a {secret} parameter, so route:list, a route conflict at
 // startup and the trace's route name show {secret}, not the secret. The full
 // address still appears in Laravel's request log (at debug level outside
@@ -51,9 +50,12 @@
 // written while a request is handled: keep all of them as private as .env.
 //
 // [Monobank.PersonalWebhookPath] and [Monobank.AcquiringWebhookPath] return
-// the path to give to the bank, as a [WebhookPath] that shows *** instead of
-// the secret in String, fmt and slog. [WebhookPath.Reveal] returns the real
-// path, for the bank only; the application adds the host:
+// the path to give to the bank, as a [WebhookPath]. fmt and slog print it
+// with *** instead of the secret, also inside another struct and in an error
+// (see [WebhookPath] for where fmt can only print an address). A program that
+// reads fields through reflection can still read the secret, so keep the
+// result out of dumps. [WebhookPath.Reveal] returns the real path, for the
+// bank only; the application adds the host:
 //
 //	path, err := laravelmonobank.From(ctx).PersonalWebhookPath()
 //	if err != nil {
