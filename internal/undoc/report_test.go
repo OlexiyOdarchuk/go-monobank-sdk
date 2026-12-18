@@ -111,11 +111,12 @@ const clientInfoBody = `{"clientId":"kKGVoZuHWzqVoZuH","name":"Петренко 
 func snapshotReports() map[string]*undoc.Report {
 	r := registry()
 	personal := undoc.Seen{
-		Client:   undoc.ClientPersonal,
-		Options:  undoc.OptRetry | undoc.OptRateLimiter,
-		Attempt:  1,
-		Status:   200,
-		Header:   header("Content-Type", "application/json; charset=utf-8", "Date", "Thu, 18 Dec 2026 10:00:00 GMT", "X-Leak-Comment-7f3a", "IvanPetrenko"),
+		Client:  undoc.ClientPersonal,
+		Options: undoc.OptRetry | undoc.OptRateLimiter,
+		Attempt: 1,
+		Status:  200,
+		Header: header("Content-Type", "application/json; charset=utf-8", "Date", "Thu, 18 Dec 2026 10:00:00 GMT",
+			"X-Leak-Comment-7f3a", "IvanPetrenko"),
 		BodyType: reflect.TypeFor[clientInfo](),
 		Body:     []byte(clientInfoBody),
 	}

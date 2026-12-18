@@ -72,7 +72,7 @@ func newEnumHit(path Path, value string) EnumHit {
 // looks like an id, a number or text. It is the one place the rule is
 // written: newEnumHit applies it, and the validator checks it.
 func enumValueShown(v string) bool {
-	if len(v) == 0 || len(v) > 32 {
+	if v == "" || len(v) > 32 {
 		return false
 	}
 	digits := 0

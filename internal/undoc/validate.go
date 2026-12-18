@@ -37,8 +37,8 @@ func Validate(payload []byte, allowed WhereSet) error {
 	if err != nil || !validSDK(sdk) {
 		return invalid("sdk", "not go-monobank-sdk and a semantic version")
 	}
-	if err := validPlatform(top["platform"]); err != nil {
-		return invalid("platform", err.Error())
+	if verr := validPlatform(top["platform"]); verr != nil {
+		return invalid("platform", verr.Error())
 	}
 	date, err := str(top["date"])
 	if _, perr := time.Parse(time.DateOnly, date); err != nil || perr != nil {
@@ -62,24 +62,24 @@ func Validate(payload []byte, allowed WhereSet) error {
 	if webhook && action.responseOnly() || !webhook && action.webhookOnly() {
 		return invalid("action", "not one for this where")
 	}
-	if err := validNames(top["options"], optionNames, true); err != nil {
-		return invalid("options", err.Error())
+	if verr := validNames(top["options"], optionNames, true); verr != nil {
+		return invalid("options", verr.Error())
 	}
-	if err := validRequest(top["request"], webhook); err != nil {
-		return invalid("request", err.Error())
+	if verr := validRequest(top["request"], webhook); verr != nil {
+		return invalid("request", verr.Error())
 	}
-	if err := validWebhook(top["webhook"], webhook); err != nil {
-		return invalid("webhook", err.Error())
+	if verr := validWebhook(top["webhook"], webhook); verr != nil {
+		return invalid("webhook", verr.Error())
 	}
-	if err := validResponse(top["response"], webhook); err != nil {
-		return invalid("response", err.Error())
+	if verr := validResponse(top["response"], webhook); verr != nil {
+		return invalid("response", verr.Error())
 	}
 	enum, err := validExpected(top["expected"], kind)
 	if err != nil {
 		return invalid("expected", err.Error())
 	}
-	if err := validGot(top["got"], kind, enum); err != nil {
-		return invalid("got", err.Error())
+	if verr := validGot(top["got"], kind, enum); verr != nil {
+		return invalid("got", verr.Error())
 	}
 
 	return nil
@@ -324,7 +324,8 @@ func validResponse(raw json.RawMessage, webhook bool) error {
 }
 
 // validExpected checks expected and says whether it is an enum.
-func validExpected(raw json.RawMessage, kind Kind) (enum bool, err error) {
+func validExpected(raw json.RawMessage, kind Kind) (bool, error) {
+	enum := false
 	var m map[string]json.RawMessage
 	if err := object(raw, &m, []string{"path", "type"}, []string{"enum"}); err != nil {
 		return false, err

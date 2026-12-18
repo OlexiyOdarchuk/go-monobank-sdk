@@ -20,7 +20,11 @@ func (o *ownDecoder) UnmarshalJSON([]byte) error { return nil }
 
 type textValue struct{ v string }
 
-func (t *textValue) UnmarshalText(b []byte) error { t.v = string(b); return nil }
+func (t *textValue) UnmarshalText(b []byte) error {
+	t.v = string(b)
+
+	return nil
+}
 
 type Embedded struct {
 	Promoted string `json:"promoted"`
@@ -51,13 +55,17 @@ func TestShape(t *testing.T) {
 	typ := reflect.TypeFor[tree]()
 	for body, want := range map[string]string{
 		// Model order, the SDK's spelling, other keys merged into "?" last.
-		`{"KIND":"x","name":"a","zz":1,"Name":"b","yy":"s","promoted":true}`: `{"name":"string","promoted":"bool","kind":"string","?":"integer|string"}`,
+		`{"KIND":"x","name":"a","zz":1,"Name":"b","yy":"s","promoted":true}`://
+		`{"name":"string","promoted":"bool","kind":"string","?":"integer|string"}`,
 		// Arrays merge their elements; recursion follows the model.
 		`{"children":[{"name":"a","q":1},{"children":[],"name":null}]}`: `{"children":[{"name":"null|string","children":[],"?":"integer"}]}`,
 		// Map keys, opaque and own-decoder values: every key below is "?".
-		`{"dict":{"k1":{"name":"a"},"k2":{"name":1}},"opaque":{"a":{"b":1}},"any":{"c":[1.5]},"own":{"hidden":"x"}}`: `{"opaque":{"?":{"?":"integer"}},"any":{"?":["number"]},"own":{"?":"string"},"dict":{"?":{"name":"integer|string"}}}`,
+		`{"dict":{"k1":{"name":"a"},"k2":{"name":1}},"opaque":{"a":{"b":1}},"any":{"c":[1.5]},"own":{"hidden":"x"}}`: //
+		`{"opaque":{"?":{"?":"integer"}},"any":{"?":["number"]},"own":{"?":"string"},` +
+			`"dict":{"?":{"name":"integer|string"}}}`,
 		// Text values, bytes, pointers, nested arrays.
-		`{"text":"t","bytes":"AAE=","ptr":{"reference":"r"},"grid":[[1],[2.5]]}`: `{"text":"string","bytes":"string","ptr":{"reference":"string"},"grid":[["integer|number"]]}`,
+		`{"text":"t","bytes":"AAE=","ptr":{"reference":"r"},"grid":[[1],[2.5]]}`://
+		`{"text":"string","bytes":"string","ptr":{"reference":"string"},"grid":[["integer|number"]]}`,
 		// A key that folds to a name only under Unicode rules is "?".
 		"{\"Kind\":\"x\",\"ſkipped\":1}": `{"?":"integer|string"}`,
 		`{}`:                             `{}`,

@@ -24,8 +24,6 @@ type shape struct {
 	types  JSONType
 	fields []*shapeField
 	elem   *shape
-	// cut says the reader stopped before the end of this value.
-	cut bool
 }
 
 type shapeField struct {

@@ -150,7 +150,7 @@ func (r *Registry) build(t reflect.Type, memo map[reflect.Type]*node) *node {
 	if n, ok := memo[t]; ok {
 		return n
 	}
-	n := &node{typ: t}
+	n := &node{kind: leafNode, typ: t}
 	memo[t] = n
 	if jt, ok := r.leaves[t]; ok {
 		n.jt = jt
