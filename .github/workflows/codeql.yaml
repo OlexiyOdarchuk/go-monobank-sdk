@@ -42,10 +42,25 @@ jobs:
       - uses: github/codeql-action/init@38112626f97ac1fd7acf3df7ebca51f4677c1b38 # v4
         with:
           languages: ${{ matrix.language }}
+          # manual: the build step below decides what is extracted.
+          build-mode: manual
           # security-and-quality is the broader query suite — includes
           # security-extended plus maintainability checks.
           queries: security-and-quality
-      - uses: github/codeql-action/autobuild@38112626f97ac1fd7acf3df7ebca51f4677c1b38 # v4
+      - name: Build every module
+        # CodeQL traces these `go build` calls and extracts what they cover.
+        # The autobuilder is not used: it ran the extractor in
+        # laravelmonobank/ with the repo's go.work in effect, and that module
+        # is deliberately not in go.work, so only its go.mod was extracted.
+        # GOWORK=off and one build per module, as CI does, covers the root
+        # module (with examples/), otelmonobank and laravelmonobank. Each
+        # `go build ./...` stops at the nested module's directory.
+        env:
+          GOWORK: 'off'
+        run: |
+          go build ./...
+          (cd otelmonobank && go build ./...)
+          (cd laravelmonobank && go build ./...)
       - uses: github/codeql-action/analyze@38112626f97ac1fd7acf3df7ebca51f4677c1b38 # v4
         with:
           category: '/language:${{ matrix.language }}'
