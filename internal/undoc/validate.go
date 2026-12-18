@@ -34,6 +34,15 @@ func Validate(payload []byte, v Vocab) error {
 	if len(payload) > maxPayload {
 		return invalid("payload", "longer than 16 KiB")
 	}
+	// The vocabulary needs no escapes, and the writer writes compact JSON:
+	// anything else did not come from it.
+	if bytes.IndexByte(payload, '\\') >= 0 {
+		return invalid("payload", "an escape")
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, payload) != nil || !bytes.Equal(compact.Bytes(), payload) {
+		return invalid("payload", "not compact JSON")
+	}
 	var top map[string]json.RawMessage
 	if err := strictObject(payload, &top, "v", "sdk", "platform", "date", "kind", "where", "options",
 		"request", "webhook", "response", "expected", "got", "action"); err != nil {
@@ -50,8 +59,9 @@ func Validate(payload []byte, v Vocab) error {
 		return invalid("platform", verr.Error())
 	}
 	date, err := str(top["date"])
-	if _, perr := time.Parse(time.DateOnly, date); err != nil || perr != nil {
-		return invalid("date", "not a date")
+	day, perr := time.Parse(time.DateOnly, date)
+	if err != nil || perr != nil || day.Before(firstDay) || day.After(time.Now().UTC().AddDate(0, 0, 1)) {
+		return invalid("date", "not a plausible date")
 	}
 	kindName, err := str(top["kind"])
 	kind := Kind(index(kindNames[:], kindName))
@@ -71,13 +81,16 @@ func Validate(payload []byte, v Vocab) error {
 	if webhook && action.responseOnly() || !webhook && action.webhookOnly() {
 		return invalid("action", "not one for this where")
 	}
+	if !slices.Contains(kindActions[kind], action) {
+		return invalid("action", "not one for this kind")
+	}
 	if verr := validNames(top["options"], optionNames, true); verr != nil {
 		return invalid("options", verr.Error())
 	}
 	if verr := validRequest(top["request"], webhook, v.Names); verr != nil {
 		return invalid("request", verr.Error())
 	}
-	if verr := validWebhook(top["webhook"], webhook); verr != nil {
+	if verr := validWebhook(top["webhook"], webhook, action); verr != nil {
 		return invalid("webhook", verr.Error())
 	}
 	if verr := validResponse(top["response"], webhook, v.Names); verr != nil {
@@ -90,12 +103,42 @@ func Validate(payload []byte, v Vocab) error {
 	if verr := validGot(top["got"], kind, enum); verr != nil {
 		return invalid("got", verr.Error())
 	}
+	if kind == Unparsed && bytes.Equal(typeField(top["expected"]), typeField(top["got"])) {
+		return invalid("got", "the type the model expects")
+	}
 
 	return nil
 }
 
 // Validate checks the report's payload; see [Validate].
 func (rep *Report) Validate(v Vocab) error { return Validate(rep.payload, v) }
+
+// firstDay is the earliest date a report may have: the first version
+// that writes reports is later.
+var firstDay = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// kindActions are the actions each kind may come with.
+var kindActions = map[Kind][]Action{
+	UnknownValue:     {DecodedAsUnknown, Answered200ToOnUnknownType},
+	Unparsed:         {ReturnedDecodeError, Answered200ToOnUnparsed, Answered400, Answered500, PassedRawToOnRequest},
+	UnexpectedStatus: {ReturnedAPIError},
+	NewField:         {DecodedAsUnknown},
+}
+
+// answerOf is the answer each handler action implies.
+var answerOf = map[Action]int{
+	Answered200ToOnUnparsed: 200, Answered200ToOnUnknownType: 200, Answered400: 400, Answered500: 500,
+}
+
+// typeField is the raw "type" member of an object, or nil.
+func typeField(raw json.RawMessage) []byte {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+
+	return m["type"]
+}
 
 func invalid(field, why string) error { return fmt.Errorf("%w: %s: %s", ErrInvalid, field, why) }
 
@@ -268,7 +311,7 @@ func validRequest(raw json.RawMessage, webhook bool, names Names) error {
 	return nil
 }
 
-func validWebhook(raw json.RawMessage, webhook bool) error {
+func validWebhook(raw json.RawMessage, webhook bool, action Action) error {
 	if !webhook || isNull(raw) {
 		if webhook || !isNull(raw) {
 			return errors.New("must be set exactly for a webhook")
@@ -286,6 +329,9 @@ func validWebhook(raw json.RawMessage, webhook bool) error {
 	n, err := integer(m["answer"], 100, 599)
 	if err != nil || !slices.Contains(webhookAnswers, n) {
 		return errors.New("answer not in the list")
+	}
+	if want, ok := answerOf[action]; ok && n != want {
+		return errors.New("answer not the one the action gives")
 	}
 
 	return nil

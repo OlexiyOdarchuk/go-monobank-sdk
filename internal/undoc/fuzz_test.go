@@ -76,7 +76,7 @@ func FuzzReport(f *testing.F) {
 		}
 		k := undoc.Kind(kind%4 + 1)
 		where, action := whereClientInfo, undoc.ReturnedDecodeError
-		if status%3 == 0 {
+		if status%3 == 0 && k != undoc.UnexpectedStatus {
 			where, action = undoc.WebhookStatement, undoc.Answered200ToOnUnparsed
 		}
 		if k == undoc.UnknownValue || k == undoc.NewField {
@@ -140,8 +140,10 @@ func FuzzReport(f *testing.F) {
 				isValue && str == hit.Value() && (str == "?" || undoc.EnumValueShown(str))
 		}
 		if err := rep.Validate(fuzzVocab); err != nil {
+			// Dropped by design: no type to report, or an integer out of
+			// range, whose expected and got types are the same.
 			exp, got := rep.Types()
-			if exp != 0 && got != 0 {
+			if exp != 0 && got != 0 && exp != got {
 				t.Fatalf("a report with types does not validate: %v: %s", err, payload)
 			}
 		}

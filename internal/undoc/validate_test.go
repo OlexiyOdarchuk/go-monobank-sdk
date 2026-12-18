@@ -192,6 +192,14 @@ func TestValidate_RejectsEachField(t *testing.T) {
 		{"webhook", wb, in("webhook", "answer", 201)},
 		{"response", wb, in("response", "status", 200)},
 		{"action", wb, set("action", "returned-decode-error")},
+		{"webhook", wb, in("webhook", "answer", 400)},
+		{"action", wb, set("action", "answered-200-to-OnUnknownType")},
+		{"action", wb, set("kind", "unexpected-status")},
+		{"action", base, set("action", "returned-api-error")},
+		{"action", newField, set("action", "returned-decode-error")},
+		{"got", unparsed, in("got", "type", "integer")},
+		{"date", base, set("date", "2099-01-01")},
+		{"date", base, set("date", "2025-12-31")},
 		{"got", unparsed, in("got", "value", "newCard")},
 		{"got", unparsed, in("got", "class", "camelCase")},
 		{"expected", unparsed, in("expected", "path", "[].?")},
@@ -205,6 +213,19 @@ func TestValidate_RejectsEachField(t *testing.T) {
 		err := undoc.Validate(encode(t, m), vocab)
 		require.ErrorIs(t, err, undoc.ErrInvalid, tc.field)
 		assert.True(t, strings.HasPrefix(err.Error(), undoc.ErrInvalid.Error()+": "+tc.field+": "), "%s: %v", tc.field, err)
+	}
+
+	// Escapes and whitespace the writer never writes.
+	for _, p := range [][]byte{
+		bytes.Replace(base, []byte(`"kind":"unknown-value"`), []byte(`"kind":"unknown\u002dvalue"`), 1),
+		bytes.Replace(base, []byte(`"kind":`), []byte(`"ki\u006ed":`), 1),
+		bytes.Replace(base, []byte(`{"v":1`), []byte(`{ "v":1`), 1),
+		append(append([]byte{}, base...), '\n'),
+	} {
+		require.NotEqual(t, base, p)
+		err := undoc.Validate(p, vocab)
+		require.ErrorIs(t, err, undoc.ErrInvalid, "%s", p)
+		assert.Contains(t, err.Error(), ": payload: ")
 	}
 
 	// Not an object, data after it, longer than 16 KiB, a where outside
