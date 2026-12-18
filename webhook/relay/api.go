@@ -62,7 +62,12 @@ type APIOptions struct {
 	AccountCheck *AccountCheck
 
 	// StateFile is where keys are kept between restarts, as JSON written
-	// with mode 0600; empty keeps them in memory only. [New] reads it.
+	// with mode 0600; empty keeps them in memory only. [New] reads it,
+	// makes it 0600 if others may read or write it, and removes the
+	// temporary files an interrupted write left next to it. Each write
+	// replaces the file with a new one by rename, so a symlink at this
+	// path is replaced by a regular file. One process per state file: two
+	// relays sharing it overwrite each other, and the last write wins.
 	StateFile string
 
 	// TrustedProxies are the reverse proxies in front of the API. Only

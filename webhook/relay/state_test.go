@@ -59,7 +59,7 @@ func TestStateFileKeepsKeysAcrossRestarts(t *testing.T) {
 	assert.NotContains(t, string(data), key[len(keyPrefix)+keyIDLen+1:], "the key itself is never stored")
 	digest := sha256.Sum256([]byte(key))
 	assert.Contains(t, string(data), hex.EncodeToString(digest[:]))
-	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".relay-state-*"))
+	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), tempPrefix(path)+"*"))
 	require.NoError(t, err)
 	assert.Empty(t, leftovers)
 
@@ -268,4 +268,26 @@ func TestFailedWriteUndoesOnlyItsOwnChange(t *testing.T) {
 	data, err := os.ReadFile(r.api.stateFile)
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(string(data), `"sha256"`), "the file holds the second key only")
+}
+
+func TestLoadTidiesTheStateFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "relay.json")
+	content := `{"version":1,"keys":[]}`
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644)) //nolint:gosec // the test widens it on purpose
+	require.NoError(t, os.Chmod(path, 0o644))
+	stale := filepath.Join(dir, tempPrefix(path)+"123")
+	require.NoError(t, os.WriteFile(stale, []byte("half a write"), 0o600))
+	foreign := filepath.Join(dir, ".other.json.tmp-123")
+	require.NoError(t, os.WriteFile(foreign, []byte("another relay's"), 0o600))
+
+	_, err := stateRelay(t, path, nil)
+	require.NoError(t, err)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "a file others may read is made 0600")
+	_, err = os.Stat(stale)
+	require.ErrorIs(t, err, os.ErrNotExist, "a temporary file of an interrupted write is removed")
+	_, err = os.Stat(foreign)
+	require.NoError(t, err, "another state file's temporary files are left alone")
 }

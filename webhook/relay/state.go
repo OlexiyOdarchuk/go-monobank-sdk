@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -70,10 +71,37 @@ func fromUnixPtr(s *int64) time.Time {
 	return time.Unix(*s, 0)
 }
 
+// tempPrefix is the start of the name of path's temporary files: tied to
+// the state file, so relays with state files in one directory never touch
+// each other's.
+func tempPrefix(path string) string { return "." + filepath.Base(path) + ".tmp-" }
+
+// removeStaleTemps removes temporary files a write of path left behind
+// when the process stopped in the middle of it.
+func removeStaleTemps(path string) {
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	prefix := tempPrefix(path)
+	for _, e := range entries {
+		if e.Type().IsRegular() && strings.HasPrefix(e.Name(), prefix) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
 // loadState reads the keys from path. A file that does not exist is an
-// empty state.
+// empty state. A file others may read or write is made 0600.
 func loadState(path string) (map[string]*apiKey, error) {
+	removeStaleTemps(path)
 	keys := make(map[string]*apiKey)
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return nil, fileError(err)
+		}
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return keys, nil
@@ -215,7 +243,7 @@ func (a *api) snapshot() ([]byte, uint64, error) {
 // undo the change.
 func writeFileAtomic(path string, data []byte, report func(error)) (err error) {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".relay-state-*")
+	f, err := os.CreateTemp(dir, tempPrefix(path)+"*")
 	if err != nil {
 		return fileError(err)
 	}
