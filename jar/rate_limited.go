@@ -1,16 +1,19 @@
 package jar
 
-// errCodeRateLimited is the errCode with which the jar endpoints answer
-// a request over their limit, the same code as in acquiring. The
-// endpoints are undocumented, so it is known from the bank's answers:
-// they send it with a 200.
+import "net/http"
+
+// errCodeRateLimited is the errCode of the bank's "too many requests"
+// answer, the same code as in acquiring. The jar endpoints are
+// undocumented, so their use of it is known from the bank's answers:
+// /bank/jar answered a 429 with it on 2026-12-16, and an answer with a
+// 200 and this code has been seen as well.
 const errCodeRateLimited = "TMR"
 
-// isRateLimited reports whether e is the bank's "too many requests"
-// answer. The errCode alone decides, not the HTTP status: the status
-// has been 200 so far, and the code says nothing else. An answer that
-// only reads like one (a 429 with no errCode, an errorDescription)
-// stays a plain [*APIError].
+// isRateLimited reports whether e is a "too many requests" answer: any
+// 429, or errCode TMR with whatever status. The 429 alone also covers a
+// proxy in front of the endpoints, which sends no errCode. Anything
+// else, such as an errorDescription with a 200, stays a plain
+// [*APIError].
 func isRateLimited(e *APIError) bool {
-	return e.ErrCode == errCodeRateLimited
+	return e.StatusCode == http.StatusTooManyRequests || e.ErrCode == errCodeRateLimited
 }

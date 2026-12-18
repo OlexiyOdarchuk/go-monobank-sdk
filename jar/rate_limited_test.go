@@ -30,18 +30,23 @@ func TestRateLimitedAnswers(t *testing.T) {
 		{"ByLongID TMR without text", byLongID, http.StatusOK, `{"errCode":"TMR"}`, true},
 		{"ByLongID TMR with jar fields", byLongID, http.StatusOK, `{"errCode":"TMR","jarId":"abc123","amount":1}`, true},
 		{"ByShortID TMR with jar fields", byShortID, http.StatusOK, `{"errCode":"TMR","extJarId":"ext","jarAmount":1}`, true},
-		// The code decides, not the status.
 		{"ByLongID TMR with 429", byLongID, http.StatusTooManyRequests, tmrBody, true},
 		{"ByShortID TMR with 429", byShortID, http.StatusTooManyRequests, tmrBody, true},
+		// Any 429 is a limit, with no errCode too: a proxy sends none.
+		{"ByLongID 429 without errCode", byLongID, http.StatusTooManyRequests, `{"errorDescription":"Too many requests"}`, true},
+		{"ByShortID 429 with an empty body", byShortID, http.StatusTooManyRequests, ``, true},
+		{"ByLongID 429 with an HTML body", byLongID, http.StatusTooManyRequests, `<html>429</html>`, true},
+		// The code decides with any status.
+		{"ByLongID TMR with 500", byLongID, http.StatusInternalServerError, tmrBody, true},
 
 		{"ByLongID other errCode", byLongID, http.StatusOK, `{"errCode":"7015","errText":"x"}`, false},
 		{"ByShortID errCode 7014", byShortID, http.StatusOK, errCode7014Body, false},
 		{"ByLongID TMR in another case", byLongID, http.StatusOK, `{"errCode":"tmr","errText":"x"}`, false},
 		{"ByLongID longer code", byLongID, http.StatusOK, `{"errCode":"TMR2","errText":"x"}`, false},
 		{"ByLongID invalid alias", byLongID, http.StatusBadRequest, invalidAliasBody, false},
-		// Only errCode marks the answer: nothing else is known to.
-		{"ByLongID 429 without errCode", byLongID, http.StatusTooManyRequests, `{"errorDescription":"Too many requests"}`, false},
-		{"ByShortID 429 with an empty body", byShortID, http.StatusTooManyRequests, ``, false},
+		// Nothing but a 429 or the code marks a limit.
+		{"ByLongID errorDescription with 200", byLongID, http.StatusOK, `{"errorDescription":"Too many requests"}`, false},
+		{"ByLongID 503", byLongID, http.StatusServiceUnavailable, `{"errorDescription":"Too many requests"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.call(clientAnswering(t, tc.status, tc.body))
@@ -53,10 +58,20 @@ func TestRateLimitedAnswers(t *testing.T) {
 			require.ErrorAs(t, err, &apiErr)
 			assert.Equal(t, tc.status, apiErr.StatusCode)
 			assert.Equal(t, tc.body, string(apiErr.Body))
-			if tc.limited {
-				assert.Equal(t, "TMR", apiErr.ErrCode)
-			}
 		})
+	}
+}
+
+// The sentinel adds to the *APIError, it does not replace it.
+func TestRateLimitedKeepsAPIError(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		err := byLongID(clientAnswering(t, status, tmrBody))
+		require.ErrorIs(t, err, jar.ErrRateLimited)
+		var apiErr *jar.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, status, apiErr.StatusCode)
+		assert.Equal(t, "TMR", apiErr.ErrCode)
+		assert.Equal(t, "Too many requests", apiErr.ErrText)
 	}
 }
 
@@ -79,10 +94,10 @@ func TestRateLimitedErrorText(t *testing.T) {
 	assert.EqualError(t, err, "jar: rate limited: jar: 200 TMR: Too many requests")
 }
 
-// The error text has the status, the code and the bank's text, not the
-// request URL, the jar id or what else the body holds: error text ends
-// up in logs.
-func TestRateLimitedErrorTextOmitsJarLink(t *testing.T) {
+// The text holds the status, the code and the errText the bank sent,
+// and nothing from the request (its URL, the jar id, the client id) or
+// from the rest of the body.
+func TestRateLimitedErrorTextHasOnlyStatusCodeAndText(t *testing.T) {
 	const (
 		clientID = "Xk3mPq9Zr"
 		link     = "https://send.monobank.ua/jar/" + longJarID
@@ -98,12 +113,7 @@ func TestRateLimitedErrorTextOmitsJarLink(t *testing.T) {
 	_, errShort := c.ByShortID(context.Background(), clientID)
 	for name, err := range map[string]error{"ByLongID": err, "ByShortID": errShort} {
 		require.ErrorIs(t, err, jar.ErrRateLimited, name)
-		text := err.Error()
-		assert.NotContains(t, text, longJarID, name)
-		assert.NotContains(t, text, clientID, name)
-		assert.NotContains(t, text, link, name)
-		assert.NotContains(t, text, srv.URL, name)
-		assert.NotContains(t, text, "/jar/", name)
+		assert.EqualError(t, err, "jar: rate limited: jar: 200 TMR: Too many requests", name)
 
 		var apiErr *jar.APIError
 		require.ErrorAs(t, err, &apiErr, name)

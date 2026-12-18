@@ -205,7 +205,7 @@ func TestByLongID_errorDescriptionFormat(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, "Too many requests", apiErr.ErrorDescription)
 	assert.Equal(t, `{"errorDescription":"Too many requests"}`, string(apiErr.Body))
-	assert.Equal(t, "jar: 429: Too many requests", err.Error())
+	assert.Equal(t, "jar: rate limited: jar: 429: Too many requests", err.Error())
 }
 
 func TestByLongID_nonJSONError(t *testing.T) {

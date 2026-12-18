@@ -65,12 +65,13 @@ const (
 var ErrNotFound = errors.New("jar: not found")
 
 // ErrRateLimited indicates the bank refused the request as over its
-// limit: an answer with errCode TMR, which the jar endpoints send with
-// a 200 (the status does not matter to the match). The error also wraps
-// the [*APIError], so the code and text stay reachable with errors.As.
-// Such an answer is an error even when its body carries jar fields:
-// [Client.ByLongID] and [Client.ByShortID] return no jar with it. The
-// client does not retry; wait before calling again.
+// limit: any 429 from the jar endpoints (also one from a proxy in front
+// of them), or an answer with errCode TMR, which comes with a 429 and
+// with a 200 as well. The error also wraps the [*APIError], so the
+// status, code and text stay reachable with errors.As. A 200 with TMR
+// is an error even when its body carries jar fields: [Client.ByLongID]
+// and [Client.ByShortID] return no jar with it. The client does not
+// retry; wait before calling again.
 var ErrRateLimited = errors.New("jar: rate limited")
 
 // ErrEmptyJarID indicates that an empty longJarID was passed to
