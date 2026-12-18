@@ -118,7 +118,7 @@ const clientInfoBody = `{"clientId":"kKGVoZuHWzqVoZuH","name":"Петренко 
 // values a real answer carries.
 func snapshotReports() map[string]*undoc.Report {
 	r := registry()
-	personal := undoc.Seen{
+	personal := undoc.SeenParts{
 		Client:  undoc.ClientPersonal,
 		Options: undoc.OptRetry | undoc.OptRateLimiter,
 		Attempt: 1,
@@ -133,7 +133,7 @@ func snapshotReports() map[string]*undoc.Report {
 	statement.BodyType = reflect.TypeFor[[]statementItem]()
 	statement.Body = []byte(`[{"id":"kKGVoZuHWzqVoZuH","time":1554466347,"amount":"-100","comment":"leak-comment-7f3a",` +
 		`"counterIban":"UA213223130000026007233566001"},{"id":"x","time":1,"amount":5,"comment":null}]`)
-	invoice := undoc.Seen{
+	invoice := undoc.SeenParts{
 		Client:      undoc.ClientAcquiring,
 		Options:     undoc.OptHTTPClient | undoc.OptLogger,
 		Attempt:     1,
@@ -213,7 +213,7 @@ func TestSignature(t *testing.T) {
 	r := registry()
 	hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), "newCard")
 	other := undoc.Env{Version: "v2.5.0-0.20261218101010-abcdefabcdef", OS: "darwin", Arch: "arm64", GoVersion: "go1.27", Date: "2027-01-02"}
-	s := undoc.Seen{
+	s := undoc.SeenParts{
 		Client: undoc.ClientPersonal, Options: undoc.OptLogger, Attempt: 3, Status: 200,
 		Header: header("Server", "x"), BodyType: reflect.TypeFor[clientInfo](),
 		Body: []byte(`{"accounts":[{"type":"newCard","extra":{"a":[1,2]}}]}`),
@@ -229,7 +229,7 @@ func TestCallersOwnModel(t *testing.T) {
 		SecretField string `json:"secretField"`
 		Amount      int64  `json:"amount"`
 	}
-	s := undoc.Seen{
+	s := undoc.SeenParts{
 		Client: undoc.ClientPersonal, Attempt: 1, Status: 200,
 		BodyType: reflect.TypeFor[secret](), Body: []byte(`{"secretField":"x","amount":"y"}`),
 	}
@@ -263,7 +263,7 @@ func TestNewVocab(t *testing.T) {
 	assert.Equal(t, r.NamesOf(reflect.TypeFor[clientInfo]()).List(), v.Names.List())
 
 	// Building a report from another model leaves the vocabulary as it was.
-	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200,
+	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200,
 		BodyType: reflect.TypeFor[own](), Body: []byte(`{"ownField":1}`)}
 	rep := r.Build(testEnv, undoc.Unparsed, whereClientInfo, undoc.ReturnedDecodeError, s, nil, nil)
 	assert.False(t, v.Names.Has("ownField"))
@@ -272,7 +272,7 @@ func TestNewVocab(t *testing.T) {
 
 func TestWebhookReport(t *testing.T) {
 	r := registry()
-	s := undoc.Seen{
+	s := undoc.SeenParts{
 		Answer:   200,
 		Header:   header("Content-Type", "application/json", "X-Sign", "IvanPetrenko"),
 		BodyType: reflect.TypeFor[event](),
@@ -313,7 +313,7 @@ func TestDevelVersionIsNotSent(t *testing.T) {
 	e.Version = "(devel)"
 	hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), "newCard")
 	rep := registry().Build(e, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown,
-		undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}, &hit, nil)
+		undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}, &hit, nil)
 	err := rep.Validate(vocab)
 	require.ErrorIs(t, err, undoc.ErrInvalid)
 	assert.Contains(t, err.Error(), "sdk")
@@ -340,7 +340,7 @@ func TestLinkAndPayloadBounds(t *testing.T) {
 	}
 	body.WriteString("}")
 	big := reflect.StructOf(fields)
-	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200, BodyType: big, Body: []byte(body.String())}
+	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200, BodyType: big, Body: []byte(body.String())}
 	rep := registry().Build(testEnv, undoc.UnexpectedStatus, whereClientInfo, undoc.ReturnedAPIError, s, nil, nil)
 	assert.LessOrEqual(t, len(rep.JSON()), undoc.MaxPayload)
 	require.NoError(t, rep.Validate(vocab))
@@ -393,7 +393,7 @@ func TestVersion(t *testing.T) {
 	// A pre-release or a pseudo-version warns but never validates; the
 	// link spells the version as the payload does.
 	hit := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), "newCard")
-	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}
+	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}
 	for v, ok := range map[string]bool{
 		"v2.4.0": true, "v2.4.0-rc.1": false, "v2.4.1-0.20261218101010-abcdefabcdef": false, "v2.4.0+dirty": false,
 	} {
@@ -408,7 +408,7 @@ func TestVersion(t *testing.T) {
 }
 
 func TestMapValueReason(t *testing.T) {
-	s := undoc.Seen{
+	s := undoc.SeenParts{
 		Client: undoc.ClientAcquiring, Attempt: 1, Status: 200,
 		BodyType: reflect.TypeFor[invoiceRequest](), Body: []byte(`{"metadata":{"IvanPetrenko":5}}`),
 	}
@@ -423,7 +423,7 @@ func TestClampsAndCopies(t *testing.T) {
 	for i := range 10050 {
 		h.Set("X-H-"+strconv.Itoa(i), "v")
 	}
-	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1000, Status: 200, Header: h,
+	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1000, Status: 200, Header: h,
 		Options: undoc.OptUserAgent | undoc.OptBaseURL | undoc.OptRetry}
 	rep := registry().Build(testEnv, undoc.UnexpectedStatus, whereClientInfo, undoc.ReturnedAPIError, s, nil, nil)
 	m := decode(t, rep.JSON())
@@ -443,7 +443,7 @@ func TestClampsAndCopies(t *testing.T) {
 
 func TestUnlistedEndpoint(t *testing.T) {
 	all := undoc.Vocab{Where: undoc.NewWhereSet(undoc.UnlistedEndpoint.String()), Names: vocab.Names}
-	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 409, Body: []byte(`{"errCode":"x"}`)}
+	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 409, Body: []byte(`{"errCode":"x"}`)}
 	rep := registry().Build(testEnv, undoc.UnexpectedStatus, undoc.UnlistedEndpoint, undoc.ReturnedAPIError, s, nil, nil)
 	require.ErrorIs(t, rep.Validate(all), undoc.ErrInvalid, "never sent, even when listed")
 	assert.True(t, strings.HasPrefix(rep.Reason(), "An endpoint the SDK does not list answered 409,"), rep.Reason())
@@ -473,7 +473,7 @@ func TestSchemaCache(t *testing.T) {
 // An integer out of range is a change in the API too: its report has the
 // same expected and got types and is still valid.
 func TestIntegerOutOfRange(t *testing.T) {
-	s := undoc.Seen{
+	s := undoc.SeenParts{
 		Client: undoc.ClientPersonal, Attempt: 1, Status: 200,
 		BodyType: reflect.TypeFor[[]statementItem](), Body: []byte(`[{"amount":98765432109876543210}]`),
 	}
@@ -484,7 +484,7 @@ func TestIntegerOutOfRange(t *testing.T) {
 
 func TestReasonWithoutAField(t *testing.T) {
 	r := registry()
-	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200, BodyType: reflect.TypeFor[[]statementItem]()}
+	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200, BodyType: reflect.TypeFor[[]statementItem]()}
 	for body, want := range map[string]string{
 		`not json`:       "and the body is not JSON the SDK can read;",
 		`[{"amount":1}]`: "and the SDK could not tell which field differs;",

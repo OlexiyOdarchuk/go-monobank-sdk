@@ -85,7 +85,7 @@ func FuzzReport(f *testing.F) {
 		} else if k == undoc.UnexpectedStatus && where != undoc.WebhookStatement {
 			action = undoc.ReturnedAPIError
 		}
-		s := undoc.Seen{
+		s := undoc.SeenParts{
 			Client: undoc.ClientPersonal, Options: undoc.Options(status), Attempt: 1,
 			Query:       url.Values{value: {value}, "from": {value}},
 			Header:      http.Header{hdr: {value}, "Content-Type": {value}},

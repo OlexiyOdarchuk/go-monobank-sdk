@@ -98,7 +98,7 @@ func leakyReports(t *testing.T) []*undoc.Report {
 	for _, body := range leakyBodies(t) {
 		for _, root := range leakyRoots {
 			for _, where := range []undoc.Where{whereClientInfo, undoc.WebhookStatement} {
-				s := undoc.Seen{
+				s := undoc.SeenParts{
 					Client: undoc.ClientAcquiring, Options: undoc.OptRetry, Attempt: 1, Status: 200, Answer: 200,
 					Query: q, Header: h, BodyType: root, Body: []byte(body),
 					RequestType: reflect.TypeFor[invoiceRequest](), RequestBody: []byte(body),
@@ -115,7 +115,7 @@ func leakyReports(t *testing.T) []*undoc.Report {
 				)
 				if root == leakyRoots[0] {
 					// The exported builders, with the real build and day.
-					out = append(out, r.Unparsed(where, action, s), r.UnexpectedStatus(where, undoc.ReturnedAPIError, s))
+					out = append(out, r.Unparsed(where, action, s.Seen()), r.UnexpectedStatus(where, undoc.ReturnedAPIError, s.Seen()))
 				}
 			}
 		}
@@ -169,7 +169,7 @@ func TestReport_NoValueFromTheInput(t *testing.T) {
 // markers that are not are "?".
 func TestReport_EnumValueRule(t *testing.T) {
 	r := registry()
-	s := undoc.Seen{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}
+	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}
 	for _, m := range append(markers, "", "a b", "new-card", strings.Repeat("a", 33), "card12345", "Карта") {
 		if undoc.EnumValueShown(m) {
 			continue
@@ -216,7 +216,7 @@ func TestReport_SameStructureSameOutput(t *testing.T) {
 	field := undoc.NewFieldHit(undoc.PathOf("accounts", "[]"), undoc.String)
 	var outs [2][]string
 	for i := range 2 {
-		s := undoc.Seen{
+		s := undoc.SeenParts{
 			Client: undoc.ClientPersonal, Attempt: 1, Status: 200,
 			Header:      header("Content-Type", "application/json", "X-Custom-"+fmt.Sprint(i), "v"+fmt.Sprint(i)),
 			Query:       url.Values{"from": {fmt.Sprint(i)}},
@@ -241,7 +241,7 @@ func TestReport_SameStructureSameOutput(t *testing.T) {
 // only names, counts and sizes.
 func TestSeen_Masked(t *testing.T) {
 	for _, body := range leakyBodies(t) {
-		s := undoc.Seen{
+		s := undoc.SeenParts{
 			Client: undoc.ClientAcquiring, Options: undoc.OptRetry, Attempt: 2, Status: 409,
 			Query:       url.Values{markers[7]: {markers[0]}},
 			Header:      header("X-"+markers[7], markers[1], "Server", markers[9]),
@@ -255,5 +255,31 @@ func TestSeen_Masked(t *testing.T) {
 		slog.New(slog.NewJSONHandler(&b, nil)).Info("x", slog.Any("seen", s))
 		assertNoMarker(t, "slog", b.String())
 		assert.Contains(t, b.String(), "bodyBytes")
+
+		seen := s.Seen()
+		type holder struct {
+			Seen  undoc.Seen
+			Parts undoc.SeenParts
+			seen  undoc.Seen
+		}
+		h := holder{Seen: seen, Parts: s, seen: seen}
+		out := fmt.Sprintf("%v %+v %#v %s %v %+v %#v", seen, seen, seen, seen, h, h, &h)
+		for _, v := range []any{seen, s, h, &h} {
+			j, err := json.Marshal(v)
+			require.NoError(t, err)
+			out += string(j)
+		}
+		b.Reset()
+		slog.New(slog.NewJSONHandler(&b, nil)).Info("x", slog.Any("h", h), slog.Any("seen", seen))
+		slog.New(slog.NewTextHandler(&b, nil)).Info("x", "h", h, "seen", seen)
+		out += b.String()
+		assertNoMarker(t, "opaque Seen", out)
+		assert.Contains(t, out, `"bodyBytes":`)
 	}
+
+	var zero undoc.Seen
+	j, err := json.Marshal(zero)
+	require.NoError(t, err)
+	assert.Contains(t, string(j), `"bodyBytes":0`)
+	assert.Contains(t, fmt.Sprint(zero), "bodyBytes:0")
 }

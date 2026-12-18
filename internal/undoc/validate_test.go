@@ -173,7 +173,7 @@ func TestValidate_RejectsEachField(t *testing.T) {
 	}
 
 	// The same for the parts only other kinds and webhooks have.
-	webhook := undoc.Seen{
+	webhook := undoc.SeenParts{
 		Answer: 200, BodyType: reflect.TypeFor[event](),
 		Body: []byte(`{"type":"StatementItem","data":{"statementItem":{"amount":"x"}}}`),
 	}

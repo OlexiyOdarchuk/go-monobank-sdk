@@ -27,9 +27,9 @@ func PathOf(segs ...string) Path { return Path{segs} }
 type Env struct{ Version, OS, Arch, GoVersion, Date string }
 
 // Build makes a report as the exported builders do, with a fixed Env.
-func (r *Registry) Build(e Env, kind Kind, where Where, action Action, s Seen, eh *EnumHit, fh *FieldHit) *Report {
+func (r *Registry) Build(e Env, kind Kind, where Where, action Action, s SeenParts, eh *EnumHit, fh *FieldHit) *Report {
 	return r.report(env{version: e.Version, goos: e.OS, goarch: e.Arch, goVersion: e.GoVersion, date: e.Date},
-		kind, where, action, s, eh, fh)
+		kind, where, action, s.Seen(), eh, fh)
 }
 
 // Types are the expected and the got types of a report.
