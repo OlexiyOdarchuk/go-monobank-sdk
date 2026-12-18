@@ -226,6 +226,22 @@ OnEvent: func(ctx context.Context, e *webhook.Response) error {
 },
 ```
 
+Щоб учасник не вводив суму й код вручну, `jar.PayLink` будує посилання, яке
+відкриває банку з уже підставленими сумою й коментарем (кодом учасника):
+
+```go
+// shortID — id з посилання на банку, send.monobank.ua/jar/<shortID>.
+link, err := jar.PayLink(shortID, money.New(500_00, currency.UAH), code)
+// https://send.monobank.ua/jar/<shortID>?a=500&t=%6B%37%71…
+```
+
+Параметри `a` і `t` банк не документує, сторінка може змінитися. Вона зводить
+адресу до нижнього регістру, тому коментар записано байт у байт як `%XX`:
+великі літери в ньому зберігаються. Суму поза межами банки (на перевірених
+10–29 999 ₴) сторінка ігнорує, а `PayLink` цього не перевіряє, бо межі свої в
+кожної банки. Учасник може змінити обидва поля: підтверджуйте донат за подією
+банки, а не за посиланням.
+
 > Банка — для зборів. Приймати на неї оплату за товари чи послуги — неофіційний
 > спосіб, а приймання платежів регулює НБУ. Так робити не варто, а якщо робите,
 > це на вашій совісті. Для продажів є [еквайринг](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring).
@@ -672,7 +688,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
 ### `bank` — публічні endpoint-и

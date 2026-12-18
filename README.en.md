@@ -226,6 +226,23 @@ OnEvent: func(ctx context.Context, e *webhook.Response) error {
 },
 ```
 
+So that a guest does not type the amount and the code by hand, `jar.PayLink` builds
+the link that opens the jar with the amount and the comment (the guest's code)
+already filled in:
+
+```go
+// shortID is the id of the jar's share link, send.monobank.ua/jar/<shortID>.
+link, err := jar.PayLink(shortID, money.New(500_00, currency.UAH), code)
+// https://send.monobank.ua/jar/<shortID>?a=500&t=%6B%37%71…
+```
+
+The bank does not document the `a` and `t` parameters, and the page can change.
+It lowercases the address, so the comment is written byte by byte as `%XX`: capitals
+in it survive. The page ignores an amount outside the jar's limits (10 to 29 999 UAH
+on the jars checked) and `PayLink` does not check this, because each jar has its own
+limits. A guest can edit both fields: confirm a donation by the jar's event, not by
+the link.
+
 > A jar is for fundraising. Taking payment for goods or services on a jar is not
 > an official way to accept payments, and accepting payments is regulated by the
 > National Bank of Ukraine. Don't do it; if you do, it's on your conscience. To
@@ -677,7 +694,7 @@ Other useful sentinel errors:
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
 ### `bank` — public endpoints

@@ -21,7 +21,7 @@ business               corp-api for legal entities (X-Token, own host)       mon
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
 openbanking            PSD2 (client certificate)                             monobank, internal
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
-jar                    public jar lookups, own HTTP client                   internal
+jar                    public jar lookups and top-up links, own HTTP client  internal
 webhook                personal webhooks                                     bank, internal
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
