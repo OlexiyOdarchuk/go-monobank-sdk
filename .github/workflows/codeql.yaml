@@ -64,3 +64,25 @@ jobs:
       - uses: github/codeql-action/analyze@38112626f97ac1fd7acf3df7ebca51f4677c1b38 # v4
         with:
           category: '/language:${{ matrix.language }}'
+      - name: Report extracted Go files
+        # A traced build does not print what it extracted, so a module that
+        # silently dropped out would stay green. This puts the count per
+        # module in the log. The database keeps the sources it extracted in
+        # src.zip. Test files are not built, so they are not counted.
+        if: ${{ matrix.language == 'go' && !cancelled() }}
+        run: |
+          zip="$RUNNER_TEMP/codeql_databases/go/src.zip"
+          if [ ! -f "$zip" ]; then
+            echo "::warning::no $zip; the database layout may have changed"
+            ls -la "$RUNNER_TEMP/codeql_databases/go" || true
+            exit 0
+          fi
+          files="$(unzip -Z1 "$zip" | grep '\.go$' || true)"
+          for module in laravelmonobank otelmonobank; do
+            n="$(grep -c "/$module/" <<<"$files" || true)"
+            echo "$module: $n Go files extracted"
+            [ "$n" -gt 0 ] || echo "::warning::CodeQL extracted no Go files of $module"
+          done
+          echo "root module: $(grep -v -c -E '/(laravelmonobank|otelmonobank)/' <<<"$files" || true) Go files extracted"
+          echo "--- laravelmonobank"
+          grep '/laravelmonobank/' <<<"$files" || true
