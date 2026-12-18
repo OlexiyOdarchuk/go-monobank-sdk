@@ -108,6 +108,8 @@ const (
 	String
 )
 
+// typeNames is the one place the type names are spelled: shapes, the
+// expected and got types, the validator and the tests all read it.
 var typeNames = [...]string{"array", "bool", "integer", "null", "number", "object", "string"}
 
 // single reports whether t is exactly one type.

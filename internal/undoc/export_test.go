@@ -63,3 +63,6 @@ func (r *Registry) Shape(t reflect.Type, body []byte) (shape string, ok, cut boo
 
 	return string(s.appendJSON(nil, s.depth()+1)), true, cut
 }
+
+// Value is the value the hit keeps: the enum value, or "?".
+func (h EnumHit) Value() string { return h.value }

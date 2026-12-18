@@ -30,6 +30,7 @@ internal/eventjson     lenient reader of a webhook body's filter keys        -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals the webhook.Relay interface to this module      -
+internal/undoc         reports of undocumented API behaviour: names, types   -
 internal/webhookurl    checks the address given to SetWebHook                -
 
 money, currency, mcc   value types, no I/O

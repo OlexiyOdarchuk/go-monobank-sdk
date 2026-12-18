@@ -69,7 +69,8 @@ func newEnumHit(path Path, value string) EnumHit {
 
 // enumValueShown reports whether an enum value may appear in a report.
 // The rule keeps names such as "newCard" and leaves out anything that
-// looks like an id, a number or text.
+// looks like an id, a number or text. It is the one place the rule is
+// written: newEnumHit applies it, and the validator checks it.
 func enumValueShown(v string) bool {
 	if len(v) == 0 || len(v) > 32 {
 		return false
