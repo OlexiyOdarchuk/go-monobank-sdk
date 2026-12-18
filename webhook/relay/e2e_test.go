@@ -202,6 +202,45 @@ func TestRedeliveryAfterAFailedHandlerIsProcessedButNotRelayedAgain(t *testing.T
 	assert.Equal(t, 1, rc.count())
 }
 
+// A signed event the SDK cannot parse: OnUnparsed fails once, the bank's
+// retry runs it again, and the target gets the body once.
+func TestUnparsedRedeliveryIsProcessedButNotRelayedAgain(t *testing.T) {
+	rc := newReceiver(t)
+	r, err := New(Options{Targets: []Target{{URL: rc.srv.URL}}, AnyAccount: true})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	var calls atomic.Int32
+	h, err := webhook.NewHandler(context.Background(), webhook.Options{
+		Keys:         bankKeys{},
+		OnEvent:      func(context.Context, *webhook.Response) error { t.Error("OnEvent called"); return nil },
+		DedupContext: memoryRecord{webhook.NewMemoryDeduper(64)},
+		Relay:        r,
+		OnUnparsed: func(_ context.Context, u *webhook.Unparsed) error {
+			if calls.Add(1) == 1 {
+				return errors.New("database down")
+			}
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	body := strings.Replace(stmt("acc", "tx1", -1), `"amount":-1`, `"amount":-1.5`, 1)
+	assert.Equal(t, http.StatusInternalServerError, serveBank(h, fromBank(t, body)))
+	assert.Equal(t, http.StatusOK, serveBank(h, fromBank(t, body)))
+	assert.Equal(t, http.StatusOK, serveBank(h, fromBank(t, body)), "a duplicate")
+	assert.Equal(t, int32(2), calls.Load())
+	eventually(t, func() bool { return r.Targets()[0].Delivered == 1 })
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, 1, rc.count())
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	assert.Equal(t, body, rc.bodies[0])
+	assert.Equal(t, http.StatusOK, rc.codes[0], "a target without OnUnparsed answers 200 too")
+}
+
 func TestBanksAnswerDoesNotWaitForASlowTarget(t *testing.T) {
 	release := make(chan struct{})
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

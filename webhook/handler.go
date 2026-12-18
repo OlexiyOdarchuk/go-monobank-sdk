@@ -91,7 +91,8 @@ type Options struct {
 	// fails, as for any event, without the deduper and without OnEvent,
 	// and is passed to OnOtherAccount. The check runs after the signature
 	// and before the deduper. A payload of an unknown type goes to
-	// OnUnknownType whatever its account.
+	// OnUnknownType, and one [Parse] refuses to OnUnparsed, whatever its
+	// account.
 	//
 	// Accounts does not limit what [Options.Relay] passes on: the relay
 	// applies its own account rule.
@@ -131,13 +132,36 @@ type Options struct {
 	// represented in the SDK yet.
 	OnUnknownType func(ctx context.Context, raw []byte)
 
+	// OnUnparsed is optional. It receives a signed event that [Parse]
+	// refuses (a value of another JSON type than the SDK expects, such as
+	// a fractional amount, or a body that is not JSON): the raw body and
+	// the reason, with a ready report for the SDK's issue tracker (see
+	// [Unparsed]). A nil error → 200; an error → 500, and Mono delivers
+	// the event again, as with OnEvent.
+	//
+	// When OnUnparsed is not set, such an event is answered 200 and
+	// OnError receives an error wrapping [ErrUnparsed] whose text is
+	// [Unparsed.Message]: the reason and a link to report it. Either way
+	// the event is not lost to a 400, which would bring it back and,
+	// after three attempts, switch the webhook off.
+	//
+	// It runs as OnEvent does: on the context of EventTimeout, after the
+	// age check, the deduper and the relay. The deduper's key is
+	// "sha256:" and the hex SHA-256 of the body, as such a body has no
+	// transaction id that can be read. Accounts does not limit it: the
+	// account cannot be read reliably from a body Parse refuses, so check
+	// data.account in Body yourself if it matters. An event of a type the
+	// SDK does not know goes to OnUnknownType instead.
+	OnUnparsed func(ctx context.Context, u *Unparsed) error
+
 	// OnError is optional. It is invoked for failures the handler
 	// cannot surface through the HTTP response (for example, a
-	// key-fetch failure) and for every rejected POST: missing or
+	// key-fetch failure), for every rejected POST: missing or
 	// invalid X-Sign (wrapping [ErrBadSignature] or
 	// [ErrBadSignatureEncoding]) and an oversized body
-	// (*http.MaxBytesError). The errors never include the body. Use
-	// for logging / metrics.
+	// (*http.MaxBytesError), and for a signed event the SDK cannot read
+	// when OnUnparsed is not set ([ErrUnparsed]). The errors never
+	// include the body or a value from it. Use for logging / metrics.
 	OnError func(err error)
 
 	// Relay is optional: relay.New in the webhook/relay package, which
@@ -255,14 +279,16 @@ type Options struct {
 //     payload and runs OnEvent. Missing or bad signature → 401, but
 //     503 for a bad signature under a changed X-Key-Id when the key
 //     cannot be refetched yet (below); key unavailable → 503;
-//     malformed body → 400; body too large → 413; an account outside
-//     [Options.Accounts] → 200 without OnEvent; OnEvent returned an
-//     error → 500; otherwise 200.
+//     body too large → 413; a body that cannot be read → 400; an
+//     account outside [Options.Accounts] → 200 without OnEvent; OnEvent
+//     returned an error → 500; otherwise 200. A signed body [Parse]
+//     refuses goes to [Options.OnUnparsed] in place of OnEvent: 200, or
+//     500 when it returns an error.
 //   - With [Options.Relay]: while the relay is stopping, every POST →
 //     503; an event older than [Options.MaxEventAge] → 200 and nothing
 //     else; the relay could not take the event → 500 (503 when it
-//     started stopping meanwhile). A malformed body the bank signed is
-//     given to the relay before it is answered 400.
+//     started stopping meanwhile). A body the bank signed that Parse
+//     refuses is relayed too.
 //
 // The key is loaded lazily: [NewHandler] does no network I/O, and the
 // first POST that needs the key fetches it (one fetch for concurrent
@@ -551,19 +577,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	event, err := Parse(body)
 	unknown := errors.Is(err, ErrUnknownType)
-	if err != nil && !unknown {
-		// The bank signed it, and the relay selects by the body, not by
-		// what Parse makes of it: the targets whose filter does not test
-		// the broken key still get it. The bank still gets 400, as
-		// without a relay.
-		if h.opts.Relay != nil && !h.tooOld(nil, body) && !h.relayDetached(w, r, nil, body, arrived) {
-			return
-		}
-		h.reportError(fmt.Errorf("parse webhook: %w", err))
-		http.Error(w, "malformed payload", http.StatusBadRequest)
-		return
-	}
-	if unknown {
+	if err != nil {
 		event = nil
 	}
 	if h.tooOld(event, body) {
@@ -571,6 +585,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// again, and a replay is not the bank's.
 		h.reportRelayError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
 		w.WriteHeader(http.StatusOK)
+
+		return
+	}
+	if err != nil && !unknown {
+		// The bank signed it: an error answer would only bring it back
+		// and, after three, switch the webhook off. The relay selects by
+		// the body, not by what Parse makes of it, so the targets whose
+		// filter does not test the broken key still get it. Accounts does
+		// not apply: the account cannot be read reliably from it.
+		u := newUnparsed(body)
+		h.process(w, r, unparsedKey(body), "OnUnparsed", func(ctx context.Context) error {
+			if h.opts.OnUnparsed == nil {
+				h.reportError(u.err())
+
+				return nil
+			}
+
+			return h.opts.OnUnparsed(ctx, u)
+		}, nil, body, arrived)
 
 		return
 	}
@@ -631,7 +664,6 @@ func (h *Handler) relayDetached(w http.ResponseWriter, r *http.Request, event *R
 // cannot leave it claimed but neither completed nor released.
 func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) {
 	id := event.Data.Transaction.ID
-	dedup := h.dedup
 	if id == "" {
 		// The spec gives every statement item an id, but nothing
 		// guarantees it is non-empty on the wire. Without an ID dedup
@@ -640,6 +672,20 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 		// write to a fallback dedup key based on a hash of the body —
 		// and continue as for any other event.
 		h.reportError(errors.New("webhook: empty Transaction.ID, dedup skipped"))
+	}
+	h.process(w, r, id, "OnEvent", func(ctx context.Context) error {
+		return h.opts.OnEvent(ctx, event)
+	}, event, body, arrived)
+}
+
+// process runs the caller's function run (named name in errors) for a
+// verified delivery whose deduper key is id ("" for none), as deliver
+// describes: the deduper, the relay, then run.
+func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name string,
+	run func(ctx context.Context) error, event *Response, body []byte, arrived time.Time,
+) {
+	dedup := h.dedup
+	if id == "" {
 		dedup = nil
 	}
 	if dedup == nil {
@@ -648,8 +694,8 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 		if !h.relay(ctx, w, r, event, body, arrived) {
 			return
 		}
-		if err := h.opts.OnEvent(ctx, event); err != nil {
-			h.reportError(fmt.Errorf("OnEvent: %w", err))
+		if err := run(ctx); err != nil {
+			h.reportError(fmt.Errorf("%s: %w", name, err))
 			// Non-200 → Mono retries (after 60 s and 600 s, then
 			// disables the webhook).
 			http.Error(w, "callback failed", http.StatusInternalServerError)
@@ -696,8 +742,8 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 	if !h.relay(ctx, w, r, event, body, arrived) {
 		return
 	}
-	if err = h.opts.OnEvent(ctx, event); err != nil {
-		h.reportError(fmt.Errorf("OnEvent: %w", err))
+	if err = run(ctx); err != nil {
+		h.reportError(fmt.Errorf("%s: %w", name, err))
 		// Non-200 → Mono retries (after 60 s and 600 s, then disables
 		// the webhook). The id is released, not recorded, so the retry
 		// runs OnEvent again.

@@ -163,7 +163,14 @@ Each API signs differently, so each verifier lives with its API:
 
 `webhook` and `acquiring` also ship an `http.Handler`. It reads a size-limited body,
 verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
-when the caller configured a deduper, and calls the caller's function. The public key
+when the caller configured a deduper, and calls the caller's function. A personal event
+the bank signed that `Parse` refuses is answered 200 (500 when `OnUnparsed` fails), not
+400, which would only bring it back and switch the webhook off: it goes raw to
+`OnUnparsed` with a reason built from the decoder's expectations and the body's JSON kinds,
+never from the decoder's error text, which can quote a value. The deduper keys it by the
+body's SHA-256. The report for the SDK's issue tracker replaces every value with its JSON
+type, keeps keys and the event's `type` only when they are words of up to 32 Latin
+letters, and is cut so the prefilled link stays under 6 KiB. The public key
 comes from a provider the caller passes in; the handler caches it and throttles
 refetching (at most one call per 5 s, whatever the outcome), so forged requests cost at
 most one call to the bank per 5 s. The constructors do no I/O: the key is loaded on the
@@ -271,7 +278,7 @@ handler calls `Forward` after the signature and the age check (`MaxEventAge`, 24
 relay), with a deduper after the id is claimed, and before the caller's function; an
 error from it releases the claim and is answered 500 (503 while stopping), so the bank
 delivers the event again. A signed body `Parse` refuses is given to `Forward` too and then
-answered 400 as before. `Forward` never waits for a target: it reads client-info (the
+to `OnUnparsed`. `Forward` never waits for a target: it reads client-info (the
 account rule) until 3 s after the delivery arrived at most, checks its own record of
 relayed events (`relay|<data.account>|<statementItem.id>`, as monobank-rs keys it,
 because the two events of a transfer between the owner's accounts may share an id; the

@@ -186,6 +186,10 @@ Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/
 - parses the payload into a typed `Response`,
 - when `Accounts` is set, passes only events on those accounts and jars to
   `OnEvent`; the rest get 200 and go to `OnOtherAccount`,
+- gives a signed event the SDK cannot parse (a field of another type, or a
+  body that is not JSON) to `OnUnparsed` raw, with the reason and a ready
+  link to report it; without `OnUnparsed` it answers 200 and passes the
+  reason and the link to `OnError`,
 - consults `Deduper` so monobank retries don't run your callback twice,
 - runs `OnEvent` on a context that is not cancelled when the bank hangs up
   after 5 s, bounded by `EventTimeout` (30 s by default), so a database write
@@ -714,6 +718,18 @@ Other useful sentinel errors:
   event, an empty list or an empty id is `ErrInvalidAccounts`. Events on
   other accounts get 200 without the deduper or `OnEvent` and go to
   `OnOtherAccount`.
+- `Options.OnUnparsed` receives a signed event that `Parse` refuses
+  (`*webhook.Unparsed`): the raw `Body` and the `Reason`, which names the
+  field path and the JSON types, never a value from the body. `nil` → 200,
+  an error → 500 and Mono delivers the event again. Without `OnUnparsed`
+  such an event gets 200 and `OnError` gets an error wrapping
+  `ErrUnparsed` whose text is `Unparsed.Message()`: the reason and a link
+  to a new issue in the SDK's repository with the report filled in
+  (`Unparsed.Report()`: the SDK and Go versions, the reason, the body with
+  JSON types in place of values). Nothing is sent by itself. The deduper
+  sees such an event under `sha256:<hex SHA-256 of the body>`; `Accounts`
+  does not filter it, as the account cannot be read reliably from such a
+  body.
 - `Options.EventTimeout` (30 s by default) bounds the deduper's check and
   `OnEvent`. Their context keeps the request's values but is not
   cancelled with it. The handler answers after `OnEvent`, so
