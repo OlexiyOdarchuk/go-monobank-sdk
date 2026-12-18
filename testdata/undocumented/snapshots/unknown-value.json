@@ -1,0 +1,76 @@
+{
+  "payload": {
+    "v": 1,
+    "sdk": "go-monobank-sdk 2.4.0",
+    "platform": {
+      "os": "linux",
+      "arch": "amd64"
+    },
+    "date": "2026-12-18",
+    "kind": "unknown-value",
+    "where": "GET /personal/client-info",
+    "options": [
+      "rate-limiter",
+      "retry"
+    ],
+    "request": {
+      "client": "personal",
+      "query": [],
+      "body": null,
+      "attempt": 1
+    },
+    "webhook": null,
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "headers": [
+        "Content-Type",
+        "Date"
+      ],
+      "otherHeaders": 1,
+      "rateLimitHeaders": false,
+      "retryAfter": false,
+      "body": {
+        "clientId": "string",
+        "name": "string",
+        "accounts": [
+          {
+            "id": "string",
+            "type": "string",
+            "balance": "integer",
+            "currencyCode": "integer",
+            "iban": "string",
+            "?": [
+              "string"
+            ]
+          }
+        ],
+        "?": "string"
+      },
+      "bodyCut": false
+    },
+    "expected": {
+      "enum": true,
+      "path": "accounts[].type",
+      "type": "string"
+    },
+    "got": {
+      "class": "camelCase",
+      "length": 7,
+      "type": "string"
+    },
+    "action": "decoded-as-unknown"
+  },
+  "signature": "41f53ea20618daa25d3384373307db535e5b070f9e3a4fcc160b76e48213a29a",
+  "issue": {
+    "kind": "unknown-value",
+    "platform": "linux/amd64 go1.26.2",
+    "reason": "GET /personal/client-info answered 200, and accounts[].type was \"newCard\", which the SDK does not know; decoded as unknown.",
+    "sdk": "go-monobank-sdk 2.4.0",
+    "shape": "{\n  \"request\": {\"client\":\"personal\",\"query\":[],\"body\":null,\"attempt\":1},\n  \"response\": {\"status\":200,\"contentType\":\"application/json\",\"headers\":[\"Content-Type\",\"Date\"],\"otherHeaders\":1,\"rateLimitHeaders\":false,\"retryAfter\":false,\"body\":{\"clientId\":\"string\",\"name\":\"string\",\"accounts\":[{\"id\":\"string\",\"type\":\"string\",\"balance\":\"integer\",\"currencyCode\":\"integer\",\"iban\":\"string\",\"?\":[\"string\"]}],\"?\":\"string\"},\"bodyCut\":false},\n  \"expected\": {\"enum\":true,\"path\":\"accounts[].type\",\"type\":\"string\"},\n  \"got\": {\"type\":\"string\",\"value\":\"newCard\"}\n}",
+    "template": "undocumented.yml",
+    "title": "Undocumented behaviour: unknown-value GET /personal/client-info",
+    "where": "GET /personal/client-info"
+  },
+  "warn": "monobank did something this SDK does not describe: GET /personal/client-info answered 200, and accounts[].type was \"newCard\", which the SDK does not know; decoded as unknown. Report it here, nothing has been sent: https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/new?kind=unknown-value&platform=linux%2Famd64+go1.26.2&reason=GET+%2Fpersonal%2Fclient-info+answered+200%2C+and+accounts%5B%5D.type+was+%22newCard%22%2C+which+the+SDK+does+not+know%3B+decoded+as+unknown.&sdk=go-monobank-sdk+2.4.0&shape=%7B%0A++%22request%22%3A+%7B%22client%22%3A%22personal%22%2C%22query%22%3A%5B%5D%2C%22body%22%3Anull%2C%22attempt%22%3A1%7D%2C%0A++%22response%22%3A+%7B%22status%22%3A200%2C%22contentType%22%3A%22application%2Fjson%22%2C%22headers%22%3A%5B%22Content-Type%22%2C%22Date%22%5D%2C%22otherHeaders%22%3A1%2C%22rateLimitHeaders%22%3Afalse%2C%22retryAfter%22%3Afalse%2C%22body%22%3A%7B%22clientId%22%3A%22string%22%2C%22name%22%3A%22string%22%2C%22accounts%22%3A%5B%7B%22id%22%3A%22string%22%2C%22type%22%3A%22string%22%2C%22balance%22%3A%22integer%22%2C%22currencyCode%22%3A%22integer%22%2C%22iban%22%3A%22string%22%2C%22%3F%22%3A%5B%22string%22%5D%7D%5D%2C%22%3F%22%3A%22string%22%7D%2C%22bodyCut%22%3Afalse%7D%2C%0A++%22expected%22%3A+%7B%22enum%22%3Atrue%2C%22path%22%3A%22accounts%5B%5D.type%22%2C%22type%22%3A%22string%22%7D%2C%0A++%22got%22%3A+%7B%22type%22%3A%22string%22%2C%22value%22%3A%22newCard%22%7D%0A%7D&template=undocumented.yml&title=Undocumented+behaviour%3A+unknown-value+GET+%2Fpersonal%2Fclient-info&where=GET+%2Fpersonal%2Fclient-info. To send such reports automatically (names and types only, no values), see https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/README.en.md#undocumented-behaviour-reports."
+}

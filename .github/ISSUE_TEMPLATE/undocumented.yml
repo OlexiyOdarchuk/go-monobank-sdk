@@ -14,7 +14,7 @@ body:
     attributes:
       label: SDK
       description: The module and its version.
-      placeholder: go-monobank-sdk v2.3.0
+      placeholder: go-monobank-sdk 2.3.0
     validations:
       required: true
   - type: input
