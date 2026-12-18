@@ -236,3 +236,24 @@ func TestReport_SameStructureSameOutput(t *testing.T) {
 	assert.Equal(t, outs[0], outs[1])
 	assert.Contains(t, outs[0][0], `"expected":{"path":"accounts[].balance","type":"integer"},"got":{"type":"string"}`)
 }
+
+// Seen holds the raw request and response; its log and fmt views show
+// only names, counts and sizes.
+func TestSeen_Masked(t *testing.T) {
+	for _, body := range leakyBodies(t) {
+		s := undoc.Seen{
+			Client: undoc.ClientAcquiring, Options: undoc.OptRetry, Attempt: 2, Status: 409,
+			Query:       url.Values{markers[7]: {markers[0]}},
+			Header:      header("X-"+markers[7], markers[1], "Server", markers[9]),
+			RequestType: reflect.TypeFor[invoiceRequest](), RequestBody: []byte(body),
+			BodyType: reflect.TypeFor[clientInfo](), Body: []byte(body),
+		}
+		assertNoMarker(t, "fmt", fmt.Sprintf("%v %+v %#v %s %q %x", s, s, s, s, s, s))
+		assertNoMarker(t, "fmt pointer", fmt.Sprintf("%v %+v %#v", &s, &s, &s))
+		var b strings.Builder
+		slog.New(slog.NewTextHandler(&b, nil)).Info("x", "seen", s)
+		slog.New(slog.NewJSONHandler(&b, nil)).Info("x", slog.Any("seen", s))
+		assertNoMarker(t, "slog", b.String())
+		assert.Contains(t, b.String(), "bodyBytes")
+	}
+}

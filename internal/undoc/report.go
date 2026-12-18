@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -12,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // maxPayload bounds a report's JSON. The body shapes are cut to fit,
@@ -50,6 +54,39 @@ type Seen struct {
 	// response.
 	Answer int
 }
+
+// typeName names a model type for the log, or "" for none.
+func typeName(t reflect.Type) string {
+	if t == nil {
+		return ""
+	}
+
+	return t.String()
+}
+
+// LogValue implements [slog.LogValuer]: the client, the options, the
+// attempt, the statuses, how many query parameters and headers there
+// were, the model types and the bodies' sizes. Never a body, a header,
+// a query value or a name from them.
+func (s Seen) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("client", s.Client.String()),
+		slog.Any("options", s.Options.names()),
+		slog.Int("attempt", s.Attempt),
+		slog.Int("status", s.Status),
+		slog.Int("answer", s.Answer),
+		slog.Int("queryParams", len(s.Query)),
+		slog.Int("headers", len(s.Header)),
+		slog.String("requestType", typeName(s.RequestType)),
+		slog.Int("requestBodyBytes", len(s.RequestBody)),
+		slog.String("bodyType", typeName(s.BodyType)),
+		slog.Int("bodyBytes", len(s.Body)),
+	)
+}
+
+// Format prints, for every verb, the masked view that [Seen.LogValue]
+// gives slog.
+func (s Seen) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue()) }
 
 // EnumHit is a value of a registered enum that the registry does not
 // know, at a path. The payload carries only the value's length and
