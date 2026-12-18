@@ -3,6 +3,7 @@ package jar_test
 import (
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -319,7 +320,19 @@ func FuzzPayLink(f *testing.F) {
 		}
 		a, got := readByThePage(t, link)
 		assert.Equal(t, comment, got)
-		assert.NotEmpty(t, a)
+		// The amount is the kopiykas again: whole hryvnias, then no
+		// decimals or exactly two, read back without the code under test.
+		whole, frac, hasFrac := strings.Cut(a, ".")
+		hryvnias, err := strconv.ParseInt(whole, 10, 64)
+		require.NoError(t, err, a)
+		kopiykas := int64(0)
+		if hasFrac {
+			require.Len(t, frac, 2, a)
+			kopiykas, err = strconv.ParseInt(frac, 10, 64)
+			require.NoError(t, err, a)
+			assert.NotZero(t, kopiykas, "whole amounts are written without decimals: %s", a)
+		}
+		assert.Equal(t, minor, hryvnias*100+kopiykas, a)
 		u, err := url.Parse(link)
 		require.NoError(t, err)
 		assert.Equal(t, "/jar/"+id, u.Path)
