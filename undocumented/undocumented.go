@@ -52,7 +52,11 @@ type Config struct {
 	OnReport func(Report)
 	// Logger receives the warn and any message about the reports where
 	// the code that noticed the behaviour has no logger of its own.
-	// Nil: slog.Default(), read when the warn is logged.
+	// Nil: slog.Default(), read when the warn is logged. The warn is
+	// logged synchronously, on the goroutine of the SDK call that saw the
+	// behaviour, once per report. If the logger panics, the SDK stops
+	// looking for undocumented behaviour for the rest of the process;
+	// nothing else changes, and the call returns as it would have.
 	Logger *slog.Logger
 }
 
