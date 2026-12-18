@@ -194,7 +194,7 @@ func (d *MemoryDeduper) Has(id string) bool {
 }
 
 // Add records id as seen. A no-op for an empty id. When capacity is
-// reached, evicts the oldest entry.
+// reached, evicts the least recently used entry.
 func (d *MemoryDeduper) Add(id string) {
 	if id == "" {
 		return

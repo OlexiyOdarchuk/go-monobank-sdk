@@ -99,7 +99,7 @@ func TestAcquiring_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("WalletPayment", func(t *testing.T) {
-		_, err := errorClient(t).WalletPayment(ctx, &WalletPaymentRequest{CardToken: "tok"})
+		_, err := errorClient(t).WalletPayment(ctx, &WalletPaymentRequest{CardToken: "tok", Amount: 100})
 		assertAPIError(t, err)
 	})
 	t.Run("MonoPayKeyImport", func(t *testing.T) {
@@ -143,7 +143,7 @@ func TestAcquiring_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("SubscriptionCreate", func(t *testing.T) {
-		_, err := errorClient(t).SubscriptionCreate(ctx, &SubscriptionCreateRequest{Interval: "1m"})
+		_, err := errorClient(t).SubscriptionCreate(ctx, &SubscriptionCreateRequest{Amount: 100, Interval: "1m"})
 		assertAPIError(t, err)
 	})
 	t.Run("SubscriptionEdit", func(t *testing.T) {
@@ -177,7 +177,7 @@ func TestAcquiring_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("PaymentDirect", func(t *testing.T) {
-		_, err := errorClient(t).PaymentDirect(ctx, &PaymentDirectRequest{CardData: CardData{PAN: "4111", Exp: "0130", CVV: "123"}})
+		_, err := errorClient(t).PaymentDirect(ctx, &PaymentDirectRequest{Amount: 100, CardData: CardData{PAN: "4111", Exp: "0130", CVV: "123"}})
 		assertAPIError(t, err)
 	})
 }

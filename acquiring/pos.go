@@ -74,7 +74,8 @@ type POSTransactionCancelStatusResponse struct {
 }
 
 // POSTransactionCancel refunds a transaction made on a physical POS
-// terminal and discards the response body.
+// terminal and discards the response body. Amount is checked as in
+// [Client.POSTransactionCancelWithResponse].
 //
 // Deprecated: use [Client.POSTransactionCancelWithResponse], which
 // returns the documented 200 body (the refund transaction id and the
@@ -98,7 +99,8 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // when it was not received.
 //
 // Partial refunds are allowed: Amount must not exceed what remains
-// after previous refunds. Documented errors: 400 (invalid parameters,
+// after previous refunds. A zero or negative Amount returns
+// [ErrInvalidAmount] and nothing is sent. Documented errors: 400 (invalid parameters,
 // the transaction belongs to another merchant, the amount exceeds the
 // remainder, or the merchant's balance is insufficient), 404
 // ([IsNotFound]: no transaction with this RRN), 429
@@ -125,6 +127,9 @@ func (c *Client) posTransactionCancel(
 	}
 	if in.RRN == "" {
 		return nil, ErrEmptyID
+	}
+	if err := requirePositiveAmount("a refund", in.Amount); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

@@ -713,7 +713,7 @@ Other useful sentinel errors:
   Redis/SQL — the in-memory variant loses state on restart, which makes
   replay of a previously-valid webhook possible. The zero value of
   `MemoryDeduper` is ready to use too (capacity 1024); once more keys are
-  recorded than its capacity, the oldest is forgotten, and a redelivery
+  recorded than its capacity, the least recently used one is forgotten, and a redelivery
   with that key runs `OnEvent` again.
 - `Options.MaxBodyBytes` — request-body cap (default 1 MiB via
   `DefaultMaxBodyBytes`). Protects a publicly-exposed webhook URL from
@@ -730,7 +730,7 @@ Other useful sentinel errors:
   The store's lease must be longer than `EventTimeout` plus 2 s and
   shorter than 60 s. An `OnEvent` error releases the key and answers 500;
   a panic releases it too and then goes on as a panic of the handler
-  (`net/http` aborts the connection, no answer is sent).
+  (`net/http` aborts the response: the connection on HTTP/1.x, the stream on HTTP/2).
 - `Options.Accounts` — ids of accounts and jars; `nil` passes every
   event, an empty list or an empty id is `ErrInvalidAccounts`. Events on
   other accounts get 200 without the deduper or `OnEvent` and go to
@@ -909,9 +909,10 @@ case acquiring.HealthActive:       // ok
   `DedupClaim` (`ClaimDeduper`) for several replicas sharing a store: an
   `OnEvent` error releases the key and answers 500; a panic releases it too
   and then goes on as a panic of the handler (`net/http` aborts the
-  connection, no answer is sent). The zero value of `MemoryDeduper` is ready
-  to use (capacity 1024); once more keys are recorded than its capacity, the
-  oldest is forgotten, and a redelivery with that key runs `OnEvent` again.
+  response: the connection on HTTP/1.x, the stream on HTTP/2). The zero value
+  of `MemoryDeduper` is ready to use (capacity 1024); once more keys are
+  recorded than its capacity, the least recently used one is forgotten, and a
+  redelivery with that key runs `OnEvent` again.
 - `EventTimeout` (30 s by default) works as in `webhook`: a dropped
   connection does not interrupt `OnEvent`, only this timeout does.
 - A bad signature is answered 503, not 401, while the key cannot be

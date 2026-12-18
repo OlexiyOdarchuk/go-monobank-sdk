@@ -58,9 +58,9 @@ func TestMemoryDeduper_zeroValue(t *testing.T) {
 	assert.True(t, d.Has("k"+strconv.Itoa(defaultMemoryCapacity)))
 }
 
-// A panicking OnEvent releases the key and the panic goes on to the
-// server, which aborts the connection: nothing is answered, and the
-// redelivery runs OnEvent again.
+// A panic in OnEvent comes out of ServeHTTP unchanged, as the server's own
+// recovery expects, and the key is released: it is not left held, the
+// redelivery runs OnEvent again, and the delivery after it is recorded.
 func TestHandler_panicInOnEventReleasesTheKey(t *testing.T) {
 	for name, set := range map[string]func(*Options, *sharedClaims){
 		"Dedup":        func(o *Options, _ *sharedClaims) { o.Dedup = NewMemoryDeduper(8) },

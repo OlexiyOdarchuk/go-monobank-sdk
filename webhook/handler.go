@@ -266,12 +266,12 @@ type Options struct {
 	// Claim error or an unknown state → 500 without OnEvent. After
 	// ClaimAcquired, an OnEvent error releases the id and answers 500; a
 	// panic releases the id and then propagates as a panic of the handler
-	// (net/http aborts the connection, no answer is sent); a success
-	// completes it and answers 200. A failed Complete is reported to
-	// OnError, still answered 200, and remembered in memory as for
-	// DedupContext; until the lease runs out other replicas see the id
-	// as busy. A failed Release is reported to OnError; the id is then
-	// busy until its lease runs out.
+	// (net/http aborts the response: the connection on HTTP/1.x, the
+	// stream on HTTP/2); a success completes it and answers 200. A failed
+	// Complete is reported to OnError, still answered 200, and
+	// remembered in memory as for DedupContext; until the lease runs out
+	// other replicas see the id as busy. A failed Release is reported to
+	// OnError; the id is then busy until its lease runs out.
 	DedupClaim ClaimDeduper
 
 	// MaxBodyBytes is the upper bound on the webhook request body.
