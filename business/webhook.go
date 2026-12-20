@@ -10,11 +10,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
-// ErrInvalidWebhook indicates missing credentials, identical secrets or
+// ErrInvalidWebhook indicates missing or malformed credentials, identical secrets or
 // an invalid callback address. The error never includes the inputs.
 var ErrInvalidWebhook = errors.New("business: invalid webhook settings")
 
@@ -22,6 +23,8 @@ var ErrInvalidWebhook = errors.New("business: invalid webhook settings")
 // The bank sends Login and TokenSecret to TokenURL for an access token
 // and signed payment events to HookURL. SigningSecret must be distinct
 // from TokenSecret. The bank recommends at least 32 random bytes.
+// Encode random bytes as text (for example, base64) and use that
+// same text as the secret on both sides. All fields must be UTF-8.
 type WebhookRequest struct {
 	Login         string `json:"login"`
 	TokenSecret   string `json:"tokenSecret"`
@@ -50,6 +53,13 @@ func validWebhookURL(raw string) bool {
 func (c *Client) SaveWebhook(ctx context.Context, in *WebhookRequest) error {
 	if in == nil {
 		return ErrNilRequest
+	}
+	// encoding/json silently replaces invalid UTF-8, which could
+	// register a different secret or address.
+	for _, field := range []string{in.Login, in.TokenSecret, in.SigningSecret, in.TokenURL, in.HookURL} {
+		if !utf8.ValidString(field) {
+			return ErrInvalidWebhook
+		}
 	}
 	if in.Login == "" || in.TokenSecret == "" || in.SigningSecret == "" || in.TokenSecret == in.SigningSecret ||
 		!validWebhookURL(in.TokenURL) || !validWebhookURL(in.HookURL) {

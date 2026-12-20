@@ -57,6 +57,8 @@ func TestSaveWebhookInvalidSettings(t *testing.T) {
 	require.ErrorIs(t, c.SaveWebhook(context.Background(), nil), ErrNilRequest)
 	for _, change := range []func(*WebhookRequest){
 		func(w *WebhookRequest) { w.Login = "" },
+		func(w *WebhookRequest) { w.SigningSecret = "private-\xff" },
+		func(w *WebhookRequest) { w.TokenSecret = "private-\xff" },
 		func(w *WebhookRequest) { w.TokenSecret = "" },
 		func(w *WebhookRequest) { w.SigningSecret = "" },
 		func(w *WebhookRequest) { w.SigningSecret = w.TokenSecret },
