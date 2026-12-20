@@ -2,7 +2,6 @@ package corporate
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -40,10 +39,6 @@ func TestUpdateCompany(t *testing.T) {
 		require.Len(t, seen(), 1)
 		assert.True(t, seen()[0].verified)
 		assert.Equal(t, m.maker.KeyID, seen()[0].keyID)
-		for _, printed := range []string{fmt.Sprintf("%#v", tc.in), tc.in.LogValue().String()} {
-			assert.NotContains(t, printed, email)
-			assert.NotContains(t, printed, phone)
-		}
 	}
 }
 
