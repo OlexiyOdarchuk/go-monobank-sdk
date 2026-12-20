@@ -24,6 +24,7 @@ type API interface {
 	RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error)
 	GetSettings(ctx context.Context) (*Settings, error)
 	SetWebHook(ctx context.Context, uri string) error
+	Rename(ctx context.Context, name string) (*ProviderInfo, error)
 	RenameCancel(ctx context.Context) (*ProviderInfo, error)
 
 	// Client data.
