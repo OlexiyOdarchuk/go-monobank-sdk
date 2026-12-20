@@ -134,6 +134,11 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 
 			return err
 		}},
+		{"RevokeGrant", "/personal/corp/grants/revoke", "", "", func() error {
+			_, err := c.RevokeGrant(ctx, "rq-1")
+
+			return err
+		}},
 		{"ClientInfo", "/personal/client-info", "rq-1", "", func() error {
 			_, err := c.ClientInfo(ctx, "rq-1")
 

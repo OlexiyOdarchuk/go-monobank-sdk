@@ -1,0 +1,50 @@
+package corporate
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+)
+
+// GrantRevokeResponse identifies the revoked grant. The spec gives
+// no format for expiresAt, so ExpiresAt keeps the original string.
+type GrantRevokeResponse struct {
+	RequestID string `json:"requestId"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+// LogValue hides the client's access identifier.
+func (r GrantRevokeResponse) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("requestId", redact.Secret(r.RequestID)), slog.String("expiresAt", r.ExpiresAt))
+}
+
+// Format uses the same masked view as [GrantRevokeResponse.LogValue].
+func (r GrantRevokeResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
+// RevokeGrant gives up the company's access to a client's data.
+// Pass the [TokenRequest.RequestID] of an active grant. The bank
+// rejects unknown and inactive grants with HTTP 400.
+//
+// This is a company-level call. The request ID goes in the JSON
+// body only, and X-Sign covers X-Time and the path.
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants~1revoke/post
+func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevokeResponse, error) {
+	body, err := json.Marshal(map[string]string{"requestId": requestID})
+	if err != nil {
+		return nil, fmt.Errorf("marshal: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/personal/corp/grants/revoke", bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+	var out GrantRevokeResponse
+	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
