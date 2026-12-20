@@ -165,6 +165,11 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 
 			return err
 		}},
+		{"RegistrationCancel", "/personal/auth/registration/cancel", "", "", func() error {
+			_, err := c.RegistrationCancel(ctx, []byte("pem"))
+
+			return err
+		}},
 		{"SignatureCreate", "/personal/signature/create", "", "", func() error {
 			_, err := c.SignatureCreate(ctx, &SignatureCreateRequest{})
 

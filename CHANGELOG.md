@@ -94,6 +94,10 @@
 
 ### Changed
 
+- **Несумісна зміна для власних реалізацій `corporate.API` (#164).** До інтерфейсу
+  та клієнта додано `RegistrationCancel(ctx, pubkeyPEM)` для скасування заявки на
+  реєстрацію компанії. Власні реалізації й моки мають додати цей метод.
+
 - **Увага: `acquiring` перевіряє суму до відправки в решті викликів, що рухають гроші
   (#171).** `PaymentDirect`, `SyncPayment`, `WalletPayment`, `SubscriptionCreate`,
   `POSTransactionCancel` і `POSTransactionCancelWithResponse` на суму 0 чи відʼємну
