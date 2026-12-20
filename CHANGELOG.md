@@ -734,6 +734,9 @@
   порівнюються, як і раніше.
 - **`acquiring.ErrInvalidAmount`, `acquiring.ErrInvalidPeriod` і
   `acquiring.ErrBasketOverflow`** — див. зміни вище.
+- **`business.Client.SaveWebhook(ctx, in)` (#164)** створює або замінює налаштування
+  платіжного вебхука компанії. **Несумісна зміна** для власних реалізацій та моків
+  `business.API` — до інтерфейсу додано `SaveWebhook`.
 - **`business.Account.BalanceMoneyChecked()` і
   `business.BalancePoint.MoneyChecked(code)`** переводять баланс у
   копійки без округлення або повертають помилку: `business.ErrUnknownCurrency`

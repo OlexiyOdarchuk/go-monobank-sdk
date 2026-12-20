@@ -48,6 +48,9 @@ type API interface {
 		in *SubmitSalaryRegistryBatchRequest) (*SalaryRegistryBatchAccepted, error)
 	FinalizeSalaryRegistry(ctx context.Context, registryReference string) error
 
+	// Payment webhooks.
+	SaveWebhook(ctx context.Context, in *WebhookRequest) error
+
 	// Payslips.
 	UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*BatchPayslipResponse, error)
 	DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) error
