@@ -636,12 +636,12 @@
   перевіреним у `OnRequest`. POST без тіла (тестовий запит банку під час
   встановлення вебхука) отримує 200 без виклику `OnRequest`. Помилки:
   `ErrBankSignatureInvalid`, `ErrBankSignatureEncoding`,
-- **`corporate.Settings` (#164)** читає всі 16 полів профілю компанії, зокрема
-  контакти, статус заявки й запити на зміну прав та назви. У fmt і slog
-  видно лише статус та дозволені права.
   `ErrBankSignatureMissing`, `ErrBankKeyIDMismatch` (також коли
   `X-Key-Id` немає), `ErrBankPubKeyMissing`; ключ дає `BankKeyProvider`
   (`bank.Client` його реалізує).
+- **`corporate.Settings` (#164)** читає всі 16 полів профілю компанії, зокрема
+  контакти, статус заявки й запити на зміну прав та назви. У fmt і slog
+  видно лише статус та дозволені права.
 - **`corporate.Client.AuthWithOptions` і `corporate.AuthOptions`** —
   запит доступу з правом `j` (банки): `AuthOptions.SendIDs` іде в тілі
   запиту як `sendIds`, як вимагає специфікація. Без `SendIDs` право `j`,
