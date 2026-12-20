@@ -745,6 +745,9 @@
   помилку для балансу з більшою кількістю дробових цифр, ніж має валюта
   (`1.005` UAH), і `money.ErrOverflow` для балансу від 2^52 копійок
   (близько 45 трлн грн), де float64 уже не розрізняє сусідні суми.
+- **`business.Client.SearchSalaryRegistryRecipients` (#164)** шукає всі виплати
+  одержувача за ІПН чи документом у зарплатній відомості. **Несумісна зміна**
+  для власних реалізацій і моків `business.API` — додайте новий метод.
 - **`business.ErrStatementOrder`, `business.ErrStatementOverflow`,
   `business.StatementOverflowError` і `business.StatementMaxLimit`
   (500)** для `StatementAll` (див. Fixed).
