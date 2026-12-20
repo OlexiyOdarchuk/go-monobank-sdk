@@ -25,6 +25,7 @@ type API interface {
 	GetSettings(ctx context.Context) (*Settings, error)
 	SetWebHook(ctx context.Context, uri string) error
 	RenameCancel(ctx context.Context) (*ProviderInfo, error)
+	UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*ProviderInfo, error)
 
 	// Client data.
 	ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error)
