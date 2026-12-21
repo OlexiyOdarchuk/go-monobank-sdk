@@ -120,6 +120,29 @@ class SpecDriftTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
 
 
+class RedocTest(unittest.TestCase):
+    def test_all_wrappers_produce_the_same_digest(self):
+        spec = {"openapi": "3.0.3", "info": {"version": "v1"}, "paths": {"/a": {}}}
+        doc = json.dumps(spec)
+        state = json.dumps({"spec": {"data": spec}})
+        with mock.patch.object(drift, "fetch", return_value=doc.encode()):
+            expected = drift.digest("corporate")
+        for assignment in (
+            f"window.__SPEC__={doc}",
+            f"window.__SPEC__ = \n {doc}",
+            f"window.__redoc_definition = {doc}",
+            f"window.__redoc_state = {state}",
+        ):
+            page = f"<script>{assignment}; init({{}});</script>".encode()
+            with self.subTest(assignment=assignment), mock.patch.object(drift, "fetch", return_value=page):
+                self.assertEqual(drift.digest("personal"), expected)
+
+    def test_broken_assignment_does_not_pick_up_the_next_object(self):
+        for value in ("null", "{}", "[]", "invalid", '{"openapi":'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                drift.redoc_spec(f'window.__SPEC__={value}; other={{"openapi":"3.0.3"}}')
+
+
 class DigestTest(unittest.TestCase):
     def digest(self, body: bytes) -> tuple[str, str]:
         with (
