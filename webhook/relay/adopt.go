@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 )
 
 // WebhookClient is the part of personal.Client used by [Relay.AdoptExisting].
@@ -42,24 +43,38 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // AdoptExisting validates the bank's current webhook and registers it
 // with an empty filter before switching the bank to [APIOptions.IngressURL].
 // Start serving the ingress first. If the switch fails, the relay removes
-// only the target it just added and reports any rollback error as well.
+// the new target or restores the previous settings of a re-adopted URL.
+// The returned error includes any rollback failure.
 func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 	old, here, err := r.bankHook(ctx, c)
 	if err != nil || here {
 		return err
 	}
 	var g registration
-	var added bool
+	var previous *registration
 	if old != "" {
-		g, added, err = r.api.addTarget(ctx, "adopted", old, false, nil)
+		g, previous, err = r.api.addTarget(ctx, "adopted", old, false, nil)
 		if err != nil {
 			return fmt.Errorf("relay: adopt webhook: %w", err)
 		}
 	}
 	if err = c.SetWebHook(ctx, r.api.ingress); err != nil {
 		err = fmt.Errorf("relay: set bank webhook: %w", err)
-		if added {
-			_, rollback := r.api.editTarget(credential{kind: credAdmin}, g.id, nil, nil, true)
+		if old != "" {
+			rollback := r.api.changeTargets(func(gs *[]registration) *apiError {
+				for i, current := range *gs {
+					if current.id != g.id {
+						continue
+					}
+					if previous == nil {
+						*gs = slices.Delete(*gs, i, i+1)
+					} else {
+						(*gs)[i] = *previous
+					}
+					break
+				}
+				return nil
+			})
 			return errors.Join(err, rollback)
 		}
 		return err

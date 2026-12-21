@@ -99,7 +99,7 @@ func (a *api) slotPlan(g registration, f *Filter) (index int, check bool, e *api
 			continue
 		}
 		if sameURL(u, old.url) {
-			return i, limit == 1, nil
+			return i, limit == 1 || g.owner == "adopted", nil
 		}
 		if limit == 1 {
 			return i, true, nil
@@ -114,10 +114,10 @@ func (a *api) slotPlan(g registration, f *Filter) (index int, check bool, e *api
 	return -1, true, nil
 }
 
-func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Filter) (registration, bool, error) {
+func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Filter) (registration, *registration, error) {
 	t, e := a.dynamic(owner, raw)
 	if e != nil {
-		return registration{}, false, e
+		return registration{}, nil, e
 	}
 	g := register(t, owner, slot)
 	if f != nil {
@@ -127,14 +127,14 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 	_, check, e := a.slotPlan(g, f)
 	a.mu.RUnlock()
 	if e != nil {
-		return registration{}, false, e
+		return registration{}, nil, e
 	}
 	if check {
 		if e = validateTarget(ctx, t); e != nil {
-			return registration{}, false, e
+			return registration{}, nil, e
 		}
 	}
-	created := false
+	var previous *registration
 	err := a.changeTargets(func(gs *[]registration) *apiError {
 		i, needsCheck, e := a.slotPlan(g, f)
 		if e != nil {
@@ -145,23 +145,26 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 		}
 		if i < 0 {
 			*gs = append(*gs, g)
-			created = true
+
 			return nil
 		}
 		old := (*gs)[i]
 		u, _ := url.Parse(raw)
 		if sameURL(u, old.url) {
+			previous = &old
 			g = old
+			if owner == "adopted" {
+				g.paused = false
+				g.rule = Filter{}
+			}
 			if f != nil {
 				g.rule = *f
 			}
-		} else {
-			created = true
 		}
 		(*gs)[i] = g
 		return nil
 	})
-	return g, created, err
+	return g, previous, err
 }
 
 func (a *api) editTarget(c credential, id string, f *Filter, paused *bool, remove bool) (registration, error) {

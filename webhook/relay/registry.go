@@ -52,8 +52,9 @@ func (r *Relay) activeTargets() []*target {
 	if a == nil {
 		return r.targets
 	}
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.dropExpired(time.Now())
 	out := make([]*target, 0, len(a.targets))
 	for _, g := range a.targets {
 		if a.live(g) {
@@ -84,9 +85,10 @@ func (r *Relay) accepts(t *target, e *event) bool {
 	return false
 }
 
-func (t *target) retire() {
+func (t *target) stopQueue(retire bool) {
 	t.mu.Lock()
-	t.retired = true
+	t.retired = retire
+	t.paused = true
 	t.dropped += uint64(len(t.waiting))
 	t.waiting = nil
 	t.mu.Unlock()
@@ -98,7 +100,7 @@ func (a *api) forgetOwner(id string) {
 		if g.owner != id {
 			return false
 		}
-		g.retire()
+		g.stopQueue(true)
 		return true
 	})
 }
@@ -130,10 +132,22 @@ func (a *api) changeTargets(edit func(*[]registration) *apiError) error {
 	defer a.mu.Unlock()
 	for _, g := range a.targets {
 		if !slices.ContainsFunc(next, func(n registration) bool { return n.target == g.target }) {
-			g.retire()
+			g.stopQueue(true)
 		}
 	}
 	a.targets = slices.DeleteFunc(next, func(g registration) bool { return g.retired })
+	for _, g := range a.targets {
+		if g.paused != g.target.paused {
+			if g.paused {
+				g.stopQueue(false)
+			} else {
+				g.mu.Lock()
+				g.target.paused = false
+				g.mu.Unlock()
+			}
+		}
+	}
+	a.dropExpired(time.Now())
 	return nil
 }
 
@@ -225,6 +239,7 @@ func (a *api) restoreTargets(rows []storedTarget, keys map[string]*apiKey) error
 				return invalid
 			}
 		}
+		t.paused = s.Paused
 		t.lastSuccess, t.failingSince = fromUnixPtr(s.LastSuccess), fromUnixPtr(s.FailingSince)
 		a.targets = append(a.targets, registration{target: t, id: s.ID, owner: s.Owner, slot: s.Slot, paused: s.Paused, created: time.Unix(s.CreatedAt, 0), rule: s.Filter})
 	}

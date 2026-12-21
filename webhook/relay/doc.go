@@ -100,7 +100,8 @@
 // The rest of the SDK starts no goroutines. A relay does: a target with
 // deliveries queued or due has one goroutine that sends them, and one
 // more per delivery in flight; a target with nothing to send has none.
-// [Relay.Shutdown] stops them: from then on the handler answers every
+// With AccountCheck a timer callback clears each cached bank profile
+// after one minute. [Relay.Shutdown] stops these timers and workers: from then on the handler answers every
 // POST 503, so the bank delivers it again later, and the queued
 // deliveries get until the context's deadline. http.Server.Shutdown does
 // not wait for them; call Relay.Shutdown first.

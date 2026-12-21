@@ -255,9 +255,8 @@ type apiKey struct {
 	// lastUsed is unix seconds, 0 for never. Atomic: it is set by
 	// requests that only read-hold api.mu.
 	lastUsed atomic.Int64
-	// version counts changes of meta, so a failed save undoes only its
-	// own change.
-	version uint64
+	// Keep the old grant visible while writing its replacement.
+	updating bool
 }
 
 // keyMeta is what KeyUpdate may change.
@@ -295,7 +294,7 @@ func (k *apiKey) expired(now time.Time) bool {
 // them at its next write.
 func (a *api) dropExpired(now time.Time) {
 	for id, k := range a.keys {
-		if k.expired(now) {
+		if !k.updating && k.expired(now) {
 			a.forgetOwner(id)
 			delete(a.keys, id)
 		}
@@ -465,24 +464,20 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 		}
 	}
 
-	// A registration being saved still counts against a lower limit.
-	if u.MaxTargets != nil {
-		a.saveMu.Lock()
-	}
+	// Serialize grant changes with registrations. Key checks and delivery
+	// still use the previous grant while the file is being replaced.
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
 	a.mu.Lock()
-	if u.MaxTargets != nil {
-		a.saveMu.Unlock()
-	}
-
+	defer a.mu.Unlock()
 	a.dropExpired(time.Now())
 	k := a.keys[id]
 	if k == nil {
-		a.mu.Unlock()
 
 		return KeyInfo{}, ErrKeyNotFound
 	}
 	if u.MaxTargets != nil && *u.MaxTargets < a.slotCount(id) {
-		a.mu.Unlock()
+
 		return KeyInfo{}, fmt.Errorf("%w: remove excess targets first", ErrInvalidKeyRequest)
 	}
 	before := k.meta
@@ -498,23 +493,25 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 	if u.ExpiresAt != nil {
 		k.meta.expiresAt = expiresAt
 	}
-	k.version++
-	version := k.version
-	info := k.info()
-	gen := a.changed()
-	a.mu.Unlock()
-	if err := a.commit(gen, func() {
-		// Only if nothing changed the key since: a later change keeps its
-		// own outcome.
-		if a.keys[id] == k && k.version == version {
-			k.meta = before
-			k.version++
+	if a.stateFile != "" {
+		next := k.meta
+		data, gen, err := a.snapshot(a.targets)
+		k.meta = before
+		if err != nil {
+			return KeyInfo{}, err
 		}
-	}); err != nil {
-		return KeyInfo{}, err
+		k.updating = true
+		a.mu.Unlock()
+		err = a.write(a.stateFile, data)
+		a.mu.Lock()
+		k.updating = false
+		if err != nil {
+			return KeyInfo{}, err
+		}
+		a.savedGen = gen
+		k.meta = next
 	}
-
-	return info, nil
+	return k.info(), nil
 }
 
 // RevokeKey removes the key with the given id: from then on it is

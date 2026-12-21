@@ -64,21 +64,21 @@ type job struct {
 	notBefore time.Time
 }
 
-// target is a static target with its queue.
+// target is a destination with its queue.
 type target struct {
-	client                    *http.Client // nil for trusted targets from code
-	retired                   bool
-	lastSuccess, failingSince time.Time
-	url                       string
-	host                      string
-	filter                    Filter
-	match                     func(*webhook.Response) bool
+	client *http.Client // nil for trusted targets from code
+	url    string
+	host   string
+	filter Filter
+	match  func(*webhook.Response) bool
 
-	mu        sync.Mutex
-	waiting   []*job // oldest first
-	inFlight  int
-	delivered uint64
-	dropped   uint64
+	mu                        sync.Mutex
+	retired, paused           bool
+	lastSuccess, failingSince time.Time
+	waiting                   []*job // oldest first
+	inFlight                  int
+	delivered                 uint64
+	dropped                   uint64
 	// running is whether the target's worker goroutine is alive.
 	running bool
 	// wake tells the worker that something changed: a new job, an
@@ -111,7 +111,7 @@ func (t *target) push(j *job) bool {
 // enqueue queues j for t and starts t's worker if it is not running.
 func (r *Relay) enqueue(t *target, j *job) {
 	t.mu.Lock()
-	if t.retired {
+	if t.retired || t.paused {
 		t.mu.Unlock()
 		return
 	}
@@ -259,8 +259,9 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	t.mu.Lock()
 	t.inFlight--
 	var report error
-	var remove bool
+	var remove, transition bool
 	if r.api != nil {
+		wasFailing := !t.failingSince.IsZero()
 		now := time.Now()
 		if o.kind == delivered {
 			t.lastSuccess = now
@@ -270,12 +271,13 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 		} else {
 			remove = t.client != nil && now.Sub(t.failingSince) > r.api.failureTTL
 		}
+		transition = t.client != nil && wasFailing == t.failingSince.IsZero()
 	}
 	switch {
-	case t.retired:
-		t.dropped++
 	case o.kind == delivered:
 		t.delivered++
+	case t.retired || t.paused:
+		t.dropped++
 	case o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil:
 		j.notBefore = time.Now().Add(retryDelays[j.attempts-1])
 		if t.push(j) {
@@ -290,6 +292,15 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	t.signal()
 	if remove {
 		r.removeFailing(t)
+	} else if transition && r.api.stateFile != "" {
+		// A restart must remember the first failure and a later recovery.
+		a := r.api
+		a.mu.Lock()
+		gen := a.changed()
+		a.mu.Unlock()
+		if err := a.commit(gen, func() {}); err != nil {
+			r.reportError(err)
+		}
 	}
 	if report != nil {
 		r.reportError(report)

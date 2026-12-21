@@ -222,3 +222,140 @@ func TestAdoptExisting(t *testing.T) {
 	_, err = r.BankWebhookPointsHere(t.Context(), nil)
 	require.Error(t, err)
 }
+
+func TestTargetRechecksKeyAfterValidation(t *testing.T) {
+	r := adminRelay(t)
+	key := issueForTarget(t, r, 1)
+	id, _ := parseKey(key)
+	r.api.public = &http.Client{Transport: targetTransport(func(*http.Request) (*http.Response, error) {
+		require.NoError(t, r.RevokeKey(t.Context(), id))
+		return answer(200, "", nil), nil
+	})}
+	rec := call(t, r.APIHandler(), "POST", hookPath, key, hookBody)
+	require.Equal(t, 403, rec.Code)
+	assert.Empty(t, r.Targets())
+}
+
+func TestRetryRespectsTargetChanges(t *testing.T) {
+	for _, action := range []string{"pause", "expire", "revoke", "narrow"} {
+		t.Run(action, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, err := New(Options{Accounts: []string{"jar"}, API: &APIOptions{IngressURL: "https://relay.example/hook"}})
+				require.NoError(t, err)
+				fakeTargets(t, r)
+				key := issueForTarget(t, r, 1)
+				id, _ := parseKey(key)
+				h := r.APIHandler()
+				require.Equal(t, 200, call(t, h, "POST", hookPath, key, hookBody).Code)
+				attempts := 0
+				r.send = func(context.Context, *target, *forward) outcome { attempts++; return outcome{kind: retry} }
+				require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "x", 1))))
+				synctest.Wait()
+				require.Equal(t, 1, r.Targets()[0].Queued)
+				switch action {
+				case "pause":
+					path := targetsPath + "/" + r.api.targets[0].id
+					require.Equal(t, 200, call(t, h, "PATCH", path, key, `{"paused":true}`).Code)
+					require.Zero(t, r.Targets()[0].Queued)
+					require.Equal(t, 200, call(t, h, "PATCH", path, key, `{"paused":false}`).Code)
+				case "expire":
+					expiry := time.Now().Add(time.Second)
+					_, err = r.UpdateKey(t.Context(), id, KeyUpdate{ExpiresAt: &expiry})
+					require.NoError(t, err)
+					time.Sleep(2 * time.Second)
+					require.Empty(t, r.Targets())
+				case "revoke":
+					require.NoError(t, r.RevokeKey(t.Context(), id))
+				case "narrow":
+					_, err = r.UpdateKey(t.Context(), id, KeyUpdate{Scope: &Filter{Direction: Debit}})
+					require.NoError(t, err)
+				}
+				time.Sleep(61 * time.Second)
+				synctest.Wait()
+				assert.Equal(t, 1, attempts)
+				shutdownNow(t, r)
+			})
+		})
+	}
+}
+
+func TestBankProfileHasShorterLifetimeThanAuthorization(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &fakeBank{}
+		r := accountRelay(t, b, nil)
+		h := r.APIHandler()
+		require.Equal(t, 200, call(t, h, "GET", profilePath, ownerToken, "").Code)
+		time.Sleep(time.Minute)
+		require.Equal(t, 200, call(t, h, "GET", targetsPath, ownerToken, "").Code)
+		assert.EqualValues(t, 1, b.calls.Load())
+		require.Equal(t, 200, call(t, h, "GET", profilePath, ownerToken, "").Code)
+		assert.EqualValues(t, 2, b.calls.Load())
+	})
+}
+
+func TestFailedGrantCannotWidenDelivery(t *testing.T) {
+	r := newAPIRelay(t, APIOptions{StateFile: filepath.Join(t.TempDir(), "state")})
+	fakeTargets(t, r)
+	key := issueForTarget(t, r, 1)
+	id, _ := parseKey(key)
+	require.Equal(t, 200, call(t, r.APIHandler(), "POST", hookPath, key, hookBody).Code)
+	e := readEvent([]byte(stmt("other", "1", 10)))
+	entered, release := make(chan struct{}), make(chan struct{})
+	r.api.write = func(string, []byte) error { close(entered); <-release; return errState }
+	done := make(chan error)
+	go func() { _, err := r.UpdateKey(t.Context(), id, KeyUpdate{Scope: &Filter{}}); done <- err }()
+	<-entered
+	assert.Empty(t, r.wanted(&e, nil))
+	close(release)
+	require.ErrorIs(t, <-done, errState)
+	assert.Empty(t, r.wanted(&e, nil))
+}
+
+func TestReAdoptionValidatesAndRestoresSettings(t *testing.T) {
+	r := adminRelay(t)
+	gets := fakeTargets(t, r)
+	b := &adoptionBank{url: "https://tickets.example/hook"}
+	require.NoError(t, r.AdoptExisting(t.Context(), b))
+	path := targetsPath + "/" + r.api.targets[0].id
+	require.Equal(t, 200, call(t, r.APIHandler(), "PATCH", path, adminSecret, `{"paused":true,"filter":{"direction":"debit"}}`).Code)
+	b.url = "https://tickets.example/hook"
+	b.err = errors.New("bank refused")
+	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), b.err)
+	assert.True(t, r.api.targets[0].paused)
+	assert.Equal(t, Debit, r.api.targets[0].rule.Direction)
+	b.err = nil
+	require.NoError(t, r.AdoptExisting(t.Context(), b))
+	assert.EqualValues(t, 3, gets.Load())
+	require.Len(t, r.Targets(), 1)
+	assert.False(t, r.api.targets[0].paused)
+	assert.Equal(t, Filter{}, r.api.targets[0].rule)
+}
+
+func TestFailureAndRecoverySurviveRestart(t *testing.T) {
+	opts := APIOptions{StateFile: filepath.Join(t.TempDir(), "state")}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	key := issueForTarget(t, r, 1)
+	require.Equal(t, 200, call(t, r.APIHandler(), "POST", hookPath, key, hookBody).Code)
+	for _, kind := range []outcomeKind{refused, delivered} {
+		target := r.activeTargets()[0]
+		target.inFlight = 1
+		r.finish(target, &job{attempts: 1}, outcome{kind: kind})
+		r = newAPIRelay(t, opts)
+		assert.Equal(t, kind == delivered, r.activeTargets()[0].failingSince.IsZero())
+	}
+}
+
+func TestIdleBankProfileExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := accountRelay(t, &fakeBank{}, nil)
+		require.Equal(t, 200, call(t, r.APIHandler(), "GET", profilePath, ownerToken, "").Code)
+		time.Sleep(61 * time.Second)
+		synctest.Wait()
+		for _, entry := range r.api.check.cache {
+			assert.Nil(t, entry.profile)
+		}
+		shutdownNow(t, r)
+		assert.Nil(t, r.api.check.cache)
+	})
+}

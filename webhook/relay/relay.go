@@ -568,6 +568,9 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	r.cancel()
 	r.client.CloseIdleConnections()
 	if r.api != nil {
+		if r.api.check != nil {
+			r.api.check.stop()
+		}
 		r.api.public.CloseIdleConnections()
 		r.api.privileged.CloseIdleConnections()
 	}

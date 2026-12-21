@@ -440,11 +440,13 @@ type accountCheck struct {
 
 	mu       sync.Mutex
 	cache    map[[sha256.Size]byte]cachedCheck
+	timers   sync.WaitGroup
 	lastCall time.Time
 }
 
 type cachedCheck struct {
 	profile    []byte
+	timer      *time.Timer
 	freshUntil time.Time
 	outcome    checkOutcome
 	until      time.Time
@@ -507,8 +509,12 @@ func (c *accountCheck) cached(digest [sha256.Size]byte, now time.Time, profile b
 		return cachedCheck{}, false
 	}
 
-	if profile && e.outcome == checkAccepted && !now.Before(e.freshUntil) {
-		return cachedCheck{}, false
+	if e.outcome == checkAccepted && !now.Before(e.freshUntil) {
+		e.profile = nil
+		c.cache[digest] = e
+		if profile {
+			return cachedCheck{}, false
+		}
 	}
 	return e, true
 }
@@ -521,6 +527,9 @@ func (c *accountCheck) store(digest [sha256.Size]byte, o cachedCheck, now time.T
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.cache == nil {
+		return
+	}
 	if len(c.cache) >= maxCheckCache {
 		for k, e := range c.cache {
 			if !now.Before(e.until) {
@@ -543,7 +552,36 @@ func (c *accountCheck) store(digest [sha256.Size]byte, o cachedCheck, now time.T
 	}
 	o.until = now.Add(ttl)
 	o.freshUntil = now.Add(time.Minute)
+	if o.profile != nil {
+		// Discard personal data even if the token is never presented again.
+		// Capture only the deadline, never the profile or token.
+		until := o.freshUntil
+		c.timers.Add(1)
+		o.timer = time.AfterFunc(time.Until(until), func() {
+			defer c.timers.Done()
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if entry, ok := c.cache[digest]; ok && entry.freshUntil.Equal(until) {
+				entry.profile = nil
+				entry.timer = nil
+				c.cache[digest] = entry
+			}
+		})
+	}
 	c.cache[digest] = o
+}
+
+// stop drops cached profiles and joins expiry callbacks before Shutdown returns.
+func (c *accountCheck) stop() {
+	c.mu.Lock()
+	for _, entry := range c.cache {
+		if entry.timer != nil && entry.timer.Stop() {
+			c.timers.Done()
+		}
+	}
+	c.cache = nil
+	c.mu.Unlock()
+	c.timers.Wait()
 }
 
 // reserve takes the relay's next bank call, or returns how long until it
