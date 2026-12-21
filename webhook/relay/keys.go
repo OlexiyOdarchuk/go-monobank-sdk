@@ -296,6 +296,7 @@ func (k *apiKey) expired(now time.Time) bool {
 func (a *api) dropExpired(now time.Time) {
 	for id, k := range a.keys {
 		if k.expired(now) {
+			a.forgetOwner(id)
 			delete(a.keys, id)
 		}
 	}
@@ -464,13 +465,25 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 		}
 	}
 
+	// A registration being saved still counts against a lower limit.
+	if u.MaxTargets != nil {
+		a.saveMu.Lock()
+	}
 	a.mu.Lock()
+	if u.MaxTargets != nil {
+		a.saveMu.Unlock()
+	}
+
 	a.dropExpired(time.Now())
 	k := a.keys[id]
 	if k == nil {
 		a.mu.Unlock()
 
 		return KeyInfo{}, ErrKeyNotFound
+	}
+	if u.MaxTargets != nil && *u.MaxTargets < a.slotCount(id) {
+		a.mu.Unlock()
+		return KeyInfo{}, fmt.Errorf("%w: remove excess targets first", ErrInvalidKeyRequest)
 	}
 	before := k.meta
 	if u.Name != nil {
@@ -529,9 +542,15 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	gen := a.changed()
 	a.mu.Unlock()
 
-	return a.commit(gen, func() {
+	err := a.commit(gen, func() {
 		if a.keys[id] == nil {
 			a.keys[id] = k
 		}
 	})
+	if err == nil {
+		a.mu.Lock()
+		a.forgetOwner(id)
+		a.mu.Unlock()
+	}
+	return err
 }

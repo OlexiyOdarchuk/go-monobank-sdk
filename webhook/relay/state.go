@@ -21,8 +21,9 @@ const stateVersion = 1
 // stateFile is the content of APIOptions.StateFile. A key is stored as
 // its SHA-256, never itself.
 type stateFile struct {
-	Version int        `json:"version"`
-	Keys    []stateKey `json:"keys"`
+	Targets []storedTarget `json:"targets,omitempty"`
+	Version int            `json:"version"`
+	Keys    []stateKey     `json:"keys"`
 }
 
 type stateKey struct {
@@ -94,7 +95,7 @@ func removeStaleTemps(path string) {
 
 // loadState reads the keys from path. A file that does not exist is an
 // empty state. A file others may read or write is made 0600.
-func loadState(path string) (map[string]*apiKey, error) {
+func (a *api) loadState(path string) (map[string]*apiKey, error) {
 	removeStaleTemps(path)
 	keys := make(map[string]*apiKey)
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
@@ -128,6 +129,9 @@ func loadState(path string) (map[string]*apiKey, error) {
 			return nil, fmt.Errorf("%w: key %d: the id appears twice", errState, i)
 		}
 		keys[k.id] = k
+	}
+	if err := a.restoreTargets(st.Targets, keys); err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	for id, k := range keys {
@@ -195,7 +199,7 @@ func (a *api) commit(gen uint64, undo func()) error {
 		return nil
 	}
 	a.mu.RLock()
-	data, snapGen, err := a.snapshot()
+	data, snapGen, err := a.snapshot(a.targets)
 	a.mu.RUnlock()
 	if err == nil {
 		err = a.write(a.stateFile, data)
@@ -214,7 +218,7 @@ func (a *api) commit(gen uint64, undo func()) error {
 }
 
 // snapshot is the state file's content and its generation; a.mu is held.
-func (a *api) snapshot() ([]byte, uint64, error) {
+func (a *api) snapshot(targets []registration) ([]byte, uint64, error) {
 	st := stateFile{Version: stateVersion, Keys: make([]stateKey, 0, len(a.keys))}
 	for _, k := range a.keys {
 		info := k.info()
@@ -228,6 +232,11 @@ func (a *api) snapshot() ([]byte, uint64, error) {
 			CreatedAt:  info.CreatedAt.Unix(),
 			LastUsedAt: unixPtr(info.LastUsedAt),
 		})
+	}
+	for _, reg := range targets {
+		if reg.owner != "static" && a.live(reg) {
+			st.Targets = append(st.Targets, reg.stored())
+		}
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {

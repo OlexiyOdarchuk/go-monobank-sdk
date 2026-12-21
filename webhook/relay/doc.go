@@ -54,8 +54,8 @@
 // A relay passes on only the events of the owner's own accounts and jars
 // (read from client-info with [Options.Owner] when an event names an
 // account not known yet, at most once a minute) and of the ids in
-// [Options.Accounts]. [Options.AnyAccount] passes on all of them. Targets
-// without any of the three are refused by [New]. The account is
+// [Options.Accounts]. [Options.AnyAccount] passes on all of them. Static targets
+// without any of the three are refused by [New]. Dynamic targets then receive nothing. The account is
 // data.account, read from the body as the filters read it. An event of
 // another account, and one without a readable account (missing,
 // repeated, not a string, empty; any type but StatementItem), is still
@@ -176,7 +176,7 @@
 // client address (IPv6 by its /64), the address gets 429 RATE_LIMITED
 // with Retry-After until the minute has passed, whatever it sends.
 //
-// Endpoints so far: GET /relay/v1/info (no credential), GET
+// Endpoints include GET /relay/v1/info (no credential), GET
 // /relay/v1/whoami (any credential), and GET and POST /relay/v1/keys,
 // PATCH and DELETE /relay/v1/keys/<id> (the account and the admin). Any
 // /bank/* path is 404: a relay never serves the bank's key, which
@@ -185,8 +185,16 @@
 // BAD_REQUEST, a bad scope 400 BAD_FILTER). Every answer carries
 // [ProtocolHeader]; an error is the bank's {"errCode", "errText"}.
 //
-// Keys are kept in [APIOptions.StateFile], replaced atomically and
-// written with mode 0600, or only in memory without one. Neither the API
-// nor anything it reports carries a credential, a key name, a URL path
-// or a client address.
+// POST /personal/webhook sets a credential's slots. The account has one,
+// a key has MaxTargets and the admin is limited by the relay capacity.
+// GET /personal/client-info shows the first slot. Only the account gets
+// the bank profile, with webHookUrl replaced. GET /relay/v1/targets lists
+// one's targets. PATCH and DELETE /relay/v1/targets/<id> edit or remove
+// them. The account and admin see all targets and can POST additional
+// targets to /relay/v1/targets outside their slots. Changes to targets
+// supplied in code last until restart.
+//
+// Keys and dynamic targets are kept in [APIOptions.StateFile], replaced
+// atomically with mode 0600, or only in memory without one. Treat this
+// file and target responses as secrets because they include full URLs.
 package relay

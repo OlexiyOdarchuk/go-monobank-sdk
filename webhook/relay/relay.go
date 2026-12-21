@@ -178,7 +178,7 @@ func apiAttr(o *APIOptions) slog.Attr {
 // gives slog.
 func (o Options) Format(s fmt.State, verb rune) { redact.Format(s, verb, o.LogValue()) }
 
-// Relay forwards verified events to static targets. Set it as
+// Relay forwards verified events to configured and registered targets. Set it as
 // [webhook.Options.Relay]; it implements [webhook.Relay]. Build it with
 // [New]; it is safe for concurrent use and may serve several handlers.
 //
@@ -265,6 +265,13 @@ func New(opts Options) (*Relay, error) {
 			cancel()
 
 			return nil, err
+		}
+		if len(targets)+len(a.targets) > a.maxTargets {
+			cancel()
+			return nil, fmt.Errorf("%w: too many targets", ErrInvalidAPIOptions)
+		}
+		for _, t := range targets {
+			a.targets = append(a.targets, register(t, "static", false))
 		}
 		r.api = a
 	}
@@ -356,7 +363,7 @@ func (r *Relay) Stopping() bool { return r.stopping.Load() }
 // [webhook.ErrShuttingDown] once Shutdown has been called, and the error
 // of Record.Has.
 func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
-	if d == nil || len(r.targets) == 0 {
+	if d == nil || (r.api == nil && len(r.targets) == 0) {
 		return nil
 	}
 	hops, ok := incomingHops(d.Header)
@@ -398,6 +405,7 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		}
 	}
 	f := &forward{
+		event: e,
 		body:  append([]byte(nil), d.Body...),
 		sign:  sign,
 		keyID: d.Header.Get("X-Key-Id"),
@@ -425,8 +433,8 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 // sent it) through, and whose Match, if any, lets parsed through.
 func (r *Relay) wanted(e *event, parsed *webhook.Response) []*target {
 	var out []*target
-	for _, t := range r.targets {
-		if !t.filter.matches(e) {
+	for _, t := range r.activeTargets() {
+		if !r.accepts(t, e) {
 			continue
 		}
 		// Match reads transactions the SDK could parse; other events go
@@ -539,7 +547,7 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 		}
 	}
 	defer func() { <-r.shutdownSem }()
-	for _, t := range r.targets {
+	for _, t := range r.activeTargets() {
 		t.signal()
 	}
 
@@ -559,8 +567,12 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	}
 	r.cancel()
 	r.client.CloseIdleConnections()
+	if r.api != nil {
+		r.api.public.CloseIdleConnections()
+		r.api.privileged.CloseIdleConnections()
+	}
 
-	for _, t := range r.targets {
+	for _, t := range r.activeTargets() {
 		t.mu.Lock()
 		lost := len(t.waiting)
 		t.waiting = nil
@@ -593,11 +605,11 @@ type TargetStatus struct {
 	Dropped uint64
 }
 
-// Targets returns how each target is doing, in the order of
-// Options.Targets.
+// Targets returns how each target is doing, in registration order.
 func (r *Relay) Targets() []TargetStatus {
-	out := make([]TargetStatus, len(r.targets))
-	for i, t := range r.targets {
+	ts := r.activeTargets()
+	out := make([]TargetStatus, len(ts))
+	for i, t := range ts {
 		t.mu.Lock()
 		out[i] = TargetStatus{
 			Host:      t.host,

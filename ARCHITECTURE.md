@@ -339,6 +339,16 @@ target addresses (the protocol's list of ranges, IP literals in canonical form, 
 that resolves and checks on every connection) are in `address.go`; targets registered over
 HTTP use them. The API starts no goroutines.
 
+The API publishes target changes after writing a snapshot under the save lock.
+A registration points to a queue. Replacing the URL retires the queue, changing
+the filter keeps it. Both enqueue selection and each delivery attempt check the
+current key scope and target filter. Revocation drops pending deliveries.
+The account token shares a single webhook slot across applications. Its profile
+is reusable for 60 seconds per token digest, independently of the ten-minute
+authorization decision. Validation and delivery use separate connection pools
+for privileged registrations and unprivileged targets. Queue contents stay in
+memory. Success and failure timestamps are saved with registry changes.
+
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
 

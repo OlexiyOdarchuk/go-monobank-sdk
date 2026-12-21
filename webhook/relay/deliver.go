@@ -49,6 +49,7 @@ var userAgent = sync.OnceValue(func() string {
 
 // forward is one event to forward, shared by the targets that get it.
 type forward struct {
+	event event
 	body  []byte
 	sign  string
 	keyID string
@@ -65,10 +66,13 @@ type job struct {
 
 // target is a static target with its queue.
 type target struct {
-	url    string
-	host   string
-	filter Filter
-	match  func(*webhook.Response) bool
+	client                    *http.Client // nil for trusted targets from code
+	retired                   bool
+	lastSuccess, failingSince time.Time
+	url                       string
+	host                      string
+	filter                    Filter
+	match                     func(*webhook.Response) bool
 
 	mu        sync.Mutex
 	waiting   []*job // oldest first
@@ -107,6 +111,10 @@ func (t *target) push(j *job) bool {
 // enqueue queues j for t and starts t's worker if it is not running.
 func (r *Relay) enqueue(t *target, j *job) {
 	t.mu.Lock()
+	if t.retired {
+		t.mu.Unlock()
+		return
+	}
 	dropped := t.push(j)
 	if !t.running {
 		t.running = true
@@ -230,6 +238,16 @@ func earliest(waiting []*job) time.Time {
 // attempt makes one attempt of j and records what came of it.
 func (r *Relay) attempt(t *target, j *job) {
 	defer r.wg.Done()
+	if r.api != nil {
+		if !r.accepts(t, &j.fwd.event) {
+			t.mu.Lock()
+			t.inFlight--
+			t.dropped++
+			t.mu.Unlock()
+			t.signal()
+			return
+		}
+	}
 	j.attempts++
 	o := r.send(r.ctx, t, j.fwd)
 	r.finish(t, j, o)
@@ -241,7 +259,21 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	t.mu.Lock()
 	t.inFlight--
 	var report error
+	var remove bool
+	if r.api != nil {
+		now := time.Now()
+		if o.kind == delivered {
+			t.lastSuccess = now
+			t.failingSince = time.Time{}
+		} else if t.failingSince.IsZero() {
+			t.failingSince = now
+		} else {
+			remove = t.client != nil && now.Sub(t.failingSince) > r.api.failureTTL
+		}
+	}
 	switch {
+	case t.retired:
+		t.dropped++
 	case o.kind == delivered:
 		t.delivered++
 	case o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil:
@@ -256,6 +288,9 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	}
 	t.mu.Unlock()
 	t.signal()
+	if remove {
+		r.removeFailing(t)
+	}
 	if report != nil {
 		r.reportError(report)
 	}
@@ -331,7 +366,11 @@ func (r *Relay) post(ctx context.Context, t *target, f *forward) outcome {
 	if f.keyID != "" {
 		req.Header["X-Key-Id"] = []string{f.keyID}
 	}
-	resp, err := r.client.Do(req)
+	client := t.client
+	if client == nil {
+		client = r.client
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		// The error names the URL: it is not reported.
 		if errors.Is(err, context.DeadlineExceeded) {

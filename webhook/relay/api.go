@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -39,7 +40,7 @@ const (
 var ErrInvalidAPIOptions = errors.New("relay: invalid API options")
 
 // APIOptions switches on the relay's HTTP API ([Options.API]): programs
-// get relay keys and, later, register their webhooks with the relay as
+// get relay keys and register their webhooks with the relay as
 // they do with the bank. See "HTTP API" in the package documentation.
 //
 // [APIOptions.LogValue] and [APIOptions.Format] mask the ingress URL's
@@ -61,7 +62,7 @@ type APIOptions struct {
 	// checked with the bank. Off by default.
 	AccountCheck *AccountCheck
 
-	// StateFile is where keys are kept between restarts, as JSON written
+	// StateFile is where keys and dynamic targets are kept between restarts, as JSON written
 	// with mode 0600; empty keeps them in memory only. [New] reads it,
 	// makes it 0600 if others may read or write it, and removes the
 	// temporary files an interrupted write left next to it. Each write
@@ -87,6 +88,11 @@ type APIOptions struct {
 
 	// MaxKeys bounds the keys the relay holds; 0 means 256.
 	MaxKeys int
+	// MaxTargets bounds registered and static targets together. Zero means 256.
+	MaxTargets int
+	// FailureTTL removes a non-static target on a failed attempt after
+	// this long without success. Zero means 24 hours.
+	FailureTTL time.Duration
 }
 
 // LogValue implements [slog.LogValuer].
@@ -112,18 +118,22 @@ func (o APIOptions) Format(s fmt.State, verb rune) { redact.Format(s, verb, o.Lo
 
 // api is the state of the HTTP API.
 type api struct {
-	ingress        string
-	admin          *[sha256.Size]byte // nil: no admin secret
-	check          *accountCheck      // nil: the account token is refused
-	stateFile      string
-	trustedProxies []netip.Prefix
-	allowPrivate   bool
-	maxKeys        int
-	report         func(error)
+	ingress            string
+	admin              *[sha256.Size]byte // nil: no admin secret
+	check              *accountCheck      // nil: the account token is refused
+	stateFile          string
+	trustedProxies     []netip.Prefix
+	allowPrivate       bool
+	maxKeys            int
+	maxTargets         int
+	failureTTL         time.Duration
+	public, privileged *http.Client
+	targets            []registration
+	report             func(error)
 
 	failures failureLimiter
 
-	// mu guards keys (other than their lastUsed) and gen.
+	// mu guards targets, keys (other than their lastUsed) and gen.
 	mu   sync.RWMutex
 	keys map[string]*apiKey
 	// gen counts changes of keys.
@@ -153,6 +163,18 @@ func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 		maxKeys:      o.MaxKeys,
 		report:       report,
 	}
+	if o.MaxTargets < 0 || o.FailureTTL < 0 {
+		return nil, fmt.Errorf("%w: negative target limit or failure interval", ErrInvalidAPIOptions)
+	}
+	a.maxTargets, a.failureTTL = o.MaxTargets, o.FailureTTL
+	if a.maxTargets == 0 {
+		a.maxTargets = 256
+	}
+	if a.failureTTL == 0 {
+		a.failureTTL = 24 * time.Hour
+	}
+	a.public = newTargetClient(newTargetDialer(false))
+	a.privileged = newTargetClient(newTargetDialer(o.AllowPrivateTargets))
 	a.write = func(path string, data []byte) error { return writeFileAtomic(path, data, report) }
 	if a.maxKeys < 0 {
 		return nil, fmt.Errorf("%w: MaxKeys is negative", ErrInvalidAPIOptions)
@@ -186,7 +208,7 @@ func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 	keys := make(map[string]*apiKey)
 	if a.stateFile != "" {
 		var err error
-		if keys, err = loadState(a.stateFile); err != nil {
+		if keys, err = a.loadState(a.stateFile); err != nil {
 			return nil, err
 		}
 	}
@@ -228,6 +250,13 @@ func (r *Relay) serveAPI(w http.ResponseWriter, req *http.Request) {
 	}
 	a := r.api
 	switch {
+	case path == "/personal/webhook" && req.Method == http.MethodPost,
+		path == "/personal/client-info" && req.Method == http.MethodGet,
+		path == "/relay/v1/targets" && (req.Method == http.MethodGet || req.Method == http.MethodPost),
+		strings.HasPrefix(path, "/relay/v1/targets/") && (req.Method == http.MethodPatch || req.Method == http.MethodDelete):
+		if c, ok := a.authorize(w, req, path == "/relay/v1/targets" && req.Method == http.MethodPost); ok {
+			r.handleTargets(w, req, c)
+		}
 	case path == "/relay/v1/info" && req.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, map[string]string{"protocol": protocol})
 	case path == "/relay/v1/whoami" && req.Method == http.MethodGet:

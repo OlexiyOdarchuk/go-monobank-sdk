@@ -9,6 +9,12 @@
 
 ### Added
 
+- **`webhook/relay` (#183)** — реєстрація через `/personal/webhook`,
+  `/personal/client-info` і `/relay/v1/targets`, перевірка адрес і прибирання
+  несправних цілей. `Relay.AdoptExisting` переносить наявний вебхук,
+  `Relay.BankWebhookPointsHere` перевіряє налаштування банку. Файл стану
+  тепер може містити повні URL. Захищайте його як секрет.
+
 - **`webhook/relay`: HTTP API relay, ключі та облікові дані (#182).** Нове поле
   `relay.Options.API` (`relay.APIOptions`) і `Relay.APIHandler()`: `GET /relay/v1/info`,
   `GET /relay/v1/whoami`, `GET`/`POST /relay/v1/keys`, `PATCH`/`DELETE /relay/v1/keys/<id>`;
