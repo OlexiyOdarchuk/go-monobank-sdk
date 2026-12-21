@@ -52,7 +52,7 @@ mkdir -p .agents/skills && curl -fsSL https://github.com/OlexiyOdarchuk/go-monob
 For monobank integrations in Go, read .agents/skills/monobank/SKILL.md.
 Use the matching guide in .agents/skills/monobank/references/.
 Check signatures against the installed SDK with go doc.
-Use https://monobank.ishawyha.dev/go/ for the Go documentation.
+See https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2 and https://monobank.ishawyha.dev/go/ (currently the README).
 Test offline with monobanktest and keep real credentials out of fixtures.
 ```
 
