@@ -41,6 +41,19 @@ func TestClientInfo_sendsToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "c1", out.ID)
 	assert.Equal(t, "Test", out.Name)
+	assert.Nil(t, out.IsAdult)
+}
+
+func TestClientInfoWithAgePermission(t *testing.T) {
+	for _, adult := range []bool{false, true} {
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"clientId":"c1","permissions":"A","isAdult":`+strconv.FormatBool(adult)+`}`)
+		})
+		info, err := c.ClientInfo(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, info.IsAdult)
+		assert.Equal(t, adult, *info.IsAdult)
+	}
 }
 
 // The personal client decodes every value of the spec's account type
