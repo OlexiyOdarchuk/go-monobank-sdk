@@ -187,6 +187,7 @@ func (a *api) editTarget(c credential, id string, f *Filter, paused *bool, remov
 			if paused != nil {
 				g.paused = *paused
 			}
+			g.revision++
 			(*gs)[i] = g
 			result = g
 			return nil

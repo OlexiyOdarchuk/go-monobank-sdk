@@ -118,6 +118,7 @@ func (o APIOptions) Format(s fmt.State, verb rune) { redact.Format(s, verb, o.Lo
 
 // api is the state of the HTTP API.
 type api struct {
+	adopting           chan struct{}
 	ingress            string
 	admin              *[sha256.Size]byte // nil: no admin secret
 	check              *accountCheck      // nil: the account token is refused
@@ -157,6 +158,7 @@ func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidAPIOptions, err)
 	}
 	a := &api{
+		adopting:     make(chan struct{}, 1),
 		ingress:      o.IngressURL,
 		stateFile:    o.StateFile,
 		allowPrivate: o.AllowPrivateTargets,

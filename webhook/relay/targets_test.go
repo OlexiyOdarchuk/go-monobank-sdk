@@ -359,3 +359,29 @@ func TestIdleBankProfileExpires(t *testing.T) {
 		assert.Nil(t, r.api.check.cache)
 	})
 }
+
+type switchingBank struct {
+	adoptionBank
+	duringSwitch func()
+}
+
+func (b *switchingBank) SetWebHook(ctx context.Context, raw string) error {
+	b.duringSwitch()
+	return b.adoptionBank.SetWebHook(ctx, raw)
+}
+
+func TestAdoptionWaitsAndRollbackRespectsAnAdminEdit(t *testing.T) {
+	r := adminRelay(t)
+	fakeTargets(t, r)
+	b := &switchingBank{adoptionBank: adoptionBank{url: "https://tickets.example/hook", err: errors.New("bank unavailable")}}
+	b.duringSwitch = func() {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.ErrorIs(t, r.AdoptExisting(ctx, &adoptionBank{}), context.Canceled)
+		path := targetsPath + "/" + r.api.targets[0].id
+		require.Equal(t, 200, call(t, r.APIHandler(), "PATCH", path, adminSecret, `{"paused":true}`).Code)
+	}
+	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), b.err)
+	require.Len(t, r.api.targets, 1)
+	assert.True(t, r.api.targets[0].paused)
+}

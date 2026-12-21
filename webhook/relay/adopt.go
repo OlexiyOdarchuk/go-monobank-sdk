@@ -46,6 +46,17 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // the new target or restores the previous settings of a re-adopted URL.
 // The returned error includes any rollback failure.
 func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
+	if r.api == nil {
+		return ErrNoAPI
+	}
+	// The bank has only one slot. Finish any rollback before another
+	// takeover reads that slot. Ordinary API operations remain available.
+	select {
+	case r.api.adopting <- struct{}{}:
+		defer func() { <-r.api.adopting }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	old, here, err := r.bankHook(ctx, c)
 	if err != nil || here {
 		return err
@@ -63,7 +74,7 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 		if old != "" {
 			rollback := r.api.changeTargets(func(gs *[]registration) *apiError {
 				for i, current := range *gs {
-					if current.id != g.id {
+					if current.id != g.id || current.revision != g.revision {
 						continue
 					}
 					if previous == nil {

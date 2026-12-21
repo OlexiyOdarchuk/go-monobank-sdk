@@ -16,6 +16,7 @@ import (
 // Registrations are immutable snapshots under api.mu. Changing a filter
 // keeps the worker and its counters. Replacing a URL gets a new worker.
 type registration struct {
+	revision uint64 // protects an intervening edit from adoption rollback
 	*target
 	id, owner    string
 	slot, paused bool
