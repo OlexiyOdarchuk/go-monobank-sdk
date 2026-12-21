@@ -125,3 +125,24 @@ func (s *Server) WithWebHookSubscription() *Server {
 	s.Handle(http.MethodPost, "/personal/webhook", Status(http.StatusOK))
 	return s
 }
+
+// WithPaymentCreate binds POST /personal/payment/create to a [Responder].
+// Use [JSON] for a successful response or [Error] for a bank refusal.
+func (s *Server) WithPaymentCreate(r Responder) *Server {
+	s.Handle(http.MethodPost, "/personal/payment/create", r)
+	return s
+}
+
+// WithPaymentStatus binds POST /personal/payment/status to a [Responder].
+// Use [JSON] for a successful response or [Error] for a bank refusal.
+func (s *Server) WithPaymentStatus(r Responder) *Server {
+	s.Handle(http.MethodPost, "/personal/payment/status", r)
+	return s
+}
+
+// WithPaymentCancel binds POST /personal/payment/cancel to a [Responder].
+// Use [JSON] for a successful response or [Error] for a bank refusal.
+func (s *Server) WithPaymentCancel(r Responder) *Server {
+	s.Handle(http.MethodPost, "/personal/payment/cancel", r)
+	return s
+}

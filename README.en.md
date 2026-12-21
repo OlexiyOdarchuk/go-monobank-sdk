@@ -37,7 +37,7 @@ The internal mobile API has no public spec — out of scope.
 
 | API | Spec | Subpackage | Endpoints |
 |---|---|---|---|
-| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 4 |
+| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 in `bank` |
 | Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
 | corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 25 of 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
@@ -127,6 +127,39 @@ func main() {
 ```
 
 Get a token at <https://api.monobank.ua/>.
+
+### Personal card payments
+
+Enable payments for the token in the [monobank dashboard](https://api.monobank.ua/).
+All three calls return HTTP 403 without permission. Calling `CreatePayment`
+sends a confirmation prompt to the client's app. This example requests
+UAH 150. Supply a unique `orderID`, the recipient's `phone` and the payment `purpose`.
+
+```go
+created, err := cli.CreatePayment(ctx, personal.PaymentCreateRequest{
+    ExternalID: orderID,
+    Receiver:   personal.PaymentReceiver{Type: personal.PaymentReceiverPhone, Phone: phone},
+    Amount:     money.New(15000, currency.UAH),
+    Purpose:    purpose,
+})
+if err != nil {
+    return err
+}
+status, err := cli.PaymentStatus(ctx, created.PaymentID)
+if err != nil {
+    return err
+}
+fmt.Println(status.Status)
+```
+
+Save `created.PaymentID`. While confirmation is pending, you can call
+`cli.CancelPayment(ctx, created.PaymentID)`. The bank rejects a reused
+`externalId` for 24 hours. For `personal.PaymentPartiallyCompleted`, inspect
+`status.Legs` for each card.
+
+Use `monobanktest.NewServer(t)` with `WithPaymentCreate`, `WithPaymentStatus`
+and `WithPaymentCancel` to test without real payments. Each accepts a
+`monobanktest.JSON(...)` or `monobanktest.Error(...)` response.
 
 ## Quick start: Webhook (receive events)
 

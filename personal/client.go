@@ -2,10 +2,11 @@
 // a single individual, authorized by one X-Token issued at
 // https://api.monobank.ua/.
 //
-// Every response type comes from the [bank] sub-package (ClientInfo,
-// Account, Jar, Transaction…) — they are shared with the corporate
-// client, because the bank returns the same shapes regardless of the
-// authorization scheme.
+// The [bank] package holds account and statement models shared with
+// the corporate client. Personal payments have their own models here.
+// All three payment calls require payments to be enabled for the token.
+// Keep the default POST retry policy. Reusing an external ID within
+// 24 hours fails even if the first response never reached the caller.
 //
 // Rate limits: the spec allows /personal/client-info and
 // /personal/statement "не частіше ніж 1 раз у 60 секунд" each. It does

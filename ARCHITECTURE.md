@@ -108,6 +108,15 @@ corporate signature and its `X-Time` are never older than that attempt; `corpora
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.
 
+Personal payments use three POST requests through the shared client.
+The bank rejects a reused external ID for 24 hours. The SDK leaves the
+standard POST retry policy in effect and sends no idempotency header.
+Creation returns the confirmation deadline. Status and cancellation use
+the same model, with the response currency applied to the total and to
+each card debit. A notification URL is optional. The bank may send payment
+status to the token webhook when no separate URL is supplied. This payload
+differs from a StatementItem.
+
 Statements have no cursor. The range helpers of `personal` and `corporate` share
 `internal/statement`: it splits a range, in whole seconds, into windows of at most 31 days
 and never sends a request with `from` equal to `to`, which the bank answers with 400. Each

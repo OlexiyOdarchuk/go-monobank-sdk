@@ -38,7 +38,7 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 
 | API | Специфікація | Підпакет | Endpoints |
 |---|---|---|---|
-| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 4 |
+| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 у `bank` |
 | Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
 | corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 25 з 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
@@ -128,6 +128,39 @@ func main() {
 ```
 
 Токен — на <https://api.monobank.ua/>.
+
+### Платежі з особистої картки
+
+Увімкніть платежі для токена в [кабінеті monobank](https://api.monobank.ua/).
+Без дозволу всі три методи повертають HTTP 403. Виклик `CreatePayment`
+надсилає запит на підтвердження в застосунок. Нижче сума становить 150 грн.
+Задайте унікальний `orderID`, номер отримувача `phone` і призначення `purpose`.
+
+```go
+created, err := cli.CreatePayment(ctx, personal.PaymentCreateRequest{
+    ExternalID: orderID,
+    Receiver:   personal.PaymentReceiver{Type: personal.PaymentReceiverPhone, Phone: phone},
+    Amount:     money.New(15000, currency.UAH),
+    Purpose:    purpose,
+})
+if err != nil {
+    return err
+}
+status, err := cli.PaymentStatus(ctx, created.PaymentID)
+if err != nil {
+    return err
+}
+fmt.Println(status.Status)
+```
+
+Збережіть `created.PaymentID`. Поки платіж очікує підтвердження, його можна
+скасувати через `cli.CancelPayment(ctx, created.PaymentID)`. Банк відхиляє
+повторний `externalId` протягом 24 годин. За статусу
+`personal.PaymentPartiallyCompleted` перевірте `status.Legs` для кожної картки.
+
+Для тестів замість реального платежу використовуйте `monobanktest.NewServer(t)`
+з `WithPaymentCreate`, `WithPaymentStatus` і `WithPaymentCancel`. Кожен метод
+приймає `monobanktest.JSON(...)` або `monobanktest.Error(...)` з відповіддю банку.
 
 ## Швидкий старт: Webhook (приймати події)
 
