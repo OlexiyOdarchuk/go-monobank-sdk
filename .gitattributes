@@ -19,3 +19,4 @@
 **/testdata/** linguist-vendored
 **/fixtures/** linguist-vendored
 examples/**    linguist-documentation=false
+skills/** linguist-detectable=false

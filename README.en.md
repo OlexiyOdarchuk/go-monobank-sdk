@@ -30,6 +30,31 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 Requires Go 1.26+ (`iter.Seq2` for paginators; the 1.26 floor is set by
 `go 1.26.0` in `go.mod`).
 
+## Use with AI
+
+The [Go Agent Skill](skills/monobank/SKILL.md) covers money, rate limits and webhooks
+with four offline tests. Run this in your project root to install the current copy from `main`.
+
+```sh
+mkdir -p .agents/skills && curl -fsSL https://github.com/OlexiyOdarchuk/go-monobank-sdk/archive/refs/heads/main.tar.gz | tar -xz -C .agents/skills --strip-components=2 go-monobank-sdk-main/skills/monobank
+```
+
+For Claude Code replace both occurrences of `.agents` with `.claude`.
+The command overwrites matching files. To update, save any local edits and replace
+the whole `monobank` directory. For a particular SDK version, extract
+`monobank-skill.zip` from the [matching release](https://github.com/OlexiyOdarchuk/go-monobank-sdk/releases)
+into `.agents/skills/`. The archive starts with the first release containing the skill.
+
+For tools that only read `AGENTS.md`, add these lines after installation.
+
+```md
+For monobank integrations in Go, read .agents/skills/monobank/SKILL.md.
+Use the matching guide in .agents/skills/monobank/references/.
+Check signatures against the installed SDK with go doc.
+Use https://monobank.ishawyha.dev/go/ for the Go documentation.
+Test offline with monobanktest and keep real credentials out of fixtures.
+```
+
 ## API coverage
 
 All six public monobank APIs plus two community-documented jar endpoints.
