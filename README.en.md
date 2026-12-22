@@ -152,6 +152,12 @@ if err != nil {
 fmt.Println(status.Status)
 ```
 
+If you omit `CallbackURL`, the bank may send the final payment status to
+the token webhook. When using `webhook.Handler` for `StatementItem`
+events, set `CallbackURL` to a separate HTTPS endpoint. The notification
+body follows `personal.PaymentStatus`. Before fulfilling an order, confirm
+the status through `cli.PaymentStatus` with your saved payment ID.
+
 Save `created.PaymentID`. While confirmation is pending, you can call
 `cli.CancelPayment(ctx, created.PaymentID)`. The bank rejects a reused
 `externalId` for 24 hours. For `personal.PaymentPartiallyCompleted`, inspect

@@ -153,6 +153,12 @@ if err != nil {
 fmt.Println(status.Status)
 ```
 
+Якщо `CallbackURL` пропустити, банк може надіслати фінальний статус на
+вебхук токена. Для `webhook.Handler`, що обробляє `StatementItem`, укажіть
+окрему HTTPS-адресу в `CallbackURL`. Тіло сповіщення має формат
+`personal.PaymentStatus`. Перед виконанням замовлення перевірте статус
+через `cli.PaymentStatus` за збереженим ідентифікатором.
+
 Збережіть `created.PaymentID`. Поки платіж очікує підтвердження, його можна
 скасувати через `cli.CancelPayment(ctx, created.PaymentID)`. Банк відхиляє
 повторний `externalId` протягом 24 годин. За статусу
