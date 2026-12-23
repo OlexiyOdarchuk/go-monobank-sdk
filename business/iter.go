@@ -10,9 +10,9 @@ import (
 // ContactsAll returns an iter.Seq2 iterator over every payroll
 // contact in the company. Pages are pulled lazily one by one via
 // [Client.Contacts] with step pageSize (0 → API default). The spec
-// allows at most 500; unlike [Client.StatementAll], ContactsAll does not
-// lower a larger pageSize. If ctx is canceled or one of the calls
-// returns an error, the iterator yields (Contact{}, err) and stops.
+// allows at most 500: a larger pageSize is sent as 500 on every page,
+// where [Client.Contacts] refuses it. If ctx is canceled or one of the
+// calls returns an error, the iterator yields (Contact{}, err) and stops.
 //
 //	for c, err := range cli.ContactsAll(ctx, 0) {
 //	    if err != nil { return err }
@@ -21,6 +21,8 @@ import (
 //
 // To stop early, use an ordinary break.
 func (c *Client) ContactsAll(ctx context.Context, pageSize int) iter.Seq2[Contact, error] {
+	pageSize = min(pageSize, maxContactsLimit)
+
 	return func(yield func(Contact, error) bool) {
 		offset := 0
 		for {
@@ -199,9 +201,14 @@ func checkOldestFirst(page StatementItems) error {
 // SearchContactsAll is the [Client.ContactsAll] counterpart for
 // full-text search: it lazily iterates over every contact that
 // matches query (INN, IBAN, document number, full name, PAN) via
-// [Client.SearchContacts]. The limits of query and pageSize described
-// there apply, and what it says about unchecked values holds here too.
+// [Client.SearchContacts]. A query of 1 or 2 characters is refused as
+// there: the iterator yields the [ErrInvalidPaymentRequest] error and stops,
+// with no request made. A pageSize above 500 is sent as 500 on every page,
+// as in [Client.ContactsAll]; an empty query and a pageSize of 0 or less are
+// left out of the request.
 func (c *Client) SearchContactsAll(ctx context.Context, query string, pageSize int) iter.Seq2[Contact, error] {
+	pageSize = min(pageSize, maxContactsLimit)
+
 	return func(yield func(Contact, error) bool) {
 		offset := 0
 		for {

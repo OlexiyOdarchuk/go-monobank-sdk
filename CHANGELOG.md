@@ -9,6 +9,15 @@
 
 ### Added
 
+- **`business`: межі зарплатних контактів перевірено до надсилання (#353).**
+  `Contacts` і `SearchContacts` не надсилають `limit` більший за 500, а `SearchContacts`
+  і `SearchContactsAll` — непорожній `query` коротший за 3 символи (у символах, не байтах).
+  Поза межами метод повертає наявну `business.ErrInvalidPaymentRequest`, запит не
+  надсилається; помилка називає поле, а не значення. `ContactsAll` і `SearchContactsAll`
+  більший розмір сторінки не відхиляють, а надсилають як 500, як `StatementAll`. Порожній
+  `query` і `limit` 0 чи менший, як і раніше, у запит не потрапляють. Нових експортованих
+  імен немає. Раніше такі значення доходили до банку як є.
+
 - **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
   приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
   `MonoPaySignedOrder` з полями `signature`, `requestId` і `payloadBase64` для
