@@ -12,9 +12,13 @@ import (
 	"unicode/utf8"
 )
 
-// ErrInvalidPaymentRequest is returned by [Client.PreparePayment] when a
-// field is outside the limits of the published spec. Nothing is sent. The
-// error text names the field and its limit, never its value.
+// ErrInvalidPaymentRequest is returned when a field is outside the limits
+// of the published spec. Nothing is sent. The error text names the field
+// and its limit, never its value. The calls that return it are
+// [Client.PreparePayment], [Client.CreateSalaryRegistry] and
+// [Client.SubmitSalaryRegistryBatch] (the amount of a recipient) and
+// [Client.UploadPayslips] (the number of employees); each one lists its
+// limits.
 var ErrInvalidPaymentRequest = errors.New("business: invalid payment request")
 
 // PreparePayment creates a payment draft and sends it into the

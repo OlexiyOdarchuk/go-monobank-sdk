@@ -26,6 +26,14 @@
   Незаповнені `payCode`, `additionalInfo`, `externalReference` та `ultimateDebit` не
   перевіряються.
 
+- **`business`: суму отримувача зарплатного реєстру і кількість співробітників у розрахункових листах перевірено до надсилання (#324).**
+  `CreateSalaryRegistry` і `SubmitSalaryRegistryBatch` перевіряють `amount` кожного отримувача:
+  від 1 до 10000000000 мінімальних одиниць. `UploadPayslips` перевіряє, що співробітників від 1 до 1000.
+  Поза межами метод повертає наявну `business.ErrInvalidPaymentRequest`, запит не надсилається.
+  Помилка називає поле і номер отримувача (з 1), а не значення. Нових експортованих
+  імен немає. Раніше SDK цього не перевіряв. Для `SubmitSalaryRegistryBatch` порожній
+  чи завеликий пакет, як і раніше, дає `ErrBatchSize`.
+
 - **`auth`: константи для решти прав зі специфікації corporate (#319).**
   `PermAccountList` (`S`), `PermFOPList` (`F`), `PermJar` (`j`), `PermAdult` (`A`) і
   `PermMonoID` (`d`) доповнюють `PermSt`, `PermPI` і `PermFOP`. Раніше ці літери

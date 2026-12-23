@@ -106,7 +106,7 @@ func TestBusiness_errorPaths(t *testing.T) {
 	})
 	t.Run("SubmitSalaryRegistryBatch", func(t *testing.T) {
 		_, err := newErrorClient(t).SubmitSalaryRegistryBatch(ctx, idKey,
-			&SubmitSalaryRegistryBatchRequest{Recipients: SalaryRecipients{{}}})
+			&SubmitSalaryRegistryBatchRequest{Recipients: SalaryRecipients{{Amount: 1}}})
 		assertAPIError(t, err)
 	})
 	t.Run("FinalizeSalaryRegistry", func(t *testing.T) {
@@ -114,7 +114,8 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("UploadPayslips", func(t *testing.T) {
-		_, err := newErrorClient(t).UploadPayslips(ctx, &BatchPayslipRequest{Period: "2026-01"})
+		_, err := newErrorClient(t).UploadPayslips(ctx,
+			&BatchPayslipRequest{Period: "2026-01", Employees: BatchEmployees{{Identification: "1"}}})
 		assertAPIError(t, err)
 	})
 	t.Run("DeletePayslips", func(t *testing.T) {

@@ -175,7 +175,8 @@ type SalaryRecipient struct {
 	DocumentNumber string       `json:"documentNumber,omitempty"`
 	DocumentSeries string       `json:"documentSeries,omitempty"`
 	IBAN           string       `json:"iban"`
-	// Amount is in minor units (kopecks for UAH).
+	// Amount is in minor units (kopecks for UAH), 1 to 10000000000. A
+	// value outside that is [ErrInvalidPaymentRequest], with no request made.
 	Amount int64 `json:"amount"`
 	// AdditionalPurpose is appended to the registry's payment purpose
 	// for this recipient as is, without a separator — start it with a
@@ -534,6 +535,7 @@ type BatchEmployee struct {
 }
 
 // BatchPayslipRequest is the body of POST /ext/v1/payslips/batch.
+// Employees holds 1 to 1000 rows; see [Client.UploadPayslips].
 type BatchPayslipRequest struct {
 	Period    string         `json:"period"` // YYYY-MM
 	Employees BatchEmployees `json:"employees"`
