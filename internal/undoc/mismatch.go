@@ -157,8 +157,7 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 		hit := false
 		each(raw, func(v json.RawMessage) bool {
 			if m, ok := mismatch(v, n.elem, Path{}); ok {
-				m.path, m.inMap = path, true
-				found, hit = m, true
+				found, hit = Mismatch{path: path, expected: m.expected, got: m.got, enum: m.enum, inMap: true}, true
 			}
 
 			return !hit
