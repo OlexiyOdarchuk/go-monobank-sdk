@@ -91,7 +91,7 @@ var reportSites = []struct {
 		}})
 		require.NoError(t, err)
 
-		return r, func() { r.keyError(errState) }
+		return r, func() { _ = r.keyError(errState) }
 	}},
 }
 
