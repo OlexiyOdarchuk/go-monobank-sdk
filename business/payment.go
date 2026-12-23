@@ -19,8 +19,10 @@ import (
 // [Client.CreateSalaryRegistry] and [Client.SubmitSalaryRegistryBatch] (the
 // amount of a recipient), and the payslip calls [Client.UploadPayslips],
 // [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
-// [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period, and for
-// the first two the rows of the batch); each one lists its limits.
+// [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
+// [Client.UploadPayslips] also the number of employees and their rows, and for
+// [Client.DeletePayslips] that the list is not empty); each one lists its
+// limits.
 var ErrInvalidPaymentRequest = errors.New("business: invalid payment request")
 
 // PreparePayment creates a payment draft and sends it into the
