@@ -31,10 +31,10 @@ func TestAcquiringWebhookSigner_PrintsNoSecrets(t *testing.T) {
 		out = append(out, text.String(), js.String())
 	}
 	for _, o := range out {
+		// A masked value is still there to tell that the key is set.
+		assert.Contains(t, o, "***", o)
 		assert.NotContains(t, o, decD, o)
 		assert.NotContains(t, o, hexD, o)
 		assert.NotContains(t, o, rawHexD, o)
 	}
-	// A masked value is still there to tell that the key is set.
-	assert.Contains(t, fmt.Sprintf("%+v", s), "***")
 }
