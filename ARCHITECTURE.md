@@ -384,16 +384,53 @@ again, but only a limited number of times:
 
 ## Background work
 
-The SDK starts no goroutines of its own, with one opt-in exception: `relay.Relay`. A
-target with deliveries queued or due has one worker goroutine, plus one per delivery in
-flight (at most 4); a target with nothing left has none, so an idle relay has no
-goroutines. Retries wait in the worker, at most 600 s. `Relay.Shutdown(ctx)` sets the stop
-flag under a lock that `Forward` read-holds from its stop check to its last enqueue, so
-an event is either queued before the workers drain or refused with 503; it then waits
-for the workers until `ctx` ends, cancels the attempts in flight if it does, closes the
-idle connections of the relay's own HTTP client, and counts what was not sent as
-dropped. When it returns, no goroutine of the relay is left. `http.Server.Shutdown` does
-not wait for them, so the relay is stopped first.
+The SDK starts goroutines in three packages, at six `go` statements.
+
+- In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
+  It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its
+  stop channel. Stopping eviction leaves the limiter usable.
+- In `internal/keycache`, `Cache.startLocked` starts `run` to coordinate a shared key
+  fetch. It records the result or timeout, wakes the waiters and returns. Each waiter
+  can leave independently. The fetch has its own deadline (normally 3 s, or for
+  `Warm` the caller's deadline with a 10 s fallback).
+- `Cache.run` calls the key provider in a separate goroutine. It can send a late
+  result to a buffered channel and exit even after the coordinator has returned.
+  The cache has no stop method. `run` ends when the fetch returns or its deadline
+  passes; the provider goroutine ends only when the provider returns, so a
+  provider that ignores its context can stay blocked indefinitely and nothing can
+  stop it. The cache refuses new fetches while four such calls (`MaxHungFetches`)
+  are still outstanding, so at most four of these goroutines pile up.
+- In `webhook/relay`, `Relay.enqueue` starts one `run` worker per active target. It
+  schedules deliveries and waits for retries, up to 600 s per wait. It exits on
+  cancellation or when no attempts are in flight and the queue is empty or holds
+  only retries due after the shutdown deadline. A target with nothing queued or in
+  flight has no goroutines, so an idle relay has none of its own; the next delivery
+  starts a worker again. Idle keep-alive connections of its HTTP client have
+  `net/http` goroutines of their own until `Shutdown` closes them.
+- `Relay.run` starts an `attempt` for each due delivery, up to four in flight per
+  target. Each makes one POST with a 5 s timeout and exits after recording delivery,
+  requeueing the job or reporting a drop.
+- `Relay.Shutdown` starts a waiter that closes the completion channel and returns
+  when all workers and attempts have finished.
+
+Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
+relay work. The relay sets its stop flag under a lock that `Forward` holds for
+reading from its stop check through its last enqueue. A delivery is either queued
+before draining starts or refused with 503. If the shutdown context ends first,
+the relay cancels in-flight attempts and still waits for the workers and attempts
+to exit. It closes idle HTTP connections and counts unsent jobs as dropped. When
+`Shutdown` returns, no goroutine of the relay is left (nor an idle connection of
+its HTTP client). The one exception is a concurrent call: a second `Shutdown`
+whose own context ends while it waits for the first returns at once with that
+error.
+
+`OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job,
+or a retry that overflows the full queue), `Forward` (a full queue, client-info that
+could not be read, a failed `Record.Add`), the goroutine serving a request to
+`APIHandler` (a failed key change or account-token check), or the caller of
+`Shutdown` (for what it dropped). A panic in it is recovered, but a callback that
+blocks inside an `attempt` keeps that goroutine alive, so `Shutdown` keeps waiting
+for it even after its context has ended.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
