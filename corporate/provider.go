@@ -161,7 +161,8 @@ func (r RenameRequestView) Format(f fmt.State, verb rune) { redact.Format(f, ver
 // even with monobank.WithUnsafeRetries: if the bank canceled the
 // request and only the answer was lost, a retry could report a
 // cancellation that worked as a failure. After a timeout or a 5xx the
-// request may already be canceled.
+// request may already be canceled: [Client.GetSettings] shows the state
+// of the name change request in [Settings.RenameRequest].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename~1cancel/post
 func (c *Client) RenameCancel(ctx context.Context) (*ProviderInfo, error) {
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, "/personal/corp/rename/cancel", http.NoBody)
