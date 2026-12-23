@@ -34,6 +34,10 @@ import (
 // a persistent implementation (Redis, SQL): an in-memory set loses
 // state on restart, which re-opens the replay window (acquiring
 // payloads carry no freshness token — see [VerifyWebhookFresh]).
+//
+// Has and Add must not panic: the handler does not recover from a panic
+// in them, and a key whose Add panicked can be handled again by a
+// repeated delivery. Use [ContextDeduper] for a store that can fail.
 type Deduper interface {
 	// Has reports whether key was recorded by a previous Add.
 	Has(key string) bool
@@ -50,6 +54,10 @@ type Deduper interface {
 //
 // See [WebhookHandlerOptions.DedupContext] for how the handler answers
 // when Has or Add fails.
+//
+// Report a failure by returning an error, not by panicking: the handler
+// does not recover from a panic in Has or Add, and a key whose Add
+// panicked can be handled again by a repeated delivery.
 type ContextDeduper interface {
 	// Has reports whether key was recorded by a previous Add.
 	Has(ctx context.Context, key string) (bool, error)
@@ -109,6 +117,11 @@ const (
 //
 // See [WebhookHandlerOptions.DedupClaim] for how the handler answers
 // when a call fails.
+//
+// Report a failure by returning an error, not by panicking: the handler
+// does not recover from a panic in Claim, Complete or Release, and an id
+// whose Complete panicked is not marked done, so a repeated delivery can
+// run OnEvent again once the lease ends.
 type ClaimDeduper interface {
 	// Claim acquires key, or reports that it is done or held by
 	// someone else.
