@@ -9,6 +9,12 @@
 
 ### Added
 
+- **`auth`: константи для решти прав зі специфікації corporate (#319).**
+  `PermAccountList` (`S`), `PermFOPList` (`F`), `PermJar` (`j`), `PermAdult` (`A`) і
+  `PermMonoID` (`d`) доповнюють `PermSt`, `PermPI` і `PermFOP`. Раніше ці літери
+  доводилося писати як `Permission("S")`. `i`, `m` і `c` специфікація згадує, але не
+  визначає, тож констант для них немає.
+
 - **`business`: константи для кодів помилок зі специфікації corp-api (#318).**
   `ErrCodeWebhookTokenUnauthorized`, `ErrCodeWebhookTokenInvalidResponse`,
   `ErrCodeWebhookTokenUnreachable` (їх повертає `SaveWebhook`),

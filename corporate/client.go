@@ -22,7 +22,7 @@
 //  3. [Client.Auth] — request access to a specific client's data,
 //     limited by permissions ([auth.PermSt], [auth.PermPI],
 //     [auth.PermFOP]). Show the returned AcceptURL to the client.
-//     Permission "j" (jars) needs [Client.AuthWithOptions].
+//     Permission "j" ([auth.PermJar], jars) needs [Client.AuthWithOptions].
 //  4. [Client.CheckAuth] — poll periodically until the client
 //     approves (see [IsAuthPending]; a declined request is a 401 too,
 //     [AuthReasonOf] tells them apart), or wait for the bank's GET
