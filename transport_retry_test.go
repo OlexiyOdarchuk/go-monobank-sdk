@@ -64,6 +64,7 @@ func TestClient_Do_transportFollowsRetryRules(t *testing.T) {
 		{name: "PUT", method: http.MethodPut, body: body, repeated: true},
 	}
 	for faultName, fault := range h2test.Faults {
+		faultRepeated := fault != h2test.ResetProtocolError || transportRepeatsProtocolError
 		for _, tc := range cases {
 			t.Run(faultName+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -85,7 +86,7 @@ func TestClient_Do_transportFollowsRetryRules(t *testing.T) {
 
 				err = c.Do(req, nil)
 
-				if tc.repeated {
+				if tc.repeated && faultRepeated {
 					require.NoError(t, err)
 					assert.Equal(t, []string{tc.body, tc.body}, srv.Bodies())
 

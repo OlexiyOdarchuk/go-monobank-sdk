@@ -35,6 +35,7 @@ func newRequest(t *testing.T, method, header, body string) *http.Request {
 	}
 	req, err := http.NewRequestWithContext(context.Background(), method, "http://example.test/x", rd)
 	require.NoError(t, err)
+	req.Method = method // NewRequest turns "" into GET
 	if header != "" {
 		req.Header.Set(header, "k1")
 	}
@@ -57,6 +58,7 @@ func TestDisableReplay(t *testing.T) {
 		wantKept   bool // the given body is still readable
 	}{
 		{name: "GET", method: http.MethodGet, wantSealed: true},
+		{name: "empty method, which is GET", method: "", wantSealed: true},
 		{name: "HEAD", method: http.MethodHead, wantSealed: true},
 		{name: "OPTIONS", method: http.MethodOptions, wantSealed: true},
 		{name: "DELETE", method: http.MethodDelete, wantSealed: true},
