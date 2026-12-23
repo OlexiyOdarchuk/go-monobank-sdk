@@ -440,8 +440,8 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 cli, err := jar.New()
 if err != nil { return err }
 
-// 1) Якщо знаєш longJarId (з URL віджета) — одразу /bank/jar/{id}:
-info, _ := cli.ByLongID(ctx, "2zQL6sqnKgTYi7e69271YYWKTXTfMK8g")
+// 1) Якщо знаєш longJarId (з URL віджета; тут умовний) — одразу /bank/jar/{id}:
+info, _ := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 fmt.Println(info.Title, info.Amount, "/", info.Goal)
 
 // 2) Якщо є тільки коротке share-посилання send.monobank.ua/<id>:
