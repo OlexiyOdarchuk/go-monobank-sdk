@@ -31,6 +31,10 @@
 //     [Client.ImportStatus], [Client.DeleteImport],
 //     [Client.SendPayslipsToMobile], [Client.PayslipPDF]
 //
+// The package also receives the payment webhooks that [Client.SaveWebhook]
+// registers: [NewWebhookHandler] verifies each delivery and reads the event,
+// see [WebhookHandler]. That is a receiver, not one of the operations above.
+//
 // Idempotency: mutating endpoints with Idempotency-Key
 // (PreparePayment, CreateSalaryRegistry, SubmitSalaryRegistryBatch)
 // expect a fresh UUID v4 for each logical attempt — repeating with the

@@ -33,7 +33,7 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 ## Робота з ШІ
 
 [Agent Skill для Go](skills/monobank/SKILL.md) містить правила роботи з грошима,
-лімітами та вебхуками й чотири тести без доступу до банку. Завантажте
+лімітами та вебхуками й пʼять тестів без доступу до банку. Завантажте
 `monobank-skill.zip` зі сторінки [релізу](https://github.com/OlexiyOdarchuk/go-monobank-sdk/releases),
 версія якого збігається з версією SDK у вашому проєкті, і розпакуйте в корені
 проєкту
@@ -382,6 +382,77 @@ out, _ := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
 операцію. Порожній ключ відхиляється локально (`ErrIdempotencyKeyRequired`),
 бо банк потрактує відсутність ключа як «дедуп не треба» і створить дубль.
 
+### Вебхуки про платежі
+
+Банк надсилає події про платежі компанії на адресу, яку ви зареєстрували через
+`Client.SaveWebhook`. Приймає й перевіряє їх `business.NewWebhookHandler`:
+
+```go
+h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
+    // Той самий SigningSecret, який ви передали в SaveWebhook.
+    SigningSecrets: []string{os.Getenv("MONO_BUSINESS_SIGNING_SECRET")},
+    // Токен-ендпоінт обслуговує ваш застосунок і сам видає токени. Тут усі,
+    // що ще не прострочені. Викликається на кожну доставку: має бути швидким.
+    Tokens: func(ctx context.Context) ([]string, error) {
+        return tokenStore.Active(ctx)
+    },
+    // Банк чекає відповідь 15 с і після 200 подію не повторює: покладіть роботу
+    // в чергу чи базу й повертайте nil, коли подія в безпеці.
+    OnEvent: func(ctx context.Context, e *business.WebhookEvent) error {
+        // Сума приходить десятковим числом у гривнях, напрям каже Type.
+        // AmountMoney дає копійки.
+        amount, err := e.Payment.AmountMoney()
+        if err != nil {
+            // Повтор доставки дасть ту саму помилку: збережіть подію, щоб на
+            // неї глянула людина.
+            log.Printf("платіж %q (%s): сума: %v", e.Payment.ID, e.Type, err)
+            return nil
+        }
+        // Друкуйте лише потрібне: у події є ще імʼя й IBAN контрагента.
+        log.Printf("платіж %q: %s, %s", e.Payment.ID, e.Type, amount)
+        return nil
+    },
+    // Підписана подія, яку SDK не може прочитати. Збережіть u.Body: після 200
+    // банк її не повторить. u.Message() має причину й посилання на issue в
+    // репозиторії SDK зі звітом u.Report(); нічого не надсилається автоматично.
+    OnUnparsed: func(ctx context.Context, u *business.UnparsedWebhook) error {
+        log.Print(u.Message())
+        return nil
+    },
+    OnError: func(err error) { log.Printf("business webhook: %v", err) },
+})
+if err != nil {
+    log.Fatal(err)
+}
+http.Handle("/webhooks/monobank-business", h)
+```
+
+Порядок такий: банк викликає токен-ендпоінт (`TokenURL`) під час `SaveWebhook`
+і може надіслати події одразу після нього. Тому спершу запустіть токен-ендпоінт
+вашого застосунку (SDK його не обслуговує), потім приймач, і лише тоді викличте
+`SaveWebhook`. Обидві адреси мають бути `https` без редіректів: банк їх не
+виконує. Задайте `ReadHeaderTimeout` і `ReadTimeout` у `http.Server`: обробник
+сам не обмежує читання запиту.
+
+Сума: у виписці `amount` — ціле число в копійках зі знаком, а у вебхуку — десяткове
+число в гривнях (`1500.00` — це 1500 грн), і напрям платежу каже
+`WebhookEvent.Type`, а не знак. Для розрахунків беріть `WebhookPayment.AmountMoney()`.
+Рахуйте гроші отриманими, лише коли `Type` — `payment.incoming`, `Payment.Status` —
+`DONE`, а `Payment.Reverse` — `false`.
+
+Доставка — щонайменше раз, тож `OnEvent` має бути безпечним для повтору.
+Дедуплікація ввімкнена за замовчуванням і тримається в памʼяті процесу (до 10000
+ключів): після перезапуску вона порожня, а між екземплярами не спільна. Для
+продакшену задайте `Dedup`, `DedupContext` або `DedupClaim` зі сховищем, яке
+переживає перезапуск.
+
+Банк повторює доставку (приблизно кожні 5 хвилин) лише після таймауту, помилки
+зʼєднання, 3xx, 408, 429 і 5xx; будь-яка інша відмова 4xx остаточна: подія не
+прийде знову, і шукати її треба у виписці. На помилку з `OnEvent` обробник
+відповідає 500, і банк повторює доставку. Для тестів без банку є `monobanktest.NewBusinessWebhookSigner`: він
+підписує запит так, як це робить банк. Робочий приклад —
+[`examples/business-webhook`](examples/business-webhook).
+
 ## Швидкий старт: Acquiring (еквайринг)
 
 ```go
@@ -629,7 +700,8 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 Що покрито:
 
 - **Секрети.** `auth.Personal`, `auth.CorpAuthMaker`,
-  `business.TokenAuth`, `acquiring.TokenAuth`, `*installment.Client`,
+  `business.TokenAuth`, `business.WebhookHandlerOptions` (підписні секрети),
+  `acquiring.TokenAuth`, `*installment.Client`,
   `openbanking.MTLSConfig`: у slog і в `fmt` з будь-яким дієсловом
   (`%v`, `%+v`, `%#v`, `%s`…). `json.Marshal` дає `{"Token":"***"}` для
   обох `TokenAuth`, а для `MTLSConfig` пропускає `KeyPEM`. Клієнти
@@ -772,7 +844,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
-- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrNilRequest}`
+- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
@@ -1190,6 +1262,7 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 | `examples/personal` | ClientInfo, виписка за 7 днів, MCC-категорії |
 | `examples/corporate` | ECDSA-авторизація, очікування підтвердження клієнта |
 | `examples/business` | Список рахунків + виписка за 7 днів |
+| `examples/business-webhook` | Приймач вебхуків про платежі corp-api: токен, підпис, дедуп, `OnUnparsed` |
 | `examples/acquiring` | Створення інвойсу, поллінг до фінального стану |
 | `examples/installment` | Sandbox-флоу ПЧ: create → state → confirm |
 | `examples/openbanking` | PSD2: згода → авторизація → рахунки й баланси (mTLS) |
@@ -1198,7 +1271,8 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 | `examples/relay-charity` | Реєстрація каси благодійного заходу в relay: ключ, `SetWebHook`, `ClientInfo` |
 
 Кожен — `go run ./examples/<name>` з відповідною env-змінною (`MONO_TOKEN`,
-`MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
+`MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_BUSINESS_SIGNING_SECRET`+`MONO_BUSINESS_WEBHOOK_TOKEN`,
+`MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,
 `LONG_JAR_ID` тощо).
 
 ## Документація
