@@ -33,18 +33,31 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 ## Робота з ШІ
 
 [Agent Skill для Go](skills/monobank/SKILL.md) містить правила роботи з грошима,
-лімітами та вебхуками й чотири тести без доступу до банку. Щоб установити
-поточну версію з `main`, виконайте в корені свого проєкту
+лімітами та вебхуками й чотири тести без доступу до банку. Завантажте
+`monobank-skill.zip` зі сторінки [релізу](https://github.com/OlexiyOdarchuk/go-monobank-sdk/releases),
+версія якого збігається з версією SDK у вашому проєкті, і розпакуйте в корені
+проєкту
+
+```sh
+mkdir -p .agents/skills && unzip monobank-skill.zip -d .agents/skills
+```
+
+Для Claude Code замініть обидва входження `.agents` на `.claude`.
+Архів містить один каталог `monobank`, розпакування перезаписує однойменні файли.
+Для оновлення збережіть локальні правки й замініть каталог `monobank` цілком.
+Архів додається лише до релізів, що містять Skill, а такого релізу ще немає.
+До наступного релізу Skill описує API, якого немає у v2.3.0, тож застосунок на
+v2.3.0 теж має взяти SDK з `main`
+(`go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2@main`) або дочекатися релізу.
+
+Щоб скористатися версією в розробці (`main`), виконайте в корені свого проєкту
 
 ```sh
 mkdir -p .agents/skills && curl -fsSL https://github.com/OlexiyOdarchuk/go-monobank-sdk/archive/refs/heads/main.tar.gz | tar -xz -C .agents/skills --strip-components=2 go-monobank-sdk-main/skills/monobank
 ```
 
 Для Claude Code замініть обидва входження `.agents` на `.claude`.
-Команда перезаписує однойменні файли. Для оновлення збережіть локальні правки
-й замініть каталог `monobank` цілком. Для конкретної версії SDK розпакуйте
-`monobank-skill.zip` з [відповідного релізу](https://github.com/OlexiyOdarchuk/go-monobank-sdk/releases)
-у `.agents/skills/`. Архів з’явиться з першого релізу, що містить Skill.
+Команда перезаписує однойменні файли.
 
 Якщо інструмент читає лише `AGENTS.md`, додайте до нього ці рядки після встановлення
 
