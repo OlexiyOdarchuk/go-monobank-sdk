@@ -30,6 +30,45 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 Потрібен Go 1.26+ (пагінатори використовують `iter.Seq2`; мінімум 1.26
 задає `go 1.26.0` у `go.mod`).
 
+## Робота з ШІ
+
+[Agent Skill для Go](skills/monobank/SKILL.md) містить правила роботи з грошима,
+лімітами та вебхуками й чотири тести без доступу до банку. Завантажте
+`monobank-skill.zip` зі сторінки [релізу](https://github.com/OlexiyOdarchuk/go-monobank-sdk/releases),
+версія якого збігається з версією SDK у вашому проєкті, і розпакуйте в корені
+проєкту
+
+```sh
+mkdir -p .agents/skills && unzip -o monobank-skill.zip -d .agents/skills
+```
+
+Для Claude Code замініть обидва входження `.agents` на `.claude`.
+Архів містить один каталог `monobank`, розпакування перезаписує однойменні файли.
+Для оновлення збережіть локальні правки й замініть каталог `monobank` цілком.
+Архів додається лише до релізів, що містять Skill, а такого релізу ще немає.
+До наступного релізу Skill описує API, якого немає у v2.3.0, тож застосунок на
+v2.3.0 теж має взяти SDK з `main`
+(`go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2@main`) або дочекатися релізу.
+
+Щоб скористатися версією в розробці (`main`), виконайте в корені свого проєкту
+
+```sh
+mkdir -p .agents/skills && curl -fsSL https://github.com/OlexiyOdarchuk/go-monobank-sdk/archive/refs/heads/main.tar.gz | tar -xz -C .agents/skills --strip-components=2 go-monobank-sdk-main/skills/monobank
+```
+
+Для Claude Code замініть обидва входження `.agents` на `.claude`.
+Команда перезаписує однойменні файли.
+
+Якщо інструмент читає лише `AGENTS.md`, додайте до нього ці рядки після встановлення
+
+```md
+For monobank integrations in Go, read .agents/skills/monobank/SKILL.md.
+Use the matching guide in .agents/skills/monobank/references/.
+Check signatures against the installed SDK with go doc.
+See https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2 and https://monobank.ishawyha.dev/go/ (currently the README).
+Test offline with monobanktest and keep real credentials out of fixtures.
+```
+
 ## Покриття API
 
 Покрито всі шість публічних API monobank плюс два community-документовані
