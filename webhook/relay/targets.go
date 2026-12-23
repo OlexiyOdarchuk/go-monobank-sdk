@@ -204,23 +204,29 @@ func (a *api) place(gs []registration, g *registration, f *Filter) (i int, valid
 	if g.slot {
 		limit = a.slotLimit(g.owner)
 	}
-	used := 0
+	used, single := 0, -1
 	for i := range gs {
 		if gs[i].owner != g.owner || gs[i].slot != g.slot {
 			continue
 		}
 		used++
+		if single < 0 {
+			single = i
+		}
 		if sameURL(u, gs[i].target.url) {
 			// One slot is set again as at the bank, with a GET; so is a
 			// webhook adopted again. With more slots only the filter
 			// changes.
 			return i, limit == 1 || g.owner == ownerAdopted, nil
 		}
-		if limit == 1 {
-			return i, true, nil
-		}
 	}
 	if limit > 0 && used >= limit {
+		// A file may hold more slots than its key may have. With one slot
+		// the single target is replaced; with more the key is full.
+		if limit == 1 && used == 1 {
+			return single, true, nil
+		}
+
 		return 0, false, errKeyFull
 	}
 	now, live := time.Now(), 0

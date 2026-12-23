@@ -872,21 +872,29 @@ func savedTargets(t *testing.T, r *Relay) []storedTarget {
 // The attempt that Shutdown cancels is the first after more than
 // FailureTTL: the target stays.
 func TestAttemptCutByShutdownDoesNotRemoveTheTarget(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r, _, _ := failingTarget(t)
-		time.Sleep(25 * time.Hour)
-		r.send = func(ctx context.Context, _ *target, _ *forward) outcome {
-			<-ctx.Done()
+	// Shutdown has already ended the relay's context when the attempt
+	// returns, so lockChanges may pick its lock or the done context at
+	// random. Repeat so an attempt that acts on a cancelled delivery
+	// cannot pass by chance.
+	for i := range 20 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, _, _ := failingTarget(t)
+				time.Sleep(25 * time.Hour)
+				r.send = func(ctx context.Context, _ *target, _ *forward) outcome {
+					<-ctx.Done()
 
-			return outcome{kind: retry, reason: "cancelled"}
-		}
-		require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "second", 1))))
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-		require.ErrorIs(t, r.Shutdown(ctx), context.DeadlineExceeded)
-		assert.Len(t, savedTargets(t, r), 1)
-		assert.Len(t, r.registrations(false), 1)
-	})
+					return outcome{kind: retry, reason: "cancelled"}
+				}
+				require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "second", 1))))
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				require.ErrorIs(t, r.Shutdown(ctx), context.DeadlineExceeded)
+				assert.Len(t, savedTargets(t, r), 1)
+				assert.Len(t, r.registrations(false), 1)
+			})
+		})
+	}
 }
 
 func TestFailuresCountAnewAfterRecovery(t *testing.T) {
@@ -1720,4 +1728,171 @@ func TestHeldBackSlotTakesNoNewURL(t *testing.T) {
 	assert.Equal(t, "TOO_MANY_TARGETS", errCode(t, rec))
 	assert.Equal(t, []string{"one.example"}, wantedHosts(r))
 	held(t, r)
+}
+
+// A state file that holds more of a key's targets than its maxTargets
+// allows refuses the held-back target when it is registered again, rather
+// than storing it twice.
+func TestHeldBackTargetIsNotStoredTwice(t *testing.T) {
+	opts := APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json")}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	key := issueForTarget(t, r, 2)
+	h := r.APIHandler()
+	for _, body := range []string{`{"webHookUrl":"https://one.example/"}`, `{"webHookUrl":"https://two.example/"}`} {
+		require.Equal(t, http.StatusOK, call(t, h, http.MethodPost, pathWebhook, key, body).Code)
+	}
+	state, err := os.ReadFile(opts.StateFile)
+	require.NoError(t, err)
+	edited := strings.Replace(string(state), `"maxTargets": 2`, `"maxTargets": 1`, 1)
+	require.NotEqual(t, string(state), edited, "the key's maxTargets is in the file")
+	require.NoError(t, os.WriteFile(opts.StateFile, []byte(edited), 0o600))
+
+	r = newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	h = r.APIHandler()
+	require.Len(t, r.Targets(), 2)
+	assert.Equal(t, []string{"one.example"}, wantedHosts(r), "the second target is held back")
+	rec := call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://two.example/"}`)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "KEY_FULL", errCode(t, rec))
+	assert.Equal(t, []string{"one.example"}, wantedHosts(r))
+	saved := savedTargets(t, r)
+	require.Len(t, saved, 2, "the held-back target is not stored twice")
+	assert.Equal(t, "https://one.example/", saved[0].URL)
+	assert.Equal(t, "https://two.example/", saved[1].URL)
+	held(t, r)
+	assert.Len(t, newAPIRelay(t, opts).Targets(), 2, "the state file loads again")
+}
+
+// Registering a held-back target again counts failures anew when the target
+// is live: immediately when it is not paused by its owner, or after the GET
+// that a one-slot registration validates. A target its owner paused keeps
+// its old failure count while it stays paused.
+func TestHeldBackTargetRegisteredAgainCountsFailuresAnew(t *testing.T) {
+	for name, tt := range map[string]struct {
+		slots     int
+		paused    bool
+		recovered bool
+	}{
+		"several slots, unpaused": {slots: 2, paused: false, recovered: true},
+		"several slots, paused":   {slots: 2, paused: true, recovered: false},
+		"one slot, paused":        {slots: 1, paused: true, recovered: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				opts := APIOptions{
+					AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json"), MaxTargets: 2,
+				}
+				r := newAPIRelay(t, opts)
+				fakeTargets(t, r)
+				h := r.APIHandler()
+				key := issueForTarget(t, r, tt.slots)
+				if tt.slots == 1 {
+					require.Equal(t, http.StatusOK,
+						call(t, h, http.MethodPost, pathTargets, adminSecret, `{"url":"https://one.example/"}`).Code)
+					require.Equal(t, http.StatusOK,
+						call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://two.example/"}`).Code)
+				} else {
+					for _, url := range []string{"https://one.example/", "https://two.example/"} {
+						require.Equal(t, http.StatusOK,
+							call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"`+url+`"}`).Code)
+					}
+				}
+				r.send = func(context.Context, *target, *forward) outcome {
+					return outcome{kind: refused, reason: "HTTP 400"}
+				}
+				require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "first", 1))))
+				synctest.Wait()
+				saved := savedTargets(t, r)
+				require.Len(t, saved, 2)
+				require.NotNil(t, saved[0].FailingSince)
+				require.NotNil(t, saved[1].FailingSince)
+				old := *saved[1].FailingSince
+				if tt.paused {
+					require.Equal(t, http.StatusOK,
+						call(t, h, http.MethodPatch, pathTargets+"/"+r.Targets()[1].ID, key, `{"paused":true}`).Code)
+				}
+				time.Sleep(25 * time.Hour)
+
+				opts.MaxTargets = 1
+				r = newAPIRelay(t, opts)
+				fakeTargets(t, r)
+				h = r.APIHandler()
+				require.Len(t, r.Targets(), 2)
+				assert.Equal(t, []string{"one.example"}, wantedHosts(r), "the second target is held back")
+				require.Equal(t, http.StatusNoContent,
+					call(t, h, http.MethodDelete, pathTargets+"/"+r.Targets()[0].ID, adminSecret, "").Code)
+				saved = savedTargets(t, r)
+				require.Len(t, saved, 1)
+				require.NotNil(t, saved[0].FailingSince)
+				assert.Equal(t, old, *saved[0].FailingSince)
+				assert.Equal(t, tt.paused, saved[0].Paused)
+
+				require.Equal(t, http.StatusOK,
+					call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://two.example/"}`).Code)
+				saved = savedTargets(t, r)
+				require.Len(t, saved, 1)
+				assert.Equal(t, tt.paused, saved[0].Paused)
+				if tt.recovered {
+					assert.Nil(t, saved[0].FailingSince, "the failure count starts anew")
+				} else {
+					require.NotNil(t, saved[0].FailingSince)
+					assert.Equal(t, old, *saved[0].FailingSince, "the old failure count is kept")
+				}
+				tg := r.registrations(false)[0].target
+				tg.mu.Lock()
+				failingSince := tg.failingSince
+				tg.mu.Unlock()
+				assert.Equal(t, tt.recovered, failingSince.IsZero())
+
+				if tt.recovered && !tt.paused {
+					r.send = func(context.Context, *target, *forward) outcome {
+						return outcome{kind: refused, reason: "HTTP 400"}
+					}
+					require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "second", 1))))
+					synctest.Wait()
+					require.Len(t, r.Targets(), 1, "a new failure does not remove the target")
+					saved = savedTargets(t, r)
+					require.NotNil(t, saved[0].FailingSince)
+					assert.Equal(t, time.Now().Unix(), *saved[0].FailingSince)
+					assert.NotEqual(t, old, *saved[0].FailingSince)
+				}
+			})
+		})
+	}
+}
+
+// The answer of registering a held-back target again says that it is live,
+// not paused as it was while held back.
+func TestHeldBackTargetRegisteredAgainIsNotPausedInTheAnswer(t *testing.T) {
+	opts := APIOptions{
+		AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json"), MaxTargets: 2,
+	}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	h := r.APIHandler()
+	for _, url := range []string{"https://one.example/", "https://two.example/"} {
+		require.Equal(t, http.StatusOK,
+			call(t, h, http.MethodPost, pathTargets, adminSecret, `{"url":"`+url+`"}`).Code)
+	}
+	opts.MaxTargets = 1
+	r = newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	h = r.APIHandler()
+	require.Len(t, r.Targets(), 2)
+	assert.Equal(t, []string{"one.example"}, wantedHosts(r), "two.example is held back")
+	require.Equal(t, http.StatusNoContent,
+		call(t, h, http.MethodDelete, pathTargets+"/"+r.Targets()[0].ID, adminSecret, "").Code)
+
+	var answer struct {
+		URL    string `json:"url"`
+		Paused bool   `json:"paused"`
+	}
+	rec := call(t, h, http.MethodPost, pathTargets, adminSecret, `{"url":"https://two.example/"}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &answer))
+	assert.Equal(t, "https://two.example/", answer.URL)
+	assert.False(t, answer.Paused, "the answer says the target is live")
+	assert.Equal(t, []string{"two.example"}, wantedHosts(r))
 }
