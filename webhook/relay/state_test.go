@@ -22,6 +22,7 @@ func stateRelay(t *testing.T, path string, errs *[]error) (*Relay, error) {
 	var mu sync.Mutex
 
 	return New(Options{
+		AnyAccount: true,
 		OnError: func(err error) {
 			mu.Lock()
 			defer mu.Unlock()

@@ -11,8 +11,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 // stateVersion is the version of the state file's format, which is
@@ -20,10 +23,12 @@ import (
 const stateVersion = 1
 
 // stateFile is the content of APIOptions.StateFile. A key is stored as
-// its SHA-256, never itself.
+// its SHA-256, never itself; a target with its full URL. Targets from code
+// are not in it.
 type stateFile struct {
-	Version int        `json:"version"`
-	Keys    []stateKey `json:"keys"`
+	Version int            `json:"version"`
+	Keys    []stateKey     `json:"keys"`
+	Targets []storedTarget `json:"targets,omitempty"`
 }
 
 type stateKey struct {
@@ -93,52 +98,55 @@ func removeStaleTemps(path string) {
 	}
 }
 
-// loadState reads the keys from path. A file that does not exist is an
-// empty state. A file others may read or write is made 0600.
-func loadState(path string) (map[string]*apiKey, error) {
+// loadState reads the keys and the targets registered over HTTP from path.
+// A file that does not exist is an empty state. A file others may read or
+// write is made 0600.
+func loadState(path string) (map[string]*apiKey, []storedTarget, error) {
 	removeStaleTemps(path)
 	keys := make(map[string]*apiKey)
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
 		if err := os.Chmod(path, 0o600); err != nil {
-			return nil, fileError(err)
+			return nil, nil, fileError(err)
 		}
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return keys, nil
+		return keys, nil, nil
 	}
 	if err != nil {
-		return nil, fileError(err)
+		return nil, nil, fileError(err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var st stateFile
 	if err := dec.Decode(&st); err != nil {
 		// The decoder's error may quote the file: only its kind is kept.
-		return nil, fmt.Errorf("%w: it cannot be read as JSON of this version", errState)
+		return nil, nil, fmt.Errorf("%w: it cannot be read as JSON of this version", errState)
 	}
 	if st.Version != stateVersion {
-		return nil, fmt.Errorf("%w: version %d is not %d", errState, st.Version, stateVersion)
+		return nil, nil, fmt.Errorf("%w: version %d is not %d", errState, st.Version, stateVersion)
 	}
 	for i, sk := range st.Keys {
 		k, err := sk.key()
 		if err != nil {
-			return nil, fmt.Errorf("%w: key %d: %w", errState, i, err)
+			return nil, nil, fmt.Errorf("%w: key %d: %w", errState, i, err)
 		}
 		if keys[k.id] != nil {
-			return nil, fmt.Errorf("%w: key %d: the id appears twice", errState, i)
+			return nil, nil, fmt.Errorf("%w: key %d: the id appears twice", errState, i)
 		}
 		keys[k.id] = k
 	}
 	now := time.Now()
 	for id, k := range keys {
-		// Expired keys are revoked; the file loses them at its next write.
+		// Expired keys are revoked, and their targets with them; the file
+		// loses them at its next write.
 		if k.expired(now) {
 			delete(keys, id)
+			st.Targets = slices.DeleteFunc(st.Targets, func(t storedTarget) bool { return t.Owner == id })
 		}
 	}
 
-	return keys, nil
+	return keys, st.Targets, nil
 }
 
 func (sk *stateKey) key() (*apiKey, error) {
@@ -171,11 +179,14 @@ func (sk *stateKey) key() (*apiKey, error) {
 	return k, nil
 }
 
-// lockChanges waits until no other change of the keys is in progress, or
-// until ctx ends. A change holds the lock until the state file has it:
-// changes cannot build on one that then fails, and the file always gets
-// them in order. Checks of a key do not take it, so a slow disk holds up
-// other changes only.
+// lockChanges waits until no other change of the keys or targets is in
+// progress, or until ctx ends. A change holds the lock until the state
+// file has it: changes cannot build on one that then fails, and the file
+// always gets them in order. Checks of a key do not take it, so a slow
+// disk holds up other changes only.
+//
+// A change somebody asked for takes the lock with startChange; without it
+// is the relay's own work, which Shutdown waits for anyway.
 func (a *api) lockChanges(ctx context.Context) error {
 	select {
 	case a.changing <- struct{}{}:
@@ -183,6 +194,29 @@ func (a *api) lockChanges(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// startChange is lockChanges for a change asked for over HTTP or in Go. It
+// refuses with webhook.ErrShuttingDown once Shutdown was called: the state
+// file may be the next process's by then. Shutdown waits for a change that
+// has the lock already.
+func (a *api) startChange(ctx context.Context) error {
+	if err := a.lockChanges(ctx); err != nil {
+		return err
+	}
+	if a.stopping() {
+		a.unlockChanges()
+
+		return webhook.ErrShuttingDown
+	}
+
+	return nil
+}
+
+// waitForChange waits until the change in progress, if any, has ended.
+func (a *api) waitForChange() {
+	a.changing <- struct{}{}
+	<-a.changing
 }
 
 // unlockChanges ends the change and then reports its warnings: OnError
@@ -196,11 +230,12 @@ func (a *api) unlockChanges() {
 	}
 }
 
-// save writes the keys the relay holds to the state file; changing is
-// held. With changed, the file gets it in place of the key with its id,
-// or as a new one: the caller puts it in memory only once it is saved. An
-// error means that the file is as it was.
-func (a *api) save(changed *apiKey) error {
+// save writes the keys the relay holds, and targets, to the state file;
+// changing is held. With changed, the file gets it in place of the key
+// with its id, or as a new one. The caller puts a changed key or list of
+// targets in memory only once it is saved. An error means that the file is
+// as it was.
+func (a *api) save(changed *apiKey, targets []registration) error {
 	a.mu.RLock()
 	keys := make([]stateKey, 0, len(a.keys)+1)
 	for id, k := range a.keys {
@@ -216,12 +251,22 @@ func (a *api) save(changed *apiKey) error {
 			revoked = append(revoked, id)
 		}
 	}
+	// The targets of the keys written above, and those without a key.
+	// A target from code is not saved.
+	stored := make([]storedTarget, 0, len(targets))
+	for _, g := range targets {
+		ofKey := validKeyID(g.owner)
+		if g.owner != ownerStatic &&
+			(!ofKey || a.keys[g.owner] != nil || (changed != nil && g.owner == changed.id)) {
+			stored = append(stored, g.stored())
+		}
+	}
 	a.mu.RUnlock()
 	if changed != nil {
 		keys = append(keys, changed.stored())
 	}
 	if a.stateFile != "" {
-		data, err := json.MarshalIndent(stateFile{Version: stateVersion, Keys: keys}, "", "  ")
+		data, err := json.MarshalIndent(stateFile{Version: stateVersion, Keys: keys, Targets: stored}, "", "  ")
 		if err != nil {
 			return fmt.Errorf("%w: %w", errState, err)
 		}
@@ -236,6 +281,7 @@ func (a *api) save(changed *apiKey) error {
 	a.mu.Lock()
 	for _, id := range revoked {
 		delete(a.revoked, id)
+		a.forgetTargets(id)
 	}
 	a.mu.Unlock()
 

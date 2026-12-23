@@ -368,6 +368,17 @@ func (c Client) StatementPacing() time.Duration {
 // whose endpoint is not safe to repeat sends its request once and says
 // so in its godoc. Context cancellation exits immediately.
 //
+// Below this loop net/http's transport may repeat a request by itself.
+// Do stops that for a POST or PATCH that, once the request hooks have
+// run, has neither an Idempotency-Key nor an X-Idempotency-Key header
+// and is sent without [WithUnsafeRetries]. With a body, such a request
+// reaches the transport with a nil GetBody; without one, its context
+// carries an [net/http/httptrace.ClientTrace], and a stopped repeat is
+// an error that is not [context.Canceled]. The two layers do not decide
+// alike in two cases: with only an X-Idempotency-Key, or with a key set
+// by a request hook, this loop sends the request once, while the
+// transport may still repeat it.
+//
 // The method is exported so sub-packages (bank, personal, corporate,
 // business, acquiring) share one HTTP plumbing (retry, base-URL
 // resolution, error mapping) instead of reimplementing it. Pass an
@@ -478,6 +489,14 @@ func (c Client) shouldRetry(req *http.Request) bool {
 	}
 }
 
+// keylessPost reports whether req is a POST or PATCH that has no
+// idempotency key. Both spellings of the key count, because net/http
+// honors both.
+func keylessPost(req *http.Request) bool {
+	return (req.Method == http.MethodPost || req.Method == http.MethodPatch) &&
+		req.Header.Get("Idempotency-Key") == "" && req.Header.Get("X-Idempotency-Key") == ""
+}
+
 // attempt sends req once. route is the request URL without the base
 // URL's path prefix.
 func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
@@ -504,14 +523,25 @@ func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatu
 			slog.String("url", withoutQuery(req.URL)))
 	}
 
-	// The mark stops this client's retries; the transport has its own,
-	// which resends a GET after a broken reused connection.
-	if noretry.Is(req.Context()) {
+	// net/http's transport has retries of its own below this client's.
+	// Checked here, after the hooks, because they may set the key.
+	send := req
+	marked, keyless := noretry.Is(req.Context()), keylessPost(req)
+	switch hasBody := req.Body != nil && req.Body != http.NoBody; {
+	case !marked && (c.unsafeRetries || !keyless):
+		// The transport may repeat it.
+	case hasBody || !keyless:
 		noretry.DisableReplay(req)
+	default:
+		guarded, cancel := noretry.Guard(req)
+		// Deferred before the response body is closed, so it runs after.
+		defer cancel()
+		send = guarded
 	}
 
 	start := time.Now()
-	resp, rawErr := c.http.Do(req)
+	resp, rawErr := c.http.Do(send)
+	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)
 	err := redactError(rawErr, req.URL)
 
