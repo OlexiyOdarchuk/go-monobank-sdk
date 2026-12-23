@@ -203,9 +203,11 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 // The exception is "expired": it is sent only for a hold that was not
 // finalized in time (a "processing" webhook comes first) and for an
 // unpaid invoice created with SaveCardData, up to 30 seconds late. For
-// any other unpaid invoice no webhook arrives, so poll the status. This
-// function does not filter by status: an "expired" body decodes like
-// any other.
+// any other unpaid invoice no webhook arrives, so poll the status. The
+// spec describes these two cases only for invoice/create; for
+// payment-direct and wallet/payment it still says that no "expired"
+// webhook is sent. This function does not filter by status: an
+// "expired" body decodes like any other.
 //
 // Delivery order is not guaranteed: a success webhook may arrive
 // before the processing one. The docs advise relying on modifiedDate —
