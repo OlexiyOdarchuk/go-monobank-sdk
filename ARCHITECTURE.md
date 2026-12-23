@@ -404,8 +404,9 @@ The SDK starts goroutines in three packages, at six `go` statements.
   schedules deliveries and waits for retries, up to 600 s per wait. It exits on
   cancellation or when no attempts are in flight and the queue is empty or holds
   only retries due after the shutdown deadline. A target with nothing queued or in
-  flight has no goroutines, so an idle relay has none; the next delivery starts a
-  worker again.
+  flight has no goroutines, so an idle relay has none of its own; the next delivery
+  starts a worker again. Idle keep-alive connections of its HTTP client have
+  `net/http` goroutines of their own until `Shutdown` closes them.
 - `Relay.run` starts an `attempt` for each due delivery, up to four in flight per
   target. Each makes one POST with a 5 s timeout and exits after recording delivery,
   requeueing the job or reporting a drop.
@@ -418,9 +419,10 @@ reading from its stop check through its last enqueue. A delivery is either queue
 before draining starts or refused with 503. If the shutdown context ends first,
 the relay cancels in-flight attempts and still waits for the workers and attempts
 to exit. It closes idle HTTP connections and counts unsent jobs as dropped. When
-`Shutdown` returns, no goroutine of the relay is left. The one exception is a
-concurrent call: a second `Shutdown` whose own context ends while it waits for the
-first returns at once with that error.
+`Shutdown` returns, no goroutine of the relay is left (nor an idle connection of
+its HTTP client). The one exception is a concurrent call: a second `Shutdown`
+whose own context ends while it waits for the first returns at once with that
+error.
 
 `OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job,
 or a retry that overflows the full queue), `Forward` (a full queue, client-info that

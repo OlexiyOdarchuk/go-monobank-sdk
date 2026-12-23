@@ -99,13 +99,15 @@
 //
 // A relay starts goroutines: a target with deliveries queued or due has
 // one goroutine that sends them, and one more per delivery in flight; a
-// target with nothing to send has none, so an idle relay has none.
-// [Relay.Shutdown] stops them: from then on the handler answers every
-// POST 503, so the bank delivers it again later, and the queued
-// deliveries get until the context's deadline. When it returns, none is
-// left. http.Server.Shutdown does not wait for them; call Relay.Shutdown
-// first. OnError runs on the goroutine that met the problem, so one that
-// blocks in a delivery keeps Shutdown waiting past its context.
+// target with nothing to send has none, so an idle relay has none of its
+// own (the idle keep-alive connections of its HTTP client have net/http
+// goroutines until Shutdown closes them). [Relay.Shutdown] stops them:
+// from then on the handler answers every POST 503, so the bank delivers
+// it again later, and the queued deliveries get until the context's
+// deadline. When it returns, none is left. http.Server.Shutdown does not
+// wait for them; call Relay.Shutdown first. OnError runs on the goroutine
+// that met the problem, so one that blocks in a delivery keeps Shutdown
+// waiting past its context.
 //
 // Two other parts of the SDK start goroutines of their own, not related
 // to a relay: the key cache of the webhook handlers (each fetch is given
