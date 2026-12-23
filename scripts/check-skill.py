@@ -10,7 +10,8 @@ What it checks:
     `pkg.Name` or `pkg.Name.Method` compiles. pkg is a lowercase package
     directly under the module root, or `monobank`, the root package. `pkg.Name`
     is a function, variable, constant or type; `pkg.Name.Method` is a method of
-    Name, pointer receivers included, so a field is reported as missing.
+    Name, pointer receivers included. A field, or a method of an interface
+    type such as `acquiring.API`, is reported as missing.
 
 What it does not check:
   * Parameter lists, signatures, arguments or results. A span with a
