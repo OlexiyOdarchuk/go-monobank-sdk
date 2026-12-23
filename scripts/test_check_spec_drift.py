@@ -120,6 +120,51 @@ class SpecDriftTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
 
 
+class RedocTest(unittest.TestCase):
+    def test_all_wrappers_produce_the_same_digest(self):
+        spec = {"openapi": "3.0.3", "info": {"version": "v1"}, "paths": {"/a": {}}}
+        doc = json.dumps(spec)
+        state = json.dumps({"spec": {"data": spec}})
+        with mock.patch.object(drift, "fetch", return_value=doc.encode()):
+            expected = drift.digest("corporate")
+        for assignment in (
+            f"window.__SPEC__={doc}",
+            f"window.__SPEC__ = \n {doc}",
+            f"window.__redoc_definition = {doc}",
+            f"window.__redoc_state = {state}",
+        ):
+            page = f"<script>{assignment}; init({{}});</script>".encode()
+            with self.subTest(assignment=assignment), mock.patch.object(drift, "fetch", return_value=page):
+                self.assertEqual(drift.digest("personal"), expected)
+
+    def test_broken_assignment_does_not_pick_up_the_next_object(self):
+        for value in ("null", "{}", "[]", "invalid", '{"openapi":'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                drift.redoc_spec(f'window.__SPEC__={value}; other={{"openapi":"3.0.3"}}')
+
+
+    def test_spec_assignment_must_hold_an_openapi_string(self):
+        # A document whose "openapi" is not a string is not an OpenAPI
+        # document, and it must not fall through to the other wrappers.
+        for value in ('{"openapi":3}', '{"openapi":null}', '{"openapi":["3.0.3"]}', '{"info":{}}'):
+            page = f'window.__SPEC__={value}; window.__redoc_definition={{"openapi":"3.0.3"}}'
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                drift.redoc_spec(page)
+
+    def test_only_the_window_spec_assignment_counts(self):
+        real = {"openapi": "3.0.3", "info": {"version": "real"}}
+        other = {"openapi": "3.0.3", "info": {"version": "other"}}
+        # None of these is window.__SPEC__: another object, a longer
+        # identifier that ends in "window", and a character in place of the dot.
+        decoys = ("self.__SPEC__", "mywindow.__SPEC__", "windowX__SPEC__", "window__SPEC__")
+        for decoy in decoys:
+            with self.subTest(decoy=decoy):
+                with self.assertRaises(ValueError):
+                    drift.redoc_spec(f"{decoy} = {json.dumps(other)};")
+                page = f"{decoy} = {json.dumps(other)}; window.__SPEC__ = {json.dumps(real)};"
+                self.assertEqual(drift.redoc_spec(page), real)
+
+
 class DigestTest(unittest.TestCase):
     def digest(self, body: bytes) -> tuple[str, str]:
         with (
