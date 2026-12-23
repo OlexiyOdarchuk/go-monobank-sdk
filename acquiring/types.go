@@ -199,7 +199,9 @@ type MerchantPaymInfo struct {
 //     moving funds. Amount must be 0 and SaveCardData.SaveCard must be
 //     true.
 //
-// /wallet/payment accepts only debit and hold.
+// /payment-direct and /wallet/payment accept only debit and hold:
+// [Client.PaymentDirect] and [Client.WalletPayment] refuse verification
+// with [ErrInvalidPaymentType].
 type PaymentType string
 
 // Possible PaymentType values.
@@ -625,7 +627,8 @@ type PaymentDirectRequest struct {
 	MerchantPaymInfo *MerchantPaymInfo `json:"merchantPaymInfo,omitempty"`
 	WebHookURL       string            `json:"webHookUrl,omitempty"`
 	// PaymentType is debit (the default) or hold. The docs list no
-	// verification for this endpoint.
+	// verification for this endpoint, so the SDK refuses it with
+	// [ErrInvalidPaymentType].
 	PaymentType  PaymentType   `json:"paymentType,omitempty"`
 	SaveCardData *SaveCardData `json:"saveCardData,omitempty"`
 	// RedirectURL is where the client is sent after the payment. The
@@ -896,7 +899,9 @@ type WalletPaymentRequest struct {
 	// rejects the request when it is absent.
 	InitiationKind   InitiationKind    `json:"initiationKind"`
 	MerchantPaymInfo *MerchantPaymInfo `json:"merchantPaymInfo,omitempty"`
-	PaymentType      PaymentType       `json:"paymentType,omitempty"`
+	// PaymentType is debit (the default) or hold; the SDK refuses
+	// verification with [ErrInvalidPaymentType].
+	PaymentType PaymentType `json:"paymentType,omitempty"`
 	// GToken is the Google Pay payment token, passed as the stringified
 	// JSON Google returns (the guide's example: "gToken":
 	// "{\"signature\":…}"). Documented only in the Google Pay guide,

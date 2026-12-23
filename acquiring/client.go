@@ -107,6 +107,8 @@ import (
 // Other body fields are mostly left to the bank to validate. The
 // exceptions are amounts and periods that would change what the bank
 // does: see [ErrInvalidAmount] and [ErrInvalidPeriod].
+// [Client.PaymentDirect] and [Client.WalletPayment] also refuse a payment
+// type they do not take: see [ErrInvalidPaymentType].
 var ErrEmptyID = errors.New("acquiring: empty identifier")
 
 // BaseURL is the acquiring API host. Override via

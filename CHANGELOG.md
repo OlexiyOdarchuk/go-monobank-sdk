@@ -213,6 +213,16 @@
   повертають `acquiring.ErrInvalidAmount` і нічого не надсилають: документація не
   надає нулю на цих endpoint-ах жодного змісту. `SubscriptionEdit` відкидає відʼємний
   `RefundAmount`; нуль, як і раніше, не потрапляє в запит і означає «без повернення».
+- **Увага: `PaymentDirect` і `WalletPayment` не надсилають `PaymentVerification`
+  (#304).** Специфікація v2412 приймає для `paymentType` на `payment-direct` і
+  `wallet/payment` лише `debit` чи `hold`. Тепер `PaymentType` зі значенням
+  `PaymentVerification` повертає нову помилку `acquiring.ErrInvalidPaymentType` до
+  створення запиту й нічого не надсилає; помилка містить назву поля й значення, а
+  `errors.Is` працює. Це нова експортована назва, додавання до публічного API; решта
+  значень, зокрема порожнє й невідоме SDK, надсилаються без змін, бо банк може
+  додати нові. Хто передавав `PaymentVerification` в ці виклики, замість відповіді
+  банку тепер отримує `ErrInvalidPaymentType`. Для перевірки картки є
+  `CreateInvoice` з `PaymentVerification`. Інтерфейс `acquiring.API` не змінився.
 - **Несумісна зміна для власних реалізацій `corporate.API` (#164).**
   До клієнта й інтерфейсу додано `RenameCancel(ctx)` для скасування запиту
   на зміну назви компанії. Оновіть власні реалізації та моки. Запит
