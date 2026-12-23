@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -81,6 +82,7 @@ func TestPaymentAmounts(t *testing.T) {
 	client := personal.New("test-token", srv.Option())
 	_, err := client.CreatePayment(t.Context(), req)
 	require.NoError(t, err)
+	refusing := personal.New("test-token", nothingSent(t))
 	for _, tc := range []struct {
 		amount money.Money
 		code   currency.Code
@@ -91,7 +93,7 @@ func TestPaymentAmounts(t *testing.T) {
 		{money.New(100, currency.UAH), currency.USD},
 	} {
 		req.Amount, req.Currency = tc.amount, tc.code
-		_, err = client.CreatePayment(t.Context(), req)
+		_, err = refusing.CreatePayment(t.Context(), req)
 		require.ErrorIs(t, err, personal.ErrInvalidPaymentAmount)
 	}
 }
@@ -134,7 +136,24 @@ func TestPaymentCallbackJSON(t *testing.T) {
 	require.Len(t, got.Legs, 1)
 	assert.Equal(t, personal.PaymentLegState("new"), got.Legs[0].Status)
 	assert.Equal(t, money.New(1, currency.USD), got.Legs[0].Amount)
-	require.Error(t, json.Unmarshal([]byte(`{"amount":1.25}`), &got))
+
+	// A field the caller can do without never fails the decode.
+	require.NoError(t, json.Unmarshal([]byte(`{"paymentId":"001","status":"success","externalId":1,"amount":1.25,"ccy":980,
+ "purpose":[],"receiver":"x","legs":[{"maskedPan":1,"amount":"9","status":"success"},"x",{"amount":5,"status":null}],
+ "expiresAt":"soon","modified":null}`), &got))
+	assert.Equal(t, personal.PaymentStatus{
+		PaymentID: "001", Status: personal.PaymentSuccess, Amount: money.New(0, currency.UAH), Currency: currency.UAH,
+		Legs: personal.PaymentLegs{
+			{Amount: money.New(0, currency.UAH), Status: personal.PaymentLegSuccess},
+			{Amount: money.New(0, currency.UAH)},
+			{Amount: money.New(5, currency.UAH)},
+		},
+	}, got)
+	require.NoError(t, json.Unmarshal([]byte(`{"paymentId":"001","ccy":"x","legs":{}}`), &got))
+	assert.Equal(t, personal.PaymentStatus{PaymentID: "001"}, got)
+	for _, body := range []string{`{"paymentId":1}`, `{"status":1}`, `[]`} {
+		require.Error(t, json.Unmarshal([]byte(body), &got), body)
+	}
 }
 
 func TestPaymentErrors(t *testing.T) {
@@ -195,25 +214,153 @@ func TestPaymentRedaction(t *testing.T) {
 	}
 }
 
-// Both handlers write the legs as a group keyed by index; without
-// LogValue on the slice slog would print the card masks.
-func TestPaymentLegs_LogValueUnderEveryHandler(t *testing.T) {
-	legs := personal.PaymentLegs{
-		{MaskedPAN: "444111******1111", Status: personal.PaymentLegSuccess},
-		{MaskedPAN: "444111******2222", Status: personal.PaymentLegFailed},
-	}
-	var buf bytes.Buffer
-	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "v", legs)
-	var rec struct {
-		V map[string]map[string]string `json:"v"`
-	}
-	require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), buf.String())
-	assert.Equal(t, map[string]map[string]string{"0": {"status": "success"}, "1": {"status": "failed"}}, rec.V)
+// nothingSent points a client at a server that fails the test on any
+// request.
+func nothingSent(t *testing.T) monobank.Option {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("a request was sent: %s %s", r.Method, r.URL.Path)
+	}))
+	t.Cleanup(srv.Close)
 
-	buf.Reset()
-	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "v", legs)
-	assert.Contains(t, buf.String(), "v.0.status=success v.1.status=failed")
-	assert.NotContains(t, buf.String(), "444111")
+	return monobank.WithBaseURL(srv.URL)
+}
+
+func TestCreatePayment_externalIDLength(t *testing.T) {
+	req := paymentRequest()
+	// The limit counts characters, not bytes.
+	req.ExternalID = strings.Repeat("ї", 50)
+	s := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.JSON(`{"paymentId":"001"}`))
+	_, err := personal.New("test-token", s.Option()).CreatePayment(t.Context(), req)
+	require.NoError(t, err)
+
+	req.ExternalID += "x"
+	_, err = personal.New("test-token", nothingSent(t)).CreatePayment(t.Context(), req)
+	require.ErrorIs(t, err, personal.ErrInvalidExternalID)
+	assert.NotContains(t, err.Error(), req.ExternalID)
+}
+
+func TestCreatePayment_callbackURL(t *testing.T) {
+	const base = "https://example.test/s3cret"
+	longest := base + strings.Repeat("a", 2000-len(base))
+	req := paymentRequest()
+	s := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.JSON(`{"paymentId":"001"}`))
+	accepting := personal.New("test-token", s.Option())
+	for _, address := range []string{"", base, longest, "http://localhost:8080/s3cret", "http://127.0.0.1/s3cret"} {
+		req.CallbackURL = address
+		_, err := accepting.CreatePayment(t.Context(), req)
+		require.NoError(t, err, address)
+	}
+
+	refusing := personal.New("test-token", nothingSent(t))
+	for _, tc := range []struct {
+		name, address string
+		want          error
+	}{
+		{"http", "http://example.test/s3cret", personal.ErrInsecureCallback},
+		{"other scheme", "ftp://example.test/s3cret", personal.ErrInvalidCallback},
+		{"relative", "/s3cret", personal.ErrInvalidCallback},
+		{"unparsable", base + "%zz", personal.ErrInvalidCallback},
+		{"userinfo", "https://s3cret@example.test/", personal.ErrInvalidCallback},
+		{"fragment", base + "#x", personal.ErrInvalidCallback},
+		{"too long", longest + "a", personal.ErrInvalidCallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := paymentRequest()
+			req.CallbackURL = tc.address
+			_, err := refusing.CreatePayment(t.Context(), req)
+			require.ErrorIs(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "s3cret")
+			assert.NotContains(t, err.Error(), "example.test")
+		})
+	}
+}
+
+func TestPayment_emptyID(t *testing.T) {
+	c := personal.New("test-token", nothingSent(t))
+	_, err := c.PaymentStatus(t.Context(), "")
+	require.ErrorIs(t, err, personal.ErrEmptyID)
+	_, err = c.CancelPayment(t.Context(), "")
+	require.ErrorIs(t, err, personal.ErrEmptyID)
+}
+
+// A {} answer to status and cancel is a zero PaymentStatus, as the godoc
+// says.
+func TestPayment_emptyObject(t *testing.T) {
+	s := monobanktest.NewServer(t).WithPaymentStatus(monobanktest.JSON(`{}`)).WithPaymentCancel(monobanktest.JSON(`{}`))
+	c := personal.New("test-token", s.Option())
+	got, err := c.PaymentStatus(t.Context(), "001")
+	require.NoError(t, err)
+	assert.Equal(t, personal.PaymentStatus{}, *got)
+	got, err = c.CancelPayment(t.Context(), "001")
+	require.NoError(t, err)
+	assert.Equal(t, personal.PaymentStatus{}, *got)
+}
+
+// Once the bank has created the payment, a field that is not what the
+// spec says must not cost the caller the payment ID.
+func TestCreatePayment_malformedOptionalFields(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want personal.PaymentCreateResponse
+	}{
+		"wrong types": {`{"paymentId":"001","status":"awaiting_confirmation","expiresAt":1765792980,"payer":"x","receiver":[]}`,
+			personal.PaymentCreateResponse{}},
+		"null": {`{"paymentId":"001","status":"awaiting_confirmation","expiresAt":null,"payer":null,"receiver":null}`,
+			personal.PaymentCreateResponse{}},
+		"inside objects": {`{"paymentId":"001","status":"awaiting_confirmation","expiresAt":"soon",
+ "payer":{"maskedPan":4,"type":"iron"},"receiver":{"maskedName":{}}}`,
+			personal.PaymentCreateResponse{Payer: personal.PaymentPayer{Type: personal.PaymentCardIron}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.JSON(tc.body))
+			got, err := personal.New("test-token", s.Option()).CreatePayment(t.Context(), paymentRequest())
+			require.NoError(t, err)
+			tc.want.PaymentID, tc.want.Status = "001", personal.PaymentAwaitingConfirmation
+			assert.Equal(t, tc.want, *got)
+		})
+	}
+}
+
+// A 200 the SDK cannot take a payment ID from is an error that says the
+// payment may exist.
+func TestCreatePayment_undecodableAnswer(t *testing.T) {
+	const unknown = "outcome is unknown"
+	for name, tc := range map[string]struct {
+		body string
+		want error
+	}{
+		"not JSON":         {`<html>`, nil},
+		"not an object":    {`[]`, nil},
+		"cut short":        {`{"paymentId":"0`, nil},
+		"no paymentId":     {`{"status":"awaiting_confirmation"}`, nil},
+		"numeric ID":       {`{"paymentId":1}`, nil},
+		"empty":            {``, monobank.ErrEmptyResponse},
+		"over the limit":   {`{"paymentId":"` + strings.Repeat("0", 200) + `"}`, monobank.ErrResponseTooLarge},
+		"connection broke": {`{"paymentId":`, io.ErrUnexpectedEOF},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.ResponderFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if name == "connection broke" {
+					w.Header().Set("Content-Length", "100")
+				}
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			c := personal.New("test-token", s.Option(), monobank.WithMaxResponseSize(100))
+			got, err := c.CreatePayment(t.Context(), paymentRequest())
+			assert.Nil(t, got)
+			require.ErrorContains(t, err, unknown)
+			if tc.want != nil {
+				assert.ErrorIs(t, err, tc.want)
+			}
+		})
+	}
+
+	// A refusal is a known outcome.
+	s := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.Error(http.StatusBadRequest, "duplicate externalId"))
+	_, err := personal.New("test-token", s.Option()).CreatePayment(t.Context(), paymentRequest())
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), unknown)
 }
 
 // The wire strings are copied from the spec's enums.
@@ -254,4 +401,25 @@ func TestPaymentConstants(t *testing.T) {
 	} {
 		assert.Equal(t, want, string(got))
 	}
+}
+
+// Both handlers write the legs as a group keyed by index; without
+// LogValue on the slice slog would print the card masks.
+func TestPaymentLegs_LogValueUnderEveryHandler(t *testing.T) {
+	legs := personal.PaymentLegs{
+		{MaskedPAN: "444111******1111", Status: personal.PaymentLegSuccess},
+		{MaskedPAN: "444111******2222", Status: personal.PaymentLegFailed},
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "v", legs)
+	var rec struct {
+		V map[string]map[string]string `json:"v"`
+	}
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), buf.String())
+	assert.Equal(t, map[string]map[string]string{"0": {"status": "success"}, "1": {"status": "failed"}}, rec.V)
+
+	buf.Reset()
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "v", legs)
+	assert.Contains(t, buf.String(), "v.0.status=success v.1.status=failed")
+	assert.NotContains(t, buf.String(), "444111")
 }
