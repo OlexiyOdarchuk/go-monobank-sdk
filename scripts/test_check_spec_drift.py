@@ -444,7 +444,9 @@ class SourceEndTest(unittest.TestCase):
         self.check("{a:`}`}")
         self.check("{a:`\\`}`}")
         self.check("{a:`$}`}")
+        self.check("{a:`$}`}x", 8)
         self.check("{a:`${1}`}")
+        self.check("{a:`${1}`}x", 10)
         self.check("{a:`${{b:1}.b}x`,c:2}")
 
     def test_a_template_in_a_substitution_of_a_template(self):
@@ -669,14 +671,19 @@ class BundleSpecTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mentions"):
             drift.bundle_spec([bundle_js("5e3", acquiring_js(), literal)], *ACQUIRING_SELECTOR)
 
+    def escaped_acquiring_js(self) -> str:
+        """The Acquiring spec with its title and the path written with escapes."""
+        text = (acquiring_js().replace('"Acquiring"', '"\\u0041cquiring"')
+                .replace('"/api/merchant/invoice/create"', '"/api/merchant/invoice/\\u0063reate"'))
+        self.assertNotIn('"Acquiring"', text)
+        self.assertNotIn('"/api/merchant/invoice/create"', text)
+        return text
+
     def test_the_scan_resumes_after_the_start_of_an_unreadable_literal(self):
         # A spec assigned inside a literal that cannot be read is found. The
         # title and the path are written with escapes, which the mention rule
         # does not see (documented), so the outer literal is not an error.
-        inner = (acquiring_js().replace('"Acquiring"', '"\\u0041cquiring"')
-                 .replace('"/api/merchant/invoice/create"', '"/api/merchant/invoice/\\u0063reate"'))
-        self.assertNotIn('"Acquiring"', inner)
-        outer = "u={a:compute(),s:" + inner + "}"
+        outer = "u={a:compute(),s:" + self.escaped_acquiring_js() + "}"
         self.assertEqual(drift.bundle_spec(["var " + outer], *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
 
     def unreadable_literals(self, count: int) -> list[str]:
@@ -716,15 +723,41 @@ class BundleSpecTest(unittest.TestCase):
     # The reader has limits that leave a newer copy unseen, so an older
     # readable copy is returned. They are listed in the header of the script;
     # these tests pin what the header says.
-    def test_documented_limit_a_bracket_in_a_regular_expression_counts(self):
-        literal = 'u={a:compute(),r:/[}]/,info:{title:"Acquiring"}}'
-        files = [bundle_js("5e3", acquiring_js(), literal)]
-        self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+    def test_documented_limit_a_regular_expression_can_end_the_measure_too_early(self):
+        # A bracket, a quote or a backtick in a regular expression is read as
+        # code and cuts the literal short, before the title that follows it.
+        for name, literal in (
+            ("bracket", 'u={a:compute(),r:/[}]/,info:{title:"Acquiring"}}'),
+            ("quote", 'u={a:compute(),r:/"/,x:"}",info:{title:"Acquiring"}}'),
+            ("backtick", 'u={a:compute(),r:/`/,x:`}`,info:{title:"Acquiring"}}'),
+        ):
+            with self.subTest(name):
+                files = [bundle_js("5e3", acquiring_js(), literal)]
+                self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_documented_limit_a_regular_expression_can_end_the_measure_too_late(self):
+        # An opening bracket in a regular expression, or a `//` in one (as in
+        # `/a\//`: an escaped slash, then the closing one), is read as code, so
+        # the measure runs on into the copy next to it, whose title counts as
+        # a mention.
+        for name, regex in (("bracket", "/[{]/"), ("double slash", r"/a\//")):
+            literal = "u={a:compute(),r:" + regex + "}"
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "mentions"):
+                drift.bundle_spec([bundle_js("5e3", literal, acquiring_js())], *ACQUIRING_SELECTOR)
 
     def test_documented_limit_a_spec_split_across_variables_is_not_seen(self):
         literal = 'x={openapi:"3.0.3",info:I,paths:Q}'
         files = [bundle_js("5e3", acquiring_js(), literal)]
         self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_documented_limit_escapes_hide_a_copy_that_cannot_be_read_only(self):
+        # A copy that reads is decoded, so its escaped title and path match
+        # as usual, and two different ones are as ambiguous as any two.
+        escaped = self.escaped_acquiring_js()
+        self.assertEqual(drift.bundle_spec(["var " + escaped], *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+        newer = "x=" + escaped.replace("v2412", "v2413")[2:]
+        with self.assertRaisesRegex(ValueError, "more than one"):
+            drift.bundle_spec([bundle_js("5e3", acquiring_js(), newer)], *ACQUIRING_SELECTOR)
 
     def test_documented_limit_spellings_the_mention_rule_does_not_see(self):
         for name, title, path in (

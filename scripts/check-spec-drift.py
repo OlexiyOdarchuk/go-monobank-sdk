@@ -56,19 +56,24 @@ Five kinds of source:
     none today. Each is measured to the end of the file when its brackets never
     close, so the cap keeps the work to that many passes over the file.
 
-    What the reader does not see. Next to another copy that reads, the
-    copy that reads is taken and no error is raised:
+    What the reader does not see. A newer copy that cannot be read is
+    skipped when nothing in it shows as a mention, and then an older copy
+    that reads is taken without a report. That happens with:
 
       * a spec cut into variables (`info:I,paths:Q`, with I and Q defined
-        elsewhere): the candidate cannot be read, and it holds neither the
-        title nor the path in quotes;
+        elsewhere): the candidate holds neither the title nor the path in
+        quotes;
       * a title and a path that are both spelled so that no quoted string
-        equals them: written with escapes (`"Acquirin\\u0067"`), joined from
-        pieces (`"Acqui"+"ring"`), or with something more inside the quotes
-        (`"Acquiring "`). Either one in plain quotes is enough to be seen;
-      * a regular expression literal: a bracket inside one (`/[}]/`)
-        counts when a candidate is measured, so the text it covers can end
-        too early, and a mention after it is missed, or too late.
+        equals them, in a candidate that cannot be read: written with
+        escapes (`"Acquirin\\u0067"`), joined from pieces
+        (`"Acqui"+"ring"`), or with something more inside the quotes
+        (`"Acquiring "`). Either one in plain quotes is enough to be seen.
+        A copy that reads is decoded, so its escapes do not matter;
+      * a regular expression literal: a bracket, quote, backtick or `//`
+        inside one is read as code, so the measured text can end too early
+        (a mention after it is missed, and the older copy is taken) or too
+        late (a mention in a neighbouring copy makes the source
+        unreadable, which is a false error).
 
 Not covered: the static pages of the portal (for example the monopay
 signature example) are not specs and are not hashed. The ReDoc acquiring

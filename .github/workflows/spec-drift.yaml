@@ -19,6 +19,9 @@ permissions:
 jobs:
   spec-drift:
     runs-on: ubuntu-latest
+    # The reader of the portal's script bounds the number of passes over a
+    # file, not the time they take.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: compare published specs against the pinned checksums
