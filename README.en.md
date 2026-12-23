@@ -152,16 +152,20 @@ if err != nil {
 fmt.Println(status.Status)
 ```
 
-If you omit `CallbackURL`, the bank may send the final payment status to
-the token webhook. When using `webhook.Handler` for `StatementItem`
+If you omit `CallbackURL`, the bank sends the final payment status to
+the token webhook if one is set. When using `webhook.Handler` for `StatementItem`
 events, set `CallbackURL` to a separate HTTPS endpoint. The notification
-body follows `personal.PaymentStatus`. Before fulfilling an order, confirm
+body follows `personal.PaymentStatus`; the spec documents no signature for it. Before fulfilling an order, confirm
 the status through `cli.PaymentStatus` with your saved payment ID.
 
 Save `created.PaymentID`. While confirmation is pending, you can call
-`cli.CancelPayment(ctx, created.PaymentID)`. The bank rejects a reused
-`externalId` for 24 hours. For `personal.PaymentPartiallyCompleted`, inspect
+`cli.CancelPayment(ctx, created.PaymentID)`. For `personal.PaymentPartiallyCompleted`, inspect
 `status.Legs` for each card.
+
+`CreatePayment` sends its request once, even with `WithUnsafeRetries`. After a
+timeout, a 5xx or an answer that could not be read, the payment may have been
+created. Repeat the call with the same `ExternalID`: the bank refuses a repeated
+`externalId` for 24 hours, so there will be no second payment.
 
 Use `monobanktest.NewServer(t)` with `WithPaymentCreate`, `WithPaymentStatus`
 and `WithPaymentCancel` to test without real payments. Each accepts a

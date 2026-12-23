@@ -153,16 +153,21 @@ if err != nil {
 fmt.Println(status.Status)
 ```
 
-Якщо `CallbackURL` пропустити, банк може надіслати фінальний статус на
-вебхук токена. Для `webhook.Handler`, що обробляє `StatementItem`, укажіть
+Якщо `CallbackURL` пропустити, банк надішле фінальний статус на вебхук
+токена, якщо він налаштований. Для `webhook.Handler`, що обробляє `StatementItem`, укажіть
 окрему HTTPS-адресу в `CallbackURL`. Тіло сповіщення має формат
-`personal.PaymentStatus`. Перед виконанням замовлення перевірте статус
-через `cli.PaymentStatus` за збереженим ідентифікатором.
+`personal.PaymentStatus`; підпису для нього специфікація не описує. Перед
+виконанням замовлення перевірте статус через `cli.PaymentStatus` за
+збереженим ідентифікатором.
 
 Збережіть `created.PaymentID`. Поки платіж очікує підтвердження, його можна
-скасувати через `cli.CancelPayment(ctx, created.PaymentID)`. Банк відхиляє
-повторний `externalId` протягом 24 годин. За статусу
+скасувати через `cli.CancelPayment(ctx, created.PaymentID)`. За статусу
 `personal.PaymentPartiallyCompleted` перевірте `status.Legs` для кожної картки.
+
+`CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`. Після
+таймауту, 5xx або відповіді, яку не вдалося прочитати, платіж міг бути створений.
+Повторіть виклик із тим самим `ExternalID`: протягом 24 годин банк відхиляє
+повторний `externalId`, тож другого платежу не буде.
 
 Для тестів замість реального платежу використовуйте `monobanktest.NewServer(t)`
 з `WithPaymentCreate`, `WithPaymentStatus` і `WithPaymentCancel`. Кожен метод

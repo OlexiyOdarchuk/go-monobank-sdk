@@ -10,10 +10,15 @@
 ### Added
 
 - **`personal` (#249)** — `CreatePayment`, `PaymentStatus` і `CancelPayment`
-  для платежів з особистої картки, моделі платежу й частин списання та
-  `ErrInvalidPaymentAmount`. **Несумісна зміна інтерфейсу** — власні реалізації
-  й моки `personal.API` мають додати всі три методи. У `monobanktest.Server`
-  додано `WithPaymentCreate`, `WithPaymentStatus` і `WithPaymentCancel`.
+  для платежів з особистої картки, моделі платежу й частин списання (`PaymentLegs`).
+  `CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`; після
+  таймауту, 5xx або нечитабельної відповіді виклик можна повторити з тим самим
+  `ExternalID`. До надсилання перевіряються сума (`ErrInvalidPaymentAmount`), довжина
+  `ExternalID` (`ErrInvalidExternalID`), `CallbackURL` (`ErrInvalidCallback`,
+  `ErrInsecureCallback`) і порожній ідентифікатор платежу (`ErrEmptyID`).
+  **Несумісна зміна інтерфейсу** — власні реалізації й моки `personal.API` мають
+  додати всі три методи. У `monobanktest.Server` додано `WithPaymentCreate`,
+  `WithPaymentStatus` і `WithPaymentCancel`.
 
 - **`webhook/relay`: HTTP API relay, ключі та облікові дані (#182).** Нове поле
   `relay.Options.API` (`relay.APIOptions`) і `Relay.APIHandler()`: `GET /relay/v1/info`,
