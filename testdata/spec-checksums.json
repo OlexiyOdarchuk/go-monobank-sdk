@@ -22,5 +22,13 @@
   "installment": {
     "sha256": "1fc05f5b5d538d0aa37942649802d1ad7b11e38ace44a48caad72772f5f277f9",
     "version": "1 "
+  },
+  "acquiring-portal": {
+    "sha256": "3f5431fb6dc449347897fa32878fde2ef8af1079c5ffa5975351bfa41093b37c",
+    "version": "v2412"
+  },
+  "monobank": {
+    "sha256": "ea10307c638f72e34cabcb0e682643a06ea99e8ac8e32203d2324b13f4608195",
+    "version": "v2303"
   }
 }
