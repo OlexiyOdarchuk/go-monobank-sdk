@@ -4,6 +4,9 @@
 # What works is the token upload from CI (the badge and the number for main).
 # CI uploads one report per module, flagged root, otelmonobank and
 # laravelmonobank.
+# The status blocks were removed, not disabled: if the GitHub App is ever
+# installed, Codecov's default statuses will appear, and this file must be
+# set up then.
 
 # Paths that are not library code. Test files are not in a Go profile.
 ignore:
