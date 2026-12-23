@@ -466,7 +466,8 @@ overlap the later end counts. No `503 BANK_UNAVAILABLE` counts as a failed crede
 Bank calls are bounded by the relay-wide interval for tokens not remembered, and by the
 answer kept and the per-token lock for the others. A bank call in progress does not end
 when the client that asked goes away, only at its own 5 s timeout, so its answer and the
-wait it implies are kept either way; that client's request is then not served. The wait for
+wait it implies are kept either way; a request whose context has ended by then is not
+served. The wait for
 the per-token lock does end with the client, and a client gone before the call starts none.
 The call runs on the goroutine of the request, so `http.Server.Shutdown` may wait for it, and
 `Relay.Shutdown` does not; an answer that comes after `Relay.Shutdown` is not kept.

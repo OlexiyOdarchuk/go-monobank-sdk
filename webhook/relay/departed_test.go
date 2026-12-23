@@ -226,24 +226,83 @@ func TestConcurrentCheckUsesTheAnswerOfADepartedClient(t *testing.T) {
 	}
 }
 
+// Only a token the bank refused counts as a failed credential, whether or
+// not the client that sent it is still there.
+func TestFailedCredentialOfADepartedClient(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		token    string
+		down     int32
+		status   int
+		failures int
+	}{
+		{"accepted", ownerToken, 0, http.StatusServiceUnavailable, 0},
+		{"another account", otherToken, 0, http.StatusForbidden, 1},
+		{"401", ownerToken, http.StatusUnauthorized, http.StatusForbidden, 1},
+		{"403", ownerToken, http.StatusForbidden, http.StatusForbidden, 1},
+		{"429", ownerToken, http.StatusTooManyRequests, http.StatusServiceUnavailable, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fake, release := heldBank()
+				fake.down.Store(tt.down)
+				r := accountRelay(t, fake, nil)
+				p := begin(r, http.MethodGet, "/relay/v1/whoami", tt.token)
+				p.leave()
+				synctest.Wait()
+				close(release)
+				<-p.done
+				assert.Equal(t, tt.status, p.rec.Code)
+				assert.Len(t, failureTimes(r.api, "192.0.2.1"), tt.failures)
+			})
+		})
+	}
+}
+
+// heldOwnerRelay is a relay that reads the owner's clientId before it asks
+// fake about a token; the read ends once read is closed.
+func heldOwnerRelay(t *testing.T, fake *fakeBank, hook func(error)) (r *Relay, read chan struct{}) {
+	t.Helper()
+	read = make(chan struct{})
+	info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
+		<-read
+
+		return &bank.ClientInfo{ID: ownerID}, nil
+	}}
+
+	return newRelay(t, Options{Owner: info, OnError: hook, API: &APIOptions{
+		IngressURL: "https://relay.example/hook",
+		AccountCheck: &AccountCheck{Options: []monobank.Option{
+			monobank.WithHTTPClient(&http.Client{Transport: fake}),
+		}},
+	}}, &attemptLog{answer: answerWith(ok200)}), read
+}
+
+// The answer to a client gone before the call is 503 with the time left of
+// a pause that runs by then, and no failed credential.
+func TestDepartedClientBeforeTheCallGetsThePause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := &fakeBank{}
+		r, read := heldOwnerRelay(t, fake, nil)
+		p := begin(r, http.MethodGet, "/relay/v1/whoami", ownerToken)
+		p.leave()
+		r.api.check.pause(time.Minute, time.Now())
+		close(read)
+		<-p.done
+		assert.Equal(t, http.StatusServiceUnavailable, p.rec.Code)
+		assert.Equal(t, "60", p.rec.Header().Get("Retry-After"))
+		assert.Empty(t, failureTimes(r.api, "192.0.2.1"))
+		assert.Zero(t, fake.calls.Load())
+	})
+}
+
 // A client gone before the bank is asked starts no call: the next check of
 // the token need not wait.
 func TestDepartedClientStartsNoBankCall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		read := make(chan struct{})
-		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
-			<-read
-
-			return &bank.ClientInfo{ID: ownerID}, nil
-		}}
 		fake := &fakeBank{}
 		var log errs
-		r := newRelay(t, Options{Owner: info, OnError: log.add, API: &APIOptions{
-			IngressURL: "https://relay.example/hook",
-			AccountCheck: &AccountCheck{Options: []monobank.Option{
-				monobank.WithHTTPClient(&http.Client{Transport: fake}),
-			}},
-		}}, &attemptLog{answer: answerWith(ok200)})
+		r, read := heldOwnerRelay(t, fake, log.add)
 		p := begin(r, http.MethodGet, "/relay/v1/whoami", ownerToken)
 		p.leave()
 		close(read)

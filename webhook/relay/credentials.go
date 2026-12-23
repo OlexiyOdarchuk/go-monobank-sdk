@@ -133,8 +133,10 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 //
 // A client that goes away while the bank is being asked does not end the
 // call, which takes at most 5 s: its answer is kept and reported to OnError
-// as any other, and only the client's own request is not served. One that
-// goes away before the call starts none.
+// as any other. The client's own request is not served if the token was
+// accepted after the request's context ended; net/http ends it on a
+// disconnect only once the request's body has been read. A request whose
+// context ends before the call starts none.
 //
 // A value that cannot be a monobank token, longer than 128 bytes or with a
 // character other than A-Z a-z 0-9 - _ . ~ + / =, is refused (403) without
