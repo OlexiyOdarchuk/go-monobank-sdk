@@ -15,7 +15,8 @@
 // Builder coverage: [Server.WithClientInfo],
 // [Server.WithClientInfoWithoutBalances], [Server.WithRates],
 // [Server.WithServerKey], [Server.WithStatement],
-// [Server.WithWebHookSubscription] are available — primarily
+// [Server.WithWebHookSubscription], [Server.WithPaymentCreate],
+// [Server.WithPaymentStatus] and [Server.WithPaymentCancel] cover
 // personal/corporate + bank. For acquiring/business/installment/jar
 // use [Server.Handle] directly to add matching for the relevant
 // path.

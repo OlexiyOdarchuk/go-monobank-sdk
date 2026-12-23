@@ -19,7 +19,9 @@ var ErrNilRequest = errors.New("acquiring: request body is nil")
 // ErrInvalidAmount is returned before any request is sent, so no money
 // moved:
 //   - by [Client.CancelInvoice] and [Client.FinalizeInvoice] when Amount
-//     is negative (zero means the whole amount there);
+//     is negative (zero means the whole amount there), and by
+//     [Client.CreateInvoice] when Amount is negative (zero is kept
+//     for card verification with [PaymentVerification]);
 //   - by [Client.SubscriptionEdit] when RefundAmount is negative (zero
 //     means no refund);
 //   - by [Client.CancelInvoicePartial], [Client.FinalizeInvoicePartial],
@@ -36,10 +38,16 @@ var ErrInvalidAmount = errors.New("acquiring: invalid amount")
 // scenario: PaymentDebit captures immediately, PaymentHold
 // authorizes followed by [Client.FinalizeInvoice]. A client in
 // [ModeTest] refuses a basket with split lines; see [ErrTestMode].
+// A negative Amount returns [ErrInvalidAmount] before any request is
+// sent; zero is accepted for card verification with
+// [PaymentVerification].
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if in.Amount < 0 {
+		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
 	}
 	if err := c.guardSplitLines("CreateInvoice", in.MerchantPaymInfo); err != nil {
 		return nil, err
