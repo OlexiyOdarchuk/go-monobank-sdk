@@ -37,8 +37,8 @@ Handle unknown status strings without treating them as success.
 - [Money](references/money.md) covers integer amounts and conversions. Keep a total per currency.
 - [Failures and quotas](references/limits.md) covers retries, ambiguous writes and throttling.
   Check payment state before considering another attempt.
-- [Payments and webhooks](references/webhooks.md) covers checkout, signature verification
-  and duplicate deliveries. Never fulfill an order based on a redirect alone.
+- [Payments and webhooks](references/webhooks.md) covers checkout, signature verification,
+  duplicate deliveries and business payment webhooks. Never fulfill an order based on a redirect alone.
 
 ## Test without bank access
 

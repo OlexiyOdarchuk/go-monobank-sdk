@@ -33,7 +33,7 @@ Requires Go 1.26+ (`iter.Seq2` for paginators; the 1.26 floor is set by
 ## Use with AI
 
 The [Go Agent Skill](skills/monobank/SKILL.md) covers money, rate limits and webhooks
-with four offline tests. Download `monobank-skill.zip` from the
+with five offline tests. Download `monobank-skill.zip` from the
 [GitHub release](https://github.com/OlexiyOdarchuk/go-monobank-sdk/releases) that matches
 the SDK version in your project and unzip it in your project root.
 
@@ -383,6 +383,87 @@ duplicating the operation. An empty key is refused locally with
 `ErrIdempotencyKeyRequired`, because the bank treats a missing header as
 "no dedupe" and would happily create a duplicate.
 
+### Payment webhooks
+
+The bank sends events about the company's payments to the address you
+registered with `Client.SaveWebhook`. `business.NewWebhookHandler` receives and
+verifies them:
+
+```go
+// tokenStore and storage stand for your own stores: the SDK has neither.
+h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
+    // The same SigningSecret you gave to SaveWebhook.
+    SigningSecrets: []string{os.Getenv("MONO_BUSINESS_SIGNING_SECRET")},
+    // Your application serves the token endpoint and issues the tokens
+    // itself. Return every one that has not expired yet. It runs for every
+    // delivery, so keep it fast.
+    Tokens: func(ctx context.Context) ([]string, error) {
+        return tokenStore.Active(ctx)
+    },
+    // The bank waits 15 s for the response and does not repeat an event after
+    // a 200: put the work in a queue or a database and return nil once the
+    // event is safe.
+    OnEvent: func(ctx context.Context, e *business.WebhookEvent) error {
+        // The amount arrives as a decimal in hryvnias, and Type tells the
+        // direction. AmountMoney gives kopiykas.
+        amount, err := e.Payment.AmountMoney()
+        if err != nil {
+            // A repeated delivery fails the same way: store the event for a
+            // person to look at.
+            log.Printf("payment %q (%s): amount: %v", e.Payment.ID, e.Type, err)
+            return storage.SaveEvent(ctx, e)
+        }
+        // Log only what is needed: the event also holds the counterparty's
+        // name and IBAN.
+        log.Printf("payment %q: %s, %s", e.Payment.ID, e.Type, amount)
+        return nil
+    },
+    // A signed event this SDK cannot read. Store u.Body: the bank does not
+    // repeat it after a 200. u.Message() has the reason and a link to an issue
+    // in the SDK's repository with u.Report() filled in; nothing is sent
+    // automatically.
+    OnUnparsed: func(ctx context.Context, u *business.UnparsedWebhook) error {
+        log.Print(u.Message())
+        return storage.Save(ctx, u.DedupKey(), u.Body)
+    },
+    OnError: func(err error) { log.Printf("business webhook: %v", err) },
+})
+if err != nil {
+    log.Fatal(err)
+}
+http.Handle("/webhooks/monobank-business", h)
+```
+
+The order is this: the bank calls the token endpoint (`TokenURL`) while
+`SaveWebhook` runs and may deliver events right after it. So first start your
+application's token endpoint (the SDK does not serve it), then the receiver,
+and only then call `SaveWebhook`. Both addresses must be `https` and must not
+redirect: the bank does not follow redirects. Set `ReadHeaderTimeout` and
+`ReadTimeout` on the `http.Server`: the handler sets no deadline for reading a
+request.
+
+The amount: in the statement `amount` is an integer in kopiykas with a sign,
+while in the webhook it is a decimal in hryvnias (`1500.00` is 1500 UAH), and
+the direction of the payment is told by `WebhookEvent.Type`, not by a sign.
+Use `WebhookPayment.AmountMoney()` to calculate with it. Count money as
+received only when `Type` is `payment.incoming`, `Payment.Status` is `DONE`
+and `Payment.Reverse` is `false`.
+
+Delivery is at least once, so `OnEvent` has to be safe to run twice.
+Deduplication is on by default and lives in the memory of the process (up to
+10000 keys): it is empty after a restart and is not shared between instances.
+For production set `Dedup`, `DedupContext` or `DedupClaim` to a store that
+lasts. With several instances use `DedupClaim`: with the other two, two
+instances can still process one event at the same time.
+
+The bank delivers an event again (about every 5 minutes) only after a timeout,
+a connection error, a 3xx, 408, 429 or 5xx; any other 4xx is final: the event
+does not come again and has to be found in the statement. The bank promises
+neither the interval nor the number of attempts. An error from `OnEvent` is
+answered 500, so the bank repeats the delivery. For tests without the bank,
+`monobanktest.NewBusinessWebhookSigner` signs a request the way the bank does.
+A runnable program is [`examples/business-webhook`](examples/business-webhook).
+
 ## Quick start: Acquiring
 
 ```go
@@ -634,7 +715,8 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 What is covered:
 
 - **Secrets.** `auth.Personal`, `auth.CorpAuthMaker`,
-  `business.TokenAuth`, `acquiring.TokenAuth`, `*installment.Client`,
+  `business.TokenAuth`, `business.WebhookHandlerOptions` (the signing
+  secrets), `acquiring.TokenAuth`, `*installment.Client`,
   `openbanking.MTLSConfig`: in slog and in `fmt` with any verb (`%v`,
   `%+v`, `%#v`, `%s`…). `json.Marshal` gives `{"Token":"***"}` for both
   `TokenAuth` types and leaves `KeyPEM` out of `MTLSConfig`. Clients
@@ -776,7 +858,7 @@ Other useful sentinel errors:
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
-- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrNilRequest}`
+- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
@@ -1199,6 +1281,7 @@ Runnable programs in [`examples/`](examples/):
 | `examples/personal` | ClientInfo, 7-day statement, MCC categories |
 | `examples/corporate` | ECDSA auth, polling for client approval |
 | `examples/business` | Account list + 7-day statement |
+| `examples/business-webhook` | Receiver of corp-api payment webhooks: token, signature, dedup, `OnUnparsed` |
 | `examples/acquiring` | Create invoice, poll to a final state |
 | `examples/installment` | Sandbox flow: create → state → confirm |
 | `examples/openbanking` | PSD2: consent → authorisation → accounts and balances (mTLS) |
@@ -1207,7 +1290,8 @@ Runnable programs in [`examples/`](examples/):
 | `examples/relay-charity` | Registering the ticket desk of a charity event with a relay: key, `SetWebHook`, `ClientInfo` |
 
 Each one runs as `go run ./examples/<name>` with the matching env
-(`MONO_TOKEN`, `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_ACQUIRING_TOKEN`,
+(`MONO_TOKEN`, `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`,
+`MONO_BUSINESS_SIGNING_SECRET`+`MONO_BUSINESS_WEBHOOK_TOKEN`, `MONO_ACQUIRING_TOKEN`,
 `CHAST_STORE_ID`+`CHAST_SECRET`, `LONG_JAR_ID`, etc.).
 
 ## Documentation
