@@ -39,12 +39,33 @@ type fakeBank struct {
 	down       atomic.Int32
 	retryAfter string
 	unreached  atomic.Bool
+	// page, when set, is the whole answer to every call.
+	page atomic.Pointer[bankPage]
+}
+
+// bankPage is an answer with a body and a Content-Type of its own; an
+// empty contentType sends no such header.
+type bankPage struct {
+	status            int
+	contentType, body string
 }
 
 func (b *fakeBank) RoundTrip(req *http.Request) (*http.Response, error) {
 	b.calls.Add(1)
 	if b.unreached.Load() {
 		return nil, errors.New("connection refused")
+	}
+	if p := b.page.Load(); p != nil {
+		resp := answer(p.status, p.body, nil)
+		resp.Header.Del("Content-Type")
+		if p.contentType != "" {
+			resp.Header.Set("Content-Type", p.contentType)
+		}
+		if b.retryAfter != "" {
+			resp.Header.Set("Retry-After", b.retryAfter)
+		}
+
+		return resp, nil
 	}
 	if req.URL.Path != "/personal/client-info" || req.Method != http.MethodGet {
 		return answer(http.StatusNotFound, `{}`, nil), nil
@@ -198,6 +219,233 @@ func TestBankThatCannotAnswerGives503(t *testing.T) {
 			})
 		})
 	}
+}
+
+const blockPage = `<!doctype html><html><body>Request blocked. ID: page-secret</body></html>`
+
+// A 403 that is a page and not an answer of the bank's API says nothing
+// about the token, neither about a new one nor about one accepted before.
+func TestBlockPageIsNotARefusal(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		page       bankPage
+		retryAfter string
+		wait       time.Duration
+	}{
+		{"HTML", bankPage{http.StatusForbidden, "text/html", blockPage}, "", bankCheckInterval},
+		{"HTML with Retry-After", bankPage{http.StatusForbidden, "text/html", blockPage}, "42", 42 * time.Second},
+		{"HTML with a charset", bankPage{http.StatusForbidden, "Text/HTML ; charset=page-secret", `{}`}, "", bankCheckInterval},
+		{"HTML type, bad parameters", bankPage{http.StatusForbidden, "text/html; page-secret=", ""}, "", bankCheckInterval},
+		{"HTML type, no body", bankPage{http.StatusForbidden, "text/html", ""}, "", bankCheckInterval},
+		{"HTML type, JSON body", bankPage{http.StatusForbidden, "text/html", `{}`}, "", bankCheckInterval},
+		{"a page of no type", bankPage{http.StatusForbidden, "", blockPage}, "", bankCheckInterval},
+		{"a page typed as JSON", bankPage{http.StatusForbidden, "application/json", blockPage}, "", bankCheckInterval},
+		{"plain text", bankPage{http.StatusForbidden, "text/plain", "page-secret"}, "", bankCheckInterval},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var errs []error
+				bank := &fakeBank{retryAfter: tt.retryAfter}
+				r := accountRelay(t, bank, &errs)
+				h := r.APIHandler()
+				whoami := func(token string) *httptest.ResponseRecorder {
+					return call(t, h, http.MethodGet, "/relay/v1/whoami", token, "")
+				}
+				unavailable := func(rec *httptest.ResponseRecorder) {
+					t.Helper()
+					require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+					assert.Equal(t, "BANK_UNAVAILABLE", errCode(t, rec))
+					assert.Equal(t, strconv.Itoa(int(tt.wait.Seconds())), rec.Header().Get("Retry-After"))
+				}
+
+				bank.page.Store(&tt.page)
+				unavailable(whoami(ownerToken))
+				unavailable(whoami(ownerToken))
+				assert.Equal(t, int32(1), bank.calls.Load(), "the bank is not asked again before the wait is over")
+				require.Len(t, errs, 1, "reported once")
+				assert.Contains(t, errs[0].Error(), "HTTP 403")
+				assert.NotContains(t, errs[0].Error(), "page-secret")
+				assert.NotContains(t, errs[0].Error(), ownerToken)
+				bank.page.Store(nil)
+				time.Sleep(tt.wait)
+				require.Equal(t, http.StatusOK, whoami(ownerToken).Code, "not kept as a refusal")
+
+				time.Sleep(acceptedFor)
+				bank.page.Store(&tt.page)
+				unavailable(whoami(ownerToken))
+				bank.page.Store(nil)
+				time.Sleep(tt.wait)
+				require.Equal(t, http.StatusForbidden, whoami("unknown").Code, "uses the relay's interval")
+				assert.Equal(t, http.StatusOK, whoami(ownerToken).Code, "still remembered: it does not wait")
+				assert.Len(t, failureTimes(r.api, "192.0.2.1"), 1, "only the unknown token is counted")
+			})
+		})
+	}
+}
+
+// An answer of the bank's API refuses the token, and so do a 403 that
+// carries nothing to tell it from one, and any 401.
+func TestRefusalsOfTheBank(t *testing.T) {
+	const refusal = `{"errorDescription":"Unknown 'X-Token'"}`
+	for _, tt := range []struct {
+		name string
+		page bankPage
+	}{
+		{"JSON 403", bankPage{http.StatusForbidden, "application/json", refusal}},
+		{"JSON 403 of no type", bankPage{http.StatusForbidden, "", refusal}},
+		{"JSON 403 of an unknown type", bankPage{http.StatusForbidden, "application/x-unknown", refusal}},
+		{"403 with no body", bankPage{http.StatusForbidden, "", ""}},
+		{"403 with a blank body", bankPage{http.StatusForbidden, "text/plain", "\r\n"}},
+		{"JSON 401", bankPage{http.StatusUnauthorized, "application/json", refusal}},
+		{"HTML 401", bankPage{http.StatusUnauthorized, "text/html", blockPage}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var errs []error
+				bank := &fakeBank{}
+				bank.page.Store(&tt.page)
+				r := accountRelay(t, bank, &errs)
+				rec := call(t, r.APIHandler(), http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+				assert.Equal(t, http.StatusForbidden, rec.Code)
+				assert.Equal(t, "FORBIDDEN", errCode(t, rec))
+				assert.Len(t, failureTimes(r.api, "192.0.2.1"), 1)
+				assert.Empty(t, errs)
+			})
+		})
+	}
+}
+
+// bodyFunc is a response body whose first Read calls the function.
+type bodyFunc func() io.Reader
+
+func (f bodyFunc) Read(p []byte) (int, error) { return f().Read(p) }
+
+// Checks of different tokens run at the same time, and each reads the
+// Content-Type of its own answer: a page that comes for one while the body
+// of another is still being read does not change what the other says.
+func TestConcurrentChecksReadTheirOwnAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const refused, blocked = "token-refused", "token-blocked"
+		var refuse atomic.Bool
+		reading, release := make(chan struct{}), make(chan struct{})
+		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if !refuse.Load() {
+				return answer(http.StatusOK, `{"clientId":"`+ownerID+`"}`, nil), nil
+			}
+			if req.Header.Get("X-Token") == blocked {
+				resp := answer(http.StatusForbidden, blockPage, nil)
+				resp.Header.Set("Content-Type", "text/html")
+
+				return resp, nil
+			}
+			body := strings.NewReader(`{"errorDescription":"Unknown 'X-Token'"}`)
+			wait := sync.OnceFunc(func() { close(reading); <-release })
+			resp := answer(http.StatusForbidden, "", nil)
+			resp.ContentLength = -1
+			resp.Body = io.NopCloser(bodyFunc(func() io.Reader { wait(); return body }))
+
+			return resp, nil
+		})
+		r, err := New(Options{AnyAccount: true, API: &APIOptions{
+			IngressURL: "https://relay.example/hook",
+			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
+				monobank.WithHTTPClient(&http.Client{Transport: rt}),
+			}},
+		}})
+		require.NoError(t, err)
+		h := r.APIHandler()
+		whoami := func(token string) int {
+			req, _ := http.NewRequest(http.MethodGet, "/relay/v1/whoami", nil)
+			req.RemoteAddr = "192.0.2.1:1"
+			req.Header.Set("X-Token", token)
+			rec := newRecorder()
+			h.ServeHTTP(rec, req)
+
+			return rec.status
+		}
+		// Tokens accepted before do not wait for the relay's interval, so
+		// their next checks can overlap.
+		for _, token := range []string{refused, blocked} {
+			require.Equal(t, http.StatusOK, whoami(token))
+			time.Sleep(bankCheckInterval)
+		}
+		time.Sleep(acceptedFor)
+		refuse.Store(true)
+
+		status := make(chan int, 1)
+		go func() { status <- whoami(refused) }()
+		<-reading
+		assert.Equal(t, http.StatusServiceUnavailable, whoami(blocked))
+		close(release)
+		assert.Equal(t, http.StatusForbidden, <-status, "a JSON 403 is a refusal")
+	})
+}
+
+// The application's response hook still runs, once per call.
+func TestAccountCheckKeepsTheResponseHook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bank := &fakeBank{}
+		var hooked atomic.Int32
+		r, err := New(Options{AnyAccount: true, API: &APIOptions{
+			IngressURL: "https://relay.example/hook",
+			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
+				monobank.WithHTTPClient(&http.Client{Transport: bank}),
+				monobank.WithResponseHook(func(*http.Response, error) { hooked.Add(1) }),
+			}},
+		}})
+		require.NoError(t, err)
+		for i, token := range []string{ownerToken, otherToken} {
+			call(t, r.APIHandler(), http.MethodGet, "/relay/v1/whoami", token, "")
+			assert.Equal(t, int32(i+1), hooked.Load())
+			time.Sleep(bankCheckInterval)
+		}
+	})
+}
+
+// blockingLimiter is an application's limiter with no request left: it
+// counts who asks, and lets nobody through.
+type blockingLimiter struct{ waits atomic.Int32 }
+
+func (l *blockingLimiter) Wait(ctx context.Context) error {
+	l.waits.Add(1)
+	<-ctx.Done()
+
+	return ctx.Err()
+}
+
+// The check neither waits for the application's limiter nor spends its
+// requests; the relay's own interval and the other options still hold.
+func TestAccountCheckDoesNotUseTheApplicationsLimiter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bank := &fakeBank{}
+		limiter := &blockingLimiter{}
+		var hosts []string
+		r, err := New(Options{AnyAccount: true, API: &APIOptions{
+			IngressURL: "https://relay.example/hook",
+			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
+				monobank.WithRateLimiter(limiter),
+				monobank.WithBaseURL("https://bank.example"),
+				monobank.WithHTTPClient(&http.Client{Transport: bank}),
+				monobank.WithRequestHook(func(req *http.Request) { hosts = append(hosts, req.URL.Host) }),
+			}},
+		}})
+		require.NoError(t, err)
+		h := r.APIHandler()
+
+		start := time.Now()
+		require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+		assert.Zero(t, time.Since(start), "the check is not delayed")
+
+		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "")
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "5", rec.Header().Get("Retry-After"), "the relay's own interval")
+		assert.Equal(t, int32(1), bank.calls.Load())
+		time.Sleep(bankCheckInterval)
+		assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "").Code)
+
+		assert.Zero(t, limiter.waits.Load(), "the application's limiter is not asked")
+		assert.Equal(t, []string{"bank.example", "bank.example"}, hosts)
+	})
 }
 
 func TestClientInfoWithoutClientIDGives503(t *testing.T) {

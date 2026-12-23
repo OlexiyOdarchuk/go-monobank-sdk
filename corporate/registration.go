@@ -90,12 +90,32 @@ var ErrRegistrationFailed = errors.New("corporate: registration not saved: an ap
 // takes the more permissive reading, so that it does not refuse a logo
 // the bank would accept. Only the size is checked here: format and
 // proportions are left to the bank. (The limit for changing the logo
-// later, via POST /personal/corp/update, is 100 KB.)
+// later is [MaxUpdateLogoBytes].)
 const MaxRegistrationLogoBytes = 200 << 10
 
+// MaxUpdateLogoBytes is the largest [UpdateCompanyRequest].Logo the SDK
+// sends: 100 KiB of image bytes, before base64. The spec asks for a
+// PNG or a JPEG of up to 100 KB that is square (width and height
+// differ by at most 5 px) and, as for [MaxRegistrationLogoBytes], does
+// not say whether KB is 1000 or 1024 bytes; the SDK takes the more
+// permissive reading. Only the size is checked here.
+const MaxUpdateLogoBytes = 100 << 10
+
 // ErrLogoTooLarge is returned from [Client.Register] when
-// RegistrationRequest.Logo exceeds [MaxRegistrationLogoBytes].
-var ErrLogoTooLarge = errors.New("corporate: registration logo exceeds the size limit")
+// RegistrationRequest.Logo exceeds [MaxRegistrationLogoBytes], and from
+// [Client.UpdateCompany] when UpdateCompanyRequest.Logo exceeds
+// [MaxUpdateLogoBytes]. Nothing is sent in either case.
+var ErrLogoTooLarge = errors.New("corporate: logo exceeds the size limit")
+
+// checkLogoSize returns an error that matches [ErrLogoTooLarge] when a
+// logo of size bytes is larger than limit.
+func checkLogoSize(size, limit int) error {
+	if size > limit {
+		return fmt.Errorf("%w: %d bytes (max %d)", ErrLogoTooLarge, size, limit)
+	}
+
+	return nil
+}
 
 // RegistrationRequest is the body of POST /personal/auth/registration:
 // the initial application for corporate-API approval. All fields are
@@ -164,9 +184,8 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if len(in.Logo) > MaxRegistrationLogoBytes {
-		return nil, fmt.Errorf("%w: %d bytes (max %d)",
-			ErrLogoTooLarge, len(in.Logo), MaxRegistrationLogoBytes)
+	if err := checkLogoSize(len(in.Logo), MaxRegistrationLogoBytes); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
