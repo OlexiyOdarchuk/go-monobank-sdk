@@ -130,11 +130,13 @@ type BankRequestOptions struct {
 	// "type" and "data". It does not say that a monoKEP callback (a body
 	// with "requestId" and "documents") is signed, so the handler is for
 	// webhook events; take a callback on your own endpoint and confirm
-	// the state with [Client.SignatureStatus]. The signature proves only
-	// that the bank sent the body, so give the bank an address that
-	// cannot be guessed, with a random segment in the path. To receive
-	// the events of some accounts only, set Accounts; when an event
-	// should trigger something of its own, check what that depends on.
+	// the state with [Client.SignatureStatus], looking up only a
+	// requestId that you got from [Client.SignatureCreate] and ignoring
+	// any other value. The signature proves only that the bank sent the
+	// body, so give the bank an address that cannot be guessed, with a
+	// random segment in the path. To receive the events of some accounts
+	// only, set Accounts; when an event should trigger something of its
+	// own, check what that depends on.
 	//
 	// Deduplicate before acting. The spec gives a webhook event 5 s to
 	// be answered with 200 and retries it right away, after 60 s and
@@ -234,11 +236,13 @@ var (
 // BankRequestHandler is an http.Handler for the webhook events the bank
 // signs and sends to your corporate webhook (X-Key-Id and X-Sign).
 //
-// It does not serve a monoKEP callback ([SignatureCreateRequest.CallbackURL]):
+// It is not meant for monoKEP callbacks ([SignatureCreateRequest.CallbackURL]):
 // the spec (v261113) does not say that request is signed, and does not
 // say it is unsigned, and the handler answers a request without X-Sign
 // with 401. Take that callback on your own endpoint, treat it as a hint
-// and confirm the state with [Client.SignatureStatus].
+// and confirm the state with [Client.SignatureStatus], looking up only
+// a requestId that you got from [Client.SignatureCreate] and ignoring
+// any other value.
 //
 // For a POST it reads the body, checks it with [VerifyBankSignature]
 // and passes it to [BankRequestOptions.OnRequest]:

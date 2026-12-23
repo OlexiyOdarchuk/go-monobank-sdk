@@ -246,14 +246,15 @@ handler stops calling it until one returns. Both handlers share this logic throu
 the same key cache and the same 503 rule below, but it does not parse or deduplicate: it
 passes the verified raw body to the caller. With `Accounts` set it reads only
 `data.account` of a body with `"type": "StatementItem"`, the event the spec describes;
-other bodies and event types added later pass unfiltered. The handler does not serve a
+other bodies and event types added later pass unfiltered. The handler is not meant for a
 monoKEP callback (`SignatureCreateRequest.CallbackURL`): the corporate spec (v261113) does
 not say that request is signed, and does not say it is unsigned, and a request without
 `X-Sign` gets 401. The application takes that callback on its own endpoint, as a hint, and
-confirms the state through `Client.SignatureStatus`. Unlike the personal handler it
-requires `X-Key-Id`, as the corporate spec does, and accepts only the 64-byte `r||s`
-signature. Like the personal handler it answers an empty `POST` (the bank's test request
-when the webhook is set) with 200 without checking it.
+confirms the state through `Client.SignatureStatus`, looking up only a `requestId` it got
+from `Client.SignatureCreate`. Unlike the personal handler it requires `X-Key-Id`, as the
+corporate spec does, and accepts only the 64-byte `r||s` signature. Like the personal
+handler it answers an empty `POST` (the bank's test request when the webhook is set) with
+200 without checking it.
 
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
 with the store's secret, so it needs no key cache: it checks the `signature` header with

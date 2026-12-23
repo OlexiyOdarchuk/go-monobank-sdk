@@ -113,10 +113,12 @@ type Signer struct {
 // body shaped like [SignatureStatusResponse]. The spec (v261113) does
 // not say that this request is signed, and does not say it is
 // unsigned. [BankRequestHandler] answers a request without X-Sign with
-// 401, so it does not serve this callback; take it on your own
+// 401 and is not meant for this callback; take it on your own
 // endpoint, treat it as a hint and confirm the state with
-// [Client.SignatureStatus] before acting on it. RedirectURL (optional)
-// is where the client is sent after signing.
+// [Client.SignatureStatus] before acting on it. Look up only a
+// requestId that you got from [Client.SignatureCreate]; ignore any
+// other value. RedirectURL (optional) is where the client is sent
+// after signing.
 //
 // OneSigner is not in the published spec (v261113): the request
 // schema has only documents, callbackUrl and redirectUrl. The SDK
