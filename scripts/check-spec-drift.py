@@ -38,21 +38,21 @@ Usage:  check-spec-drift.py [--update]
 
 Exit code 1: a source could not be read or, without --update, a spec
 changed or a source has no pin yet. With --update, a source that could
-not be read keeps its old pin.
+not be read keeps its old pin. A source is also unreadable if its
+download exceeds 32 MiB or does not finish within 60 seconds in total.
 """
 import hashlib
+import http.client
 import json
 import pathlib
 import re
-import socket
 import sys
-import time
+import threading
 import urllib.request
 
 UA = "go-monobank-sdk spec-drift check (+https://github.com/OlexiyOdarchuk/go-monobank-sdk)"
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 FETCH_TIMEOUT = 60.0
-READ_CHUNK_BYTES = 64 * 1024
 CHECKSUMS = pathlib.Path(__file__).resolve().parent.parent / "testdata" / "spec-checksums.json"
 
 SOURCES = {
@@ -66,37 +66,44 @@ SOURCES = {
 
 
 def fetch(url: str) -> bytes:
-    """Download one source within a byte limit and a total wall-clock deadline."""
+    """Download one source within a byte limit and a total wall-clock deadline.
+
+    The timeout of urlopen bounds one socket operation, not the download: a
+    server that sends a byte every few seconds, or trickles its headers, or
+    answers with a slow chain of redirects, never trips it. So the whole
+    exchange runs in a daemon thread and the caller stops waiting after
+    FETCH_TIMEOUT. A thread that is given up on ends by itself: it reads at
+    most MAX_RESPONSE_BYTES + 1 bytes and each of its socket operations is
+    bound by the same timeout.
+    """
+    # Read once: a thread that outlives the call must not see later changes.
+    limit, timeout = MAX_RESPONSE_BYTES, FETCH_TIMEOUT
     req = urllib.request.Request(url, headers={"User-Agent": UA})
-    deadline = time.monotonic() + FETCH_TIMEOUT
-    try:
-        with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as resp:
-            sock = resp.fp.raw._sock
-            chunks = []
-            total = 0
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError(
-                        f"download from {url} exceeded {FETCH_TIMEOUT:g}s deadline"
-                    )
-                # Recompute the socket timeout before every read so a server
-                # that keeps sending small chunks cannot extend the deadline.
-                sock.settimeout(remaining)
-                chunk = resp.read(min(READ_CHUNK_BYTES, MAX_RESPONSE_BYTES + 1 - total))
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > MAX_RESPONSE_BYTES:
-                    raise ValueError(
-                        f"response from {url} exceeds {MAX_RESPONSE_BYTES} bytes"
-                    )
-                chunks.append(chunk)
-            return b"".join(chunks)
-    except (TimeoutError, socket.timeout) as exc:
-        raise TimeoutError(
-            f"download from {url} exceeded {FETCH_TIMEOUT:g}s deadline"
-        ) from exc
+    outcome: dict = {}
+
+    def download() -> None:
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read(limit + 1)
+                if len(body) > limit:
+                    raise ValueError(f"response from {url} exceeds {limit} bytes")
+                # Unlike read(), read(n) does not raise when the server closed
+                # the connection early: it returns what arrived, and the
+                # unread rest of Content-Length stays in resp.length.
+                if resp.length:
+                    raise http.client.IncompleteRead(body, resp.length)
+                outcome["body"] = body
+        except BaseException as exc:  # noqa: BLE001 — handed over to the caller
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=download, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError(f"download from {url} exceeded {timeout:g}s deadline")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["body"]
 
 
 def redoc_spec(html: str) -> dict:
