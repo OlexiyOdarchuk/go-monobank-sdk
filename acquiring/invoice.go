@@ -19,9 +19,13 @@ var ErrNilRequest = errors.New("acquiring: request body is nil")
 // ErrInvalidAmount is returned before any request is sent, so no money
 // moved:
 //   - by [Client.CancelInvoice] and [Client.FinalizeInvoice] when Amount
-//     is negative (zero means the whole amount there), and by
-//     [Client.CreateInvoice] when Amount is negative (zero is kept
-//     for card verification with [PaymentVerification]);
+//     is negative (zero means the whole amount there);
+//   - by [Client.CreateInvoice] when PaymentType is empty,
+//     [PaymentDebit] or [PaymentHold] and Amount is zero or negative,
+//     when PaymentType is [PaymentVerification] and Amount is not zero,
+//     and when PaymentType is a value this SDK does not know and Amount
+//     is negative: the bank refuses the first two, and a type added
+//     later may take a zero amount;
 //   - by [Client.SubscriptionEdit] when RefundAmount is negative (zero
 //     means no refund);
 //   - by [Client.CancelInvoicePartial], [Client.FinalizeInvoicePartial],
@@ -38,16 +42,22 @@ var ErrInvalidAmount = errors.New("acquiring: invalid amount")
 // scenario: PaymentDebit captures immediately, PaymentHold
 // authorizes followed by [Client.FinalizeInvoice]. A client in
 // [ModeTest] refuses a basket with split lines; see [ErrTestMode].
-// A negative Amount returns [ErrInvalidAmount] before any request is
-// sent; zero is accepted for card verification with
-// [PaymentVerification].
+//
+// Amount is checked against PaymentType before any request is built,
+// because the bank refuses the other combinations: an empty
+// PaymentType, [PaymentDebit] and [PaymentHold] need an Amount above
+// zero, and [PaymentVerification] needs an Amount of exactly zero.
+// Anything else returns [ErrInvalidAmount] and nothing is sent. A
+// PaymentType this SDK does not know is checked only for a negative
+// Amount, since the bank may add types. SaveCardData is not checked
+// here.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if in.Amount < 0 {
-		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
+	if err := checkInvoiceAmount(in.PaymentType, in.Amount); err != nil {
+		return nil, err
 	}
 	if err := c.guardSplitLines("CreateInvoice", in.MerchantPaymInfo); err != nil {
 		return nil, err
@@ -266,6 +276,27 @@ func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalize
 	}
 
 	return &out, nil
+}
+
+// checkInvoiceAmount returns [ErrInvalidAmount] for an amount the bank
+// refuses for the payment type of an invoice/create request. A type it
+// does not list is only checked for a negative amount: the bank may add
+// types, and refusing a value this SDK has not heard of would block them.
+func checkInvoiceAmount(t PaymentType, amount int64) error {
+	switch t {
+	case "", PaymentDebit, PaymentHold:
+		return requirePositiveAmount("a debit or hold invoice", amount)
+	case PaymentVerification:
+		if amount != 0 {
+			return fmt.Errorf("%w: a verification invoice needs an amount of 0, got %d", ErrInvalidAmount, amount)
+		}
+	default:
+		if amount < 0 {
+			return fmt.Errorf("%w: %d", ErrInvalidAmount, amount)
+		}
+	}
+
+	return nil
 }
 
 // requirePositiveAmount returns [ErrInvalidAmount] for an amount of zero
