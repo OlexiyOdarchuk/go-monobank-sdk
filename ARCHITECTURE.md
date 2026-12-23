@@ -28,6 +28,7 @@ undocumented           Configure and Report for undocumented API behaviour   int
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of a webhook body's filter keys        -
+internal/h2test        HTTP/2 server for this module's tests                 -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals the webhook.Relay interface to this module      -
@@ -103,6 +104,16 @@ a grant or file a name change, where a repeat after a lost answer could report w
 that was done as a failure; `WithUnsafeRetries` does not turn these back on. The `DELETE`s
 in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
+
+The rule for `POST` and `PATCH` holds below the client too: one that has no
+`Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
+by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
+cost; `installment`, which has no retries and no idempotency key, does this for each request
+it sends. Without a body it goes through `noretry.Guard`, marked or not, which leaves the
+request on the wire as it is and stops a second HTTP/2 attempt through
+`net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
+caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
+clients of `jar` and `webhook/relay` are outside this rule.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
