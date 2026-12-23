@@ -32,7 +32,7 @@ internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals the webhook.Relay interface to this module      -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
-internal/webhookurl    checks the address given to SetWebHook                -
+internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -164,6 +164,13 @@ wait between their own requests, because the bank allows one statement call a mi
 they send it (`internal/webhookurl`): an empty one is sent as is, any other has to be
 https, or http on loopback, without userinfo or a fragment. A refusal is a sentinel error
 whose text does not contain the address, because its path may hold a secret.
+
+`business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but
+stricter, as corp-api asks: both are required and https only, loopback included. It also
+refuses a `Login` or secret that is empty or not UTF-8 (`encoding/json` would replace the
+bad bytes and register a different secret) and a `SigningSecret` equal to `TokenSecret`.
+Every local refusal matches `business.ErrInvalidWebhook` and names the field and the rule
+(for example `TokenURL: the scheme must be https`), never the value.
 
 Each API signs differently, so each verifier lives with its API:
 
