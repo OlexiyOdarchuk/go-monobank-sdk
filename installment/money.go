@@ -37,8 +37,9 @@ import (
 //
 // Arithmetic is done on the integer Kopecks field directly.
 type Money struct {
-	// Kopecks holds the value in 1/100 of UAH. May be negative, for
-	// refunds.
+	// Kopecks holds the value in 1/100 of UAH. A negative value can be
+	// represented, but [Client.CreateOrder] and [Client.ReturnOrder]
+	// refuse it with [ErrBelowMinimum].
 	Kopecks int64
 }
 
