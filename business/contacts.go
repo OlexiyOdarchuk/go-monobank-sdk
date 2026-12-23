@@ -14,7 +14,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
-// ErrNilRequest is returned from mutating endpoints when a nil body
+// ErrNilRequest is returned from endpoints when a nil body
 // is passed.
 var ErrNilRequest = errors.New("business: request body is nil")
 
