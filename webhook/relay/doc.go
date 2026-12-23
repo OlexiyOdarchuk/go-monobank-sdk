@@ -108,8 +108,9 @@
 // blocks in a delivery keeps Shutdown waiting past its context.
 //
 // Two other parts of the SDK start goroutines of their own, not related
-// to a relay: the key cache of the webhook handlers (each fetch ends on
-// its result or its deadline) and the sweeper of a KeyedLimiter (only
+// to a relay: the key cache of the webhook handlers (each fetch is given
+// up at its deadline, but a key provider that ignores its context keeps
+// its goroutine until it returns) and the sweeper of a KeyedLimiter (only
 // with a positive idleTTL), which ends with its Stop. ARCHITECTURE.md
 // lists every place, under "Background work".
 //
