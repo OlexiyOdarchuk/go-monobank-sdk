@@ -29,7 +29,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `openbanking/` | Open Banking (PSD2) over mTLS. |
 | `jar/` | Public jar lookups and `PayLink`, the link that opens a jar with an amount and a comment. Has its own HTTP client. |
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
-| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter and forwarding to targets set in code. The only package that starts goroutines. |
+| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter and forwarding to targets set in code. |
 | `undocumented/` | Process-wide settings (`Configure`) and the `Report` type for undocumented API behaviour. No client or handler produces reports yet. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
@@ -38,6 +38,17 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `laravelmonobank/` | Package for Laravel Go (`go.laravel.com`). **A separate Go module**, Go 1.27, not in `go.work`; test it from its directory with `GOWORK=off`. |
 | `examples/` | Runnable programs, part of the root module. |
 | `scripts/check-spec-drift.py` | Compares monobank's published specs with the hashes in `testdata/spec-checksums.json`. |
+
+### Goroutines started by the SDK
+
+| Start site | Work and exit condition |
+|---|---|
+| `NewKeyedLimiter` in `ratelimit.go` | With positive `idleTTL`, `sweep` evicts idle full buckets without waiters until `KeyedLimiter.Stop` signals it. |
+| `internal/keycache.Cache.startLocked` | `run` coordinates a shared key fetch and wakes waiters on a result or the fetch deadline. |
+| `internal/keycache.Cache.run` | A separate goroutine calls the provider. It can outlive the deadline indefinitely if the provider never returns. |
+| `webhook/relay.Relay.enqueue` | `run` schedules deliveries for one target until idle, cancelled or left with only retries beyond the shutdown deadline. |
+| `webhook/relay.Relay.run` | Each `attempt` sends once and exits after recording the result, including any retry or drop. |
+| `webhook/relay.Relay.Shutdown` | A waiter closes the completion channel and exits when all workers and attempts finish. |
 
 ## Before you write code
 
