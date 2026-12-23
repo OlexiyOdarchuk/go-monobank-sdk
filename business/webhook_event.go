@@ -19,6 +19,7 @@ import (
 
 // WebhookEventType is what happened to a payment, from the company's side.
 // The bank sends it in the signed X-Bank-Event-Type header, not in the body.
+// https://corp-api.monobank.ua/client-specification.yaml
 type WebhookEventType string
 
 // The event types the specification lists.
@@ -98,6 +99,7 @@ func (e WebhookEvent) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.
 // reports. A field the bank left out or sent as null is empty.
 //
 // It differs from [StatementItem] in how the amount is written, see Amount.
+// https://corp-api.monobank.ua/client-specification.yaml
 type WebhookPayment struct {
 	// ID is the same in every event of the payment.
 	ID string `json:"id"`
@@ -253,7 +255,8 @@ func (p WebhookPayment) Format(f fmt.State, verb rune) { redact.Format(f, verb, 
 // parseWebhookEvent reads a delivery whose signature matched. It returns
 // either the event or, for one this SDK cannot read, an [UnparsedWebhook]:
 // the bank never repeats a delivery it was told is malformed, so the event
-// has to reach the application in some form. Both results refer to body.
+// has to reach the application in some form. UnparsedWebhook.Body is body
+// itself, so the caller must not reuse it; WebhookEvent holds copies.
 func parseWebhookEvent(h webhookHeaders, body []byte) (*WebhookEvent, *UnparsedWebhook) {
 	eventType := WebhookEventType(h.eventType)
 	p, reason := WebhookPayment{}, unknownTypeReason(eventType)

@@ -308,6 +308,7 @@ func TestUnparsedWebhook_MoreReasons(t *testing.T) {
 		{amount, `"+1"`, "payment.amount: expected a number, got a string"},
 		{amount, `"\ud800"`, "payment.amount: expected a number, got a string"},
 		{`"pay"`, `" \t\u00a0"`, "payment.id: empty"},
+		{`"PENDING"`, `" \t"`, "payment.status: empty"},
 		{`"pay"`, `"\ud800"`, "payment.id: expected a string, got a string that is not valid Unicode"},
 		{`"externalReference":null`, `"externalReference":7`, "payment.externalReference: expected a string, got an integer"},
 		{`"externalReference":null`, `"completedTime":"PRIVATE"`, "payment.completedTime: expected an integer, got a string"},

@@ -32,7 +32,8 @@ type UnparsedWebhook struct {
 	Type WebhookEventType
 	// Timestamp is X-Bank-Timestamp: when the bank signed this delivery.
 	Timestamp time.Time
-	// Body is the request's body, byte for byte.
+	// Body is the request's body, byte for byte. The SDK does not reuse its
+	// buffer, so Body may be kept after OnUnparsed returns.
 	Body []byte
 	// Reason says why the event was not read: the path of the field, the
 	// JSON type expected and the one that came, for example
@@ -43,8 +44,9 @@ type UnparsedWebhook struct {
 
 // DedupKey is the same for every delivery of one event:
 // "body|type|sha256", with the event type written as in
-// [WebhookEvent.DedupKey] and the hash of Body in hexadecimal. The body
-// names no payment that can be read.
+// [WebhookEvent.DedupKey] and the hash of Body in hexadecimal. It
+// takes the hash, and not the payment's id and status, because the event was
+// not read as a payment.
 func (u UnparsedWebhook) DedupKey() string {
 	sum := sha256.Sum256(u.Body)
 
