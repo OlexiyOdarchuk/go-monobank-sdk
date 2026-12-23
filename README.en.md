@@ -38,7 +38,7 @@ with four offline tests. Download `monobank-skill.zip` from the
 the SDK version in your project and unzip it in your project root.
 
 ```sh
-mkdir -p .agents/skills && unzip monobank-skill.zip -d .agents/skills
+mkdir -p .agents/skills && unzip -o monobank-skill.zip -d .agents/skills
 ```
 
 For Claude Code replace both occurrences of `.agents` with `.claude`.

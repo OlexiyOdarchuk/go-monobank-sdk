@@ -39,7 +39,7 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 проєкту
 
 ```sh
-mkdir -p .agents/skills && unzip monobank-skill.zip -d .agents/skills
+mkdir -p .agents/skills && unzip -o monobank-skill.zip -d .agents/skills
 ```
 
 Для Claude Code замініть обидва входження `.agents` на `.claude`.
