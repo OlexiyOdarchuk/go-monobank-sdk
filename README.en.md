@@ -37,7 +37,7 @@ The internal mobile API has no public spec — out of scope.
 
 | API | Spec | Subpackage | Endpoints |
 |---|---|---|---|
-| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 4 |
+| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 in `bank` |
 | Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
 | corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 26 of 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
@@ -127,6 +127,51 @@ func main() {
 ```
 
 Get a token at <https://api.monobank.ua/>.
+
+### Personal card payments
+
+Enable payments for the token in the [monobank dashboard](https://api.monobank.ua/).
+All three calls return HTTP 403 without permission. Calling `CreatePayment`
+sends a confirmation prompt to the client's app. This example requests
+UAH 150. Supply a unique `orderID`, the recipient's `phone` and the payment `purpose`.
+
+```go
+created, err := cli.CreatePayment(ctx, personal.PaymentCreateRequest{
+    ExternalID: orderID,
+    Receiver:   personal.PaymentReceiver{Type: personal.PaymentReceiverPhone, Phone: phone},
+    Amount:     money.New(15000, currency.UAH),
+    Purpose:    purpose,
+})
+if err != nil {
+    return err
+}
+status, err := cli.PaymentStatus(ctx, created.PaymentID)
+if err != nil {
+    return err
+}
+fmt.Println(status.Status)
+```
+
+If you omit `CallbackURL`, the bank sends the final payment status to
+the token webhook if one is set. When using `webhook.Handler` for `StatementItem`
+events, set `CallbackURL` to a separate HTTPS endpoint. The notification
+body follows `personal.PaymentStatus`; the spec documents no signature for it. Before fulfilling an order, confirm
+the status through `cli.PaymentStatus` with your saved payment ID.
+
+Save `created.PaymentID`. While confirmation is pending, you can call
+`cli.CancelPayment(ctx, created.PaymentID)`. For `personal.PaymentPartiallyCompleted`, inspect
+`status.Legs` for each card.
+
+`CreatePayment` sends its request once, even with `WithUnsafeRetries`. After a
+timeout, a 5xx or an answer that could not be read, the payment may have been
+created. Repeat the call with the same `ExternalID`: the bank refuses a repeated
+`externalId` for 24 hours, so there will be no second payment. A 4xx answer to a
+repeat refuses only the repeat: the first request may have created the payment, so do
+not switch to a new `ExternalID` because of it.
+
+Use `monobanktest.NewServer(t)` with `WithPaymentCreate`, `WithPaymentStatus`
+and `WithPaymentCancel` to test without real payments. Each accepts a
+`monobanktest.JSON(...)` or `monobanktest.Error(...)` response.
 
 ## Quick start: Webhook (receive events)
 
