@@ -30,8 +30,9 @@ const dedupAddTimeout = 2 * time.Second
 
 // unrecordedCapacity bounds the in-memory set of keys whose OnEvent
 // succeeded but whose DedupContext.Add or DedupClaim.Complete failed.
-// It only has to bridge callbacks to this process until the store
-// records the key again, so a small LRU is enough.
+// This process does not try to record such a key again while it is in
+// the set: a repeat is answered from memory, without asking the store.
+// A full set forgets the least recently used key.
 const unrecordedCapacity = 1024
 
 // CallbackHandler configuration errors.

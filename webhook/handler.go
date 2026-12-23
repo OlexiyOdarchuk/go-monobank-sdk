@@ -32,9 +32,11 @@ const dedupAddTimeout = 2 * time.Second
 const defaultEventTimeout = 30 * time.Second
 
 // unrecordedCapacity bounds the in-memory set of keys whose OnEvent
-// succeeded but whose DedupContext.Add failed. It only has to bridge
-// redeliveries to this process until the store records the key again,
-// so a small LRU is enough.
+// or OnUnparsed succeeded but whose DedupContext.Add or
+// DedupClaim.Complete failed. This process does not try to record such
+// a key again while it is in the set: a repeat is answered from memory,
+// without asking the store. A full set forgets the least recently used
+// key.
 const unrecordedCapacity = 1024
 
 // KeyProvider is anything that knows how to return the bank's current
