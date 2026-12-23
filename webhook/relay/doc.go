@@ -111,8 +111,11 @@
 // wait for them; call Relay.Shutdown first. OnError runs on the goroutine
 // that met the problem, so one that blocks in a delivery keeps Shutdown
 // waiting past its context, and one that waits for Shutdown there may
-// never return. Shutdown does not wait for one called by Forward or by a
-// request to the HTTP API. With [APIOptions.AccountCheck] there is one
+// never return. Shutdown calls OnError itself for what it dropped: one
+// that blocks there holds it up, and one that calls Shutdown again without
+// a deadline never returns. Shutdown does not wait for one called by
+// Forward, by a request to the HTTP API, or by IssueKey, UpdateKey,
+// RevokeKey or AdoptExisting. With [APIOptions.AccountCheck] there is one
 // timer per account token checked, whose callback drops the token's
 // client-info from memory after 60 s; Shutdown stops these too.
 //

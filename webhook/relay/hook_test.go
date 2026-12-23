@@ -2,9 +2,11 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -34,8 +36,8 @@ func untilCancelled(ctx context.Context, _ int) outcome {
 	return outcome{kind: retry, reason: "network error"}
 }
 
-// reportSites are the places that call OnError on a goroutine Shutdown
-// does not wait for. make returns a relay with hook as its OnError, and
+// reportSites are the places that call OnError of a relay in use on a
+// goroutine Shutdown does not wait for. make returns a relay with hook as its OnError, and
 // what causes the report.
 var reportSites = []struct {
 	name, report string
@@ -77,22 +79,28 @@ var reportSites = []struct {
 		return checkSite(t, hook, nil, ownerID, fake)
 	}},
 	{"the state file's directory", "could not be synced", func(t *testing.T, hook func(error)) (*Relay, func()) {
-		r, err := New(Options{AnyAccount: true, OnError: hook, API: &APIOptions{
-			IngressURL: "https://relay.example/hook", StateFile: filepath.Join(t.TempDir(), "relay.json"),
-		}})
-		require.NoError(t, err)
-		r.api.write = func(string, []byte) error { return &dirSyncError{err: errState} }
+		r := writeSite(t, hook, &dirSyncError{err: errState})
 
 		return r, func() { _, _ = r.IssueKey(context.Background(), KeyRequest{}) }
 	}},
 	{"the state file", errState.Error(), func(t *testing.T, hook func(error)) (*Relay, func()) {
-		r, err := New(Options{AnyAccount: true, OnError: hook, API: &APIOptions{
-			IngressURL: "https://relay.example/hook", StateFile: filepath.Join(t.TempDir(), "relay.json"),
-		}})
-		require.NoError(t, err)
+		r := writeSite(t, hook, errState)
 
-		return r, func() { _ = r.keyError(errState) }
+		return r, func() { call(t, r.APIHandler(), http.MethodPost, "/relay/v1/keys", adminSecret, `{}`) }
 	}},
+}
+
+// writeSite is a relay whose writes of the state file end with writeErr.
+func writeSite(t *testing.T, hook func(error), writeErr error) *Relay {
+	t.Helper()
+	r, err := New(Options{AnyAccount: true, OnError: hook, API: &APIOptions{
+		IngressURL: "https://relay.example/hook", AdminSecret: NewSecret(adminSecret),
+		StateFile: filepath.Join(t.TempDir(), "relay.json"),
+	}})
+	require.NoError(t, err)
+	r.api.write = func(string, []byte) error { return writeErr }
+
+	return r
 }
 
 func checkSite(t *testing.T, hook func(error), owner *ownerReader, clientID string, fake *fakeBank) (*Relay, func()) {
@@ -202,4 +210,67 @@ func TestFullQueuesAreReportedInTheOrderOfTheTargets(t *testing.T) {
 			"relay: the queue of the target at c.example is full; its oldest delivery was dropped\n", log.text())
 		shutdownNow(t, r)
 	})
+}
+
+// New reports a stored target the options no longer allow before it
+// returns, so the hook has no Relay to call Shutdown on yet.
+func TestNewCallsOnErrorBeforeItReturns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.json")
+	data, err := json.Marshal(stateFile{Version: stateVersion, Keys: []stateKey{}, Targets: []storedTarget{
+		{ID: newTargetID(), URL: "https://a.example/", Owner: ownerAdmin},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	var r *Relay
+	var reported []error
+	r, err = New(Options{
+		AnyAccount: true,
+		OnError: func(err error) {
+			assert.Nil(t, r, "New has not returned")
+			reported = append(reported, err)
+		},
+		// No AdminSecret: the admin's target is held back.
+		API: &APIOptions{IngressURL: "https://relay.example/hook", StateFile: path},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, r)
+	require.Len(t, reported, 1)
+	assert.Contains(t, reported[0].Error(), "the options no longer allow it")
+}
+
+// A target that does not take the event loses nothing to it, though its
+// queue is full: it is not among those to report.
+func TestOnlyATargetThatTookTheEventIsFull(t *testing.T) {
+	for name, refuse := range map[string]func(*Relay, *target){
+		"control":  func(*Relay, *target) {},
+		"paused":   func(_ *Relay, tg *target) { tg.paused = true },
+		"removed":  func(_ *Relay, tg *target) { tg.removed = true },
+		"stopping": func(r *Relay, _ *target) { r.stopping.Store(true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRelay(t, Options{}, &attemptLog{answer: untilCancelled})
+				for i := range maxInFlight + maxQueued {
+					require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("a", fmt.Sprint("tx", i), -1))))
+					synctest.Wait()
+				}
+				tg := r.targets[0]
+				tg.mu.Lock()
+				refuse(r, tg)
+				tg.mu.Unlock()
+				full, ok := r.enqueueAll(r.targets, &forward{})
+				assert.Equal(t, name != "stopping", ok)
+				st := r.Targets()[0]
+				assert.Equal(t, maxQueued, st.Queued)
+				if name == "control" {
+					assert.Equal(t, []*target{tg}, full)
+					assert.Equal(t, uint64(1), st.Dropped)
+				} else {
+					assert.Empty(t, full)
+					assert.Zero(t, st.Dropped)
+				}
+				shutdownNow(t, r)
+			})
+		})
+	}
 }

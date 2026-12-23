@@ -147,6 +147,21 @@ type Options struct {
 	// deliveries, and so for an OnError called from one, even past its
 	// context, and calls OnError itself for what it dropped. To stop the
 	// relay from OnError, call Shutdown in a goroutine of its own.
+	//
+	// [New] may call it too, for a target in the state file that the
+	// options no longer allow, before it has returned the Relay. In that
+	// call the hook must not use the Relay it is being built for, not even
+	// in a goroutine: let it signal one that stops the Relay once New has
+	// returned.
+	//
+	// Do not send to a channel that may have no reader (for example
+	// errCh <- err while main waits in Shutdown): use a buffered channel
+	// with a select and default.
+	//
+	// A call made by Forward, by a request to the HTTP API or by a change
+	// of the keys or targets may come, or still be running, after Shutdown
+	// has returned: do not close what OnError writes to, such as a log,
+	// before it is done.
 	OnError func(err error)
 
 	// API is optional: it switches on the relay's HTTP API, served by
@@ -544,8 +559,10 @@ func incomingHops(h http.Header) (int, bool) {
 // An OnError that a delivery called is part of that delivery: Shutdown
 // waits for it to return, even past ctx, because it promises that no
 // goroutine of the relay is left. It does not wait for an OnError called
-// by Forward or by a request to the HTTP API. It reports what it dropped
-// before it returns, so an OnError that blocks there holds it up too.
+// by Forward, by a request to the HTTP API, or by IssueKey, UpdateKey,
+// RevokeKey or AdoptExisting: such a report may come after Shutdown has
+// returned. It reports what it dropped before it returns, so an OnError
+// that blocks there holds it up too.
 //
 // With [Options.API], changes of keys and targets are refused from now on
 // with [webhook.ErrShuttingDown], 503 over HTTP. Shutdown waits for one
