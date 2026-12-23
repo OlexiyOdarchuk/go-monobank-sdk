@@ -92,10 +92,10 @@ func callByName(t *testing.T, call string, status int, body string) error {
 		in := testWebhook()
 		return c.SaveWebhook(ctx, &in)
 	case "SearchSalaryRegistryRecipients":
-		_, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{RegistryID: "r", INN: "1234567890"})
+		_, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{RegistryID: testRegistryID, INN: "1234567890"})
 		return err
 	case "CreateSalaryRegistry":
-		_, err := c.CreateSalaryRegistry(ctx, "key-1", &CreateSalaryRegistryRequest{})
+		_, err := c.CreateSalaryRegistry(ctx, testSalaryKey, &CreateSalaryRegistryRequest{})
 		return err
 	}
 	t.Fatalf("unknown call %q", call)

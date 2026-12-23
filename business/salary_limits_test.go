@@ -91,7 +91,7 @@ func salaryOps() []salaryOp {
 			}
 			want, err := json.Marshal(in)
 			require.NoError(t, err)
-			_, err = c.CreateSalaryRegistry(t.Context(), "key-1", &in)
+			_, err = c.CreateSalaryRegistry(t.Context(), uuidLower, &in)
 
 			return want, err
 		}},
@@ -102,7 +102,7 @@ func salaryOps() []salaryOp {
 			}
 			want, err := json.Marshal(in)
 			require.NoError(t, err)
-			_, err = c.SubmitSalaryRegistryBatch(t.Context(), "key-1", &in)
+			_, err = c.SubmitSalaryRegistryBatch(t.Context(), uuidLower, &in)
 
 			return want, err
 		}},

@@ -26,8 +26,8 @@ var ErrNilRequest = errors.New("business: request body is nil")
 // for the salary registries, 3–256 characters for payment prepare), so
 // the SDK refuses to send a request without one. A key that is not
 // empty is not this error: [Client.PreparePayment] refuses one outside
-// 3–256 characters with [ErrInvalidRequest], and the salary calls send
-// the key as given.
+// 3–256 characters with [ErrInvalidRequest], and the salary calls refuse
+// one that is not a UUID with [ErrInvalidRequest] too.
 var ErrIdempotencyKeyRequired = errors.New("business: Idempotency-Key is required")
 
 // ErrInvalidTimeRange is returned by [Client.Statement] and
@@ -99,11 +99,11 @@ func isUUID(s string) bool {
 	return true
 }
 
-// checkContactID refuses a path id that is not a UUID. The error never repeats
-// the id.
-func checkContactID(id string) error {
-	if !isUUID(id) {
-		return fmt.Errorf("%w: id must be a UUID", ErrInvalidRequest)
+// checkUUID refuses a value that is not a UUID. The error names the field and
+// never the value.
+func checkUUID(field, v string) error {
+	if !isUUID(v) {
+		return fmt.Errorf("%w: %s must be a UUID", ErrInvalidRequest, field)
 	}
 
 	return nil
@@ -222,7 +222,7 @@ func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset
 // made. The error does not repeat the id.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contact-by-id
 func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
-	if err := checkContactID(id); err != nil {
+	if err := checkUUID("id", id); err != nil {
 		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -270,7 +270,7 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 // not have been deleted; deleting it again is safe.
 // https://corp-api.monobank.ua/docs/#operation/delete-salary-contact-by-id
 func (c *Client) DeleteContact(ctx context.Context, id string) error {
-	if err := checkContactID(id); err != nil {
+	if err := checkUUID("id", id); err != nil {
 		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,

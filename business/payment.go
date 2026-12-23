@@ -17,8 +17,11 @@ import (
 // and its limit, never its value; for a row of a list, also its position
 // counting from 1. The calls that return it are the payment instruction
 // [Client.PreparePayment], the salary calls [Client.CreateSalaryRegistry]
-// and [Client.SubmitSalaryRegistryBatch] (the amount of a recipient), the
-// payslip calls [Client.UploadPayslips],
+// and [Client.SubmitSalaryRegistryBatch] (an Idempotency-Key that is not
+// empty and is not a UUID; the amount of a recipient),
+// [Client.SalaryRegistryStatus] (an id that is not a UUID),
+// [Client.SearchSalaryRegistryRecipients] (a RegistryID that is set and is
+// not a UUID), the payslip calls [Client.UploadPayslips],
 // [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
 // [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
 // [Client.UploadPayslips] also the number of employees and their rows, and for

@@ -101,7 +101,7 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("SalaryRegistryStatus", func(t *testing.T) {
-		_, err := newErrorClient(t).SalaryRegistryStatus(ctx, "reg-1")
+		_, err := newErrorClient(t).SalaryRegistryStatus(ctx, testRegistryID)
 		assertAPIError(t, err)
 	})
 	t.Run("SubmitSalaryRegistryBatch", func(t *testing.T) {

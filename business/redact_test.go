@@ -25,7 +25,7 @@ func TestErrors_doNotContainRequestValues(t *testing.T) {
 		query   = "Шевченко Тарас 4111111111111111"
 		extRef  = "ext-ref-MARK-5"
 		payID   = "pay-MARK-6"
-		regID   = "reg-MARK-7"
+		regID   = "f00dcafe-4b1d-4bad-8bad-0123456789ab"
 		contact = "d00dfeed-4b1d-4bad-8bad-0123456789ab"
 	)
 	from, to := time.Unix(1700000000, 0), time.Unix(1700086400, 0)

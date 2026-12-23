@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -124,6 +127,103 @@ func TestWithCMS_onlyOnDocumentedEndpoints(t *testing.T) {
 
 	assert.Equal(t, [2]string{"WooCommerce", "8.9"}, seen["/api/merchant/invoice/create"])
 	assert.Equal(t, [2]string{"", ""}, seen["/api/merchant/invoice/status"])
+}
+
+// cmsDocumentedPaths are the operations of the acquiring spec (v2412)
+// that list the optional X-Cms and X-Cms-Version headers, copied from
+// the spec rather than from the SDK so that the test can tell when the
+// two differ.
+var cmsDocumentedPaths = []string{
+	"/api/merchant/invoice/create",
+	"/api/merchant/invoice/payment-direct",
+	"/api/merchant/wallet/payment",
+	"/api/merchant/invoice/sync-payment",
+}
+
+// cmsExtraCalls are the calls that the other tables in this package
+// leave out, so that a header on a path nobody listed is seen too.
+func cmsExtraCalls() []acquiringCall {
+	return []acquiringCall{
+		{"SyncPayment", func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, Currency: currency.UAH}))
+		}},
+		{"SyncPayment/with order data", func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
+				Amount: 100, Currency: currency.UAH,
+				MerchantPaymInfo: &acquiring.SyncMerchantPaymInfo{Reference: "ref-1", Destination: "order"},
+			}))
+		}},
+		{"WalletPayment", func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.WalletPayment(ctx, &acquiring.WalletPaymentRequest{CardToken: "tok", Amount: 100, Currency: currency.UAH}))
+		}},
+		{"PaymentDirect", func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 100}))
+		}},
+		{"MonoPayKeyImport", func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.MonoPayKeyImport(ctx, &acquiring.MonoPayKeyImportRequest{KeyValue: "key"}))
+		}},
+		{"POSTransactionCancelWithResponse", func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.POSTransactionCancelWithResponse(ctx, &acquiring.POSTransactionCancelRequest{RRN: "rrn", Amount: 1}))
+		}},
+		{"SubscriptionList", func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.SubscriptionList(ctx, acquiring.SubscriptionListOptions{DateFrom: time.Unix(1_700_000_000, 0)}))
+		}},
+		{"SubscriptionPayments", func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.SubscriptionPayments(ctx, acquiring.SubscriptionPaymentsOptions{
+				SubscriptionID: "sub", DateFrom: time.Unix(1_700_000_000, 0),
+			}))
+		}},
+	}
+}
+
+// WithCMS names the module on the four operations that document the
+// headers, SyncPayment among them, and on no other path.
+func TestWithCMS_exactlyTheDocumentedEndpoints(t *testing.T) {
+	type sent struct{ path, cms, version string }
+	var (
+		mu   sync.Mutex
+		seen []sent
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, sent{r.URL.Path, r.Header.Get("X-Cms"), r.Header.Get("X-Cms-Version")})
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+	cli := acquiring.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+		acquiring.WithCMS("WooCommerce", "8.9"))
+
+	reached := map[string]bool{}
+	var calls []acquiringCall
+	calls = append(calls, splitCalls()...)
+	calls = append(calls, receiptCalls()...)
+	calls = append(calls, unguardedCalls()...)
+	calls = append(calls, cmsExtraCalls()...)
+	for _, tc := range calls {
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			seen = nil
+			mu.Unlock()
+			// The fake answers {}, which some calls refuse. Only what was
+			// sent matters here.
+			_ = tc.call(t.Context(), cli)
+			mu.Lock()
+			got := append([]sent(nil), seen...)
+			mu.Unlock()
+			require.Len(t, got, 1)
+
+			reached[got[0].path] = true
+			if slices.Contains(cmsDocumentedPaths, got[0].path) {
+				assert.Equal(t, sent{got[0].path, "WooCommerce", "8.9"}, got[0])
+			} else {
+				assert.Equal(t, sent{got[0].path, "", ""}, got[0])
+			}
+		})
+	}
+	for _, p := range cmsDocumentedPaths {
+		assert.True(t, reached[p], "no call reached %s", p)
+	}
 }
 
 func TestWithCMS_emptyIsNoop(t *testing.T) {
