@@ -27,7 +27,7 @@ webhook/relay          relay/1 filter and forwarding (with monobank-rs)      web
 undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
-internal/eventjson     lenient reader of a webhook body's filter keys        -
+internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
@@ -204,7 +204,9 @@ Each API signs differently, so each verifier lives with its API:
   document this signature; see the package godoc for the source);
 - acquiring: ECDSA on P-256 against the merchant's key, in `acquiring`;
 - Покупка частинами: HMAC-SHA256 of the body with the store secret, in
-  `installment.Client.VerifyCallback`.
+  `installment.Client.VerifyCallback`;
+- business: HMAC-SHA256 with the company's signing secret over the time, the ids, the type
+  and the body, in `business.WebhookHandler`.
 
 `webhook` and `acquiring` also ship an `http.Handler`. It reads a size-limited body,
 verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
@@ -263,9 +265,51 @@ The spec documents neither a timeout for the answer nor redelivery after an erro
 godoc points to polling `OrderState` for a callback that did not arrive or failed.
 `laravelmonobank` gives the route an in-memory deduper unless the application sets one.
 
-A signature is answered 401 only after it failed against a key fetched after the request
-arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check runs when
-`X-Key-Id` differs from the cached key). When the throttle allows no such fetch yet, or
+`business.WebhookHandler` receives the payment events of corp-api. The bank sends a bearer
+token, issued by the application's own token endpoint, and signs the `X-Bank-*` headers
+with the body. Who holds what:
+
+| State | Owner | Limit |
+|---|---|---|
+| access tokens and their expiry | the application; `Tokens` is asked on every delivery | 3 s per call |
+| signing secrets | the handler, a copy made by the constructor | - |
+| processed keys | the application's deduper, or the handler's `MemoryDeduper` | 10 000 keys |
+| processed keys the store failed to record | the handler | 1024 keys |
+| payments being processed | `internal/keylock` | concurrent requests |
+
+The handler's state is behind a function value, so printing a handler, or a struct that
+holds one, shows neither a secret nor a payment id.
+
+The checks run in this order, and the first that fails gives the answer: method (405);
+bearer token present (401); `Tokens` gave at least one (503); the token is one of them
+(401); signature version known (503; 401 when missing or malformed); the other headers
+(401); body size (413) and a body that broke off (408); signature with any of the secrets
+(401); time within 300 s (503). The bank repeats a delivery about every 5 minutes after a
+timeout, a connection error, a 3xx, 408, 429 or 5xx, and never after another 4xx. So 401 is
+kept for what a repeat cannot fix, and what can pass later (no tokens after a restart, a
+clock that is off, a newer signature version) is answered 503. The time is checked after
+the signature, so only a genuine delivery is asked for again. `Content-Type` refuses
+nothing; an unusual one goes to `OnError`. The answer's body has a fixed text; the header's
+name and the difference between the clocks go only to `OnError`.
+
+A verified body is read by a table of fields over `internal/eventjson`, not
+`encoding/json`: a missing `reverse` must not read as `false`. What cannot be read goes to
+`OnUnparsed`, which is required, because a 200 is final. Each body has its own buffer, so
+the application may keep it.
+
+Unlike in the other handlers a deduper is always there: `MemoryDeduper` unless one of
+`Dedup`, `DedupContext` and `DedupClaim` is set (the package has its own copies of the
+types). The keys are `id|status|reverse|type` for a payment and `body|type|sha256` for an
+unread body, the same as in monobank-rs. Keys do not expire, as the bank does not say for
+how long it repeats. Events are serialized by payment id, not by key, so `PENDING` and
+`DONE` of one payment do not run at once. The context of the caller's function, `Complete`
+and `Release` are as described below for `webhook`: when the bank hangs up after 15 s, the
+function still finishes and is recorded.
+
+In the handlers that verify with the bank's public key (`webhook`, `acquiring` and
+`corporate`), a signature is answered 401 only after it failed against a key fetched after
+the request arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check
+runs when `X-Key-Id` differs from the cached key). When the throttle allows no such fetch yet, or
 the fetch fails, the answer is 503, so monobank delivers the body again when a newer
 key can be fetched. This includes the first 5 s after `Warm`: a request with a wrong
 signature then gets 503, not 401. Every rejected `POST` is reported to `OnError`, without
@@ -310,8 +354,8 @@ response: the connection on HTTP/1.x, the stream on HTTP/2), a successful one co
 it. A claim that is never completed or released is the store's to expire after a lease.
 Internally every deduper goes through the same claim path; `Dedup` and `DedupContext` are
 adapted to it.
-`MemoryDeduper` (in `webhook`, `acquiring` and `installment`) is a fixed-size LRU whose
-zero value is ready to use, with a capacity of 1024; it forgets its least recently used
+`MemoryDeduper` (in `webhook`, `acquiring`, `installment` and `business`) is a fixed-size LRU whose
+zero value is ready to use, with a capacity of 1024 (in `business`, 10 000); it forgets its least recently used
 key at capacity and everything on restart, so a repeat whose key was forgotten runs the
 function again.
 
@@ -427,12 +471,13 @@ bank's text, which may repeat a webhook's URL. Changes of keys and targets are r
 has the lock, so the state file is not written after it returns.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
-again, but only a limited number of times:
+again:
 
 - personal: two more attempts, after 60 s and 600 s. If the third attempt fails too,
   monobank switches the webhook off and it has to be set again;
 - corporate: right away, after 60 s and after 600 s, then no more; the webhook is not
   switched off;
+- business: about every 5 minutes; the spec says not to rely on the interval or the number;
 - acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
   retries" on another and give no timing, so nothing in the SDK depends on the number.
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a
