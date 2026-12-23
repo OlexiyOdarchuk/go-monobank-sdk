@@ -13,7 +13,9 @@
 //
 // The root client's loop is not the only one that repeats a request:
 // net/http's transport sends a GET again by itself after a reused
-// connection breaks. [DisableReplay] closes that one.
+// connection breaks. [DisableReplay] closes that one, and [Guard] does
+// the same for a body-less POST or PATCH without changing how it looks
+// on the wire.
 package noretry
 
 import (
@@ -42,7 +44,8 @@ func Is(ctx context.Context) bool {
 
 // DisableReplay makes net/http's transport put req on the wire at most
 // once. Call it just before the request is sent, on a marked request or
-// on a POST or PATCH that the retry rules do not allow to repeat.
+// on a POST or PATCH with a body that the retry rules do not allow to
+// repeat; [Guard] is for one without a body.
 //
 // Below the root client's retry loop, http.Transport has a retry of its
 // own: when a reused keep-alive connection fails before the first byte
@@ -63,13 +66,12 @@ func Is(ctx context.Context) bool {
 //
 // So a request with a body loses its GetBody, and a body-less GET,
 // HEAD, OPTIONS, DELETE, POST or PATCH gets an empty body that is not
-// [http.NoBody], and no GetBody.
-// Those are sealed whatever their headers: the request's headers
-// are not final, because a RoundTripper of the caller's may add an
-// Idempotency-Key after this runs. On HTTP/1.1, for the first four, the
-// transport reads one
-// byte of such a body, sees EOF and sends the request without a body,
-// byte for byte as with http.NoBody. If the process is frozen for more
+// [http.NoBody], and no GetBody. Those are sealed whatever their
+// headers: the request's headers are not final, because a RoundTripper
+// of the caller's may add an Idempotency-Key after this runs. On
+// HTTP/1.1, for the first four, the transport reads one byte of such a
+// body, sees EOF and sends the request without a body, byte for byte as
+// with http.NoBody. If the process is frozen for more
 // than 200 ms at that moment, the transport gives up waiting for the
 // byte and sends the GET with an empty chunked body, which the real API
 // accepts. HTTP/2 sends an empty DATA frame that ends the stream.
@@ -79,7 +81,7 @@ func Is(ctx context.Context) bool {
 // Content-Length: 0, on HTTP/2 without content-length: 0 and with the
 // empty DATA frame. net/http gives no way to keep the zero length: it
 // writes one only for a nil body or http.NoBody, and those are what the
-// HTTP/2 transport repeats.
+// HTTP/2 transport repeats. The client uses [Guard] for an unmarked one.
 //
 // Other body-less methods are left alone: the SDK sends no body-less
 // PUT, and TRACE must not carry a body at all. The mark alone does not
@@ -101,7 +103,8 @@ func Is(ctx context.Context) bool {
 // any marked request: if it came after the request was written, the
 // action may have happened. Go 1.26 also repeats a request after an
 // HTTP/2 stream reset with PROTOCOL_ERROR, which the server may have
-// processed; this closes that repeat.
+// processed; this closes that repeat. Go 1.27 no longer makes it. The
+// request is sealed the same way on every version.
 //
 // The cost is a request the transport could have retried safely, as it
 // had written nothing yet or the server refused it, which now fails.
