@@ -481,6 +481,8 @@ func TestAccountCheckDoesNotRetryBankErrors(t *testing.T) {
 					IngressURL: "https://relay.example/hook",
 					AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
 						monobank.WithHTTPClient(&http.Client{Transport: bank}),
+						// The cap is above the 1 s Retry-After: below it the client
+						// would not retry the 429 at all and the case would prove nothing.
 						monobank.WithRetry(3, time.Millisecond, 2*time.Second),
 					}},
 				}})
