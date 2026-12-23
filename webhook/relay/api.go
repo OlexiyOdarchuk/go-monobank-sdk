@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -202,7 +203,8 @@ func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 //
 // It answers GET /relay/v1/info, /relay/v1/whoami and /relay/v1/keys,
 // and 404 for any /bank/* path, which a relay never serves: programs
-// fetch the bank's key from the bank. Without [Options.API] every path is
+// fetch the bank's key from the bank. Another method on one of its paths,
+// HEAD and OPTIONS too, is 405 METHOD_NOT_ALLOWED with Allow. Without [Options.API] every path is
 // 404. Once [Relay.Shutdown] is called, every answer is 503
 // SHUTTING_DOWN.
 //
@@ -226,36 +228,52 @@ func (r *Relay) serveAPI(w http.ResponseWriter, req *http.Request) {
 
 		return
 	}
-	a := r.api
+	id, isKey := strings.CutPrefix(path, "/relay/v1/keys/")
+	isKey = isKey && id != "" && !strings.Contains(id, "/")
+	var allow []string
 	switch {
-	case path == "/relay/v1/info" && req.Method == http.MethodGet:
-		writeJSON(w, http.StatusOK, map[string]string{"protocol": protocol})
-	case path == "/relay/v1/whoami" && req.Method == http.MethodGet:
-		if cred, ok := a.authorize(w, req, false); ok {
-			writeJSON(w, http.StatusOK, whoami(cred))
-		}
-	case path == "/relay/v1/keys" && (req.Method == http.MethodGet || req.Method == http.MethodPost):
-		if _, ok := a.authorize(w, req, true); !ok {
-			return
-		}
-		if req.Method == http.MethodGet {
-			r.listKeys(w)
-		} else {
-			r.issueKey(w, req)
-		}
-	case strings.HasPrefix(path, "/relay/v1/keys/") && (req.Method == http.MethodPatch || req.Method == http.MethodDelete):
-		if _, ok := a.authorize(w, req, true); !ok {
-			return
-		}
-		id := strings.TrimPrefix(path, "/relay/v1/keys/")
-		if req.Method == http.MethodPatch {
-			r.updateKey(w, req, id)
-		} else {
-			r.revokeKey(w, req, id)
-		}
+	case path == "/relay/v1/info", path == "/relay/v1/whoami":
+		allow = []string{http.MethodGet}
+	case path == "/relay/v1/keys":
+		allow = []string{http.MethodGet, http.MethodPost}
+	case isKey:
+		allow = []string{http.MethodPatch, http.MethodDelete}
 	default:
 		writeError(w, errNoEndpoint)
+
+		return
 	}
+	if !slices.Contains(allow, req.Method) {
+		h.Set("Allow", strings.Join(allow, ", "))
+		writeError(w, errMethod)
+
+		return
+	}
+	if path == "/relay/v1/info" {
+		writeJSON(w, http.StatusOK, map[string]string{"protocol": protocol})
+
+		return
+	}
+	cred, ok := r.api.authorize(w, req, path != "/relay/v1/whoami")
+	if !ok {
+		return
+	}
+	switch {
+	case path == "/relay/v1/whoami":
+		writeJSON(w, http.StatusOK, whoami(cred))
+	case req.Method == http.MethodGet:
+		r.listKeys(w)
+	case req.Method == http.MethodPost:
+		r.issueKey(w, req)
+	case req.Method == http.MethodPatch:
+		r.updateKey(w, req, id)
+	default:
+		r.revokeKey(w, req, id)
+	}
+}
+
+var errMethod = &apiError{
+	status: http.StatusMethodNotAllowed, code: "METHOD_NOT_ALLOWED", text: "the endpoint does not take this method",
 }
 
 var errNoEndpoint = &apiError{status: http.StatusNotFound, code: "NOT_FOUND", text: "no such endpoint"}
@@ -394,7 +412,7 @@ func (r *Relay) revokeKey(w http.ResponseWriter, req *http.Request, id string) {
 
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // readKeyBody reads the body of a key request, at most maxBodyBytes.
@@ -438,7 +456,7 @@ func (r *Relay) keyError(err error) *apiError {
 	case errors.Is(err, ErrKeyNotFound):
 		return &apiError{status: http.StatusNotFound, code: "NOT_FOUND", text: "no such key"}
 	case errors.Is(err, ErrTooManyKeys):
-		return &apiError{status: http.StatusForbidden, code: "FORBIDDEN", text: "the relay holds as many keys as it may"}
+		return &apiError{status: http.StatusConflict, code: "TOO_MANY_KEYS", text: "the relay holds as many keys as it may"}
 	default:
 		r.reportError(err)
 

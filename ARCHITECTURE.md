@@ -342,7 +342,8 @@ target addresses are in `address.go`; targets registered over HTTP use them: IPv
 the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:db8::/32`
 and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
-on every connection. The API starts no goroutines.
+on every connection. The table of answers and error codes is in the package
+documentation ("HTTP API"). The API starts no goroutines.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:

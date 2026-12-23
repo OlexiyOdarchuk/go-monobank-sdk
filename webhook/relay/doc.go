@@ -184,8 +184,39 @@
 // /bank/* path is 404: a relay never serves the bank's key, which
 // targets fetch from the bank. Bodies are JSON of at most 64 KiB, read
 // as strictly as filters (an unknown or repeated field is 400
-// BAD_REQUEST, a bad scope 400 BAD_FILTER). Every answer carries
-// [ProtocolHeader]; an error is the bank's {"errCode", "errText"}.
+// BAD_REQUEST, a bad scope 400 BAD_FILTER). A key's name is at most 256
+// bytes, and its expiresAt at most 253402300799 unix seconds, the end of
+// the year 9999. Every answer carries [ProtocolHeader]; an error is the
+// bank's {"errCode", "errText"}.
+//
+// Successful answers:
+//
+//	GET    /relay/v1/info       200  {"protocol": "relay/1"}
+//	GET    /relay/v1/whoami     200  {"kind", "id", "name", "scope", "maxTargets", "expiresAt"}
+//	GET    /relay/v1/keys       200  {"keys": [key, ...]}
+//	POST   /relay/v1/keys       200  {"id", "key"}
+//	PATCH  /relay/v1/keys/<id>  200  the key
+//	DELETE /relay/v1/keys/<id>  204  no body
+//
+// A key in them is {"id", "name", "scope", "maxTargets", "expiresAt",
+// "createdAt", "lastUsedAt"}, without its secret; times are unix seconds,
+// null for never. In whoami the admin has "kind", "id" and "name"
+// "admin" and "maxTargets" null, the account "account" and 1; both have
+// "scope" {} and "expiresAt" null.
+//
+// Errors:
+//
+//	400  BAD_REQUEST         the body or a field of it is not accepted
+//	400  BAD_FILTER          the scope is not a filter
+//	401  UNAUTHORIZED        no X-Token
+//	403  FORBIDDEN           the credential is not accepted, or may not do this
+//	404  NOT_FOUND           no such endpoint or key; any /bank/* path
+//	405  METHOD_NOT_ALLOWED  another method on a known path; Allow lists its methods
+//	409  TOO_MANY_KEYS       the relay holds APIOptions.MaxKeys keys
+//	429  RATE_LIMITED        too many failed credentials; with Retry-After
+//	500  INTERNAL_ERROR      the state file could not be written; nothing changed
+//	503  BANK_UNAVAILABLE    the account token could not be checked now; with Retry-After
+//	503  SHUTTING_DOWN       Relay.Shutdown was called
 //
 // Keys are kept in [APIOptions.StateFile], replaced atomically and
 // written with mode 0600, or only in memory without one. Neither the API

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -34,6 +35,11 @@ const (
 	defaultMaxKeys = 256
 	// maxKeyTargets bounds KeyRequest.MaxTargets so it fits any int.
 	maxKeyTargets = math.MaxInt32
+	// maxKeyName bounds KeyRequest.Name, in bytes.
+	maxKeyName = 256
+	// maxExpiry is the last second of the year 9999, in unix seconds: the
+	// largest expiry every date library can read.
+	maxExpiry = 253402300799
 )
 
 // Errors of the key methods.
@@ -115,7 +121,8 @@ func newKey(id string) string {
 // account ids of the scope.
 type KeyRequest struct {
 	// Name is free text for people, such as the program the key is for.
-	// The relay never logs it; client-info of the key shows it.
+	// At most 256 bytes of valid UTF-8. The relay never logs it;
+	// client-info of the key shows it.
 	Name string
 	// Scope is the most the key's programs may ever receive: every
 	// target registered with the key gets only events that pass both
@@ -124,7 +131,8 @@ type KeyRequest struct {
 	// MaxTargets is how many targets the key may register; 0 means 1.
 	MaxTargets int
 	// ExpiresAt is when the key stops working; the zero time means never.
-	// It is kept in whole seconds, and must be in the future. An expired
+	// It is kept in whole seconds, and must be in the future and no later
+	// than the year 9999. An expired
 	// key is then treated as revoked: it is removed, and cannot be
 	// changed back.
 	ExpiresAt time.Time
@@ -155,7 +163,7 @@ type KeyUpdate struct {
 	Scope      *Filter
 	MaxTargets *int
 	// ExpiresAt sets when the key stops working; a pointer to the zero
-	// time removes the expiry. It must be in the future.
+	// time removes the expiry. The bounds are those of [KeyRequest].
 	ExpiresAt *time.Time
 }
 
@@ -311,6 +319,14 @@ func seconds(t time.Time) time.Time {
 	return time.Unix(t.Unix(), 0)
 }
 
+func checkName(s string) error {
+	if len(s) > maxKeyName || !utf8.ValidString(s) {
+		return fmt.Errorf("%w: name must be at most %d bytes of valid UTF-8", ErrInvalidKeyRequest, maxKeyName)
+	}
+
+	return nil
+}
+
 func checkMaxTargets(n int) error {
 	if n < 1 || n > maxKeyTargets {
 		return fmt.Errorf("%w: maxTargets must be from 1 to %d", ErrInvalidKeyRequest, maxKeyTargets)
@@ -320,8 +336,14 @@ func checkMaxTargets(n int) error {
 }
 
 func checkExpiry(t, now time.Time) error {
-	if !t.IsZero() && !t.After(now) {
+	if t.IsZero() {
+		return nil
+	}
+	if !t.After(now) {
 		return fmt.Errorf("%w: expiresAt must be in the future", ErrInvalidKeyRequest)
+	}
+	if t.Unix() > maxExpiry {
+		return fmt.Errorf("%w: expiresAt must be at most %d", ErrInvalidKeyRequest, maxExpiry)
 	}
 
 	return nil
@@ -348,6 +370,9 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 		return IssuedKey{}, ErrNoAPI
 	}
 	if err := ctx.Err(); err != nil {
+		return IssuedKey{}, err
+	}
+	if err := checkName(req.Name); err != nil {
 		return IssuedKey{}, err
 	}
 	maxTargets := req.MaxTargets
@@ -445,6 +470,11 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 	}
 	if err := ctx.Err(); err != nil {
 		return KeyInfo{}, err
+	}
+	if u.Name != nil {
+		if err := checkName(*u.Name); err != nil {
+			return KeyInfo{}, err
+		}
 	}
 	if u.MaxTargets != nil {
 		if err := checkMaxTargets(*u.MaxTargets); err != nil {

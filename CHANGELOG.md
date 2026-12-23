@@ -15,14 +15,19 @@
   будь-який шлях `/bank/*` — `404`. Облікові дані в `X-Token`: relay-ключ (`mrk_…`, у стані
   лише його SHA-256), admin-секрет (`relay.NewSecret`, щонайменше 32 символи) і токен
   власника рахунку, лише з `relay.AccountCheck` (перевірка через client-info банку, не
-  частіше ніж раз на 5 с, з кешем). Після 10 невдалих облікових даних за хвилину з однієї
-  адреси (IPv6 — за /64) — `429` з `Retry-After`; `X-Forwarded-For` читається лише від
+  частіше ніж раз на 5 с, з кешем; токен, який банк прийняв за останні 24 години, цих 5 с не
+  чекає). Після 10 невдалих облікових даних за хвилину з однієї
+  адреси (IPv6 — за /64) — `429` з `Retry-After` для всього, крім чинного relay-ключа; `X-Forwarded-For` читається лише від
   `TrustedProxies`. Ключі в коді: `Relay.IssueKey`, `Keys`, `UpdateKey`, `RevokeKey`; стан у
   `APIOptions.StateFile` (атомарний запис, режим `0600`). Тіла запитів читаються так само
-  строго, як фільтр, і не більші за 64 KiB. Нові типи й помилки: `Secret`, `KeyRequest`,
+  строго, як фільтр, і не більші за 64 KiB; `name` — до 256 байтів, `expiresAt` — не пізніше
+  за 9999 рік. `DELETE` ключа відповідає `204`, інший метод на відомому шляху — `405` з
+  `Allow`, ключ понад `MaxKeys` — `409 TOO_MANY_KEYS`; повна таблиця відповідей — у
+  документації пакета. Нові типи й помилки: `Secret`, `KeyRequest`,
   `KeyUpdate`, `KeyInfo`, `IssuedKey`, `ProtocolHeader`, `ErrInvalidAPIOptions`, `ErrNoAPI`,
   `ErrKeyNotFound`, `ErrInvalidKeyRequest`, `ErrTooManyKeys`. Правила адрес цілей (лише
-  `https`, перелік діапазонів із протоколу, перевірка адреси на кожному з'єднанні)
+  `https`, перелік діапазонів IPv4 із протоколу, з IPv6 лише `2000::/3` без службових
+  діапазонів і `64:ff9b::/96`, перевірка адреси на кожному з'єднанні)
   підготовлено для реєстрації цілей у наступному кроці.
 - **`laravelmonobank`: пакет для [Laravel Go](https://github.com/laravel/go-framework),
   окремий модуль `github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank` (Go 1.27).**
