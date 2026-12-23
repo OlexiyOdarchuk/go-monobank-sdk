@@ -172,6 +172,11 @@ func TestSkippedText(t *testing.T) {
 		{`{"a":[1],"a":{}}`, []string{"a"}, "an object"},
 		{`{"a":{},"a":[1]}`, []string{"a"}, "an array"},
 		{`{"a":{"b":[1]},"a":{"b":{}}}`, []string{"a", "b"}, "an object"},
+		// Keys that differ only in the case of letters are different keys.
+		{`{"a":[1],"A":{}}`, []string{"a"}, "an array"},
+		{`{"A":{},"a":[1]}`, []string{"A"}, "an object"},
+		{`{"a":{"b":[1]},"A":{"b":{}}}`, []string{"a", "b"}, "an array"},
+		{`{"a":{"b":[1],"B":{}}}`, []string{"a", "b"}, "an array"},
 		// A key that is not there, or a parent that is not an object. These
 		// are not reached from a body eventjson has read; they are as before.
 		{`{"a":{}}`, []string{"a", "b"}, "a string"},
