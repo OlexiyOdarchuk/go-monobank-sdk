@@ -54,8 +54,10 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 // PollInvoice polls [Client.InvoiceStatus] until the invoice reaches
 // a terminal state ([InvoiceStatus.IsTerminal], plus "hold" when
 // [PollOptions.TreatHoldAsTerminal] is set) and returns that final
-// state. It is the reconciliation fallback for a missed webhook (and
-// the only way to observe "expired", which never triggers a webhook).
+// state. It is the reconciliation fallback for a missed webhook, and
+// the way to see "expired" for most unpaid invoices: a webhook for it
+// comes only for a hold that was not finalized in time and for an
+// unpaid invoice created with SaveCardData.
 // The docs warn against using the status endpoint as the main way to
 // track invoices, so prefer webhooks and keep Interval modest.
 //

@@ -166,6 +166,20 @@ func TestParseWebhook(t *testing.T) {
 	assert.Equal(t, int64(4200), out.Amount.Minor)
 }
 
+// The spec sends an "expired" webhook for a hold that was not finalized in
+// time and for an unpaid saveCardData invoice. ParseWebhook must not filter
+// by status, so the body decodes like any other state.
+func TestParseWebhook_expired(t *testing.T) {
+	body := []byte(`{"invoiceId":"i-42","status":"expired","amount":4200,"ccy":980,"createdDate":"2026-01-15T10:00:00Z","modifiedDate":"2026-01-16T10:00:00Z"}`)
+
+	out, err := acquiring.ParseWebhook(body)
+	require.NoError(t, err)
+	assert.Equal(t, "i-42", out.InvoiceID)
+	assert.Equal(t, acquiring.InvoiceExpired, out.Status)
+	assert.True(t, out.Status.IsTerminal())
+	assert.Equal(t, "2026-01-16T10:00:00Z", out.ModifiedDate)
+}
+
 func TestParseWebhook_malformed(t *testing.T) {
 	_, err := acquiring.ParseWebhook([]byte(`{not json}`))
 	require.Error(t, err)

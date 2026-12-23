@@ -50,6 +50,33 @@ func TestWebhookHandler_happyPath(t *testing.T) {
 	assert.Equal(t, acquiring.InvoiceSuccess, got.Status)
 }
 
+// An "expired" webhook (sent for an unfinalized hold and for an unpaid
+// saveCardData invoice) must reach OnEvent like any other status: the handler
+// does not filter by status, and the 200 answer stops the bank's retries.
+func TestWebhookHandler_expiredDelivered(t *testing.T) {
+	var got *acquiring.InvoiceStatusResponse
+	var calls int
+	h, signer := newSignedHandler(t, acquiring.WebhookHandlerOptions{
+		OnEvent: func(_ context.Context, inv *acquiring.InvoiceStatusResponse) error {
+			calls++
+			got = inv
+			return nil
+		},
+	})
+
+	body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
+		InvoiceID: "p2_x", Status: acquiring.InvoiceExpired, ModifiedDate: "2099-01-01T00:00:00Z",
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, signer.Request(t, http.MethodPost, "/webhook", body))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, 1, calls)
+	require.NotNil(t, got)
+	assert.Equal(t, "p2_x", got.InvoiceID)
+	assert.Equal(t, acquiring.InvoiceExpired, got.Status)
+}
+
 func TestWebhookHandler_getPing(t *testing.T) {
 	h, _ := newSignedHandler(t, acquiring.WebhookHandlerOptions{
 		OnEvent: func(context.Context, *acquiring.InvoiceStatusResponse) error { return nil },

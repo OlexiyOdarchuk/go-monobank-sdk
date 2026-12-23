@@ -1078,8 +1078,10 @@ h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
 })
 mux.Handle("/mono/webhook", h)
 
-// 2. Reconciliation: finish the status when a webhook is missed (the only way
-//    to observe "expired", which never sends a webhook) + diff a statement.
+// 2. Reconciliation: finish the status when a webhook is missed. "expired"
+//    is sent as a webhook only for a hold that was not finalized in time and
+//    for an unpaid invoice created with SaveCardData; for any other unpaid
+//    invoice poll the status. Plus diff a statement.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
 }) // → terminal state or acquiring.ErrPollTimeout

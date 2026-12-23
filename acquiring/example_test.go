@@ -161,8 +161,10 @@ func ExampleClassifyCharge() {
 func ExampleClient_PollInvoice() {
 	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
-	// Реконсіляційний fallback на випадок втраченого webhook (і єдиний
-	// спосіб побачити "expired", по якому webhook не приходить).
+	// Реконсіляційний fallback на випадок втраченого webhook. "expired"
+	// приходить webhook-ом лише для холду, який не фіналізували вчасно, і
+	// для неоплаченого інвойсу із SaveCardData; для інших неоплачених
+	// інвойсів статус треба опитувати.
 	inv, err := cli.PollInvoice(context.Background(), "p2_9ZgpZVsl3", acquiring.PollOptions{
 		Interval: time.Second,
 		Timeout:  2 * time.Minute,
