@@ -62,6 +62,8 @@ const (
 	// maxKnownTokens how many are; past it the oldest is forgotten.
 	knownFor       = 24 * time.Hour
 	maxKnownTokens = 1024
+	// maxTokenLen bounds, in bytes, a value the bank is asked about.
+	maxTokenLen = 128
 )
 
 // credKind is who sent a request.
@@ -124,6 +126,10 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // failed credential, and the relay still remembers the tokens the bank
 // accepted. The bank's answer itself is kept in memory for 60 s, for GET
 // /personal/client-info.
+//
+// A value that cannot be a monobank token, longer than 128 bytes or with a
+// character other than A-Z a-z 0-9 - _ . ~ + / =, is refused (403) without
+// asking the bank.
 //
 // [AccountCheck.LogValue] and [AccountCheck.Format] mask the ClientID.
 type AccountCheck struct {
@@ -234,7 +240,7 @@ func (a *api) recognize(ctx context.Context, values []string, profile bool) (cre
 			return credential{kind: credAdmin}, nil
 		}
 	}
-	if a.check != nil {
+	if a.check != nil && possibleToken(v) {
 		switch answer, wait := a.check.check(ctx, v, profile, a.report); answer.outcome {
 		case checkAccepted:
 			return credential{kind: credAccount, profile: answer.profile}, nil
@@ -248,6 +254,23 @@ func (a *api) recognize(ctx context.Context, values []string, profile bool) (cre
 	}
 
 	return credential{}, errForbidden
+}
+
+// possibleToken reports whether v can be a monobank token: a value that
+// cannot be one is refused without asking the bank. The characters are
+// those of b64token in RFC 6750.
+func possibleToken(v string) bool {
+	if len(v) > maxTokenLen {
+		return false
+	}
+	for i := range len(v) {
+		c := v[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-_.~+/=", c) >= 0) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // noDigest stands in for the digest of a key id the relay does not hold,
