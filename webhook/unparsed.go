@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"reflect"
 	"strings"
 	"sync"
@@ -33,13 +32,11 @@ var ErrUnparsed = errors.New("monobank sent an event this SDK could not read")
 // account or another value from the body.
 var ErrUnparsedOtherAccount = errors.New("webhook: skipped an event this SDK could not read: its account is not in Accounts")
 
-// The form for undocumented API behaviour that the link opens, its
-// title and the link's bound, shared with internal/undoc's reports.
+// The title of the form for undocumented API behaviour that the link
+// opens, and the link's bound, shared with internal/undoc's reports.
 const (
-	newIssueURL   = undoc.IssueBaseURL
-	issueTemplate = undoc.IssueTemplate
-	issueTitle    = undoc.IssueTitlePrefix
-	maxIssueURL   = undoc.MaxIssueURL
+	issueTitle  = undoc.IssueTitlePrefix
+	maxIssueURL = undoc.MaxIssueURL
 )
 
 // The kind and the place of the behaviour, in the vocabulary shared with
@@ -103,14 +100,14 @@ func (u Unparsed) err() error {
 // a Type* constant. A body that is not JSON is reported by its length
 // only. The shape is cut so the link stays under 6 KiB; it then ends
 // with a note that says so.
-func (u Unparsed) Report() string { return u.issue().report() }
+func (u Unparsed) Report() string { return u.issue().Report() }
 
 // IssueURL is a link to the SDK repository's form for undocumented API
 // behaviour, with the fields of [Unparsed.Report] filled in. The title is
 // "Undocumented behaviour: unparsed webhook:statement" and the field path,
 // never a value. It is under 6 KiB. Opening it sends nothing; read the report
 // before submitting the form.
-func (u Unparsed) IssueURL() string { return u.issue().link() }
+func (u Unparsed) IssueURL() string { return u.issue().Link() }
 
 // LogValue implements [slog.LogValuer]: the reason and the body's size,
 // never the body.
@@ -135,66 +132,30 @@ func (u Unparsed) reason() string {
 	return unparsedReason(u.Body)
 }
 
-// issueFields are the fields of the form, by their ids.
-type issueFields struct {
-	title, sdk, platform, kind, where, reason, shape string
-}
-
 // issue fills the form's fields, cutting the event's shape until the
 // link fits in maxIssueURL.
-func (u Unparsed) issue() *issueFields {
+func (u Unparsed) issue() *undoc.IssueFields {
 	reason := undoc.CutString(u.reason(), maxReason)
-	f := &issueFields{
-		title:    issueTitle + unparsedKind + " " + unparsedWhere,
-		sdk:      undoc.SDKField(),
-		platform: undoc.PlatformField(),
-		kind:     unparsedKind,
-		where:    unparsedWhere,
-		reason:   reason,
+	f := &undoc.IssueFields{
+		Title:    issueTitle + unparsedKind + " " + unparsedWhere,
+		SDK:      undoc.SDKField(),
+		Platform: undoc.PlatformField(),
+		Kind:     unparsedKind,
+		Where:    unparsedWhere,
+		Reason:   reason,
 	}
 	if path := reasonPath(reason); path != "" {
-		f.title += " (" + path + ")"
+		f.Title += " (" + path + ")"
 	}
 	shape, isJSON, cut := eventShape(u.Body, maxIssueURL)
 	if !isJSON {
-		f.shape = fmt.Sprintf("The body is not JSON the SDK can decode: %d bytes.", len(u.Body))
+		f.Shape = fmt.Sprintf("The body is not JSON the SDK can decode: %d bytes.", len(u.Body))
 
 		return f
 	}
-	for {
-		f.shape = string(shape)
-		if cut {
-			f.shape += " ... (cut to fit the link)"
-		}
-		over := len(f.link()) - maxIssueURL
-		if over <= 0 || len(shape) == 0 {
-			return f
-		}
-		// A byte of the shape is at most 3 in the link (%XX), so this
-		// cuts at least what is needed, and not much more.
-		n := max(len(shape)-(over+2)/3, 0)
-		shape, cut = shape[:n], true
-	}
-}
+	f.FitShape(shape, cut)
 
-func (f *issueFields) link() string {
-	return newIssueURL + "?" + url.Values{
-		"template": {issueTemplate},
-		"title":    {f.title},
-		"sdk":      {f.sdk},
-		"platform": {f.platform},
-		"kind":     {f.kind},
-		"where":    {f.where},
-		"reason":   {f.reason},
-		"shape":    {f.shape},
-	}.Encode()
-}
-
-func (f *issueFields) report() string {
-	return "Title: " + f.title + "\nSDK: " + f.sdk + "\nPlatform: " + f.platform + "\nKind: " + f.kind +
-		"\nWhere: " + f.where + "\nReason: " + f.reason +
-		"\nShape (every value replaced by its JSON type; keys the SDK knows, and the value of \"type\" when it " +
-		"is a type the SDK knows, are kept; other keys are shown as \"?\"):\n" + f.shape + "\n"
+	return f
 }
 
 // reasonPath is the field path that starts a reason, or "" when the
