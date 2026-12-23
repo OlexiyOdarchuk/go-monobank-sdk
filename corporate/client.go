@@ -26,21 +26,46 @@
 //  4. [Client.CheckAuth] — poll periodically until the client
 //     approves (see [IsAuthPending]; a declined request is a 401 too,
 //     [AuthReasonOf] tells them apart), or wait for the bank's GET
-//     request to your X-Callback URL.
+//     request to your X-Callback URL. [Client.CheckAuthStatus] polls
+//     the same way and also returns until when the access is valid
+//     ([AccessStatus]).
 //  5. [Client.ClientInfo] / [Client.Transactions] — call with the
-//     request-id from step 3. [Client.SetWebHook] takes none: the
-//     webhook is one per company.
+//     request-id from step 3. [Client.Transactions] reads one window
+//     of the statement; [Client.TransactionsRange] and
+//     [Client.TransactionsRangeIter] slice a longer range into
+//     windows and return the rows at once or one by one.
+//     [Client.SetWebHook] takes no request-id: the webhook is one per
+//     company.
 //
 // Auxiliary surfaces:
 //
 //   - [Client.GetSettings] — your company's profile (pubkey, name,
-//     logo, which permissions you may request, configured webhook).
+//     logo, contacts, which permissions you may request, configured
+//     webhook, and the latest request to change the permissions or the
+//     name).
+//   - Changing the company: [Client.UpdateCompany] sets the email,
+//     phone, logo and permissions. [Client.Rename] asks for a new name,
+//     which the owner signs in the monobank app and an operator
+//     reviews; [Client.RenameCancel] withdraws that request.
+//   - [Client.RegistrationCancel] cancels an application that is not
+//     approved yet.
+//   - [Client.RevokeGrant] takes back a client's access by its
+//     request-id.
 //   - monoKEP: [Client.SignatureCreate] / [Client.SignatureStatus] /
 //     [Client.SignatureCancel] — create a deeplink that the signer
 //     opens in the Mono mobile app to sign documents.
 //   - Requests the bank sends to you (webhook events, monoKEP
 //     callbacks) are signed with the bank key: check them with
 //     [VerifyBankSignature] or serve them with [BankRequestHandler].
+//
+// [AuthOptions.DisableDeeplink] of [Client.AuthWithOptions] stops the
+// bank from sending the client back to your app after the client
+// answers an access request.
+//
+// [Client.SignatureCancel], [Client.RegistrationCancel],
+// [Client.RenameCancel], [Client.Rename] and [Client.RevokeGrant] are
+// sent once, even with monobank.WithUnsafeRetries: a retry after a lost
+// answer would report work that was done as a failure.
 package corporate
 
 import (

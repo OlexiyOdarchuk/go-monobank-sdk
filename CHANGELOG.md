@@ -268,6 +268,12 @@
   приймав `NewMTLSHTTPClient`. PEM і значення, яке не є ні тим, ні іншим,
   повертаються без змін. Якщо ваш код сам декодував base64 з `Certificate`,
   приберіть це: поле вже містить PEM.
+- **Несумісна зміна для власних реалізацій `corporate.API` (#164).**
+  Клієнт та інтерфейс отримали `UpdateCompany(ctx, in)` для зміни контактів,
+  логотипа й прав. Власні реалізації та моки мають додати цей метод. Логотип
+  більший за `MaxUpdateLogoBytes` (100 КіБ) метод відхиляє з `ErrLogoTooLarge`
+  і нічого не надсилає; текст `ErrLogoTooLarge` тепер «corporate: logo exceeds
+  the size limit», бо помилку повертає й `Register`.
 - **Увага: `corporate.Client.Register` приймає логотип до 200 КіБ, а не до
   1 МіБ.** За специфікацією банк бере квадратний PNG або JPEG до 200 КБ.
   `corporate.MaxRegistrationLogoBytes` тепер `200 << 10`; на більший
