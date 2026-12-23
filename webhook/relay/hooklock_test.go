@@ -331,3 +331,26 @@ func TestPauseDuringTheReportIsInRetryAfter(t *testing.T) {
 		assert.Equal(t, int32(2), calls.Load())
 	})
 }
+
+// A check of the same token asks the bank again once the kept answer has
+// expired, though OnError of the first check still runs.
+func TestExpiredAnswerIsAskedAgainDuringTheReport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := &fakeBank{}
+		fake.unreached.Store(true)
+		release := make(chan struct{})
+		var calls atomic.Int32
+		r := hookRelay(t, func(error) {
+			if calls.Add(1) == 1 {
+				<-release
+			}
+		}, ownerID, "", fake)
+		go checkToken(r, ownerToken)
+		synctest.Wait()
+		require.Equal(t, int32(1), calls.Load(), "the first check is in OnError")
+		time.Sleep(bankCheckInterval)
+		fake.unreached.Store(false)
+		assert.Equal(t, http.StatusOK, checkToken(r, ownerToken).Code)
+		close(release)
+	})
+}

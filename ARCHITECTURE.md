@@ -588,7 +588,8 @@ client-info and about an account-token check are collected and made after the lo
 owner's list and the per-token check lock are released, so a callback that is slow, or
 that uses the relay itself, does not hold up other events or checks. The per-event record
 lock is the exception, by design: a full queue and a failed `Record.Add` are reported
-under it, and only a repeat of the same event waits for it.
+under it, and only a repeat of the same event waits for it (a `webhook.Handler` with a
+deduper also holds a repeat until `Forward` returns).
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
