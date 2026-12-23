@@ -94,6 +94,7 @@ func (a *accounts) allow(ctx context.Context, e *event, arrived time.Time, repor
 type owner struct {
 	reader ClientInfoReader
 	// sem lets one read run at a time; the others wait for its list.
+	// OnError is called only after it is released.
 	sem chan struct{}
 
 	// Guarded by sem.
@@ -120,37 +121,47 @@ func (o *owner) contains(ctx context.Context, account string, arrived time.Time,
 	case <-ctx.Done():
 		return false
 	}
-	defer func() { <-o.sem }()
+	ok, reportErr := func() (bool, error) {
+		defer func() { <-o.sem }()
+		return o.containsLocked(ctx, account, arrived)
+	}()
+	if reportErr != nil {
+		report(reportErr)
+	}
 
+	return ok
+}
+
+// containsLocked is the body of contains with o.sem held. A report is
+// returned for the caller to pass to OnError once o.sem is released.
+func (o *owner) containsLocked(ctx context.Context, account string, arrived time.Time) (bool, error) {
 	if _, ok := o.ids[account]; ok {
-		return true
+		return true, nil
 	}
 	if o.notOwner.has(account) {
-		return false
+		return false, nil
 	}
 	now := time.Now()
 	if !o.lastAttempt.IsZero() && now.Sub(o.lastAttempt) < clientInfoInterval {
-		return false
+		return false, nil
 	}
 	o.lastAttempt = now
 	info, err := o.reader.ClientInfo(ctx)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
-			report(errors.New("relay: reading the owner's accounts from client-info took too long; " +
-				"events of accounts not known yet are not relayed until a later read"))
-		} else {
-			report(fmt.Errorf("relay: the owner's accounts could not be read from client-info; "+
-				"events of accounts not known yet are not relayed until a later read: %w", err))
+			return false, errors.New("relay: reading the owner's accounts from client-info took too long; " +
+				"events of accounts not known yet are not relayed until a later read")
 		}
 
-		return false
+		return false, fmt.Errorf("relay: the owner's accounts could not be read from client-info; "+
+			"events of accounts not known yet are not relayed until a later read: %w", err)
 	}
 	if info == nil {
-		return false
+		return false, nil
 	}
 	o.remember(info)
 	if _, ok := o.ids[account]; ok {
-		return true
+		return true, nil
 	}
 	// A read that started before the event arrived may predate a jar
 	// made just now; only a later one tells the id is someone else's.
@@ -158,7 +169,7 @@ func (o *owner) contains(ctx context.Context, account string, arrived time.Time,
 		o.notOwner.add(account)
 	}
 
-	return false
+	return false, nil
 }
 
 // recent is a set of at most limit ids; the oldest goes first.
@@ -217,25 +228,36 @@ func (o *owner) clientID(ctx context.Context, report func(error)) (string, bool)
 	case <-ctx.Done():
 		return "", false
 	}
-	defer func() { <-o.sem }()
+	id, ok, reportErr := func() (string, bool, error) {
+		defer func() { <-o.sem }()
+		return o.clientIDLocked(ctx)
+	}()
+	if reportErr != nil {
+		report(reportErr)
+	}
+
+	return id, ok
+}
+
+// clientIDLocked is the body of clientID with o.sem held. A report is
+// returned for the caller to pass to OnError once o.sem is released.
+func (o *owner) clientIDLocked(ctx context.Context) (string, bool, error) {
 	if o.id != "" {
-		return o.id, true
+		return o.id, true, nil
 	}
 	now := time.Now()
 	if !o.lastAttempt.IsZero() && now.Sub(o.lastAttempt) < clientInfoInterval {
-		return "", false
+		return "", false, nil
 	}
 	o.lastAttempt = now
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bankCheckTimeout)
 	defer cancel()
 	info, err := o.reader.ClientInfo(ctx)
 	if err != nil || info == nil {
-		report(errors.New("relay: the owner's clientId could not be read from client-info; " +
-			"account tokens cannot be checked until a later read"))
-
-		return "", false
+		return "", false, errors.New("relay: the owner's clientId could not be read from client-info; " +
+			"account tokens cannot be checked until a later read")
 	}
 	o.remember(info)
 
-	return o.id, o.id != ""
+	return o.id, o.id != "", nil
 }

@@ -274,3 +274,143 @@ func TestOnlyATargetThatTookTheEventIsFull(t *testing.T) {
 		})
 	}
 }
+
+// A ClientID that differs from the owner's is reported without holding
+// a lock other tokens' checks need: while the hook runs, another
+// account-token check must not wait for it.
+func TestAccountCheckMismatchReportDoesNotHoldUpChecks(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
+	var calls atomic.Int32
+	var report error
+	r, err := New(Options{
+		AnyAccount: true,
+		Owner:      &ownerReader{id: ownerID},
+		OnError: func(err error) {
+			if calls.Add(1) == 1 {
+				report = err
+				close(entered)
+				<-release
+			}
+		},
+		API: &APIOptions{
+			IngressURL: "https://relay.example/hook",
+			AccountCheck: &AccountCheck{ClientID: "another", Options: []monobank.Option{
+				monobank.WithHTTPClient(&http.Client{Transport: &fakeBank{}}),
+			}},
+		},
+	})
+	require.NoError(t, err)
+	h := r.APIHandler()
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		_ = call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+	}()
+	returned(t, entered, "waiting for the OnError call")
+	require.EqualError(t, report, "relay: AccountCheck.ClientID is not the clientId of Options.Owner; account tokens are refused")
+
+	second := make(chan int, 1)
+	go func() {
+		second <- call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "").Code
+	}()
+	select {
+	case code := <-second:
+		assert.Equal(t, http.StatusServiceUnavailable, code)
+	case <-time.After(hookGuard):
+		letGo()
+		<-first
+		<-second
+		t.Fatal("another account-token check waited for the OnError hook")
+	}
+	letGo()
+	returned(t, first, "the check whose OnError blocked")
+	assert.Equal(t, int32(1), calls.Load(), "the mismatch is reported once")
+}
+
+// A slow OnError for the owner's accounts does not hold the owner's
+// semaphore: another delivery that needs the list gets its answer
+// without waiting for the hook.
+func TestSlowOnErrorForOwnersAccountsDoesNotHoldTheLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		letGo := sync.OnceFunc(func() { close(release) })
+		defer letGo()
+		var once atomic.Bool
+		var report error
+		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
+			return nil, errors.New("down")
+		}}
+		r := newRelay(t, Options{Owner: info, OnError: func(err error) {
+			if once.CompareAndSwap(false, true) {
+				report = err
+				close(entered)
+				<-release
+			}
+		}}, &attemptLog{answer: answerWith(ok200)})
+		first := make(chan struct{})
+		go func() {
+			defer close(first)
+			assert.NoError(t, r.Forward(context.Background(), delivery(t, stmt("card", "1", -1))))
+		}()
+		<-entered
+		require.EqualError(t, report, "relay: the owner's accounts could not be read from client-info; "+
+			"events of accounts not known yet are not relayed until a later read: down")
+
+		start := time.Now()
+		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("card", "2", -1))))
+		elapsed := time.Since(start)
+		letGo()
+		<-first
+		assert.Less(t, elapsed, accountsWait, "the second delivery waited for the OnError hook")
+		assert.Equal(t, int32(1), info.reads.Load(), "the recent attempt is reused")
+	})
+}
+
+// A slow OnError for the owner's clientId does not hold the owner's
+// semaphore: another account-token check is answered without waiting
+// for the hook.
+func TestSlowOnErrorForOwnersClientIDDoesNotHoldTheLock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		letGo := sync.OnceFunc(func() { close(release) })
+		defer letGo()
+		var once atomic.Bool
+		var report error
+		r, err := New(Options{
+			Owner: &ownerReader{err: errors.New("down")},
+			OnError: func(err error) {
+				if once.CompareAndSwap(false, true) {
+					report = err
+					close(entered)
+					<-release
+				}
+			},
+			API: &APIOptions{
+				IngressURL: "https://relay.example/hook",
+				AccountCheck: &AccountCheck{Options: []monobank.Option{
+					monobank.WithHTTPClient(&http.Client{Transport: &fakeBank{}}),
+				}},
+			},
+		})
+		require.NoError(t, err)
+		h := r.APIHandler()
+		first := make(chan struct{})
+		go func() {
+			defer close(first)
+			_ = call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+		}()
+		<-entered
+		require.EqualError(t, report, "relay: the owner's clientId could not be read from client-info; "+
+			"account tokens cannot be checked until a later read")
+
+		start := time.Now()
+		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "")
+		elapsed := time.Since(start)
+		letGo()
+		<-first
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Less(t, elapsed, bankCheckTimeout, "the second check waited for the OnError hook")
+	})
+}

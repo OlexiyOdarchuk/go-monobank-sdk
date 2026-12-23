@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -514,8 +515,10 @@ type accountCheck struct {
 	clientID string
 	// owner reads the owner's clientId; nil without Options.Owner.
 	owner *owner
-	// mismatch reports, once, a ClientID that is not the owner's.
-	mismatch sync.Once
+	// mismatch reports, once, a ClientID that is not the owner's. It is
+	// an atomic so the hook runs without holding a lock other tokens'
+	// checks need; waiters for this token still wait on the per-token lock.
+	mismatch atomic.Bool
 	client   monobank.Client
 	// locks lets one check per token run at a time; the others then find
 	// its answer in the cache.
@@ -841,10 +844,10 @@ func (c *accountCheck) accountID(ctx context.Context, report func(error)) (strin
 		return "", false
 	}
 	if c.clientID != "" && subtle.ConstantTimeCompare([]byte(id), []byte(c.clientID)) != 1 {
-		c.mismatch.Do(func() {
+		if c.mismatch.CompareAndSwap(false, true) {
 			report(errors.New("relay: AccountCheck.ClientID is not the clientId of Options.Owner; " +
 				"account tokens are refused"))
-		})
+		}
 
 		return "", false
 	}
