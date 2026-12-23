@@ -107,7 +107,7 @@
 //
 // # Events relayed once
 //
-//   - Forged events, duplicates the handler's deduper recognises, and the
+//   - Forged events, duplicates the handler's deduper recognizes, and the
 //     bank's validation GET are never relayed.
 //   - If OnEvent fails, the handler answers 500 and releases the event, so
 //     the bank's redelivery runs OnEvent again; that redelivery is not
@@ -140,4 +140,92 @@
 // unknown field, a key that appears twice, null, a list with no values,
 // a value out of range. A typo therefore never widens what a program
 // receives.
+//
+// # HTTP API
+//
+// [Options.API] switches on the relay's HTTP API, served by
+// [Relay.APIHandler] at the root of a host of its own (monobank SDKs drop
+// a base URL's path). Programs call it as they call the bank: the same
+// X-Token header, so any monobank SDK talks to it unchanged.
+//
+//	r, err := relay.New(relay.Options{Owner: personal.New(token), API: &relay.APIOptions{
+//	    IngressURL:  "https://relay.example/mono/<secret>",
+//	    AdminSecret: relay.NewSecret(os.Getenv("RELAY_ADMIN")),
+//	    StateFile:   "/var/lib/relay/state.json",
+//	}})
+//	k, err := r.IssueKey(ctx, relay.KeyRequest{Name: "bot", Scope: relay.Filter{Accounts: []string{jar}}})
+//	// give k.Key.Reveal() to the program; the relay cannot show it again
+//	go (&http.Server{Addr: ":8443", Handler: r.APIHandler()}).ListenAndServe()
+//
+// X-Token holds one of three credentials, recognized in this order:
+//
+//   - A relay key, issued by [Relay.IssueKey] or POST /relay/v1/keys:
+//     "mrk_", a 10-character id, "_", 43 characters of 256 random bits.
+//     The relay stores its SHA-256 only. A key has a scope, the most its
+//     programs may ever receive, a number of targets, and an optional
+//     expiry; it may not manage keys.
+//   - The admin secret ([APIOptions.AdminSecret]), for the operator: at
+//     least 32 characters, kept as its SHA-256.
+//   - The account's own monobank token, only with
+//     [APIOptions.AccountCheck]: the relay asks the bank's client-info
+//     whether the token is the account's. See [AccountCheck].
+//
+// Secrets are compared in constant time, as SHA-256 digests of equal
+// length. A missing X-Token is 401 UNAUTHORIZED, one not accepted 403
+// FORBIDDEN. After 10 credentials not accepted within a minute from one
+// client address (IPv6 by its /64), the address gets 429 RATE_LIMITED
+// with Retry-After until the minute has passed, for everything but a
+// valid relay key: a key the relay holds is still accepted, so programs
+// that share an address with someone else keep working.
+//
+// Endpoints so far: GET /relay/v1/info (no credential), GET
+// /relay/v1/whoami (any credential), and GET and POST /relay/v1/keys,
+// PATCH and DELETE /relay/v1/keys/<id> (the account and the admin). Any
+// /bank/* path is 404: a relay never serves the bank's key, which
+// targets fetch from the bank. Bodies are JSON of at most 64 KiB, read
+// as strictly as filters (an unknown or repeated field is 400
+// BAD_REQUEST, a bad scope 400 BAD_FILTER). A key's name is at most 256
+// bytes, and its expiresAt at most 253402300799 unix seconds, the end of
+// the year 9999. Every answer carries [ProtocolHeader]; an error is the
+// bank's {"errCode", "errText"}. The errText for an unknown field of a
+// body quotes the field's name, cut to 64 characters.
+//
+// Successful answers:
+//
+//	GET    /relay/v1/info       200  {"protocol": "relay/1"}
+//	GET    /relay/v1/whoami     200  {"kind", "id", "name", "scope", "maxTargets", "expiresAt"}
+//	GET    /relay/v1/keys       200  {"keys": [key, ...]}
+//	POST   /relay/v1/keys       200  {"id", "key"}
+//	PATCH  /relay/v1/keys/<id>  200  the key
+//	DELETE /relay/v1/keys/<id>  204  no body
+//
+// A key in them is {"id", "name", "scope", "maxTargets", "expiresAt",
+// "createdAt", "lastUsedAt"}, without its secret; times are unix seconds,
+// null for never. In whoami the admin has "kind", "id" and "name"
+// "admin" and "maxTargets" null, the account "account" and 1; both have
+// "scope" {} and "expiresAt" null.
+//
+// Errors:
+//
+//	400  BAD_REQUEST         the body or a field of it is not accepted
+//	400  BAD_FILTER          the scope is not a filter
+//	401  UNAUTHORIZED        no X-Token
+//	403  FORBIDDEN           the credential is not accepted, or may not do this
+//	404  NOT_FOUND           no such endpoint or key; any /bank/* path
+//	405  METHOD_NOT_ALLOWED  another method on a known path; Allow lists its methods
+//	409  TOO_MANY_KEYS       the relay holds APIOptions.MaxKeys keys
+//	429  RATE_LIMITED        too many failed credentials; with Retry-After
+//	500  INTERNAL_ERROR      the state file could not be written; nothing changed
+//	503  BANK_UNAVAILABLE    the account token could not be checked now; with Retry-After
+//	503  SHUTTING_DOWN       Relay.Shutdown was called; every path except /bank/*
+//
+// Keys are kept in [APIOptions.StateFile], replaced atomically and
+// written with mode 0600, or only in memory without one. [New] makes a
+// state file that others may read 0600, and fails when it cannot, for
+// example because another user owns the file. It also drops the keys that
+// have expired by the system clock: with a clock set far ahead at start,
+// valid keys are gone from the file at its next write, and with one set
+// behind, an expired key works until the clock catches up. Neither the API
+// nor anything it reports carries a credential, a key name, a URL path
+// or a client address.
 package relay
