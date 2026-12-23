@@ -40,6 +40,15 @@ Five kinds of source:
     5000 as 5e3 and JavaScript has no integer/float split. If a hop or
     the object is missing the source is unreadable.
 
+    Only a literal written as `= {` (`var n={...}`) is a candidate. One
+    written as `=({...})`, `=/*c*/{...}`, `=JSON.parse(...)`, or one that
+    is changed after it is assigned (`n.paths[x]=...`) is not seen; if it
+    is the only copy of the spec the source is unreadable. A candidate
+    that cannot be read as data (an identifier, a call, a comment, `${}`,
+    a spread) is skipped, except that if its text holds the title or a path
+    of the source in quotes the source is unreadable too: another copy that
+    reads would otherwise stand in for a newer one that does not.
+
 Not covered: the static pages of the portal (for example the monopay
 signature example) are not specs and are not hashed. The ReDoc acquiring
 page stays as a source of its own; it lags behind the portal's spec (it
@@ -389,22 +398,62 @@ def js_literal(text: str, start: int = 0) -> tuple[object, int]:
     return _literal(text, start, 0)
 
 
+def _source_end(text: str, start: int) -> int:
+    """Where the bracket that opens at text[start] closes, reading text as source.
+
+    js_literal cannot say how long a literal is that it refuses, so this walks
+    the brackets the way a reader of the code would: quoted strings, template
+    literals and comments are passed over. A regular expression literal is not
+    recognised. Returns the length of the text if the bracket never closes.
+    """
+    depth, i, n = 0, start, len(text)
+    while i < n:
+        c = text[i]
+        if c in "\"'`":
+            i += 1
+            while i < n and text[i] != c:
+                i += 2 if text[i] == "\\" else 1
+        elif text.startswith("/*", i):
+            i = text.find("*/", i + 2)
+            if i < 0:
+                return n
+            i += 1
+        elif text.startswith("//", i):
+            i = text.find("\n", i)
+            if i < 0:
+                return n
+        elif c in "{[(":
+            depth += 1
+        elif c in "}])":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
 def bundle_spec(files: list[str], title: str, path: str) -> dict:
     """Pick the spec with this info.title and this path out of bundle files.
 
-    The candidates are the object literals assigned with `=` (`var n={...}`);
-    one that cannot be read as data is skipped, but reported if nothing else
-    matches. Two different matches are an error: picking one would hide the
-    other.
+    The candidates are the object literals assigned with `=` (`var n={...}`).
+    One that cannot be read as data is skipped, and reported if nothing else
+    matches, unless its text holds the title or the path in quotes: then it
+    may be a copy of the spec, and the source is unreadable even if another
+    copy matches. Two different matches are an error too: picking one would
+    hide the other.
     """
     found: dict[str, dict] = {}
     unreadable: list[str] = []
+    mention = re.compile("|".join(f"{q}{re.escape(what)}{q}" for what in (title, path) for q in "\"'`"))
     for text in files:
         pos = 0
         while m := _ASSIGNED_LITERAL.search(text, pos):
             try:
                 value, pos = js_literal(text, m.end() - 1)
             except ValueError as exc:
+                if mention.search(text, m.end() - 1, _source_end(text, m.end() - 1)):
+                    raise ValueError(f"an object literal that mentions info.title {title!r} or path {path!r} "
+                                     f"could not be read as data: {exc}") from exc
                 unreadable.append(str(exc))
                 pos = m.end()
                 continue
@@ -422,6 +471,16 @@ def bundle_spec(files: list[str], title: str, path: str) -> dict:
     return next(iter(found.values()))
 
 
+def _download(url: str) -> str:
+    """One script of the chain, as text. A failure names this URL: describe()
+    knows only the URL of the source, which is the page."""
+    try:
+        return fetch(url).decode("utf-8", "replace")
+    except Exception as exc:  # re-raised below with the URL
+        text = str(exc)
+        raise OSError(text if url in text else f"{url}: {text}") from exc
+
+
 def follow_bundle(page_url: str, page: str) -> list[str]:
     """Follow the script references from a portal page to openapi-data-*.js.
 
@@ -437,7 +496,7 @@ def follow_bundle(page_url: str, page: str) -> list[str]:
             raise ValueError(f"no reference to {name}-*.js in {source}")
         if len(refs) > MAX_HOP_FILES:
             raise ValueError(f"{len(refs)} references to {name}-*.js in {source}; expected at most {MAX_HOP_FILES}")
-        texts = [fetch(assets + ref).decode("utf-8", "replace") for ref in refs]
+        texts = [_download(assets + ref) for ref in refs]
         source = f"{name}-*.js"
     return texts
 

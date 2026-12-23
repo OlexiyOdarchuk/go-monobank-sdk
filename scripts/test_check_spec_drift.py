@@ -236,6 +236,11 @@ class JsLiteralTest(unittest.TestCase):
         self.assertEqual(self.parse("[1,\"a\",[2],{}]"), [1, "a", [2], {}])
         self.assertEqual(self.parse("[1,2,]"), [1, 2])
 
+    def test_a_byte_order_mark_is_whitespace(self):
+        # As in JavaScript, where U+FEFF is white space.
+        self.assertEqual(drift.js_literal("\ufeff{a:1}", 0), ({"a": 1}, 6))
+        self.assertEqual(self.parse("{a:\ufeff1\ufeff,\ufeffb:2}"), {"a": 1, "b": 2})
+
     def test_end_and_start_offsets(self):
         self.assertEqual(drift.js_literal("{a:1},rest", 0), ({"a": 1}, 5))
         self.assertEqual(drift.js_literal("var n={a:[1]};", 6), ({"a": [1]}, 13))
@@ -301,7 +306,7 @@ class JsLiteralTest(unittest.TestCase):
         for text in (
             "{a:b}", "{a:1+2}", "{a:f()}", "{a:void 0}", "{a:undefined}", "{a:NaN}",
             "{a:-}", "{a:-x}", "{a:1/0}", "{...x}", "{a}", "{[a]:1}", "{a(){}}",
-            "{get a(){return 1}}", "[...x]", "[1,,2]", "{a:1,,b:2}", '{"a":1 "b":2}',
+            "{get a(){return 1}}", "[...x]", "[1,,2]", "{a:1,,b:2}", '{"a":1 "b":2}', "{a 1}", "{a:1 b:2}",
             "{a:1", "[1", "{a:", "", "   ", "}", "{a:/re/}",
             '"abc', "'a\nb'", '"a\nb"', "`a${b}`", "`abc",
             "{a:01}", "{a:1_000}", "{a:1n}", "{a:1e}", "{a:0x}", "{a:1..2}",
@@ -477,6 +482,96 @@ class BundleSpecTest(unittest.TestCase):
         files = [bundle_js("5e3", unrelated, acquiring_js())]
         self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
 
+    # Ways for a newer copy of the spec to stop being plain data.
+    UNREADABLE_EDITS = {
+        "identifier": ("servers:[", "x:SHARED,servers:["),
+        "comment": ("n={openapi", "n={/*c*/openapi"),
+        "line comment": ("n={openapi", "n={//c\nopenapi"),
+        "substitution": ("First line", "First ${line}"),
+        "spread": ("n={openapi", "n={...rest,openapi"),
+        "shorthand": ("n={openapi", "n={shorthand,openapi"),
+        "call": ("example:%s", "example:Number(5)"),
+    }
+
+    def newer_copy(self, edit: str) -> str:
+        old, new = self.UNREADABLE_EDITS[edit]
+        text = acquiring_js().replace("v2412", "v2500")
+        old = old.replace("%s", "5e3")
+        new = new.replace("%s", "5e3")
+        self.assertEqual(text.count(old), 1, edit)
+        return "x=" + text.replace(old, new)[2:]
+
+    def test_an_unreadable_copy_of_the_spec_is_an_error_even_if_another_copy_reads(self):
+        # The readable copy is the older one: reporting it would hide the newer.
+        for edit in self.UNREADABLE_EDITS:
+            newer = self.newer_copy(edit)
+            for order in ((acquiring_js(), newer), (newer, acquiring_js())):
+                with self.subTest(edit=edit, newer_first=order[0] is newer):
+                    with self.assertRaisesRegex(ValueError, r"mentions .*could not be read as data"):
+                        drift.bundle_spec([bundle_js("5e3", *order)], *ACQUIRING_SELECTOR)
+
+    def test_an_unreadable_copy_in_another_file_is_an_error_too(self):
+        with self.assertRaisesRegex(ValueError, "could not be read as data"):
+            drift.bundle_spec([bundle_js(), "var " + self.newer_copy("identifier")], *ACQUIRING_SELECTOR)
+
+    def test_the_title_or_the_path_alone_is_enough_to_mention_the_spec(self):
+        by_title = 'u={a:compute(),info:{title:"Acquiring"}}'
+        by_path = 'u={a:compute(),paths:{"/api/merchant/invoice/create":{}}}'
+        for literal in (by_title, by_path, by_title.replace('"', "'"), by_title.replace('"', "`"),
+                        by_path.replace('"', "'")):
+            with self.subTest(literal=literal), self.assertRaisesRegex(ValueError, "mentions"):
+                drift.bundle_spec([bundle_js("5e3", acquiring_js(), literal)], *ACQUIRING_SELECTOR)
+
+    def test_an_unreadable_literal_that_does_not_mention_the_spec_is_skipped(self):
+        unrelated = (
+            'u={a:compute()}',
+            'u={a:compute(),description:"About Acquiring in general"}',
+            'u={a:compute(),note:"/api/merchant/invoice/create is described elsewhere"}',
+            'u={a:compute(),other:"Acquiring2",paths:{"/api/merchant/invoice/create2":{}}}',
+        )
+        for literal in unrelated:
+            for order in ((literal, acquiring_js()), (acquiring_js(), literal)):
+                with self.subTest(literal=literal):
+                    files = [bundle_js("5e3", *order)]
+                    self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_where_an_unreadable_literal_ends_is_read_as_source(self):
+        # Brackets in strings, templates and comments do not count. If they
+        # did, this literal would run into the spec after it, and the spec
+        # would look like part of it.
+        noisy = ('u={a:compute(),s:"{{{(",t:\'[[[\',c:`}`,/* { */d:1,// {\n'
+                 'e:"\\"{",f:`\\`{`}')
+        files = [bundle_js("5e3", noisy, acquiring_js())]
+        self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+        # And in the other direction: brackets in strings must not cut the
+        # literal short, before the title it mentions.
+        cut_short = 'u={s:"}}})",a:compute(),/* ) */info:{title:"Acquiring"}}'
+        with self.assertRaisesRegex(ValueError, "mentions"):
+            drift.bundle_spec([bundle_js("5e3", cut_short, acquiring_js())], *ACQUIRING_SELECTOR)
+
+    def test_a_literal_that_never_closes_is_read_to_the_end_of_the_file(self):
+        # Nothing is known about where it stops, so what follows may be part
+        # of it; the spec after it counts as mentioned.
+        files = ["var u={a:compute()," + acquiring_js()]
+        with self.assertRaisesRegex(ValueError, "mentions"):
+            drift.bundle_spec(files, *ACQUIRING_SELECTOR)
+
+    def test_the_scan_does_not_resume_inside_a_literal_it_read(self):
+        # A string of a readable literal that looks like a spec assignment is
+        # text, not a spec.
+        inner = ('n={openapi:"3.0.3",info:{title:"Acquiring"},paths:{"/api/merchant/invoice/create":{}}}')
+        outer = 's={openapi:"3.0.3",info:{title:"Other",version:"1"},paths:{},description:`' + inner + '`}'
+        with self.assertRaisesRegex(ValueError, "no object"):
+            drift.bundle_spec([bundle_js("5e3", outer)], *ACQUIRING_SELECTOR)
+
+    def test_paths_must_be_an_object(self):
+        # `path in paths` is also true for a list that holds the path and for
+        # a string that contains it.
+        for paths in ('["/api/merchant/invoice/create"]', '"/api/merchant/invoice/create"', "null"):
+            decoy = 'd={openapi:"3.0.3",info:{title:"Acquiring"},paths:%s}' % paths
+            with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, "no object"):
+                drift.bundle_spec([bundle_js("5e3", decoy)], *ACQUIRING_SELECTOR)
+
     def test_two_different_specs_are_ambiguous(self):
         other = acquiring_js().replace("v2412", "v2413")
         with self.assertRaisesRegex(ValueError, "more than one"):
@@ -617,11 +712,37 @@ class FollowBundleTest(unittest.TestCase):
         self.follow(portal)
         self.assertTrue(all(u.startswith(portal.HOST + "/") for u in portal.requested), portal.requested)
 
-    def test_a_failed_download_passes_through(self):
-        portal = FakePortal()
-        del portal.files[portal.HOST + "/assets/openapi-data-CWrRQ-LF.js"]
-        with self.assertRaises(urllib.error.HTTPError):
-            self.follow(portal)
+    def test_a_cap_of_exactly_the_limit_is_allowed(self):
+        refs = "".join(f'import("./pages-api_docs-chunk{i}-AAAAAAAA.js");' for i in range(drift.MAX_HOP_FILES - 1))
+        portal = FakePortal(main=refs + 'import("./pages-api_docs-CKoSwvtK.js");')
+        for i in range(drift.MAX_HOP_FILES - 1):
+            portal.files[f"{portal.HOST}/assets/pages-api_docs-chunk{i}-AAAAAAAA.js"] = "const unrelated=1;"
+        self.assertEqual(self.follow(portal), [portal.files[portal.HOST + "/assets/openapi-data-CWrRQ-LF.js"]])
+
+    def test_a_failed_hop_download_names_the_url_of_the_hop(self):
+        hop = "/assets/openapi-data-CWrRQ-LF.js"
+        reasons = {
+            "not found": urllib.error.HTTPError(FakePortal.HOST + hop, 404, "Not Found", {}, None),
+            "short body": http.client.IncompleteRead(b"x" * 10, 190),
+            "timeout": TimeoutError("timed out"),
+            "deadline": TimeoutError(f"download from {FakePortal.HOST + hop} exceeded 60s deadline"),
+        }
+        for name, reason in reasons.items():
+            portal = FakePortal()
+
+            def fetch(url, portal=portal, reason=reason):
+                if url.endswith(hop):
+                    raise reason
+                return portal.fetch(url)
+
+            with self.subTest(reason=name), mock.patch.object(drift, "fetch", fetch):
+                with self.assertRaises(OSError) as caught:
+                    drift.follow_bundle(portal.PAGE, portal.files[portal.PAGE])
+            message = str(caught.exception)
+            if name != "deadline":  # that message names the URL itself, inside the text
+                self.assertTrue(message.startswith(portal.HOST + hop + ": "), message)
+            self.assertEqual(message.count(portal.HOST + hop), 1, message)
+            self.assertNotIn(portal.PAGE, message)
 
 
 class BundleSourceTest(unittest.TestCase):
@@ -730,7 +851,42 @@ class BundleSourceTest(unittest.TestCase):
         del portal.files[portal.HOST + "/assets/openapi-data-CWrRQ-LF.js"]
         code, out = self.run_main(portal)
         self.assertEqual(code, 1, out)
-        self.assertRegex(out, r"(?m)^acq\s+ERROR\s+HTTP Error 404")
+        self.assertRegex(out, r"(?m)^acq\s+ERROR\s+" + re.escape(portal.HOST + "/assets/openapi-data-CWrRQ-LF.js")
+                         + ": HTTP Error 404")
+
+    def test_a_short_body_of_a_hop_names_the_hop_not_the_page(self):
+        self.pinned(acq=canonical_sha(ACQUIRING_SPEC), mono=canonical_sha(MONOBANK_SPEC))
+        portal = FakePortal()
+        hop = portal.HOST + "/assets/main-6wa22j_I.js"
+
+        def fetch(url):
+            if url == hop:
+                raise http.client.IncompleteRead(b"x" * 10, 190)
+            return portal.fetch(url)
+
+        out = io.StringIO()
+        with (
+            mock.patch.object(drift, "CHECKSUMS", self.pins),
+            mock.patch.object(drift, "SOURCES", self.sources()),
+            mock.patch.object(drift, "fetch", fetch),
+            mock.patch.object(sys, "argv", ["check-spec-drift.py"]),
+            contextlib.redirect_stdout(out),
+        ):
+            code = drift.main()
+        self.assertEqual(code, 1, out.getvalue())
+        line = next(line for line in out.getvalue().splitlines() if line.startswith("acq "))
+        self.assertIn(hop + ": ", line)
+        self.assertNotIn(portal.PAGE, line)
+
+    def test_an_unreadable_newer_copy_of_the_spec_is_unreadable_not_unchanged(self):
+        # The older copy still reads and matches the pin; the newer one is
+        # the one that counts.
+        self.pinned(acq=canonical_sha(ACQUIRING_SPEC), mono=canonical_sha(MONOBANK_SPEC))
+        newer = "x=" + acquiring_js().replace("v2412", "v2500").replace("servers:[", "x:SHARED,servers:[")[2:]
+        code, out = self.run_main(FakePortal(bundle_js("5e3", acquiring_js(), newer, OTHER_JS, MONOBANK_JS)))
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^acq\s+ERROR\b.*could not be read as data")
+        self.assertRegex(out, r"(?m)^mono\s+unchanged\b")
 
     def test_update_records_the_bundle_sources(self):
         self.pinned(acq="old")
