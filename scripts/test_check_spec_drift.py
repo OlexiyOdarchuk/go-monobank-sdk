@@ -15,11 +15,14 @@ import importlib.util
 import io
 import json
 import pathlib
+import re
+import socket
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from unittest import mock
 
@@ -497,6 +500,37 @@ class FetchTest(unittest.TestCase):
         self.assertIn(url, out)
         self.assertIn("deadline", out)
         self.assertEqual(after, pins)
+
+    def test_main_names_the_url_of_a_timeout_and_of_a_truncated_body(self):
+        url = "https://example.invalid/spec"
+        reasons = (
+            TimeoutError("timed out"),
+            socket.timeout("timed out"),
+            urllib.error.URLError(socket.timeout("timed out")),
+            http.client.IncompleteRead(b"x" * 10, 190),
+        )
+        for exc in reasons:
+            with (
+                self.subTest(exc=repr(exc)),
+                mock.patch.object(urllib.request.OpenerDirector, "open", side_effect=exc),
+            ):
+                code, out, _ = self.check_main(url)
+            self.assertEqual(code, 1, out)
+            self.assertRegex(out, r"(?m)^test-source\s+ERROR\s+" + re.escape(url) + ": ")
+
+    def test_main_keeps_the_text_of_other_errors(self):
+        url = "https://example.invalid/spec"
+        error = urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        with mock.patch.object(urllib.request.OpenerDirector, "open", side_effect=error):
+            code, out, _ = self.check_main(url)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^test-source +ERROR {2}HTTP Error 404: Not Found$")
+
+    def test_main_does_not_repeat_the_url(self):
+        base = self.serve({"/spec": self.sized(b"x" * 9)})
+        url = base + "/spec"
+        _, out, _ = self.check_main(url, max_bytes=8)
+        self.assertEqual(out.count(url), 1, out)
 
     def test_main_hashes_a_downloaded_source(self):
         base = self.serve({"/spec": self.chunked(b"spec bytes")})

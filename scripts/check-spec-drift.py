@@ -47,6 +47,7 @@ import io
 import json
 import pathlib
 import re
+import socket
 import sys
 import threading
 import urllib.request
@@ -171,6 +172,19 @@ def portal_spec(body: bytes, key: str) -> dict:
     raise ValueError(f"no spec with key {key!r} on the portal")
 
 
+def describe(name: str, exc: Exception) -> str:
+    """The text for the report: a timeout or a short body does not say which
+    download it was, so the URL goes in front of it."""
+    # URLError wraps the error that urllib's own code ran into.
+    cause = getattr(exc, "reason", exc)
+    text = str(exc)
+    if isinstance(cause, (TimeoutError, socket.timeout, http.client.IncompleteRead)):
+        url = SOURCES[name][0]
+        if url not in text:
+            return f"{url}: {text}"
+    return text
+
+
 def digest(name: str) -> tuple[str, str]:
     url, kind = SOURCES[name]
     body = fetch(url)
@@ -195,7 +209,7 @@ def main() -> int:
         try:
             sha, version = digest(name)
         except Exception as exc:  # noqa: BLE001 — any failure is worth reporting
-            print(f"{name:12} ERROR  {exc}")
+            print(f"{name:12} ERROR  {describe(name, exc)}")
             failed.append(name)
             # A source that could not be read keeps its pin: dropping it
             # would make the next check record whatever it gets as new.
