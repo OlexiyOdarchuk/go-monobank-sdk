@@ -386,27 +386,31 @@ class FetchTest(unittest.TestCase):
 
     def test_body_of_a_redirect_response_is_not_read(self):
         # urllib reads the body of a 3xx response before it follows Location,
-        # with no limit of its own.
+        # with no limit of its own. Each code has its own handler method.
         total = 256 * 1024 * 1024
-        sent = []
-        finished = threading.Event()
+        # urllib follows 308 only from Python 3.11.
+        codes = (301, 302, 303, 307) + ((308,) if sys.version_info >= (3, 11) else ())
+        for code in codes:
+            sent = []
+            finished = threading.Event()
 
-        def big_redirect(h):
-            try:
-                self.head(h, ("Location", "/spec"), ("Content-Length", str(total)), status=302)
-                block = bytes(1024 * 1024)
-                sent.append(0)
-                for _ in range(total // len(block)):
-                    h.wfile.write(block)
-                    sent[0] += len(block)
-            finally:
-                finished.set()
+            def big_redirect(h, code=code, sent=sent, finished=finished):
+                try:
+                    self.head(h, ("Location", "/spec"), ("Content-Length", str(total)), status=code)
+                    block = bytes(1024 * 1024)
+                    sent.append(0)
+                    for _ in range(total // len(block)):
+                        h.wfile.write(block)
+                        sent[0] += len(block)
+                finally:
+                    finished.set()
 
-        base = self.serve({"/old": big_redirect, "/spec": self.sized(b"moved here")})
-        self.assertEqual(self.fetch_within(base + "/old"), b"moved here")
-        self.assertTrue(finished.wait(10), "the server never noticed that the client hung up")
-        # Socket buffers hold a few megabytes at most.
-        self.assertLess(sent[0], total // 4)
+            base = self.serve({"/old": big_redirect, "/spec": self.sized(b"moved here")})
+            with self.subTest(code=code):
+                self.assertEqual(self.fetch_within(base + "/old"), b"moved here")
+                self.assertTrue(finished.wait(10), "the server never noticed that the client hung up")
+                # Socket buffers hold a few megabytes at most.
+                self.assertLess(sent[0], total // 4)
 
     # A body that ends before the server said it would.
 
