@@ -61,7 +61,7 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("SearchContacts", func(t *testing.T) {
-		_, err := newErrorClient(t).SearchContacts(ctx, "q", 10, 0)
+		_, err := newErrorClient(t).SearchContacts(ctx, "qqq", 10, 0)
 		assertAPIError(t, err)
 	})
 	t.Run("ContactByID", func(t *testing.T) {

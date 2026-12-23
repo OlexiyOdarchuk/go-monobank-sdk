@@ -21,7 +21,10 @@ import (
 // [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
 // [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
 // [Client.UploadPayslips] also the number of employees and their rows, and for
-// [Client.DeletePayslips] that the list is not empty); each one lists its
+// [Client.DeletePayslips] that the list is not empty), and the contacts calls
+// [Client.Contacts] and [Client.SearchContacts] (a limit above 500) and
+// [Client.SearchContacts] and [Client.SearchContactsAll] (a query shorter
+// than 3 characters; the iterator yields the error); each one lists its
 // limits.
 var ErrInvalidPaymentRequest = errors.New("business: invalid payment request")
 
