@@ -45,10 +45,10 @@ type registration struct {
 	// registered with POST /personal/webhook.
 	slot   bool
 	paused bool // by its owner
-	// heldBack pauses a target of the state file that the options no
-	// longer allow, until it is allowed and unpaused. The file keeps
-	// paused as it was, so options that allow the target again bring it
-	// back at the next start.
+	// heldBack pauses a target of the state file that the options no longer
+	// allow, until it is allowed and then unpaused or registered again. The
+	// file keeps paused as it was, so options that allow the target again
+	// bring it back at the next start.
 	heldBack bool
 	created  time.Time
 	// filter is the target's own; a key's scope applies as well.

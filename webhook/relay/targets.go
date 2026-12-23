@@ -290,12 +290,16 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 			}
 			gs[i] = added
 			// The place may be one that a target held back at start has. A
-			// key's stays paused; an adopted one has to get events.
-			if gs[i].target == t || owner == ownerAdopted {
+			// program that sets its webhook again must not be told 200 and
+			// then get nothing: it is allowed now, or refused as a new one.
+			if gs[i].target == t || gs[i].heldBack {
 				if aerr := a.notAllowed(gs, i); aerr != nil {
 					return nil, aerr
 				}
-				gs[i].heldBack = false
+				if gs[i].heldBack {
+					gs[i].heldBack = false
+					gs[i].recovered = gs[i].recovered || !gs[i].paused
+				}
 				added = gs[i]
 			}
 
