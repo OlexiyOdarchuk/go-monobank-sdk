@@ -69,8 +69,8 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 // means API defaults).
 //
 // The spec asks for a query of at least 3 characters and a limit of at
-// most 500. The SDK checks neither and sends both as they are, except
-// that an empty query is left out.
+// most 500. The SDK checks neither: it leaves out an empty query and a
+// limit of 0 or less, and sends anything else as it is.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-contacts
 func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset int) (*ContactsPage, error) {
 	q := url.Values{}
