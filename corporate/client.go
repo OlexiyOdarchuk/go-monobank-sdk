@@ -26,10 +26,16 @@
 //  4. [Client.CheckAuth] — poll periodically until the client
 //     approves (see [IsAuthPending]; a declined request is a 401 too,
 //     [AuthReasonOf] tells them apart), or wait for the bank's GET
-//     request to your X-Callback URL.
+//     request to your X-Callback URL. [Client.CheckAuthStatus] polls
+//     the same way and also returns until when the access is valid
+//     ([AccessStatus]).
 //  5. [Client.ClientInfo] / [Client.Transactions] — call with the
-//     request-id from step 3. [Client.SetWebHook] takes none: the
-//     webhook is one per company.
+//     request-id from step 3. [Client.Transactions] reads one window
+//     of the statement; [Client.TransactionsRange] and
+//     [Client.TransactionsRangeIter] slice a longer range into
+//     windows and return the rows at once or one by one.
+//     [Client.SetWebHook] takes no request-id: the webhook is one per
+//     company.
 //
 // Auxiliary surfaces:
 //
