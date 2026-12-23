@@ -97,9 +97,11 @@ caller's that replaces the body or
 `GetBody`, or a retry layer of the caller's own (`WithHTTPDoer`), is outside the mark. The
 mark is internal, so it adds no public API. Marked are
 `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
-letter), and two `DELETE`s, `acquiring.Client.DeleteCard` and
-`corporate.Client.SignatureCancel`, where a repeat after a lost answer could report work
-that was done as a failure. The `DELETE`s in `business` and `openbanking` are retried, and
+letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
+`corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
+a grant or file a name change, where a repeat after a lost answer could report work
+that was done as a failure; `WithUnsafeRetries` does not turn these back on. The `DELETE`s
+in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every

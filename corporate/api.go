@@ -22,6 +22,7 @@ type API interface {
 	CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error)
 	Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error)
 	RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error)
+	RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*RegistrationCancelResponse, error)
 	GetSettings(ctx context.Context) (*Settings, error)
 	SetWebHook(ctx context.Context, uri string) error
 
