@@ -198,6 +198,11 @@ bad bytes and register a different secret) and a `SigningSecret` equal to `Token
 Every local refusal matches `business.ErrInvalidWebhook` and names the field and the rule
 (for example `TokenURL: the scheme must be https`), never the value.
 
+In the other direction, `acquiring.SignMonoPayOrder` signs an order for the monopay button
+with the merchant's own P-256 key. It is a package function: it sends nothing and keeps no
+key. It takes the serialized order and signs and encodes those same bytes, so it refuses
+whitespace around the JSON rather than trim it.
+
 Each API signs differently, so each verifier lives with its API:
 
 - personal: ECDSA on secp256k1 against the bank's key, in `webhook` (the spec does not

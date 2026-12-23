@@ -9,6 +9,15 @@
 
 ### Added
 
+- **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
+  приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
+  `MonoPaySignedOrder` з полями `signature`, `requestId` і `payloadBase64` для
+  `window.MonoPay.init`. Підписуються й кодуються ті самі байти, без змін.
+  `ParseMonoPayPrivateKey` читає ключ із PEM (SEC 1 або PKCS#8), зокрема з файлу
+  `openssl ecparam -genkey`, де перед ключем є блок `EC PARAMETERS`. Нові помилки:
+  `ErrInvalidMonoPayKey`, `ErrInvalidMonoPayPayload`, `ErrInvalidMonoPayRequestID`.
+  У логах і `fmt` підпис і замовлення приховано. На живому банку підпис не перевірено.
+
 - **`webhook/relay`: реєстрація цілей через HTTP API (#183).** Клієнт SDK з базовою
   адресою relay і relay-ключем ставить, читає й прибирає свій вебхук, як у банку:
   `POST /personal/webhook` (з необов'язковим `filter`) і `GET /personal/client-info`.

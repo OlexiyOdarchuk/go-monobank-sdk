@@ -66,6 +66,8 @@
 //     is missed (and the way to see "expired" for most unpaid invoices,
 //     which get no webhook for it).
 //   - [ReconcileStatement] — diff a statement against local records.
+//   - [SignMonoPayOrder] — sign an order for the monopay button;
+//     [ParseMonoPayPrivateKey] reads the merchant's key.
 //   - [NewBasket] / [NewBasketItem] — build a validated basket order
 //     (required code, total = qty*sum).
 //   - [AsAPIError] / [IsNotFound] / [IsTooManyRequests] … — typed
@@ -98,7 +100,8 @@ import (
 // identifier in a request body (the RRN of
 // [Client.POSTransactionCancelWithResponse], the InvoiceID of
 // [Client.CancelInvoice], [Client.CancelInvoicePartial],
-// [Client.FinalizeInvoice] and [Client.FinalizeInvoicePartial]).
+// [Client.FinalizeInvoice] and [Client.FinalizeInvoicePartial]), or the
+// request id of [SignMonoPayOrder].
 // Catching it locally saves an HTTP round-trip that is certain to
 // fail, and for the URL-borne ones it also prevents a malformed URL
 // like "/api/merchant/invoice/status/?invoiceId=" from going on the

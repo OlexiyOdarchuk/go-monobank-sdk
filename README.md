@@ -508,7 +508,8 @@ dedupKey := inv.InvoiceID + "|" + hex.EncodeToString(sum[:])
 повернення (повне — `CancelInvoice`, часткове — `CancelInvoicePartial`;
 обидва `*Partial` на суму 0 повертають `ErrInvalidAmount` і нічого не
 надсилають), фіскальні чеки, період-виписка для звірки, прямі PAN-потоки
-(для мерчантів з PCI DSS scope), monopay-кнопка (`MonoPayKeyImport/Delete/List`),
+(для мерчантів з PCI DSS scope), monopay-кнопка (`MonoPayKeyImport/Delete/List`,
+підпис замовлення — `SignMonoPayOrder`),
 розщеплення платежів (`SplitReceivers`), T2P-термінали (`Terminals`,
 `T2PPaymentStatus`), повернення за POS-транзакцією
 (`POSTransactionCancelWithResponse`, `POSTransactionCancelStatus`).
@@ -849,7 +850,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
-- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
+- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`
