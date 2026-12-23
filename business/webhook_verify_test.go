@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"math"
 	"net/http"
 	"regexp"
@@ -482,7 +483,15 @@ func TestWebhookVerify_errorsHoldNoValues(t *testing.T) {
 	}
 
 	h := whHeader()
-	err := whVerify(h, time.Unix(whUnix, 0), marker, []string{"token-1"}, []string{marker})
+	h.Set("X-Bank-Timestamp", strings.Repeat("7351986420", 3)) // too large for int64
+	_, err := parseWebhookHeaders(h)
+	wantRejection(t, err, ErrWebhookHeader, 401)
+	if strings.ContainsAny(err.Error(), "0123456789") {
+		t.Errorf("error %q quotes the timestamp", err)
+	}
+
+	h = whHeader()
+	err = whVerify(h, time.Unix(whUnix, 0), marker, []string{"token-1"}, []string{marker})
 	wantRejection(t, err, ErrWebhookBadSignature, 401)
 	if s := err.Error(); strings.Contains(s, marker) || strings.Contains(s, whSigNew) {
 		t.Errorf("error %q quotes the body, the secret or the signature", s)
@@ -496,53 +505,90 @@ func TestWebhookVerify_errorsHoldNoValues(t *testing.T) {
 }
 
 // Constant time cannot be seen in a result, and a timing test would be
-// flaky, so this one reads the source: both comparisons use the
-// constant-time function, and neither loop stops at the first match.
+// flaky, so this one reads the source of checkWebhookToken and
+// checkWebhookSignature. It enforces that:
+//   - the loop over the candidates calls the constant-time function, and never
+//     inside an if, a switch, && or ||, so no candidate goes without it;
+//   - the token loop also calls sha256.Sum256, to compare equal lengths;
+//   - the loop has no return, break, continue or goto;
+//   - == and != are used only on match after the loop, and != also against "".
+//
+// It does not look into the functions these two call.
 func TestWebhookVerify_constantTimeSource(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "webhook_verify.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{
-		"checkWebhookToken":     "subtle.ConstantTimeCompare",
-		"checkWebhookSignature": "hmac.Equal",
+	want := map[string][]string{
+		"checkWebhookToken":     {"subtle.ConstantTimeCompare", "sha256.Sum256"},
+		"checkWebhookSignature": {"hmac.Equal"},
 	}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || want[fn.Name.Name] == "" {
+		if !ok || want[fn.Name.Name] == nil {
 			continue
 		}
-		name, compare := fn.Name.Name, want[fn.Name.Name]
-		delete(want, name)
-		inLoop := false
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			loop, ok := n.(*ast.RangeStmt)
-			if !ok {
-				return true
-			}
-			ast.Inspect(loop.Body, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.ReturnStmt:
-					t.Errorf("%s returns from inside the loop", name)
-				case *ast.BranchStmt:
-					if n.Tok != token.CONTINUE {
-						t.Errorf("%s leaves the loop early", name)
-					}
-				case *ast.SelectorExpr:
-					if pkg, ok := n.X.(*ast.Ident); ok && pkg.Name+"."+n.Sel.Name == compare {
-						inLoop = true
-					}
-				}
-				return true
-			})
-			return true
-		})
-		if !inLoop {
-			t.Errorf("%s does not call %s for every candidate", name, compare)
-		}
+		checkConstantTime(t, fn, want[fn.Name.Name])
+		delete(want, fn.Name.Name)
 	}
 	for name := range want {
 		t.Errorf("function %s not found", name)
+	}
+}
+
+// checkConstantTime applies the rules above to fn. The first of the calls
+// is the comparison.
+func checkConstantTime(t *testing.T, fn *ast.FuncDecl, calls []string) {
+	t.Helper()
+	name := fn.Name.Name
+	called := map[string]bool{}
+	var path []ast.Node // from the body of fn down to the current node
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if n == nil {
+			path = path[:len(path)-1]
+			return true
+		}
+		inLoop, conditional := false, false
+		for _, parent := range path {
+			switch parent := parent.(type) {
+			case *ast.RangeStmt, *ast.ForStmt:
+				inLoop = true
+			case *ast.IfStmt, *ast.SwitchStmt:
+				conditional = true
+			case *ast.BinaryExpr:
+				conditional = conditional || parent.Op == token.LAND || parent.Op == token.LOR
+			}
+		}
+		path = append(path, n)
+		switch n := n.(type) {
+		case *ast.ReturnStmt, *ast.BranchStmt:
+			if inLoop {
+				t.Errorf("%s: %T inside the loop", name, n)
+			}
+		case *ast.BinaryExpr:
+			if n.Op != token.EQL && n.Op != token.NEQ {
+				break
+			}
+			left, right := types.ExprString(n.X), types.ExprString(n.Y)
+			final := !inLoop && left == "match"
+			if !final && (n.Op != token.NEQ || right != `""`) {
+				t.Errorf("%s: comparison %s", name, types.ExprString(n))
+			}
+		case *ast.CallExpr:
+			call := types.ExprString(n.Fun)
+			if inLoop {
+				called[call] = true
+			}
+			if call == calls[0] && conditional {
+				t.Errorf("%s: %s is conditional", name, call)
+			}
+		}
+		return true
+	})
+	for _, call := range calls {
+		if !called[call] {
+			t.Errorf("%s: the loop does not call %s", name, call)
+		}
 	}
 }
 
