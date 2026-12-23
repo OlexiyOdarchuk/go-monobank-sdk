@@ -215,7 +215,7 @@ Each API signs differently, so each verifier lives with its API:
 
 `webhook` and `acquiring` also ship an `http.Handler`. It reads a size-limited body,
 verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
-when the caller configured a deduper, and calls the caller's function. A personal event
+(unless the caller set `NoDedup`), and calls the caller's function. A personal event
 the bank signed that `Parse` refuses is answered 200 (500 when `OnUnparsed` fails), not
 400, which would only bring it back and switch the webhook off: it goes raw to
 `OnUnparsed` with a reason built from the decoder's expectations and the body's JSON kinds,
@@ -267,15 +267,14 @@ handler it answers an empty `POST` (the bank's test request when the webhook is 
 with the store's secret, so it needs no key cache: it checks the `signature` header with
 `Client.VerifyCallback`, parses the body with `ParseCallback` and passes it to `OnEvent`.
 It serializes callbacks by `order_id` within the process, and `OnEvent` gets the same
-detached context, bounded by `EventTimeout`. A deduper is optional, with the same three
-kinds and answers as in `acquiring` (`Dedup`, `DedupContext`, `DedupClaim`); the package
-has its own copies of the types, as `webhook` and `acquiring` do. The key is
+detached context, bounded by `EventTimeout`. Deduplication works as in `acquiring`: the
+same default, options (`Dedup`, `DedupContext`, `DedupClaim`, `NoDedup`) and answers; the
+package has its own copies of the types, as `webhook` and `acquiring` do. The key is
 `order_id|state|order_sub_state` (`DedupKey`, the key of monobank-rs), built from the
 parsed callback after its signature verified. The signature covers no time, so the deduper
-does not stop a replayed callback; the godoc says to read `OrderState` before acting.
-The spec documents neither a timeout for the answer nor redelivery after an error, so the
+does not stop a replayed callback; the godoc says to read `OrderState` before acting. The
+spec documents neither a timeout for the answer nor redelivery after an error, so the
 godoc points to polling `OrderState` for a callback that did not arrive or failed.
-`laravelmonobank` gives the route an in-memory deduper unless the application sets one.
 
 `business.WebhookHandler` receives the payment events of corp-api. The bank sends a bearer
 token, issued by the company's token endpoint (`business.TokenHandler` below, or the
@@ -309,7 +308,8 @@ A verified body is read by a table of fields over `internal/eventjson`, not
 `OnUnparsed`, which is required, because a 200 is final. Each body has its own buffer, so
 the application may keep it.
 
-Unlike in the other handlers a deduper is always there: `MemoryDeduper` unless one of
+Unlike in the other handlers deduplication cannot be switched off (there is no `NoDedup`),
+and a deduper whose check fails is answered 500, not 503. It is `MemoryDeduper` unless one of
 `Dedup`, `DedupContext` and `DedupClaim` is set (the package has its own copies of the
 types). The keys are `id|status|reverse|type` for a payment and `body|type|sha256` for an
 unread body, the same as in monobank-rs. Keys do not expire, as the bank does not say for
@@ -370,6 +370,12 @@ The dedup key of a personal webhook is the transaction id. An acquiring webhook 
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a
 delivery by the invoice id and the SHA-256 of the verified body.
 
+`webhook`, `acquiring` and `installment` deduplicate by default: when none of `Dedup`,
+`DedupContext` and `DedupClaim` is set, the constructor gives the handler its own
+`MemoryDeduper`, because every receiver has to expect a repeat. It is per handler and per
+process, so several replicas or a restart need a store of the caller's. `NoDedup` turns
+deduplication off; together with a deduper it is `ErrDedupConflict`.
+
 With a deduper, deliveries with the same dedup key are serialized within the process
 (`internal/keylock`): a repeat that arrives while the first is still in the caller's
 function waits and then finds the event recorded. If its request ends while it waits,
@@ -384,13 +390,15 @@ it. A claim that is never completed or released is the store's to expire after a
 Internally every deduper goes through the same claim path; `Dedup` and `DedupContext` are
 adapted to it.
 `MemoryDeduper` (in `webhook`, `acquiring`, `installment` and `business`) is a fixed-size LRU whose
-zero value is ready to use, with a capacity of 1024 (in `business`, 10 000); it forgets its least recently used
+zero value is ready to use, with a capacity of 10 000 (as in monobank-rs); it forgets its least recently used
 key at capacity and everything on restart, so a repeat whose key was forgotten runs the
 function again.
 
 A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
-answered with 500 without calling the caller's function, because a later redelivery is
-better than a second payment. An error when recording after the function succeeded is
+answered with 503 (500 in `business`) without calling the caller's function, because a
+later redelivery is better than a second payment, and 503 says that the failure is
+temporary. The same goes for an error from `Claim`; an unknown claim state, a mistake in
+the implementation, is answered 500. An error when recording after the function succeeded is
 still answered with 200; the handler remembers the key in memory and then reports the
 error to `OnError`, so this process does not run the function for it again, while other
 processes and a restarted one only see the store. When `OnError` panics, the panic goes on

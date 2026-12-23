@@ -44,8 +44,9 @@ require (
 )
 
 // Builds against the root module in this repository, which has
-// acquiring.ModeTest; v2.3.0 does not. Consumers of this module do not
+// acquiring.ModeTest and handlers that deduplicate by default; v2.3.0
+// has neither. Consumers of this module do not
 // see the replace (Go ignores it outside the main module), so before
 // laravelmonobank is tagged, the require above must name a released
-// root version that has acquiring.ModeTest.
+// root version that has both.
 replace github.com/OlexiyOdarchuk/go-monobank-sdk/v2 => ../

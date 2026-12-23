@@ -21,10 +21,11 @@ import (
 // deduper and the next retry from Mono is silently acked without
 // running OnEvent again.
 //
-// The default implementation ([NewMemoryDeduper]) is an in-memory
-// LRU and is safe for concurrent use. Plug in your own
-// implementation (Redis, SQLite etc.) through this interface — handy
-// when state must be shared across service replicas.
+// The default ([NewMemoryDeduper], used when the options set no
+// deduper) is an in-memory LRU, safe for concurrent use. Each process
+// has its own. Plug in your own implementation (Redis, SQLite etc.)
+// through this interface — handy when state must be shared across
+// service replicas.
 //
 // Has and Add must not panic: the handler does not recover from a panic
 // in them, and a key whose Add panicked can be handled again by a
@@ -156,11 +157,13 @@ func (l legacyDeduper) Add(_ context.Context, key string) error {
 }
 
 // defaultMemoryCapacity is the capacity of a [MemoryDeduper] built with
-// a capacity ≤ 0, or used as a zero value.
-const defaultMemoryCapacity = 1024
+// a capacity ≤ 0, or used as a zero value, and so of the deduper a
+// handler uses by default. The same as in the business package and in
+// monobank-rs.
+const defaultMemoryCapacity = 10000
 
 // NewMemoryDeduper returns an in-memory LRU [Deduper] with the given
-// capacity. A capacity of ≤ 0 falls back to 1024.
+// capacity. A capacity of ≤ 0 means 10 000.
 func NewMemoryDeduper(capacity int) *MemoryDeduper {
 	d := &MemoryDeduper{}
 	d.init(capacity)
@@ -170,7 +173,7 @@ func NewMemoryDeduper(capacity int) *MemoryDeduper {
 
 // MemoryDeduper is an LRU set of strings with a fixed size; safe for
 // concurrent use. The zero value is ready to use, with a capacity of
-// 1024. Once more ids are recorded than the capacity, the least recently
+// 10 000. Once more ids are recorded than the capacity, the least recently
 // used one is forgotten (as is everything after a restart), and a
 // redelivery with that id runs OnEvent again.
 type MemoryDeduper struct {
@@ -192,7 +195,7 @@ func (d *MemoryDeduper) init(capacity int) {
 	}
 	d.capacity = capacity
 	d.order = list.New()
-	d.index = make(map[string]*list.Element, capacity)
+	d.index = make(map[string]*list.Element)
 }
 
 // Has reports whether id is currently in the set. As a side effect

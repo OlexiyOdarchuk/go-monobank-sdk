@@ -82,7 +82,7 @@
 // bank then sends the event again), and the other statuses the SDK's
 // handlers document. OnEvent's ctx carries the application, so it may use
 // [From], the database or the queue. The default deduper keeps the last
-// 1024 keys in the process's memory: after a restart, or once a key was
+// 10 000 keys in the process's memory: after a restart, or once a key was
 // evicted as the oldest, a repeat can run OnEvent again, so make it safe
 // to repeat, or set a persistent deduper. The installment handler's
 // deduper keys a callback by order id, state and sub-state; it is not a

@@ -179,7 +179,7 @@ func TestHandler_DedupClaim(t *testing.T) {
 		}, &log)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, validPOST())
-		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 		assert.Zero(t, count.Load())
 		require.Len(t, log.all(), 1)
 		assert.ErrorIs(t, log.all()[0], storeDown)
