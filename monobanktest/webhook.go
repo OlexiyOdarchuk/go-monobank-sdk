@@ -10,8 +10,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"testing"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // AcquiringWebhookSigner is a self-contained ECDSA P-256 key pair
@@ -60,6 +64,26 @@ func NewAcquiringWebhookSigner(t testing.TB) *AcquiringWebhookSigner {
 // Feed it to acquiring.ServerKey{Key: ...}.Public() or serve it via
 // [Server.WithAcquiringPubKey].
 func (s *AcquiringWebhookSigner) PubKeyField() string { return s.keyField }
+
+// LogValue implements [slog.LogValuer]: the private key is shown as "***"
+// (or empty when nil). It has a value receiver, as does Format, so a copy
+// of the signer is masked too.
+func (s AcquiringWebhookSigner) LogValue() slog.Value {
+	priv := ""
+	if s.priv != nil {
+		priv = "set"
+	}
+	return slog.GroupValue(
+		slog.String("priv", redact.Secret(priv)),
+		slog.String("keyField", s.keyField),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [AcquiringWebhookSigner.LogValue] gives slog.
+func (s AcquiringWebhookSigner) Format(f fmt.State, verb rune) {
+	redact.Format(f, verb, s.LogValue())
+}
 
 // Sign returns the X-Sign header value for body: a base64-encoded
 // ECDSA-SHA256 ASN.1 signature, matching acquiring.VerifyWebhook.
