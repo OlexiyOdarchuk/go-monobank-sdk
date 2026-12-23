@@ -16,8 +16,8 @@
 //
 // [ClientInfo], [Account], [Jar] and [Transaction] are used
 // identically by the personal and corporate clients (each one only
-// adds its own authorization). The shapes differ only where the
-// corporate permissions leave fields out or add them: see
+// adds its own authorization). Permissions determine which fields
+// the bank includes. See
 // [Account.HasBalance] and [ClientInfo.IsAdult].
 package bank
 
@@ -68,11 +68,13 @@ type ClientInfo struct {
 	// this way, so their state has to be read rather than awaited. The
 	// spec does not say which read path covers them.
 	ManagedClients ManagedClients `json:"managedClients,omitempty"`
-	// IsAdult tells whether the client is 18 or older. Only the
-	// corporate API sends it, and only with the permission "A"
-	// (auth.Permission("A")); without it the field is nil, which does
-	// not mean the client is a minor. Per the spec false means the
-	// client is under 18 or their date of birth is unknown.
+	// IsAdult tells whether the client is 18 or older. Both the personal
+	// and the corporate API send it only with the grant
+	// auth.Permission("A"). A nil pointer means the bank omitted the
+	// field; it does not mean the client is a minor, and the corporate
+	// spec says its absence tells nothing about the client's age. The
+	// corporate spec also allows false when the date of birth is
+	// unknown.
 	IsAdult *bool `json:"isAdult,omitempty"`
 }
 
@@ -655,14 +657,24 @@ type Transaction struct {
 }
 
 // UnmarshalJSON decodes Transaction and attaches Currency to the money
-// fields by the rule in the note on [Transaction].
+// fields by the rule in the note on [Transaction]. A null time leaves
+// Time zero, as an absent one does; epoch.Seconds alone would fail on it.
 func (t *Transaction) UnmarshalJSON(data []byte) error {
 	type raw Transaction
-	var r raw
+	var r struct {
+		raw
+		// Shallower than raw.Time, so encoding/json fills this one: a
+		// nil pointer tells a null time from a value, and null never
+		// reaches epoch.Seconds, which fails on it.
+		Time *epoch.Seconds `json:"time"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*t = Transaction(r)
+	*t = Transaction(r.raw)
+	if r.Time != nil {
+		t.Time = *r.Time
+	}
 	c := t.Currency
 	t.OperationAmount.Code = c
 	if t.Amount.Minor == t.OperationAmount.Minor && t.Amount.Minor != 0 {

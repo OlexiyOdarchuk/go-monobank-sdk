@@ -37,11 +37,18 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Package the Agent Skill at the release tag
+        # A bare tree has no commit time, so git archive would stamp the
+        # current time and every run would make a different zip.
+        run: |
+          git archive --format=zip --mtime="$(git log -1 --format=%cI)" \
+            --output=monobank-skill.zip HEAD:skills monobank
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" monobank-skill.zip \
             --title "v${{ steps.changelog.outputs.version }}" \
             --notes-file release_notes.md \
             --verify-tag

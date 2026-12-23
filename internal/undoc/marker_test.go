@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -125,6 +126,25 @@ func leakyReports(t *testing.T) []*undoc.Report {
 	return out
 }
 
+// pointerAddress matches an address that fmt prints for a pointer (%v, %p).
+// Any run of digits is valid hex, so a part of a marker such as 98765 can
+// occur inside one by chance. %d, %x and %X print an address alone in
+// braces, without 0x. At least 6 digits: the addresses here have more, and
+// the partial markers at most 5, so a leak of one of them, even as
+// "0x45678", is not cut out.
+var pointerAddress = regexp.MustCompile(`0x[0-9a-f]{6,}|\{[0-9a-fA-F]{6,}\}`)
+
+// noTime drops the time of a log record. The JSON handler of slog writes
+// it down to nanoseconds, whose digits may hold 45678 or 98765 by chance;
+// the text handler writes only milliseconds.
+var noTime = &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+	if a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+
+	return a
+}}
+
 func assertNoMarker(t *testing.T, where, text string) {
 	t.Helper()
 	unescaped, err := url.QueryUnescape(text)
@@ -138,8 +158,11 @@ func assertNoMarker(t *testing.T, where, text string) {
 		}
 	}
 	// Each digit run of an amount, even in part, and parts of the others.
+	// Addresses are cut out first: a part may sit in one without a leak.
+	// The full markers above are checked on the raw text, addresses included.
+	noAddresses := pointerAddress.ReplaceAllString(unescaped, "0x")
 	for _, m := range []string{"98765", "45678", "7f3a", "Петр", "Ivan", "kKGV", "UA21"} {
-		if strings.Contains(unescaped, m) {
+		if strings.Contains(noAddresses, m) {
 			t.Errorf("%s holds %q: %s", where, m, text)
 		}
 	}
@@ -253,7 +276,7 @@ func TestSeen_Masked(t *testing.T) {
 		assertNoMarker(t, "fmt pointer", fmt.Sprintf("%v %+v %#v", &s, &s, &s))
 		var b strings.Builder
 		slog.New(slog.NewTextHandler(&b, nil)).Info("x", "seen", s)
-		slog.New(slog.NewJSONHandler(&b, nil)).Info("x", slog.Any("seen", s))
+		slog.New(slog.NewJSONHandler(&b, noTime)).Info("x", slog.Any("seen", s))
 		assertNoMarker(t, "slog", b.String())
 		assert.Contains(t, b.String(), "bodyBytes")
 
@@ -283,7 +306,7 @@ func TestSeen_Masked(t *testing.T) {
 			out += string(j)
 		}
 		b.Reset()
-		slog.New(slog.NewJSONHandler(&b, nil)).Info("x", slog.Any("h", h), slog.Any("seen", seen))
+		slog.New(slog.NewJSONHandler(&b, noTime)).Info("x", slog.Any("h", h), slog.Any("seen", seen))
 		slog.New(slog.NewTextHandler(&b, nil)).Info("x", "h", h, "seen", seen)
 		out += b.String()
 		assertNoMarker(t, "opaque Seen", out)

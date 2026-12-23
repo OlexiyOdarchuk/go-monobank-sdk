@@ -1,0 +1,49 @@
+# Quotas and uncertain outcomes
+
+Personal client info and statement each allow one request per 60 seconds. The spec
+does not say whether statements count per token or per account. Start conservatively.
+Range helpers pace requests within one invocation. Coordinate concurrent jobs separately
+with `monobank.WithRateLimiter` and `monobank.NewLimiter`. If using
+`monobank.NewKeyedLimiter`, choose keys with `monobank.WithLimiterKey` and call
+`monobank.KeyedLimiter.Stop` when finished.
+
+Use errors.As to recover the shared API error. Check RetryAfter when present.
+The jar and installment packages have their own API errors.
+
+<!-- example: limits -->
+```go
+package skill_test
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
+)
+
+func TestRateLimit(t *testing.T) {
+	s := monobanktest.NewServer(t)
+	s.Handle("GET", "/personal/client-info", monobanktest.Error(429, "slow down"))
+	c := personal.New("fake", s.Option())
+	defer c.Close()
+	_, err := c.ClientInfo(t.Context())
+	var apiErr *monobank.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests {
+		t.Fatal("expected a rate limit response")
+	}
+}
+```
+
+Retries are opt-in via `monobank.WithRetry`. The default delay cap of 30 seconds
+can be shorter than a personal quota window. Budget for both waits and requests.
+POST and PATCH normally require an Idempotency-Key for retries. Some calls are
+explicitly sent only once. Avoid enabling unsafe retries for financial operations.
+
+A timeout or an undecodable success response can leave a write's outcome unknown.
+For a business payment generate a key with `business.NewIdempotencyKey` once,
+store it with the logical payment and pass it to `business.Client.PreparePayment`.
+Reuse that key only for the same operation. Reconcile with
+`business.Client.PaymentStateByReference` when an external reference is available.

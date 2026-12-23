@@ -124,6 +124,14 @@ func TestParse(t *testing.T) {
 		assert.Equal(t, "NewEventKind", w.Type)
 	})
 
+	t.Run("null time is an unset time", func(t *testing.T) {
+		w, err := Parse([]byte(`{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"tx","time":null,"amount":-100,"currencyCode":980}}}`))
+		require.NoError(t, err)
+		assert.Equal(t, "tx", w.Data.Transaction.ID)
+		assert.True(t, w.Data.Transaction.Time.IsZero())
+		assert.Equal(t, int64(-100), w.Data.Transaction.Amount.Minor)
+	})
+
 	t.Run("malformed JSON", func(t *testing.T) {
 		_, err := Parse([]byte(`{`))
 		require.Error(t, err)

@@ -17,7 +17,8 @@ Four kinds of source:
     ReDoc state in 2026-12; the same spec is published as
     corporate.json;
   * a ReDoc page, where the spec is embedded in the page — as
-    `__redoc_state` (ReDoc 2) or `__redoc_definition` (Redoc 3). The
+    `__redoc_state` (ReDoc 2), `__redoc_definition` (Redoc 3), or
+    `window.__SPEC__` (the personal API documentation). The
     HTML wrapper changes for reasons that have nothing to do with the
     API, so the spec object is extracted and re-serialised canonically
     before hashing;
@@ -67,6 +68,13 @@ def fetch(url: str) -> bytes:
 
 def redoc_spec(html: str) -> dict:
     """Pull the OpenAPI document out of a ReDoc page."""
+    m = re.search(r"\bwindow\.__SPEC__\s*=\s*", html)
+    if m:
+        # Decode only the assigned value. Later scripts contain other objects.
+        spec, _ = json.JSONDecoder().raw_decode(html, m.end())
+        if not isinstance(spec, dict) or not isinstance(spec.get("openapi"), str):
+            raise ValueError("window.__SPEC__ does not contain an OpenAPI document")
+        return spec
     m = re.search(r"__redoc_definition\s*=\s*", html)
     if m:
         # Redoc 3 embeds the bare definition.
@@ -74,7 +82,7 @@ def redoc_spec(html: str) -> dict:
         return spec
     m = re.search(r"__redoc_state\s*=\s*", html)
     if not m:
-        raise ValueError("no __redoc_state or __redoc_definition in page")
+        raise ValueError("no window.__SPEC__, __redoc_state or __redoc_definition in page")
     start = html.index("{", m.end())
     depth, in_str, esc, i = 0, False, False, start
     while i < len(html):

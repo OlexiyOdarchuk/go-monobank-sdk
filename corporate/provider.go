@@ -41,12 +41,15 @@ const (
 )
 
 // RenameCause is [RenameRequestView.Cause]. For a request in
-// [RenameFailed] it is one of the codes below. For an approved or a
-// declined one it is the operator's comment, free text, so a value that
-// is none of the constants is not an error.
+// [RenameFailed] it is a machine code, one of the constants below. For
+// an approved or a declined one it is the operator's comment, free
+// text, so a value that is none of the constants is not an error: check
+// that Status is [RenameFailed] before comparing Cause with the codes.
 type RenameCause string
 
-// Failure codes of a [RenameFailed] request, as the spec lists them.
+// Failure codes of a [RenameFailed] request. The spec lists the three
+// names (noFopCard, notDirector, internal) and does not explain them;
+// the meanings below are the SDK's reading of the names.
 const (
 	// RenameCauseNoFopCard — no FOP card was found to sign with.
 	RenameCauseNoFopCard RenameCause = "noFopCard"

@@ -30,6 +30,44 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 Requires Go 1.26+ (`iter.Seq2` for paginators; the 1.26 floor is set by
 `go 1.26.0` in `go.mod`).
 
+## Use with AI
+
+The [Go Agent Skill](skills/monobank/SKILL.md) covers money, rate limits and webhooks
+with four offline tests. Download `monobank-skill.zip` from the
+[GitHub release](https://github.com/OlexiyOdarchuk/go-monobank-sdk/releases) that matches
+the SDK version in your project and unzip it in your project root.
+
+```sh
+mkdir -p .agents/skills && unzip -o monobank-skill.zip -d .agents/skills
+```
+
+For Claude Code replace both occurrences of `.agents` with `.claude`.
+The archive holds one `monobank` directory, and unzipping overwrites matching files.
+To update, save any local edits and replace the whole `monobank` directory.
+The archive is attached only to releases that contain the skill, and no such release exists yet.
+Until the next release the skill describes API that v2.3.0 does not have, so an application
+on v2.3.0 should take the SDK from `main` too
+(`go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2@main`) or wait for the release.
+
+To use the development version (`main`), run this in your project root.
+
+```sh
+mkdir -p .agents/skills && curl -fsSL https://github.com/OlexiyOdarchuk/go-monobank-sdk/archive/refs/heads/main.tar.gz | tar -xz -C .agents/skills --strip-components=2 go-monobank-sdk-main/skills/monobank
+```
+
+For Claude Code replace both occurrences of `.agents` with `.claude`.
+The command overwrites matching files.
+
+For tools that only read `AGENTS.md`, add these lines after installation.
+
+```md
+For monobank integrations in Go, read .agents/skills/monobank/SKILL.md.
+Use the matching guide in .agents/skills/monobank/references/.
+Check signatures against the installed SDK with go doc.
+See https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2 and https://monobank.ishawyha.dev/go/ (currently the README).
+Test offline with monobanktest and keep real credentials out of fixtures.
+```
+
 ## API coverage
 
 All six public monobank APIs plus two community-documented jar endpoints.
@@ -37,9 +75,9 @@ The internal mobile API has no public spec — out of scope.
 
 | API | Spec | Subpackage | Endpoints |
 |---|---|---|---|
-| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 4 |
+| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 in `bank` |
 | Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
-| corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 25 of 27 |
+| corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 26 of 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Installment (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
 | Open Banking (PSD2, mTLS) | [ob.mono.bank](https://ob.mono.bank/) | `openbanking` | 17 |
@@ -55,7 +93,7 @@ go-monobank-sdk/
 │                   (ClientInfo, Account, Jar, Transaction) + Rates.Convert
 ├── personal/       Personal Open API (X-Token)
 ├── corporate/      Corporate Open API (ECDSA) + monoКЕП
-├── business/       corp-api.monobank.ua — 25 of 27 endpoints
+├── business/       corp-api.monobank.ua — 26 of 27 endpoints
 ├── acquiring/      /api/merchant/* — 33 endpoints (invoices, QR, wallet,
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA webhook verification
@@ -127,6 +165,51 @@ func main() {
 ```
 
 Get a token at <https://api.monobank.ua/>.
+
+### Personal card payments
+
+Enable payments for the token in the [monobank dashboard](https://api.monobank.ua/).
+All three calls return HTTP 403 without permission. Calling `CreatePayment`
+sends a confirmation prompt to the client's app. This example requests
+UAH 150. Supply a unique `orderID`, the recipient's `phone` and the payment `purpose`.
+
+```go
+created, err := cli.CreatePayment(ctx, personal.PaymentCreateRequest{
+    ExternalID: orderID,
+    Receiver:   personal.PaymentReceiver{Type: personal.PaymentReceiverPhone, Phone: phone},
+    Amount:     money.New(15000, currency.UAH),
+    Purpose:    purpose,
+})
+if err != nil {
+    return err
+}
+status, err := cli.PaymentStatus(ctx, created.PaymentID)
+if err != nil {
+    return err
+}
+fmt.Println(status.Status)
+```
+
+If you omit `CallbackURL`, the bank sends the final payment status to
+the token webhook if one is set. When using `webhook.Handler` for `StatementItem`
+events, set `CallbackURL` to a separate HTTPS endpoint. The notification
+body follows `personal.PaymentStatus`; the spec documents no signature for it. Before fulfilling an order, confirm
+the status through `cli.PaymentStatus` with your saved payment ID.
+
+Save `created.PaymentID`. While confirmation is pending, you can call
+`cli.CancelPayment(ctx, created.PaymentID)`. For `personal.PaymentPartiallyCompleted`, inspect
+`status.Legs` for each card.
+
+`CreatePayment` sends its request once, even with `WithUnsafeRetries`. After a
+timeout, a 5xx or an answer that could not be read, the payment may have been
+created. Repeat the call with the same `ExternalID`: the bank refuses a repeated
+`externalId` for 24 hours, so there will be no second payment. A 4xx answer to a
+repeat refuses only the repeat: the first request may have created the payment, so do
+not switch to a new `ExternalID` because of it.
+
+Use `monobanktest.NewServer(t)` with `WithPaymentCreate`, `WithPaymentStatus`
+and `WithPaymentCancel` to test without real payments. Each accepts a
+`monobanktest.JSON(...)` or `monobanktest.Error(...)` response.
 
 ## Quick start: Webhook (receive events)
 
@@ -443,8 +526,8 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 cli, err := jar.New()
 if err != nil { return err }
 
-// 1) If you know the longJarId (from the widget URL) — straight to /bank/jar/{id}:
-info, _ := cli.ByLongID(ctx, "2zQL6sqnKgTYi7e69271YYWKTXTfMK8g")
+// 1) If you know the longJarId (from the widget URL; a placeholder here) — straight to /bank/jar/{id}:
+info, _ := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 fmt.Println(info.Title, info.Amount, "/", info.Goal)
 
 // 2) If you only have a short share link send.monobank.ua/<id>:
@@ -693,7 +776,7 @@ Other useful sentinel errors:
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
-- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrNilRequest}`
+- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrNilRequest}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
