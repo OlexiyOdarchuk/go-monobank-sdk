@@ -48,7 +48,7 @@ const (
 // API default applies.
 func checkContactsLimit(limit int) error {
 	if limit > maxContactsLimit {
-		return fmt.Errorf("%w: limit must be at most %d", ErrInvalidPaymentRequest, maxContactsLimit)
+		return fmt.Errorf("%w: limit must be at most %d", ErrInvalidRequest, maxContactsLimit)
 	}
 
 	return nil
@@ -59,7 +59,7 @@ func checkContactsLimit(limit int) error {
 // spec makes query optional, and it is left out of the request.
 func checkSearchQuery(query string) error {
 	if query != "" && utf8.RuneCountInString(query) < minSearchQueryLength {
-		return fmt.Errorf("%w: query must be at least %d characters", ErrInvalidPaymentRequest, minSearchQueryLength)
+		return fmt.Errorf("%w: query must be at least %d characters", ErrInvalidRequest, minSearchQueryLength)
 	}
 
 	return nil
@@ -68,7 +68,7 @@ func checkSearchQuery(query string) error {
 // Contacts returns a page of the payroll-contacts directory. Pass
 // limit=0 / offset=0 to use the API defaults (limit=100). The spec
 // allows a limit of at most 500: a larger one is refused with
-// [ErrInvalidPaymentRequest] before any request is made, and a limit of 0 or
+// [ErrInvalidRequest] before any request is made, and a limit of 0 or
 // less is left out of the request. For free-form search use
 // [Client.SearchContacts].
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contacts
@@ -105,7 +105,7 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 //
 // The spec asks for a query of at least 3 characters and a limit of at
 // most 500. A query of 1 or 2 characters (counted as characters, not
-// bytes) and a limit above 500 are refused with [ErrInvalidPaymentRequest]
+// bytes) and a limit above 500 are refused with [ErrInvalidRequest]
 // before any request is made. An empty query is not refused: the spec makes
 // it optional, and it is left out of the request, as is a limit of 0 or less.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-contacts

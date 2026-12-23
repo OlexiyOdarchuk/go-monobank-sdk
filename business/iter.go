@@ -202,7 +202,7 @@ func checkOldestFirst(page StatementItems) error {
 // full-text search: it lazily iterates over every contact that
 // matches query (INN, IBAN, document number, full name, PAN) via
 // [Client.SearchContacts]. A query of 1 or 2 characters is refused as
-// there: the iterator yields the [ErrInvalidPaymentRequest] error and stops,
+// there: the iterator yields the [ErrInvalidRequest] error and stops,
 // with no request made. A pageSize above 500 is sent as 500 on every page,
 // as in [Client.ContactsAll]; an empty query and a pageSize of 0 or less are
 // left out of the request.

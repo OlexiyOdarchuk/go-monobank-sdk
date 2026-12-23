@@ -33,7 +33,7 @@ import (
 // nothing reached the fake server.
 func requireRefused(t *testing.T, err error, rec *recorder) {
 	t.Helper()
-	require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+	require.ErrorIs(t, err, business.ErrInvalidRequest)
 	var apiErr *monobank.APIError
 	assert.NotErrorAs(t, err, &apiErr)
 	assert.Empty(t, rec.sent(), "a refused request is not sent")
@@ -305,7 +305,7 @@ func TestUploadPayslips_orderOfChecks(t *testing.T) {
 		c, rec := newRecorder(t)
 		_, err := c.UploadPayslips(t.Context(), nil)
 		require.ErrorIs(t, err, business.ErrNilRequest)
-		assert.NotErrorIs(t, err, business.ErrInvalidPaymentRequest)
+		assert.NotErrorIs(t, err, business.ErrInvalidRequest)
 		assert.Empty(t, rec.sent())
 	})
 	t.Run("number of employees before the period and the rows", func(t *testing.T) {
@@ -329,7 +329,7 @@ func TestUploadPayslips_orderOfChecks(t *testing.T) {
 		c, rec := newRecorder(t)
 		err := c.DeletePayslips(t.Context(), nil)
 		require.ErrorIs(t, err, business.ErrNilRequest)
-		assert.NotErrorIs(t, err, business.ErrInvalidPaymentRequest)
+		assert.NotErrorIs(t, err, business.ErrInvalidRequest)
 		assert.Empty(t, rec.sent())
 	})
 	t.Run("delete: period before identifications", func(t *testing.T) {

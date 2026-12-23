@@ -35,7 +35,7 @@ func checkPayslipPeriod(period string) error {
 		ok = month >= 1 && month <= 12
 	}
 	if !ok {
-		return fmt.Errorf("%w: period must be YYYY-MM", ErrInvalidPaymentRequest)
+		return fmt.Errorf("%w: period must be YYYY-MM", ErrInvalidRequest)
 	}
 
 	return nil
@@ -52,20 +52,20 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 		// Characters, not bytes, as minLength and maxLength count.
 		if n := utf8.RuneCountInString(e.Identification); n < minPayslipIdentification || n > maxPayslipIdentification {
 			return fmt.Errorf("%w: employee %d: identification must be %d to %d characters",
-				ErrInvalidPaymentRequest, i+1, minPayslipIdentification, maxPayslipIdentification)
+				ErrInvalidRequest, i+1, minPayslipIdentification, maxPayslipIdentification)
 		}
 		if len(e.Attributes) == 0 {
-			return fmt.Errorf("%w: employee %d: attributes must not be empty", ErrInvalidPaymentRequest, i+1)
+			return fmt.Errorf("%w: employee %d: attributes must not be empty", ErrInvalidRequest, i+1)
 		}
 		for j := range e.Attributes {
 			a := &e.Attributes[j]
 			if a.AttributeName == "" {
 				return fmt.Errorf("%w: employee %d, attribute %d: attributeName must not be empty",
-					ErrInvalidPaymentRequest, i+1, j+1)
+					ErrInvalidRequest, i+1, j+1)
 			}
 			if a.SortOrder < 0 {
 				return fmt.Errorf("%w: employee %d, attribute %d: sortOrder must not be negative",
-					ErrInvalidPaymentRequest, i+1, j+1)
+					ErrInvalidRequest, i+1, j+1)
 			}
 		}
 	}
@@ -80,7 +80,7 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 // directory (a prior [Client.CreateContact] is required).
 //
 // The limits of the spec are checked first, and one that is not met is
-// [ErrInvalidPaymentRequest] with no request made:
+// [ErrInvalidRequest] with no request made:
 //
 //   - Period: YYYY-MM
 //   - Employees: 1 to 1000
@@ -100,7 +100,7 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 	}
 	if n := len(in.Employees); n < minPayslipEmployees || n > maxPayslipEmployees {
 		return nil, fmt.Errorf("%w: employees must be %d to %d",
-			ErrInvalidPaymentRequest, minPayslipEmployees, maxPayslipEmployees)
+			ErrInvalidRequest, minPayslipEmployees, maxPayslipEmployees)
 	}
 	if err := checkPayslipPeriod(in.Period); err != nil {
 		return nil, err
@@ -130,7 +130,7 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 // identifications that are not in the import are ignored.
 //
 // A period that is not YYYY-MM, and a list without identifications (the
-// spec says at least 1), is [ErrInvalidPaymentRequest], checked before any
+// spec says at least 1), is [ErrInvalidRequest], checked before any
 // request is made. The spec sets no limit on the identifications
 // themselves, so they are not checked. The error never repeats a value.
 //
@@ -146,7 +146,7 @@ func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) 
 		return err
 	}
 	if len(in.Identifications) == 0 {
-		return fmt.Errorf("%w: identifications must not be empty", ErrInvalidPaymentRequest)
+		return fmt.Errorf("%w: identifications must not be empty", ErrInvalidRequest)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -167,7 +167,7 @@ func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) 
 // for a period (YYYY-MM): number of employees, number of errors, and
 // status LOADING/LOADED/FAILED/SENT/DELETED.
 //
-// A period that is not YYYY-MM is [ErrInvalidPaymentRequest], with no
+// A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
 // https://corp-api.monobank.ua/docs/#operation/getImportStatus
 func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatusResponse, error) {
@@ -192,7 +192,7 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 // [Client.DeletePayslips], it wipes everything for the given YYYY-MM,
 // not just individual employees.
 //
-// A period that is not YYYY-MM is [ErrInvalidPaymentRequest], with no
+// A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
 //
 // With retries on ([monobank.WithRetry]), a 404 on a repeated attempt
@@ -221,7 +221,7 @@ func (c *Client) DeleteImport(ctx context.Context, period string) error {
 // number of employees the payslips were sent to — the spec does not
 // describe it as a delivery or read confirmation.
 //
-// A period that is not YYYY-MM is [ErrInvalidPaymentRequest], with no
+// A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
 // https://corp-api.monobank.ua/docs/#operation/sendToMobile
 func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*SendResult, error) {
@@ -246,7 +246,7 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 // for a period. The caller is responsible for storing them as needed
 // (file, blob storage, response.Write).
 //
-// A period that is not YYYY-MM is [ErrInvalidPaymentRequest], with no
+// A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made. The spec sets no limit on the identification here.
 // https://corp-api.monobank.ua/docs/#operation/generatePayslipPdfByIdentification
 func (c *Client) PayslipPDF(ctx context.Context, identification, period string) ([]byte, error) {
