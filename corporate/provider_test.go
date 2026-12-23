@@ -37,7 +37,7 @@ func TestRenameCancel(t *testing.T) {
 	out, err := c.RenameCancel(context.Background())
 	require.NoError(t, err)
 	require.NotNil(t, out.RenameRequest)
-	assert.Equal(t, "canceled", out.RenameRequest.Status)
+	assert.Equal(t, RenameCanceled, out.RenameRequest.Status)
 	body, err := json.Marshal(out)
 	require.NoError(t, err)
 	assert.JSONEq(t, response, string(body))
@@ -107,4 +107,53 @@ func TestProviderInfoCanRename(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The status values are the strings the spec lists for
+// renameRequest.status, permissionRequest.status and the failure codes
+// of renameRequest.cause.
+func TestRequestStatusWireValues(t *testing.T) {
+	for _, tc := range []struct {
+		got  string
+		wire string
+	}{
+		{string(RenameWaitSign), "waitSign"},
+		{string(RenameReview), "review"},
+		{string(RenameSignRejected), "signRejected"},
+		{string(RenameApproved), "approved"},
+		{string(RenameDeclined), "declined"},
+		{string(RenameCanceled), "canceled"},
+		{string(RenameExpired), "expired"},
+		{string(RenameFailed), "failed"},
+		{string(PermissionRequestReview), "review"},
+		{string(PermissionRequestApproved), "approved"},
+		{string(PermissionRequestPartial), "partial"},
+		{string(PermissionRequestDeclined), "declined"},
+		{string(RenameCauseNoFopCard), "noFopCard"},
+		{string(RenameCauseNotDirector), "notDirector"},
+		{string(RenameCauseInternal), "internal"},
+	} {
+		t.Run(tc.wire, func(t *testing.T) {
+			assert.Equal(t, tc.wire, tc.got)
+		})
+	}
+}
+
+// A value the bank adds later still decodes, and the known ones decode
+// to their constants.
+func TestRequestStatusDecode(t *testing.T) {
+	var p ProviderInfo
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"renameRequest":{"status":"failed","cause":"noFopCard"},
+		"permissionRequest":{"status":"partial"}}`), &p))
+	assert.Equal(t, RenameFailed, p.RenameRequest.Status)
+	assert.Equal(t, RenameCauseNoFopCard, p.RenameRequest.Cause)
+	assert.Equal(t, PermissionRequestPartial, p.PermissionRequest.Status)
+
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"renameRequest":{"status":"paused","cause":"new-code"},
+		"permissionRequest":{"status":"paused"}}`), &p))
+	assert.Equal(t, RenameStatus("paused"), p.RenameRequest.Status)
+	assert.Equal(t, RenameCause("new-code"), p.RenameRequest.Cause)
+	assert.Equal(t, PermissionRequestStatus("paused"), p.PermissionRequest.Status)
 }
