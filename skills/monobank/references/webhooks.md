@@ -13,6 +13,7 @@ stored, and never let an event with an older `modifiedDate` overwrite a newer st
 | Personal statement | `webhook.NewHandler` | Bank key from `bank.New` |
 | Corporate request | `corporate.NewBankRequestHandler` | Bank key and original request |
 | Acquiring invoice | `acquiring.NewWebhookHandler` | Merchant public key from the acquiring client |
+| Business payment | `business.NewWebhookHandler` | Signing secret and the application's access tokens |
 | Installment callback | `installment.NewCallbackHandler` | Store secret |
 
 Verify the original bytes before trusting any fields. Re-encoding JSON can change
@@ -66,6 +67,85 @@ func TestInvoiceDelivery(t *testing.T) {
 	for range 2 {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, signer.Request(t, "POST", "/hook", body))
+		if rec.Code != 200 {
+			t.Fatalf("unexpected status %d", rec.Code)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("processed %d events", calls)
+	}
+}
+```
+
+Business (corp-api) payment webhooks need more setup. Your application serves its own
+token endpoint and gives the handler, through `Tokens`, every access token it issued that
+has not expired. The bank calls that endpoint while `business.Client.SaveWebhook` runs, so
+the order is: serve the token endpoint, serve the receiver, then call
+`business.Client.SaveWebhook` with the same signing secret. In the statement `amount` is an
+integer in kopiykas with a sign. In the webhook it is a decimal in hryvnias, and the event's
+`Type` tells the direction: convert with `business.WebhookPayment.AmountMoney`, never a float.
+Count money as received only for an incoming payment with status `DONE` that is not a
+reversal.
+
+Delivery is at least once. The default deduper is in memory and a restart clears it, so make
+the work for an event safe to run twice and set a deduper that lasts in production. The bank
+waits 15 seconds for the answer: queue the work and return. It repeats a delivery, about
+every 5 minutes, only after a timeout, a connection error, a 3xx, 408, 429 or 5xx; any other
+4xx is final. A signed event the SDK cannot read goes to `OnUnparsed` with its body: store
+it, because the bank does not repeat it after a 200.
+
+This test sends the same payment twice, the second time under new delivery ids as a retry
+would. Both deliveries get a successful response, and `OnEvent` runs once.
+
+<!-- example: business_webhook -->
+```go
+package skill_test
+
+import (
+	"context"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
+)
+
+func TestBusinessPaymentDelivery(t *testing.T) {
+	signer := monobanktest.NewBusinessWebhookSigner(t, "signing-secret", "access-token")
+	calls := 0
+	handler, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
+		SigningSecrets: []string{"signing-secret"},
+		Tokens: func(context.Context) ([]string, error) {
+			return []string{"access-token"}, nil
+		},
+		OnEvent: func(_ context.Context, e *business.WebhookEvent) error {
+			// The webhook amount is a decimal in hryvnias; the statement has
+			// kopiykas. AmountMoney converts without a float.
+			amount, err := e.Payment.AmountMoney()
+			if err != nil {
+				return err
+			}
+			received := e.Type == business.WebhookPaymentIncoming &&
+				e.Payment.Status == business.OperationDone && !e.Payment.Reverse
+			if !received || amount.Minor != 150000 {
+				t.Error("unexpected payment")
+			}
+			calls++
+			return nil
+		},
+		OnUnparsed: func(_ context.Context, u *business.UnparsedWebhook) error {
+			t.Errorf("unreadable event: %s", u.Reason)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"payment":{"id":"payment_123","time":1789043696,` +
+		`"amount":1500.00,"currencyCode":"UAH","reverse":false,"status":"DONE"}}`)
+	for range 2 {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, signer.Request(t, "/webhook", "payment.incoming", body))
 		if rec.Code != 200 {
 			t.Fatalf("unexpected status %d", rec.Code)
 		}
