@@ -96,6 +96,9 @@ type owner struct {
 
 	// Guarded by sem.
 	ids map[string]struct{}
+	// id is the owner's clientId from the last read; "" until one
+	// succeeded.
+	id string
 	// notOwner holds ids a read did not list although it started after
 	// their event arrived: an id never changes owner, so they are not
 	// read for again.
@@ -143,15 +146,8 @@ func (o *owner) contains(ctx context.Context, account string, arrived time.Time,
 	if info == nil {
 		return false
 	}
-	ids := make(map[string]struct{}, len(info.Accounts)+len(info.Jars))
-	for _, acc := range info.Accounts {
-		ids[acc.AccountID] = struct{}{}
-	}
-	for _, jar := range info.Jars {
-		ids[jar.ID] = struct{}{}
-	}
-	o.ids = ids
-	if _, ok := ids[account]; ok {
+	o.remember(info)
+	if _, ok := o.ids[account]; ok {
 		return true
 	}
 	// A read that started before the event arrived may predate a jar
@@ -192,4 +188,52 @@ func (r *recent) add(id string) {
 			delete(r.index, s)
 		}
 	}
+}
+
+// remember keeps what a read of client-info tells; o.sem is held.
+func (o *owner) remember(info *bank.ClientInfo) {
+	ids := make(map[string]struct{}, len(info.Accounts)+len(info.Jars))
+	for _, acc := range info.Accounts {
+		ids[acc.AccountID] = struct{}{}
+	}
+	for _, jar := range info.Jars {
+		ids[jar.ID] = struct{}{}
+	}
+	o.ids = ids
+	o.id = info.ID
+}
+
+// clientID returns the owner's clientId, read from client-info when no
+// read has succeeded yet, under the same limit of one read a minute as
+// the account rule. ok is false when it could not be read. ctx ends the
+// wait for a read in progress, but not a read started here: its answer
+// also decides whose events are relayed, and the next read is a minute
+// away, so it must not depend on one API client staying connected.
+func (o *owner) clientID(ctx context.Context, report func(error)) (string, bool) {
+	select {
+	case o.sem <- struct{}{}:
+	case <-ctx.Done():
+		return "", false
+	}
+	defer func() { <-o.sem }()
+	if o.id != "" {
+		return o.id, true
+	}
+	now := time.Now()
+	if !o.lastAttempt.IsZero() && now.Sub(o.lastAttempt) < clientInfoInterval {
+		return "", false
+	}
+	o.lastAttempt = now
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bankCheckTimeout)
+	defer cancel()
+	info, err := o.reader.ClientInfo(ctx)
+	if err != nil || info == nil {
+		report(errors.New("relay: the owner's clientId could not be read from client-info; " +
+			"account tokens cannot be checked until a later read"))
+
+		return "", false
+	}
+	o.remember(info)
+
+	return o.id, o.id != ""
 }

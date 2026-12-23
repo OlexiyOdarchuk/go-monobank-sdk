@@ -40,6 +40,8 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
+      - name: Check Agent Skill examples and SDK names
+        run: python3 scripts/check-skill.py
       - name: build examples
         # Surface example-program breakage as a distinct step even though
         # `go test ./...` already compiles them — keeps the signal obvious

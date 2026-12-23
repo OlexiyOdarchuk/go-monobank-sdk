@@ -5,10 +5,12 @@
 // Usage:
 //
 //	# знаючи longJarId з URL віджета:
-//	LONG_JAR_ID=2zQL6sqnKgTYi7e69271YYWKTXTfMK8g go run ./examples/jar
+//	LONG_JAR_ID=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA go run ./examples/jar
 //
 //	# або знаючи лише short clientId з send.monobank.ua/<id>:
-//	JAR_CLIENT_ID=3zs3UByNna go run ./examples/jar
+//	JAR_CLIENT_ID=AAAAAAAAAA go run ./examples/jar
+//
+// The ids above are placeholders: use the ones from your own jar.
 //
 // Обидва endpoint-и публічні (без авторизації) і read-only. Ліміти на
 // send.monobank.ua суворіші — для регулярних оновлень балансу кешуй

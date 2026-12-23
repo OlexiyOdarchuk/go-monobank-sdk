@@ -13,8 +13,41 @@
   `AuthWithOptions` надсилає `X-Use-Deeplink: false`, щоб після надання чи відхилення
   доступу клієнт не повертався до застосунку компанії. Типово заголовок відсутній.
 
+- **`personal` (#249)** — `CreatePayment`, `PaymentStatus` і `CancelPayment`
+  для платежів з особистої картки, моделі платежу й частин списання (`PaymentLegs`).
+  `CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`; після
+  таймауту, 5xx або нечитабельної відповіді виклик можна повторити з тим самим
+  `ExternalID`. До надсилання перевіряються сума (`ErrInvalidPaymentAmount`), довжина
+  `ExternalID` (`ErrInvalidExternalID`), `CallbackURL` (`ErrInvalidCallback`,
+  `ErrInsecureCallback`) і порожній ідентифікатор платежу (`ErrEmptyID`).
+  **Несумісна зміна інтерфейсу** — власні реалізації й моки `personal.API` мають
+  додати всі три методи. У `monobanktest.Server` додано `WithPaymentCreate`,
+  `WithPaymentStatus` і `WithPaymentCancel`.
+
+- **`webhook/relay`: HTTP API relay, ключі та облікові дані (#182).** Нове поле
+  `relay.Options.API` (`relay.APIOptions`) і `Relay.APIHandler()`: `GET /relay/v1/info`,
+  `GET /relay/v1/whoami`, `GET`/`POST /relay/v1/keys`, `PATCH`/`DELETE /relay/v1/keys/<id>`;
+  будь-який шлях `/bank/*` — `404`. Облікові дані в `X-Token`: relay-ключ (`mrk_…`, у стані
+  лише його SHA-256), admin-секрет (`relay.NewSecret`, щонайменше 32 символи) і токен
+  власника рахунку, лише з `relay.AccountCheck` (перевірка через client-info банку, не
+  частіше ніж раз на 5 с, з кешем; токен, який банк прийняв за останні 24 години, цих 5 с не
+  чекає). Після 10 невдалих облікових даних за хвилину з однієї адреси (IPv6 — за /64) —
+  `429` з `Retry-After` для всього, крім чинного relay-ключа; `X-Forwarded-For` читається
+  лише від `TrustedProxies`. Ключі в коді: `Relay.IssueKey`, `Keys`, `UpdateKey`,
+  `RevokeKey`; стан у `APIOptions.StateFile` (атомарний запис, режим `0600`). Тіла запитів
+  читаються так само строго, як фільтр, і не більші за 64 KiB; `name` — до 256 байтів,
+  `expiresAt` — не пізніше за 9999 рік. `DELETE` ключа відповідає `204`, інший метод на
+  відомому шляху — `405` з `Allow`, ключ понад `MaxKeys` — `409 TOO_MANY_KEYS`; повна
+  таблиця відповідей — у документації пакета. Нові типи й помилки: `Secret`, `KeyRequest`,
+  `KeyUpdate`, `KeyInfo`, `IssuedKey`, `ProtocolHeader`, `ErrInvalidAPIOptions`, `ErrNoAPI`,
+  `ErrKeyNotFound`, `ErrInvalidKeyRequest`, `ErrTooManyKeys`. Правила адрес цілей (лише
+  `https`, перелік діапазонів IPv4 із протоколу, з IPv6 лише `2000::/3` без службових
+  діапазонів і `64:ff9b::/96`, перевірка адреси на кожному з'єднанні) підготовлено для
+  реєстрації цілей у наступному кроці.
 - **`jar.PayLink`: посилання на банку з підставленими сумою й коментарем (#173).** `jar.PayLink(jarID, amount, comment)` будує `https://send.monobank.ua/jar/<id>?a=…&t=…` без запиту до банку й повертає `jar.ErrInvalidPayLink` на суму не в гривнях або не більшу за нуль, порожній чи без видимих символів коментар, керівний символ, понад 160 одиниць UTF-16, id не з латинських літер і цифр. Коментар записано байт у байт як `%XX`: сторінка зводить адресу до нижнього регістру, і великі літери зберігаються. Межі суми банки (10–29 999 ₴ на перевірених) не перевіряються, вони свої в кожної банки. Параметри `a` і `t` банк не документує. Поведінка та сама, що в monobank-rs. Банка — для зборів; приймати на неї оплату за товари чи послуги неофіційно, і це регулює НБУ.
 
+- **[Agent Skill для Go](skills/monobank/SKILL.md) (#76).** Додано поради щодо
+  інтеграції SDK, чотири приклади з тестами й архів `monobank-skill.zip` у релізах.
 - **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
   поведінку API monobank, а також тип `Report` і `Kind`. Поки що SDK нічого не виявляє й
   нічого не надсилає: `Configure` лише зберігає налаштування.
@@ -98,6 +131,30 @@
 
 ### Changed
 
+- **Увага: `mcc.Code.Category` повертає іншу категорію для кодів 7210-7299, 7300-7399,
+  7500-7599, 7600-7699 і 8100-8199 (#261).** Раніше 7210-7299 (пральні, перукарні,
+  фотостудії, похоронні послуги) були `CategoryHotels`, а 7300-7399, 7500-7699 і
+  8100-8199 — `CategoryUnknown`, хоча публічні списки кодів Visa і Mastercard їх
+  містять. Тепер: 7210-7299 і 7600-7699 (ремонт) — `CategoryContracted`; 7300-7399
+  (послуги для бізнесу) і 8100-8199 (юридичні послуги, 8111) — `CategoryProfessional`;
+  7500-7599 (оренда транспорту, паркування, автосервіс) — `CategoryTransport`.
+  7000-7209 лишаються `CategoryHotels`, 7400-7499 і 7700-7799 — `CategoryUnknown`
+  (у публічних списках там порожньо), решта кодів без змін. Таблиця однакова з
+  monobank-rs: фільтр `webhook/relay` за категоріями (`Filter.Categories`) читає
+  її, тож обидва SDK мають давати одну категорію для кожного коду; це перевіряє
+  тест із таблицею від Rust-реалізації. Хто фільтрує чи звітує за категорією, бачить
+  новий результат: наприклад, фільтр `Hotels` більше не пропускає прання, а
+  `Unknown` — паркування. Щоб лишити старий результат для окремих кодів, задайте ці
+  коди в `Filter.MCC` замість `Categories`: поля фільтра поєднуються за «і», тож
+  `Categories: Hotels` разом з `MCC: 7210-7299` не пропустить жодної події, ні 7011,
+  ні 7210. Старі `Hotels` — це `MCC: []relay.MCCRange{{From: 3500, To: 3999}, {From: 7000, To: 7299}}`
+  без `Categories`; суміш на кшталт «Groceries плюс старі Hotels» потребує всіх кодів
+  діапазонами в `MCC` або другої цілі (`Target`) з окремим фільтром.
+- **Увага: `CreateInvoice` не надсилає відʼємну суму (#252).** Відʼємний
+  `CreateInvoiceRequest.Amount` тепер повертає `acquiring.ErrInvalidAmount` до
+  створення запиту, як інші виклики, що рухають гроші. Нуль лишається дозволеним:
+  документація вимагає `amount: 0` для перевірки картки (`PaymentVerification`
+  разом із `saveCardData.saveCard: true`), тож такий рахунок і далі надсилається.
 - **Увага: `acquiring` перевіряє суму до відправки в решті викликів, що рухають гроші
   (#171).** `PaymentDirect`, `SyncPayment`, `WalletPayment`, `SubscriptionCreate`,
   `POSTransactionCancel` і `POSTransactionCancelWithResponse` на суму 0 чи відʼємну
@@ -738,6 +795,9 @@
   порівнюються, як і раніше.
 - **`acquiring.ErrInvalidAmount`, `acquiring.ErrInvalidPeriod` і
   `acquiring.ErrBasketOverflow`** — див. зміни вище.
+- **`business.Client.SaveWebhook(ctx, in)` (#164)** створює або замінює налаштування
+  платіжного вебхука компанії. **Несумісна зміна** для власних реалізацій та моків
+  `business.API` — до інтерфейсу додано `SaveWebhook`.
 - **`business.Account.BalanceMoneyChecked()` і
   `business.BalancePoint.MoneyChecked(code)`** переводять баланс у
   копійки без округлення або повертають помилку: `business.ErrUnknownCurrency`
@@ -831,6 +891,19 @@
   Документація (README, ARCHITECTURE, godoc `DedupClaim` у `webhook` і `acquiring`) уточнює: помилка
   `OnEvent` звільняє ключ `DedupClaim` і дає 500, а паніка звільняє його й іде далі як
   паніка обробника. Публічний API не змінився.
+- **`null` у полі часу більше не ламає розбір (#218).** `bank.Transaction`
+  (`time`), `bank.Rate` (`date`) і `business.StatementItem` (`time`,
+  `completedTime`) читають `null` як відсутнє значення, нуль `time.Time`, а не
+  як помилку `epoch.Seconds`. Жодна специфікація `null` тут не дозволяє: у
+  схемах personal і corp-api нема списку обовʼязкових полів, а схема corporate
+  Open API вважає `time` і `date` обовʼязковими. Подія вебхука з
+  `"time":null` доходить до `OnEvent`, а не до `OnUnparsed`. Якщо час потрібен,
+  перевіряйте `Time.IsZero()`. `bank.DrainWindow`, а з ним
+  `TransactionsRange` та ітератори `personal` і `corporate`, повертає помилку
+  на рядок виписки без часу: раніше такий рядок мовчки пропускався або достроково
+  завершував вікно. `""`, рядок і дріб, як і раніше, помилка. Додано метод
+  `(*bank.Rate).UnmarshalJSON`: `Decoder.DisallowUnknownFields` на `Rate` більше
+  не діє, невідоме поле ігнорується.
 - **`acquiring.Client.Receipt` з email не надсилається двічі й через `net/http`
   (#186).** Власні повтори клієнта для нього вже вимкнено, але `http.Transport`
   сам надсилає `GET` ще раз, якщо перевикористане keep-alive з'єднання обірвалося

@@ -1,0 +1,328 @@
+package relay
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// stateVersion is the version of the state file's format, which is
+// private to this package (monobank-rs has its own).
+const stateVersion = 1
+
+// stateFile is the content of APIOptions.StateFile. A key is stored as
+// its SHA-256, never itself.
+type stateFile struct {
+	Version int        `json:"version"`
+	Keys    []stateKey `json:"keys"`
+}
+
+type stateKey struct {
+	ID         string `json:"id"`
+	SHA256     string `json:"sha256"`
+	Name       string `json:"name"`
+	Scope      Filter `json:"scope"`
+	MaxTargets int    `json:"maxTargets"`
+	ExpiresAt  *int64 `json:"expiresAt"`
+	CreatedAt  int64  `json:"createdAt"`
+	LastUsedAt *int64 `json:"lastUsedAt"`
+}
+
+// errState wraps every error of reading or writing the state file.
+var errState = errors.New("relay: state file")
+
+// fileError keeps the operation and the cause of a file error and drops
+// the path, which may say more about the machine than a log should.
+func fileError(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return fmt.Errorf("%w: %s: %w", errState, pe.Op, pe.Err)
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return fmt.Errorf("%w: %s: %w", errState, le.Op, le.Err)
+	}
+
+	return fmt.Errorf("%w: %w", errState, err)
+}
+
+func unixPtr(t time.Time) *int64 {
+	if t.IsZero() {
+		return nil
+	}
+	s := t.Unix()
+
+	return &s
+}
+
+func fromUnixPtr(s *int64) time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+
+	return time.Unix(*s, 0)
+}
+
+// tempPrefix is the start of the name of path's temporary files: tied to
+// the state file, so relays with state files in one directory never touch
+// each other's.
+func tempPrefix(path string) string { return "." + filepath.Base(path) + ".tmp-" }
+
+// removeStaleTemps removes temporary files a write of path left behind
+// when the process stopped in the middle of it.
+func removeStaleTemps(path string) {
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	prefix := tempPrefix(path)
+	for _, e := range entries {
+		if e.Type().IsRegular() && strings.HasPrefix(e.Name(), prefix) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// loadState reads the keys from path. A file that does not exist is an
+// empty state. A file others may read or write is made 0600.
+func loadState(path string) (map[string]*apiKey, error) {
+	removeStaleTemps(path)
+	keys := make(map[string]*apiKey)
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return nil, fileError(err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return keys, nil
+	}
+	if err != nil {
+		return nil, fileError(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var st stateFile
+	if err := dec.Decode(&st); err != nil {
+		// The decoder's error may quote the file: only its kind is kept.
+		return nil, fmt.Errorf("%w: it cannot be read as JSON of this version", errState)
+	}
+	if st.Version != stateVersion {
+		return nil, fmt.Errorf("%w: version %d is not %d", errState, st.Version, stateVersion)
+	}
+	for i, sk := range st.Keys {
+		k, err := sk.key()
+		if err != nil {
+			return nil, fmt.Errorf("%w: key %d: %w", errState, i, err)
+		}
+		if keys[k.id] != nil {
+			return nil, fmt.Errorf("%w: key %d: the id appears twice", errState, i)
+		}
+		keys[k.id] = k
+	}
+	now := time.Now()
+	for id, k := range keys {
+		// Expired keys are revoked; the file loses them at its next write.
+		if k.expired(now) {
+			delete(keys, id)
+		}
+	}
+
+	return keys, nil
+}
+
+func (sk *stateKey) key() (*apiKey, error) {
+	if !validKeyID(sk.ID) {
+		return nil, errors.New("the id is not a key id")
+	}
+	digest, err := hex.DecodeString(sk.SHA256)
+	if err != nil || len(digest) != sha256.Size {
+		return nil, errors.New("sha256 is not a SHA-256 in hex")
+	}
+	if err := checkMaxTargets(sk.MaxTargets); err != nil {
+		return nil, err
+	}
+	// Scope was read by Filter.UnmarshalJSON, which validates it.
+	k := &apiKey{
+		id:        sk.ID,
+		createdAt: time.Unix(sk.CreatedAt, 0),
+		meta: keyMeta{
+			name:       sk.Name,
+			scope:      sk.Scope,
+			maxTargets: sk.MaxTargets,
+			expiresAt:  fromUnixPtr(sk.ExpiresAt),
+		},
+	}
+	copy(k.digest[:], digest)
+	if sk.LastUsedAt != nil {
+		k.lastUsed.Store(*sk.LastUsedAt)
+	}
+
+	return k, nil
+}
+
+// lockChanges waits until no other change of the keys is in progress, or
+// until ctx ends. A change holds the lock until the state file has it:
+// changes cannot build on one that then fails, and the file always gets
+// them in order. Checks of a key do not take it, so a slow disk holds up
+// other changes only.
+func (a *api) lockChanges(ctx context.Context) error {
+	select {
+	case a.changing <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// unlockChanges ends the change and then reports its warnings: OnError
+// may change keys itself.
+func (a *api) unlockChanges() {
+	warnings := a.warnings
+	a.warnings = nil
+	<-a.changing
+	for _, err := range warnings {
+		a.report(err)
+	}
+}
+
+// save writes the keys the relay holds to the state file; changing is
+// held. With changed, the file gets it in place of the key with its id,
+// or as a new one: the caller puts it in memory only once it is saved. An
+// error means that the file is as it was.
+func (a *api) save(changed *apiKey) error {
+	a.mu.RLock()
+	keys := make([]stateKey, 0, len(a.keys)+1)
+	for id, k := range a.keys {
+		if changed == nil || id != changed.id {
+			keys = append(keys, k.stored())
+		}
+	}
+	// The revocations this write saves. One of the changed key came after
+	// the caller read it, and is not among them.
+	revoked := make([]string, 0, len(a.revoked))
+	for id := range a.revoked {
+		if changed == nil || id != changed.id {
+			revoked = append(revoked, id)
+		}
+	}
+	a.mu.RUnlock()
+	if changed != nil {
+		keys = append(keys, changed.stored())
+	}
+	if a.stateFile != "" {
+		data, err := json.MarshalIndent(stateFile{Version: stateVersion, Keys: keys}, "", "  ")
+		if err != nil {
+			return fmt.Errorf("%w: %w", errState, err)
+		}
+		err = a.write(a.stateFile, data)
+		var unsynced *dirSyncError
+		if errors.As(err, &unsynced) {
+			a.warnings = append(a.warnings, err)
+		} else if err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
+	for _, id := range revoked {
+		delete(a.revoked, id)
+	}
+	a.mu.Unlock()
+
+	return nil
+}
+
+func (k *apiKey) stored() stateKey {
+	info := k.info()
+
+	return stateKey{
+		ID:         k.id,
+		SHA256:     hex.EncodeToString(k.digest[:]),
+		Name:       info.Name,
+		Scope:      info.Scope,
+		MaxTargets: info.MaxTargets,
+		ExpiresAt:  unixPtr(info.ExpiresAt),
+		CreatedAt:  info.CreatedAt.Unix(),
+		LastUsedAt: unixPtr(info.LastUsedAt),
+	}
+}
+
+// dirSyncError is an error of syncing the state file's directory, after
+// the new file is in place: the change is made, but might not outlive a
+// power loss.
+type dirSyncError struct{ err error }
+
+func (e *dirSyncError) Error() string {
+	return "relay: the directory of the state file could not be synced: " + e.err.Error()
+}
+
+func (e *dirSyncError) Unwrap() error { return e.err }
+
+// writeFileAtomic replaces path with data: the file at path is either the
+// old one or the new one, never a part. A *dirSyncError means that the new
+// one is in place; after any other error it is the old one.
+func writeFileAtomic(path string, data []byte) error {
+	if err := replaceFile(path, data); err != nil {
+		return err
+	}
+	// The rename is durable once the directory is synced.
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil //nolint:nilerr // a directory that cannot be opened cannot be synced; the file is in place
+	}
+	defer func() { _ = d.Close() }()
+	if err := d.Sync(); err != nil {
+		return &dirSyncError{err: fileError(err)}
+	}
+
+	return nil
+}
+
+func replaceFile(path string, data []byte) (err error) {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, tempPrefix(path)+"*")
+	if err != nil {
+		return fileError(err)
+	}
+	tmp := f.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp)
+		}
+	}()
+	// CreateTemp makes the file 0600 already; Chmod states it, whatever
+	// the platform's default.
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+
+		return fileError(err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+
+		return fileError(err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+
+		return fileError(err)
+	}
+	if err := f.Close(); err != nil {
+		return fileError(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fileError(err)
+	}
+
+	return nil
+}
