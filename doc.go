@@ -8,7 +8,7 @@
 // [ErrForbidden], [ErrNotFound], [ErrTooManyRequests]).
 //
 // Throttling: [NewLimiter] is a simple token bucket; [NewKeyedLimiter]
-// gives per-key buckets (for example, per accountID) with optional
+// gives per-key buckets for limits known to be per key, with optional
 // TTL eviction; [WithLimiterKey] propagates the key through
 // context.Context.
 //

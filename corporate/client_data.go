@@ -38,9 +38,11 @@ func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.Client
 
 // Transactions returns the statement for one of the accounts whose
 // access was granted via requestID. The spec caps one call at "31
-// days + 1 hour (2682000 seconds)"; the SDK's range helpers slice by
-// the more conservative [bank.MaxStatementWindow] — for wider ranges
-// use [Client.TransactionsRange].
+// days + 1 hour (2682000 seconds)"; monobank support (December 2026)
+// said that limit is exact and does not depend on summer time. The
+// SDK's range helpers slice by the more conservative
+// [bank.MaxStatementWindow] — for wider ranges use
+// [Client.TransactionsRange].
 //
 // A zero to omits the {to} path segment; per the spec the bank then
 // uses the current time ("if not exist, will be using current

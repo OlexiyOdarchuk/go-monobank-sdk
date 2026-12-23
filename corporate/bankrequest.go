@@ -57,8 +57,10 @@ const rawSignatureLen = 64
 // [ErrBankPubKeyMissing], [ErrBankKeyIDMismatch], [ErrBankSignatureMissing],
 // [ErrBankSignatureEncoding] or [ErrBankSignatureInvalid]. On
 // [ErrBankKeyIDMismatch] the bank may have rotated its key: fetch it again
-// and retry, as [BankRequestHandler] does. Parse the body only after
-// VerifyBankSignature returned nil.
+// and retry, as [BankRequestHandler] does. monobank support (December
+// 2026) said the key has changed once in all time, recently, so expect
+// another change. Parse the body only after VerifyBankSignature returned
+// nil.
 // https://api.monobank.ua/docs/corporate.html
 func VerifyBankSignature(key *bank.ServerKey, keyID string, body []byte, xSign string) error {
 	if key == nil || key.PubKey == nil {

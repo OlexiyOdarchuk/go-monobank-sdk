@@ -33,6 +33,10 @@ var ErrInvalidPubKey = errors.New("invalid serverPubKey: not an uncompressed sec
 // has rotated the key — call [Client.ServerKey] again and refresh
 // the cache.
 //
+// monobank support (December 2026) said the signing key has changed
+// once in all time, recently; programs should expect another change
+// and keep checking X-Key-Id.
+//
 // If you use [webhook.Handler], it does this automatically: it stores
 // [ServerKey], reads X-Key-Id from each request, and requests a new
 // key via [Client.ServerKey] when needed.

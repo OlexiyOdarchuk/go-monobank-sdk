@@ -11,9 +11,12 @@
 // Neither endpoint is in monobank's published specs; both are known
 // only from community notes (the pinned message in the @api_mono_chat
 // channel and community-maintained docs such as
-// https://github.com/andrew-demb/monobank-api-community-docs). Their
-// shape, error format and limits can change without notice. This is a
-// read-only API: jars cannot be created or edited through it.
+// https://github.com/andrew-demb/monobank-api-community-docs). monobank
+// support (December 2026) said there is no API for jars, so the package
+// relies on the public jar page and these community-documented
+// endpoints. Their shape, error format and limits can change without
+// notice. This is a read-only API: jars cannot be created or edited
+// through it.
 //
 // [PayLink] is a separate thing: it builds, without any request, the
 // link that opens a jar's top-up page with an amount and a comment

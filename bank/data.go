@@ -40,9 +40,11 @@ import (
 
 // MaxStatementWindow is the per-call statement window the SDK uses:
 // 31 days. The spec allows slightly more — "31 доба + 1 година
-// (2682000 секунд)" — so this leaves an hour of margin. For wider
-// ranges, use TransactionsRange on the personal/corporate clients — it
-// automatically slices into windows of this size.
+// (2682000 секунд)" — so this leaves an hour of margin. monobank
+// support (December 2026) said that limit is exact and does not depend
+// on summer time. For wider ranges, use TransactionsRange on the
+// personal/corporate clients — it automatically slices into windows of
+// this size.
 const MaxStatementWindow = 31 * 24 * time.Hour
 
 // ClientInfo is the response of /personal/client-info: what the bank

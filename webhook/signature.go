@@ -6,7 +6,9 @@
 // The SDK expects each webhook body to be signed with ECDSA on the
 // secp256k1 curve, with the key identifier in X-Key-Id and the
 // signature in X-Sign, verified against the key the bank publishes at
-// /bank/sync ([bank.Client.ServerKey]). Note that the personal API
+// /bank/sync ([bank.Client.ServerKey]). monobank support (December
+// 2026) said the signing key has changed once in all time, recently;
+// expect another change and keep checking. Note that the personal API
 // spec (v250818) documents neither these headers nor any signature on
 // /personal/webhook events — it describes /bank/sync only as the
 // bank's public key, its id and the server time. The scheme follows

@@ -209,7 +209,9 @@ type WebhookHandlerOptions struct {
 // A bad signature is answered 401 only after it failed against a key
 // fetched after the request arrived; the request that loads the key
 // lazily gets 401 straight away. Otherwise the handler refetches the
-// key, at most once per 5 s. Within 5 s after any key fetch, including
+// key, at most once per 5 s. monobank support (December 2026) said the
+// key has changed once in all time, recently; expect another change.
+// Within 5 s after any key fetch, including
 // [WebhookHandler.Warm] and a lazy load by an earlier request, and
 // while the key provider fails, it cannot, and a bad signature is
 // answered 503: Mono delivers the body again later, when a newer key

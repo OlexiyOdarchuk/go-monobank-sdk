@@ -86,9 +86,12 @@ func postWithBody(body string, header map[string]string) *http.Request {
 	return r
 }
 
-// The bank checks a webhook address with a POST that has no body. It is
-// answered 200 whatever the headers say, and nothing is trusted or handed
-// on: no key is fetched, no function of the caller runs.
+// The bank checks a webhook address with a POST that has no body (the
+// corporate spec's test request; the personal spec describes a GET, and
+// monobank support (December 2026) says no test request is sent when the
+// personal address is set). It is answered 200 whatever the headers say,
+// and nothing is trusted or handed on: no key is fetched, no function of
+// the caller runs.
 func TestHandler_emptyPOSTIs200WithoutTouchingAnything(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

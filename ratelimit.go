@@ -26,10 +26,9 @@ type RateLimiter interface {
 //   - /personal/statement/{account}/… — 1 call per 60 s
 //
 // The spec does not say whether the statement limit counts per account
-// or per token. A single [Limiter] shared by all statement calls is
-// the conservative choice; per-account buckets ([KeyedLimiter]) allow
-// more throughput if the limit turns out to be per account, at the
-// risk of 429 if it is per token.
+// or per token. monobank support (December 2026) said it counts per
+// token. A single [Limiter] shared by all statement calls is therefore
+// the safe choice: per-account buckets ([KeyedLimiter]) would risk 429.
 type Limiter struct {
 	mu     sync.Mutex
 	every  time.Duration
@@ -117,12 +116,15 @@ func limiterKeyFrom(ctx context.Context) string {
 }
 
 // KeyedLimiter lazily creates a separate [Limiter] per key — for
-// example the accountID. Note that the spec states the
-// /personal/statement limit ("не частіше ніж 1 раз у 60 секунд")
-// without saying it is per account; per-account keys are an
-// assumption that may yield 429 if Mono counts per token. Implements
-// [RateLimiter]: the key is taken from the context via
+// example the accountID. Note that monobank support (December 2026)
+// said the /personal/statement limit ("не частіше ніж 1 раз у 60
+// секунд") counts per token, so per-account keys are an assumption that
+// risks 429. Use KeyedLimiter only for limits known to be per key.
+// Implements [RateLimiter]: the key is taken from the context via
 // [WithLimiterKey].
+//
+// The example below shows the mechanics only. For statements use one
+// shared [Limiter]: the 60-second statement limit is per token.
 //
 //	// idleTTL=10*time.Minute — buckets that have not been used for
 //	// 10 min are removed by a background sweeper so the map does

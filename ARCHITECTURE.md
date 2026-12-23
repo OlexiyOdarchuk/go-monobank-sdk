@@ -233,9 +233,11 @@ method, an oversized body or a missing `X-Sign` is answered without the key; whi
 cannot be fetched, a `POST` gets 503. The personal handler also answers an empty `POST`
 (zero bytes, the test request the corporate spec describes for a webhook address) with
 200 before the signature check, again without the key, and calls neither the deduper,
-the relay nor the caller's functions; a body of one space or `{}` is not empty and is
-verified as any other. Concurrent requests share one fetch, which is not tied to the
-request that started it. On the request path it is bounded by 3 s, inside
+the relay nor the caller's functions; the personal spec describes a `GET` check instead,
+and monobank support (December 2026) said no test request is sent when the personal
+address is set. A body of one space or `{}` is not empty and is verified as any
+other. Concurrent requests share one fetch, which is not tied to the request that
+started it. On the request path it is bounded by 3 s, inside
 monobank's 5 s budget for the whole response; `Warm` runs outside that budget and uses
 the caller's deadline or 10 s, but a request that joins its fetch still waits at most
 3 s. A provider that never returns is abandoned at the bound; after four such calls the
@@ -394,11 +396,12 @@ error from it releases the claim and is answered 500 (503 while stopping), so th
 delivers the event again. A signed body `Parse` refuses is given to `Forward` too and then
 to `OnUnparsed`. `Forward` never waits for a target: it reads client-info (the
 account rule) until 3 s after the delivery arrived at most, checks its own record of
-relayed events (`relay|<data.account>|<statementItem.id>`, as monobank-rs keys it,
-because the two events of a transfer between the owner's accounts may share an id; the
-body's SHA-256 for an event without an id; in memory and optionally in a
-`ContextDeduper`), serialized per key with `internal/keylock`, and queues the event. A
-repeat of an event already queued, such as the bank's redelivery after a failed
+relayed events (`relay|<data.account>|<statementItem.id>`, as monobank-rs keys it;
+monobank support (December 2026) said a transaction id is unique across the client's
+accounts, so the id alone identifies a transaction, and the account stays in the key
+for monobank-rs compatibility; the body's SHA-256 for an event without an id; in memory
+and optionally in a `ContextDeduper`), serialized per key with `internal/keylock`, and
+queues the event. A repeat of an event already queued, such as the bank's redelivery after a failed
 `OnEvent`, is not queued again.
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own

@@ -552,8 +552,10 @@ func TestUnparsedEventGoesToFiltersThatDoNotTestTheBrokenKey(t *testing.T) {
 	})
 }
 
-// The two events of a transfer between the owner's accounts may share
-// an id: each is relayed, as monobank-rs keys them by account and id.
+// monobank support (December 2026) said a transaction id is unique
+// across the client's accounts ("every value is unique"). Even if two
+// accounts carried the same id, each is relayed, as monobank-rs keys
+// them by account and id.
 func TestSameIDOnTwoAccounts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := &attemptLog{answer: answerWith(ok200)}

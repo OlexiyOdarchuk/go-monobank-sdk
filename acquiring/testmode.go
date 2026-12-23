@@ -37,6 +37,12 @@ const (
 //   - [Client.Receipt], with or without an email: monobank's docs say the
 //     endpoint does not work with a test token.
 //
+// monobank support (December 2026) described test mode as taking no
+// money, delivering webhooks, and making all acquiring actions
+// available. The SDK keeps the refusals above: the Receipt refusal rests
+// on monobank's docs, which say the endpoint does not work with a test
+// token, and the split refusals rest on developers' reports.
+//
 // The split calls are refused because developers report that split cannot
 // be switched off on a test token: after one split invoice, or one call
 // of split-receiver/list, every later invoice needs basketOrder, and a new

@@ -10,17 +10,19 @@
 //
 // Rate limits: the spec allows /personal/client-info and
 // /personal/statement "не частіше ніж 1 раз у 60 секунд" each. It does
-// not say whether the statement limit counts per account or per token,
-// and it documents no Retry-After header. [monobank.WithRetry] caps
-// every sleep at its maxDelay (30 s by default), so on its own it does
-// not wait out a 60-second limit — use [monobank.WithRateLimiter], or
-// rely on the pacing [Client.TransactionsRange] applies between its
-// own requests ([monobank.WithStatementPacing]).
+// not say whether the statement limit counts per account or per token;
+// monobank support (December 2026) said it counts per token. The spec
+// documents no Retry-After header. [monobank.WithRetry] caps every
+// sleep at its maxDelay (30 s by default), so on its own it does not
+// wait out a 60-second limit — use [monobank.WithRateLimiter], or rely
+// on the pacing [Client.TransactionsRange] applies between its own
+// requests ([monobank.WithStatementPacing]).
 //
 // The spec allows a statement window of up to 31 days + 1 hour
-// (2682000 s) per call; the SDK uses 31-day windows
-// ([bank.MaxStatementWindow]). For wider ranges use
-// [Client.TransactionsRange] — it paginates transparently.
+// (2682000 s) per call; monobank support (December 2026) said that
+// limit is exact and does not depend on summer time. The SDK uses
+// 31-day windows ([bank.MaxStatementWindow]) as a margin. For wider
+// ranges use [Client.TransactionsRange] — it paginates transparently.
 package personal
 
 import (
@@ -142,8 +144,10 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 // from [bank.ClientInfo], or "0" for the default account. A zero to
 // omits the {to} segment, which the spec defines as "until now". The
 // bank returns at most [bank.StatementMaxRows] transactions per call
-// over at most 31 days + 1 hour. Use [Client.TransactionsRange] to read
-// all pages, even for a short but busy period. Rate limit: 1 call per 60 s.
+// over at most 31 days + 1 hour; monobank support (December 2026) said
+// that limit is exact and does not depend on summer time. Use
+// [Client.TransactionsRange] to read all pages, even for a short but
+// busy period. Rate limit: 1 call per 60 s per token.
 //
 // The rows do not carry the account currency, so Amount and Balance
 // may come with a zero Code; [bank.Transaction] says when, and
@@ -235,6 +239,11 @@ type webhookRequest struct {
 // Mono retries after 60 and 600 s, and if the third attempt also gets
 // no answer the webhook is switched off — after which it has to be set
 // again with this call.
+//
+// monobank support (December 2026) said a 200 answer to
+// POST /personal/webhook means the address was accepted and saved, and
+// later events go to it. Support also said no test request is sent when
+// the personal address is set; answering a GET with 200 is harmless.
 //
 // Pass "" to switch the webhook off. The bank requires the webHookUrl
 // field even when its value is empty.

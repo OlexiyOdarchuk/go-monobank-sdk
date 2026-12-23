@@ -16,6 +16,10 @@
 // after the mark is good enough, so a burst of requests shares one
 // fetch, and a caller can tell a key that is too old for it apart from
 // a fresh one that simply does not match.
+//
+// monobank support (December 2026) said the signing key has changed
+// once in all time, recently. Keep refreshing on mismatch; another
+// change should be expected.
 package keycache
 
 import (
