@@ -182,7 +182,7 @@ type SalaryRecipient struct {
 	DocumentSeries string       `json:"documentSeries,omitempty"`
 	IBAN           string       `json:"iban"`
 	// Amount is in minor units (kopecks for UAH), 1 to 10000000000. A
-	// value outside that is [ErrInvalidPaymentRequest], with no request made.
+	// value outside that is [ErrInvalidRequest], with no request made.
 	Amount int64 `json:"amount"`
 	// AdditionalPurpose is appended to the registry's payment purpose
 	// for this recipient as is, without a separator — start it with a
@@ -553,11 +553,11 @@ type PaymentState struct {
 // BatchAttribute is one attribute (line item) on an employee's payslip.
 type BatchAttribute struct {
 	// AttributeName is at least 1 character; a name that is empty is
-	// [ErrInvalidPaymentRequest], with no request made.
+	// [ErrInvalidRequest], with no request made.
 	AttributeName string `json:"attributeName"`
 	Value         string `json:"value"`
 	// SortOrder is 0 or more; the lower the number, the higher the line. A
-	// negative value is [ErrInvalidPaymentRequest], with no request made.
+	// negative value is [ErrInvalidRequest], with no request made.
 	SortOrder       int    `json:"sortOrder"`
 	AttributeSuffix string `json:"attributeSuffix,omitempty"`
 }
@@ -565,11 +565,11 @@ type BatchAttribute struct {
 // BatchEmployee is one employee in a payslip batch.
 type BatchEmployee struct {
 	// Identification is a tax id or a passport number, 1 to 50 characters
-	// (not bytes). A value outside that is [ErrInvalidPaymentRequest], with
+	// (not bytes). A value outside that is [ErrInvalidRequest], with
 	// no request made.
 	Identification string `json:"identification"`
 	// Attributes holds at least 1 row; an employee without any is
-	// [ErrInvalidPaymentRequest], with no request made.
+	// [ErrInvalidRequest], with no request made.
 	Attributes BatchAttributes `json:"attributes"`
 }
 

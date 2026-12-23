@@ -869,7 +869,7 @@ Other useful sentinel errors:
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
-- `business.{ErrIdempotencyKeyRequired, ErrInvalidPaymentRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
+- `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`

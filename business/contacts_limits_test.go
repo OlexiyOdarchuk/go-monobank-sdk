@@ -99,10 +99,10 @@ func (p *contactsProbe) requireNothingSent(t *testing.T) {
 // nothing was sent, and the text.
 func (p *contactsProbe) requireRefusal(t *testing.T, err error, want string) {
 	t.Helper()
-	require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+	require.ErrorIs(t, err, business.ErrInvalidRequest)
 	var apiErr *monobank.APIError
 	assert.NotErrorAs(t, err, &apiErr)
-	assert.EqualError(t, err, "business: invalid payment request: "+want)
+	assert.EqualError(t, err, "business: invalid request: "+want)
 	p.requireNothingSent(t)
 }
 
@@ -297,7 +297,7 @@ func TestSearchQuery_emptyLeftOut(t *testing.T) {
 func TestSearchContacts_bothBroken(t *testing.T) {
 	p := newContactsProbe(t)
 	_, err := p.c.SearchContacts(t.Context(), "ab", 501, 0)
-	require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+	require.ErrorIs(t, err, business.ErrInvalidRequest)
 	p.requireNothingSent(t)
 }
 
@@ -313,7 +313,7 @@ func TestContactsRefusals_neverCarryTheValue(t *testing.T) {
 			}
 			p := newContactsProbe(t)
 			err := call.do(p, query, 0)
-			require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+			require.ErrorIs(t, err, business.ErrInvalidRequest)
 			for _, text := range []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%+v", err),
 				fmt.Sprintf("%#v", err), fmt.Sprintf("%q", err)} {
 				assert.NotContains(t, text, query, call.name)
@@ -329,7 +329,7 @@ func TestContactsRefusals_neverCarryTheValue(t *testing.T) {
 			}
 			p := newContactsProbe(t)
 			err := call.do(p, okQuery, limit)
-			require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+			require.ErrorIs(t, err, business.ErrInvalidRequest)
 			for _, text := range []string{err.Error(), fmt.Sprintf("%v", err), fmt.Sprintf("%+v", err),
 				fmt.Sprintf("%#v", err), fmt.Sprintf("%q", err)} {
 				assert.NotContains(t, text, "9876543", call.name)
@@ -345,7 +345,7 @@ func TestContactsRefusal_wrapsSentinel(t *testing.T) {
 	p := newContactsProbe(t)
 	_, err := p.c.Contacts(t.Context(), 501, 0)
 	wrapped := fmt.Errorf("listing contacts: %w", err)
-	assert.True(t, errors.Is(wrapped, business.ErrInvalidPaymentRequest))
+	assert.True(t, errors.Is(wrapped, business.ErrInvalidRequest))
 	assert.NotErrorIs(t, err, business.ErrNilRequest)
 }
 
@@ -430,8 +430,8 @@ func TestSearchContactsAll_shortQueryYieldsOneError(t *testing.T) {
 	}
 	require.Len(t, errs, 1)
 	assert.Zero(t, contacts)
-	assert.EqualError(t, errs[0], "business: invalid payment request: query must be at least 3 characters")
-	require.ErrorIs(t, errs[0], business.ErrInvalidPaymentRequest)
+	assert.EqualError(t, errs[0], "business: invalid request: query must be at least 3 characters")
+	require.ErrorIs(t, errs[0], business.ErrInvalidRequest)
 	p.requireNothingSent(t)
 }
 
@@ -448,6 +448,6 @@ func TestSearchContactsAll_canceledContextFirst(t *testing.T) {
 		break
 	}
 	require.ErrorIs(t, got, context.Canceled)
-	assert.NotErrorIs(t, got, business.ErrInvalidPaymentRequest)
+	assert.NotErrorIs(t, got, business.ErrInvalidRequest)
 	p.requireNothingSent(t)
 }

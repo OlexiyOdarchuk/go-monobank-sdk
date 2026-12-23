@@ -12,12 +12,13 @@ import (
 	"unicode/utf8"
 )
 
-// ErrInvalidPaymentRequest is returned when a field is outside the limits
-// of the published spec. Nothing is sent. The error text names the field
+// ErrInvalidRequest is returned before any request is made when a field is
+// outside the limits of the published spec. The error text names the field
 // and its limit, never its value; for a row of a list, also its position
-// counting from 1. The calls that return it are [Client.PreparePayment],
-// [Client.CreateSalaryRegistry] and [Client.SubmitSalaryRegistryBatch] (the
-// amount of a recipient), and the payslip calls [Client.UploadPayslips],
+// counting from 1. The calls that return it are the payment instruction
+// [Client.PreparePayment], the salary calls [Client.CreateSalaryRegistry]
+// and [Client.SubmitSalaryRegistryBatch] (the amount of a recipient), the
+// payslip calls [Client.UploadPayslips],
 // [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
 // [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
 // [Client.UploadPayslips] also the number of employees and their rows, and for
@@ -25,7 +26,7 @@ import (
 // [Client.Contacts] (a limit above 500), [Client.SearchContacts] (the same,
 // and a query of 1 or 2 characters) and [Client.SearchContactsAll] (the
 // query; the iterator yields the error); each one lists its limits.
-var ErrInvalidPaymentRequest = errors.New("business: invalid payment request")
+var ErrInvalidRequest = errors.New("business: invalid request")
 
 // PreparePayment creates a payment draft and sends it into the
 // company's signing flow (via the business cabinet / mobile). The
@@ -34,7 +35,7 @@ var ErrInvalidPaymentRequest = errors.New("business: invalid payment request")
 // UUID v4 per logical attempt — repeating with the same key is safe.
 //
 // The limits of the spec are checked first, and a field outside them is
-// [ErrInvalidPaymentRequest] with no request made. Lengths are in
+// [ErrInvalidRequest] with no request made. Lengths are in
 // characters, not bytes:
 //
 //   - Destination: 6 to 420
@@ -95,7 +96,7 @@ func checkPaymentRequest(in *PaymentRequest) error {
 	}
 	if in.Amount < minPaymentAmount || in.Amount > maxPaymentAmount {
 		return fmt.Errorf("%w: amount must be %d to %d minor units",
-			ErrInvalidPaymentRequest, minPaymentAmount, int64(maxPaymentAmount))
+			ErrInvalidRequest, minPaymentAmount, int64(maxPaymentAmount))
 	}
 	if in.PayCode != "" {
 		if err := checkLength("payCode", in.PayCode, 3, 3); err != nil {
@@ -107,7 +108,7 @@ func checkPaymentRequest(in *PaymentRequest) error {
 			return err
 		}
 		if strings.ContainsAny(in.AdditionalInfo, lineTerminators) {
-			return fmt.Errorf("%w: additionalInfo must not have a line break", ErrInvalidPaymentRequest)
+			return fmt.Errorf("%w: additionalInfo must not have a line break", ErrInvalidRequest)
 		}
 	}
 	if in.ExternalReference != "" {
@@ -130,10 +131,10 @@ func checkLength(field, value string, minLen, maxLen int) error {
 		return nil
 	}
 	if minLen == maxLen {
-		return fmt.Errorf("%w: %s must be exactly %d characters", ErrInvalidPaymentRequest, field, minLen)
+		return fmt.Errorf("%w: %s must be exactly %d characters", ErrInvalidRequest, field, minLen)
 	}
 
-	return fmt.Errorf("%w: %s must be %d to %d characters", ErrInvalidPaymentRequest, field, minLen, maxLen)
+	return fmt.Errorf("%w: %s must be %d to %d characters", ErrInvalidRequest, field, minLen, maxLen)
 }
 
 // PaymentState returns the lifecycle state of a payment by its

@@ -65,7 +65,7 @@ func prepare(t *testing.T, in *business.PaymentRequest) ([][]byte, error) {
 func assertRefused(t *testing.T, in business.PaymentRequest, field string) {
 	t.Helper()
 	sent, err := prepare(t, &in)
-	require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+	require.ErrorIs(t, err, business.ErrInvalidRequest)
 	assert.Contains(t, err.Error(), ": "+field+" ")
 	var apiErr *monobank.APIError
 	assert.NotErrorAs(t, err, &apiErr)
@@ -180,7 +180,7 @@ func TestPreparePayment_limitErrorHasNoValue(t *testing.T) {
 			in := limitsRequest()
 			tc.set(&in)
 			_, err := prepare(t, &in)
-			require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+			require.ErrorIs(t, err, business.ErrInvalidRequest)
 			assert.NotContains(t, err.Error(), tc.value)
 		})
 	}

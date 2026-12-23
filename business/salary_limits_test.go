@@ -115,7 +115,7 @@ func salaryRefusal(t *testing.T, op salaryOp, rs business.SalaryRecipients) erro
 	t.Helper()
 	c, rec := newRecorder(t)
 	_, err := op.do(t, c, rs)
-	require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+	require.ErrorIs(t, err, business.ErrInvalidRequest)
 	var apiErr *monobank.APIError
 	assert.NotErrorAs(t, err, &apiErr)
 	assert.Empty(t, rec.sent(), "a refused request is not sent")
@@ -215,7 +215,7 @@ func TestSalaryRegistry_keyIsCheckedBeforeAmounts(t *testing.T) {
 			c, rec := newRecorder(t)
 			err := call(c)
 			require.ErrorIs(t, err, business.ErrIdempotencyKeyRequired)
-			assert.NotErrorIs(t, err, business.ErrInvalidPaymentRequest)
+			assert.NotErrorIs(t, err, business.ErrInvalidRequest)
 			assert.Empty(t, rec.sent())
 		})
 	}
@@ -228,7 +228,7 @@ func TestSubmitSalaryRegistryBatch_countKeepsItsError(t *testing.T) {
 	c, rec := newRecorder(t)
 	_, err := op.do(t, c, nil)
 	require.ErrorIs(t, err, business.ErrBatchSize)
-	assert.NotErrorIs(t, err, business.ErrInvalidPaymentRequest)
+	assert.NotErrorIs(t, err, business.ErrInvalidRequest)
 
 	rs := make(business.SalaryRecipients, business.MaxSalaryBatchRecipients+1)
 	for i := range rs {
@@ -279,7 +279,7 @@ func TestUploadPayslips_employeeCount(t *testing.T) {
 			c, rec := newRecorder(t)
 			in := payslipRequest(n)
 			_, err := c.UploadPayslips(t.Context(), &in)
-			require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+			require.ErrorIs(t, err, business.ErrInvalidRequest)
 			assert.Contains(t, err.Error(), "employees must be 1 to 1000")
 			var apiErr *monobank.APIError
 			assert.NotErrorAs(t, err, &apiErr)
@@ -302,7 +302,7 @@ func TestUploadPayslips_employeeCount(t *testing.T) {
 	t.Run("nil list is the same as empty", func(t *testing.T) {
 		c, rec := newRecorder(t)
 		_, err := c.UploadPayslips(t.Context(), &business.BatchPayslipRequest{Period: "2026-01"})
-		require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+		require.ErrorIs(t, err, business.ErrInvalidRequest)
 		assert.Empty(t, rec.sent())
 	})
 	t.Run("nil request keeps its error", func(t *testing.T) {
@@ -320,7 +320,7 @@ func TestUploadPayslips_errorHasNoValue(t *testing.T) {
 	in := payslipRequest(1001)
 	in.Employees[0].Identification = "AB123456"
 	_, err := c.UploadPayslips(t.Context(), &in)
-	require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+	require.ErrorIs(t, err, business.ErrInvalidRequest)
 	for _, secret := range []string{"1001", "3262002039", "AB123456", "50000", "Базова"} {
 		assert.NotContains(t, err.Error(), secret)
 	}

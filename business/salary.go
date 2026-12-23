@@ -34,7 +34,7 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 	for i := range recipients {
 		if a := recipients[i].Amount; a < minSalaryAmount || a > maxSalaryAmount {
 			return fmt.Errorf("%w: recipient %d: amount must be %d to %d minor units",
-				ErrInvalidPaymentRequest, i+1, minSalaryAmount, int64(maxSalaryAmount))
+				ErrInvalidRequest, i+1, minSalaryAmount, int64(maxSalaryAmount))
 		}
 	}
 
@@ -47,7 +47,7 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // duplicate.
 //
 // The amount of each recipient must be 1 to 10000000000 minor units, as
-// the spec says. A recipient outside it is [ErrInvalidPaymentRequest],
+// the spec says. A recipient outside it is [ErrInvalidRequest],
 // checked before any request is made. The error names the recipient by
 // its position in the list, counting from 1, never the amount. The spec
 // sets no limit on the number of recipients of this version.
@@ -133,7 +133,7 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // A batch without recipients, or with more than
 // [MaxSalaryBatchRecipients], is [ErrBatchSize]. After that, the amount
 // of each recipient must be 1 to 10000000000 minor units, as the spec
-// says; a recipient outside it is [ErrInvalidPaymentRequest]. Both are
+// says; a recipient outside it is [ErrInvalidRequest]. Both are
 // checked before any request is made. The second error names the
 // recipient by its position in the batch, counting from 1, never the
 // amount.
