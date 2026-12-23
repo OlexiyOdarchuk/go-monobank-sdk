@@ -63,8 +63,9 @@ type WebhookHandlerOptions struct {
 	// Tokens is required. It returns every access_token your token endpoint
 	// ([WebhookRequest.TokenURL]) issued that has not expired yet: accept
 	// each one for its whole expires_in, also after a newer one was issued.
-	// The SDK does not serve that endpoint and keeps no tokens, so Tokens is
-	// called for every delivery that carries a bearer token; keep it fast.
+	// With [TokenHandler] serving that endpoint, set its method
+	// [TokenHandler.Tokens] here. The function is called for every delivery
+	// that carries a bearer token; keep your own one fast.
 	//
 	// Its context is the request's, limited to 3 s. An error, or a list
 	// without a non-empty token, is answered 503 and the bank delivers the
@@ -203,10 +204,10 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // The bank calls your token endpoint ([WebhookRequest.TokenURL]) while
 // SaveWebhook runs, and may deliver events right after it. So first serve
-// both addresses, then call SaveWebhook. Your application serves the token
-// endpoint itself and passes the tokens it issued through
-// [WebhookHandlerOptions.Tokens]. Neither address may redirect: the bank
-// does not follow redirects.
+// both addresses, then call SaveWebhook. [TokenHandler] is a ready token
+// endpoint; an application with its own one passes the tokens it issued
+// through [WebhookHandlerOptions.Tokens]. Neither address may redirect: the
+// bank does not follow redirects.
 //
 // # Answers
 //
@@ -290,7 +291,7 @@ type webhookReceiver struct {
 //
 //	h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
 //		SigningSecrets: []string{signingSecret},
-//		Tokens:         tokenStore.Active,
+//		Tokens:         tokenHandler.Tokens, // see NewTokenHandler
 //		OnEvent: func(ctx context.Context, e *business.WebhookEvent) error {
 //			return queue.Put(ctx, e)
 //		},
@@ -423,6 +424,11 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+	writeWebhookProblem(w, problem)
+}
+
+// writeWebhookProblem answers with a refusal; [TokenHandler] uses it too.
+func writeWebhookProblem(w http.ResponseWriter, problem *webhookProblem) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(problem.status)
 	// The bank may have hung up, and there is nobody else to tell.
