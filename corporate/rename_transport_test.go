@@ -30,7 +30,7 @@ func TestRename_transportFollowsRetryRules(t *testing.T) {
 
 				require.Error(t, err)
 				assert.Nil(t, out)
-				assert.Equal(t, []string{`{"name":"Test"}`}, srv.Bodies())
+				assert.Equal(t, []h2test.Request{{Body: `{"name":"Test"}`}}, srv.Requests())
 			})
 		}
 	}
