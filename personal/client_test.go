@@ -41,6 +41,19 @@ func TestClientInfo_sendsToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "c1", out.ID)
 	assert.Equal(t, "Test", out.Name)
+	assert.Nil(t, out.IsAdult)
+}
+
+func TestClientInfoWithAgePermission(t *testing.T) {
+	for _, adult := range []bool{false, true} {
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"clientId":"c1","permissions":"A","isAdult":`+strconv.FormatBool(adult)+`}`)
+		})
+		info, err := c.ClientInfo(t.Context())
+		require.NoError(t, err)
+		require.NotNil(t, info.IsAdult)
+		assert.Equal(t, adult, *info.IsAdult)
+	}
 }
 
 // The personal client decodes every value of the spec's account type
@@ -301,4 +314,41 @@ func TestSetWebHook(t *testing.T) {
 	})
 
 	require.NoError(t, c.SetWebHook(context.Background(), "https://example.com/hook"))
+}
+
+// A statement row with "time":null is read as a row without a time. In a
+// full page it is the oldest row, which would end the range with rows of the
+// window unread and no error; the range stops with an error instead.
+func TestTransactionsRange_rowWithNullTimeIsAnError(t *testing.T) {
+	var hits atomic.Int32
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		segs := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		to, _ := strconv.ParseInt(segs[4], 10, 64)
+		rows := make([]string, 0, bank.StatementMaxRows)
+		for i := range bank.StatementMaxRows {
+			if i == 250 {
+				rows = append(rows, `{"id":"no-time","time":null,"amount":1}`)
+
+				continue
+			}
+			rows = append(rows, `{"id":"`+strconv.Itoa(i)+`","time":`+strconv.FormatInt(to-int64(i), 10)+`,"amount":1}`)
+		}
+		_, _ = w.Write([]byte("[" + strings.Join(rows, ",") + "]"))
+	})
+
+	from := time.Unix(1_700_000_000, 0)
+	got, err := c.TransactionsRange(context.Background(), "acc", from, from.Add(time.Hour))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "row 251 of 500")
+	assert.NotContains(t, err.Error(), "no-time")
+	assert.Empty(t, got)
+	assert.Equal(t, int32(1), hits.Load())
+
+	// A call for a single window does not page, so it still returns the row,
+	// with the zero time.
+	txs, err := c.Transactions(context.Background(), "acc", from, from.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, txs, bank.StatementMaxRows)
+	assert.True(t, txs[250].Time.IsZero())
 }

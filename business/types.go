@@ -353,14 +353,28 @@ type StatementItem struct {
 // wire string, which corp-api ships either as an alpha-3 name ("UAH")
 // or as the numeric code ("980"); [currency.Parse] handles both. For
 // unrecognized currencies Code stays zero (Amount.Minor is still
-// parsed correctly).
+// parsed correctly). A null time or completedTime leaves the field zero,
+// as an absent one does; epoch.Seconds alone would fail on it.
 func (s *StatementItem) UnmarshalJSON(data []byte) error {
 	type raw StatementItem
-	var r raw
+	var r struct {
+		raw
+		// Shallower than the same-named fields of raw, so encoding/json
+		// fills these: null leaves a pointer nil and never reaches
+		// epoch.Seconds, which fails on it.
+		Time          *epoch.Seconds `json:"time"`
+		CompletedTime *epoch.Seconds `json:"completedTime"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*s = StatementItem(r)
+	*s = StatementItem(r.raw)
+	if r.Time != nil {
+		s.Time = *r.Time
+	}
+	if r.CompletedTime != nil {
+		s.CompletedTime = *r.CompletedTime
+	}
 	if c, ok := currency.Parse(s.CurrencyCode); ok {
 		s.Amount.Code = c
 	}

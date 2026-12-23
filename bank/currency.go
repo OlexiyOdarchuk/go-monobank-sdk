@@ -1,6 +1,7 @@
 package bank
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -31,6 +32,27 @@ type Rate struct {
 	RateSell      float64       `json:"rateSell"`
 	RateBuy       float64       `json:"rateBuy"`
 	RateCross     float64       `json:"rateCross"`
+}
+
+// UnmarshalJSON decodes Rate. A null date leaves Date zero, as an absent
+// one does; epoch.Seconds alone would fail on it.
+func (r *Rate) UnmarshalJSON(data []byte) error {
+	type raw Rate
+	var aux struct {
+		raw
+		// Shallower than raw.Date, so encoding/json fills this one: null
+		// leaves the pointer nil and never reaches epoch.Seconds.
+		Date *epoch.Seconds `json:"date"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*r = Rate(aux.raw)
+	if aux.Date != nil {
+		r.Date = *aux.Date
+	}
+
+	return nil
 }
 
 // Rates is a slice of [Rate].

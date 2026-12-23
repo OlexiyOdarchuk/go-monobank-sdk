@@ -1,6 +1,7 @@
 package bank
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -276,4 +277,76 @@ func TestDrainWindow_ServerIgnoresToAndCaps(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrStatementOverflow)
 	assert.Equal(t, all[:StatementMaxRows], got, "the rows that came are passed on once")
 	assert.Equal(t, 2, fetches)
+}
+
+// A row without a time cannot be placed in the window. Read as the zero
+// time it would be skipped as older than from, and as the oldest row of a
+// full page it would end the loop with rows of the window unread, all
+// without an error. The wire spellings are the ones the SDK reads as an
+// unset time.
+func TestDrainWindow_RowWithoutTimeIsAnError(t *testing.T) {
+	const n = StatementMaxRows + 100 // a window that needs two fetches
+	newest := time.Unix(1_700_000_000, 0)
+	from, to := newest.Add(-time.Duration(n+10)*time.Minute), newest.Add(time.Minute)
+
+	for name, tc := range map[string]struct {
+		row      string // the row without a time, as it comes on the wire
+		position int    // its place on the page, from 0
+		fetch    int    // the fetch that carries it, from 1
+		want     string
+	}{
+		"null, first of the first page":    {`{"id":"no-time","time":null}`, 0, 1, "row 1 of 500"},
+		"null, middle of the first page":   {`{"id":"no-time","time":null}`, 250, 1, "row 251 of 500"},
+		"null, oldest of the first page":   {`{"id":"no-time","time":null}`, StatementMaxRows - 1, 1, "row 500 of 500"},
+		"absent, middle of the first page": {`{"id":"no-time"}`, 250, 1, "row 251 of 500"},
+		"null, last page":                  {`{"id":"no-time","time":null}`, 10, 2, "row 11 of 101"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var bad Transaction
+			require.NoError(t, json.Unmarshal([]byte(tc.row), &bad))
+			require.True(t, bad.Time.IsZero())
+
+			fs := newFakeStatement(n, newest, time.Minute)
+			var got Transactions
+			cont, err := DrainWindow(from, to, func(f, t time.Time) (Transactions, error) {
+				page, err := fs.fetch(f, t)
+				if err == nil && fs.fetches == tc.fetch {
+					page[tc.position] = bad
+				}
+
+				return page, err
+			}, func(tx Transaction) bool {
+				got = append(got, tx)
+
+				return true
+			})
+
+			require.Error(t, err)
+			assert.True(t, cont)
+			assert.Contains(t, err.Error(), tc.want)
+			// The error names the row, not what it holds.
+			assert.NotContains(t, err.Error(), "no-time")
+			// The rows of earlier pages were passed on; none of the bad page.
+			assert.Len(t, got, (tc.fetch-1)*StatementMaxRows)
+			assert.Equal(t, tc.fetch, fs.fetches, "it stops at the bad page")
+		})
+	}
+}
+
+// A row with a real time of 0 (the Unix epoch) is a time, not a missing one.
+func TestDrainWindow_EpochZeroRowIsNotMissing(t *testing.T) {
+	var tx Transaction
+	require.NoError(t, json.Unmarshal([]byte(`{"id":"epoch","time":0}`), &tx))
+	require.False(t, tx.Time.IsZero())
+
+	var got Transactions
+	_, err := DrainWindow(time.Unix(-10, 0), time.Unix(10, 0),
+		func(_, _ time.Time) (Transactions, error) { return Transactions{tx}, nil },
+		func(tx Transaction) bool {
+			got = append(got, tx)
+
+			return true
+		})
+	require.NoError(t, err)
+	assert.Len(t, got, 1)
 }
