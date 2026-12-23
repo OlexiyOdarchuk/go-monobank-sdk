@@ -233,15 +233,14 @@ func TestClient_Do_unmarkedGetIsReplayedByTransport(t *testing.T) {
 // it decides to send one again: the method, an idempotency header and
 // the body. replayed is what the transport does with the request
 // without the mark, which pins down the rules DisableReplay relies on.
-// A marked request must reach the server once in every case but the
-// last: a body-less POST is not sealed (see DisableReplay).
+// A marked request must reach the server once in every case.
 var replayCases = []struct {
 	name     string
 	method   string
 	header   string // an idempotency header to set, if any
 	body     string
 	replayed bool // net/http sends the unmarked request again
-	unsealed bool // DisableReplay leaves the marked request alone
+	framed   bool // the mark changes how the body-less request is framed
 }{
 	{"GET", http.MethodGet, "", "", true, false},
 	{"HEAD", http.MethodHead, "", "", true, false},
@@ -278,9 +277,6 @@ func replayRequest(t *testing.T, method, header, body string, marked bool) *http
 func TestClient_Do_markedRequestIsNotReplayedByTransport(t *testing.T) {
 	srv := newDropServer(t, false)
 	for _, tc := range replayCases {
-		if tc.unsealed {
-			continue
-		}
 		t.Run(tc.name, func(t *testing.T) {
 			c := New(WithBaseURL(srv.URL), WithHTTPClient(&http.Client{Transport: &http.Transport{}}),
 				WithRetry(1, time.Millisecond, time.Millisecond))
@@ -291,7 +287,10 @@ func TestClient_Do_markedRequestIsNotReplayedByTransport(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Equal(t, int32(1), srv.target.Load())
-			if tc.body == "" {
+			switch {
+			case tc.framed:
+				assert.Equal(t, []string{"framed"}, srv.shapes(), "see DisableReplay")
+			case tc.body == "":
 				assert.Equal(t, []string{"plain"}, srv.shapes(),
 					"a body-less marked request must look the same on the wire as without the mark")
 			}

@@ -62,22 +62,28 @@ func Is(ctx context.Context) bool {
 // too. HTTP/2 also refuses to repeat a body it cannot reopen.
 //
 // So a request with a body loses its GetBody, and a body-less GET,
-// HEAD, OPTIONS or DELETE gets an empty body that is not [http.NoBody].
-// Those four are sealed whatever their headers: the request's headers
+// HEAD, OPTIONS, DELETE, POST or PATCH gets an empty body that is not
+// [http.NoBody], and no GetBody.
+// Those are sealed whatever their headers: the request's headers
 // are not final, because a RoundTripper of the caller's may add an
-// Idempotency-Key after this runs. On HTTP/1.1 the transport reads one
+// Idempotency-Key after this runs. On HTTP/1.1, for the first four, the
+// transport reads one
 // byte of such a body, sees EOF and sends the request without a body,
 // byte for byte as with http.NoBody. If the process is frozen for more
 // than 200 ms at that moment, the transport gives up waiting for the
 // byte and sends the GET with an empty chunked body, which the real API
 // accepts. HTTP/2 sends an empty DATA frame that ends the stream.
 //
-// Other body-less methods are left alone. A POST, PUT or PATCH would go
-// out with an empty chunked body in place of Content-Length: 0, and
-// TRACE must not carry a body at all. The SDK marks no such request;
-// whoever marks one decides how it is sent. The transport repeats such
-// a request when it carries an Idempotency-Key, so the mark alone does
-// not cover it.
+// A body-less POST or PATCH looks different on the wire once sealed. On
+// HTTP/1.1 it goes out with an empty chunked body in place of
+// Content-Length: 0, on HTTP/2 without content-length: 0 and with the
+// empty DATA frame. net/http gives no way to keep the zero length: it
+// writes one only for a nil body or http.NoBody, and those are what the
+// HTTP/2 transport repeats.
+//
+// Other body-less methods are left alone: the SDK sends no body-less
+// PUT, and TRACE must not carry a body at all. The mark alone does not
+// cover them.
 //
 // Limits. This works with a caller's http.Client and Transport. A
 // RoundTripper that replaces the body or sets GetBody, as one that
@@ -102,13 +108,14 @@ func Is(ctx context.Context) bool {
 // Callers of a marked endpoint already read any error as "the action may
 // or may not have happened".
 func DisableReplay(req *http.Request) {
+	// http.NewRequest sets GetBody for an empty reader too.
+	req.GetBody = nil
 	if req.Body != nil && req.Body != http.NoBody {
-		req.GetBody = nil
-
 		return
 	}
 	switch req.Method {
-	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodDelete:
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodDelete,
+		http.MethodPost, http.MethodPatch:
 		req.Body = emptyBody{}
 	}
 }

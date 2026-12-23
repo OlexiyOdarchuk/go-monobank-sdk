@@ -365,8 +365,8 @@ func (c Client) StatementPacing() time.Duration {
 // Transient failures (5xx, 429) are retried per [WithRetry]
 // (honoring Retry-After): GET, HEAD, PUT, DELETE and OPTIONS requests,
 // and POST and PATCH as [WithUnsafeRetries] describes. The transport
-// follows the same rule: a POST or PATCH with a body that may not be
-// retried reaches it with a nil GetBody. An SDK method
+// follows the same rule: a POST or PATCH that may not be retried
+// reaches it with a nil GetBody. An SDK method
 // whose endpoint is not safe to repeat sends its request once and says
 // so in its godoc. Context cancellation exits immediately.
 //
