@@ -1,9 +1,14 @@
 package relay
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -196,6 +201,158 @@ func TestOtherCredentialsNeedNotLookLikeAToken(t *testing.T) {
 			}
 			assert.Empty(t, failureTimes(r.api, "192.0.2.1"))
 			assert.Zero(t, bank.calls.Load())
+		})
+	}
+}
+
+// wireEnv is the account-check relay behind a real server, and the
+// X-Token values and protocols its handler read.
+type wireEnv struct {
+	*pauseEnv
+	srv *httptest.Server
+
+	mu     sync.Mutex
+	tokens [][]string
+	protos []string
+}
+
+// newWireEnv serves the relay's API over TLS, with HTTP/2 or only
+// HTTP/1.1, or over plain HTTP/1.1 when plain is set.
+func newWireEnv(t *testing.T, h2, plain bool) *wireEnv {
+	t.Helper()
+	e := &wireEnv{pauseEnv: newPauseEnv(t)}
+	api := e.r.APIHandler()
+	e.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		e.mu.Lock()
+		e.tokens = append(e.tokens, req.Header.Values(tokenHeader))
+		e.protos = append(e.protos, req.Proto)
+		e.mu.Unlock()
+		api.ServeHTTP(w, req)
+	}))
+	e.srv.EnableHTTP2 = h2
+	if plain {
+		e.srv.Start()
+	} else {
+		e.srv.StartTLS()
+	}
+	t.Cleanup(e.srv.Close)
+
+	return e
+}
+
+// read returns what the handler has read so far.
+func (e *wireEnv) read() (tokens [][]string, protos []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	return append([][]string(nil), e.tokens...), append([]string(nil), e.protos...)
+}
+
+// wireAnswer is what a client of the server got.
+type wireAnswer struct {
+	protoMajor, status int
+	errCode            string
+}
+
+// whoamiOverTheWire sends GET /relay/v1/whoami through the server's own
+// client, with token set on the request as it is.
+func (e *wireEnv) whoamiOverTheWire(token string) wireAnswer {
+	e.t.Helper()
+	req, err := http.NewRequestWithContext(e.t.Context(), http.MethodGet, e.srv.URL+"/relay/v1/whoami", http.NoBody)
+	require.NoError(e.t, err)
+	req.Header.Set(tokenHeader, token)
+	resp, err := e.srv.Client().Do(req)
+	require.NoError(e.t, err)
+	defer resp.Body.Close()
+	got := wireAnswer{protoMajor: resp.ProtoMajor, status: resp.StatusCode}
+	if resp.StatusCode != http.StatusOK {
+		var body struct {
+			ErrCode string `json:"errCode"`
+		}
+		require.NoError(e.t, json.NewDecoder(resp.Body).Decode(&body))
+		got.errCode = body.ErrCode
+	}
+
+	return got
+}
+
+// failureCount is the failed credentials the limiter holds, whatever the
+// client address of the test server is.
+func failureCount(a *api) int {
+	a.failures.mu.Lock()
+	defer a.failures.mu.Unlock()
+	n := 0
+	for _, f := range a.failures.clients {
+		n += len(f.times)
+	}
+
+	return n
+}
+
+// spacedTokens are the owner's token with a space or tab at an end.
+var spacedTokens = []struct{ name, value string }{
+	{"leading space", " " + ownerToken},
+	{"trailing space", ownerToken + " "},
+	{"trailing tab", ownerToken + "\t"},
+	{"leading tab", "\t" + ownerToken},
+	{"space at both ends", " " + ownerToken + " "},
+}
+
+// Over HTTP/2 the handler reads the X-Token as sent, so a space or tab at
+// either end makes a value that cannot be a token: it is refused without
+// asking the bank, counts as one failed credential, and leaves the bank
+// check as it was.
+func TestTokenWithSpaceAtAnEndIsRefusedOverHTTP2(t *testing.T) {
+	for _, tc := range spacedTokens {
+		t.Run(tc.name, func(t *testing.T) {
+			const forbidden = "FORBIDDEN"
+			e := newWireEnv(t, true, false)
+
+			got := e.whoamiOverTheWire(tc.value)
+			assert.Equal(t, wireAnswer{protoMajor: 2, status: http.StatusForbidden, errCode: forbidden}, got,
+				"a real HTTP/2 connection")
+			tokens, protos := e.read()
+			assert.Equal(t, [][]string{{tc.value}}, tokens, "the handler reads the value as sent")
+			assert.Equal(t, []string{"HTTP/2.0"}, protos)
+			assert.Zero(t, e.bank.calls.Load(), "no bank call")
+			assert.Equal(t, 1, failureCount(e.r.api), "one failed credential")
+
+			// The same token without the space is asked about at the bank:
+			// the refused value did not use the relay's one call per 5 s.
+			got = e.whoamiOverTheWire(ownerToken)
+			assert.Equal(t, wireAnswer{protoMajor: 2, status: http.StatusOK}, got)
+			assert.EqualValues(t, 1, e.bank.calls.Load())
+			assert.Equal(t, 1, failureCount(e.r.api), "the accepted token adds no failure")
+		})
+	}
+}
+
+// Over HTTP/1.1 a value's leading and trailing space and tab are not part
+// of it: net/http drops them when it reads the header line, so the handler
+// reads the token without them, and the request is the one without the
+// space. HTTP/2 passes the bytes as they are (the test above). The request
+// is written by hand, because the HTTP/1.1 client of net/http drops the
+// space too, before it sends, and the server's own reading is under test.
+func TestTokenWithSpaceAtAnEndIsTrimmedOverHTTP11(t *testing.T) {
+	for _, tc := range spacedTokens {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newWireEnv(t, false, true)
+			conn, err := net.Dial("tcp", e.srv.Listener.Addr().String())
+			require.NoError(t, err)
+			defer conn.Close()
+			_, err = fmt.Fprintf(conn, "GET /relay/v1/whoami HTTP/1.1\r\nHost: relay.example\r\n"+
+				"X-Token: %s\r\nConnection: close\r\n\r\n", tc.value)
+			require.NoError(t, err)
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+
+			assert.Equal(t, http.StatusOK, resp.StatusCode, "the request is the one without the space")
+			tokens, protos := e.read()
+			assert.Equal(t, [][]string{{ownerToken}}, tokens)
+			assert.Equal(t, []string{"HTTP/1.1"}, protos)
+			assert.EqualValues(t, 1, e.bank.calls.Load())
+			assert.Zero(t, failureCount(e.r.api))
 		})
 	}
 }
