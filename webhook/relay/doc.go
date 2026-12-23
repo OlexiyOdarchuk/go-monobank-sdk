@@ -220,7 +220,12 @@
 //	503  SHUTTING_DOWN       Relay.Shutdown was called; every path except /bank/*
 //
 // Keys are kept in [APIOptions.StateFile], replaced atomically and
-// written with mode 0600, or only in memory without one. Neither the API
+// written with mode 0600, or only in memory without one. [New] makes a
+// state file that others may read 0600, and fails when it cannot, for
+// example because another user owns the file. It also drops the keys that
+// have expired by the system clock: with a clock set far ahead at start,
+// valid keys are gone from the file at its next write, and with one set
+// behind, an expired key works until the clock catches up. Neither the API
 // nor anything it reports carries a credential, a key name, a URL path
 // or a client address.
 package relay
