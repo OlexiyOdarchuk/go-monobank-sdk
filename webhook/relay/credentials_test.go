@@ -822,3 +822,52 @@ func TestBankOutageIsAskedAboutOncePerWait(t *testing.T) {
 		})
 	}
 }
+
+// The read of the owner's client-info for the account check is shared
+// with the rule for whose events are relayed, so it runs to its end when
+// the request that started it is gone.
+func TestOwnerReadOutlivesItsRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Second):
+				return ownerInfo(ctx)
+			}
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		r := newRelay(t, Options{Owner: info, API: &APIOptions{
+			IngressURL: "https://relay.example/mono/hook",
+			AccountCheck: &AccountCheck{
+				Options: []monobank.Option{monobank.WithHTTPClient(&http.Client{Transport: &fakeBank{}})},
+			},
+		}}, l)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/relay/v1/whoami", nil)
+		req.Header.Set("X-Token", "unknown")
+		r.APIHandler().ServeHTTP(httptest.NewRecorder(), req)
+		require.Error(t, ctx.Err(), "the client is gone by now")
+
+		assert.True(t, relayed(t, r, l, stmt("card", "1", -1)), "the owner's event is relayed")
+		assert.Equal(t, int32(1), info.reads.Load(), "by the read the request started")
+	})
+}
+
+// A read that never ends is still bounded.
+func TestOwnerReadForTheCheckIsBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+			<-ctx.Done()
+
+			return nil, ctx.Err()
+		}}
+		o := &owner{reader: info, sem: make(chan struct{}, 1), notOwner: newRecent(notOwnerLimit)}
+		start := time.Now()
+		_, ok := o.clientID(context.Background(), func(error) {})
+		assert.False(t, ok)
+		assert.Equal(t, bankCheckTimeout, time.Since(start))
+	})
+}

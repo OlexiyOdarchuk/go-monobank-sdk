@@ -205,7 +205,10 @@ func (o *owner) remember(info *bank.ClientInfo) {
 
 // clientID returns the owner's clientId, read from client-info when no
 // read has succeeded yet, under the same limit of one read a minute as
-// the account rule. ok is false when it could not be read.
+// the account rule. ok is false when it could not be read. ctx ends the
+// wait for a read in progress, but not a read started here: its answer
+// also decides whose events are relayed, and the next read is a minute
+// away, so it must not depend on one API client staying connected.
 func (o *owner) clientID(ctx context.Context, report func(error)) (string, bool) {
 	select {
 	case o.sem <- struct{}{}:
@@ -221,6 +224,8 @@ func (o *owner) clientID(ctx context.Context, report func(error)) (string, bool)
 		return "", false
 	}
 	o.lastAttempt = now
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bankCheckTimeout)
+	defer cancel()
 	info, err := o.reader.ClientInfo(ctx)
 	if err != nil || info == nil {
 		report(errors.New("relay: the owner's clientId could not be read from client-info; " +
