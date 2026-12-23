@@ -22,10 +22,9 @@ import (
 // [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
 // [Client.UploadPayslips] also the number of employees and their rows, and for
 // [Client.DeletePayslips] that the list is not empty), and the contacts calls
-// [Client.Contacts] and [Client.SearchContacts] (a limit above 500) and
-// [Client.SearchContacts] and [Client.SearchContactsAll] (a query shorter
-// than 3 characters; the iterator yields the error); each one lists its
-// limits.
+// [Client.Contacts] (a limit above 500), [Client.SearchContacts] (the same,
+// and a query of 1 or 2 characters) and [Client.SearchContactsAll] (the
+// query; the iterator yields the error); each one lists its limits.
 var ErrInvalidPaymentRequest = errors.New("business: invalid payment request")
 
 // PreparePayment creates a payment draft and sends it into the
