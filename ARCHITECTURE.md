@@ -134,7 +134,10 @@ the token's statement webhook when none is given; that body is a payment status,
 
 Statements have no cursor. The range helpers of `personal` and `corporate` share
 `internal/statement`: it splits a range, in whole seconds, into windows of at most 31 days
-and never sends a request with `from` equal to `to`, which the bank answers with 400. Each
+and never sends a request with `from` equal to `to`, which the bank answers with 400. It
+walks the windows from `to` backwards, so the whole range comes newest first, the same
+order as in monobank-rs, and a caller can go on after a failure from the last row it got.
+A `to` before `from` is `bank.ErrInvalidTimeRange`, without a request. Each
 window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in
 an order the corporate spec says not to rely on, so a full page moves `to` to its oldest
 row by `time`, and repeats of that one second are dropped by id. When a full page lies

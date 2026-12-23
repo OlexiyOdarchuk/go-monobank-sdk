@@ -76,21 +76,21 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 }
 
 // TransactionsRange paginates [Client.Transactions] over an
-// arbitrary range, slicing it into consecutive
-// [bank.MaxStatementWindow] windows and concatenating the results.
+// arbitrary range and returns the newest transaction first. It slices
+// the range into consecutive [bank.MaxStatementWindow] windows and reads
+// them from to backwards.
 // A zero to means "until now", as in [Client.Transactions]. Both bounds
 // are inclusive and counted in whole Unix seconds, as the API counts
 // them: fractions of a second are dropped, and to equal to from returns
-// the transactions of that second. If to is before from, it returns
-// nil, nil.
+// the transactions of that second. If to is before from (with a zero to,
+// if from is in the future), the error matches
+// [bank.ErrInvalidTimeRange] and nothing is fetched.
 //
 // On error the transactions fetched before the failure are returned
-// together with the error, so a caller can keep them. Do not resume
-// from the last one: rows come newest first within a window, so a
-// window that failed part-way is missing its oldest rows. Retry from
-// the start of that window (a failed request's error names it, and
-// from itself always works) and drop the duplicates by
-// [bank.Transaction.ID].
+// together with the error, so a caller can keep them. Rows come newest
+// first, so only rows at the time of the last one or older are missing:
+// call again with the same from and with to set to the time of the last
+// row, and drop the duplicates by [bank.Transaction.ID].
 //
 // When one second holds [bank.StatementMaxRows] transactions or more,
 // a retry does not help: the rest of that second cannot be fetched, and
@@ -101,8 +101,8 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // limit for the statement, so consecutive windows are not paced.
 //
 // Consecutive windows do not overlap: the API window is inclusive on
-// both ends, so the next window starts a second after the previous one
-// ends. No request has from equal to to, which the spec answers with
+// both ends, so the next window ends a second before the previous one
+// starts. No request has from equal to to, which the spec answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if to.IsZero() {

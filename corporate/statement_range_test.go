@@ -3,7 +3,6 @@ package corporate
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,7 +55,6 @@ func ids(txs bank.Transactions) []string {
 	for i := range txs {
 		out = append(out, txs[i].ID)
 	}
-	slices.Sort(out)
 
 	return out
 }
@@ -75,7 +73,7 @@ func TestTransactionsRange_rangeOneSecondPastWindow(t *testing.T) {
 	from, to := time.Unix(rangeT0, 0), time.Unix(rangeT0+windowWidth+1, 0)
 	got, err := c.TransactionsRange(context.Background(), "rq", "0", from, to)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"1700000000", "1702678400", "1702678401"}, ids(got))
+	assert.Equal(t, []string{"1702678401", "1702678400", "1700000000"}, ids(got), "newest first")
 
 	var iterated bank.Transactions
 	for tx, err := range c.TransactionsRangeIter(context.Background(), "rq", "0", from, to) {
@@ -98,6 +96,42 @@ func TestTransactionsRange_singleSecond(t *testing.T) {
 		assert.Equal(t, []string{"1700000000"}, ids(got), to)
 	}
 	assert.Equal(t, "/personal/statement/0/1699999999/1700000000", b.requests[0])
+}
+
+// #381: to before from is an error, also when to is the clock's now.
+func TestTransactionsRange_toBeforeFrom(t *testing.T) {
+	c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("no request expected for a reversed range")
+	})
+	from := time.Unix(rangeT0, 0)
+	c.now = func() time.Time { return from.Add(-time.Second) }
+	for name, to := range map[string]time.Time{"to a second earlier": from.Add(-time.Second), "from after now": {}} {
+		t.Run(name, func(t *testing.T) {
+			out, err := c.TransactionsRange(context.Background(), "rq", "x", from, to)
+			require.ErrorIs(t, err, bank.ErrInvalidTimeRange)
+			assert.Nil(t, out)
+
+			var errs []error
+			for tx, err := range c.TransactionsRangeIter(context.Background(), "rq", "x", from, to) {
+				assert.Zero(t, tx)
+				errs = append(errs, err)
+			}
+			require.Len(t, errs, 1)
+			assert.ErrorIs(t, errs[0], bank.ErrInvalidTimeRange)
+		})
+	}
+}
+
+// A to after now is sent as it is: the bank decides what it means.
+func TestTransactionsRange_toInTheFuture(t *testing.T) {
+	b := &statementBank{seconds: []int64{rangeT0 - 10, rangeT0}}
+	c := newTestClient(t, b.handle(t))
+	c.now = func() time.Time { return time.Unix(rangeT0, 0) }
+
+	got, err := c.TransactionsRange(context.Background(), "rq", "0", time.Unix(rangeT0-100, 0), time.Unix(rangeT0+3600, 0))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1700000000", "1699999990"}, ids(got))
+	assert.Equal(t, []string{"/personal/statement/0/1699999900/1700003600"}, b.requests)
 }
 
 // C6: the iterator stored "now" into its captured to on the first

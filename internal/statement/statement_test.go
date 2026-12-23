@@ -133,17 +133,60 @@ func (b *fakeBank) want(from, to int64) []string {
 	return ids
 }
 
-func drain(t *testing.T, b *fakeBank, from, to time.Time) ([]string, error) {
+// row is what the tests compare of a transaction; a whole one is large.
+type row struct {
+	id     string
+	second int64
+}
+
+// rows drains the range and returns the rows as they were yielded. It
+// fails the test unless they came newest first, with no id twice.
+func rows(t *testing.T, fetch bank.StatementFetcher, from, to time.Time) ([]row, error) {
 	t.Helper()
-	var ids []string
-	_, err := Range(context.Background(), from, to, b.fetch, func(tx bank.Transaction) bool {
-		ids = append(ids, tx.ID)
+	var out []row
+	seen := map[string]struct{}{}
+	cont, err := Range(context.Background(), from, to, fetch, func(tx bank.Transaction) bool {
+		if _, dup := seen[tx.ID]; dup {
+			t.Fatalf("row %s came twice", tx.ID)
+		}
+		seen[tx.ID] = struct{}{}
+		r := row{tx.ID, tx.Time.Unix()}
+		if len(out) > 0 && r.second > out[len(out)-1].second {
+			t.Fatalf("row %s at %d is newer than the one before, at %d", r.id, r.second, out[len(out)-1].second)
+		}
+		out = append(out, r)
 
 		return true
 	})
+	assert.True(t, cont, "yield never stopped the iteration")
+
+	return out, err
+}
+
+func sortedIDs(rs []row) []string {
+	var ids []string
+	for _, r := range rs {
+		ids = append(ids, r.id)
+	}
 	slices.Sort(ids)
 
-	return ids, err
+	return ids
+}
+
+// missing lists the ids of want that got, sorted, does not have.
+func missing(want, got []string) []string {
+	return slices.DeleteFunc(slices.Clone(want), func(id string) bool {
+		_, ok := slices.BinarySearch(got, id)
+
+		return ok
+	})
+}
+
+func drain(t *testing.T, b *fakeBank, from, to time.Time) ([]string, error) {
+	t.Helper()
+	out, err := rows(t, b.fetch, from, to)
+
+	return sortedIDs(out), err
 }
 
 const t0 = int64(1_700_000_000)
@@ -191,12 +234,173 @@ func TestRange_toEqualsFrom(t *testing.T) {
 	assert.Equal(t, b.want(t0, t0), got)
 }
 
-func TestRange_toBeforeFromFetchesNothing(t *testing.T) {
+// #381: a reversed range is a mistake, not an empty statement.
+func TestRange_toBeforeFrom(t *testing.T) {
+	for _, to := range []time.Time{
+		time.Unix(t0-1, 999_999_999), // under a second earlier, but in the second before
+		time.Unix(t0-1, 0),
+		time.Unix(t0-100*window, 0),
+	} {
+		b := newFakeBank(1, newestFirst)
+		b.add(t0, 1)
+		got, err := drain(t, b, time.Unix(t0, 0), to)
+		require.ErrorIs(t, err, bank.ErrInvalidTimeRange, to)
+		assert.Empty(t, got)
+		assert.Empty(t, b.requests)
+	}
+}
+
+// Bounds are compared in whole seconds, so to earlier within the same
+// second is that second, not a reversed range.
+func TestRange_toBeforeFromWithinOneSecond(t *testing.T) {
 	b := newFakeBank(1, newestFirst)
-	got, err := drain(t, b, time.Unix(t0, 0), time.Unix(t0-1, 0))
+	b.add(t0, 2)
+
+	got, err := drain(t, b, time.Unix(t0, 900), time.Unix(t0, 100))
 	require.NoError(t, err)
-	assert.Empty(t, got)
-	assert.Empty(t, b.requests)
+	assert.Equal(t, b.want(t0, t0), got)
+}
+
+// #381: windows go from to backwards, never overlap, are never a single
+// second (the bank refuses from equal to to) and never exceed 31 days.
+func TestRange_windows(t *testing.T) {
+	const bankLimit = int64(2682000) // the spec: 31 days + 1 hour
+	for name, tc := range map[string]struct {
+		length int64
+		want   [][2]int64 // offsets from the start of the range
+	}{
+		"one hour":                 {3600, [][2]int64{{0, 3600}}},
+		"exactly 31 days":          {window, [][2]int64{{0, window}}},
+		"31 days and 1 s":          {window + 1, [][2]int64{{2, window + 1}, {0, 1}}},
+		"31 days and 2 s":          {window + 2, [][2]int64{{2, window + 2}, {0, 1}}},
+		"31 days and 3 s":          {window + 3, [][2]int64{{3, window + 3}, {0, 2}}},
+		"exactly 31 days + 1 hour": {bankLimit, [][2]int64{{3600, bankLimit}, {0, 3599}}},
+		"three windows": {2*window + 100, [][2]int64{
+			{window + 100, 2*window + 100}, {99, window + 99}, {0, 98}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newFakeBank(1, newestFirst)
+			var want [][2]int64
+			for _, w := range tc.want {
+				want = append(want, [2]int64{t0 + w[0], t0 + w[1]})
+				b.add(t0+w[0], 1)
+				b.add(t0+w[1], 1)
+			}
+			b.add(t0-1, 1)
+			b.add(t0+tc.length+1, 1)
+
+			got, err := drain(t, b, time.Unix(t0, 0), time.Unix(t0+tc.length, 0))
+			require.NoError(t, err)
+			assert.Equal(t, want, b.requests)
+			assert.Equal(t, b.want(t0, t0+tc.length), got)
+		})
+	}
+}
+
+// Rows on both sides of a window edge, several in each second, come out
+// once and in order, also when the page is cut at the edge.
+func TestRange_sameSecondAtWindowEdge(t *testing.T) {
+	hi := t0 + 2*window
+	edge := hi - window // the first second of the newest window
+	for _, n := range []int{3, bank.StatementMaxRows - 1} {
+		for _, order := range []pageOrder{newestFirst, oldestFirst, shuffled} {
+			b := newFakeBank(uint64(n), order)
+			b.add(hi, 5)
+			b.add(edge, n)
+			b.add(edge-1, n)
+			b.add(edge-2, 5)
+
+			got, err := rows(t, b.fetch, time.Unix(t0, 0), time.Unix(hi, 0))
+			require.NoError(t, err)
+			assert.Equal(t, b.want(t0, hi), sortedIDs(got))
+		}
+	}
+}
+
+// A failed request keeps the rows read before it, and the documented way
+// to go on (the same from, to at the last row, repeats dropped by id)
+// gives the rest, wherever the failure was.
+func TestRange_resumeAfterFailure(t *testing.T) {
+	boom := errors.New("boom")
+	lo, hi := t0, t0+2*window+500
+	build := func() *fakeBank {
+		b := newFakeBank(7, shuffled)
+		b.add(hi, 2)
+		for k := range int64(400) { // over two pages, cut inside a second
+			b.add(hi-1000-k, 3)
+		}
+		b.add(hi-window, 4)
+		b.add(hi-window-1, 4)
+		b.add(lo, 3)
+
+		return b
+	}
+	whole := build()
+	all, err := rows(t, whole.fetch, time.Unix(lo, 0), time.Unix(hi, 0))
+	require.NoError(t, err)
+	require.Equal(t, whole.want(lo, hi), sortedIDs(all))
+	require.Greater(t, len(whole.requests), 4)
+
+	for fail := range whole.requests {
+		b := build()
+		got, err := rows(t, func(from, to time.Time) (bank.Transactions, error) {
+			if len(b.requests) == fail {
+				return nil, boom
+			}
+
+			return b.fetch(from, to)
+		}, time.Unix(lo, 0), time.Unix(hi, 0))
+		require.ErrorIs(t, err, boom)
+		require.ErrorContains(t, err, "range ")
+		if fail == 0 {
+			require.Empty(t, got)
+
+			continue
+		}
+		require.NotEmpty(t, got)
+
+		last := got[len(got)-1].second
+		assert.Empty(t, missing(b.want(last+1, hi), sortedIDs(got)), "every row newer than the last one is there")
+
+		rest, err := rows(t, build().fetch, time.Unix(lo, 0), time.Unix(last, 0))
+		require.NoError(t, err)
+		union := slices.Concat(sortedIDs(got), sortedIDs(rest))
+		slices.Sort(union)
+		assert.Equal(t, whole.want(lo, hi), slices.Compact(union))
+	}
+}
+
+// yield returning false ends the walk at the newest rows.
+func TestRange_stop(t *testing.T) {
+	b := newFakeBank(1, newestFirst)
+	b.add(t0, 1)
+	b.add(t0+3*window, 1)
+	var got []int64
+	cont, err := Range(context.Background(), time.Unix(t0, 0), time.Unix(t0+3*window, 0), b.fetch,
+		func(tx bank.Transaction) bool {
+			got = append(got, tx.Time.Unix())
+
+			return false
+		})
+	require.NoError(t, err)
+	assert.False(t, cont)
+	assert.Equal(t, []int64{t0 + 3*window}, got)
+	assert.Len(t, b.requests, 1)
+}
+
+// A cancelled context stops the walk before the next window.
+func TestRange_cancelled(t *testing.T) {
+	b := newFakeBank(1, newestFirst)
+	b.add(t0+3*window, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err := Range(ctx, time.Unix(t0, 0), time.Unix(t0+3*window, 0), b.fetch,
+		func(bank.Transaction) bool {
+			cancel()
+
+			return true
+		})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Len(t, b.requests, 1)
 }
 
 // Fractions of a second are dropped from both ends, as the API counts in
@@ -232,7 +436,8 @@ func randomStatement(seed uint64) (b *fakeBank, lo, hi int64) {
 		hi = lo + rnd.Int64N(70*86400)
 	}
 	edges := []int64{lo - 1, lo, lo + 1, hi - 1, hi, hi + 1,
-		lo + window - 1, lo + window, lo + window + 1}
+		lo + window - 1, lo + window, lo + window + 1,
+		hi - window - 1, hi - window, hi - window + 1}
 	for range 1 + rnd.IntN(10) {
 		s := lo - 2 + rnd.Int64N(hi-lo+5)
 		if rnd.IntN(4) == 0 {
@@ -277,9 +482,9 @@ func (b *fakeBank) overflows(lo, hi int64) bool {
 }
 
 // TestRange_property drains random statements and checks that every row
-// in the range comes out exactly once, or that the drain ends with
+// in the range comes out exactly once, newest first, or that the drain ends with
 // [bank.ErrStatementOverflow] exactly when some second in the range
-// holds 500 rows or more. It also checks every request against the
+// holds 500 rows or more, after every row newer than it. It also checks every request against the
 // bank's rules.
 func TestRange_property(t *testing.T) {
 	const statements = 300
@@ -287,14 +492,15 @@ func TestRange_property(t *testing.T) {
 	for seed := uint64(1); seed <= statements; seed++ {
 		b, lo, hi := randomStatement(seed)
 		frac := rand.New(rand.NewPCG(seed, 0xf2ac))
-		got, err := drain(t, b, time.Unix(lo, frac.Int64N(1e9)), time.Unix(hi, frac.Int64N(1e9)))
+		// rows also checks the order and that no row comes twice.
+		out, err := rows(t, b.fetch, time.Unix(lo, frac.Int64N(1e9)), time.Unix(hi, frac.Int64N(1e9)))
+		got := sortedIDs(out)
 
 		name := fmt.Sprintf("seed=%d order=%v range=%d..%d rows=%d", seed, b.order, lo, hi, len(b.rows))
 		for _, r := range b.requests {
 			require.Less(t, r[0], r[1], name)
 			require.LessOrEqual(t, r[1]-r[0], window, name)
 		}
-		require.Equal(t, len(got), len(slices.Compact(slices.Clone(got))), "duplicate rows: %s", name)
 		if b.full > 0 {
 			drained++
 		}
@@ -306,7 +512,9 @@ func TestRange_property(t *testing.T) {
 			continue
 		}
 		overflowed++
-		require.ErrorIs(t, err, bank.ErrStatementOverflow, name)
+		var overflow *bank.StatementOverflowError
+		require.ErrorAs(t, err, &overflow, name)
+		require.Empty(t, missing(b.want(overflow.Second.Unix()+1, hi), got), "rows newer than the overflow are missing: %s", name)
 		for _, id := range got {
 			_, ok := slices.BinarySearch(want, id)
 			require.True(t, ok, "row %s outside the range: %s", id, name)

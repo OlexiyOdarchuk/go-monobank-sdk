@@ -1221,7 +1221,8 @@ amt = installment.MoneyFromMajor(2499.99) // rounds half away from zero
 Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:
 
 - `personal.Client.TransactionsRangeIter` — lazy paging over a
-  multi-window statement; a zero `to` means "until now". Windows with
+  multi-window statement, newest transaction first; a zero `to` means
+  "until now", and a `to` before `from` is `bank.ErrInvalidTimeRange`. Windows with
   more than 500 rows per response are drained transparently (Mono
   returns the newest 500 rows with no offset cursor, in an order the
   corporate spec says not to rely on; the SDK moves `to` to the oldest

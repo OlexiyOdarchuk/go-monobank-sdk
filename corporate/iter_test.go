@@ -54,13 +54,3 @@ func TestTransactionsRangeIter_zeroToAtNowFetchesThatSecond(t *testing.T) {
 	}
 	assert.Equal(t, []string{"1700000000"}, ids(got))
 }
-
-func TestTransactionsRangeIter_toBeforeFromYieldsNothing(t *testing.T) {
-	c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
-		t.Error("no request expected for an empty range")
-	})
-	now := time.Unix(rangeT0, 0)
-	for _, err := range c.TransactionsRangeIter(context.Background(), "rq", "acc", now, now.Add(-time.Second)) {
-		t.Fatal("expected zero yields, got", err)
-	}
-}
