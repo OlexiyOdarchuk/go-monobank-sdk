@@ -269,8 +269,8 @@
 //	                               Retry-After
 //	500  INTERNAL_ERROR            the state file could not be written; nothing changed
 //	503  BANK_UNAVAILABLE          the account token could not be checked, or its client-info
-//	                               read, now; with Retry-After; not a failed credential, and
-//	                               not limited per client address (see [AccountCheck])
+//	                               read, now; with Retry-After; not a failed credential (see
+//	                               [AccountCheck])
 //	503  SHUTTING_DOWN             Relay.Shutdown was called; every path except /bank/*
 //
 // # Targets over HTTP
