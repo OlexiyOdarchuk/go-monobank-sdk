@@ -469,7 +469,7 @@ func TestClientAddress(t *testing.T) {
 
 func TestClientAddressWithIPv4MappedTrustedProxy(t *testing.T) {
 	r, err := New(Options{AnyAccount: true, API: &APIOptions{
-		IngressURL: "https://relay.example/hook",
+		IngressURL:     "https://relay.example/hook",
 		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("::ffff:10.0.0.0/104")},
 	}})
 	require.NoError(t, err)
@@ -492,6 +492,8 @@ func TestNewNormalizesIPv4MappedTrustedProxies(t *testing.T) {
 	}{
 		{"mapped /96", "::ffff:0:0/96", "0.0.0.0/0"},
 		{"mapped /104", "::ffff:10.0.0.0/104", "10.0.0.0/8"},
+		{"mapped with host bits", "::ffff:10.1.2.3/104", "10.0.0.0/8"},
+		{"mapped /128", "::ffff:10.1.2.3/128", "10.1.2.3/32"},
 		{"unmapped IPv6", "2001:db8::/32", "2001:db8::/32"},
 	}
 	for _, tt := range tests {

@@ -90,9 +90,13 @@ type APIOptions struct {
 	// client behind a proxy has the proxy's address and shares its
 	// counter. A hop in X-Forwarded-For may carry a port; a hop that is
 	// not an address (such as "unknown") is counted per proxy that sent
-	// it, apart from every other client. IPv4-mapped prefixes are accepted:
-	// a prefix with /96+n bits is treated as an IPv4 prefix with n bits.
-	// A mapped prefix shorter than /96 is invalid.
+	// it, apart from every other client.
+	//
+	// An IPv4-mapped prefix means the IPv4 prefix it holds:
+	// ::ffff:10.0.0.0/104 is 10.0.0.0/8, and ::ffff:0:0/96 is 0.0.0.0/0,
+	// every IPv4 address. [New] refuses a mapped prefix shorter than /96.
+	// List only your own proxies: the X-Forwarded-For of every address in
+	// these prefixes is believed.
 	TrustedProxies []netip.Prefix
 
 	// AllowPrivateTargets lets the account and the admin register

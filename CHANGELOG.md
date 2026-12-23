@@ -7,14 +7,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- **`webhook/relay`: IPv4-mapped `TrustedProxies` prefixes.** Префікси IPv4-mapped виду
-  `::ffff:a.b.c.d/96+n` тепер нормалізуються до IPv4-префікса з `n` бітами перед
-  перевіркою адреси проксі; mapped-префікси коротші за `/96` відхиляються як
-  `ErrInvalidAPIOptions`. IPv4- та звичайні IPv6-префікси не змінюють поведінки (#278).
-
-
 ### Added
 
 - **`webhook/relay`: реєстрація цілей через HTTP API (#183).** Клієнт SDK з базовою
@@ -933,6 +925,10 @@
   `{"a":1}`), давало помилку декодування на всю виписку. Тепер у такого рядка
   `StatementInvoice.Metadata` дорівнює `nil`, а решта рядка й інші рядки читаються як
   завжди. Тип поля не змінився.
+- **`webhook/relay`: префікс у формі IPv4-mapped у `TrustedProxies` тепер діє (#278).**
+  `::ffff:10.0.0.0/104` у `relay.APIOptions` означає те саме, що `10.0.0.0/8`. Раніше такий
+  префікс не збігався з жодною адресою, і `X-Forwarded-For` від цього проксі не читався.
+  IPv4-mapped префікс, коротший за `/96`, `relay.New` відхиляє з `ErrInvalidAPIOptions`.
 - **`webhook.MemoryDeduper` і `acquiring.MemoryDeduper`: нульове значення готове до роботи (#220).**
   `&MemoryDeduper{}` без `NewMemoryDeduper` писав у непроініціалізований список і
   панікував у `Add` уже після `OnEvent`: з'єднання обривалось, ключ лишався незаписаним,
