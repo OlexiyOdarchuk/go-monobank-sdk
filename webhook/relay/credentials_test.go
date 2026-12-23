@@ -463,6 +463,40 @@ func TestAccountCheckDoesNotUseTheApplicationsLimiter(t *testing.T) {
 	})
 }
 
+func TestAccountCheckDoesNotRetryBankErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int32
+		retryAfter string
+	}{
+		{name: "5xx", status: http.StatusInternalServerError},
+		{name: "429 with Retry-After", status: http.StatusTooManyRequests, retryAfter: "1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				bank := &fakeBank{retryAfter: tt.retryAfter}
+				bank.down.Store(tt.status)
+				r, err := New(Options{AnyAccount: true, API: &APIOptions{
+					IngressURL: "https://relay.example/hook",
+					AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
+						monobank.WithHTTPClient(&http.Client{Transport: bank}),
+						// The cap is above the 1 s Retry-After: below it the client
+						// would not retry the 429 at all and the case would prove nothing.
+						monobank.WithRetry(3, time.Millisecond, 2*time.Second),
+					}},
+				}})
+				require.NoError(t, err)
+
+				rec := call(t, r.APIHandler(), http.MethodGet, "/relay/v1/whoami", ownerToken, "")
+				assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+				assert.Equal(t, "BANK_UNAVAILABLE", errCode(t, rec))
+				assert.Equal(t, int32(1), bank.calls.Load(), "the bank check is sent once despite retry options")
+			})
+		})
+	}
+}
+
 func TestClientInfoWithoutClientIDGives503(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
