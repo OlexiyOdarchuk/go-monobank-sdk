@@ -14,10 +14,14 @@ import (
 
 // ErrInvalidPaymentRequest is returned when a field is outside the limits
 // of the published spec. Nothing is sent. The error text names the field
-// and its limit, never its value. The calls that return it are
-// [Client.PreparePayment], [Client.CreateSalaryRegistry] and
-// [Client.SubmitSalaryRegistryBatch] (the amount of a recipient) and
-// [Client.UploadPayslips] (the number of employees); each one lists its
+// and its limit, never its value; for a row of a list, also its position
+// counting from 1. The calls that return it are [Client.PreparePayment],
+// [Client.CreateSalaryRegistry] and [Client.SubmitSalaryRegistryBatch] (the
+// amount of a recipient), and the payslip calls [Client.UploadPayslips],
+// [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
+// [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
+// [Client.UploadPayslips] also the number of employees and their rows, and for
+// [Client.DeletePayslips] that the list is not empty); each one lists its
 // limits.
 var ErrInvalidPaymentRequest = errors.New("business: invalid payment request")
 
