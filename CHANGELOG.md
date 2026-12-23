@@ -873,10 +873,12 @@
 
 ### Fixed
 
-- **`Client.Do` застосовує правила повторів POST і на рівні транспорту.** POST або PATCH з
-  тілом, без `Idempotency-Key` (чи `X-Idempotency-Key`) і без `WithUnsafeRetries`
-  транспорт `net/http` теж не повторює. У такого запиту `GetBody` дорівнює `nil`, це може
-  помітити власний `RoundTripper`. Те саме правило діє в `installment`.
+- **`Client.Do` застосовує правила повторів POST і на рівні транспорту.** POST або PATCH
+  без `Idempotency-Key` (чи `X-Idempotency-Key`) і без `WithUnsafeRetries` транспорт
+  `net/http` теж не повторює. У такого запиту `GetBody` дорівнює `nil`, це може помітити
+  власний `RoundTripper`. Запит без тіла йде без `Content-Length: 0`: з порожнім
+  chunked-тілом в HTTP/1.1 і порожнім кадром DATA в HTTP/2. Те саме правило діє в
+  `installment`.
 - **`acquiring.Client.Statement`: незвичне `metadata` в одному рядку не ламає всієї
   виписки (#170).** Раніше `metadata`, що не є обʼєктом рядків (`""`, `[]`,
   `{"a":1}`), давало помилку декодування на всю виписку. Тепер у такого рядка
