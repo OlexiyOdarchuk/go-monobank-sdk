@@ -137,6 +137,36 @@ func TestCurrencyIsTheOneOnTheItemAndMCCNotTheOriginal(t *testing.T) {
 	}
 }
 
+// The codes below changed category when the MCC table was filled in (issue
+// #261): before, 7210 was Hotels and the others Unknown. The filter takes the
+// category from mcc.Code.Category, so it follows the table, and monobank-rs
+// reads the same table.
+func TestCategoryFilterFollowsTheMCCTable(t *testing.T) {
+	cases := []struct {
+		code       int
+		in, notIn  mcc.Category
+		descriptor string
+	}{
+		{7210, mcc.CategoryContracted, mcc.CategoryHotels, "laundry"},
+		{7311, mcc.CategoryProfessional, mcc.CategoryUnknown, "advertising"},
+		{7523, mcc.CategoryTransport, mcc.CategoryUnknown, "parking"},
+		{7622, mcc.CategoryContracted, mcc.CategoryUnknown, "electronics repair"},
+		{8111, mcc.CategoryProfessional, mcc.CategoryUnknown, "legal services"},
+		// Hotels end where the personal services start; the empty blocks stay empty.
+		{7209, mcc.CategoryHotels, mcc.CategoryContracted, "last lodging code"},
+		{7450, mcc.CategoryUnknown, mcc.CategoryTransport, "unassigned"},
+	}
+	for _, c := range cases {
+		e := eventWith("acc", -100, 980, c.code, false)
+		if !(&Filter{Categories: []mcc.Category{c.in}}).matchBody(e) {
+			t.Errorf("mcc %d (%s) does not match %s", c.code, c.descriptor, c.in)
+		}
+		if (&Filter{Categories: []mcc.Category{c.notIn}}).matchBody(e) {
+			t.Errorf("mcc %d (%s) matches %s", c.code, c.descriptor, c.notIn)
+		}
+	}
+}
+
 func TestOtherEventTypesMatchOnlyTheEmptyFilter(t *testing.T) {
 	empty := parse(t, `{}`)
 	if !(&Filter{}).matchBody(unknownEvent) || !empty.matchBody(unknownEvent) {
