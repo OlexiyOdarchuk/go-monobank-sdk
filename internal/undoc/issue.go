@@ -9,6 +9,9 @@ import "net/url"
 // from a body.
 type IssueFields struct {
 	Title, SDK, Platform, Kind, Where, Reason, Shape string
+	// ShapeNote says how Shape was written: what replaced the values and
+	// which keys and values were kept. Only [IssueFields.Report] shows it.
+	ShapeNote string
 }
 
 // Link is the form's address with every field filled in. It does not cut
@@ -30,8 +33,7 @@ func (f *IssueFields) Link() string {
 func (f *IssueFields) Report() string {
 	return "Title: " + f.Title + "\nSDK: " + f.SDK + "\nPlatform: " + f.Platform + "\nKind: " + f.Kind +
 		"\nWhere: " + f.Where + "\nReason: " + f.Reason +
-		"\nShape (every value replaced by its JSON type; keys the SDK knows, and the value of \"type\" when it " +
-		"is a type the SDK knows, are kept; other keys are shown as \"?\"):\n" + f.Shape + "\n"
+		"\nShape (" + f.ShapeNote + "):\n" + f.Shape + "\n"
 }
 
 // FitShape sets Shape to shape, cut until [IssueFields.Link] is at most

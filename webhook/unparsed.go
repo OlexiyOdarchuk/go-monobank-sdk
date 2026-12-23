@@ -54,6 +54,10 @@ const maxPath = 100
 // Unparsed built by hand with a long Reason still gets a link that fits.
 const maxReason = 200
 
+// shapeNote says how eventShape writes a body.
+const shapeNote = "every value replaced by its JSON type; keys the SDK knows, and the value of \"type\" when it " +
+	"is a type the SDK knows, are kept; other keys are shown as \"?\""
+
 // Unparsed is a signed event that [Parse] refuses: a value of another
 // JSON type than the SDK expects, or a body that is not JSON. The
 // handler gives it to [Options.OnUnparsed].
@@ -137,12 +141,13 @@ func (u Unparsed) reason() string {
 func (u Unparsed) issue() *undoc.IssueFields {
 	reason := undoc.CutString(u.reason(), maxReason)
 	f := &undoc.IssueFields{
-		Title:    issueTitle + unparsedKind + " " + unparsedWhere,
-		SDK:      undoc.SDKField(),
-		Platform: undoc.PlatformField(),
-		Kind:     unparsedKind,
-		Where:    unparsedWhere,
-		Reason:   reason,
+		Title:     issueTitle + unparsedKind + " " + unparsedWhere,
+		SDK:       undoc.SDKField(),
+		Platform:  undoc.PlatformField(),
+		Kind:      unparsedKind,
+		Where:     unparsedWhere,
+		Reason:    reason,
+		ShapeNote: shapeNote,
 	}
 	if path := reasonPath(reason); path != "" {
 		f.Title += " (" + path + ")"

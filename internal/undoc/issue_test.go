@@ -23,6 +23,8 @@ func fixedIssue() *undoc.IssueFields {
 		Where:    "webhook:statement",
 		Reason:   "data.statementItem.amount: expected an integer, got a string",
 		Shape:    `{"type":"StatementItem","data":{"account":string}}`,
+		ShapeNote: "every value replaced by its JSON type; keys the SDK knows, and the value of \"type\" when it " +
+			"is a type the SDK knows, are kept; other keys are shown as \"?\"",
 	}
 }
 
@@ -79,6 +81,15 @@ func TestIssueFields_Report(t *testing.T) {
 	for _, v := range []string{f.Title, f.SDK, f.Platform, f.Kind, f.Where, f.Reason, f.Shape} {
 		assert.Contains(t, f.Report(), v+"\n", v)
 	}
+}
+
+// The note belongs to the caller: bodies differ in what is kept.
+func TestIssueFields_Report_ShapeNote(t *testing.T) {
+	f := fixedIssue()
+	f.ShapeNote = "another way of writing it"
+	assert.Contains(t, f.Report(), "\nShape (another way of writing it):\n"+f.Shape+"\n")
+	assert.NotContains(t, f.Report(), "every value replaced")
+	assert.Equal(t, fixedIssue().Link(), f.Link(), "the note is not a field of the form")
 }
 
 func TestIssueFields_FitShape_Fits(t *testing.T) {
