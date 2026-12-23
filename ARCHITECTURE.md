@@ -557,9 +557,10 @@ The SDK starts goroutines in three packages, at six `go` statements.
 
 Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
 relay work. The relay sets its stop flag under a lock that `Forward` holds for
-reading from its stop check through its last enqueue. A delivery is either queued
-before draining starts or refused with 503. If the shutdown context ends first,
-the relay cancels in-flight attempts and still waits for the workers and attempts
+reading from its stop check through its last enqueue; a full queue is reported to
+`OnError` after that lock is released, so `Shutdown` does not wait for the callback.
+A delivery is either queued before draining starts or refused with 503. If the
+shutdown context ends first, the relay cancels in-flight attempts and still waits for the workers and attempts
 to exit. It closes idle HTTP connections and counts unsent jobs as dropped. When
 `Shutdown` returns, no goroutine of the relay is left (nor an idle connection of
 its HTTP client). The one exception is a concurrent call: a second `Shutdown`
@@ -572,7 +573,9 @@ could not be read, a failed `Record.Add`), the goroutine serving a request to
 `APIHandler` (a failed key change or account-token check), or the caller of
 `Shutdown` (for what it dropped). A panic in it is recovered, but a callback that
 blocks inside an `attempt` keeps that goroutine alive, so `Shutdown` keeps waiting
-for it even after its context has ended.
+for it even after its context has ended; a callback there that itself waits for
+`Shutdown` may never return. One that runs in `Forward` or in a request to
+`APIHandler` does not hold up `Shutdown`.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
