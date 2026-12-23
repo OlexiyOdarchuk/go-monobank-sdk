@@ -71,7 +71,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
    CI does not. `--update` rewrites the pins: run it only after the affected package is
    checked against the new spec, and read the diff. A source that failed to download
    keeps its old pin, and the script exits 1; run it again once that source loads. The
-   script's own tests are offline and not part of CI:
+   script's own tests are offline and run in CI:
    `python3 scripts/test_check_spec_drift.py`.
 
 ## Rules
