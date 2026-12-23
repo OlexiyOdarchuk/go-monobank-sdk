@@ -1,0 +1,78 @@
+# The category of every merchant category code from 0 to 10000, as ranges.
+# One line per range: start end Category. Both ends are included.
+#
+# Every code from 0 to 10000 is on exactly one line; TestCategoryMatchesRust
+# checks that, then compares each code with Code.Category by the name of the
+# category, which is also what the relay/1 event filter matches on.
+#
+# Source: the Rust implementation, Mcc::category in monobank-types
+# (crates/monobank-types/src/mcc.rs), from branch types/mcc-gaps, pull request #124
+# of monobank-rs. Each line is the result of calling category().as_str() for the
+# codes of the range. The table body must stay byte-identical to the one Rust
+# commits. To change a category, change both SDKs and replace this file with the
+# new output of the Rust side.
+0 0 Unknown
+1 1499 Agriculture
+1500 2999 ContractedServices
+3000 3499 Transport
+3500 3999 Hotels
+4000 4799 Transport
+4800 4811 Unknown
+4812 4814 Telecom
+4815 4815 Unknown
+4816 4816 Telecom
+4817 4820 Unknown
+4821 4821 Telecom
+4822 4828 Unknown
+4829 4829 MoneyTransfer
+4830 4898 Unknown
+4899 4899 Telecom
+4900 4999 Utilities
+5000 5121 Retail
+5122 5122 Health
+5123 5291 Retail
+5292 5292 Health
+5293 5410 Retail
+5411 5411 Groceries
+5412 5421 Retail
+5422 5422 Groceries
+5423 5440 Retail
+5441 5441 Groceries
+5442 5450 Retail
+5451 5451 Groceries
+5452 5461 Retail
+5462 5462 Groceries
+5463 5498 Retail
+5499 5499 Groceries
+5500 5540 Retail
+5541 5542 Fuel
+5543 5551 Retail
+5552 5552 Fuel
+5553 5599 Retail
+5600 5699 Clothing
+5700 5810 Retail
+5811 5814 Restaurants
+5815 5911 Retail
+5912 5912 Health
+5913 5974 Retail
+5975 5976 Health
+5977 5982 Retail
+5983 5983 Fuel
+5984 5999 Retail
+6000 6999 Financial
+7000 7209 Hotels
+7210 7299 ContractedServices
+7300 7399 ProfessionalServices
+7400 7499 Unknown
+7500 7599 Transport
+7600 7699 ContractedServices
+7700 7799 Unknown
+7800 7999 Entertainment
+8000 8099 Health
+8100 8199 ProfessionalServices
+8200 8299 Education
+8300 8397 ProfessionalServices
+8398 8398 Charity
+8399 8999 ProfessionalServices
+9000 9999 Government
+10000 10000 Unknown

@@ -2,10 +2,11 @@
 // a single individual, authorized by one X-Token issued at
 // https://api.monobank.ua/.
 //
-// Every response type comes from the [bank] sub-package (ClientInfo,
-// Account, Jar, Transaction…) — they are shared with the corporate
-// client, because the bank returns the same shapes regardless of the
-// authorization scheme.
+// The [bank] package holds account and statement models shared with
+// the corporate client. Personal payments have their own models here.
+// All three payment calls require payments to be enabled for the token.
+// [Client.CreatePayment] is sent once, whatever the retry options; its
+// godoc says what to do when the outcome is unknown.
 //
 // Rate limits: the spec allows /personal/client-info and
 // /personal/statement "не частіше ніж 1 раз у 60 секунд" each. It does
@@ -140,8 +141,9 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 // within [from, to] (inclusive). accountID is an account or jar id
 // from [bank.ClientInfo], or "0" for the default account. A zero to
 // omits the {to} segment, which the spec defines as "until now". The
-// spec allows at most 31 days + 1 hour per call; for wider ranges use
-// [Client.TransactionsRange]. Rate limit: 1 call per 60 s.
+// bank returns at most [bank.StatementMaxRows] transactions per call
+// over at most 31 days + 1 hour. Use [Client.TransactionsRange] to read
+// all pages, even for a short but busy period. Rate limit: 1 call per 60 s.
 //
 // The rows do not carry the account currency, so Amount and Balance
 // may come with a zero Code; [bank.Transaction] says when, and
@@ -178,8 +180,9 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // The spec allows one statement call per 60 s, so consecutive requests
 // of one range call are spaced by [monobank.WithStatementPacing]
 // (default [monobank.DefaultStatementPacing]): a weekly range is 1
-// request, a quarterly one 3-4 requests and about as many minutes.
-// The wait honors ctx.
+// request, a quarterly one 3-4 requests and about as many minutes,
+// unless a page is full (each full page needs another request within
+// the same window). The wait honors ctx.
 //
 // On error the transactions fetched before the failure are returned
 // together with the error, so a caller can keep them. Do not resume
@@ -233,9 +236,8 @@ type webhookRequest struct {
 // no answer the webhook is switched off — after which it has to be set
 // again with this call.
 //
-// The spec does not describe unsubscribing and does not say what an
-// empty uri does; the SDK sends it as given. Avoid passing "" unless
-// you intend to clear the webhook.
+// Pass "" to switch the webhook off. The bank requires the webHookUrl
+// field even when its value is empty.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 	if err := webhookurl.Check(uri, ErrInvalidWebHook, ErrInsecureWebHook); err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -105,6 +106,28 @@ func TestProviderInfoCanRename(t *testing.T) {
 			if tc.want == nil {
 				assert.NotContains(t, string(out), "canRename")
 			}
+		})
+	}
+}
+
+// LogValue shows the status and the canRename flag, and leaves the
+// flag out when the bank did not send it: false would be a claim the
+// bank never made.
+func TestProviderInfoLogValueCanRename(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name string
+		flag *bool
+		want []slog.Attr
+	}{
+		{"nil", nil, []slog.Attr{slog.String("status", "Approved")}},
+		{"true", &yes, []slog.Attr{slog.String("status", "Approved"), slog.Bool("canRename", true)}},
+		{"false", &no, []slog.Attr{slog.String("status", "Approved"), slog.Bool("canRename", false)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := ProviderInfo{Status: RegistrationApproved, CanRename: tc.flag}.LogValue()
+			require.Equal(t, slog.KindGroup, v.Kind())
+			assert.Equal(t, tc.want, v.Group())
 		})
 	}
 }

@@ -30,6 +30,45 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 Потрібен Go 1.26+ (пагінатори використовують `iter.Seq2`; мінімум 1.26
 задає `go 1.26.0` у `go.mod`).
 
+## Робота з ШІ
+
+[Agent Skill для Go](skills/monobank/SKILL.md) містить правила роботи з грошима,
+лімітами та вебхуками й чотири тести без доступу до банку. Завантажте
+`monobank-skill.zip` зі сторінки [релізу](https://github.com/OlexiyOdarchuk/go-monobank-sdk/releases),
+версія якого збігається з версією SDK у вашому проєкті, і розпакуйте в корені
+проєкту
+
+```sh
+mkdir -p .agents/skills && unzip -o monobank-skill.zip -d .agents/skills
+```
+
+Для Claude Code замініть обидва входження `.agents` на `.claude`.
+Архів містить один каталог `monobank`, розпакування перезаписує однойменні файли.
+Для оновлення збережіть локальні правки й замініть каталог `monobank` цілком.
+Архів додається лише до релізів, що містять Skill, а такого релізу ще немає.
+До наступного релізу Skill описує API, якого немає у v2.3.0, тож застосунок на
+v2.3.0 теж має взяти SDK з `main`
+(`go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2@main`) або дочекатися релізу.
+
+Щоб скористатися версією в розробці (`main`), виконайте в корені свого проєкту
+
+```sh
+mkdir -p .agents/skills && curl -fsSL https://github.com/OlexiyOdarchuk/go-monobank-sdk/archive/refs/heads/main.tar.gz | tar -xz -C .agents/skills --strip-components=2 go-monobank-sdk-main/skills/monobank
+```
+
+Для Claude Code замініть обидва входження `.agents` на `.claude`.
+Команда перезаписує однойменні файли.
+
+Якщо інструмент читає лише `AGENTS.md`, додайте до нього ці рядки після встановлення
+
+```md
+For monobank integrations in Go, read .agents/skills/monobank/SKILL.md.
+Use the matching guide in .agents/skills/monobank/references/.
+Check signatures against the installed SDK with go doc.
+See https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2 and https://monobank.ishawyha.dev/go/ (currently the README).
+Test offline with monobanktest and keep real credentials out of fixtures.
+```
+
 ## Покриття API
 
 Покрито всі шість публічних API monobank плюс два community-документовані
@@ -38,9 +77,9 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 
 | API | Специфікація | Підпакет | Endpoints |
 |---|---|---|---|
-| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 4 |
+| Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 у `bank` |
 | Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 16 |
-| corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 25 з 27 |
+| corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 26 з 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Покупка частинами (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
 | Open Banking (PSD2, mTLS) | [ob.mono.bank](https://ob.mono.bank/) | `openbanking` | 17 |
@@ -56,7 +95,7 @@ go-monobank-sdk/
 │                   (ClientInfo, Account, Jar, Transaction) + Rates.Convert
 ├── personal/       Personal Open API (X-Token)
 ├── corporate/      Corporate Open API (ECDSA) + monoКЕП
-├── business/       corp-api.monobank.ua — 25 з 27 endpoint-ів
+├── business/       corp-api.monobank.ua — 26 з 27 endpoint-ів
 ├── acquiring/      /api/merchant/* — 33 endpoint-и (інвойси, QR, wallet,
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA-верифікація webhook
@@ -128,6 +167,52 @@ func main() {
 ```
 
 Токен — на <https://api.monobank.ua/>.
+
+### Платежі з особистої картки
+
+Увімкніть платежі для токена в [кабінеті monobank](https://api.monobank.ua/).
+Без дозволу всі три методи повертають HTTP 403. Виклик `CreatePayment`
+надсилає запит на підтвердження в застосунок. Нижче сума становить 150 грн.
+Задайте унікальний `orderID`, номер отримувача `phone` і призначення `purpose`.
+
+```go
+created, err := cli.CreatePayment(ctx, personal.PaymentCreateRequest{
+    ExternalID: orderID,
+    Receiver:   personal.PaymentReceiver{Type: personal.PaymentReceiverPhone, Phone: phone},
+    Amount:     money.New(15000, currency.UAH),
+    Purpose:    purpose,
+})
+if err != nil {
+    return err
+}
+status, err := cli.PaymentStatus(ctx, created.PaymentID)
+if err != nil {
+    return err
+}
+fmt.Println(status.Status)
+```
+
+Якщо `CallbackURL` пропустити, банк надішле фінальний статус на вебхук
+токена, якщо він налаштований. Для `webhook.Handler`, що обробляє `StatementItem`, укажіть
+окрему HTTPS-адресу в `CallbackURL`. Тіло сповіщення має формат
+`personal.PaymentStatus`; підпису для нього специфікація не описує. Перед
+виконанням замовлення перевірте статус через `cli.PaymentStatus` за
+збереженим ідентифікатором.
+
+Збережіть `created.PaymentID`. Поки платіж очікує підтвердження, його можна
+скасувати через `cli.CancelPayment(ctx, created.PaymentID)`. За статусу
+`personal.PaymentPartiallyCompleted` перевірте `status.Legs` для кожної картки.
+
+`CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`. Після
+таймауту, 5xx або відповіді, яку не вдалося прочитати, платіж міг бути створений.
+Повторіть виклик із тим самим `ExternalID`: протягом 24 годин банк відхиляє
+повторний `externalId`, тож другого платежу не буде. Відповідь 4xx на повтор
+відхиляє лише сам повтор: перший запит міг створити платіж, тож не беріть через неї
+новий `ExternalID`.
+
+Для тестів замість реального платежу використовуйте `monobanktest.NewServer(t)`
+з `WithPaymentCreate`, `WithPaymentStatus` і `WithPaymentCancel`. Кожен метод
+приймає `monobanktest.JSON(...)` або `monobanktest.Error(...)` з відповіддю банку.
 
 ## Швидкий старт: Webhook (приймати події)
 
@@ -440,8 +525,8 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 cli, err := jar.New()
 if err != nil { return err }
 
-// 1) Якщо знаєш longJarId (з URL віджета) — одразу /bank/jar/{id}:
-info, _ := cli.ByLongID(ctx, "2zQL6sqnKgTYi7e69271YYWKTXTfMK8g")
+// 1) Якщо знаєш longJarId (з URL віджета; тут умовний) — одразу /bank/jar/{id}:
+info, _ := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 fmt.Println(info.Title, info.Amount, "/", info.Goal)
 
 // 2) Якщо є тільки коротке share-посилання send.monobank.ua/<id>:
@@ -687,7 +772,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
-- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrNilRequest}`
+- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrNilRequest}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
