@@ -4,8 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/url"
 	"slices"
+	"strconv"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 // WebhookClient reads and sets the account's webhook at the bank, for
@@ -14,6 +20,78 @@ import (
 type WebhookClient interface {
 	ClientInfoReader
 	SetWebHook(ctx context.Context, uri string) error
+}
+
+// bankError is an error of a call to the bank about its webhook, without
+// the bank's text or anything else that may quote the webhook's URL.
+// errors.Is sees the cause; errors.As finds a *monobank.APIError with the
+// status, the error code and RetryAfter only.
+type bankError struct{ cause error }
+
+func (e *bankError) Error() string {
+	if api, ok := e.answer(); ok {
+		text := "the bank answered HTTP " + strconv.Itoa(api.StatusCode)
+		if api.ErrorCode != "" {
+			text += " " + api.ErrorCode
+		}
+
+		return text
+	}
+	for _, known := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(e.cause, known) {
+			return known.Error()
+		}
+	}
+	// Its text has addresses and system errors only.
+	if op, ok := errors.AsType[*net.OpError](e.cause); ok {
+		return op.Error()
+	}
+
+	return "the call failed"
+}
+
+// Format keeps every verb to Error: %#v would print the cause.
+func (e *bankError) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, e.Error()) }
+
+func (e *bankError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+func (e *bankError) As(target any) bool {
+	p, ok := target.(**monobank.APIError)
+	if !ok {
+		return false
+	}
+	api, ok := e.answer()
+	if ok {
+		*p = api
+	}
+
+	return ok
+}
+
+func (e *bankError) answer() (*monobank.APIError, bool) {
+	api, ok := errors.AsType[*monobank.APIError](e.cause)
+	if !ok {
+		return nil, false
+	}
+	clean := &monobank.APIError{StatusCode: api.StatusCode, RetryAfter: api.RetryAfter}
+	if isErrorCode(api.ErrorCode) {
+		clean.ErrorCode = api.ErrorCode
+	}
+
+	return clean, true
+}
+
+// isErrorCode reports whether s has the form of an error code rather than
+// of a text or a URL.
+func isErrorCode(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' {
+			return false
+		}
+	}
+
+	return len(s) <= 64
 }
 
 // bankWebhook reads the webhook the bank has, and whether it is
@@ -27,7 +105,7 @@ func (r *Relay) bankWebhook(ctx context.Context, c ClientInfoReader) (raw string
 	}
 	info, err := c.ClientInfo(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("relay: read the bank's webhook: %w", err)
+		return "", false, fmt.Errorf("relay: read the bank's webhook: %w", &bankError{cause: err})
 	}
 	if info == nil {
 		return "", false, errors.New("relay: read the bank's webhook: the client returned no client-info")
@@ -66,15 +144,20 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // error in that is joined to the one returned. If the process stops
 // before the bank's webhook is set, the target stays and the bank still
 // sends events to the old webhook: call AdoptExisting again. Calls run
-// one after another.
+// one after another. Once [Relay.Shutdown] was called, nothing is added or
+// removed: the error is [webhook.ErrShuttingDown].
 //
-// No error holds the webhook's URL.
+// No error holds the webhook's URL, so of the bank's answer it has only
+// the status and the error code.
 func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 	if r.api == nil {
 		return ErrNoAPI
 	}
 	if c == nil {
 		return errors.New("relay: no client to set the bank's webhook with")
+	}
+	if r.Stopping() {
+		return webhook.ErrShuttingDown
 	}
 	a := r.api
 	// The bank has one webhook: another call reads it once this one has
@@ -101,7 +184,7 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 	if err == nil {
 		return nil
 	}
-	err = fmt.Errorf("relay: set the bank's webhook: %w", err)
+	err = fmt.Errorf("relay: set the bank's webhook: %w", &bankError{cause: err})
 	if old == "" {
 		return err
 	}
