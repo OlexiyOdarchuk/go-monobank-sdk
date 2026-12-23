@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,10 +26,10 @@ var (
 	errAddressForbidden = errors.New("relay: target address forbidden")
 )
 
-// forbiddenPrefixes are the ranges of the IANA special-purpose registries
+// forbiddenIPv4 are the IPv4 ranges of the IANA special-purpose registries
 // that are not globally reachable, as relay/1 lists them; both SDKs use
 // this list, not their standard library's idea of "private".
-var forbiddenPrefixes = []netip.Prefix{
+var forbiddenIPv4 = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("10.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
@@ -44,65 +45,46 @@ var forbiddenPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("224.0.0.0/4"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("::/128"),
-	netip.MustParsePrefix("::1/128"),
-	netip.MustParsePrefix("::ffff:0:0/96"),
-	netip.MustParsePrefix("100::/64"),
-	netip.MustParsePrefix("2001::/32"),
-	netip.MustParsePrefix("2001:db8::/32"),
-	netip.MustParsePrefix("fc00::/7"),
-	netip.MustParsePrefix("fe80::/10"),
-	netip.MustParsePrefix("ff00::/8"),
 }
 
-// Ranges that carry an IPv4 address, checked by the address they carry.
+// For IPv6 the rule is the other way round: only global unicast and the
+// well-known NAT64 prefix are allowed, so a range assigned later stays
+// forbidden until relay/1 names it.
 var (
-	nat64WellKnown = netip.MustParsePrefix("64:ff9b::/96")
-	nat64Local     = netip.MustParsePrefix("64:ff9b:1::/48")
-	sixToFour      = netip.MustParsePrefix("2002::/16")
+	globalUnicast = netip.MustParsePrefix("2000::/3")
+	// forbiddenIPv6 are the ranges inside globalUnicast that are not for
+	// targets.
+	forbiddenIPv6 = []netip.Prefix{
+		netip.MustParsePrefix("2001::/23"), // IETF protocol assignments, Teredo included
+		netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("3fff::/20"),
+	}
+	// nat64 and sixToFour carry an IPv4 address and are checked by it.
+	nat64     = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour = netip.MustParsePrefix("2002::/16")
 )
-
-// nat64Layouts are where RFC 6052 puts the IPv4 address for NAT64
-// prefixes of length 48, 56, 64 and 96 (byte 8 is reserved). A network
-// may use any of them within 64:ff9b:1::/48, so all are checked.
-var nat64Layouts = [...][4]int{
-	{6, 7, 9, 10},
-	{7, 9, 10, 11},
-	{9, 10, 11, 12},
-	{12, 13, 14, 15},
-}
 
 // forbiddenAddr reports whether a target may not be at addr.
 func forbiddenAddr(addr netip.Addr) bool {
 	if !addr.IsValid() || addr.Zone() != "" {
 		return true
 	}
-	for _, p := range forbiddenPrefixes {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	if !addr.Is6() {
-		return false
+	if addr.Is4() {
+		return inAny(forbiddenIPv4, addr)
 	}
 	b := addr.As16()
-	embedded := func(i [4]int) bool {
-		return forbiddenAddr(netip.AddrFrom4([4]byte{b[i[0]], b[i[1]], b[i[2]], b[i[3]]}))
-	}
 	switch {
-	case nat64WellKnown.Contains(addr):
-		return embedded(nat64Layouts[3])
-	case nat64Local.Contains(addr):
-		for _, l := range nat64Layouts {
-			if embedded(l) {
-				return true
-			}
-		}
+	case nat64.Contains(addr):
+		return inAny(forbiddenIPv4, netip.AddrFrom4([4]byte(b[12:16])))
 	case sixToFour.Contains(addr):
-		return embedded([4]int{2, 3, 4, 5})
+		return inAny(forbiddenIPv4, netip.AddrFrom4([4]byte(b[2:6])))
+	default:
+		return !globalUnicast.Contains(addr) || inAny(forbiddenIPv6, addr)
 	}
+}
 
-	return false
+func inAny(prefixes []netip.Prefix, addr netip.Addr) bool {
+	return slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
 // checkTargetURL checks a target URL sent over HTTP: an absolute https

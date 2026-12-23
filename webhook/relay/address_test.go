@@ -17,12 +17,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The ranges relay/1 lists, as the protocol writes them.
+// The ranges relay/1 forbids, IPv4 as the protocol lists them and IPv6 by
+// its rule: everything but 2000::/3 and 64:ff9b::/96, less some ranges.
 var protocolRanges = strings.Fields(`
 	0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12
 	192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15
 	198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4 ::/128 ::1/128
-	::ffff:0:0/96 100::/64 2001::/32 2001:db8::/32 fc00::/7 fe80::/10 ff00::/8`)
+	::ffff:0:0/96 64:ff9b:1::/48 100::/64 2001::/23 2001:db8::/32 3fff::/20
+	4000::/2 8000::/1 fc00::/7 fe80::/10 ff00::/8`)
 
 // lastAddr is the highest address of p.
 func lastAddr(p netip.Prefix) netip.Addr {
@@ -53,16 +55,48 @@ func TestEveryListedRangeIsForbidden(t *testing.T) {
 
 func TestEmbeddedIPv4IsChecked(t *testing.T) {
 	for _, s := range []string{
-		"64:ff9b::7f00:1",        // 127.0.0.1 in the well-known NAT64 prefix
-		"64:ff9b::a00:1",         // 10.0.0.1
-		"2002:7f00:1::1",         // 6to4 of 127.0.0.1
-		"2002:c0a8:101::1",       // 6to4 of 192.168.1.1
-		"64:ff9b:1::7f00:1",      // local-use NAT64 prefix, /96 layout
-		"64:ff9b:1:7f00:0:100::", // /48 layout of 127.0.0.1
-		"64:ff9b:1:ab:7f:1::",    // /64 layout of 127.0.0.1
-		"fe80::1%eth0",
+		"64:ff9b::7f00:1",  // 127.0.0.1 in the well-known NAT64 prefix
+		"64:ff9b::a00:1",   // 10.0.0.1
+		"2002:7f00:1::1",   // 6to4 of 127.0.0.1
+		"2002:c0a8:101::1", // 6to4 of 192.168.1.1
 	} {
 		assert.True(t, forbiddenAddr(netip.MustParseAddr(s)), s)
+	}
+}
+
+// forbiddenIPv6Addrs are addresses outside 2000::/3 and 64:ff9b::/96, and in
+// the ranges inside 2000::/3 that are not for targets.
+var forbiddenIPv6Addrs = []string{
+	"::", "::1", "::7f00:1", "::a00:1", "::808:808", "::ffff:808:808", "::ffff:0:7f00:1",
+	"64:ff9a:ffff:ffff:ffff:ffff:ffff:ffff", "64:ff9b::1:0:0",
+	"64:ff9b:1::", "64:ff9b:1::808:808", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
+	"100::1", "100:0:0:1::", "1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+	"2001::", "2001::1", "2001:2::", "2001:10::", "2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff",
+	"2001:db8::", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+	"3fff::", "3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff",
+	"4000::", "4000::1", "5f00::", "fc00::1", "fe80::1", "fec0::", "ff02::1",
+}
+
+func TestIPv6TargetsAreAnAllowList(t *testing.T) {
+	for _, s := range forbiddenIPv6Addrs {
+		assert.True(t, forbiddenAddr(netip.MustParseAddr(s)), s)
+	}
+	assert.True(t, forbiddenAddr(netip.MustParseAddr("2a00::1%eth0")), "a zone")
+	for _, s := range []string{
+		"2000::", "2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2001:200::",
+		"2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", "2001:db9::", "2002:808:808::1",
+		"3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "3fff:1000::", "3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+		"64:ff9b::808:808",
+	} {
+		assert.False(t, forbiddenAddr(netip.MustParseAddr(s)), s)
+	}
+}
+
+func TestIPv6LiteralsFollowTheAllowList(t *testing.T) {
+	for _, s := range forbiddenIPv6Addrs {
+		raw := "https://[" + netip.MustParseAddr(s).String() + "]/hook"
+		require.ErrorIs(t, checkTargetURL(raw, "", false), errAddressForbidden, raw)
+		assert.NoError(t, checkTargetURL(raw, "", true), "%s with private targets allowed", raw)
 	}
 }
 
@@ -150,6 +184,9 @@ func TestCheckTargetURL(t *testing.T) {
 func FuzzCheckTargetURL(f *testing.F) {
 	for _, s := range []string{"https://example.com/x", "https://[::1]/", "https://0x7f.1/", "https://a:1/#"} {
 		f.Add(s)
+	}
+	for _, s := range forbiddenIPv6Addrs {
+		f.Add("https://[" + netip.MustParseAddr(s).String() + "]/")
 	}
 	f.Fuzz(func(t *testing.T, raw string) {
 		err := checkTargetURL(raw, "https://relay.example/hook", false)
