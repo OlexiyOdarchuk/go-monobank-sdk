@@ -9,14 +9,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
 // ErrInvalidWebhook indicates missing or malformed credentials, identical secrets or
-// an invalid callback address. The error never includes the inputs.
+// an invalid callback address. The error text names the field and the rule that failed
+// (for example "TokenURL: the scheme must be https") and never includes a value.
 var ErrInvalidWebhook = errors.New("business: invalid webhook settings")
 
 // WebhookRequest configures the company's two HTTPS endpoints.
@@ -39,9 +40,34 @@ func (WebhookRequest) LogValue() slog.Value { return slog.StringValue(redact.Mas
 // Format uses the same masked view as [WebhookRequest.LogValue].
 func (w WebhookRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
 
-func validWebhookURL(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && !strings.Contains(raw, "#")
+// webhookRefusal builds a local refusal. The field name and the rule are
+// fixed text: a value is never put in, because URLs and secrets are masked
+// everywhere in this package.
+func webhookRefusal(field, rule string) error {
+	return fmt.Errorf("%w: %s: %s", ErrInvalidWebhook, field, rule)
+}
+
+// checkWebhookURL applies the rules of the bank's webhook addresses. The
+// shared check allows an empty address and http on a loopback host, which
+// the personal and corporate SetWebHook accept; corp-api accepts neither,
+// so both are refused here.
+func checkWebhookURL(field, raw string) error {
+	if raw == "" {
+		return webhookRefusal(field, "it is empty")
+	}
+	// Check appends its rule to the sentinel it wraps, so invalid carries
+	// only the field.
+	invalid := fmt.Errorf("%w: %s", ErrInvalidWebhook, field)
+	insecure := webhookRefusal(field, "the scheme must be https")
+	if err := webhookurl.Check(raw, invalid, insecure); err != nil {
+		return err
+	}
+	// Check has parsed raw, so the error cannot happen; it is not
+	// reported because it would quote raw.
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "https" {
+		return insecure
+	}
+	return nil
 }
 
 // SaveWebhook creates or replaces the company's payment webhook.
@@ -49,21 +75,41 @@ func validWebhookURL(raw string) bool {
 // with a non-empty access_token. Allow about 20 seconds for the check.
 // A timeout can leave the new settings in place. The bank documents
 // that submitting the same settings again is safe.
+//
+// Both addresses are required and must be https (no loopback http
+// exception, unlike the personal and corporate SetWebHook), without
+// userinfo or a fragment. A refusal matches [ErrInvalidWebhook] and
+// names the field and the rule, never the value.
 // https://corp-api.monobank.ua/docs/#operation/save-webhook
 func (c *Client) SaveWebhook(ctx context.Context, in *WebhookRequest) error {
 	if in == nil {
 		return ErrNilRequest
 	}
+	// The first three are the credentials, the last two the addresses.
+	fields := []struct{ name, value string }{
+		{"Login", in.Login}, {"TokenSecret", in.TokenSecret}, {"SigningSecret", in.SigningSecret},
+		{"TokenURL", in.TokenURL}, {"HookURL", in.HookURL},
+	}
 	// encoding/json silently replaces invalid UTF-8, which could
 	// register a different secret or address.
-	for _, field := range []string{in.Login, in.TokenSecret, in.SigningSecret, in.TokenURL, in.HookURL} {
-		if !utf8.ValidString(field) {
-			return ErrInvalidWebhook
+	for _, f := range fields {
+		if !utf8.ValidString(f.value) {
+			return webhookRefusal(f.name, "it is not valid UTF-8")
 		}
 	}
-	if in.Login == "" || in.TokenSecret == "" || in.SigningSecret == "" || in.TokenSecret == in.SigningSecret ||
-		!validWebhookURL(in.TokenURL) || !validWebhookURL(in.HookURL) {
-		return ErrInvalidWebhook
+	for _, f := range fields[:3] {
+		if f.value == "" {
+			return webhookRefusal(f.name, "it is empty")
+		}
+	}
+	if in.TokenSecret == in.SigningSecret {
+		return webhookRefusal("SigningSecret", "it must differ from TokenSecret")
+	}
+	if err := checkWebhookURL("TokenURL", in.TokenURL); err != nil {
+		return err
+	}
+	if err := checkWebhookURL("HookURL", in.HookURL); err != nil {
+		return err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

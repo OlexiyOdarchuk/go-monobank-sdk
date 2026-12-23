@@ -1,5 +1,6 @@
 // Package webhookurl checks the address that personal and corporate
-// SetWebHook send to the bank.
+// SetWebHook send to the bank. business.SaveWebhook builds on it and
+// tightens it (an address is required, https only).
 package webhookurl
 
 import (
