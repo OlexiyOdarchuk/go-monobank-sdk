@@ -652,3 +652,30 @@ func TestOwnerThatCannotBeReadGives503(t *testing.T) {
 		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
 	})
 }
+
+func TestValidKeyPassesALimitedAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bank := &fakeBank{}
+		r := accountRelay(t, bank, nil)
+		h := r.APIHandler()
+		issued, err := r.IssueKey(context.Background(), KeyRequest{})
+		require.NoError(t, err)
+		const shared = "198.51.100.7:4000"
+		for i := range failureLimit {
+			require.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/relay/v1/whoami", wrongKey(i), "", shared).Code)
+		}
+		before := failureTimes(r.api, "198.51.100.7")
+
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", issued.Key.Reveal(), "", shared).Code,
+			"a valid relay key is accepted from a limited address")
+		for name, token := range map[string]string{
+			"another wrong key": wrongKey(99),
+			"the admin secret":  adminSecret,
+			"the owner's token": ownerToken,
+		} {
+			assert.Equal(t, http.StatusTooManyRequests, call(t, h, http.MethodGet, "/relay/v1/whoami", token, "", shared).Code, name)
+		}
+		assert.Zero(t, bank.calls.Load(), "no bank call from a limited address")
+		assert.Equal(t, before, failureTimes(r.api, "198.51.100.7"), "nothing more is counted")
+	})
+}

@@ -174,7 +174,9 @@
 // length. A missing X-Token is 401 UNAUTHORIZED, one not accepted 403
 // FORBIDDEN. After 10 credentials not accepted within a minute from one
 // client address (IPv6 by its /64), the address gets 429 RATE_LIMITED
-// with Retry-After until the minute has passed, whatever it sends.
+// with Retry-After until the minute has passed, for everything but a
+// valid relay key: a key the relay holds is still accepted, so programs
+// that share an address with someone else keep working.
 //
 // Endpoints so far: GET /relay/v1/info (no credential), GET
 // /relay/v1/whoami (any credential), and GET and POST /relay/v1/keys,

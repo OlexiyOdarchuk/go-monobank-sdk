@@ -129,8 +129,11 @@ var (
 
 // authenticate recognizes the X-Token of req, in the order of relay/1: a
 // relay key, the admin secret, the account's token. A failure counts
-// toward the client address's limit; an address over it gets 429 before
-// its credential is looked at.
+// toward the client address's limit. An address over it still gets in
+// with a valid relay key, checked in memory as always, so a program does
+// not lose its relay because others share its address; anything else
+// from it gets 429 before it is looked at, without a bank call and
+// without counting.
 func (a *api) authenticate(req *http.Request) (credential, *apiError) {
 	values := req.Header.Values(tokenHeader)
 	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
@@ -138,6 +141,14 @@ func (a *api) authenticate(req *http.Request) (credential, *apiError) {
 	}
 	slot, wait, ok := a.failures.begin(a.clientKey(req), time.Now())
 	if !ok {
+		if len(values) == 1 {
+			if id, isKey := parseKey(values[0]); isKey {
+				if info, valid := a.checkKey(id, values[0], time.Now()); valid {
+					return credential{kind: credKey, key: info}, nil
+				}
+			}
+		}
+
 		return credential{}, &apiError{
 			status: http.StatusTooManyRequests, code: "RATE_LIMITED",
 			text: "too many failed credentials; try again later", retryAfter: wait,
