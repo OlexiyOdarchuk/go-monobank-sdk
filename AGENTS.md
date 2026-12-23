@@ -37,7 +37,9 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
 | `laravelmonobank/` | Package for Laravel Go (`go.laravel.com`). **A separate Go module**, Go 1.27, not in `go.work`; test it from its directory with `GOWORK=off`. |
 | `examples/` | Runnable programs, part of the root module. |
+| `skills/monobank/` | Agent Skill for this SDK (`SKILL.md`, `references/`). Its Go blocks are copies of the tests in `examples/skill/`. The release workflow packs it as `monobank-skill.zip`. |
 | `scripts/check-spec-drift.py` | Compares monobank's published specs with the hashes in `testdata/spec-checksums.json`. |
+| `scripts/check-skill.py` | Checks that the skill's Go blocks match `examples/skill/` and that the SDK names in its prose exist (`--write` refreshes the copies). CI runs it. |
 
 ### Goroutines started by the SDK
 
@@ -132,6 +134,7 @@ Once before you say you are done, everything CI runs:
 ```sh
 gofmt -l .   # must print nothing
 GOWORK=off go vet ./...
+python3 scripts/check-skill.py   # step "Check Agent Skill examples and SDK names"
 GOWORK=off go build ./examples/...
 GOWORK=off go test -race -coverprofile=coverage.txt ./...
 (cd otelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)

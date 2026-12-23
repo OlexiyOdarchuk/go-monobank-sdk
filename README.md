@@ -30,6 +30,45 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 Потрібен Go 1.26+ (пагінатори використовують `iter.Seq2`; мінімум 1.26
 задає `go 1.26.0` у `go.mod`).
 
+## Робота з ШІ
+
+[Agent Skill для Go](skills/monobank/SKILL.md) містить правила роботи з грошима,
+лімітами та вебхуками й чотири тести без доступу до банку. Завантажте
+`monobank-skill.zip` зі сторінки [релізу](https://github.com/OlexiyOdarchuk/go-monobank-sdk/releases),
+версія якого збігається з версією SDK у вашому проєкті, і розпакуйте в корені
+проєкту
+
+```sh
+mkdir -p .agents/skills && unzip -o monobank-skill.zip -d .agents/skills
+```
+
+Для Claude Code замініть обидва входження `.agents` на `.claude`.
+Архів містить один каталог `monobank`, розпакування перезаписує однойменні файли.
+Для оновлення збережіть локальні правки й замініть каталог `monobank` цілком.
+Архів додається лише до релізів, що містять Skill, а такого релізу ще немає.
+До наступного релізу Skill описує API, якого немає у v2.3.0, тож застосунок на
+v2.3.0 теж має взяти SDK з `main`
+(`go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2@main`) або дочекатися релізу.
+
+Щоб скористатися версією в розробці (`main`), виконайте в корені свого проєкту
+
+```sh
+mkdir -p .agents/skills && curl -fsSL https://github.com/OlexiyOdarchuk/go-monobank-sdk/archive/refs/heads/main.tar.gz | tar -xz -C .agents/skills --strip-components=2 go-monobank-sdk-main/skills/monobank
+```
+
+Для Claude Code замініть обидва входження `.agents` на `.claude`.
+Команда перезаписує однойменні файли.
+
+Якщо інструмент читає лише `AGENTS.md`, додайте до нього ці рядки після встановлення
+
+```md
+For monobank integrations in Go, read .agents/skills/monobank/SKILL.md.
+Use the matching guide in .agents/skills/monobank/references/.
+Check signatures against the installed SDK with go doc.
+See https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2 and https://monobank.ishawyha.dev/go/ (currently the README).
+Test offline with monobanktest and keep real credentials out of fixtures.
+```
+
 ## Покриття API
 
 Покрито всі шість публічних API monobank плюс два community-документовані
@@ -39,8 +78,8 @@ go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2
 | API | Специфікація | Підпакет | Endpoints |
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 у `bank` |
-| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
-| corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 26 з 27 |
+| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | [corporate.API](corporate/api.go) |
+| corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 27 з 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Покупка частинами (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
 | Open Banking (PSD2, mTLS) | [ob.mono.bank](https://ob.mono.bank/) | `openbanking` | 17 |
@@ -56,7 +95,7 @@ go-monobank-sdk/
 │                   (ClientInfo, Account, Jar, Transaction) + Rates.Convert
 ├── personal/       Personal Open API (X-Token)
 ├── corporate/      Corporate Open API (ECDSA) + monoКЕП
-├── business/       corp-api.monobank.ua — 26 з 27 endpoint-ів
+├── business/       corp-api.monobank.ua — 27 з 27 endpoint-ів
 ├── acquiring/      /api/merchant/* — 33 endpoint-и (інвойси, QR, wallet,
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA-верифікація webhook
