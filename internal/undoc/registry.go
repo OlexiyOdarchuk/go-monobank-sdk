@@ -1,0 +1,463 @@
+package undoc
+
+import (
+	"encoding"
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"unicode/utf8"
+)
+
+// Registry describes the SDK's models where reflection alone cannot: the
+// known values of string enums, the keys a type with its own
+// UnmarshalJSON reads, and the JSON type of a single value such a type
+// reads.
+//
+// A Registry is filled before use and only read afterwards; it is not
+// safe to register while another goroutine reads. Reading from several
+// goroutines is safe.
+type Registry struct {
+	enums  map[reflect.Type]map[string]struct{}
+	wire   map[reflect.Type]reflect.Type
+	leaves map[reflect.Type]JSONType
+
+	// schemas caches each type's schema; a schema is never changed once
+	// built. Registering clears it.
+	mu      sync.Mutex
+	schemas map[reflect.Type]*node
+}
+
+// NewRegistry is an empty Registry.
+func NewRegistry() *Registry {
+	return &Registry{
+		enums:  map[reflect.Type]map[string]struct{}{},
+		wire:   map[reflect.Type]reflect.Type{},
+		leaves: map[reflect.Type]JSONType{},
+	}
+}
+
+// changed drops the cached schemas after a registration.
+func (r *Registry) changed() {
+	r.mu.Lock()
+	r.schemas = nil
+	r.mu.Unlock()
+}
+
+// Enum registers the known values of the string enum T. A value of T
+// outside them is an [UnknownValue].
+func Enum[T ~string](r *Registry, values ...T) {
+	t := reflect.TypeFor[T]()
+	set := r.enums[t]
+	if set == nil {
+		set = make(map[string]struct{}, len(values))
+		r.enums[t] = set
+	}
+	for _, v := range values {
+		set[string(v)] = struct{}{}
+	}
+	r.changed()
+}
+
+// EnumTypes lists the registered enum types.
+func (r *Registry) EnumTypes() []reflect.Type {
+	out := make([]reflect.Type, 0, len(r.enums))
+	for t := range r.enums {
+		out = append(out, t)
+	}
+	slices.SortFunc(out, func(a, b reflect.Type) int { return strings.Compare(a.String(), b.String()) })
+
+	return out
+}
+
+// EnumKnown reports whether t is a registered enum, and whether v is one
+// of its values.
+func (r *Registry) EnumKnown(t reflect.Type, v string) (registered, known bool) {
+	set, registered := r.enums[t]
+	_, known = set[v]
+
+	return registered, known
+}
+
+// Keys registers that t, which has its own UnmarshalJSON, reads the keys
+// of the struct wire, by wire's JSON tags. A type that decodes through a
+// copy of itself (type raw T) passes itself as wire. Without this, the
+// keys under t are shown as "?".
+func (r *Registry) Keys(t, wire reflect.Type) {
+	r.wire[t] = wire
+	r.changed()
+}
+
+// Leaf registers that t, which has its own UnmarshalJSON, reads a single
+// value of JSON type jt, such as an integer for money.Money.
+func (r *Registry) Leaf(t reflect.Type, jt JSONType) {
+	r.leaves[t] = jt
+	r.changed()
+}
+
+// nodeKind says how a model type reads JSON.
+type nodeKind uint8
+
+const (
+	// leafNode reads one value; jt is its JSON type, or 0 when the SDK
+	// cannot tell (a type with its own UnmarshalJSON, not registered).
+	leafNode nodeKind = iota
+	// structNode reads an object by the names of its fields.
+	structNode
+	// mapNode reads an object whose keys are data.
+	mapNode
+	// listNode reads an array.
+	listNode
+	// opaqueNode reads anything (any, json.RawMessage).
+	opaqueNode
+)
+
+// node is the schema of a model type: which keys are names of the SDK,
+// and what JSON type each value has.
+type node struct {
+	kind nodeKind
+	jt   JSONType
+	// enum is the type when it is a registered enum.
+	enum bool
+	// typ is the Go type a leaf decodes into.
+	typ reflect.Type
+	// quoted is a leaf with the ",string" option: its value comes as a
+	// JSON string that holds it.
+	quoted bool
+	// fields are a struct's fields in declaration order, embedded
+	// structs' fields in their place.
+	fields []field
+	byName map[string]int
+	// elem is the value of a map or the element of a list.
+	elem *node
+}
+
+type field struct {
+	name string
+	node *node
+}
+
+// lookup is the index of the field whose name matches key the way
+// encoding/json matches it, compared under ASCII case folding only: a
+// key with other letters is never shown, even if a Unicode folding would
+// match.
+func (n *node) lookup(key string) (int, bool) {
+	if n == nil || n.kind != structNode {
+		return 0, false
+	}
+	for i := range len(key) {
+		if key[i] >= utf8.RuneSelf {
+			return 0, false
+		}
+	}
+	i, ok := n.byName[strings.ToLower(key)]
+
+	return i, ok
+}
+
+var (
+	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
+	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+)
+
+// schema is the schema of t, built once and cached.
+func (r *Registry) schema(t reflect.Type) *node {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n, ok := r.schemas[t]; ok {
+		return n
+	}
+	n := r.build(t, map[reflect.Type]*node{})
+	if r.schemas == nil {
+		r.schemas = map[reflect.Type]*node{}
+	}
+	r.schemas[t] = n
+
+	return n
+}
+
+func (r *Registry) build(t reflect.Type, memo map[reflect.Type]*node) *node {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if n, ok := memo[t]; ok {
+		return n
+	}
+	n := &node{kind: leafNode, typ: t}
+	memo[t] = n
+	if jt, ok := r.leaves[t]; ok {
+		n.jt = jt
+
+		return n
+	}
+	if w, ok := r.wire[t]; ok {
+		r.fillStruct(n, w, memo)
+
+		return n
+	}
+	pt := reflect.PointerTo(t)
+	switch {
+	case pt.Implements(jsonUnmarshaler) || t.Implements(jsonUnmarshaler):
+		if t == reflect.TypeFor[json.RawMessage]() {
+			n.kind = opaqueNode
+		}
+		// Its own decoder: the SDK cannot tell what it reads.
+		return n
+	case pt.Implements(textUnmarshaler) || t.Implements(textUnmarshaler):
+		n.jt = String
+
+		return n
+	}
+	switch t.Kind() {
+	case reflect.Interface:
+		n.kind = opaqueNode
+	case reflect.Struct:
+		r.fillStruct(n, t, memo)
+	case reflect.Map:
+		n.kind, n.jt = mapNode, Object
+		n.elem = r.build(t.Elem(), memo)
+	case reflect.Slice, reflect.Array:
+		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
+			n.jt = String // base64
+
+			break
+		}
+		n.kind, n.jt = listNode, Array
+		n.elem = r.build(t.Elem(), memo)
+	case reflect.String:
+		n.jt = String
+		_, n.enum = r.enums[t]
+	case reflect.Bool:
+		n.jt = Bool
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		n.jt = Integer
+	case reflect.Float32, reflect.Float64:
+		n.jt = Number
+	default:
+		// Channels and functions do not decode.
+	}
+
+	return n
+}
+
+// fillStruct makes n the schema of the struct w. A struct without JSON
+// names stays a leaf of unknown type: it is a single value on the wire
+// with its own decoder.
+func (r *Registry) fillStruct(n *node, w reflect.Type, memo map[reflect.Type]*node) {
+	fields := r.collect(w, memo)
+	if len(fields) == 0 {
+		return
+	}
+	n.kind, n.jt = structNode, Object
+	n.byName = make(map[string]int, len(fields))
+	for _, f := range fields {
+		k := strings.ToLower(f.name)
+		if _, dup := n.byName[k]; dup {
+			continue
+		}
+		n.byName[k] = len(n.fields)
+		n.fields = append(n.fields, f)
+	}
+}
+
+// candidate is a field encoding/json may decode into, by its name.
+type candidate struct {
+	name   string
+	tagged bool
+	index  []int
+	f      reflect.StructField
+	quoted bool
+}
+
+// collect is the fields of the struct t that encoding/json decodes into,
+// by its rules: embedded structs without a tag are promoted, a
+// shallower field hides a deeper one of the same name, and of several
+// at one depth the single tagged one wins, else none. A winner without
+// a json tag is left out, so its key shows as "?": the allowlist is
+// the models' tags. The fields are in encoding/json's order.
+func (r *Registry) collect(t reflect.Type, memo map[reflect.Type]*node) []field {
+	type level struct {
+		typ   reflect.Type
+		index []int
+	}
+	var all []candidate
+	seen := map[reflect.Type]bool{}
+	for next := []level{{typ: t}}; len(next) > 0; {
+		current := next
+		next = nil
+		depthNames := map[string][]candidate{}
+		var order []string
+		for _, l := range current {
+			if seen[l.typ] {
+				continue
+			}
+			seen[l.typ] = true
+			for i := range l.typ.NumField() {
+				f := l.typ.Field(i)
+				ft := f.Type
+				if ft.Name() == "" && ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+				if f.Anonymous {
+					if !f.IsExported() && ft.Kind() != reflect.Struct {
+						continue
+					}
+				} else if !f.IsExported() {
+					continue
+				}
+				tag := f.Tag.Get("json")
+				if tag == "-" {
+					continue
+				}
+				name, opts, _ := strings.Cut(tag, ",")
+				index := append(append([]int{}, l.index...), i)
+				if name == "" && f.Anonymous && ft.Kind() == reflect.Struct {
+					next = append(next, level{typ: ft, index: index})
+
+					continue
+				}
+				c := candidate{name: name, tagged: name != "", index: index, f: f}
+				if !c.tagged {
+					c.name = f.Name
+				}
+				c.quoted = hasOption(opts, "string") && quotable(ft)
+				if _, ok := depthNames[c.name]; !ok {
+					order = append(order, c.name)
+				}
+				depthNames[c.name] = append(depthNames[c.name], c)
+			}
+		}
+		for _, name := range order {
+			cs := depthNames[name]
+			if hidden(all, name) {
+				continue
+			}
+			var win []candidate
+			for _, c := range cs {
+				if c.tagged {
+					win = append(win, c)
+				}
+			}
+			switch {
+			case len(cs) == 1:
+				all = append(all, cs[0])
+			case len(win) == 1:
+				all = append(all, win[0])
+			default:
+				// Ambiguous: encoding/json decodes none of them. Keep the
+				// name taken so a deeper field does not show it either.
+				all = append(all, candidate{name: name})
+			}
+		}
+	}
+	slices.SortFunc(all, func(a, b candidate) int { return slices.Compare(a.index, b.index) })
+	out := make([]field, 0, len(all))
+	for _, c := range all {
+		if !c.tagged {
+			continue
+		}
+		n := r.build(c.f.Type, memo)
+		if c.quoted {
+			n = &node{kind: leafNode, jt: String, typ: n.typ, quoted: true}
+		}
+		out = append(out, field{name: c.name, node: n})
+	}
+
+	return out
+}
+
+// hidden reports whether a shallower field already took name.
+func hidden(all []candidate, name string) bool {
+	return slices.ContainsFunc(all, func(c candidate) bool { return c.name == name })
+}
+
+func hasOption(opts, opt string) bool {
+	for o := range strings.SplitSeq(opts, ",") {
+		if o == opt {
+			return true
+		}
+	}
+
+	return false
+}
+
+// quotable reports whether the ",string" option applies to a field of
+// type t: encoding/json honours it for strings, numbers and booleans.
+func quotable(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Bool, reflect.String, reflect.Float32, reflect.Float64,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return true
+	default:
+		return false
+	}
+}
+
+// Names is the set of JSON names in models and the types under them.
+type Names struct {
+	// m holds them lower-cased, exact as the models spell them.
+	m, exact map[string]struct{}
+}
+
+// Names collects the JSON names of t and every type it reaches.
+func (r *Registry) Names(t reflect.Type) Names { return r.NamesOf(t) }
+
+// NamesOf collects the JSON names of every given type and the types
+// they reach: the SDK's own list, for [Vocab].
+func (r *Registry) NamesOf(types ...reflect.Type) Names {
+	set, exact := map[string]struct{}{}, map[string]struct{}{}
+	var walk func(n *node)
+	seen := map[*node]bool{}
+	walk = func(n *node) {
+		if n == nil || seen[n] {
+			return
+		}
+		seen[n] = true
+		for _, f := range n.fields {
+			set[strings.ToLower(f.name)] = struct{}{}
+			exact[f.name] = struct{}{}
+			walk(f.node)
+		}
+		walk(n.elem)
+	}
+	for _, t := range types {
+		walk(r.schema(t))
+	}
+
+	return Names{m: set, exact: exact}
+}
+
+// hasExact reports whether k is one of the names, spelled as the model
+// spells it.
+func (n Names) hasExact(k string) bool {
+	_, ok := n.exact[k]
+
+	return ok
+}
+
+// Has reports whether k is one of the names, compared under ASCII case
+// folding as the decoder matches keys.
+func (n Names) Has(k string) bool {
+	for i := range len(k) {
+		if k[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	_, ok := n.m[strings.ToLower(k)]
+
+	return ok
+}
+
+// List is the names, sorted.
+func (n Names) List() []string {
+	out := make([]string, 0, len(n.m))
+	for k := range n.m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+
+	return out
+}

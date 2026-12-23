@@ -1,0 +1,65 @@
+{
+  "payload": {
+    "v": 1,
+    "sdk": "go-monobank-sdk 2.4.0",
+    "platform": {
+      "os": "linux",
+      "arch": "amd64"
+    },
+    "date": "2026-12-18",
+    "kind": "unparsed",
+    "where": "GET /personal/statement/{account}/{from}/{to}",
+    "options": [
+      "rate-limiter",
+      "retry"
+    ],
+    "request": {
+      "client": "personal",
+      "query": [],
+      "body": null,
+      "attempt": 2
+    },
+    "webhook": null,
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "headers": [
+        "Content-Type",
+        "Date"
+      ],
+      "otherHeaders": 1,
+      "rateLimitHeaders": false,
+      "retryAfter": false,
+      "body": [
+        {
+          "id": "string",
+          "time": "integer",
+          "amount": "integer|string",
+          "comment": "null|string",
+          "counterIban": "string"
+        }
+      ],
+      "bodyCut": false
+    },
+    "expected": {
+      "path": "[].amount",
+      "type": "integer"
+    },
+    "got": {
+      "type": "string"
+    },
+    "action": "returned-decode-error"
+  },
+  "signature": "1fa88b9d567655ba0ecd22e62704b2b9c3ba17d1bb630a8e39b4db71b29f74ed",
+  "issue": {
+    "kind": "unparsed",
+    "platform": "linux/amd64 go1.26.2",
+    "reason": "GET /personal/statement/{account}/{from}/{to} answered 200, and [].amount was a string where the SDK expects an integer; returned a decode error.",
+    "sdk": "go-monobank-sdk 2.4.0",
+    "shape": "{\n  \"request\": {\"client\":\"personal\",\"query\":[],\"body\":null,\"attempt\":2},\n  \"response\": {\"status\":200,\"contentType\":\"application/json\",\"headers\":[\"Content-Type\",\"Date\"],\"otherHeaders\":1,\"rateLimitHeaders\":false,\"retryAfter\":false,\"body\":[{\"id\":\"string\",\"time\":\"integer\",\"amount\":\"integer|string\",\"comment\":\"null|string\",\"counterIban\":\"string\"}],\"bodyCut\":false},\n  \"expected\": {\"path\":\"[].amount\",\"type\":\"integer\"},\n  \"got\": {\"type\":\"string\"}\n}",
+    "template": "undocumented.yml",
+    "title": "Undocumented behaviour: unparsed GET /personal/statement/{account}/{from}/{to}",
+    "where": "GET /personal/statement/{account}/{from}/{to}"
+  },
+  "warn": "monobank did something this SDK does not describe: GET /personal/statement/{account}/{from}/{to} answered 200, and [].amount was a string where the SDK expects an integer; returned a decode error. Report it here, nothing has been sent: https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/new?kind=unparsed&platform=linux%2Famd64+go1.26.2&reason=GET+%2Fpersonal%2Fstatement%2F%7Baccount%7D%2F%7Bfrom%7D%2F%7Bto%7D+answered+200%2C+and+%5B%5D.amount+was+a+string+where+the+SDK+expects+an+integer%3B+returned+a+decode+error.&sdk=go-monobank-sdk+2.4.0&shape=%7B%0A++%22request%22%3A+%7B%22client%22%3A%22personal%22%2C%22query%22%3A%5B%5D%2C%22body%22%3Anull%2C%22attempt%22%3A2%7D%2C%0A++%22response%22%3A+%7B%22status%22%3A200%2C%22contentType%22%3A%22application%2Fjson%22%2C%22headers%22%3A%5B%22Content-Type%22%2C%22Date%22%5D%2C%22otherHeaders%22%3A1%2C%22rateLimitHeaders%22%3Afalse%2C%22retryAfter%22%3Afalse%2C%22body%22%3A%5B%7B%22id%22%3A%22string%22%2C%22time%22%3A%22integer%22%2C%22amount%22%3A%22integer%7Cstring%22%2C%22comment%22%3A%22null%7Cstring%22%2C%22counterIban%22%3A%22string%22%7D%5D%2C%22bodyCut%22%3Afalse%7D%2C%0A++%22expected%22%3A+%7B%22path%22%3A%22%5B%5D.amount%22%2C%22type%22%3A%22integer%22%7D%2C%0A++%22got%22%3A+%7B%22type%22%3A%22string%22%7D%0A%7D&template=undocumented.yml&title=Undocumented+behaviour%3A+unparsed+GET+%2Fpersonal%2Fstatement%2F%7Baccount%7D%2F%7Bfrom%7D%2F%7Bto%7D&where=GET+%2Fpersonal%2Fstatement%2F%7Baccount%7D%2F%7Bfrom%7D%2F%7Bto%7D. To send such reports automatically (names and types only, no values), see https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/README.en.md#undocumented-behaviour-reports."
+}

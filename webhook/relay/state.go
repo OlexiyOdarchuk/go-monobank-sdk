@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,11 +21,12 @@ import (
 const stateVersion = 1
 
 // stateFile is the content of APIOptions.StateFile. A key is stored as
-// its SHA-256, never itself.
+// its SHA-256, never itself; a target with its full URL. Targets from code
+// are not in it.
 type stateFile struct {
-	Targets []storedTarget `json:"targets,omitempty"`
 	Version int            `json:"version"`
 	Keys    []stateKey     `json:"keys"`
+	Targets []storedTarget `json:"targets,omitempty"`
 }
 
 type stateKey struct {
@@ -93,55 +96,55 @@ func removeStaleTemps(path string) {
 	}
 }
 
-// loadState reads the keys from path. A file that does not exist is an
-// empty state. A file others may read or write is made 0600.
-func (a *api) loadState(path string) (map[string]*apiKey, error) {
+// loadState reads the keys and the targets registered over HTTP from path.
+// A file that does not exist is an empty state. A file others may read or
+// write is made 0600.
+func loadState(path string) (map[string]*apiKey, []storedTarget, error) {
 	removeStaleTemps(path)
 	keys := make(map[string]*apiKey)
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o077 != 0 {
 		if err := os.Chmod(path, 0o600); err != nil {
-			return nil, fileError(err)
+			return nil, nil, fileError(err)
 		}
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return keys, nil
+		return keys, nil, nil
 	}
 	if err != nil {
-		return nil, fileError(err)
+		return nil, nil, fileError(err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var st stateFile
 	if err := dec.Decode(&st); err != nil {
 		// The decoder's error may quote the file: only its kind is kept.
-		return nil, fmt.Errorf("%w: it cannot be read as JSON of this version", errState)
+		return nil, nil, fmt.Errorf("%w: it cannot be read as JSON of this version", errState)
 	}
 	if st.Version != stateVersion {
-		return nil, fmt.Errorf("%w: version %d is not %d", errState, st.Version, stateVersion)
+		return nil, nil, fmt.Errorf("%w: version %d is not %d", errState, st.Version, stateVersion)
 	}
 	for i, sk := range st.Keys {
 		k, err := sk.key()
 		if err != nil {
-			return nil, fmt.Errorf("%w: key %d: %w", errState, i, err)
+			return nil, nil, fmt.Errorf("%w: key %d: %w", errState, i, err)
 		}
 		if keys[k.id] != nil {
-			return nil, fmt.Errorf("%w: key %d: the id appears twice", errState, i)
+			return nil, nil, fmt.Errorf("%w: key %d: the id appears twice", errState, i)
 		}
 		keys[k.id] = k
 	}
-	if err := a.restoreTargets(st.Targets, keys); err != nil {
-		return nil, err
-	}
 	now := time.Now()
 	for id, k := range keys {
-		// Expired keys are revoked; the file loses them at its next write.
+		// Expired keys are revoked, and their targets with them; the file
+		// loses them at its next write.
 		if k.expired(now) {
 			delete(keys, id)
+			st.Targets = slices.DeleteFunc(st.Targets, func(t storedTarget) bool { return t.Owner == id })
 		}
 	}
 
-	return keys, nil
+	return keys, st.Targets, nil
 }
 
 func (sk *stateKey) key() (*apiKey, error) {
@@ -174,83 +177,136 @@ func (sk *stateKey) key() (*apiKey, error) {
 	return k, nil
 }
 
-// changed records a change of the keys; a.mu is held for writing. It
-// returns the change's generation, for commit.
-func (a *api) changed() uint64 {
-	a.gen++
-
-	return a.gen
+// lockChanges waits until no other change of the keys or targets is in
+// progress, or until ctx ends. A change holds the lock until the state file has it:
+// changes cannot build on one that then fails, and the file always gets
+// them in order. Checks of a key do not take it, so a slow disk holds up
+// other changes only.
+func (a *api) lockChanges(ctx context.Context) error {
+	select {
+	case a.changing <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
-// commit saves the keys after the change of generation gen, made under
-// a.mu, which is not held now. The file is written under saveMu alone, so
-// a slow disk holds up other changes but not the requests that check a
-// key. The snapshot is taken under saveMu: files are written in the order
-// of their generations, and a change already in a file written by a later
-// commit is not written again. When the write fails, undo reverts the
-// change (under a.mu) before any other commit takes a snapshot.
-func (a *api) commit(gen uint64, undo func()) error {
-	if a.stateFile == "" {
-		return nil
+// unlockChanges ends the change and then reports its warnings: OnError
+// may change keys itself.
+func (a *api) unlockChanges() {
+	warnings := a.warnings
+	a.warnings = nil
+	<-a.changing
+	for _, err := range warnings {
+		a.report(err)
 	}
-	a.saveMu.Lock()
-	defer a.saveMu.Unlock()
-	if a.savedGen >= gen {
-		return nil
-	}
-	a.mu.RLock()
-	data, snapGen, err := a.snapshot(a.targets)
-	a.mu.RUnlock()
-	if err == nil {
-		err = a.write(a.stateFile, data)
-	}
-	if err != nil {
-		a.mu.Lock()
-		undo()
-		a.gen++
-		a.mu.Unlock()
+}
 
-		return err
+// save writes the keys the relay holds, and targets, to the state file;
+// changing is held. With changed, the file gets it in place of the key
+// with its id, or as a new one. The caller puts a changed key or list of
+// targets in memory only once it is saved. An error means that the file is
+// as it was.
+func (a *api) save(changed *apiKey, targets []registration) error {
+	a.mu.RLock()
+	keys := make([]stateKey, 0, len(a.keys)+1)
+	for id, k := range a.keys {
+		if changed == nil || id != changed.id {
+			keys = append(keys, k.stored())
+		}
 	}
-	a.savedGen = snapGen
+	// The revocations this write saves. One of the changed key came after
+	// the caller read it, and is not among them.
+	revoked := make([]string, 0, len(a.revoked))
+	for id := range a.revoked {
+		if changed == nil || id != changed.id {
+			revoked = append(revoked, id)
+		}
+	}
+	// The targets of the keys written above, and those without a key.
+	// A target from code is not saved.
+	stored := make([]storedTarget, 0, len(targets))
+	for _, g := range targets {
+		ofKey := validKeyID(g.owner)
+		if g.owner != ownerStatic &&
+			(!ofKey || a.keys[g.owner] != nil || (changed != nil && g.owner == changed.id)) {
+			stored = append(stored, g.stored())
+		}
+	}
+	a.mu.RUnlock()
+	if changed != nil {
+		keys = append(keys, changed.stored())
+	}
+	if a.stateFile != "" {
+		data, err := json.MarshalIndent(stateFile{Version: stateVersion, Keys: keys, Targets: stored}, "", "  ")
+		if err != nil {
+			return fmt.Errorf("%w: %w", errState, err)
+		}
+		err = a.write(a.stateFile, data)
+		var unsynced *dirSyncError
+		if errors.As(err, &unsynced) {
+			a.warnings = append(a.warnings, err)
+		} else if err != nil {
+			return err
+		}
+	}
+	a.mu.Lock()
+	for _, id := range revoked {
+		delete(a.revoked, id)
+		a.forgetTargets(id)
+	}
+	a.mu.Unlock()
 
 	return nil
 }
 
-// snapshot is the state file's content and its generation; a.mu is held.
-func (a *api) snapshot(targets []registration) ([]byte, uint64, error) {
-	st := stateFile{Version: stateVersion, Keys: make([]stateKey, 0, len(a.keys))}
-	for _, k := range a.keys {
-		info := k.info()
-		st.Keys = append(st.Keys, stateKey{
-			ID:         k.id,
-			SHA256:     hex.EncodeToString(k.digest[:]),
-			Name:       info.Name,
-			Scope:      info.Scope,
-			MaxTargets: info.MaxTargets,
-			ExpiresAt:  unixPtr(info.ExpiresAt),
-			CreatedAt:  info.CreatedAt.Unix(),
-			LastUsedAt: unixPtr(info.LastUsedAt),
-		})
-	}
-	for _, reg := range targets {
-		if reg.owner != "static" && a.live(reg) {
-			st.Targets = append(st.Targets, reg.stored())
-		}
-	}
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %w", errState, err)
-	}
+func (k *apiKey) stored() stateKey {
+	info := k.info()
 
-	return data, a.gen, nil
+	return stateKey{
+		ID:         k.id,
+		SHA256:     hex.EncodeToString(k.digest[:]),
+		Name:       info.Name,
+		Scope:      info.Scope,
+		MaxTargets: info.MaxTargets,
+		ExpiresAt:  unixPtr(info.ExpiresAt),
+		CreatedAt:  info.CreatedAt.Unix(),
+		LastUsedAt: unixPtr(info.LastUsedAt),
+	}
 }
 
+// dirSyncError is an error of syncing the state file's directory, after
+// the new file is in place: the change is made, but might not outlive a
+// power loss.
+type dirSyncError struct{ err error }
+
+func (e *dirSyncError) Error() string {
+	return "relay: the directory of the state file could not be synced: " + e.err.Error()
+}
+
+func (e *dirSyncError) Unwrap() error { return e.err }
+
 // writeFileAtomic replaces path with data: the file at path is either the
-// old one or the new one, never a part. report gets an error that comes
-// after the new file is in place (syncing the directory), which does not
-// undo the change.
-func writeFileAtomic(path string, data []byte, report func(error)) (err error) {
+// old one or the new one, never a part. A *dirSyncError means that the new
+// one is in place; after any other error it is the old one.
+func writeFileAtomic(path string, data []byte) error {
+	if err := replaceFile(path, data); err != nil {
+		return err
+	}
+	// The rename is durable once the directory is synced.
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil //nolint:nilerr // a directory that cannot be opened cannot be synced; the file is in place
+	}
+	defer func() { _ = d.Close() }()
+	if err := d.Sync(); err != nil {
+		return &dirSyncError{err: fileError(err)}
+	}
+
+	return nil
+}
+
+func replaceFile(path string, data []byte) (err error) {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, tempPrefix(path)+"*")
 	if err != nil {
@@ -284,13 +340,6 @@ func writeFileAtomic(path string, data []byte, report func(error)) (err error) {
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return fileError(err)
-	}
-	// The rename is durable once the directory is synced.
-	if d, err := os.Open(dir); err == nil {
-		if err := d.Sync(); err != nil {
-			report(fmt.Errorf("relay: the directory of the state file could not be synced: %w", fileError(err)))
-		}
-		_ = d.Close()
 	}
 
 	return nil

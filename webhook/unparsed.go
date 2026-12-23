@@ -1,25 +1,24 @@
 package webhook
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/url"
 	"reflect"
-	"runtime"
-	"runtime/debug"
-	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
+	"github.com/vtopc/epoch"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
 // ErrUnparsed is wrapped by the error [Options.OnError] receives for a
@@ -34,32 +33,25 @@ var ErrUnparsed = errors.New("monobank sent an event this SDK could not read")
 // account or another value from the body.
 var ErrUnparsedOtherAccount = errors.New("webhook: skipped an event this SDK could not read: its account is not in Accounts")
 
-// newIssueURL is the page that opens a new issue in the SDK's
-// repository. The link opens the form for undocumented API behaviour
-// (.github/ISSUE_TEMPLATE/undocumented.yml, the same form monobank-rs
-// uses) and fills its fields by their ids.
-const newIssueURL = "https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/new"
-
-// issueTemplate is the form's file name.
-const issueTemplate = "undocumented.yml"
-
-// issueTitle starts the issue's title.
-const issueTitle = "Undocumented behaviour: "
+// The form for undocumented API behaviour that the link opens, its
+// title and the link's bound, shared with internal/undoc's reports.
+const (
+	newIssueURL   = undoc.IssueBaseURL
+	issueTemplate = undoc.IssueTemplate
+	issueTitle    = undoc.IssueTitlePrefix
+	maxIssueURL   = undoc.MaxIssueURL
+)
 
 // The kind and the place of the behaviour, in the vocabulary shared with
 // monobank-rs: a signed statement webhook event the SDK cannot read
 // (personal and corporate statement webhooks share "webhook:statement").
-const (
-	unparsedKind  = "unparsed"
-	unparsedWhere = "webhook:statement"
+var (
+	unparsedKind  = undoc.Unparsed.String()
+	unparsedWhere = undoc.WebhookStatement.String()
 )
 
 // maxPath bounds the field path in the title.
 const maxPath = 100
-
-// maxIssueURL bounds [Unparsed.IssueURL]. Browsers, proxies and GitHub
-// accept a few KiB of URL; the event's shape is cut to stay below this.
-const maxIssueURL = 6 << 10
 
 // maxReason bounds the reason in the title and the report, so an
 // Unparsed built by hand with a long Reason still gets a link that fits.
@@ -151,11 +143,11 @@ type issueFields struct {
 // issue fills the form's fields, cutting the event's shape until the
 // link fits in maxIssueURL.
 func (u Unparsed) issue() *issueFields {
-	reason := cutString(u.reason(), maxReason)
+	reason := undoc.CutString(u.reason(), maxReason)
 	f := &issueFields{
 		title:    issueTitle + unparsedKind + " " + unparsedWhere,
-		sdk:      sdkVersion(),
-		platform: runtime.GOOS + "/" + runtime.GOARCH + " " + runtime.Version(),
+		sdk:      undoc.SDKField(),
+		platform: undoc.PlatformField(),
 		kind:     unparsedKind,
 		where:    unparsedWhere,
 		reason:   reason,
@@ -223,72 +215,26 @@ func reasonPath(reason string) string {
 	return path
 }
 
-// cutString cuts s to n bytes at a rune boundary, marking the cut.
-func cutString(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
+// models describes the event's types to internal/undoc:
+// bank.Transaction reads the keys of its own tags (through a copy of
+// itself), and money.Money and epoch.Seconds each read one integer.
+var models = sync.OnceValue(func() *undoc.Registry {
+	r := undoc.NewRegistry()
+	r.Keys(reflect.TypeFor[bank.Transaction](), reflect.TypeFor[bank.Transaction]())
+	r.Leaf(reflect.TypeFor[money.Money](), undoc.Integer)
+	r.Leaf(reflect.TypeFor[epoch.Seconds](), undoc.Integer)
 
-	return s[:n] + "..."
-}
-
-// sdkVersion is the module and its version, as the User-Agent finds it:
-// "go-monobank-sdk v2.3.0", or "go-monobank-sdk (devel)" when the build
-// does not record one.
-var sdkVersion = sync.OnceValue(func() string {
-	v := "(devel)"
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, dep := range info.Deps {
-			if dep.Path == "github.com/OlexiyOdarchuk/go-monobank-sdk/v2" {
-				v = dep.Version
-
-				break
-			}
-		}
-	}
-
-	return "go-monobank-sdk " + v
+	return r
 })
 
-// knownKeys is the set of the JSON names of Response and the types under
-// it, lower-cased. Only these keys are shown in a report: any other key
-// may be data (an account id or a name used as a key).
-var knownKeys = sync.OnceValue(func() map[string]struct{} {
-	set := map[string]struct{}{}
-	collectKeys(reflect.TypeFor[Response](), set)
-
-	return set
-})
-
-func collectKeys(t reflect.Type, set map[string]struct{}) {
-	for i := range t.NumField() {
-		f := t.Field(i)
-		name := jsonName(&f)
-		if name == "" {
-			continue
-		}
-		set[strings.ToLower(name)] = struct{}{}
-		if descends(f.Type) {
-			collectKeys(f.Type, set)
-		}
-	}
-}
+// knownKeys are the JSON names of Response and the types under it. Only
+// these keys are shown in a report: any other key may be data (an
+// account id or a name used as a key).
+var knownKeys = sync.OnceValue(func() undoc.Names { return models().Names(reflect.TypeFor[Response]()) })
 
 // knownKey reports whether k is one of knownKeys, compared under ASCII
 // case folding as the decoder matches keys.
-func knownKey(k string) bool {
-	for i := range len(k) {
-		if k[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	_, ok := knownKeys()[strings.ToLower(k)]
-
-	return ok
-}
+func knownKey(k string) bool { return knownKeys().Has(k) }
 
 // unparsedAccount is data.account of a body Parse refused, read as the
 // relay's account rule reads it (internal/eventjson): the body's "type"
@@ -304,9 +250,6 @@ func unparsedAccount(body []byte) (account string, ok bool) {
 
 	return account, ok && account != ""
 }
-
-// knownType reports whether s is one of the Type* constants.
-func knownType(s string) bool { return s == TypeStatementItem }
 
 // otherType reports whether body has a single top-level "type" that is a
 // string other than StatementItem, read as the relay reads it. Parse
@@ -329,118 +272,7 @@ func otherType(body []byte) bool {
 // isJSON is false, and shape empty, when body is not JSON the standard
 // decoder reads.
 func eventShape(body []byte, limit int) (shape []byte, isJSON, cut bool) {
-	if !json.Valid(body) {
-		return nil, false, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var w shapeWriter
-	for len(w.b) <= limit {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return w.b, true, false
-		}
-		if err != nil {
-			// json.Valid said otherwise; show what was rendered.
-			return w.b, true, true
-		}
-		w.token(tok)
-	}
-
-	return w.b[:limit], true, true
-}
-
-// shapeLevel is an open object or array.
-type shapeLevel struct {
-	object bool
-	// key is true when the next token of an object is a key.
-	key   bool
-	first bool
-}
-
-// shapeWriter renders the tokens of a JSON value as eventShape says.
-type shapeWriter struct {
-	b     []byte
-	stack []shapeLevel
-	// keyType is true when the next value is that of the top-level "type".
-	keyType bool
-}
-
-func (w *shapeWriter) token(tok json.Token) {
-	if d, ok := tok.(json.Delim); ok && (d == '}' || d == ']') {
-		w.b = append(w.b, byte(d))
-		w.stack = w.stack[:len(w.stack)-1]
-		w.done()
-
-		return
-	}
-	var top *shapeLevel
-	if n := len(w.stack); n > 0 {
-		top = &w.stack[n-1]
-	}
-	if top != nil && top.object && top.key {
-		k, _ := tok.(string)
-		w.key(top, k)
-
-		return
-	}
-	if top != nil && !top.object {
-		w.comma(top)
-	}
-	keepType := w.keyType
-	w.keyType = false
-	if d, ok := tok.(json.Delim); ok {
-		w.b = append(w.b, byte(d))
-		w.stack = append(w.stack, shapeLevel{object: d == '{', key: d == '{', first: true})
-
-		return
-	}
-	w.value(tok, keepType)
-	w.done()
-}
-
-// value writes the JSON type of a scalar token, or the token itself for
-// the top-level "type" when it is a plain word.
-func (w *shapeWriter) value(tok json.Token, keepType bool) {
-	switch v := tok.(type) {
-	case string:
-		if keepType && knownType(v) {
-			w.b = strconv.AppendQuote(w.b, v)
-		} else {
-			w.b = append(w.b, "string"...)
-		}
-	case json.Number:
-		w.b = append(w.b, "number"...)
-	case bool:
-		w.b = append(w.b, "boolean"...)
-	default:
-		w.b = append(w.b, "null"...)
-	}
-}
-
-func (w *shapeWriter) key(top *shapeLevel, k string) {
-	w.comma(top)
-	top.key = false
-	w.keyType = len(w.stack) == 1 && k == "type"
-	if !knownKey(k) {
-		k = "?"
-	}
-	w.b = strconv.AppendQuote(w.b, k)
-	w.b = append(w.b, ':')
-}
-
-func (w *shapeWriter) comma(top *shapeLevel) {
-	if !top.first {
-		w.b = append(w.b, ',')
-	}
-	top.first = false
-}
-
-// done ends a value: in an object, a key comes next.
-func (w *shapeWriter) done() {
-	if n := len(w.stack); n > 0 && w.stack[n-1].object {
-		w.stack[n-1].key = true
-	}
+	return undoc.LegacyShape(body, knownKeys(), []string{TypeStatementItem}, limit)
 }
 
 // unparsedKey is the deduper's key of a body Parse refused: it has no
@@ -463,167 +295,9 @@ func unparsedReason(body []byte) string {
 
 		return "the body is not JSON"
 	}
-	if r, ok := mismatch(body, reflect.TypeFor[Response](), ""); ok {
-		return r
+	if m, ok := models().Mismatch(body, reflect.TypeFor[Response]()); ok {
+		return m.Text()
 	}
 
 	return "the body could not be decoded"
-}
-
-// mismatch finds the first field of raw, in the order of t's fields,
-// whose value cannot be decoded into the field's type. raw is valid
-// JSON.
-func mismatch(raw []byte, t reflect.Type, path string) (string, bool) {
-	if !descends(t) {
-		if json.Unmarshal(raw, reflect.New(t).Interface()) == nil {
-			return "", false
-		}
-
-		return pathName(path) + ": expected " + expected(t) + ", got " + found(raw, t), true
-	}
-	switch firstByte(raw) {
-	case '{':
-	case 'n':
-		return "", false // null leaves the struct as it is
-	default:
-		return pathName(path) + ": expected an object, got " + found(raw, t), true
-	}
-	for i := range t.NumField() {
-		f := t.Field(i)
-		name := jsonName(&f)
-		if name == "" {
-			continue
-		}
-		sub := member(raw, name)
-		if sub == nil {
-			continue
-		}
-		sp := name
-		if path != "" {
-			sp = path + "." + name
-		}
-		if r, ok := mismatch(sub, f.Type, sp); ok {
-			return r, true
-		}
-	}
-
-	return "", false
-}
-
-// descends reports whether mismatch looks into the fields of t: a struct
-// with JSON names (Response, Data, bank.Transaction). Money and
-// epoch.Seconds have none: they are single values on the wire.
-func descends(t reflect.Type) bool {
-	if t.Kind() != reflect.Struct {
-		return false
-	}
-	for i := range t.NumField() {
-		if f := t.Field(i); jsonName(&f) != "" {
-			return true
-		}
-	}
-
-	return false
-}
-
-func jsonName(f *reflect.StructField) string {
-	tag, ok := f.Tag.Lookup("json")
-	if !ok || !f.IsExported() {
-		return ""
-	}
-	name, _, _ := strings.Cut(tag, ",")
-	if name == "-" {
-		return ""
-	}
-
-	return name
-}
-
-// member is the value of key name in the object obj as the decoder would
-// take it (a case-insensitive match, the last of repeated keys), or nil
-// when there is none.
-func member(obj []byte, name string) json.RawMessage {
-	st := reflect.StructOf([]reflect.StructField{{
-		Name: "V",
-		Type: reflect.TypeFor[json.RawMessage](),
-		Tag:  reflect.StructTag(`json:` + strconv.Quote(name)),
-	}})
-	v := reflect.New(st)
-	if json.Unmarshal(obj, v.Interface()) != nil {
-		return nil
-	}
-	raw, _ := v.Elem().Field(0).Interface().(json.RawMessage)
-
-	return raw
-}
-
-func pathName(path string) string {
-	if path == "" {
-		return "body"
-	}
-
-	return path
-}
-
-// integer reports whether the field of type t holds a whole number: an
-// integer kind, or Money or epoch.Seconds, which read one.
-func integer(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return true
-	case reflect.Struct:
-		return !descends(t)
-	default:
-		return false
-	}
-}
-
-func expected(t reflect.Type) string {
-	switch {
-	case integer(t):
-		return "an integer"
-	case t.Kind() == reflect.String:
-		return "a string"
-	case t.Kind() == reflect.Bool:
-		return "a boolean"
-	case t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64:
-		return "a number"
-	default:
-		return "a value of another kind"
-	}
-}
-
-// found names the JSON kind of raw. For a number where an integer was
-// expected it says why it does not fit, without its digits.
-func found(raw []byte, t reflect.Type) string {
-	switch firstByte(raw) {
-	case '"':
-		return "a string"
-	case '{':
-		return "an object"
-	case '[':
-		return "an array"
-	case 't', 'f':
-		return "a boolean"
-	case 'n':
-		return "null"
-	}
-	if !integer(t) {
-		return "a number"
-	}
-	if bytes.ContainsAny(raw, ".eE") {
-		return "a number with a fraction or an exponent"
-	}
-
-	return "an integer out of range"
-}
-
-func firstByte(raw []byte) byte {
-	raw = bytes.TrimLeft(raw, " \t\r\n")
-	if len(raw) == 0 {
-		return 0
-	}
-
-	return raw[0]
 }

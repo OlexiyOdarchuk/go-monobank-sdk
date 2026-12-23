@@ -38,7 +38,8 @@ const (
 
 	// bankCheckInterval is the relay's own limit on asking the bank about
 	// account tokens: one call per 5 s for the whole relay, so tokens
-	// nobody holds cannot make the relay call the bank often.
+	// nobody holds cannot make the relay call the bank often. A token the
+	// bank accepted lately does not wait for it (knownFor).
 	bankCheckInterval = 5 * time.Second
 	// bankCheckTimeout bounds one call; the caller waits for it.
 	bankCheckTimeout = 5 * time.Second
@@ -46,8 +47,19 @@ const (
 	// kept, by the token's SHA-256.
 	acceptedFor = 10 * time.Minute
 	refusedFor  = time.Minute
+	// profileFor is how long the bank's client-info of an accepted token
+	// is kept: the bank allows one call per 60 s.
+	profileFor = time.Minute
+	// maxBankWait bounds how long the relay does not ask the bank about a
+	// token after an answer the bank could not give, whatever Retry-After
+	// the bank sent.
+	maxBankWait = 5 * time.Minute
 	// maxCheckCache bounds the answers kept.
 	maxCheckCache = 1024
+	// knownFor is how long a token the bank accepted is remembered, and
+	// maxKnownTokens how many are; past it the oldest is forgotten.
+	knownFor       = 24 * time.Hour
+	maxKnownTokens = 1024
 )
 
 // credKind is who sent a request.
@@ -59,13 +71,28 @@ const (
 	credAccount
 )
 
-// credential is an accepted X-Token: the kind, and for a relay key a
-// snapshot of it.
+// credential is an accepted X-Token: the kind, for a relay key a snapshot
+// of it, and for the account's token the bank's client-info when the
+// request is for it.
 type credential struct {
-	profile []byte
 	kind    credKind
 	key     KeyInfo
+	profile []byte
 }
+
+// LogValue implements [slog.LogValuer]: what the key may show, and
+// whether there is a profile, which is personal data.
+func (c credential) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("kind", int(c.kind)),
+		slog.Any("key", c.key),
+		slog.Bool("profile", c.profile != nil),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [credential.LogValue] gives slog.
+func (c credential) Format(s fmt.State, verb rune) { redact.Format(s, verb, c.LogValue()) }
 
 // manages reports whether c may manage keys: the account and the admin.
 func (c credential) manages() bool { return c.kind == credAdmin || c.kind == credAccount }
@@ -76,10 +103,14 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // accepts it when the answer's clientId is ClientID. It never stores or
 // logs the value: the answer is kept by the value's SHA-256, 10 minutes
 // for a token accepted and 1 minute for one refused. It asks the bank at
-// most once per 5 s. Only 401 and 403 from the bank refuse a token; when
+// most once per 5 s; a token the bank accepted in the last 24 hours, which
+// the relay remembers in memory by its SHA-256, does not wait for that
+// interval until the bank refuses it. Only 401 and 403 from the bank refuse a token; when
 // the relay may not ask yet, or the bank gives any other answer or none,
-// the request gets 503 BANK_UNAVAILABLE with Retry-After, never 403, and
-// nothing is kept.
+// the request gets 503 BANK_UNAVAILABLE with Retry-After, never 403. After
+// such an answer the relay does not ask about the same token again for as
+// long as the bank's Retry-After says, from 5 s to 5 minutes. The bank's
+// answer itself is kept in memory for 60 s, for GET /personal/client-info.
 //
 // [AccountCheck.LogValue] and [AccountCheck.Format] mask the ClientID.
 type AccountCheck struct {
@@ -130,8 +161,11 @@ var (
 
 // authenticate recognizes the X-Token of req, in the order of relay/1: a
 // relay key, the admin secret, the account's token. A failure counts
-// toward the client address's limit; an address over it gets 429 before
-// its credential is looked at.
+// toward the client address's limit. An address over it still gets in
+// with a valid relay key, checked in memory as always, so a program does
+// not lose its relay because others share its address; anything else
+// from it gets 429 before it is looked at, without a bank call and
+// without counting.
 func (a *api) authenticate(req *http.Request) (credential, *apiError) {
 	values := req.Header.Values(tokenHeader)
 	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
@@ -139,21 +173,28 @@ func (a *api) authenticate(req *http.Request) (credential, *apiError) {
 	}
 	slot, wait, ok := a.failures.begin(a.clientKey(req), time.Now())
 	if !ok {
+		if len(values) == 1 {
+			if id, isKey := parseKey(values[0]); isKey {
+				if info, valid := a.checkKey(id, values[0], time.Now()); valid {
+					return credential{kind: credKey, key: info}, nil
+				}
+			}
+		}
+
 		return credential{}, &apiError{
 			status: http.StatusTooManyRequests, code: "RATE_LIMITED",
 			text: "too many failed credentials; try again later", retryAfter: wait,
 		}
 	}
-	cred, aerr := a.identify(req.Context(), values, req.URL.Path == "/personal/client-info")
+	cred, aerr := a.recognize(req.Context(), values, req.URL.Path == pathClientInfo)
 	a.failures.end(slot, aerr == errForbidden, time.Now())
 
 	return cred, aerr
 }
 
-func (a *api) recognize(ctx context.Context, values []string) (credential, *apiError) {
-	return a.identify(ctx, values, false)
-}
-func (a *api) identify(ctx context.Context, values []string, profile bool) (credential, *apiError) {
+// recognize tells whose credential values holds. With profile, the
+// account's token comes with the bank's client-info.
+func (a *api) recognize(ctx context.Context, values []string, profile bool) (credential, *apiError) {
 	if len(values) != 1 {
 		return credential{}, errForbidden
 	}
@@ -175,9 +216,9 @@ func (a *api) identify(ctx context.Context, values []string, profile bool) (cred
 		}
 	}
 	if a.check != nil {
-		switch result, wait := a.check.check(ctx, v, a.report, profile); result.outcome {
+		switch answer, wait := a.check.check(ctx, v, profile, a.report); answer.outcome {
 		case checkAccepted:
-			return credential{kind: credAccount, profile: result.profile}, nil
+			return credential{kind: credAccount, profile: answer.profile}, nil
 		case checkUnavailable:
 			return credential{}, &apiError{
 				status: http.StatusServiceUnavailable, code: "BANK_UNAVAILABLE",
@@ -438,19 +479,92 @@ type accountCheck struct {
 	// its answer in the cache.
 	locks keylock.Map
 
-	mu       sync.Mutex
-	cache    map[[sha256.Size]byte]cachedCheck
+	mu sync.Mutex
+	// cache is nil once stop has been called.
+	cache map[[sha256.Size]byte]cachedCheck
+	// timers counts the timers in cache that have not run to their end.
 	timers   sync.WaitGroup
 	lastCall time.Time
+	// known are the tokens the bank accepted lately: a check of one does
+	// not wait for the relay-wide interval, nor use it.
+	known knownTokens
+}
+
+// knownTokens remembers, in memory only, the SHA-256 of tokens the bank
+// accepted. The zero value is ready to use.
+type knownTokens struct {
+	byDigest map[[sha256.Size]byte]*list.Element
+	// byAge holds knownToken values, the oldest first.
+	byAge list.List
+}
+
+type knownToken struct {
+	digest [sha256.Size]byte
+	until  time.Time
+}
+
+// add remembers digest for knownFor, as the newest.
+func (k *knownTokens) add(digest [sha256.Size]byte, now time.Time) {
+	k.remove(digest)
+	if k.byDigest == nil {
+		k.byDigest = make(map[[sha256.Size]byte]*list.Element)
+	}
+	if len(k.byDigest) >= maxKnownTokens {
+		if oldest, ok := k.byAge.Front().Value.(knownToken); ok {
+			k.remove(oldest.digest)
+		}
+	}
+	k.byDigest[digest] = k.byAge.PushBack(knownToken{digest: digest, until: now.Add(knownFor)})
+}
+
+func (k *knownTokens) remove(digest [sha256.Size]byte) {
+	if e := k.byDigest[digest]; e != nil {
+		k.byAge.Remove(e)
+		delete(k.byDigest, digest)
+	}
+}
+
+// has reports whether digest is remembered, and forgets it once its time
+// is over.
+func (k *knownTokens) has(digest [sha256.Size]byte, now time.Time) bool {
+	e := k.byDigest[digest]
+	if e == nil {
+		return false
+	}
+	if t, ok := e.Value.(knownToken); !ok || !now.Before(t.until) {
+		k.remove(digest)
+
+		return false
+	}
+
+	return true
 }
 
 type cachedCheck struct {
-	profile    []byte
-	timer      *time.Timer
-	freshUntil time.Time
-	outcome    checkOutcome
-	until      time.Time
+	outcome checkOutcome
+	until   time.Time
+	// profile is the bank's client-info of an accepted token, for
+	// profileFor; expiry then clears it, also when nobody asks again:
+	// it is personal data.
+	profile []byte
+	expiry  *time.Timer
+	// profileAfter is when the bank may be asked again for the profile of
+	// a token still accepted, after an answer it could not give.
+	profileAfter time.Time
 }
+
+// LogValue implements [slog.LogValuer]: everything but the profile.
+func (e cachedCheck) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Int("outcome", int(e.outcome)),
+		slog.Time("until", e.until),
+		slog.Bool("profile", e.profile != nil),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [cachedCheck.LogValue] gives slog.
+func (e cachedCheck) Format(s fmt.State, verb rune) { redact.Format(s, verb, e.LogValue()) }
 
 func newAccountCheck(c *AccountCheck, o *owner) (*accountCheck, error) {
 	if c.ClientID == "" && o == nil {
@@ -466,74 +580,96 @@ func newAccountCheck(c *AccountCheck, o *owner) (*accountCheck, error) {
 	}, nil
 }
 
-// check tells whether v is the account's token. For checkUnavailable it
-// also returns how long to wait.
-func (c *accountCheck) check(ctx context.Context, v string, report func(error), profile bool) (cachedCheck, time.Duration) {
+// check tells whether v is the account's token, and with profile gets the
+// bank's client-info with it. For checkUnavailable it also returns how
+// long to wait.
+func (c *accountCheck) check(ctx context.Context, v string, profile bool, report func(error)) (cachedCheck, time.Duration) {
+	unavailable := cachedCheck{outcome: checkUnavailable}
 	digest := sha256.Sum256([]byte(v))
-	if o, ok := c.cached(digest, time.Now(), profile); ok {
-		return o, 0
+	if e, wait, ok := c.cached(digest, profile, time.Now()); ok {
+		return e, wait
 	}
 	unlock, err := c.locks.Lock(ctx, string(digest[:]))
 	if err != nil {
-		return cachedCheck{outcome: checkUnavailable}, bankCheckInterval
+		return unavailable, bankCheckInterval
 	}
 	defer unlock()
-	if o, ok := c.cached(digest, time.Now(), profile); ok {
-		return o, 0
+	if e, wait, ok := c.cached(digest, profile, time.Now()); ok {
+		return e, wait
 	}
 	want, ok := c.accountID(ctx, report)
 	if !ok {
-		return cachedCheck{outcome: checkUnavailable}, bankCheckInterval
+		return unavailable, bankCheckInterval
 	}
-	if wait := c.reserve(time.Now()); wait > 0 {
-		return cachedCheck{outcome: checkUnavailable}, wait
+	if wait := c.reserve(digest, time.Now()); wait > 0 {
+		return unavailable, wait
 	}
-	var o cachedCheck
-	outcome, wait := c.ask(ctx, v, want, report, &o.profile)
-	o.outcome = outcome
-	c.store(digest, o, time.Now())
+	var e cachedCheck
+	var wait time.Duration
+	e.outcome, e.profile, wait = c.ask(ctx, v, want, report)
+	c.store(digest, e, wait, time.Now())
 
-	return o, wait
+	return e, wait
 }
 
-func (c *accountCheck) cached(digest [sha256.Size]byte, now time.Time, profile bool) (cachedCheck, bool) {
+// cached returns the answer kept about a token, and for checkUnavailable
+// how long until the bank may be asked again. With profile, an accepted
+// token whose profile is gone is asked about again.
+func (c *accountCheck) cached(digest [sha256.Size]byte, profile bool, now time.Time) (cachedCheck, time.Duration, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.cache[digest]
 	if !ok {
-		return cachedCheck{}, false
+		return cachedCheck{}, 0, false
 	}
 	if !now.Before(e.until) {
-		delete(c.cache, digest)
+		c.forget(digest)
 
-		return cachedCheck{}, false
+		return cachedCheck{}, 0, false
 	}
-
-	if e.outcome == checkAccepted && !now.Before(e.freshUntil) {
-		e.profile = nil
-		c.cache[digest] = e
-		if profile {
-			return cachedCheck{}, false
+	if e.outcome == checkUnavailable {
+		return e, e.until.Sub(now), true
+	}
+	if profile && e.outcome == checkAccepted && e.profile == nil {
+		if wait := e.profileAfter.Sub(now); wait > 0 {
+			return cachedCheck{outcome: checkUnavailable}, wait, true
 		}
+
+		return cachedCheck{}, 0, false
 	}
-	return e, true
+
+	return e, 0, true
+}
+
+// forget removes the answer kept about a token; c.mu is held.
+func (c *accountCheck) forget(digest [sha256.Size]byte) {
+	if t := c.cache[digest].expiry; t != nil && t.Stop() {
+		c.timers.Done()
+	}
+	delete(c.cache, digest)
 }
 
 // store keeps an answer about a token. An answer that the bank could not
-// give is never kept: the next request asks again.
-func (c *accountCheck) store(digest [sha256.Size]byte, o cachedCheck, now time.Time) {
-	if o.outcome != checkAccepted && o.outcome != checkRefused {
-		return
-	}
+// give is kept for wait only, and changes nothing in what is known about
+// the token: one accepted before stays accepted.
+func (c *accountCheck) store(digest [sha256.Size]byte, e cachedCheck, wait time.Duration, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.cache == nil {
 		return
 	}
+	if old, ok := c.cache[digest]; ok && e.outcome == checkUnavailable &&
+		old.outcome == checkAccepted && now.Before(old.until) {
+		old.profileAfter = now.Add(wait)
+		c.cache[digest] = old
+
+		return
+	}
+	c.forget(digest)
 	if len(c.cache) >= maxCheckCache {
-		for k, e := range c.cache {
-			if !now.Before(e.until) {
-				delete(c.cache, k)
+		for k, old := range c.cache {
+			if !now.Before(old.until) {
+				c.forget(k)
 			}
 		}
 	}
@@ -541,43 +677,46 @@ func (c *accountCheck) store(digest [sha256.Size]byte, o cachedCheck, now time.T
 		// Still full of live answers: drop any one. Each answer took a
 		// bank call, at most one per 5 s, so this is rare.
 		for k := range c.cache {
-			delete(c.cache, k)
+			c.forget(k)
 
 			break
 		}
 	}
-	ttl := refusedFor
-	if o.outcome == checkAccepted {
+	ttl := wait
+	switch e.outcome {
+	case checkAccepted:
 		ttl = acceptedFor
+		c.known.add(digest, now)
+	case checkRefused:
+		ttl = refusedFor
+		c.known.remove(digest)
+	case checkUnavailable:
 	}
-	o.until = now.Add(ttl)
-	o.freshUntil = now.Add(time.Minute)
-	if o.profile != nil {
-		// Discard personal data even if the token is never presented again.
-		// Capture only the deadline, never the profile or token.
-		until := o.freshUntil
+	e.until = now.Add(ttl)
+	if e.profile != nil {
 		c.timers.Add(1)
-		o.timer = time.AfterFunc(time.Until(until), func() {
+		var timer *time.Timer
+		timer = time.AfterFunc(profileFor, func() {
 			defer c.timers.Done()
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			if entry, ok := c.cache[digest]; ok && entry.freshUntil.Equal(until) {
-				entry.profile = nil
-				entry.timer = nil
-				c.cache[digest] = entry
+			// Unless a later answer took its place.
+			if kept, ok := c.cache[digest]; ok && kept.expiry == timer {
+				kept.profile, kept.expiry = nil, nil
+				c.cache[digest] = kept
 			}
 		})
+		e.expiry = timer
 	}
-	c.cache[digest] = o
+	c.cache[digest] = e
 }
 
-// stop drops cached profiles and joins expiry callbacks before Shutdown returns.
+// stop drops the answers kept, and waits for a timer callback in
+// progress. Nothing is kept from then on.
 func (c *accountCheck) stop() {
 	c.mu.Lock()
-	for _, entry := range c.cache {
-		if entry.timer != nil && entry.timer.Stop() {
-			c.timers.Done()
-		}
+	for digest := range c.cache {
+		c.forget(digest)
 	}
 	c.cache = nil
 	c.mu.Unlock()
@@ -585,10 +724,17 @@ func (c *accountCheck) stop() {
 }
 
 // reserve takes the relay's next bank call, or returns how long until it
-// may.
-func (c *accountCheck) reserve(now time.Time) time.Duration {
+// may. A token the bank accepted lately needs no turn, so tokens nobody
+// holds do not keep the owner waiting. How often the bank is asked about
+// it is limited by its lock and by the answer kept in cache: acceptedFor
+// when accepted, at least bankCheckInterval when the bank could not
+// answer.
+func (c *accountCheck) reserve(digest [sha256.Size]byte, now time.Time) time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.known.has(digest, now) {
+		return 0
+	}
 	if !c.lastCall.IsZero() {
 		if wait := c.lastCall.Add(bankCheckInterval).Sub(now); wait > 0 {
 			return wait
@@ -625,13 +771,13 @@ func (c *accountCheck) accountID(ctx context.Context, report func(error)) (strin
 }
 
 // ask calls the bank's client-info with v as the token, and accepts it
-// when the answer's clientId is want.
-func (c *accountCheck) ask(ctx context.Context, v, want string, report func(error), profile *[]byte) (checkOutcome, time.Duration) {
+// when the answer's clientId is want; it then returns the answer too.
+func (c *accountCheck) ask(ctx context.Context, v, want string, report func(error)) (checkOutcome, []byte, time.Duration) {
 	ctx, cancel := context.WithTimeout(noretry.With(ctx), bankCheckTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {
-		return checkUnavailable, bankCheckInterval
+		return checkUnavailable, nil, bankCheckInterval
 	}
 	req.Header.Set(tokenHeader, v)
 	var body []byte
@@ -645,28 +791,27 @@ func (c *accountCheck) ask(ctx context.Context, v, want string, report func(erro
 		// nothing about the token.
 		s := apiErr.StatusCode
 		if s == http.StatusUnauthorized || s == http.StatusForbidden {
-			return checkRefused, 0
+			return checkRefused, nil, 0
 		}
 		report(fmt.Errorf("relay: the bank could not check an account token: HTTP %d", s))
 
-		return checkUnavailable, max(apiErr.RetryAfter, bankCheckInterval)
+		return checkUnavailable, nil, min(max(apiErr.RetryAfter, bankCheckInterval), maxBankWait)
 	default:
 		// The error is not reported as it is: it may hold the request.
 		report(errors.New("relay: the bank could not be reached to check an account token"))
 
-		return checkUnavailable, bankCheckInterval
+		return checkUnavailable, nil, bankCheckInterval
 	}
 	root, ok := eventjson.Read(body)
 	id, isString := eventjson.Once(root, "clientId").(string)
 	if !ok || !isString {
 		report(errors.New("relay: the bank's client-info answer has no clientId"))
 
-		return checkUnavailable, bankCheckInterval
+		return checkUnavailable, nil, bankCheckInterval
 	}
 	if subtle.ConstantTimeCompare([]byte(id), []byte(want)) == 1 {
-		*profile = body
-		return checkAccepted, 0
+		return checkAccepted, body, 0
 	}
 
-	return checkRefused, 0
+	return checkRefused, nil, 0
 }

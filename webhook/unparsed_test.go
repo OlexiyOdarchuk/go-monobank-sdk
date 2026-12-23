@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +54,8 @@ func TestUnparsedReason(t *testing.T) {
 		item(`"amount":5,"amount":"x"`): "data.statementItem.amount: expected an integer, got a string",
 		// The first broken field in the order of the SDK's fields.
 		item(`"balance":"x","amount":"y"`): "data.statementItem.amount: expected an integer, got a string",
+		// A null time is read as unset, so it is not the broken field.
+		item(`"time":null,"amount":"y"`): "data.statementItem.amount: expected an integer, got a string",
 	} {
 		_, err := Parse([]byte(body))
 		require.Error(t, err, body)
@@ -296,23 +300,10 @@ func TestKnownKeysAreTheSDKsJSONNames(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, want, knownKeys())
+	assert.Equal(t, slices.Sorted(maps.Keys(want)), knownKeys().List())
 
-	// collectKeys follows plain struct fields only. A nested type with JSON
-	// names behind a pointer, slice, array or map would have its keys shown
-	// as "?"; fail so that it is added on purpose.
-	for _, typ := range []reflect.Type{reflect.TypeFor[Response](), reflect.TypeFor[Data](), reflect.TypeFor[bank.Transaction]()} {
-		for _, f := range reflect.VisibleFields(typ) {
-			elem, wrapped := f.Type, false
-			for elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Slice || elem.Kind() == reflect.Array ||
-				elem.Kind() == reflect.Map {
-				elem, wrapped = elem.Elem(), true
-			}
-			assert.False(t, wrapped && descends(elem),
-				"%s.%s holds %s with JSON names behind a %s: extend the key set and collectKeys for it on purpose",
-				typ.Name(), f.Name, elem, f.Type.Kind())
-		}
-	}
+	// internal/undoc follows pointers, slices, arrays and maps, so a nested
+	// type added behind one is covered too; its tests check that.
 	for _, k := range []string{"statementItem", "counterIban", "originalMcc", "type", "data", "account"} {
 		assert.True(t, knownKey(k), k)
 		assert.True(t, knownKey(strings.ToUpper(k)), k)
@@ -377,6 +368,27 @@ func TestHandler_Unparsed(t *testing.T) {
 		require.NotNil(t, got)
 		assert.Equal(t, broken, string(got.Body))
 		assert.Equal(t, "data.statementItem.amount: expected an integer, got a string", got.Reason)
+	})
+
+	t.Run("a null time is read, not unparsed", func(t *testing.T) {
+		var got *Response
+		h := newRelayHandler(t, Options{
+			OnUnparsed: func(context.Context, *Unparsed) error {
+				t.Error("OnUnparsed called")
+
+				return nil
+			},
+			OnEvent: func(_ context.Context, r *Response) error {
+				got = r
+
+				return nil
+			},
+		})
+		body := `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"tx","time":null,"amount":-100}}}`
+		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, body)))
+		require.NotNil(t, got)
+		assert.Equal(t, "tx", got.Data.Transaction.ID)
+		assert.True(t, got.Data.Transaction.Time.IsZero())
 	})
 
 	t.Run("the callback fails", func(t *testing.T) {

@@ -49,6 +49,7 @@ var userAgent = sync.OnceValue(func() string {
 
 // forward is one event to forward, shared by the targets that get it.
 type forward struct {
+	// event is body as the filters read it.
 	event event
 	body  []byte
 	sign  string
@@ -66,19 +67,28 @@ type job struct {
 
 // target is a destination with its queue.
 type target struct {
-	client *http.Client // nil for trusted targets from code
+	id string
+	// client is for targets registered over HTTP and adopted ones: it
+	// checks the address of every connection. nil for targets from code.
+	client *http.Client
 	url    string
 	host   string
 	filter Filter
 	match  func(*webhook.Response) bool
 
-	mu                        sync.Mutex
-	retired, paused           bool
-	lastSuccess, failingSince time.Time
-	waiting                   []*job // oldest first
-	inFlight                  int
-	delivered                 uint64
-	dropped                   uint64
+	mu sync.Mutex
+	// removed and paused keep an event chosen just before the change out
+	// of the queue.
+	removed   bool
+	paused    bool
+	waiting   []*job // oldest first
+	inFlight  int
+	delivered uint64
+	dropped   uint64
+	// lastSuccess is when a delivery last succeeded, and failingSince when
+	// the first one after it failed; zero for never.
+	lastSuccess  time.Time
+	failingSince time.Time
 	// running is whether the target's worker goroutine is alive.
 	running bool
 	// wake tells the worker that something changed: a new job, an
@@ -111,8 +121,9 @@ func (t *target) push(j *job) bool {
 // enqueue queues j for t and starts t's worker if it is not running.
 func (r *Relay) enqueue(t *target, j *job) {
 	t.mu.Lock()
-	if t.retired || t.paused {
+	if t.removed || t.paused {
 		t.mu.Unlock()
+
 		return
 	}
 	dropped := t.push(j)
@@ -238,15 +249,14 @@ func earliest(waiting []*job) time.Time {
 // attempt makes one attempt of j and records what came of it.
 func (r *Relay) attempt(t *target, j *job) {
 	defer r.wg.Done()
-	if r.api != nil {
-		if !r.accepts(t, &j.fwd.event) {
-			t.mu.Lock()
-			t.inFlight--
-			t.dropped++
-			t.mu.Unlock()
-			t.signal()
-			return
-		}
+	if !r.stillGets(t, &j.fwd.event) {
+		t.mu.Lock()
+		t.inFlight--
+		t.dropped++
+		t.mu.Unlock()
+		t.signal()
+
+		return
 	}
 	j.attempts++
 	o := r.send(r.ctx, t, j.fwd)
@@ -259,24 +269,14 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	t.mu.Lock()
 	t.inFlight--
 	var report error
-	var remove, transition bool
-	if r.api != nil {
-		wasFailing := !t.failingSince.IsZero()
-		now := time.Now()
-		if o.kind == delivered {
-			t.lastSuccess = now
-			t.failingSince = time.Time{}
-		} else if t.failingSince.IsZero() {
-			t.failingSince = now
-		} else {
-			remove = t.client != nil && now.Sub(t.failingSince) > r.api.failureTTL
-		}
-		transition = t.client != nil && wasFailing == t.failingSince.IsZero()
-	}
+	registered := r.api != nil && t.client != nil
+	// An attempt that Shutdown cancelled says nothing about the target.
+	healthChanged := (o.kind == delivered || r.ctx.Err() == nil) && t.noteHealth(o.kind == delivered, time.Now())
+	remove := registered && t.failingLongerThan(r.api.failureTTL, time.Now())
 	switch {
 	case o.kind == delivered:
 		t.delivered++
-	case t.retired || t.paused:
+	case t.removed || t.paused:
 		t.dropped++
 	case o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil:
 		j.notBefore = time.Now().Add(retryDelays[j.attempts-1])
@@ -290,21 +290,42 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	}
 	t.mu.Unlock()
 	t.signal()
-	if remove {
-		r.removeFailing(t)
-	} else if transition && r.api.stateFile != "" {
-		// A restart must remember the first failure and a later recovery.
-		a := r.api
-		a.mu.Lock()
-		gen := a.changed()
-		a.mu.Unlock()
-		if err := a.commit(gen, func() {}); err != nil {
-			r.reportError(err)
-		}
-	}
 	if report != nil {
 		r.reportError(report)
 	}
+	switch {
+	case remove:
+		r.removeFailing(t)
+	case registered && healthChanged:
+		r.saveHealth()
+	}
+}
+
+// noteHealth records what an attempt says about the target, and reports
+// whether it began to fail or stopped failing. t.mu is held.
+func (t *target) noteHealth(ok bool, now time.Time) bool {
+	was := t.failingSince.IsZero()
+	switch {
+	case ok:
+		t.lastSuccess, t.failingSince = now, time.Time{}
+	case was:
+		t.failingSince = now
+	}
+
+	return t.failingSince.IsZero() != was
+}
+
+// failingLongerThan reports whether every attempt of the last d failed.
+// t.mu is held.
+func (t *target) failingLongerThan(d time.Duration, now time.Time) bool {
+	return !t.failingSince.IsZero() && now.Sub(t.failingSince) > d
+}
+
+func (t *target) failedFor(d time.Duration, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.failingLongerThan(d, now)
 }
 
 type outcomeKind int
@@ -377,9 +398,9 @@ func (r *Relay) post(ctx context.Context, t *target, f *forward) outcome {
 	if f.keyID != "" {
 		req.Header["X-Key-Id"] = []string{f.keyID}
 	}
-	client := t.client
-	if client == nil {
-		client = r.client
+	client := r.client
+	if t.client != nil {
+		client = t.client
 	}
 	resp, err := client.Do(req)
 	if err != nil {

@@ -13,7 +13,8 @@ import (
 // maskedPackages are the packages whose types hold secrets or personal
 // data.
 var maskedPackages = []string{
-	"auth", "bank", "business", "acquiring", "openbanking", "installment", "corporate", "webhook",
+	"auth", "bank", "business", "acquiring", "openbanking", "installment", "corporate", "webhook", "webhook/relay",
+	"internal/undoc", "undocumented",
 }
 
 type pkgTypes struct {

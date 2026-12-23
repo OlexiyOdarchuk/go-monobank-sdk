@@ -42,9 +42,10 @@ var (
 	// ErrInvalidTarget indicates a target whose URL or filter cannot be
 	// used. The error names the target by its index, never by its URL.
 	ErrInvalidTarget = errors.New("relay: invalid target")
-	// ErrInvalidAccounts indicates targets with no way to tell whose
-	// events they get (none of Options.Owner, Options.Accounts and
-	// Options.AnyAccount), or an empty id in Options.Accounts.
+	// ErrInvalidAccounts indicates targets, or an HTTP API to register
+	// them with, and no way to tell whose events they get (none of
+	// Options.Owner, Options.Accounts and Options.AnyAccount), or an empty
+	// id in Options.Accounts.
 	ErrInvalidAccounts = errors.New("relay: invalid accounts")
 )
 
@@ -178,8 +179,9 @@ func apiAttr(o *APIOptions) slog.Attr {
 // gives slog.
 func (o Options) Format(s fmt.State, verb rune) { redact.Format(s, verb, o.LogValue()) }
 
-// Relay forwards verified events to configured and registered targets. Set it as
-// [webhook.Options.Relay]; it implements [webhook.Relay]. Build it with
+// Relay forwards verified events to the targets from [Options.Targets] and
+// those registered over its HTTP API. Set it as [webhook.Options.Relay];
+// it implements [webhook.Relay]. Build it with
 // [New]; it is safe for concurrent use and may serve several handlers.
 //
 // [Relay.LogValue] and [Relay.Format] show the targets' hosts and
@@ -228,8 +230,8 @@ type Relay struct {
 // absolute URL with a host, has user information or a fragment, or is
 // plain http to another host without AllowInsecure, and for a filter
 // that does not pass [Filter.Validate]; and with [ErrInvalidAccounts]
-// when there are targets but none of Owner, Accounts and AnyAccount, or
-// an id in Accounts is empty; with [ErrInvalidAPIOptions] for API
+// when there are targets, or an API to register them with, but none of
+// Owner, Accounts and AnyAccount, or an id in Accounts is empty; with [ErrInvalidAPIOptions] for API
 // options it refuses, and with an error of the state file when the file
 // exists but cannot be read.
 func New(opts Options) (*Relay, error) {
@@ -239,9 +241,16 @@ func New(opts Options) (*Relay, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w %d: %w", ErrInvalidTarget, i, err)
 		}
+		n := 0
+		for _, before := range targets[:i] {
+			if before.url == parsed.url {
+				n++
+			}
+		}
+		parsed.id = staticTargetID(parsed.url, n)
 		targets[i] = parsed
 	}
-	accounts, err := newAccounts(&opts, len(targets) > 0)
+	accounts, err := newAccounts(&opts, len(targets) > 0 || opts.API != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -260,18 +269,11 @@ func New(opts Options) (*Relay, error) {
 	}
 	r.send = r.post
 	if opts.API != nil {
-		a, err := newAPI(opts.API, apiOwner(&opts, accounts), r.reportError)
+		a, err := newAPI(opts.API, apiOwner(&opts, accounts), targets, r.reportError)
 		if err != nil {
 			cancel()
 
 			return nil, err
-		}
-		if len(targets)+len(a.targets) > a.maxTargets {
-			cancel()
-			return nil, fmt.Errorf("%w: too many targets", ErrInvalidAPIOptions)
-		}
-		for _, t := range targets {
-			a.targets = append(a.targets, register(t, "static", false))
 		}
 		r.api = a
 	}
@@ -433,10 +435,7 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 // sent it) through, and whose Match, if any, lets parsed through.
 func (r *Relay) wanted(e *event, parsed *webhook.Response) []*target {
 	var out []*target
-	for _, t := range r.activeTargets() {
-		if !r.accepts(t, e) {
-			continue
-		}
+	for _, t := range r.matching(e) {
 		// Match reads transactions the SDK could parse; other events go
 		// only to filters.
 		if t.match != nil &&
@@ -547,8 +546,9 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 		}
 	}
 	defer func() { <-r.shutdownSem }()
-	for _, t := range r.activeTargets() {
-		t.signal()
+	// Also those of an expired key: their workers have to end too.
+	for _, g := range r.registrations(false) {
+		g.target.signal()
 	}
 
 	done := make(chan struct{})
@@ -571,11 +571,12 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 		if r.api.check != nil {
 			r.api.check.stop()
 		}
-		r.api.public.CloseIdleConnections()
-		r.api.privileged.CloseIdleConnections()
+		r.api.strictClient.CloseIdleConnections()
+		r.api.privilegedClient.CloseIdleConnections()
 	}
 
-	for _, t := range r.activeTargets() {
+	for _, g := range r.registrations(false) {
+		t := g.target
 		t.mu.Lock()
 		lost := len(t.waiting)
 		t.waiting = nil
@@ -592,6 +593,13 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 
 // TargetStatus is how a target is doing, from [Relay.Targets].
 type TargetStatus struct {
+	// ID is the target's id, as /relay/v1/targets shows it. For a target
+	// from Options.Targets it is the same after a restart.
+	ID string
+	// Owner is who registered the target: the id of a relay key,
+	// "account", "admin", "adopted" (by AdoptExisting), or "static" (from
+	// Options.Targets).
+	Owner string
 	// Host is the target's host, never its path or query, which may be
 	// secret.
 	Host string
@@ -608,13 +616,17 @@ type TargetStatus struct {
 	Dropped uint64
 }
 
-// Targets returns how each target is doing, in registration order.
+// Targets returns how each target is doing: those of Options.Targets in
+// their order, then those registered over HTTP and adopted.
 func (r *Relay) Targets() []TargetStatus {
-	ts := r.activeTargets()
-	out := make([]TargetStatus, len(ts))
-	for i, t := range ts {
+	gs := r.registrations(true)
+	out := make([]TargetStatus, len(gs))
+	for i, g := range gs {
+		t := g.target
 		t.mu.Lock()
 		out[i] = TargetStatus{
+			ID:        t.id,
+			Owner:     g.owner,
 			Host:      t.host,
 			Queued:    len(t.waiting),
 			InFlight:  t.inFlight,
@@ -637,6 +649,8 @@ func (r *Relay) LogValue() slog.Value {
 	targets := make([]slog.Attr, len(status))
 	for i, s := range status {
 		targets[i] = slog.Group(strconv.Itoa(i),
+			slog.String("id", s.ID),
+			slog.String("owner", s.Owner),
 			slog.String("host", s.Host),
 			slog.Int("queued", s.Queued),
 			slog.Int("inFlight", s.InFlight),

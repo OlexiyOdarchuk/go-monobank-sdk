@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -22,19 +25,12 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
-const hookPath = "/personal/webhook"
-const targetsPath = "/relay/v1/targets"
-const profilePath = "/personal/client-info"
 const hookBody = `{"webHookUrl":"https://tickets.example/hook"}`
-
-type targetTransport func(*http.Request) (*http.Response, error)
-
-func (f targetTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func fakeTargets(t *testing.T, r *Relay) *atomic.Int32 {
 	t.Helper()
 	var gets atomic.Int32
-	c := &http.Client{Transport: targetTransport(func(req *http.Request) (*http.Response, error) {
+	c := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		assert.Empty(t, req.Header.Get("X-Token"))
 		assert.Equal(t, "GET", req.Method)
 		gets.Add(1)
@@ -43,8 +39,8 @@ func fakeTargets(t *testing.T, r *Relay) *atomic.Int32 {
 		}
 		return answer(200, "", nil), nil
 	})}
-	r.api.public = c
-	r.api.privileged = c
+	r.api.strictClient = c
+	r.api.privilegedClient = c
 	return &gets
 }
 
@@ -81,7 +77,7 @@ func TestTargetSlots(t *testing.T) {
 	h := r.APIHandler()
 	key := issueForTarget(t, r, 2)
 	other := issueForTarget(t, r, 1)
-	post := func(body string) *httptest.ResponseRecorder { return call(t, h, "POST", hookPath, key, body) }
+	post := func(body string) *httptest.ResponseRecorder { return call(t, h, "POST", pathWebhook, key, body) }
 	for _, tc := range []struct{ body, code string }{
 		{`{}`, "BAD_REQUEST"}, {`{"webHookUrl":"","webHookUrl":""}`, "BAD_REQUEST"},
 		{`{"webHookUrl":"http://private"}`, "TARGET_ADDRESS_FORBIDDEN"},
@@ -97,20 +93,20 @@ func TestTargetSlots(t *testing.T) {
 	assert.EqualValues(t, 2, gets.Load())
 	require.Equal(t, 200, post(`{"webHookUrl":"https://two.example/"}`).Code)
 	assert.Equal(t, "KEY_FULL", errCode(t, post(`{"webHookUrl":"https://three.example/"}`)))
-	assert.JSONEq(t, `{"targets":[]}`, call(t, h, "GET", targetsPath, other, "").Body.String())
-	rec := call(t, h, "GET", targetsPath, key, "")
+	assert.JSONEq(t, `{"targets":[]}`, call(t, h, "GET", pathTargets, other, "").Body.String())
+	rec := call(t, h, "GET", pathTargets, key, "")
 	var list struct{ Targets []targetAnswer }
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
 	require.Len(t, list.Targets, 2)
 	assert.Equal(t, Credit, list.Targets[0].Filter.Direction)
 	id := list.Targets[0].ID
 	require.Len(t, id, 16)
-	path := targetsPath + "/" + id
-	assert.Equal(t, 403, call(t, h, "POST", targetsPath, key, `{}`).Code)
+	path := pathTargets + "/" + id
+	assert.Equal(t, 403, call(t, h, "POST", pathTargets, key, `{}`).Code)
 	assert.Equal(t, 404, call(t, h, "DELETE", path, other, "").Code)
 	assert.Equal(t, 403, call(t, h, "PATCH", path, key, `{"filter":{"accounts":["other"]}}`).Code)
 	assert.Equal(t, 200, call(t, h, "PATCH", path, key, `{"paused":true}`).Code)
-	assert.Equal(t, 200, call(t, h, "DELETE", path, adminSecret, "").Code)
+	assert.Equal(t, 204, call(t, h, "DELETE", path, adminSecret, "").Code)
 	assert.Equal(t, 200, post(`{"webHookUrl":""}`).Code)
 	assert.Empty(t, r.Targets())
 }
@@ -120,14 +116,14 @@ func TestAccountSlotAndExtraTargets(t *testing.T) {
 	r := accountRelay(t, b, nil)
 	fakeTargets(t, r)
 	h := r.APIHandler()
-	require.Equal(t, 200, call(t, h, "POST", hookPath, ownerToken, hookBody).Code)
-	require.Equal(t, 200, call(t, h, "POST", targetsPath, ownerToken, `{"url":"https://extra.example/"}`).Code)
-	rec := call(t, h, "GET", profilePath, ownerToken, "")
+	require.Equal(t, 200, call(t, h, "POST", pathWebhook, ownerToken, hookBody).Code)
+	require.Equal(t, 200, call(t, h, "POST", pathTargets, ownerToken, `{"url":"https://extra.example/"}`).Code)
+	rec := call(t, h, "GET", pathClientInfo, ownerToken, "")
 	assert.JSONEq(t, `{"clientId":"`+ownerID+`","name":"Owner","webHookUrl":"https://tickets.example/hook","accounts":[]}`, rec.Body.String())
 	assert.EqualValues(t, 1, b.calls.Load())
-	require.Equal(t, 200, call(t, h, "POST", hookPath, ownerToken, `{"webHookUrl":""}`).Code)
+	require.Equal(t, 200, call(t, h, "POST", pathWebhook, ownerToken, `{"webHookUrl":""}`).Code)
 	assert.Len(t, r.Targets(), 1)
-	assert.NotContains(t, call(t, h, "GET", profilePath, adminSecret, "").Body.String(), ownerID)
+	assert.NotContains(t, call(t, h, "GET", pathClientInfo, adminSecret, "").Body.String(), ownerID)
 }
 
 func TestTargetPersistenceAndRollback(t *testing.T) {
@@ -135,13 +131,13 @@ func TestTargetPersistenceAndRollback(t *testing.T) {
 	r := newAPIRelay(t, opts)
 	fakeTargets(t, r)
 	key := issueForTarget(t, r, 1)
-	require.Equal(t, 200, call(t, r.APIHandler(), "POST", hookPath, key, hookBody).Code)
+	require.Equal(t, 200, call(t, r.APIHandler(), "POST", pathWebhook, key, hookBody).Code)
 	r = newAPIRelay(t, opts)
 	require.Len(t, r.Targets(), 1)
 	fakeTargets(t, r)
 	r.api.write = func(string, []byte) error { return errors.New("disk full") }
 	for _, path := range []string{"bad", "replacement"} {
-		rec := call(t, r.APIHandler(), "POST", hookPath, key, fmt.Sprintf(`{"webHookUrl":"https://two.example/%s"}`, path))
+		rec := call(t, r.APIHandler(), "POST", pathWebhook, key, fmt.Sprintf(`{"webHookUrl":"https://two.example/%s"}`, path))
 		assert.GreaterOrEqual(t, rec.Code, 400)
 		assert.Equal(t, "tickets.example", r.Targets()[0].Host)
 	}
@@ -158,7 +154,7 @@ func TestDynamicDelivery(t *testing.T) {
 		require.NoError(t, err)
 		var posts int
 		var body string
-		r.api.public = &http.Client{Transport: targetTransport(func(req *http.Request) (*http.Response, error) {
+		r.api.strictClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if req.Method == "GET" {
 				return answer(200, "", nil), nil
 			}
@@ -171,8 +167,8 @@ func TestDynamicDelivery(t *testing.T) {
 		})}
 		key := issueForTarget(t, r, 1)
 		h := r.APIHandler()
-		require.Equal(t, 200, call(t, h, "POST", hookPath, key, `{"webHookUrl":"https://tickets.example/hook","filter":{"direction":"credit"}}`).Code)
-		require.Equal(t, 200, call(t, h, "POST", hookPath, key, hookBody).Code)
+		require.Equal(t, 200, call(t, h, "POST", pathWebhook, key, `{"webHookUrl":"https://tickets.example/hook","filter":{"direction":"credit"}}`).Code)
+		require.Equal(t, 200, call(t, h, "POST", pathWebhook, key, hookBody).Code)
 		for i, s := range []string{stmt("other", "1", 10), stmt("jar", "2", -10), stmt("jar", "3", 1), stmt("jar", "4", 5)} {
 			if i == 3 {
 				time.Sleep(24*time.Hour + time.Second)
@@ -206,7 +202,7 @@ func TestAdoptExisting(t *testing.T) {
 	r := adminRelay(t)
 	fakeTargets(t, r)
 	b := &adoptionBank{url: "https://tickets.example/bad"}
-	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), failedCheck)
+	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), errCheckFailed)
 	assert.Empty(t, r.Targets())
 	b.url = "https://tickets.example/hook"
 	b.err = errors.New("bank refused")
@@ -227,11 +223,11 @@ func TestTargetRechecksKeyAfterValidation(t *testing.T) {
 	r := adminRelay(t)
 	key := issueForTarget(t, r, 1)
 	id, _ := parseKey(key)
-	r.api.public = &http.Client{Transport: targetTransport(func(*http.Request) (*http.Response, error) {
+	r.api.strictClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		require.NoError(t, r.RevokeKey(t.Context(), id))
 		return answer(200, "", nil), nil
 	})}
-	rec := call(t, r.APIHandler(), "POST", hookPath, key, hookBody)
+	rec := call(t, r.APIHandler(), "POST", pathWebhook, key, hookBody)
 	require.Equal(t, 403, rec.Code)
 	assert.Empty(t, r.Targets())
 }
@@ -246,7 +242,7 @@ func TestRetryRespectsTargetChanges(t *testing.T) {
 				key := issueForTarget(t, r, 1)
 				id, _ := parseKey(key)
 				h := r.APIHandler()
-				require.Equal(t, 200, call(t, h, "POST", hookPath, key, hookBody).Code)
+				require.Equal(t, 200, call(t, h, "POST", pathWebhook, key, hookBody).Code)
 				attempts := 0
 				r.send = func(context.Context, *target, *forward) outcome { attempts++; return outcome{kind: retry} }
 				require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "x", 1))))
@@ -254,7 +250,7 @@ func TestRetryRespectsTargetChanges(t *testing.T) {
 				require.Equal(t, 1, r.Targets()[0].Queued)
 				switch action {
 				case "pause":
-					path := targetsPath + "/" + r.api.targets[0].id
+					path := pathTargets + "/" + r.api.targets[0].target.id
 					require.Equal(t, 200, call(t, h, "PATCH", path, key, `{"paused":true}`).Code)
 					require.Zero(t, r.Targets()[0].Queued)
 					require.Equal(t, 200, call(t, h, "PATCH", path, key, `{"paused":false}`).Code)
@@ -284,11 +280,11 @@ func TestBankProfileHasShorterLifetimeThanAuthorization(t *testing.T) {
 		b := &fakeBank{}
 		r := accountRelay(t, b, nil)
 		h := r.APIHandler()
-		require.Equal(t, 200, call(t, h, "GET", profilePath, ownerToken, "").Code)
-		time.Sleep(time.Minute)
-		require.Equal(t, 200, call(t, h, "GET", targetsPath, ownerToken, "").Code)
+		require.Equal(t, 200, call(t, h, "GET", pathClientInfo, ownerToken, "").Code)
+		time.Sleep(profileFor + time.Second)
+		require.Equal(t, 200, call(t, h, "GET", pathTargets, ownerToken, "").Code)
 		assert.EqualValues(t, 1, b.calls.Load())
-		require.Equal(t, 200, call(t, h, "GET", profilePath, ownerToken, "").Code)
+		require.Equal(t, 200, call(t, h, "GET", pathClientInfo, ownerToken, "").Code)
 		assert.EqualValues(t, 2, b.calls.Load())
 	})
 }
@@ -298,7 +294,7 @@ func TestFailedGrantCannotWidenDelivery(t *testing.T) {
 	fakeTargets(t, r)
 	key := issueForTarget(t, r, 1)
 	id, _ := parseKey(key)
-	require.Equal(t, 200, call(t, r.APIHandler(), "POST", hookPath, key, hookBody).Code)
+	require.Equal(t, 200, call(t, r.APIHandler(), "POST", pathWebhook, key, hookBody).Code)
 	e := readEvent([]byte(stmt("other", "1", 10)))
 	entered, release := make(chan struct{}), make(chan struct{})
 	r.api.write = func(string, []byte) error { close(entered); <-release; return errState }
@@ -316,19 +312,19 @@ func TestReAdoptionValidatesAndRestoresSettings(t *testing.T) {
 	gets := fakeTargets(t, r)
 	b := &adoptionBank{url: "https://tickets.example/hook"}
 	require.NoError(t, r.AdoptExisting(t.Context(), b))
-	path := targetsPath + "/" + r.api.targets[0].id
+	path := pathTargets + "/" + r.api.targets[0].target.id
 	require.Equal(t, 200, call(t, r.APIHandler(), "PATCH", path, adminSecret, `{"paused":true,"filter":{"direction":"debit"}}`).Code)
 	b.url = "https://tickets.example/hook"
 	b.err = errors.New("bank refused")
 	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), b.err)
 	assert.True(t, r.api.targets[0].paused)
-	assert.Equal(t, Debit, r.api.targets[0].rule.Direction)
+	assert.Equal(t, Debit, r.api.targets[0].filter.Direction)
 	b.err = nil
 	require.NoError(t, r.AdoptExisting(t.Context(), b))
 	assert.EqualValues(t, 3, gets.Load())
 	require.Len(t, r.Targets(), 1)
 	assert.False(t, r.api.targets[0].paused)
-	assert.Equal(t, Filter{}, r.api.targets[0].rule)
+	assert.Equal(t, Filter{}, r.api.targets[0].filter)
 }
 
 func TestFailureAndRecoverySurviveRestart(t *testing.T) {
@@ -336,22 +332,23 @@ func TestFailureAndRecoverySurviveRestart(t *testing.T) {
 	r := newAPIRelay(t, opts)
 	fakeTargets(t, r)
 	key := issueForTarget(t, r, 1)
-	require.Equal(t, 200, call(t, r.APIHandler(), "POST", hookPath, key, hookBody).Code)
+	require.Equal(t, 200, call(t, r.APIHandler(), "POST", pathWebhook, key, hookBody).Code)
 	for _, kind := range []outcomeKind{refused, delivered} {
-		target := r.activeTargets()[0]
+		target := r.registrations(true)[0].target
 		target.inFlight = 1
 		r.finish(target, &job{attempts: 1}, outcome{kind: kind})
 		r = newAPIRelay(t, opts)
-		assert.Equal(t, kind == delivered, r.activeTargets()[0].failingSince.IsZero())
+		assert.Equal(t, kind == delivered, r.registrations(true)[0].target.failingSince.IsZero())
 	}
 }
 
 func TestIdleBankProfileExpires(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := accountRelay(t, &fakeBank{}, nil)
-		require.Equal(t, 200, call(t, r.APIHandler(), "GET", profilePath, ownerToken, "").Code)
+		require.Equal(t, 200, call(t, r.APIHandler(), "GET", pathClientInfo, ownerToken, "").Code)
 		time.Sleep(61 * time.Second)
 		synctest.Wait()
+		require.Len(t, r.api.check.cache, 1)
 		for _, entry := range r.api.check.cache {
 			assert.Nil(t, entry.profile)
 		}
@@ -378,10 +375,477 @@ func TestAdoptionWaitsAndRollbackRespectsAnAdminEdit(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		require.ErrorIs(t, r.AdoptExisting(ctx, &adoptionBank{}), context.Canceled)
-		path := targetsPath + "/" + r.api.targets[0].id
+		path := pathTargets + "/" + r.api.targets[0].target.id
 		require.Equal(t, 200, call(t, r.APIHandler(), "PATCH", path, adminSecret, `{"paused":true}`).Code)
 	}
 	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), b.err)
 	require.Len(t, r.api.targets, 1)
 	assert.True(t, r.api.targets[0].paused)
+}
+
+// heldKeyTarget is a relay with a state file and one key with one target,
+// and the writes of the file held.
+func heldKeyTarget(t *testing.T, slots int) (r *Relay, key, id string, w *heldWrites) {
+	t.Helper()
+	r = newAPIRelay(t, APIOptions{
+		AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json"),
+	})
+	fakeTargets(t, r)
+	key = issueForTarget(t, r, slots)
+	id, _ = parseKey(key)
+	require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, hookBody).Code)
+
+	return r, key, id, holdWrites(r)
+}
+
+// wantedHosts are the hosts that would get an event of the account "jar".
+func wantedHosts(r *Relay) []string {
+	e := readEvent([]byte(stmt("jar", "x", 5)))
+	hosts := []string{}
+	for _, t := range r.wanted(&e, nil) {
+		hosts = append(hosts, t.host)
+	}
+
+	return hosts
+}
+
+func TestTargetChangesAreSavedBeforeUse(t *testing.T) {
+	for name, tt := range map[string]struct {
+		method, path, body, token string
+		saved                     []string // who gets events once it is saved
+	}{
+		"register":      {http.MethodPost, pathWebhook, `{"webHookUrl":"https://two.example/"}`, "", []string{"tickets.example", "two.example"}},
+		"change filter": {http.MethodPost, pathWebhook, `{"webHookUrl":"https://tickets.example/hook","filter":{"direction":"debit"}}`, "", []string{}},
+		"pause":         {http.MethodPatch, pathTargets + "/", `{"paused":true}`, "", []string{}},
+		"remove":        {http.MethodDelete, pathTargets + "/", "", "", []string{}},
+		"clear":         {http.MethodPost, pathWebhook, `{"webHookUrl":""}`, "", []string{}},
+		"admin adds":    {http.MethodPost, pathTargets, `{"url":"https://two.example/"}`, adminSecret, []string{"tickets.example", "two.example"}},
+	} {
+		for _, result := range []error{nil, errState} {
+			t.Run(fmt.Sprintf("%s, write ends with %v", name, result), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					r, key, _, w := heldKeyTarget(t, 2)
+					path, token := tt.path, key
+					if strings.HasSuffix(path, "/") {
+						path += r.Targets()[0].ID
+					}
+					if tt.token != "" {
+						token = tt.token
+					}
+					var code int
+					var wg sync.WaitGroup
+					wg.Go(func() { code = call(t, r.APIHandler(), tt.method, path, token, tt.body).Code })
+					<-w.started
+					assert.Equal(t, []string{"tickets.example"}, wantedHosts(r), "nothing changes before it is saved")
+					w.results <- result
+					wg.Wait()
+					want := []string{"tickets.example"}
+					if result == nil {
+						want = tt.saved
+						assert.Less(t, code, 300)
+					} else {
+						assert.Equal(t, http.StatusInternalServerError, code)
+					}
+					assert.Equal(t, want, wantedHosts(r))
+					held(t, r)
+				})
+			})
+		}
+	}
+}
+
+func TestRevokingAKeyStopsItsTargetsAtOnce(t *testing.T) {
+	for _, result := range []error{nil, errState} {
+		t.Run(fmt.Sprintf("write ends with %v", result), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, _, id, w := heldKeyTarget(t, 1)
+				var err error
+				var wg sync.WaitGroup
+				wg.Go(func() { err = r.RevokeKey(t.Context(), id) })
+				<-w.started
+				assert.Empty(t, wantedHosts(r), "the target gets nothing while the file is written")
+				assert.Empty(t, r.Targets())
+				w.results <- result
+				wg.Wait()
+				require.ErrorIs(t, err, result)
+				held(t, r)
+				if result == nil {
+					assert.Empty(t, r.registrations(false))
+
+					return
+				}
+				assert.Equal(t, []string{"tickets.example"}, wantedHosts(r), "the key and its target are back")
+			})
+		})
+	}
+}
+
+// Whichever write saves the revocation, no target of the key is left.
+func TestRevocationDuringARegistration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, key, id, w := heldKeyTarget(t, 2)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://two.example/"}`)
+		})
+		<-w.started
+		wg.Go(func() { assert.NoError(t, r.RevokeKey(t.Context(), id)) })
+		synctest.Wait()
+		w.letGo()
+		wg.Wait()
+		assert.Empty(t, r.registrations(false))
+		assert.Empty(t, held(t, r))
+	})
+}
+
+func TestTargetsOfAnExpiredKeyLeaveTheFile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, id, w := heldKeyTarget(t, 1)
+		w.letGo()
+		_, err := r.UpdateKey(t.Context(), id, KeyUpdate{ExpiresAt: ptr(time.Now().Add(time.Second))})
+		require.NoError(t, err)
+		time.Sleep(2 * time.Second)
+		assert.Empty(t, wantedHosts(r))
+		_, err = r.IssueKey(t.Context(), KeyRequest{})
+		require.NoError(t, err)
+		assert.Len(t, held(t, r), 1)
+		assert.Empty(t, r.registrations(false))
+	})
+}
+
+// A target removed while the same URL waits to be registered again is
+// validated after all.
+func TestRegistrationIsValidatedIfItsTargetIsGone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, key, _, w := heldKeyTarget(t, 2)
+		gets := fakeTargets(t, r)
+		path := pathTargets + "/" + r.Targets()[0].ID
+		var wg sync.WaitGroup
+		wg.Go(func() { call(t, r.APIHandler(), http.MethodDelete, path, key, "") })
+		<-w.started
+		wg.Go(func() {
+			assert.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, hookBody).Code)
+		})
+		synctest.Wait()
+		assert.Zero(t, gets.Load())
+		w.letGo()
+		wg.Wait()
+		assert.EqualValues(t, 1, gets.Load())
+		assert.Len(t, r.Targets(), 1)
+		held(t, r)
+	})
+}
+
+func TestOverlappingTargetChangesKeepMemoryAndFileTheSame(t *testing.T) {
+	r, key, _, _ := heldKeyTarget(t, 3)
+	r.api.write = func(path string, data []byte) error {
+		time.Sleep(200 * time.Microsecond)
+		if rand.IntN(3) == 0 {
+			return errState
+		}
+
+		return writeFileAtomic(path, data)
+	}
+	h := r.APIHandler()
+	for range 20 {
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				url := fmt.Sprintf(`"https://t%d.example/"`, rand.IntN(5))
+				switch rand.IntN(5) {
+				case 0:
+					call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":""}`)
+				case 1:
+					call(t, h, http.MethodPost, pathTargets, adminSecret, `{"url":`+url+`}`)
+				case 2:
+					k, err := r.IssueKey(t.Context(), KeyRequest{})
+					if err == nil {
+						call(t, h, http.MethodPost, pathWebhook, k.Key.Reveal(), `{"webHookUrl":`+url+`}`)
+						_ = r.RevokeKey(t.Context(), k.Info.ID)
+					}
+				case 3:
+					if ts := r.Targets(); len(ts) > 0 {
+						call(t, h, http.MethodPatch, pathTargets+"/"+ts[0].ID, adminSecret, `{"paused":true}`)
+					}
+				default:
+					call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":`+url+`}`)
+				}
+			})
+		}
+		wg.Wait()
+		held(t, r)
+	}
+}
+
+func TestLimitsOfTargets(t *testing.T) {
+	r, err := New(Options{
+		AnyAccount: true, Targets: []Target{{URL: "https://static.example/"}},
+		API: &APIOptions{IngressURL: "https://relay.example/hook", AdminSecret: NewSecret(adminSecret), MaxTargets: 3},
+	})
+	require.NoError(t, err)
+	fakeTargets(t, r)
+	h := r.APIHandler()
+	key := issueForTarget(t, r, 2)
+	id, _ := parseKey(key)
+	for i := range 2 {
+		require.Equal(t, http.StatusOK,
+			call(t, h, http.MethodPost, pathWebhook, key, fmt.Sprintf(`{"webHookUrl":"https://t%d.example/"}`, i)).Code)
+	}
+	rec := call(t, h, http.MethodPost, pathTargets, adminSecret, `{"url":"https://more.example/"}`)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Equal(t, "FORBIDDEN", errCode(t, rec))
+
+	_, err = r.UpdateKey(t.Context(), id, KeyUpdate{MaxTargets: ptr(1)})
+	require.ErrorIs(t, err, ErrInvalidKeyRequest, "not below the targets the key has")
+
+	for _, bad := range []APIOptions{{MaxTargets: -1}, {FailureTTL: -1}} {
+		bad.IngressURL = "https://relay.example/hook"
+		_, err := New(Options{AnyAccount: true, API: &bad})
+		require.ErrorIs(t, err, ErrInvalidAPIOptions)
+	}
+	_, err = New(Options{API: &APIOptions{IngressURL: "https://relay.example/hook"}})
+	require.ErrorIs(t, err, ErrInvalidAccounts, "whose events registered targets get has to be said")
+}
+
+func TestStaticTargetsOverHTTP(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.json")
+	build := func() *Relay {
+		r, err := New(Options{
+			AnyAccount: true,
+			Targets:    []Target{{URL: "http://localhost/a"}, {URL: "http://localhost/a"}},
+			API: &APIOptions{
+				IngressURL: "https://relay.example/hook", AdminSecret: NewSecret(adminSecret), StateFile: path,
+			},
+		})
+		require.NoError(t, err)
+
+		return r
+	}
+	r := build()
+	ts := r.Targets()
+	require.Len(t, ts, 2)
+	assert.NotEqual(t, ts[0].ID, ts[1].ID)
+	assert.True(t, validTargetID(ts[0].ID))
+	assert.Equal(t, "static", ts[0].Owner)
+	h := r.APIHandler()
+	assert.JSONEq(t, `{"targets":[]}`, call(t, h, http.MethodGet, pathTargets, issueForTarget(t, r, 1), "").Body.String())
+	require.Equal(t, http.StatusNoContent, call(t, h, http.MethodDelete, pathTargets+"/"+ts[0].ID, adminSecret, "").Code)
+	assert.Len(t, r.Targets(), 1)
+	assert.Equal(t, ts, build().Targets(), "targets from code are back, with their ids, after a restart")
+}
+
+// The address rules when a target is registered: by form, and by what the
+// host resolves to, with the dialer deliveries use.
+func TestRegistrationChecksTheAddress(t *testing.T) {
+	var mu sync.Mutex
+	var hits []string
+	srv, cfg := tlsTarget(t, func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		hits = append(hits, req.Method+" "+req.URL.Path)
+		mu.Unlock()
+		switch req.URL.Path {
+		case "/redirect":
+			http.Redirect(w, req, "/elsewhere", http.StatusFound)
+		case "/created":
+			w.WriteHeader(http.StatusCreated)
+		case "/refuses":
+			http.Error(w, "answer-of-the-target", http.StatusTeapot)
+		}
+	})
+	port := srv.URL[strings.LastIndexByte(srv.URL, ':')+1:]
+	for _, allow := range []bool{false, true} {
+		r := newAPIRelay(t, APIOptions{AdminSecret: NewSecret(adminSecret), AllowPrivateTargets: allow})
+		for _, c := range []*http.Client{r.api.strictClient, r.api.privilegedClient} {
+			tr, ok := c.Transport.(*http.Transport)
+			require.True(t, ok)
+			tr.TLSClientConfig = cfg
+		}
+		key := issueForTarget(t, r, 1)
+		post := func(token, url string) string {
+			rec := call(t, r.APIHandler(), http.MethodPost, pathWebhook, token, `{"webHookUrl":"`+url+`"}`)
+			if rec.Code == http.StatusOK {
+				return ""
+			}
+			assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+			assert.NotContains(t, rec.Body.String(), "answer-of-the-target")
+			assert.NotContains(t, rec.Body.String(), "s3cret")
+
+			return errCode(t, rec)
+		}
+		const forbidden, failed = "TARGET_ADDRESS_FORBIDDEN", "TARGET_CHECK_FAILED"
+		for _, url := range []string{
+			"http://example.com/s3cret", "https://user:s3cret@example.com/", "https://example.com:80/s3cret",
+			"https://relay.example/mono/hook",
+		} {
+			assert.Equal(t, forbidden, post(adminSecret, url), url)
+		}
+		// A key never reaches a private address; the admin does with the
+		// switch.
+		local := "https://127.0.0.1:" + port
+		named := "https://localhost:" + port
+		assert.Equal(t, forbidden, post(key, local+"/ok"))
+		assert.Equal(t, forbidden, post(key, named+"/ok"), "by what the name resolves to")
+		if !allow {
+			assert.Equal(t, forbidden, post(adminSecret, local+"/ok"))
+			assert.Equal(t, forbidden, post(adminSecret, named+"/ok"))
+			assert.Empty(t, hits)
+
+			continue
+		}
+		for _, path := range []string{"/redirect", "/created", "/refuses"} {
+			assert.Equal(t, failed, post(adminSecret, local+path), path)
+		}
+		assert.Empty(t, post(adminSecret, local+"/ok"))
+		assert.Equal(t, []string{"GET /redirect", "GET /created", "GET /refuses", "GET /ok"}, hits, "no redirect is followed")
+	}
+}
+
+func TestStateWithATargetTheOptionsForbidIsRefused(t *testing.T) {
+	opts := APIOptions{
+		AdminSecret: NewSecret(adminSecret), AllowPrivateTargets: true, StateFile: filepath.Join(t.TempDir(), "relay.json"),
+	}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	require.Equal(t, http.StatusOK,
+		call(t, r.APIHandler(), http.MethodPost, pathWebhook, adminSecret, `{"webHookUrl":"https://10.0.0.1/s3cret"}`).Code)
+	opts.AllowPrivateTargets = false
+	opts.IngressURL = "https://relay.example/mono/hook"
+	_, err := New(Options{AnyAccount: true, API: &opts})
+	require.ErrorIs(t, err, errState)
+	assert.NotContains(t, err.Error(), "s3cret")
+	opts.AllowPrivateTargets = true
+	r, err = New(Options{AnyAccount: true, API: &opts})
+	require.NoError(t, err, "nothing was lost")
+	assert.Len(t, r.Targets(), 1)
+}
+
+// A bank that cannot answer about the profile does not take away what is
+// known about the token.
+func TestProfileOutageKeepsTheTokenAccepted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &fakeBank{retryAfter: "30"}
+		r := accountRelay(t, b, nil)
+		h := r.APIHandler()
+		require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, pathClientInfo, ownerToken, "").Code)
+		time.Sleep(profileFor + time.Second)
+		b.down.Store(http.StatusTooManyRequests)
+		for range 20 {
+			rec := call(t, h, http.MethodGet, pathClientInfo, ownerToken, "")
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			assert.Equal(t, "BANK_UNAVAILABLE", errCode(t, rec))
+			assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+			time.Sleep(time.Second)
+		}
+		assert.EqualValues(t, 2, b.calls.Load(), "asked once in the bank's Retry-After")
+		b.down.Store(0)
+		time.Sleep(10 * time.Second)
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, pathClientInfo, ownerToken, "").Code)
+	})
+}
+
+// Shutdown running out of time says nothing about the targets.
+func TestAttemptCutByShutdownIsNotAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, _, w := heldKeyTarget(t, 1)
+		w.letGo()
+		r.send = func(ctx context.Context, _ *target, _ *forward) outcome {
+			<-ctx.Done()
+
+			return outcome{kind: retry, reason: "cancelled"}
+		}
+		require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "x", 1))))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		require.ErrorIs(t, r.Shutdown(ctx), context.DeadlineExceeded)
+		_, targets, err := loadState(r.api.stateFile)
+		require.NoError(t, err)
+		require.Len(t, targets, 1)
+		assert.Nil(t, targets[0].FailingSince)
+		assert.True(t, r.registrations(false)[0].target.failingSince.IsZero())
+	})
+}
+
+func TestAdoptionIsUndoneAfterItsContextEnded(t *testing.T) {
+	r := newAPIRelay(t, APIOptions{StateFile: filepath.Join(t.TempDir(), "relay.json")})
+	fakeTargets(t, r)
+	ctx, cancel := context.WithCancel(t.Context())
+	b := &switchingBank{
+		adoptionBank: adoptionBank{url: "https://tickets.example/s3cret", err: context.Canceled}, duringSwitch: cancel,
+	}
+	err := r.AdoptExisting(ctx, b)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotContains(t, err.Error(), "s3cret")
+	assert.Empty(t, r.Targets())
+	held(t, r)
+
+	b.url = "https://127.0.0.1/s3cret"
+	err = r.AdoptExisting(t.Context(), b)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "s3cret")
+}
+
+// The process stops after the target is saved and before the bank's
+// webhook is set: the next start adopts the same webhook again.
+func TestAdoptionGoesOnAfterARestart(t *testing.T) {
+	opts := APIOptions{StateFile: filepath.Join(t.TempDir(), "relay.json")}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	b := &switchingBank{adoptionBank: adoptionBank{url: "https://tickets.example/hook"}}
+	b.duringSwitch = func() {
+		next := newAPIRelay(t, opts) // what a process started now would hold
+		fakeTargets(t, next)
+		require.Len(t, next.Targets(), 1)
+		require.NoError(t, next.AdoptExisting(t.Context(), &b.adoptionBank))
+		require.Len(t, next.Targets(), 1)
+		here, err := next.BankWebhookPointsHere(t.Context(), &b.adoptionBank)
+		require.NoError(t, err)
+		assert.True(t, here)
+	}
+	require.NoError(t, r.AdoptExisting(t.Context(), b))
+}
+
+func TestTargetTypesMaskThemselves(t *testing.T) {
+	const url, account, person = "https://tickets.example/s3cret-path", "account-of-somebody", "Somebody"
+	tg, err := newTarget(Target{URL: url})
+	require.NoError(t, err)
+	f := Filter{Accounts: []string{account}}
+	g := registration{target: tg, filter: f}
+	raw := url
+	info := KeyInfo{Name: person, Scope: f}
+	profile := []byte(`{"name":"` + person + `"}`)
+	for _, v := range []any{
+		g, g.stored(), g.answer(), targetFields{url: &raw, filter: &f},
+		credential{key: info, profile: profile}, cachedCheck{profile: profile},
+	} {
+		for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+			out := fmt.Sprintf(format, v)
+			for _, secret := range []string{"s3cret", account, person, fmt.Sprint(profile[:8])[1:20]} {
+				assert.NotContains(t, out, secret, "%T with %s", v, format)
+			}
+		}
+	}
+}
+
+func FuzzTargetBody(f *testing.F) {
+	for _, s := range []string{
+		hookBody, `{"webHookUrl":""}`, `{"filter":{"accounts":["a"]},"paused":true}`, `{"paused":null}`, `{"url":1}`,
+		`{"webHookUrl":"a","webHookUrl":"b"}`, `[`, `{"filter":null}`,
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		fields, err := parseTargetFields(data, []string{"webHookUrl", "filter", "paused"})
+		if err != nil {
+			if !errors.Is(err, errBadBody) && !errors.Is(err, errBadFilter) {
+				t.Fatalf("error %q wraps neither a body nor a filter error", err)
+			}
+
+			return
+		}
+		if fields.filter != nil {
+			if err := fields.filter.Validate(); err != nil {
+				t.Fatalf("a filter that was read does not validate: %v", err)
+			}
+		}
+	})
 }

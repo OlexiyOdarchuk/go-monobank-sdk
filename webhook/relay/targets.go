@@ -4,339 +4,530 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
+// Paths of the endpoints for targets. The first two are the bank's own,
+// so a program sets its webhook at a relay as it does at the bank.
+const (
+	pathWebhook    = "/personal/webhook"
+	pathClientInfo = "/personal/client-info"
+	pathTargets    = "/relay/v1/targets"
+)
+
+// Errors about targets. None quotes a URL, nor anything a target answered.
 var (
-	missingTarget   = &apiError{status: 404, code: "NOT_FOUND", text: "no such target"}
-	fullKey         = &apiError{status: 409, code: "KEY_FULL", text: "no free target slot"}
-	outOfScope      = &apiError{status: 403, code: "OUT_OF_SCOPE", text: "the key scope excludes this filter"}
-	forbiddenTarget = &apiError{status: 422, code: "TARGET_ADDRESS_FORBIDDEN", text: "target address forbidden"}
-	failedCheck     = &apiError{status: 422, code: "TARGET_CHECK_FAILED", text: "validation GET failed"}
+	errNoTarget = &apiError{status: http.StatusNotFound, code: "NOT_FOUND", text: "no such target"}
+	errKeyFull  = &apiError{
+		status: http.StatusConflict, code: "KEY_FULL", text: "the key has as many targets as it may",
+	}
+	errTooManyTargets = &apiError{
+		status: http.StatusForbidden, code: "FORBIDDEN", text: "the relay holds as many targets as it may",
+	}
+	outOfScope = &apiError{
+		status: http.StatusForbidden, code: "OUT_OF_SCOPE",
+		text: "no event can pass both the filter and the key's scope",
+	}
+	errCheckFailed = &apiError{
+		status: http.StatusUnprocessableEntity, code: "TARGET_CHECK_FAILED",
+		text: "the target did not answer a GET with 200 within 5 seconds",
+	}
 )
 
-func (a *api) dynamic(owner, raw string) (*target, *apiError) {
-	privileged := owner == "admin" || owner == "account"
+func addressForbidden(why string) *apiError {
+	return &apiError{status: http.StatusUnprocessableEntity, code: "TARGET_ADDRESS_FORBIDDEN", text: why}
+}
+
+// newDynamicTarget checks a URL sent over HTTP, or the bank's webhook to
+// adopt, and returns a target for it. Only the account and the admin may
+// use private addresses, and only with AllowPrivateTargets: their targets
+// have a client of their own, so that a connection it opened is never
+// used for the target of a key.
+func (a *api) newDynamicTarget(owner, raw string) (*target, *apiError) {
+	privileged := owner == ownerAdmin || owner == ownerAccount
 	if err := checkTargetURL(raw, a.ingress, privileged && a.allowPrivate); err != nil {
 		if errors.Is(err, errBadURL) {
-			return nil, badRequest("invalid target URL")
+			return nil, badRequest(err.Error())
 		}
-		return nil, forbiddenTarget
+
+		return nil, addressForbidden(err.Error())
 	}
 	t, err := newTarget(Target{URL: raw})
 	if err != nil {
-		return nil, badRequest("invalid target URL")
+		return nil, badRequest("the target's URL cannot be used")
 	}
-	t.client = a.public
+	t.id = newTargetID()
+	t.client = a.strictClient
 	if privileged {
-		t.client = a.privileged
+		t.client = a.privilegedClient
 	}
+
 	return t, nil
 }
 
-func validateTarget(ctx context.Context, t *target) *apiError {
+// validate sends t the GET the bank sends a new webhook: it must answer
+// 200 within 5 s. A redirect is another answer; it is not followed.
+func (t *target) validate(ctx context.Context) *apiError {
 	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.url, http.NoBody)
 	if err != nil {
-		return failedCheck
+		return errCheckFailed
 	}
 	req.Header.Set("User-Agent", userAgent())
 	resp, err := t.client.Do(req)
 	if errors.Is(err, errAddressForbidden) {
-		return forbiddenTarget
+		return addressForbidden("the target's host has an address that is not globally reachable")
 	}
 	if err != nil {
-		return failedCheck
+		return errCheckFailed
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return failedCheck
+		return errCheckFailed
 	}
+
 	return nil
 }
 
-func (a *api) checkRule(owner string, f *Filter) *apiError {
-	if validKeyID(owner) {
-		k := a.keys[owner]
-		if k == nil || k.expired(time.Now()) {
-			return errForbidden
-		}
-		if f != nil && disjoint(&k.meta.scope, f) {
-			return outOfScope
-		}
+// slotLimit is how many slots owner has, 0 for no limit. a.mu is held.
+func (a *api) slotLimit(owner string) int {
+	if owner == ownerAccount {
+		return 1
 	}
-	return nil
+	if k := a.keys[owner]; k != nil {
+		return k.meta.maxTargets
+	}
+
+	return 0
 }
 
-// slotPlan is run again after network I/O. A concurrent registration,
-// revocation or change to the key's limits must take effect immediately.
-func (a *api) slotPlan(g registration, f *Filter) (index int, check bool, e *apiError) {
-	if e = a.checkRule(g.owner, f); e != nil {
-		return -1, false, e
+// checkFilter checks that owner may use f, nil for none. a.mu is held.
+func (a *api) checkFilter(owner string, f *Filter) *apiError {
+	if !validKeyID(owner) {
+		return nil
+	}
+	k := a.keys[owner]
+	if k == nil || k.expired(time.Now()) {
+		return errForbidden
+	}
+	if f == nil {
+		return nil
+	}
+	switch err := checkScope(&k.meta.scope, f); {
+	case err == nil:
+		return nil
+	case errors.Is(err, errOutOfScope):
+		return outOfScope
+	default:
+		return fieldsError(err)
+	}
+}
+
+// place tells where g goes in gs: over the registration at index i, or at
+// the end when i is negative; and whether its URL has to be validated
+// first. It follows the slot rules of relay/1. a.mu is held.
+func (a *api) place(gs []registration, g *registration, f *Filter) (i int, validate bool, aerr *apiError) {
+	if aerr := a.checkFilter(g.owner, f); aerr != nil {
+		return 0, false, aerr
+	}
+	u, err := url.Parse(g.target.url)
+	if err != nil {
+		return 0, false, badRequest("the target's URL cannot be used")
 	}
 	limit := 0
 	if g.slot {
-		if k := a.keys[g.owner]; k != nil {
-			limit = k.meta.maxTargets
-		} else if g.owner == "account" {
-			limit = 1
-		}
+		limit = a.slotLimit(g.owner)
 	}
-	u, _ := url.Parse(g.url)
-	live := 0
-	for i, old := range a.targets {
-		if !a.live(old) {
+	used := 0
+	for i := range gs {
+		if gs[i].owner != g.owner || gs[i].slot != g.slot {
 			continue
 		}
-		live++
-		if old.owner != g.owner || old.slot != g.slot {
-			continue
-		}
-		if sameURL(u, old.url) {
-			return i, limit == 1 || g.owner == "adopted", nil
+		used++
+		if sameURL(u, gs[i].target.url) {
+			// One slot is set again as at the bank, with a GET; so is a
+			// webhook adopted again. With more slots only the filter
+			// changes.
+			return i, limit == 1 || g.owner == ownerAdopted, nil
 		}
 		if limit == 1 {
 			return i, true, nil
 		}
 	}
-	if limit > 1 && a.slotCount(g.owner) >= limit {
-		return -1, false, fullKey
+	if limit > 0 && used >= limit {
+		return 0, false, errKeyFull
+	}
+	now, live := time.Now(), 0
+	for i := range gs {
+		if a.live(&gs[i], now) {
+			live++
+		}
 	}
 	if live >= a.maxTargets {
-		return -1, false, errNotAllowed
+		return 0, false, errTooManyTargets
 	}
+
 	return -1, true, nil
 }
 
-func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Filter) (registration, *registration, error) {
-	t, e := a.dynamic(owner, raw)
-	if e != nil {
-		return registration{}, nil, e
+// errValidateFirst is place's answer having changed since it was asked
+// before the change: the URL has to be validated after all.
+var errValidateFirst = errors.New("relay: the target has to be validated first")
+
+// addTarget registers raw for owner, with f, nil when none was sent. It
+// returns the registration, and what it replaced when that has the same
+// URL.
+func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Filter) (added registration, before *registration, err error) {
+	t, aerr := a.newDynamicTarget(owner, raw)
+	if aerr != nil {
+		return registration{}, nil, aerr
 	}
-	g := register(t, owner, slot)
+	g := registration{target: t, owner: owner, slot: slot, created: time.Now()}
 	if f != nil {
-		g.rule = *f
+		g.filter = *f
 	}
 	a.mu.RLock()
-	_, check, e := a.slotPlan(g, f)
+	_, validate, aerr := a.place(a.targets, &g, f)
 	a.mu.RUnlock()
-	if e != nil {
-		return registration{}, nil, e
+	if aerr != nil {
+		return registration{}, nil, aerr
 	}
-	if check {
-		if e = validateTarget(ctx, t); e != nil {
-			return registration{}, nil, e
+	for validated := false; ; {
+		if validate && !validated {
+			// No lock is held: it takes up to 5 s, and everything it
+			// depends on is checked again below.
+			if aerr := t.validate(ctx); aerr != nil {
+				return registration{}, nil, aerr
+			}
+			validated = true
 		}
+		err := a.changeTargets(ctx, func(gs []registration) ([]registration, error) {
+			i, validate, aerr := a.place(gs, &g, f)
+			if aerr != nil {
+				return nil, aerr
+			}
+			if validate && !validated {
+				return nil, errValidateFirst
+			}
+			if i < 0 {
+				added = g
+
+				return append(gs, g), nil
+			}
+			added = g
+			if u, err := url.Parse(raw); err == nil && sameURL(u, gs[i].target.url) {
+				old := gs[i]
+				before = &old
+				added = old
+				added.revision++
+				if owner == ownerAdopted {
+					added.paused, added.filter = false, Filter{}
+				}
+				if f != nil {
+					added.filter = *f
+				}
+			}
+			gs[i] = added
+
+			return gs, nil
+		})
+		if !errors.Is(err, errValidateFirst) {
+			return added, before, err
+		}
+		validate = true
 	}
-	var previous *registration
-	err := a.changeTargets(func(gs *[]registration) *apiError {
-		i, needsCheck, e := a.slotPlan(g, f)
-		if e != nil {
-			return e
-		}
-		if needsCheck && !check {
-			return failedCheck
-		}
+}
+
+// ownTarget reports whether c may see and change g.
+func (c credential) ownTarget(g *registration) bool { return c.manages() || g.owner == c.owner() }
+
+// owner is c as the owner of targets.
+func (c credential) owner() string { return whoami(c).ID }
+
+// editTarget changes the target with the given id, or removes it when f
+// and paused are nil and remove is set.
+func (a *api) editTarget(ctx context.Context, c credential, id string, edit targetFields, remove bool) (registration, error) {
+	var edited registration
+	err := a.changeTargets(ctx, func(gs []registration) ([]registration, error) {
+		i := slices.IndexFunc(gs, func(g registration) bool {
+			return g.target.id == id && c.ownTarget(&g) && a.live(&g, time.Now())
+		})
 		if i < 0 {
-			*gs = append(*gs, g)
+			return nil, errNoTarget
+		}
+		if remove {
+			return slices.Delete(gs, i, i+1), nil
+		}
+		g := &gs[i]
+		if aerr := a.checkFilter(g.owner, edit.filter); aerr != nil {
+			return nil, aerr
+		}
+		if edit.filter != nil {
+			g.filter = *edit.filter
+		}
+		if edit.paused != nil {
+			g.paused = *edit.paused
+		}
+		g.revision++
+		edited = *g
 
-			return nil
-		}
-		old := (*gs)[i]
-		u, _ := url.Parse(raw)
-		if sameURL(u, old.url) {
-			previous = &old
-			g = old
-			if owner == "adopted" {
-				g.paused = false
-				g.rule = Filter{}
-			}
-			if f != nil {
-				g.rule = *f
-			}
-		}
-		(*gs)[i] = g
-		return nil
+		return gs, nil
 	})
-	return g, previous, err
+
+	return edited, err
 }
 
-func (a *api) editTarget(c credential, id string, f *Filter, paused *bool, remove bool) (registration, error) {
-	var result registration
-	err := a.changeTargets(func(gs *[]registration) *apiError {
-		for i, g := range *gs {
-			if g.id != id || !a.live(g) || (!c.manages() && g.owner != c.key.ID) {
-				continue
-			}
-			if remove {
-				*gs = slices.Delete(*gs, i, i+1)
-				return nil
-			}
-			if e := a.checkRule(g.owner, f); e != nil {
-				return e
-			}
-			if f != nil {
-				g.rule = *f
-			}
-			if paused != nil {
-				g.paused = *paused
-			}
-			g.revision++
-			(*gs)[i] = g
-			result = g
-			return nil
-		}
-		return missingTarget
-	})
-	return result, err
-}
-
+// targetAnswer is a target in the answers of /relay/v1/targets.
 type targetAnswer struct {
 	storedTarget
 	Queued  int    `json:"queued"`
 	Dropped uint64 `json:"dropped"`
 }
 
-func (g registration) answer() targetAnswer {
+// LogValue implements [slog.LogValuer]: the target masked, and its
+// counters.
+func (t targetAnswer) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Any("target", t.storedTarget),
+		slog.Int("queued", t.Queued),
+		slog.Uint64("dropped", t.Dropped),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [targetAnswer.LogValue] gives slog.
+func (t targetAnswer) Format(s fmt.State, verb rune) { redact.Format(s, verb, t.LogValue()) }
+
+func (g *registration) answer() targetAnswer {
 	s := g.stored()
-	s.Slot = false
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return targetAnswer{storedTarget: s, Queued: len(g.waiting), Dropped: g.dropped}
+	s.Slot = false // not part of the protocol
+	g.target.mu.Lock()
+	defer g.target.mu.Unlock()
+
+	return targetAnswer{storedTarget: s, Queued: len(g.target.waiting), Dropped: g.target.dropped}
 }
 
-func (a *api) visible(c credential) ([]targetAnswer, string) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+func (r *Relay) listTargets(w http.ResponseWriter, c credential) {
 	out := []targetAnswer{}
-	owner := whoami(c).ID
-	first := ""
-	for _, g := range a.targets {
-		if !a.live(g) || (!c.manages() && g.owner != owner) {
-			continue
+	for _, g := range r.registrations(true) {
+		if c.ownTarget(&g) {
+			out = append(out, g.answer())
 		}
-		if g.owner == owner && g.slot && first == "" {
-			first = g.url
-		}
-		out = append(out, g.answer())
 	}
-	return out, first
+	writeJSON(w, http.StatusOK, map[string][]targetAnswer{"targets": out})
 }
 
-func (a *api) clientInfo(w http.ResponseWriter, c credential) {
-	_, first := a.visible(c)
-	if c.kind == credAccount {
-		var info map[string]json.RawMessage
-		if json.Unmarshal(c.profile, &info) != nil || info == nil {
-			writeError(w, &apiError{status: 503, code: "BANK_UNAVAILABLE", text: "invalid bank profile", retryAfter: bankCheckInterval})
-			return
+// clientInfo answers GET /personal/client-info: what a monobank SDK reads
+// to tell where its webhook points.
+func (r *Relay) clientInfo(w http.ResponseWriter, c credential) {
+	hook := ""
+	for _, g := range r.registrations(true) {
+		if g.slot && g.owner == c.owner() {
+			hook = g.target.url
+
+			break
 		}
-		info["webHookUrl"], _ = json.Marshal(first)
-		writeJSON(w, 200, info)
+	}
+	if c.kind != credAccount {
+		who := whoami(c)
+		writeJSON(w, http.StatusOK, struct {
+			ClientID    string     `json:"clientId"`
+			Name        string     `json:"name"`
+			WebHookURL  string     `json:"webHookUrl"`
+			Permissions string     `json:"permissions"`
+			Accounts    []struct{} `json:"accounts"`
+			Jars        []struct{} `json:"jars"`
+		}{ClientID: who.ID, Name: who.Name, WebHookURL: hook, Accounts: []struct{}{}, Jars: []struct{}{}})
+
 		return
 	}
-	who := whoami(c)
-	writeJSON(w, 200, map[string]any{"clientId": who.ID, "name": who.Name, "webHookUrl": first, "permissions": "", "accounts": []any{}, "jars": []any{}})
+	// Every other member as the bank sent it.
+	var info map[string]json.RawMessage
+	quoted, err := json.Marshal(hook)
+	if err != nil || json.Unmarshal(c.profile, &info) != nil || info == nil {
+		writeError(w, &apiError{
+			status: http.StatusServiceUnavailable, code: "BANK_UNAVAILABLE",
+			text: "the bank's client-info could not be read; try again later", retryAfter: bankCheckInterval,
+		})
+
+		return
+	}
+	info["webHookUrl"] = quoted
+	writeJSON(w, http.StatusOK, info)
 }
 
+// setWebhook answers POST /personal/webhook: it fills the credential's
+// slot, or for an empty URL empties its slots.
+func (r *Relay) setWebhook(w http.ResponseWriter, req *http.Request, c credential) {
+	f, aerr := readTargetFields(w, req, "webHookUrl", "filter")
+	if aerr == nil && f.url == nil {
+		aerr = badRequest("the field \"webHookUrl\" is missing")
+	}
+	if aerr != nil {
+		writeError(w, aerr)
+
+		return
+	}
+	var err error
+	if *f.url == "" {
+		err = r.api.changeTargets(req.Context(), func(gs []registration) ([]registration, error) {
+			return slices.DeleteFunc(gs, func(g registration) bool { return g.slot && g.owner == c.owner() }), nil
+		})
+	} else {
+		_, _, err = r.api.addTarget(req.Context(), c.owner(), *f.url, true, f.filter)
+	}
+	if err != nil {
+		writeError(w, r.targetError(err))
+
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// postTarget answers POST /relay/v1/targets: a target of the account or
+// the admin that takes no slot.
+func (r *Relay) postTarget(w http.ResponseWriter, req *http.Request, c credential) {
+	f, aerr := readTargetFields(w, req, "url", "filter")
+	if aerr == nil && (f.url == nil || *f.url == "") {
+		aerr = badRequest("the field \"url\" is missing or empty")
+	}
+	if aerr != nil {
+		writeError(w, aerr)
+
+		return
+	}
+	g, _, err := r.api.addTarget(req.Context(), c.owner(), *f.url, false, f.filter)
+	if err != nil {
+		writeError(w, r.targetError(err))
+
+		return
+	}
+	writeJSON(w, http.StatusOK, g.answer())
+}
+
+func (r *Relay) patchTarget(w http.ResponseWriter, req *http.Request, c credential, id string) {
+	f, aerr := readTargetFields(w, req, "filter", "paused")
+	if aerr != nil {
+		writeError(w, aerr)
+
+		return
+	}
+	g, err := r.api.editTarget(req.Context(), c, id, f, false)
+	if err != nil {
+		writeError(w, r.targetError(err))
+
+		return
+	}
+	writeJSON(w, http.StatusOK, g.answer())
+}
+
+func (r *Relay) deleteTarget(w http.ResponseWriter, req *http.Request, c credential, id string) {
+	if _, err := r.api.editTarget(req.Context(), c, id, targetFields{}, true); err != nil {
+		writeError(w, r.targetError(err))
+
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// targetError is the answer to an error of a change of targets.
+func (r *Relay) targetError(err error) *apiError {
+	var aerr *apiError
+	if errors.As(err, &aerr) {
+		return aerr
+	}
+
+	return r.keyError(err)
+}
+
+// targetFields are the members of a request about a target. A nil field
+// was not sent.
 type targetFields struct {
 	url    *string
 	filter *Filter
 	paused *bool
 }
 
-func readTargetFields(w http.ResponseWriter, req *http.Request) (targetFields, *apiError) {
-	var f targetFields
+// LogValue implements [slog.LogValuer]: the fields that were sent, the URL
+// without its path.
+func (f targetFields) LogValue() slog.Value {
+	var attrs []slog.Attr
+	if f.url != nil {
+		attrs = append(attrs, slog.String("url", redact.URL(*f.url)))
+	}
+	if f.filter != nil {
+		attrs = append(attrs, slog.Any("filter", *f.filter))
+	}
+	if f.paused != nil {
+		attrs = append(attrs, slog.Bool("paused", *f.paused))
+	}
+
+	return slog.GroupValue(attrs...)
+}
+
+// Format prints, for every verb, the masked view that
+// [targetFields.LogValue] gives slog.
+func (f targetFields) Format(s fmt.State, verb rune) { redact.Format(s, verb, f.LogValue()) }
+
+// readTargetFields reads the body of a request about a target, which may
+// have the members named in allowed.
+func readTargetFields(w http.ResponseWriter, req *http.Request, allowed ...string) (targetFields, *apiError) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxBodyBytes))
 	if err != nil {
-		return f, badRequest("cannot read target body")
+		return targetFields{}, bodyError(err)
 	}
-	ms, err := readBodyObject(data)
+	f, err := parseTargetFields(data, allowed)
 	if err != nil {
-		return f, fieldsError(err)
+		return targetFields{}, fieldsError(err)
 	}
-	for _, m := range ms {
-		switch {
-		case m.key == "filter":
-			v, err := parseFilter(m.raw)
-			if err != nil {
-				return f, fieldsError(err)
-			}
-			f.filter = &v
-		case m.key == "paused" && req.Method == http.MethodPatch:
-			v, err := readJSON(m.raw)
-			b, ok := v.(bool)
-			if err != nil || !ok {
-				return f, badRequest("paused must be a boolean")
-			}
-			f.paused = &b
-		case req.Method == http.MethodPost && ((m.key == "webHookUrl" && req.URL.Path == "/personal/webhook") || (m.key == "url" && req.URL.Path == "/relay/v1/targets")):
-			v, err := readJSON(m.raw)
-			s, ok := v.(string)
-			if err != nil || !ok {
-				return f, badRequest("URL must be a string")
-			}
-			f.url = &s
-		default:
-			return f, badRequest("unexpected target field")
-		}
-	}
-	if req.Method == http.MethodPost && f.url == nil {
-		return f, badRequest("missing target URL")
-	}
+
 	return f, nil
 }
 
-func (r *Relay) handleTargets(w http.ResponseWriter, req *http.Request, c credential) {
-	a := r.api
-	if req.Method == http.MethodGet {
-		if req.URL.Path == "/personal/client-info" {
-			a.clientInfo(w, c)
-			return
-		}
-		targets, _ := a.visible(c)
-		writeJSON(w, 200, map[string]any{"targets": targets})
-		return
+func parseTargetFields(data []byte, allowed []string) (targetFields, error) {
+	members, err := readBodyObject(data)
+	if err != nil {
+		return targetFields{}, err
 	}
 	var f targetFields
-	if req.Method != http.MethodDelete {
-		var e *apiError
-		f, e = readTargetFields(w, req)
-		if e != nil {
-			writeError(w, e)
-			return
+	for _, m := range members {
+		if !slices.Contains(allowed, m.key) {
+			return targetFields{}, unknownField(m.key)
 		}
-	}
-	var g registration
-	var err error
-	slot := req.URL.Path == "/personal/webhook"
-	owner := whoami(c).ID
-	switch {
-	case slot && *f.url == "":
-		err = a.changeTargets(func(gs *[]registration) *apiError {
-			*gs = slices.DeleteFunc(*gs, func(g registration) bool { return g.owner == owner && g.slot })
-			return nil
-		})
-	case req.Method == http.MethodPost:
-		g, _, err = a.addTarget(req.Context(), owner, *f.url, slot, f.filter)
-	default:
-		g, err = a.editTarget(c, strings.TrimPrefix(req.URL.Path, "/relay/v1/targets/"), f.filter, f.paused, req.Method == http.MethodDelete)
-	}
-	if err != nil {
-		var e *apiError
-		if !errors.As(err, &e) {
-			e = r.keyError(err)
+		if m.key == "filter" {
+			filter, err := parseFilter(m.raw)
+			if err != nil {
+				return targetFields{}, err
+			}
+			f.filter = &filter
+
+			continue
 		}
-		writeError(w, e)
-	} else if slot || req.Method == http.MethodDelete {
-		w.WriteHeader(200)
-	} else {
-		writeJSON(w, 200, g.answer())
+		v, err := readJSON(m.raw)
+		if m.key == "paused" {
+			paused, ok := v.(bool)
+			if err != nil || !ok {
+				return targetFields{}, fmt.Errorf("%w: the field \"paused\" must be true or false", errBadBody)
+			}
+			f.paused = &paused
+
+			continue
+		}
+		s, ok := v.(string)
+		if err != nil || !ok {
+			return targetFields{}, fmt.Errorf("%w: the field %q must be a string", errBadBody, m.key)
+		}
+		f.url = &s
 	}
+
+	return f, nil
 }

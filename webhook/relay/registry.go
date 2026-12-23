@@ -1,248 +1,412 @@
 package relay
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
-// Registrations are immutable snapshots under api.mu. Changing a filter
-// keeps the worker and its counters. Replacing a URL gets a new worker.
+// Owners of targets other than a relay key, whose id is the owner then.
+// None of them has the form of a key id.
+const (
+	ownerAccount = "account"
+	ownerAdmin   = "admin"
+	ownerAdopted = "adopted"
+	ownerStatic  = "static"
+)
+
+const (
+	// targetIDLen is the length of a target's id: 80 bits in base32.
+	targetIDLen = 16
+	// defaultMaxTargets and defaultFailureTTL are APIOptions.MaxTargets
+	// and FailureTTL unless they say otherwise.
+	defaultMaxTargets = 256
+	defaultFailureTTL = 24 * time.Hour
+)
+
+// registration is a target with what the API may change about it. The
+// list of them in api.targets is replaced or edited only while
+// api.changing is held, under api.mu. The target it points to is the
+// queue: an edit keeps it, another URL gets a new one.
 type registration struct {
-	revision uint64 // protects an intervening edit from adoption rollback
-	*target
-	id, owner    string
-	slot, paused bool
-	created      time.Time
-	rule         Filter
+	target *target
+	owner  string
+	// slot is whether the target takes one of its owner's slots: it was
+	// registered with POST /personal/webhook.
+	slot    bool
+	paused  bool
+	created time.Time
+	// filter is the target's own; a key's scope applies as well.
+	filter Filter
+	// revision counts edits, so that undoing an adoption leaves a target
+	// edited meanwhile alone.
+	revision uint64
 }
 
-func register(t *target, owner string, slot bool) registration {
-	var b [10]byte
-	rand.Read(b[:])
-	return registration{target: t, id: strings.ToLower(base32.StdEncoding.EncodeToString(b[:])), owner: owner, slot: slot, created: time.Now(), rule: t.filter}
+// LogValue implements [slog.LogValuer]: the target's host, never the rest
+// of its URL.
+func (g registration) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("id", g.target.id),
+		slog.String("host", g.target.host),
+		slog.String("owner", g.owner),
+		slog.Bool("slot", g.slot),
+		slog.Bool("paused", g.paused),
+		slog.Any("filter", g.filter),
+	)
 }
 
-func (a *api) live(g registration) bool {
+// Format prints, for every verb, the masked view that
+// [registration.LogValue] gives slog.
+func (g registration) Format(s fmt.State, verb rune) { redact.Format(s, verb, g.LogValue()) }
+
+func encodeTargetID(b []byte) string {
+	return strings.ToLower(base32.StdEncoding.EncodeToString(b))
+}
+
+func newTargetID() string {
+	var b [targetIDLen * 5 / 8]byte
+	// crypto/rand.Read does not return an error.
+	_, _ = rand.Read(b[:])
+
+	return encodeTargetID(b[:])
+}
+
+// staticTargetID is the id of a target from code: the same after a
+// restart. n tells targets with one URL apart.
+func staticTargetID(rawURL string, n int) string {
+	d := sha256.Sum256([]byte("static|" + strconv.Itoa(n) + "|" + rawURL))
+
+	return encodeTargetID(d[:targetIDLen*5/8])
+}
+
+func validTargetID(id string) bool {
+	return len(id) == targetIDLen && strings.Trim(id, keyIDAlphabet) == ""
+}
+
+// live reports whether g's owner still has access: its key is held and
+// has not expired. a.mu is held.
+func (a *api) live(g *registration, now time.Time) bool {
 	if !validKeyID(g.owner) {
 		return true
 	}
 	k := a.keys[g.owner]
-	return k != nil && !k.expired(time.Now())
+
+	return k != nil && !k.expired(now)
 }
 
-func (a *api) slotCount(owner string) int {
+// passes reports whether g gets the event e now. a.mu is held.
+func (a *api) passes(g *registration, e *event, now time.Time) bool {
+	if g.paused || !a.live(g, now) || !g.filter.matches(e) {
+		return false
+	}
+	k := a.keys[g.owner]
+
+	return k == nil || k.meta.scope.matches(e)
+}
+
+// slotsUsed is how many slots owner has taken. a.mu is held.
+func (a *api) slotsUsed(owner string) int {
 	n := 0
-	for _, g := range a.targets {
-		if g.owner == owner && g.slot {
+	for i := range a.targets {
+		if a.targets[i].owner == owner && a.targets[i].slot {
 			n++
 		}
 	}
+
 	return n
 }
 
-func (r *Relay) activeTargets() []*target {
-	a := r.api
-	if a == nil {
-		return r.targets
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.dropExpired(time.Now())
-	out := make([]*target, 0, len(a.targets))
-	for _, g := range a.targets {
-		if a.live(g) {
-			out = append(out, g.target)
+// registrations returns the targets there are now. With live, those of a
+// key that has expired or is being revoked are left out.
+func (r *Relay) registrations(live bool) []registration {
+	if r.api == nil {
+		out := make([]registration, len(r.targets))
+		for i, t := range r.targets {
+			out[i] = registration{target: t, owner: ownerStatic, filter: t.filter}
 		}
+
+		return out
 	}
+	now := time.Now()
+	a := r.api
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	out := slices.Clone(a.targets)
+	if live {
+		out = slices.DeleteFunc(out, func(g registration) bool { return !a.live(&g, now) })
+	}
+
 	return out
 }
 
-// Recheck before each attempt. A retry may outlive a key or a grant.
-func (r *Relay) accepts(t *target, e *event) bool {
+// matching returns the targets that get e.
+func (r *Relay) matching(e *event) []*target {
+	var out []*target
 	a := r.api
 	if a == nil {
-		return t.filter.matches(e)
+		for _, t := range r.targets {
+			if t.filter.matches(e) {
+				out = append(out, t)
+			}
+		}
+
+		return out
+	}
+	now := time.Now()
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for i := range a.targets {
+		if a.passes(&a.targets[i], e, now) {
+			out = append(out, a.targets[i].target)
+		}
+	}
+
+	return out
+}
+
+// stillGets reports whether t gets e now: it is asked before each
+// attempt, because a retry may be due after the key was revoked or the
+// target changed.
+func (r *Relay) stillGets(t *target, e *event) bool {
+	a := r.api
+	if a == nil {
+		return true
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	for _, g := range a.targets {
-		if g.target != t {
-			continue
+	for i := range a.targets {
+		if a.targets[i].target == t {
+			return a.passes(&a.targets[i], e, time.Now())
 		}
-		if g.paused || !a.live(g) || !g.rule.matches(e) {
-			return false
-		}
-		k := a.keys[g.owner]
-		return k == nil || k.meta.scope.matches(e)
 	}
+
 	return false
 }
 
-func (t *target) stopQueue(retire bool) {
+// close drops what t has queued. A target that is removed gets nothing
+// more; a paused one does after reopen.
+func (t *target) close(removed bool) {
 	t.mu.Lock()
-	t.retired = retire
+	t.removed = t.removed || removed
 	t.paused = true
 	t.dropped += uint64(len(t.waiting))
 	t.waiting = nil
 	t.mu.Unlock()
-	t.signal()
+	t.signal() // the worker ends once nothing is in flight
 }
 
-func (a *api) forgetOwner(id string) {
+func (t *target) reopen() {
+	t.mu.Lock()
+	t.paused = false
+	t.mu.Unlock()
+}
+
+// forgetTargets removes the targets of owner, a key that is gone.
+// a.changing is held, and a.mu for writing.
+func (a *api) forgetTargets(owner string) {
 	a.targets = slices.DeleteFunc(a.targets, func(g registration) bool {
-		if g.owner != id {
+		if g.owner != owner {
 			return false
 		}
-		g.stopQueue(true)
+		g.target.close(true)
+
 		return true
 	})
 }
 
-// Publish only after a successful save. Never hold the registry lock
-// during file I/O. The lock order is saveMu, mu, then the worker lock.
-func (a *api) changeTargets(edit func(*[]registration) *apiError) error {
-	a.saveMu.Lock()
-	defer a.saveMu.Unlock()
+// changeTargets makes one change of the targets. edit gets a copy of the
+// list, under a.mu, and returns it changed; the change is in memory only
+// once the state file has it, and an error leaves everything as it was.
+func (a *api) changeTargets(ctx context.Context, edit func([]registration) ([]registration, error)) error {
+	if err := a.lockChanges(ctx); err != nil {
+		return err
+	}
+	defer a.unlockChanges()
 	a.mu.Lock()
 	a.dropExpired(time.Now())
-	next := slices.Clone(a.targets)
-	if e := edit(&next); e != nil {
-		a.mu.Unlock()
-		return e
+	next, err := edit(slices.Clone(a.targets))
+	a.mu.Unlock()
+	if err != nil {
+		return err
 	}
-	if a.stateFile != "" {
-		data, gen, err := a.snapshot(next)
-		a.mu.Unlock()
-		if err != nil {
-			return err
-		}
-		if err = a.write(a.stateFile, data); err != nil {
-			return err
-		}
-		a.savedGen = gen
-		a.mu.Lock()
+	if err := a.save(nil, next); err != nil {
+		return err
 	}
+	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, g := range a.targets {
-		if !slices.ContainsFunc(next, func(n registration) bool { return n.target == g.target }) {
-			g.stopQueue(true)
-		}
-	}
-	a.targets = slices.DeleteFunc(next, func(g registration) bool { return g.retired })
-	for _, g := range a.targets {
-		if g.paused != g.target.paused {
-			if g.paused {
-				g.stopQueue(false)
-			} else {
-				g.mu.Lock()
-				g.target.paused = false
-				g.mu.Unlock()
-			}
-		}
-	}
-	a.dropExpired(time.Now())
+	a.publish(next)
+
 	return nil
 }
 
+// publish puts next in memory in place of a.targets, and tells the queues.
+// a.changing is held, and a.mu for writing.
+func (a *api) publish(next []registration) {
+	kept := make(map[*target]bool, len(next))
+	next = slices.DeleteFunc(next, func(g registration) bool {
+		// The write that saved next saved the revocation of this key too.
+		gone := validKeyID(g.owner) && a.keys[g.owner] == nil && a.revoked[g.owner] == nil
+		kept[g.target] = !gone
+
+		return gone
+	})
+	was := make(map[*target]bool, len(a.targets))
+	for _, g := range a.targets {
+		was[g.target] = g.paused
+		if !kept[g.target] {
+			g.target.close(true)
+		}
+	}
+	for _, g := range next {
+		switch {
+		case g.paused && !was[g.target]:
+			g.target.close(false)
+		case !g.paused && was[g.target]:
+			g.target.reopen()
+		}
+	}
+	a.targets = next
+}
+
+// removeFailing removes t if it has not had a success for FailureTTL.
 func (r *Relay) removeFailing(t *target) {
+	a := r.api
 	removed := false
-	err := r.api.changeTargets(func(gs *[]registration) *apiError {
-		for i, g := range *gs {
-			if g.target != t {
-				continue
-			}
-			t.mu.Lock()
-			stale := !t.failingSince.IsZero() && time.Since(t.failingSince) > r.api.failureTTL
-			t.mu.Unlock()
-			if stale {
-				*gs = slices.Delete(*gs, i, i+1)
+	err := a.changeTargets(r.ctx, func(gs []registration) ([]registration, error) {
+		return slices.DeleteFunc(gs, func(g registration) bool {
+			if g.target == t && t.failedFor(a.failureTTL, time.Now()) {
 				removed = true
 			}
-			break
-		}
-		return nil
+
+			return g.target == t && removed
+		}), nil
 	})
+	switch {
+	case err != nil:
+		if r.ctx.Err() == nil {
+			r.reportError(err)
+		}
+	case removed:
+		r.reportError(fmt.Errorf("relay: the target at %s was removed: every delivery failed for %s", t.host, a.failureTTL))
+	}
+}
+
+// saveHealth saves when t began to fail or stopped, so that a restart
+// does not start the count of FailureTTL again.
+func (r *Relay) saveHealth() {
+	a := r.api
+	if a.stateFile == "" {
+		return
+	}
+	if err := a.lockChanges(r.ctx); err != nil {
+		return // Shutdown ran out of time
+	}
+	err := a.save(nil, a.targets)
+	a.unlockChanges()
 	if err != nil {
 		r.reportError(err)
-	} else if removed {
-		r.reportError(fmt.Errorf("relay: removed repeatedly failing target at %s", t.host))
 	}
 }
 
+// storedTarget is a target in the state file and, with counters, in the
+// answers of the API.
 type storedTarget struct {
-	ID           string `json:"id"`
-	URL          string `json:"url"`
-	Owner        string `json:"owner"`
-	Filter       Filter `json:"filter"`
-	Paused       bool   `json:"paused"`
-	Slot         bool   `json:"slot,omitempty"`
-	CreatedAt    int64  `json:"createdAt"`
-	LastSuccess  *int64 `json:"lastSuccessAt"`
-	FailingSince *int64 `json:"failingSince"`
+	ID            string `json:"id"`
+	URL           string `json:"url"`
+	Filter        Filter `json:"filter"`
+	Owner         string `json:"owner"`
+	Slot          bool   `json:"slot,omitempty"`
+	Paused        bool   `json:"paused"`
+	CreatedAt     int64  `json:"createdAt"`
+	LastSuccessAt *int64 `json:"lastSuccessAt"`
+	FailingSince  *int64 `json:"failingSince"`
 }
 
+// LogValue implements [slog.LogValuer]: the URL without its path.
 func (s storedTarget) LogValue() slog.Value {
-	return slog.GroupValue(slog.String("url", redact.URL(s.URL)))
+	return slog.GroupValue(
+		slog.String("id", s.ID),
+		slog.String("url", redact.URL(s.URL)),
+		slog.Any("filter", s.Filter),
+		slog.String("owner", s.Owner),
+		slog.Bool("slot", s.Slot),
+		slog.Bool("paused", s.Paused),
+	)
 }
-func (s storedTarget) Format(f fmt.State, v rune) { redact.Format(f, v, s.LogValue()) }
 
-func (g registration) stored() storedTarget {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return storedTarget{ID: g.id, URL: g.url, Owner: g.owner, Filter: g.rule, Paused: g.paused, Slot: g.slot, CreatedAt: g.created.Unix(), LastSuccess: unixPtr(g.lastSuccess), FailingSince: unixPtr(g.failingSince)}
+// Format prints, for every verb, the masked view that
+// [storedTarget.LogValue] gives slog.
+func (s storedTarget) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue()) }
+
+func (g *registration) stored() storedTarget {
+	t := g.target
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return storedTarget{
+		ID: t.id, URL: t.url, Filter: g.filter, Owner: g.owner, Slot: g.slot, Paused: g.paused,
+		CreatedAt: g.created.Unix(), LastSuccessAt: unixPtr(t.lastSuccess), FailingSince: unixPtr(t.failingSince),
+	}
 }
 
-func (a *api) restoreTargets(rows []storedTarget, keys map[string]*apiKey) error {
-	seen := map[string]bool{}
-	for i, s := range rows {
-		invalid := fmt.Errorf("%w: invalid target %d", errState, i)
-		if len(s.ID) != 16 || strings.Trim(s.ID, keyIDAlphabet) != "" || seen[s.ID] {
-			return invalid
+// restoreTargets puts the targets of the state file in memory; a.keys is
+// loaded already. One that the options no longer allow is an error rather
+// than dropped: a wrong option must not lose somebody's registration.
+func (a *api) restoreTargets(rows []storedTarget) error {
+	ids := make(map[string]bool, len(rows))
+	for i := range rows {
+		s := &rows[i]
+		invalid := func(why string) error { return fmt.Errorf("%w: target %d: %s", errState, i, why) }
+		if !validTargetID(s.ID) || ids[s.ID] {
+			return invalid("the id is not a target id, or appears twice")
 		}
-		seen[s.ID] = true
-		limit := a.maxTargets
+		ids[s.ID] = true
 		switch s.Owner {
-		case "admin":
-		case "account":
-			limit = 1
-		case "adopted":
+		case ownerAdmin, ownerAccount:
+		case ownerAdopted:
 			if s.Slot {
-				return invalid
+				return invalid("an adopted target has no slot")
 			}
 		default:
-			k := keys[s.Owner]
-			if k == nil || !s.Slot {
-				return invalid
-			}
-			if k.expired(time.Now()) {
-				continue
-			}
-			limit = k.meta.maxTargets
-		}
-		if s.Slot && a.slotCount(s.Owner) >= limit {
-			return invalid
-		}
-		t, e := a.dynamic(s.Owner, s.URL)
-		if e != nil {
-			return invalid
-		}
-		u, _ := url.Parse(s.URL)
-		for _, g := range a.targets {
-			if g.owner == s.Owner && g.slot == s.Slot && sameURL(u, g.url) {
-				return invalid
+			if a.keys[s.Owner] == nil || !s.Slot {
+				return invalid("the owner is not a key in the file")
 			}
 		}
+		if limit := a.slotLimit(s.Owner); s.Slot && limit > 0 && a.slotsUsed(s.Owner) >= limit {
+			return invalid("its owner has more targets than slots")
+		}
+		t, aerr := a.newDynamicTarget(s.Owner, s.URL)
+		if aerr != nil {
+			return invalid("the address rules or IngressURL do not allow its URL: " + aerr.text)
+		}
+		u, err := url.Parse(s.URL)
+		if err != nil {
+			return invalid("the URL cannot be parsed")
+		}
+		for j := range a.targets {
+			if g := &a.targets[j]; g.owner == s.Owner && g.slot == s.Slot && sameURL(u, g.target.url) {
+				return invalid("its owner has the URL twice")
+			}
+		}
+		t.id = s.ID
 		t.paused = s.Paused
-		t.lastSuccess, t.failingSince = fromUnixPtr(s.LastSuccess), fromUnixPtr(s.FailingSince)
-		a.targets = append(a.targets, registration{target: t, id: s.ID, owner: s.Owner, slot: s.Slot, paused: s.Paused, created: time.Unix(s.CreatedAt, 0), rule: s.Filter})
+		t.lastSuccess, t.failingSince = fromUnixPtr(s.LastSuccessAt), fromUnixPtr(s.FailingSince)
+		a.targets = append(a.targets, registration{
+			target: t, owner: s.Owner, slot: s.Slot, paused: s.Paused,
+			created: time.Unix(s.CreatedAt, 0), filter: s.Filter,
+		})
 	}
+
 	return nil
 }

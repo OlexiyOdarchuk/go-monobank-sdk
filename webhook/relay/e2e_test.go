@@ -300,7 +300,7 @@ func TestNothingOutlivesShutdown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	require.NoError(t, r.Shutdown(ctx))
-	assert.Equal(t, TargetStatus{Host: "127.0.0.1", Delivered: 3}, r.Targets()[0])
+	assert.Equal(t, TargetStatus{Host: "127.0.0.1", Delivered: 3}, counters(r.Targets()[0]))
 	assert.Equal(t, http.StatusServiceUnavailable, serveBank(h, fromBank(t, stmt("acc", "tx4", -1))))
 	assert.Equal(t, 3, rc.count())
 

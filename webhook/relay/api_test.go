@@ -3,8 +3,11 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,15 +79,51 @@ func TestUnknownEndpointsAre404(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/"},
 		{http.MethodGet, "/relay/v1/nothing"},
-		{http.MethodPost, "/relay/v1/info"},
-		{http.MethodDelete, "/relay/v1/keys"},
-		{http.MethodGet, "/relay/v1/keys/abcdefgh23"},
+		{http.MethodPost, "/relay/v1/nothing"},
+		{http.MethodPatch, "/relay/v1/keys/zzzzzzzzzz"},
+		{http.MethodDelete, "/relay/v1/keys/zzzzzzzzzz"},
+		{http.MethodGet, "/relay/v1/keys/"},
+		{http.MethodGet, "/relay/v1/targets/"},
+		{http.MethodDelete, "/relay/v1/targets/abc"},
+		{http.MethodPatch, "/relay/v1/targets/abc"},
+		{http.MethodGet, "/personal/statement/0/0"},
+		{http.MethodGet, "/relay/v1/keys/abcdefgh23/more"},
 		{http.MethodGet, "/relay/v2/info"},
 	} {
-		rec := call(t, h, tc.method, tc.path, adminSecret, "")
+		rec := call(t, h, tc.method, tc.path, adminSecret, "{}")
 		assert.Equal(t, http.StatusNotFound, rec.Code, "%s %s", tc.method, tc.path)
 		assert.Equal(t, "NOT_FOUND", errCode(t, rec))
 	}
+}
+
+func TestOtherMethodsAre405(t *testing.T) {
+	h := adminRelay(t).APIHandler()
+	for path, allow := range map[string]string{
+		"/relay/v1/info":            "GET",
+		"/relay/v1/whoami":          "GET",
+		"/relay/v1/keys":            "GET, POST",
+		"/relay/v1/keys/abcdefgh23": "PATCH, DELETE",
+		"/personal/webhook":         "POST",
+		"/personal/client-info":     "GET",
+		"/relay/v1/targets":         "GET, POST",
+		"/relay/v1/targets/abc":     "PATCH, DELETE",
+	} {
+		for _, method := range []string{
+			http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+			http.MethodDelete, http.MethodOptions, "OTHER",
+		} {
+			if slices.Contains(strings.Split(allow, ", "), method) {
+				continue
+			}
+			// Without a credential: the method is refused first.
+			rec := call(t, h, method, path, "", "")
+			assert.Equal(t, http.StatusMethodNotAllowed, rec.Code, "%s %s", method, path)
+			assert.Equal(t, allow, rec.Header().Get("Allow"), "%s %s", method, path)
+			assert.Equal(t, "METHOD_NOT_ALLOWED", errCode(t, rec), "%s %s", method, path)
+		}
+	}
+	rec := call(t, h, http.MethodPost, "/bank/sync", "", "")
+	assert.Equal(t, http.StatusNotFound, rec.Code, "/bank/* stays 404 for every method")
 }
 
 func TestWithoutAPIEveryPathIs404(t *testing.T) {
@@ -225,8 +264,9 @@ func TestKeysOverHTTP(t *testing.T) {
 	assert.NotNil(t, patched["lastUsedAt"], "the key was used for whoami")
 
 	rec = call(t, h, http.MethodDelete, "/relay/v1/keys/"+issued.ID, adminSecret, "")
-	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, http.StatusNoContent, rec.Code)
 	assert.Empty(t, rec.Body.String())
+	assert.Empty(t, rec.Header().Get("Content-Type"))
 	rec = call(t, h, http.MethodGet, "/relay/v1/whoami", issued.Key, "")
 	assert.Equal(t, http.StatusForbidden, rec.Code, "a revoked key is refused")
 	rec = call(t, h, http.MethodDelete, "/relay/v1/keys/"+issued.ID, adminSecret, "")
@@ -241,8 +281,66 @@ func TestTooManyKeysOverHTTP(t *testing.T) {
 	h := r.APIHandler()
 	require.Equal(t, http.StatusOK, call(t, h, http.MethodPost, "/relay/v1/keys", adminSecret, "{}").Code)
 	rec := call(t, h, http.MethodPost, "/relay/v1/keys", adminSecret, "{}")
-	assert.Equal(t, http.StatusForbidden, rec.Code)
-	assert.Equal(t, "FORBIDDEN", errCode(t, rec))
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "TOO_MANY_KEYS", errCode(t, rec))
+}
+
+func TestFailedSaveOverHTTPIs500(t *testing.T) {
+	r := newAPIRelay(t, APIOptions{
+		AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "state.json"),
+	})
+	h := r.APIHandler()
+	issued, err := r.IssueKey(context.Background(), KeyRequest{})
+	require.NoError(t, err)
+	r.api.write = func(string, []byte) error { return errors.New("disk full") }
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/relay/v1/keys"},
+		{http.MethodPatch, "/relay/v1/keys/" + issued.Info.ID},
+		{http.MethodDelete, "/relay/v1/keys/" + issued.Info.ID},
+	} {
+		rec := call(t, h, tc.method, tc.path, adminSecret, `{"name":"x"}`)
+		assert.Equal(t, http.StatusInternalServerError, rec.Code, tc.method)
+		assert.Equal(t, "INTERNAL_ERROR", errCode(t, rec), tc.method)
+		assert.NotContains(t, rec.Body.String(), "disk full", tc.method)
+	}
+}
+
+// The bounds of name and expiresAt are the same in POST and PATCH.
+func TestNameAndExpiryBounds(t *testing.T) {
+	r := adminRelay(t)
+	h := r.APIHandler()
+	issued, err := r.IssueKey(context.Background(), KeyRequest{})
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		name, body string
+		want       int
+	}{
+		{"name of 256 bytes", `{"name":"` + strings.Repeat("a", 256) + `"}`, http.StatusOK},
+		{"name of 257 bytes", `{"name":"` + strings.Repeat("a", 257) + `"}`, http.StatusBadRequest},
+		{"name of 128 two-byte letters", `{"name":"` + strings.Repeat("ї", 128) + `"}`, http.StatusOK},
+		{"name of 129 two-byte letters", `{"name":"` + strings.Repeat("ї", 129) + `"}`, http.StatusBadRequest},
+		{"last second of 9999", `{"expiresAt":253402300799}`, http.StatusOK},
+		{"first second of 10000", `{"expiresAt":253402300800}`, http.StatusBadRequest},
+		{"largest int64", `{"expiresAt":9223372036854775807}`, http.StatusBadRequest},
+	} {
+		for method, path := range map[string]string{
+			http.MethodPost: "/relay/v1/keys", http.MethodPatch: "/relay/v1/keys/" + issued.Info.ID,
+		} {
+			rec := call(t, h, method, path, adminSecret, tt.body)
+			assert.Equal(t, tt.want, rec.Code, "%s %s", method, tt.name)
+			if tt.want != http.StatusOK {
+				assert.Equal(t, "BAD_REQUEST", errCode(t, rec), "%s %s", method, tt.name)
+			}
+		}
+	}
+
+	ctx := context.Background()
+	for _, name := range []string{strings.Repeat("a", 257), "\xff"} {
+		_, err := r.IssueKey(ctx, KeyRequest{Name: name})
+		require.ErrorIs(t, err, ErrInvalidKeyRequest)
+		_, err = r.UpdateKey(ctx, issued.Info.ID, KeyUpdate{Name: &name})
+		require.ErrorIs(t, err, ErrInvalidKeyRequest)
+	}
 }
 
 func TestKeyBodiesAreReadStrictly(t *testing.T) {

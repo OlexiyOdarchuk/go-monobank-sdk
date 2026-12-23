@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -34,6 +35,11 @@ const (
 	defaultMaxKeys = 256
 	// maxKeyTargets bounds KeyRequest.MaxTargets so it fits any int.
 	maxKeyTargets = math.MaxInt32
+	// maxKeyName bounds KeyRequest.Name, in bytes.
+	maxKeyName = 256
+	// maxExpiry is the last second of the year 9999, in unix seconds: the
+	// largest expiry every date library can read.
+	maxExpiry = 253402300799
 )
 
 // Errors of the key methods.
@@ -115,7 +121,8 @@ func newKey(id string) string {
 // account ids of the scope.
 type KeyRequest struct {
 	// Name is free text for people, such as the program the key is for.
-	// The relay never logs it; client-info of the key shows it.
+	// At most 256 bytes of valid UTF-8. The relay never logs it;
+	// client-info of the key shows it.
 	Name string
 	// Scope is the most the key's programs may ever receive: every
 	// target registered with the key gets only events that pass both
@@ -124,7 +131,8 @@ type KeyRequest struct {
 	// MaxTargets is how many targets the key may register; 0 means 1.
 	MaxTargets int
 	// ExpiresAt is when the key stops working; the zero time means never.
-	// It is kept in whole seconds, and must be in the future. An expired
+	// It is kept in whole seconds, and must be in the future and no later
+	// than the year 9999. An expired
 	// key is then treated as revoked: it is removed, and cannot be
 	// changed back.
 	ExpiresAt time.Time
@@ -155,7 +163,7 @@ type KeyUpdate struct {
 	Scope      *Filter
 	MaxTargets *int
 	// ExpiresAt sets when the key stops working; a pointer to the zero
-	// time removes the expiry. It must be in the future.
+	// time removes the expiry. The bounds are those of [KeyRequest].
 	ExpiresAt *time.Time
 }
 
@@ -255,8 +263,6 @@ type apiKey struct {
 	// lastUsed is unix seconds, 0 for never. Atomic: it is set by
 	// requests that only read-hold api.mu.
 	lastUsed atomic.Int64
-	// Keep the old grant visible while writing its replacement.
-	updating bool
 }
 
 // keyMeta is what KeyUpdate may change.
@@ -288,15 +294,16 @@ func (k *apiKey) expired(now time.Time) bool {
 	return !k.meta.expiresAt.IsZero() && !now.Before(k.meta.expiresAt)
 }
 
-// dropExpired forgets the keys that have expired: an expired key is as
-// good as revoked, so it cannot be changed back to life, and it does not
-// count toward MaxKeys. a.mu is held for writing. The state file loses
-// them at its next write.
+// dropExpired forgets the keys that have expired, and their targets: an
+// expired key is as good as revoked, so it cannot be changed back to life,
+// and it does not count toward MaxKeys. The state file loses them at its next write.
+// a.changing is held, so a key whose expiry is just being changed is not
+// dropped, and a.mu for writing.
 func (a *api) dropExpired(now time.Time) {
 	for id, k := range a.keys {
-		if !k.updating && k.expired(now) {
-			a.forgetOwner(id)
+		if k.expired(now) {
 			delete(a.keys, id)
+			a.forgetTargets(id)
 		}
 	}
 }
@@ -311,6 +318,14 @@ func seconds(t time.Time) time.Time {
 	return time.Unix(t.Unix(), 0)
 }
 
+func checkName(s string) error {
+	if len(s) > maxKeyName || !utf8.ValidString(s) {
+		return fmt.Errorf("%w: name must be at most %d bytes of valid UTF-8", ErrInvalidKeyRequest, maxKeyName)
+	}
+
+	return nil
+}
+
 func checkMaxTargets(n int) error {
 	if n < 1 || n > maxKeyTargets {
 		return fmt.Errorf("%w: maxTargets must be from 1 to %d", ErrInvalidKeyRequest, maxKeyTargets)
@@ -320,8 +335,14 @@ func checkMaxTargets(n int) error {
 }
 
 func checkExpiry(t, now time.Time) error {
-	if !t.IsZero() && !t.After(now) {
+	if t.IsZero() {
+		return nil
+	}
+	if !t.After(now) {
 		return fmt.Errorf("%w: expiresAt must be in the future", ErrInvalidKeyRequest)
+	}
+	if t.Unix() > maxExpiry {
+		return fmt.Errorf("%w: expiresAt must be at most %d", ErrInvalidKeyRequest, maxExpiry)
 	}
 
 	return nil
@@ -350,6 +371,9 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 	if err := ctx.Err(); err != nil {
 		return IssuedKey{}, err
 	}
+	if err := checkName(req.Name); err != nil {
+		return IssuedKey{}, err
+	}
 	maxTargets := req.MaxTargets
 	if maxTargets == 0 {
 		maxTargets = 1
@@ -366,16 +390,20 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 		return IssuedKey{}, err
 	}
 
-	a.mu.Lock()
-	a.dropExpired(now)
-	if len(a.keys) >= a.maxKeys {
-		a.mu.Unlock()
-
-		return IssuedKey{}, ErrTooManyKeys
+	if err := a.lockChanges(ctx); err != nil {
+		return IssuedKey{}, err
 	}
+	defer a.unlockChanges()
+	a.mu.Lock()
+	a.dropExpired(time.Now())
+	full := len(a.keys) >= a.maxKeys
 	id := newKeyID()
-	for a.keys[id] != nil {
+	for a.keys[id] != nil || a.revoked[id] != nil {
 		id = newKeyID()
+	}
+	a.mu.Unlock()
+	if full {
+		return IssuedKey{}, ErrTooManyKeys
 	}
 	key := newKey(id)
 	k := &apiKey{
@@ -389,17 +417,13 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 			expiresAt:  expiresAt,
 		},
 	}
-	a.keys[id] = k
 	info := k.info()
-	gen := a.changed()
-	a.mu.Unlock()
-	if err := a.commit(gen, func() {
-		if a.keys[id] == k {
-			delete(a.keys, id)
-		}
-	}); err != nil {
+	if err := a.save(k, a.targets); err != nil {
 		return IssuedKey{}, err
 	}
+	a.mu.Lock()
+	a.keys[id] = k
+	a.mu.Unlock()
 
 	return IssuedKey{Info: info, Key: NewSecret(key)}, nil
 }
@@ -446,6 +470,11 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 	if err := ctx.Err(); err != nil {
 		return KeyInfo{}, err
 	}
+	if u.Name != nil {
+		if err := checkName(*u.Name); err != nil {
+			return KeyInfo{}, err
+		}
+	}
 	if u.MaxTargets != nil {
 		if err := checkMaxTargets(*u.MaxTargets); err != nil {
 			return KeyInfo{}, err
@@ -464,61 +493,60 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 		}
 	}
 
-	// Serialize grant changes with registrations. Key checks and delivery
-	// still use the previous grant while the file is being replaced.
-	a.saveMu.Lock()
-	defer a.saveMu.Unlock()
+	if err := a.lockChanges(ctx); err != nil {
+		return KeyInfo{}, err
+	}
+	defer a.unlockChanges()
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.dropExpired(time.Now())
 	k := a.keys[id]
 	if k == nil {
+		a.mu.Unlock()
 
 		return KeyInfo{}, ErrKeyNotFound
 	}
-	if u.MaxTargets != nil && *u.MaxTargets < a.slotCount(id) {
+	if u.MaxTargets != nil && *u.MaxTargets < a.slotsUsed(id) {
+		a.mu.Unlock()
 
-		return KeyInfo{}, fmt.Errorf("%w: remove excess targets first", ErrInvalidKeyRequest)
+		return KeyInfo{}, fmt.Errorf("%w: maxTargets is less than the targets the key has; remove some first",
+			ErrInvalidKeyRequest)
 	}
-	before := k.meta
+	changed := &apiKey{id: k.id, digest: k.digest, createdAt: k.createdAt, meta: k.meta}
+	changed.lastUsed.Store(k.lastUsed.Load())
+	a.mu.Unlock()
 	if u.Name != nil {
-		k.meta.name = *u.Name
+		changed.meta.name = *u.Name
 	}
 	if u.Scope != nil {
-		k.meta.scope = cloneFilter(*u.Scope)
+		changed.meta.scope = cloneFilter(*u.Scope)
 	}
 	if u.MaxTargets != nil {
-		k.meta.maxTargets = *u.MaxTargets
+		changed.meta.maxTargets = *u.MaxTargets
 	}
 	if u.ExpiresAt != nil {
-		k.meta.expiresAt = expiresAt
+		changed.meta.expiresAt = expiresAt
 	}
-	if a.stateFile != "" {
-		next := k.meta
-		data, gen, err := a.snapshot(a.targets)
-		k.meta = before
-		if err != nil {
-			return KeyInfo{}, err
-		}
-		k.updating = true
-		a.mu.Unlock()
-		err = a.write(a.stateFile, data)
-		a.mu.Lock()
-		k.updating = false
-		if err != nil {
-			return KeyInfo{}, err
-		}
-		a.savedGen = gen
-		k.meta = next
+	if err := a.save(changed, a.targets); err != nil {
+		return KeyInfo{}, err
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// Also when the key was revoked meanwhile and is not in a.keys: if
+	// that cannot be saved, the key comes back as the file has it.
+	k.meta = changed.meta
+
 	return k.info(), nil
 }
 
 // RevokeKey removes the key with the given id: from then on it is
-// refused. The change is saved in the state file.
+// refused and its targets get nothing, at once, even while the state file
+// is being written. The change is then saved in the state file, whether or
+// not ctx has ended, and the key's targets are removed with their queued
+// deliveries.
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], or the error of the state
-// file, then keeping the key.
+// file; then the key works again, with its targets, as the file still has
+// it.
 func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	a := r.api
 	if a == nil {
@@ -528,26 +556,40 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 		return err
 	}
 	a.mu.Lock()
-	a.dropExpired(time.Now())
 	k := a.keys[id]
 	if k == nil {
 		a.mu.Unlock()
 
 		return ErrKeyNotFound
 	}
+	// An expired key is removed too, not left to dropExpired: a change of
+	// its expiry may be on its way to the file.
+	expired := k.expired(time.Now())
 	delete(a.keys, id)
-	gen := a.changed()
+	a.revoked[id] = k
 	a.mu.Unlock()
 
-	err := a.commit(gen, func() {
-		if a.keys[id] == nil {
-			a.keys[id] = k
-		}
-	})
-	if err == nil {
-		a.mu.Lock()
-		a.forgetOwner(id)
-		a.mu.Unlock()
+	if err := a.lockChanges(context.WithoutCancel(ctx)); err != nil {
+		return err
 	}
-	return err
+	defer a.unlockChanges()
+	a.mu.Lock()
+	a.dropExpired(time.Now())
+	unsaved := a.revoked[id] != nil // else another change's write saved it
+	a.mu.Unlock()
+	if unsaved {
+		if err := a.save(nil, a.targets); err != nil {
+			a.mu.Lock()
+			delete(a.revoked, id)
+			a.keys[id] = k
+			a.mu.Unlock()
+
+			return err
+		}
+	}
+	if expired {
+		return ErrKeyNotFound
+	}
+
+	return nil
 }

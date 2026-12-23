@@ -39,7 +39,7 @@ The internal mobile API has no public spec — out of scope.
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 4 |
 | Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
-| corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 25 of 27 |
+| corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 26 of 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Installment (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
 | Open Banking (PSD2, mTLS) | [ob.mono.bank](https://ob.mono.bank/) | `openbanking` | 17 |
@@ -55,7 +55,7 @@ go-monobank-sdk/
 │                   (ClientInfo, Account, Jar, Transaction) + Rates.Convert
 ├── personal/       Personal Open API (X-Token)
 ├── corporate/      Corporate Open API (ECDSA) + monoКЕП
-├── business/       corp-api.monobank.ua — 25 of 27 endpoints
+├── business/       corp-api.monobank.ua — 26 of 27 endpoints
 ├── acquiring/      /api/merchant/* — 33 endpoints (invoices, QR, wallet,
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA webhook verification
@@ -184,6 +184,10 @@ Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/
 - loads the public key via `Keys.ServerKey` on the first POST that needs
   it (or in `Warm`) and refreshes it when `X-Key-Id` rotates; while the
   key is unavailable it answers 503,
+- answers an empty POST (a body of zero bytes, which is how the bank checks
+  a corporate webhook address) with 200 before the signature is checked, and
+  calls nothing: not `OnEvent`, the deduper, the relay or `OnError`; a body of
+  one space or `{}` is not empty and its signature is checked as usual,
 - verifies the ECDSA signature in `X-Sign`,
 - parses the payload into a typed `Response`,
 - when `Accounts` is set, passes only events on those accounts and jars to
@@ -225,6 +229,23 @@ OnEvent: func(ctx context.Context, e *webhook.Response) error {
     return tickets.IssueTicket(ctx, t.ID, t.Comment)
 },
 ```
+
+So that a guest does not type the amount and the code by hand, `jar.PayLink` builds
+the link that opens the jar with the amount and the comment (the guest's code)
+already filled in:
+
+```go
+// shortID is the id of the jar's share link, send.monobank.ua/jar/<shortID>.
+link, err := jar.PayLink(shortID, money.New(500_00, currency.UAH), code)
+// https://send.monobank.ua/jar/<shortID>?a=500&t=%6B%37%71…
+```
+
+The bank does not document the `a` and `t` parameters, and the page can change.
+It lowercases the address, so the comment is written byte by byte as `%XX`: capitals
+in it survive. The page ignores an amount outside the jar's limits (10 to 29 999 UAH
+on the jars checked) and `PayLink` does not check this, because each jar has its own
+limits. A guest can edit both fields: confirm a donation by the jar's event, not by
+the link.
 
 > A jar is for fundraising. Taking payment for goods or services on a jar is not
 > an official way to accept payments, and accepting payments is regulated by the
@@ -672,12 +693,12 @@ Other useful sentinel errors:
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
-- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrNilRequest}`
+- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrNilRequest}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
 ### `bank` — public endpoints
@@ -711,7 +732,10 @@ Other useful sentinel errors:
 - `NewMemoryDeduper(n)` — LRU set keyed on `Data.Transaction.ID` (the
   transaction id inside the payload). Swap in your own `Deduper` for
   Redis/SQL — the in-memory variant loses state on restart, which makes
-  replay of a previously-valid webhook possible.
+  replay of a previously-valid webhook possible. The zero value of
+  `MemoryDeduper` is ready to use too (capacity 1024); once more keys are
+  recorded than its capacity, the least recently used one is forgotten, and a redelivery
+  with that key runs `OnEvent` again.
 - `Options.MaxBodyBytes` — request-body cap (default 1 MiB via
   `DefaultMaxBodyBytes`). Protects a publicly-exposed webhook URL from
   OOM by a hostile POST.
@@ -725,7 +749,9 @@ Other useful sentinel errors:
   (`ClaimDeduper`): an atomic `Claim` in the shared store, then
   `Complete` or `Release`; a delivery held by another replica gets 503.
   The store's lease must be longer than `EventTimeout` plus 2 s and
-  shorter than 60 s.
+  shorter than 60 s. An `OnEvent` error releases the key and answers 500;
+  a panic releases it too and then goes on as a panic of the handler
+  (`net/http` aborts the response: the connection on HTTP/1.x, the stream on HTTP/2).
 - `Options.Accounts` — ids of accounts and jars; `nil` passes every
   event, an empty list or an empty id is `ErrInvalidAccounts`. Events on
   other accounts get 200 without the deduper or `OnEvent` and go to
@@ -929,7 +955,13 @@ case acquiring.HealthActive:       // ok
   `invoiceId|modifiedDate|status|walletData.status` is for code without
   the body. `DedupContext` (`ContextDeduper`) for Redis/SQL: a `Has`
   error → 500 without `OnEvent`, an `Add` error → 200 and `OnError`.
-  `DedupClaim` (`ClaimDeduper`) for several replicas sharing a store.
+  `DedupClaim` (`ClaimDeduper`) for several replicas sharing a store: an
+  `OnEvent` error releases the key and answers 500; a panic releases it too
+  and then goes on as a panic of the handler (`net/http` aborts the
+  response: the connection on HTTP/1.x, the stream on HTTP/2). The zero value
+  of `MemoryDeduper` is ready to use (capacity 1024); once more keys are
+  recorded than its capacity, the least recently used one is forgotten, and a
+  redelivery with that key runs `OnEvent` again.
 - `EventTimeout` (30 s by default) works as in `webhook`: a dropped
   connection does not interrupt `OnEvent`, only this timeout does.
 - A bad signature is answered 503, not 401, while the key cannot be

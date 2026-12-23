@@ -21,16 +21,18 @@ business               corp-api for legal entities (X-Token, own host)       mon
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
 openbanking            PSD2 (client certificate)                             monobank, internal
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
-jar                    public jar lookups, own HTTP client                   internal
+jar                    public jar lookups and top-up links, own HTTP client  internal
 webhook                personal webhooks                                     bank, internal
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
+undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of a webhook body's filter keys        -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals the webhook.Relay interface to this module      -
-internal/webhookurl    checks the address given to SetWebHook                -
+internal/undoc         reports of undocumented API behaviour: names, types   internal
+internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -113,7 +115,9 @@ window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a
 an order the corporate spec says not to rely on, so a full page moves `to` to its oldest
 row by `time`, and repeats of that one second are dropped by id. When a full page lies
 within one second, the rest of that second cannot be fetched, and the drain stops with
-`bank.ErrStatementOverflow` rather than lose rows without saying so. An open-ended `to` is
+`bank.ErrStatementOverflow` rather than lose rows without saying so. A row without a time
+(`time` missing or `null`, read as the zero time) cannot be placed in the window, so it
+stops the drain with an error too. An open-ended `to` is
 fixed when a call, or each range over an iterator, starts. The `personal` helpers also
 wait between their own requests, because the bank allows one statement call a minute.
 
@@ -163,6 +167,13 @@ they send it (`internal/webhookurl`): an empty one is sent as is, any other has 
 https, or http on loopback, without userinfo or a fragment. A refusal is a sentinel error
 whose text does not contain the address, because its path may hold a secret.
 
+`business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but
+stricter, as corp-api asks: both are required and https only, loopback included. It also
+refuses a `Login` or secret that is empty or not UTF-8 (`encoding/json` would replace the
+bad bytes and register a different secret) and a `SigningSecret` equal to `TokenSecret`.
+Every local refusal matches `business.ErrInvalidWebhook` and names the field and the rule
+(for example `TokenURL: the scheme must be https`), never the value.
+
 Each API signs differently, so each verifier lives with its API:
 
 - personal: ECDSA on secp256k1 against the bank's key, in `webhook` (the spec does not
@@ -193,8 +204,12 @@ most one call to the bank per 5 s. The constructors do no I/O: the key is loaded
 first `POST` that needs it, or when the caller calls `Warm`, which is recommended at
 startup to fail early and to keep the fetch out of the first delivery. A `GET`, another
 method, an oversized body or a missing `X-Sign` is answered without the key; while it
-cannot be fetched, a `POST` gets 503. Concurrent requests share one fetch, which is not
-tied to the request that started it. On the request path it is bounded by 3 s, inside
+cannot be fetched, a `POST` gets 503. The personal handler also answers an empty `POST`
+(zero bytes, the test request the corporate spec describes for a webhook address) with
+200 before the signature check, again without the key, and calls neither the deduper,
+the relay nor the caller's functions; a body of one space or `{}` is not empty and is
+verified as any other. Concurrent requests share one fetch, which is not tied to the
+request that started it. On the request path it is bounded by 3 s, inside
 monobank's 5 s budget for the whole response; `Warm` runs outside that budget and uses
 the caller's deadline or 10 s, but a request that joins its fetch still waits at most
 3 s. A provider that never returns is abandoned at the bound; after four such calls the
@@ -206,9 +221,9 @@ monoKEP callbacks. It uses the same key cache and the same 503 rule below, but i
 parse or deduplicate: it passes the verified raw body to the caller. With `Accounts` set it
 reads only `data.account` of a body with `"type": "StatementItem"`, the event the spec
 describes; other bodies, monoKEP callbacks and event types added later among them, pass
-unfiltered. Unlike the personal handler it requires `X-Key-Id`, as the corporate spec does, accepts only the 64-byte
-`r||s` signature, and answers an empty `POST` (the bank's test request when the webhook
-is set) with 200 without checking it.
+unfiltered. Unlike the personal handler it requires `X-Key-Id`, as the corporate spec does, and accepts only the 64-byte
+`r||s` signature. Like the personal handler it answers an empty `POST` (the bank's test
+request when the webhook is set) with 200 without checking it.
 
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
 with the store's secret, so it needs no key cache: it checks the `signature` header with
@@ -265,9 +280,16 @@ it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
 (`ClaimDeduper`): checking and recording are one atomic `Claim` in the shared store,
 which answers acquired, done or busy. Busy is answered 503 without the caller's function;
-a failed function releases the claim, a successful one completes it. A claim that is
-never completed or released is the store's to expire after a lease. Internally every
-deduper goes through the same claim path; `Dedup` and `DedupContext` are adapted to it.
+a function that returns an error releases the claim and is answered 500, one that panics
+releases it and the panic goes on as a panic of the handler (`net/http` aborts the
+response: the connection on HTTP/1.x, the stream on HTTP/2), a successful one completes
+it. A claim that is never completed or released is the store's to expire after a lease.
+Internally every deduper goes through the same claim path; `Dedup` and `DedupContext` are
+adapted to it.
+`MemoryDeduper` (in `webhook`, `acquiring` and `installment`) is a fixed-size LRU whose
+zero value is ready to use, with a capacity of 1024; it forgets its least recently used
+key at capacity and everything on restart, so a repeat whose key was forgotten runs the
+function again.
 
 A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
 answered with 500 without calling the caller's function, because a later redelivery is
@@ -317,37 +339,35 @@ and is recognized in a fixed order: a relay key (`mrk_` + 10-character id + `_` 
 characters, parsed by position; stored as its SHA-256), the admin secret (kept as its
 SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank's
 client-info with it, at most once per 5 s for the whole relay, and caches the answer by the
-token's SHA-256). Digests are compared in constant time. Failed credentials are counted
+token's SHA-256; a token the bank accepted in the last 24 hours, remembered in memory by
+its SHA-256, at most 1024 of them, does not wait for the 5 s). Digests are compared in
+constant time. Failed credentials are counted
 per client address before the credential is looked at, and an attempt counts while it is
-checked, so parallel attempts cannot pass the limit together. The limiter holds only
+checked, so parallel attempts cannot pass the limit together. From a limited address only a
+valid relay key is accepted, checked in memory and not counted. The limiter holds only
 clients with failures in the last minute or an attempt in progress, in the order of their
 last failure, so a full table (10 000) forgets the oldest without a scan. The address is
 `RemoteAddr`, or from `X-Forwarded-For` only behind `TrustedProxies` (a hop may carry a
 port; a hop that is not an address is counted per proxy). The account check takes the
 expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
 account token while the two disagree; only the bank's 401 and 403 refuse a token, and
-nothing else is cached. Request bodies are
+any other answer holds back checks of that token alone for the bank's `Retry-After` (5 s to
+5 minutes). Request bodies are
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
 filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,
-`Sync`, rename, directory sync). A change is made under the key lock and written under a
-separate save lock, from a snapshot taken there, so a slow disk does not hold up key
-checks and files are written in the order of their changes; a failed write undoes only
-its own change. An expired key is treated as revoked: dropped at the next change and at
+`Sync`, rename, directory sync). Changes of the keys are made one at a time, the write
+included, under a lock that key checks do not take, so a slow disk holds up only other
+changes. A new or changed key is put in memory once the file has it; a revocation is in
+memory at once and is undone if it cannot be saved. Errors that do not undo a change are
+reported after that lock is released, so `OnError` may change keys. An expired key is treated as revoked: dropped at the next change and at
 load. The rules for
-target addresses (the protocol's list of ranges, IP literals in canonical form, a dialer
-that resolves and checks on every connection) are in `address.go`; targets registered over
-HTTP use them. The optional account check uses a one-minute timer callback to discard each cached profile. Shutdown cancels outstanding timers and waits for callbacks.
-
-The API publishes target changes after writing a snapshot under the save lock.
-A registration points to a queue. Replacing the URL retires the queue, changing
-the filter keeps it. Both enqueue selection and each delivery attempt check the
-current key scope and target filter. Revocation drops pending deliveries.
-The account token shares a single webhook slot across applications. Its profile
-is reusable for 60 seconds per token digest, independently of the ten-minute
-authorization decision. Validation and delivery use separate connection pools
-for privileged registrations and unprivileged targets. Queue contents stay in
-memory. The first failure and recovery trigger a save so a restart preserves the current failure interval. Key updates publish new permissions only after a successful write.
+target addresses are in `address.go`; targets registered over HTTP use them: IPv4 outside
+the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:db8::/32`
+and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
+address they carry, IP literals in canonical form, and a dialer that resolves and checks
+on every connection. The table of answers and error codes is in the package
+documentation ("HTTP API"). The API starts no goroutines.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
@@ -374,6 +394,13 @@ for the workers until `ctx` ends, cancels the attempts in flight if it does, clo
 idle connections of the relay's own HTTP client, and counts what was not sent as
 dropped. When it returns, no goroutine of the relay is left. `http.Server.Shutdown` does
 not wait for them, so the relay is stopped first.
+
+Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
+because a warn is given once per process: the settings from `undocumented.Configure`
+(an atomic pointer, replaced whole), the sets of reports already warned about and sent
+(each at most 1024, under one mutex that is never held around a log call), and a flag
+that stops detection after a panic in report code or when a set is full. No goroutine
+is started for them.
 
 ## Staying true to the API
 
