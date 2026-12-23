@@ -2,13 +2,13 @@
 # One line per range: start end Category. Both ends are included.
 #
 # Every code from 0 to 10000 is on exactly one line; TestCategoryMatchesRust
-# checks that, then compares each code with Code.Category.
+# checks that, then compares each code with Code.Category by the name of the
+# category, which is also what the relay/1 event filter matches on.
 #
-# Source: monobank-rs, crates/monobank-types/src/mcc.rs, Mcc::category, on the
-# branch types/mcc-gaps (pull request #124 of monobank-rs), commit 6360a67.
-# The ranges are the output of that function for each code, not copied by hand.
-# The relay/1 event filter matches on these names, so the Go and Rust SDKs must
-# give the same category for every code. To change a category, change both SDKs
+# Source: monobank-rs, Mcc::category in crates/monobank-types/src/mcc.rs, on the
+# branch types/mcc-gaps (head 6360a67, pull request #124). Each line is the
+# result of calling category().as_str() for the codes of the range; Rust commits
+# the same table in that pull request. To change a category, change both SDKs
 # and replace this file with the new output of the Rust side.
 0 0 Unknown
 1 1499 Agriculture
