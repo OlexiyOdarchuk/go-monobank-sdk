@@ -125,6 +125,16 @@ func checkLogoSize(size, limit int) error {
 // automatically base64-encodes []byte for the wire format). Logo is
 // the raw bytes of the company logo image, also base64-encoded: a
 // square PNG or JPEG, at most [MaxRegistrationLogoBytes].
+//
+// The spec also sets these limits. The SDK does not check them; per the
+// spec the bank answers 400 to a request outside them:
+//   - Name: at most 200 characters, and not the name of a company already
+//     registered (case and spaces are ignored);
+//   - Description (what the API is used for): at most 94 characters;
+//   - ContactPerson: at most 100 characters;
+//   - Phone: 10 or 12 digits, without a plus or spaces;
+//   - Email: not the one of another application that is still
+//     [RegistrationDraft] or [RegistrationNew].
 type RegistrationRequest struct {
 	Pubkey        []byte `json:"pubkey"`
 	Name          string `json:"name"`

@@ -303,7 +303,9 @@ func (a *Account) UnmarshalJSON(data []byte) error {
 }
 
 // Jar is a "jar" account (a savings goal). Balance and Goal use the
-// typed [money.Money] (see the wire-format note on [Account]).
+// typed [money.Money] (see the wire-format note on [Account]). Per the
+// corporate spec goal is null when the jar has no goal; Goal is then
+// zero, as it is when the field is absent.
 type Jar struct {
 	ID          string        `json:"id"`
 	SendID      string        `json:"sendId"`
@@ -336,10 +338,11 @@ func (j *Jar) UnmarshalJSON(data []byte) error {
 // not add one back.
 //
 // Accounts reuses [Account]: Mono sends a subset of the usual account
-// fields here (no sendId, cashbackType or maskedPan), so those stay
-// zero while the currency-aware decoding of the money fields is
-// shared. Events are not delivered for these accounts — see the note
-// on [ClientInfo.ManagedClients].
+// fields here (no sendId or cashbackType), so those stay zero while the
+// currency-aware decoding of the money fields is shared. maskedPan is
+// an optional field in the corporate spec and is not in the personal
+// one, so CardMasks may be empty. Events are not delivered for these
+// accounts — see the note on [ClientInfo.ManagedClients].
 type ManagedClient struct {
 	ID       string   `json:"clientId"`
 	TIN      string   `json:"tin"`
@@ -646,15 +649,21 @@ type Transaction struct {
 	// ReceiptID is the receipt number for check.gov.ua; the spec says
 	// the field may be absent.
 	ReceiptID string `json:"receiptId"`
-	// InvoiceID is the FOP receipt number; per the spec it is sent for
-	// operations that credit funds.
+	// InvoiceID is sent for operations that credit funds. The corporate
+	// spec calls it the id of the acquiring invoice, present only for
+	// credits to FOP accounts; the personal spec calls it the FOP
+	// receipt number.
 	InvoiceID string `json:"invoiceId"`
-	// FOP accounts only.
+	// EDRPOU is the counterparty's ЄДРПОУ code. Per the personal spec it
+	// is present for FOP accounts only; the corporate spec says it may be
+	// absent and is usually present for FOP accounts.
 	EDRPOU string `json:"counterEdrpou"`
-	// FOP accounts only.
+	// IBAN is the counterparty's IBAN. The specs say the same about its
+	// presence as about EDRPOU.
 	IBAN string `json:"counterIban"`
-	// CounterName is the counterparty's name. Unlike counterEdrpou and
-	// counterIban, the spec does not restrict it to FOP accounts.
+	// CounterName is the counterparty's name. The personal spec does not
+	// restrict it to FOP accounts; the corporate spec describes it as it
+	// does counterEdrpou and counterIban.
 	CounterName string `json:"counterName"`
 }
 

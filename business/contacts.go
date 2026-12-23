@@ -36,8 +36,9 @@ var ErrIdempotencyKeyRequired = errors.New("business: Idempotency-Key is require
 var ErrInvalidTimeRange = errors.New("business: invalid time range")
 
 // Contacts returns a page of the payroll-contacts directory. Pass
-// limit=0 / offset=0 to use the API defaults (limit=100). For
-// free-form search use [Client.SearchContacts].
+// limit=0 / offset=0 to use the API defaults (limit=100). The spec
+// allows a limit of at most 500; the SDK does not check it and sends a
+// larger one as it is. For free-form search use [Client.SearchContacts].
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contacts
 func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage, error) {
 	q := url.Values{}
@@ -66,6 +67,10 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 // contacts directory. query matches the INN (tax ID), IBAN, document
 // number, full name, or card PAN. Pagination is limit/offset (0
 // means API defaults).
+//
+// The spec asks for a query of at least 3 characters and a limit of at
+// most 500. The SDK checks neither: it leaves out an empty query and a
+// limit of 0 or less, and sends anything else as it is.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-contacts
 func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset int) (*ContactsPage, error) {
 	q := url.Values{}
