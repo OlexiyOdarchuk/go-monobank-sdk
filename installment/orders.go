@@ -22,10 +22,21 @@ import (
 // bank has done the work. Repeat the call with the same store_order_id
 // to get the order_id.
 //
+// A TotalSum below 1 UAH, or a product with a Count below 1 or a Sum
+// below 0.01 UAH, is [ErrBelowMinimum], and nothing is sent. The spec's
+// schema gives 2 UAH as the minimum of total_sum and its text 1 UAH, so
+// a TotalSum from 1 to 1.99 UAH is sent and the bank decides.
+//
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := checkMinimumSum("total_sum", in.TotalSum, minOrderKopecks); err != nil {
+		return nil, err
+	}
+	if err := checkProducts(in.Products); err != nil {
+		return nil, err
 	}
 	var out CreateOrderResponse
 	if err := c.doJSON(ctx, "/api/order/create", in, &out, http.StatusCreated); err != nil {
@@ -123,10 +134,16 @@ func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateIn
 // empty included. Treat a value other than "OK" like an error whose
 // outcome is unknown, as above.
 //
+// A Sum below 1 UAH, the minimum in the spec, is [ErrBelowMinimum], and
+// nothing is sent.
+//
 // POST /api/order/return  (200 → ReturnResponse)
 func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := checkMinimumSum("sum", in.Sum, minReturnKopecks); err != nil {
+		return nil, err
 	}
 	var out ReturnResponse
 	if err := c.doJSON(ctx, "/api/order/return", in, &out, http.StatusOK); err != nil {

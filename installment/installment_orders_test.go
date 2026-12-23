@@ -54,7 +54,7 @@ func TestReturnOrder_serverError(t *testing.T) {
 		_, _ = w.Write([]byte(`{"message":"return denied"}`))
 	})
 
-	_, err := cli.ReturnOrder(context.Background(), &installment.ReturnRequest{OrderID: "o-1"})
+	_, err := cli.ReturnOrder(context.Background(), &installment.ReturnRequest{OrderID: "o-1", Sum: installment.NewMoney(1, 0)})
 	require.Error(t, err)
 	var apiErr *installment.APIError
 	require.ErrorAs(t, err, &apiErr)

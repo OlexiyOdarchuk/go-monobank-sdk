@@ -17,7 +17,9 @@ import (
 func TestClient_doesNotFollowRedirects(t *testing.T) {
 	calls := map[string]func(c *installment.Client) error{
 		"JSON": func(c *installment.Client) error {
-			return errOf(c.CreateOrder(context.Background(), &installment.CreateOrderRequest{ClientPhone: "+380000000000"}))
+			return errOf(c.CreateOrder(context.Background(), &installment.CreateOrderRequest{
+				ClientPhone: "+380000000000", TotalSum: installment.NewMoney(2, 0),
+			}))
 		},
 		"PDF": func(c *installment.Client) error {
 			return errOf(c.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{}))

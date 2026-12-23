@@ -2,6 +2,7 @@ package installment
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 )
 
@@ -20,6 +21,37 @@ func validatePhone(phone string) error {
 			return ErrInvalidPhone
 		}
 	}
+	return nil
+}
+
+// Minimums of the published spec. The schema of CreateOrderRequest gives
+// 2 UAH for total_sum, while the text on order errors gives 1 UAH. Only
+// what both refuse is refused here, and the bank decides on the rest.
+const (
+	minOrderKopecks   = 100
+	minReturnKopecks  = 100
+	minProductCount   = 1
+	minProductKopecks = 1
+)
+
+func checkMinimumSum(field string, sum Money, minKopecks int64) error {
+	if sum.Kopecks < minKopecks {
+		return fmt.Errorf("%w: %s must be at least %s UAH", ErrBelowMinimum, field, MoneyFromKopecks(minKopecks))
+	}
+
+	return nil
+}
+
+func checkProducts(products []Product) error {
+	for i := range products {
+		if products[i].Count < minProductCount {
+			return fmt.Errorf("%w: products[%d].count must be at least %d", ErrBelowMinimum, i, minProductCount)
+		}
+		if err := checkMinimumSum(fmt.Sprintf("products[%d].sum", i), products[i].Sum, minProductKopecks); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
