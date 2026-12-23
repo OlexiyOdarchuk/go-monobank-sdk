@@ -315,6 +315,72 @@ func TestRefusalsOfTheBank(t *testing.T) {
 	}
 }
 
+// bodyFunc is a response body whose first Read calls the function.
+type bodyFunc func() io.Reader
+
+func (f bodyFunc) Read(p []byte) (int, error) { return f().Read(p) }
+
+// Checks of different tokens run at the same time, and each reads the
+// Content-Type of its own answer: a page that comes for one while the body
+// of another is still being read does not change what the other says.
+func TestConcurrentChecksReadTheirOwnAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const refused, blocked = "token-refused", "token-blocked"
+		var refuse atomic.Bool
+		reading, release := make(chan struct{}), make(chan struct{})
+		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if !refuse.Load() {
+				return answer(http.StatusOK, `{"clientId":"`+ownerID+`"}`, nil), nil
+			}
+			if req.Header.Get("X-Token") == blocked {
+				resp := answer(http.StatusForbidden, blockPage, nil)
+				resp.Header.Set("Content-Type", "text/html")
+
+				return resp, nil
+			}
+			body := strings.NewReader(`{"errorDescription":"Unknown 'X-Token'"}`)
+			wait := sync.OnceFunc(func() { close(reading); <-release })
+			resp := answer(http.StatusForbidden, "", nil)
+			resp.ContentLength = -1
+			resp.Body = io.NopCloser(bodyFunc(func() io.Reader { wait(); return body }))
+
+			return resp, nil
+		})
+		r, err := New(Options{AnyAccount: true, API: &APIOptions{
+			IngressURL: "https://relay.example/hook",
+			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
+				monobank.WithHTTPClient(&http.Client{Transport: rt}),
+			}},
+		}})
+		require.NoError(t, err)
+		h := r.APIHandler()
+		whoami := func(token string) int {
+			req, _ := http.NewRequest(http.MethodGet, "/relay/v1/whoami", nil)
+			req.RemoteAddr = "192.0.2.1:1"
+			req.Header.Set("X-Token", token)
+			rec := newRecorder()
+			h.ServeHTTP(rec, req)
+
+			return rec.status
+		}
+		// Tokens accepted before do not wait for the relay's interval, so
+		// their next checks can overlap.
+		for _, token := range []string{refused, blocked} {
+			require.Equal(t, http.StatusOK, whoami(token))
+			time.Sleep(bankCheckInterval)
+		}
+		time.Sleep(acceptedFor)
+		refuse.Store(true)
+
+		status := make(chan int, 1)
+		go func() { status <- whoami(refused) }()
+		<-reading
+		assert.Equal(t, http.StatusServiceUnavailable, whoami(blocked))
+		close(release)
+		assert.Equal(t, http.StatusForbidden, <-status, "a JSON 403 is a refusal")
+	})
+}
+
 // The application's response hook still runs, once per call.
 func TestAccountCheckKeepsTheResponseHook(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
