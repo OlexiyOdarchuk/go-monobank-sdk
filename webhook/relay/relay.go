@@ -474,10 +474,12 @@ func (r *Relay) enqueueAll(ts []*target, f *forward) bool {
 }
 
 // recordKey is the relay's record key of an event:
-// "relay|<data.account>|<statementItem.id>", as monobank-rs keys it
-// (nothing says the two events of a transfer between the owner's own
-// accounts have different ids), or the SHA-256 of the body for an event
-// without an id, one the SDK could not parse included.
+// "relay|<data.account>|<statementItem.id>", as monobank-rs keys it.
+// monobank support (December 2026) said a transaction id is unique
+// across the client's accounts, so the id alone identifies a
+// transaction; the account stays in the key to match monobank-rs. An
+// event without an id, or one the SDK could not parse, is keyed by the
+// SHA-256 of the body.
 func recordKey(d *webhook.RelayDelivery) string {
 	if d.Event != nil && d.Event.Type == webhook.TypeStatementItem && d.Event.Data.Transaction.ID != "" {
 		return "relay|" + d.Event.Data.AccountID + "|" + d.Event.Data.Transaction.ID

@@ -70,8 +70,10 @@ Test offline with monobanktest and keep real credentials out of fixtures.
 
 ## API coverage
 
-All six public monobank APIs plus two community-documented jar endpoints.
-The internal mobile API has no public spec — out of scope.
+All six public monobank APIs. There is no official API for public jars
+(monobank support, December 2026), so `jar` relies on the public jar page and
+two community-documented endpoints. The internal mobile API has no public
+spec — out of scope.
 
 | API | Spec | Subpackage | Endpoints |
 |---|---|---|---|
@@ -774,10 +776,10 @@ What the mask does not do:
 
 Mono throttles most endpoints — for example, `/personal/client-info` and
 `/personal/statement/{account}/…` allow a call "не частіше ніж 1 раз у
-60 секунд" (at most once per 60 seconds). The spec does not say whether
-the statement limit counts per token or per account. Past the limit the
-server returns `429`; a `Retry-After` header is not documented for the
-personal API, but if one arrives `WithRetry` honors it. A wait longer
+60 секунд" (at most once per 60 seconds). monobank support (December
+2026) said the statement limit counts per token, not per account. Past
+the limit the server returns `429`; a `Retry-After` header is not documented
+for the personal API, but if one arrives `WithRetry` honors it. A wait longer
 than `maxDelay` (30 s by default) is not slept: the retries stop, the
 error comes back at once, and the wait is in `APIError.RetryAfter`.
 Without the header each sleep is capped at `maxDelay` too, so a retry
@@ -819,25 +821,12 @@ cli := personal.New(token,
 `*golang.org/x/time/rate.Limiter` — drop yours in if you need finer
 controls.
 
-If the limit counts per account (the spec does not say), use
-`KeyedLimiter`:
-
-```go
-// idleTTL=10*time.Minute — buckets idle for >10 min are GC'd by a
-// background sweeper so the map stays bounded under churn.
-klim := monobank.NewKeyedLimiter(time.Minute, 1, 10*time.Minute)
-defer klim.Stop()
-
-cli := personal.New(token, monobank.WithRateLimiter(klim))
-
-for _, acc := range info.Accounts {
-    ctx := monobank.WithLimiterKey(ctx, acc.AccountID)
-    txs, _ := cli.Transactions(ctx, acc.AccountID, from, to)
-    // …
-}
-```
-
-Pass `idleTTL <= 0` to disable eviction (fine for short-lived CLIs;
+The statement limit counts per token, so use one `Limiter` per token for
+all its statement calls, whatever the account. `KeyedLimiter` creates one
+bucket per context key, for limits that really count per key; for
+statements, per-account buckets risk `429`. With a positive `idleTTL`,
+buckets idle for longer are evicted by a background sweeper so the map
+stays bounded under churn (pass `idleTTL <= 0` to disable eviction;
 long-running services should always pass a sensible TTL, e.g. ~10× the
 `every` interval). A bucket is removed only once it is full again and
 nobody waits on it, so eviction never lets a request skip the limit.

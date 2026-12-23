@@ -10,6 +10,10 @@ import (
 // processed successfully, so duplicate deliveries from Mono can be
 // short-acknowledged.
 //
+// Transaction ids are unique: monobank support (December 2026) said
+// every value is unique and does not repeat on another account of the
+// same client, so the id alone identifies a transaction.
+//
 // Mono retries failed deliveries after 60 and 600 seconds. The
 // handler calls Has(id) before running OnEvent and Add(id) only
 // after a successful OnEvent. This is critical: if id is recorded

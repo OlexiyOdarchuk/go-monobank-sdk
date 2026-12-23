@@ -49,6 +49,9 @@ type Options struct {
 	// POST that needs the key (or in [Handler.Warm]) to load the
 	// current bank public key, and again whenever an incoming X-Key-Id
 	// stops matching the cached one (i.e. Mono rotated the key).
+	// monobank support (December 2026) said the signing key has changed
+	// once in all time, recently; expect another change and keep
+	// checking.
 	//
 	// Fetches are coalesced (one call for a burst of concurrent
 	// requests) and throttled: the next refresh may start 5 s after the
@@ -285,19 +288,23 @@ type Options struct {
 // Handler is a ready http.Handler that accepts signed Mono webhooks.
 // Behavior:
 //
-//   - GET /your-path returns 200. Mono pings the URL with a GET on
-//     subscription to verify it, and the spec requires "строго HTTP
-//     статус-кодом 200". Other methods than GET and POST get 405.
-//     Neither needs the bank key.
+//   - GET /your-path returns 200. The published personal spec says Mono
+//     pings the URL with a GET on subscription to verify it, requiring
+//     "строго HTTP статус-кодом 200". monobank support (December 2026)
+//     said no test request is sent when the personal address is set; the
+//     handler still answers a GET with 200, which is harmless. Other
+//     methods than GET and POST get 405. Neither needs the bank key.
 //   - A POST with an empty body (zero bytes) gets 200 before the
 //     signature is checked, and does not reach the deduper, the relay, any
-//     function of the caller or OnError. The bank checks a corporate
-//     webhook address with such a request: the corporate spec (v261113)
-//     calls it a "test POST without a body" with a 5 s timeout, and
-//     corporate.BankRequestHandler answers it the same way, so one address
-//     works behind either handler. An empty body is not an event the bank
-//     signed, so nothing is trusted or acted on. A body of one space, or
-//     "{}", is not empty and is checked like any other.
+//     function of the caller or OnError. The corporate spec (v261113)
+//     describes a webhook address check as a "test POST without a body"
+//     with a 5 s timeout, and corporate.BankRequestHandler answers it the
+//     same way, so one address works behind either handler. The personal
+//     spec describes a GET instead, and monobank support (December 2026)
+//     says no test request is sent when the personal address is set. An
+//     empty body is not an event the bank signed, so nothing is trusted or
+//     acted on. A body of one space, or "{}", is not empty and is checked
+//     like any other.
 //   - POST reads the body, rejects a missing X-Sign, loads the bank
 //     key if it is not cached yet, verifies X-Sign (calling
 //     [KeyProvider.ServerKey] again if X-Key-Id changed), parses the
@@ -490,7 +497,8 @@ func (h *Handler) Warm(ctx context.Context) error {
 
 // KeyID returns the cached server-key identifier, or "" before the
 // key is loaded. Handy for diagnostics/metrics (to see how often the
-// key rotates).
+// key rotates; monobank support said in December 2026 that it has
+// changed once so far).
 func (h *Handler) KeyID() string {
 	if k := h.keys.Get(); k != nil {
 		return k.ID
@@ -557,12 +565,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(body) == 0 {
-		// The bank's check of the address: a POST without a body (the
-		// corporate spec's test request; the personal address is checked
-		// with the GET above). A body of zero bytes is no signed event, so
-		// nothing in it is trusted or handed on, and no key is fetched for
-		// it. After the shutdown check, so a stopping process still sends
-		// the bank to the next instance.
+		// The bank's documented check of the address: the corporate spec
+		// describes a POST without a body (its test request), and the
+		// personal spec describes a GET. monobank support (December 2026)
+		// said no test request is sent when the personal address is set;
+		// the handler still answers a GET with 200, which is harmless.
+		// A body of zero bytes is no signed event, so nothing in it is
+		// trusted or handed on, and no key is fetched for it. After the
+		// shutdown check, so a stopping process still sends the bank to
+		// the next instance.
 		w.WriteHeader(http.StatusOK)
 
 		return

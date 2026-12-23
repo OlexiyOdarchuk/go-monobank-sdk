@@ -452,9 +452,9 @@ const DefaultStatementPacing = time.Minute
 // calls, or in tests.
 //
 // Pacing is per range call: it does not coordinate separate calls or
-// separate clients. The spec does not say whether the 60-second limit
-// counts per account or per token, so concurrent range calls for
-// different accounts may still hit 429.
+// separate clients. monobank support (December 2026) said the
+// 60-second statement limit counts per token, so concurrent range calls
+// for different accounts may still hit 429.
 //
 //	cli := personal.New(token, monobank.WithStatementPacing(0)) // no pacing
 func WithStatementPacing(every time.Duration) Option {

@@ -1,7 +1,8 @@
 # Quotas and uncertain outcomes
 
-Personal client info and statement each allow one request per 60 seconds. The spec
-does not say whether statements count per token or per account. Start conservatively.
+Personal client info and statement each allow one request per 60 seconds.
+monobank support (December 2026) said statements count per token, not per account,
+so share one limiter across accounts.
 Range helpers pace requests within one invocation. Coordinate concurrent jobs separately
 with `monobank.WithRateLimiter` and `monobank.NewLimiter`. If using
 `monobank.NewKeyedLimiter`, choose keys with `monobank.WithLimiterKey` and call

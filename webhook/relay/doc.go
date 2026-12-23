@@ -129,10 +129,13 @@
 //     the bank's redelivery runs OnEvent again; that redelivery is not
 //     relayed again. The relay records the events it queued under
 //     "relay|<data.account>|<statementItem.id>", as monobank-rs keys
-//     them, so the two events of a transfer between the owner's accounts
-//     are told apart even with one id ("relay|sha256:<hex of the body>"
-//     for an event without an id, or one the SDK could not parse): in
-//     memory (the last 10 000), and in [Options.Record] when set.
+//     them. monobank support (December 2026) said a transaction id is
+//     unique across the client's accounts ("every value is unique"), so
+//     the id alone identifies a transaction; the account stays in the key
+//     for monobank-rs compatibility. An event without an id, or one the
+//     SDK could not parse, is keyed by "relay|sha256:<hex of the body>".
+//     The record is kept in memory (the last 10 000), and in
+//     [Options.Record] when set.
 //   - A handler with a relay ignores events older than
 //     [webhook.Options.MaxEventAge] (24 h unless set): answered 200, not
 //     processed, not relayed. So someone who captured a signed event
