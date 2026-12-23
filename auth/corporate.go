@@ -274,7 +274,8 @@ func (c *CorpAuthMaker) New(requestID string) Authorizer {
 //
 // A letter given more than once is sent once, in the place it first
 // appeared: the bank answers a repeated letter with 400 "Duplicate
-// values in 'X-Permissions'".
+// values in 'X-Permissions'". An empty permission is dropped; callers who
+// need it refused use Auth or AuthWithOptions of the corporate client.
 func (c *CorpAuthMaker) NewPermissions(permissions ...Permission) Authorizer {
 	var b strings.Builder
 	for _, p := range permissions {
