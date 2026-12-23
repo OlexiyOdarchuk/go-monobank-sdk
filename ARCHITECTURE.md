@@ -422,11 +422,13 @@ to exit. It closes idle HTTP connections and counts unsent jobs as dropped. When
 concurrent call: a second `Shutdown` whose own context ends while it waits for the
 first returns at once with that error.
 
-`OnError` runs on the goroutine that met the problem: an `attempt` that dropped a
-job, `Forward` when a queue was full, or the caller of `Shutdown` for what it
-dropped. A panic in it is recovered, but a callback that blocks inside an `attempt`
-keeps that goroutine alive, so `Shutdown` keeps waiting for it even after its
-context has ended.
+`OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job,
+or a retry that overflows the full queue), `Forward` (a full queue, client-info that
+could not be read, a failed `Record.Add`), the goroutine serving a request to
+`APIHandler` (a failed key change or account-token check), or the caller of
+`Shutdown` (for what it dropped). A panic in it is recovered, but a callback that
+blocks inside an `attempt` keeps that goroutine alive, so `Shutdown` keeps waiting
+for it even after its context has ended.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
