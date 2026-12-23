@@ -178,8 +178,10 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 //
 // The spec allows one statement call per 60 s, so consecutive requests
 // of one range call are spaced by [monobank.WithStatementPacing]
-// (default [monobank.DefaultStatementPacing]). Each full page may
-// require another request within the same window. The wait honors ctx.
+// (default [monobank.DefaultStatementPacing]): a weekly range is 1
+// request, a quarterly one 3-4 requests and about as many minutes,
+// unless a page is full (each full page needs another request within
+// the same window). The wait honors ctx.
 //
 // On error the transactions fetched before the failure are returned
 // together with the error, so a caller can keep them. Do not resume

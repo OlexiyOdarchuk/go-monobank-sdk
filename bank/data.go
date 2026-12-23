@@ -68,10 +68,13 @@ type ClientInfo struct {
 	// this way, so their state has to be read rather than awaited. The
 	// spec does not say which read path covers them.
 	ManagedClients ManagedClients `json:"managedClients,omitempty"`
-	// IsAdult tells whether the client is 18 or older. Both personal
-	// and corporate APIs require permission "A" for this field. A nil
-	// pointer means the bank omitted it. The corporate spec also
-	// allows false when the date of birth is unknown.
+	// IsAdult tells whether the client is 18 or older. Both the personal
+	// and the corporate API send it only with the grant
+	// auth.Permission("A"). A nil pointer means the bank omitted the
+	// field; it does not mean the client is a minor, and the corporate
+	// spec says its absence tells nothing about the client's age. The
+	// corporate spec also allows false when the date of birth is
+	// unknown.
 	IsAdult *bool `json:"isAdult,omitempty"`
 }
 
