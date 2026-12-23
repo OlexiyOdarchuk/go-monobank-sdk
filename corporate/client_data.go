@@ -20,9 +20,10 @@ import (
 //
 // Per the spec the permissions also decide which fields come back:
 // account balance and creditLimit only with [auth.PermSt] or
-// [auth.PermFOP] (with "S" or "F" alone the accounts come without
-// them, see [bank.Account.HasBalance]), and isAdult only with "A"
-// ([bank.ClientInfo.IsAdult] stays nil without it).
+// [auth.PermFOP] (with "S" or "F" alone, [auth.PermAccountList] or
+// [auth.PermFOPList], the accounts come without them, see
+// [bank.Account.HasBalance]), and isAdult only with "A" ([auth.PermAdult];
+// [bank.ClientInfo.IsAdult] stays nil without it).
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)

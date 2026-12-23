@@ -140,7 +140,7 @@ func TestPreparePayment_setsIdempotencyKey(t *testing.T) {
 		&PaymentRequest{
 			SenderIBAN:  "UA-from",
 			Receiver:    PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
-			Destination: "test",
+			Destination: "test payment",
 			Amount:      100,
 			Currency:    "UAH",
 		})

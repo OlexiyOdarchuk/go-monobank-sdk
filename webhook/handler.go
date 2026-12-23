@@ -827,10 +827,11 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 	err = dedup.Complete(rctx, id)
 	rcancel()
 	if err != nil {
-		h.reportError(fmt.Errorf("webhook: dedup record: %w", err))
+		// The id is kept before the report, in case OnError panics.
 		if h.unrecorded != nil {
 			h.unrecorded.Add(id)
 		}
+		h.reportError(fmt.Errorf("webhook: dedup record: %w", err))
 	}
 	w.WriteHeader(http.StatusOK)
 }

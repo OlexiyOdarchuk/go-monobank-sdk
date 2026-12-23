@@ -519,10 +519,11 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 	err = dedup.Complete(rctx, dkey)
 	rcancel()
 	if err != nil {
-		h.reportError(fmt.Errorf("acquiring: dedup record: %w", err))
+		// The key is kept before the report, in case OnError panics.
 		if h.unrecorded != nil {
 			h.unrecorded.Add(dkey)
 		}
+		h.reportError(fmt.Errorf("acquiring: dedup record: %w", err))
 	}
 	w.WriteHeader(http.StatusOK)
 }

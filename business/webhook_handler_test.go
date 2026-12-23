@@ -824,7 +824,8 @@ func TestWebhookHandler_CheckContext(t *testing.T) {
 }
 
 // An OnError that panics does not lose the key of an event that was
-// processed but not recorded.
+// processed but not recorded. Its claim stays held in the store: other
+// replicas do not get it.
 func TestWebhookHandler_OnErrorPanicKeepsTheKey(t *testing.T) {
 	down := errors.New("store is down")
 	for name, set := range map[string]func(*WebhookHandlerOptions){
@@ -834,13 +835,22 @@ func TestWebhookHandler_OnErrorPanicKeepsTheKey(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			var claims *whClaims
 			run := newRun(t, func(o *WebhookHandlerOptions) {
 				set(o)
+				claims, _ = o.DedupClaim.(*whClaims)
 				o.OnError = func(err error) { panic(err) }
 			})
 			assert.Panics(t, func() { run.post(t, whSpecEvent) })
 			assert.Equal(t, 200, run.post(t, whSpecEvent))
 			assert.Len(t, run.events, 1)
+			if claims != nil {
+				assert.Zero(t, claims.released, "the claim was released")
+				assert.Len(t, claims.state, 1)
+				for _, st := range claims.state {
+					assert.Equal(t, ClaimBusy, st)
+				}
+			}
 		})
 	}
 }

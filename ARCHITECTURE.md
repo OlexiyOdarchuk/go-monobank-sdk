@@ -242,14 +242,19 @@ the caller's deadline or 10 s, but a request that joins its fetch still waits at
 handler stops calling it until one returns. Both handlers share this logic through
 `internal/keycache`.
 
-`corporate` has a third handler, `BankRequestHandler`, for corporate webhook events and
-monoKEP callbacks. It uses the same key cache and the same 503 rule below, but it does not
-parse or deduplicate: it passes the verified raw body to the caller. With `Accounts` set it
-reads only `data.account` of a body with `"type": "StatementItem"`, the event the spec
-describes; other bodies, monoKEP callbacks and event types added later among them, pass
-unfiltered. Unlike the personal handler it requires `X-Key-Id`, as the corporate spec does, and accepts only the 64-byte
-`r||s` signature. Like the personal handler it answers an empty `POST` (the bank's test
-request when the webhook is set) with 200 without checking it.
+`corporate` has a third handler, `BankRequestHandler`, for corporate webhook events. It uses
+the same key cache and the same 503 rule below, but it does not parse or deduplicate: it
+passes the verified raw body to the caller. With `Accounts` set it reads only
+`data.account` of a body with `"type": "StatementItem"`, the event the spec describes;
+other bodies and event types added later pass unfiltered. The handler is not meant for a
+monoKEP callback (`SignatureCreateRequest.CallbackURL`): the corporate spec (v261113) does
+not say that request is signed, and does not say it is unsigned, and a request without
+`X-Sign` gets 401. The application takes that callback on its own endpoint, as a hint, and
+confirms the state through `Client.SignatureStatus`, looking up only a `requestId` it got
+from `Client.SignatureCreate`. Unlike the personal handler it requires `X-Key-Id`, as the
+corporate spec does, and accepts only the 64-byte `r||s` signature. Like the personal
+handler it answers an empty `POST` (the bank's test request when the webhook is set) with
+200 without checking it.
 
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
 with the store's secret, so it needs no key cache: it checks the `signature` header with
@@ -362,9 +367,11 @@ function again.
 A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
 answered with 500 without calling the caller's function, because a later redelivery is
 better than a second payment. An error when recording after the function succeeded is
-reported and still answered with 200; the handler then remembers the key in memory, so
-this process does not run the function for it again, while other processes and a
-restarted one only see the store.
+still answered with 200; the handler remembers the key in memory and then reports the
+error to `OnError`, so this process does not run the function for it again, while other
+processes and a restarted one only see the store. When `OnError` panics, the panic goes on
+as a panic of the handler and that delivery gets no 200, but the key is already remembered,
+so a repeat to this process is answered 200 without the function.
 
 `webhook/relay` holds the filter of the webhook relay protocol `relay/1`, which
 monobank-rs implements too; both must select the same events. It reads filter JSON token by token

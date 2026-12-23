@@ -780,10 +780,10 @@ cli := personal.New(token,
 )
 ```
 
-`Wait` викликається один раз на логічний `Do` (а не на кожен retry),
-тож токен не витрачається повторно. Сигнатура `RateLimiter.Wait(ctx)`
-сумісна з `*golang.org/x/time/rate.Limiter` — підставляйте, якщо вам
-потрібні дрібніші налаштування.
+`Wait` викликається перед кожною спробою, включно з повтором після `429`
+чи 5xx, тож кожна спроба бере з лімітера один токен. Сигнатура
+`RateLimiter.Wait(ctx)` сумісна з `*golang.org/x/time/rate.Limiter` —
+підставляйте, якщо вам потрібні дрібніші налаштування.
 
 Якщо ліміт рахується на рахунок (специфікація цього не уточнює),
 використовуйте `KeyedLimiter`:
@@ -847,7 +847,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
-- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
+- `business.{ErrIdempotencyKeyRequired, ErrInvalidPaymentRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
