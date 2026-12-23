@@ -514,7 +514,9 @@ type accountCheck struct {
 	clientID string
 	// owner reads the owner's clientId; nil without Options.Owner.
 	owner *owner
-	// mismatch reports, once, a ClientID that is not the owner's.
+	// mismatch gives one check the report of a ClientID that is not the
+	// owner's. The check calls OnError after Do: until Do returns, every
+	// other check that meets the mismatch waits, whatever its context.
 	mismatch sync.Once
 	client   monobank.Client
 	// locks lets one check per token run at a time; the others then find
@@ -636,37 +638,51 @@ func (noLimiter) Wait(context.Context) error { return nil }
 
 // check tells whether v is the account's token, and with profile gets the
 // bank's client-info with it. For checkUnavailable it also returns how
-// long to wait.
+// long to wait. What there is to report it reports holding no lock, so
+// OnError may block or make another account-token request.
 func (c *accountCheck) check(ctx context.Context, v string, profile bool, report func(error)) (cachedCheck, time.Duration) {
+	e, wait, problem := c.checkOnce(ctx, v, profile)
+	if problem != nil {
+		report(problem)
+		if e.outcome == checkUnavailable {
+			// Another token's check may have started a pause meanwhile.
+			wait = c.orPause(wait, time.Now())
+		}
+	}
+
+	return e, wait
+}
+
+// checkOnce is check without the report: problem is what to report, if
+// anything, once the token's lock is released.
+func (c *accountCheck) checkOnce(ctx context.Context, v string, profile bool) (e cachedCheck, wait time.Duration, problem error) {
 	unavailable := cachedCheck{outcome: checkUnavailable}
 	digest := sha256.Sum256([]byte(v))
 	if e, wait, ok := c.cached(digest, profile, time.Now()); ok {
-		return e, wait
+		return e, wait, nil
 	}
 	unlock, err := c.locks.Lock(ctx, string(digest[:]))
 	if err != nil {
-		return unavailable, bankCheckInterval
+		return unavailable, bankCheckInterval, nil
 	}
 	defer unlock()
 	if e, wait, ok := c.cached(digest, profile, time.Now()); ok {
-		return e, wait
+		return e, wait, nil
 	}
-	want, ok := c.accountID(ctx, report)
+	want, ok, problem := c.accountID(ctx)
 	if !ok {
-		return unavailable, c.orPause(bankCheckInterval, time.Now())
+		return unavailable, c.orPause(bankCheckInterval, time.Now()), problem
 	}
 	if wait := c.reserve(digest, time.Now()); wait > 0 {
-		return unavailable, wait
+		return unavailable, wait, nil
 	}
-	var e cachedCheck
-	var wait time.Duration
-	e.outcome, e.profile, wait = c.ask(ctx, v, want, report)
+	e.outcome, e.profile, wait, problem = c.ask(ctx, v, want)
 	c.store(digest, e, wait, time.Now())
 	if e.outcome == checkUnavailable {
 		wait = c.orPause(wait, time.Now())
 	}
 
-	return e, wait
+	return e, wait, problem
 }
 
 // pause holds back every bank call for wait after a block page that came
@@ -829,37 +845,40 @@ func (c *accountCheck) reserve(digest [sha256.Size]byte, now time.Time) time.Dur
 
 // accountID is the clientId a token must have: ClientID, or the owner's.
 // ok is false when the owner's cannot be read now, or differs from
-// ClientID.
-func (c *accountCheck) accountID(ctx context.Context, report func(error)) (string, bool) {
+// ClientID; problem is then what the caller is to report, if anything.
+func (c *accountCheck) accountID(ctx context.Context) (id string, ok bool, problem error) {
 	if c.owner == nil {
-		return c.clientID, true
+		return c.clientID, true, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, bankCheckTimeout)
 	defer cancel()
-	id, ok := c.owner.clientID(ctx, report)
+	id, ok, problem = c.owner.clientID(ctx)
 	if !ok {
-		return "", false
+		return "", false, problem
 	}
 	if c.clientID != "" && subtle.ConstantTimeCompare([]byte(id), []byte(c.clientID)) != 1 {
 		c.mismatch.Do(func() {
-			report(errors.New("relay: AccountCheck.ClientID is not the clientId of Options.Owner; " +
-				"account tokens are refused"))
+			problem = errors.New("relay: AccountCheck.ClientID is not the clientId of Options.Owner; " +
+				"account tokens are refused")
 		})
 
-		return "", false
+		return "", false, problem
 	}
 
-	return id, true
+	return id, true, nil
 }
 
 // ask calls the bank's client-info with v as the token, and accepts it
 // when the answer's clientId is want; it then returns the answer too.
-func (c *accountCheck) ask(ctx context.Context, v, want string, report func(error)) (checkOutcome, []byte, time.Duration) {
+// problem is what the caller is to report, if anything.
+func (c *accountCheck) ask(ctx context.Context, v, want string) (
+	outcome checkOutcome, profile []byte, wait time.Duration, problem error,
+) {
 	ctx, cancel := context.WithTimeout(noretry.With(ctx), bankCheckTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {
-		return checkUnavailable, nil, bankCheckInterval
+		return checkUnavailable, nil, bankCheckInterval, nil
 	}
 	req.Header.Set(tokenHeader, v)
 	var body []byte
@@ -880,38 +899,36 @@ func (c *accountCheck) ask(ctx context.Context, v, want string, report func(erro
 		// edge sends it when it blocks an address. A 403 with no body has
 		// nothing to tell it from a refusal, so it is one.
 		s := apiErr.StatusCode
-		wait := min(max(apiErr.RetryAfter, bankCheckInterval), maxBankWait)
+		wait = min(max(apiErr.RetryAfter, bankCheckInterval), maxBankWait)
 		page := s == http.StatusForbidden && (html || !jsonOrEmpty(apiErr.Body))
 		switch {
 		case page:
 			// Before the report, so that a slow OnError lets no check through.
 			c.pause(wait, time.Now())
-			report(errors.New("relay: the bank could not check an account token: HTTP 403 with a page, not an answer of its API"))
+			problem = errors.New("relay: the bank could not check an account token: HTTP 403 with a page, not an answer of its API")
 		case s == http.StatusUnauthorized || s == http.StatusForbidden:
-			return checkRefused, nil, 0
+			return checkRefused, nil, 0, nil
 		default:
-			report(fmt.Errorf("relay: the bank could not check an account token: HTTP %d", s))
+			problem = fmt.Errorf("relay: the bank could not check an account token: HTTP %d", s)
 		}
 
-		return checkUnavailable, nil, wait
+		return checkUnavailable, nil, wait, problem
 	default:
 		// The error is not reported as it is: it may hold the request.
-		report(errors.New("relay: the bank could not be reached to check an account token"))
-
-		return checkUnavailable, nil, bankCheckInterval
+		return checkUnavailable, nil, bankCheckInterval,
+			errors.New("relay: the bank could not be reached to check an account token")
 	}
 	root, ok := eventjson.Read(body)
 	id, isString := eventjson.Once(root, "clientId").(string)
 	if !ok || !isString {
-		report(errors.New("relay: the bank's client-info answer has no clientId"))
-
-		return checkUnavailable, nil, bankCheckInterval
+		return checkUnavailable, nil, bankCheckInterval,
+			errors.New("relay: the bank's client-info answer has no clientId")
 	}
 	if subtle.ConstantTimeCompare([]byte(id), []byte(want)) == 1 {
-		return checkAccepted, body, 0
+		return checkAccepted, body, 0, nil
 	}
 
-	return checkRefused, nil, 0
+	return checkRefused, nil, 0, nil
 }
 
 // isHTML reports whether h names an HTML body, with any parameters.

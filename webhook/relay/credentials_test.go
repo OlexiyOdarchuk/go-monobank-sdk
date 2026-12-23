@@ -1167,8 +1167,9 @@ func TestOwnerReadForTheCheckIsBounded(t *testing.T) {
 		}}
 		o := &owner{reader: info, sem: make(chan struct{}, 1), notOwner: newRecent(notOwnerLimit)}
 		start := time.Now()
-		_, ok := o.clientID(context.Background(), func(error) {})
+		_, ok, problem := o.clientID(context.Background())
 		assert.False(t, ok)
+		require.EqualError(t, problem, reportClientID)
 		assert.Equal(t, bankCheckTimeout, time.Since(start))
 	})
 }

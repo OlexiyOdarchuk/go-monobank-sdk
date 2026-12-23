@@ -148,6 +148,15 @@ type Options struct {
 	// context, and calls OnError itself for what it dropped. To stop the
 	// relay from OnError, call Shutdown in a goroutine of its own.
 	//
+	// Forward and the HTTP API call it holding no lock that other events or
+	// account-token checks need: while it runs only the call that reported
+	// waits for it, and it may itself use the Relay, such as its HTTP API.
+	// The one exception is by design: a full queue and a failed Record.Add
+	// are reported before the event's Forward has ended, and another
+	// delivery of the same event waits for that, until its context ends.
+	// So in those two reports the hook must not pass the same event to
+	// Forward.
+	//
 	// [New] may call it too, for a target in the state file that the
 	// options no longer allow, before it has returned the Relay. In that
 	// call the hook must not use the Relay it is being built for, not even
@@ -212,7 +221,9 @@ type Relay struct {
 	record   webhook.ContextDeduper
 	memory   *webhook.MemoryDeduper
 	// recordLocks serializes Forward per record key, so two concurrent
-	// deliveries of one event do not both queue it.
+	// deliveries of one event do not both queue it. By design Record and
+	// OnError are called under it: a repeat of the event is to find it
+	// recorded, and no other event waits for this key.
 	recordLocks keylock.Map
 	onError     func(error)
 	client      *http.Client
