@@ -448,9 +448,9 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // be allowed to handle card data. If not, use [Client.CreateInvoice]
 // (where Mono collects the card data for you). A client in [ModeTest]
 // refuses a basket with split lines; see [ErrTestMode]. A zero or
-// negative Amount returns [ErrInvalidAmount] and nothing is sent, and so
-// does PaymentType [PaymentVerification], with [ErrInvalidPaymentType]:
-// the spec accepts debit and hold only.
+// negative Amount returns [ErrInvalidAmount] and nothing is sent.
+// PaymentType [PaymentVerification] returns [ErrInvalidPaymentType], also
+// without sending: the spec accepts debit and hold only.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
 	if in == nil {
