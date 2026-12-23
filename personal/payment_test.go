@@ -215,3 +215,43 @@ func TestPaymentLegs_LogValueUnderEveryHandler(t *testing.T) {
 	assert.Contains(t, buf.String(), "v.0.status=success v.1.status=failed")
 	assert.NotContains(t, buf.String(), "444111")
 }
+
+// The wire strings are copied from the spec's enums.
+func TestPaymentConstants(t *testing.T) {
+	for want, got := range map[string]personal.PaymentReceiverType{
+		"iban":  personal.PaymentReceiverIBAN,
+		"card":  personal.PaymentReceiverCard,
+		"phone": personal.PaymentReceiverPhone,
+	} {
+		assert.Equal(t, want, string(got))
+	}
+	for want, got := range map[string]personal.PaymentState{
+		"awaiting_confirmation": personal.PaymentAwaitingConfirmation,
+		"confirmed":             personal.PaymentConfirmed,
+		"processing":            personal.PaymentProcessing,
+		"success":               personal.PaymentSuccess,
+		"partially_completed":   personal.PaymentPartiallyCompleted,
+		"failed":                personal.PaymentFailed,
+		"declined":              personal.PaymentDeclined,
+		"expired":               personal.PaymentExpired,
+		"cancelled":             personal.PaymentCancelled,
+	} {
+		assert.Equal(t, want, string(got))
+	}
+	for want, got := range map[string]personal.PaymentCardType{
+		"iron":     personal.PaymentCardIron,
+		"platinum": personal.PaymentCardPlatinum,
+		"personal": personal.PaymentCardPersonal,
+		"other":    personal.PaymentCardOther,
+	} {
+		assert.Equal(t, want, string(got))
+	}
+	for want, got := range map[string]personal.PaymentLegState{
+		"planned":    personal.PaymentLegPlanned,
+		"processing": personal.PaymentLegProcessing,
+		"success":    personal.PaymentLegSuccess,
+		"failed":     personal.PaymentLegFailed,
+	} {
+		assert.Equal(t, want, string(got))
+	}
+}
