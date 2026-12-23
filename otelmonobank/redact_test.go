@@ -21,13 +21,13 @@ import (
 )
 
 // Identifiers that must not reach a span. Every one contains "MARK", except
-// contactID, which has to be a UUID: it is checked on its own, and so are the
-// timestamps.
+// regID and contactID, which have to be UUIDs: they are checked on their own,
+// and so are the timestamps.
 const (
 	accID     = "acc-MARK-1"
 	iban      = "UA00MARK0000000000000000000"
 	payID     = "pay-MARK-2"
-	regID     = "reg-MARK-3"
+	regID     = "f00dcafe-4b1d-4bad-8bad-0123456789ab"
 	contactID = "d00dfeed-4b1d-4bad-8bad-0123456789ab"
 	consentID = "consent-MARK-5"
 	authID    = "auth-MARK-6"
@@ -66,7 +66,7 @@ func attr(s *recordedSpan, key string) string {
 func assertNoIdentifiers(t *testing.T, s *recordedSpan) {
 	t.Helper()
 	text := spanText(s)
-	for _, m := range []string{"MARK", contactID, "1700000000", "1700086400"} {
+	for _, m := range []string{"MARK", regID, contactID, "1700000000", "1700086400"} {
 		assert.NotContains(t, text, m)
 	}
 }

@@ -33,10 +33,10 @@ func TestSearchSalaryRegistryRecipients(t *testing.T) {
 		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 		body, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
-		assert.JSONEq(t, `{"registryId":"private-id","documentType":"OLD_PASSPORT","documentNumber":"private-num","documentSeries":"АБ"}`, string(body))
+		assert.JSONEq(t, `{"registryId":"`+testRegistryID+`","documentType":"OLD_PASSPORT","documentNumber":"private-num","documentSeries":"АБ"}`, string(body))
 		_, _ = w.Write([]byte(response))
 	})
-	in := SearchSalaryRegistryRecipientRequest{RegistryID: "private-id", DocumentType: OldPassport, DocumentNumber: "private-num", DocumentSeries: "АБ"}
+	in := SearchSalaryRegistryRecipientRequest{RegistryID: testRegistryID, DocumentType: OldPassport, DocumentNumber: "private-num", DocumentSeries: "АБ"}
 	out, err := c.SearchSalaryRegistryRecipients(context.Background(), &in)
 	require.NoError(t, err)
 	require.Len(t, out.Recipients, 2)
@@ -52,6 +52,10 @@ func TestSearchSalaryRegistryRecipients(t *testing.T) {
 	for _, v := range []slog.LogValuer{in, out, out.Recipients[0], out.Recipients[1], out.Recipients[1].Errors[0]} {
 		assert.NotContains(t, fmt.Sprintf("%v %+v %#v", v, v, v), "private-")
 		assert.NotContains(t, v.LogValue().String(), "private-")
+		// The request carries a registry id in the form the call accepts, which
+		// has no "private-" in it.
+		assert.NotContains(t, fmt.Sprintf("%v %+v %#v", v, v, v), testRegistryID)
+		assert.NotContains(t, v.LogValue().String(), testRegistryID)
 	}
 }
 

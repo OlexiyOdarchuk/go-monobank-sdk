@@ -440,21 +440,36 @@ func TestPreparePayment_keyRefusalNeverCarriesTheValue(t *testing.T) {
 	}
 }
 
-// Only PreparePayment checks the length: the spec asks the two salary calls
-// for a UUID, which is another rule, so their keys are not looked at here.
-func TestSalaryCalls_keyIsNotChecked(t *testing.T) {
-	t.Run("CreateSalaryRegistry", func(t *testing.T) {
+// PreparePayment checks the length of the key. The two salary calls ask for a
+// UUID instead (format uuid in the spec), so a key of any other shape, however
+// long, is refused before the request. Until then this test pinned the opposite
+// ("not checked"); the full cases are in salary_uuid_test.go.
+func TestSalaryCalls_keyMustBeAUUID(t *testing.T) {
+	for _, key := range []string{"k", "uniq-key-42", strings.Repeat("a", 36)} {
+		t.Run("CreateSalaryRegistry "+key, func(t *testing.T) {
+			p := newLimitsProbe(t)
+			_, err := p.c.CreateSalaryRegistry(t.Context(), key, &business.CreateSalaryRegistryRequest{})
+			p.requireRefusal(t, err, salaryKeyRefusal)
+		})
+		t.Run("SubmitSalaryRegistryBatch "+key, func(t *testing.T) {
+			p := newLimitsProbe(t)
+			in := business.SubmitSalaryRegistryBatchRequest{Recipients: business.SalaryRecipients{salaryRecipient(100)}}
+			_, err := p.c.SubmitSalaryRegistryBatch(t.Context(), key, &in)
+			p.requireRefusal(t, err, salaryKeyRefusal)
+		})
+	}
+	t.Run("CreateSalaryRegistry sends a UUID", func(t *testing.T) {
 		p := newLimitsProbe(t)
-		_, err := p.c.CreateSalaryRegistry(t.Context(), "k", &business.CreateSalaryRegistryRequest{})
+		_, err := p.c.CreateSalaryRegistry(t.Context(), uuidLower, &business.CreateSalaryRegistryRequest{})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"k"}, p.requireOneRequest(t).header.Values("Idempotency-Key"))
+		assert.Equal(t, []string{uuidLower}, p.requireOneRequest(t).header.Values("Idempotency-Key"))
 	})
-	t.Run("SubmitSalaryRegistryBatch", func(t *testing.T) {
+	t.Run("SubmitSalaryRegistryBatch sends a UUID", func(t *testing.T) {
 		p := newLimitsProbe(t)
 		in := business.SubmitSalaryRegistryBatchRequest{Recipients: business.SalaryRecipients{salaryRecipient(100)}}
-		_, err := p.c.SubmitSalaryRegistryBatch(t.Context(), "k", &in)
+		_, err := p.c.SubmitSalaryRegistryBatch(t.Context(), uuidLower, &in)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"k"}, p.requireOneRequest(t).header.Values("Idempotency-Key"))
+		assert.Equal(t, []string{uuidLower}, p.requireOneRequest(t).header.Values("Idempotency-Key"))
 	})
 }
 

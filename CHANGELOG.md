@@ -42,6 +42,19 @@
   перевіряються. Нових експортованих імен немає. Решта таких значень раніше доходила до
   банку як є.
 
+- **`business`: ключ і id зарплатних реєстрів мають бути UUID, це перевіряється до надсилання (#375).**
+  `CreateSalaryRegistry` і `SubmitSalaryRegistryBatch` відхиляють непорожній
+  `Idempotency-Key`, що не є UUID, `SalaryRegistryStatus` — `id`, що не є UUID (порожній
+  теж), `SearchSalaryRegistryRecipients` — непорожній `RegistryID`, що не є UUID (36
+  символів, hex у будь-якому регістрі, дефіси на своїх місцях; версію не перевіряють).
+  Поза форматом метод повертає наявну `business.ErrInvalidRequest`, запит не надсилається;
+  помилка називає поле, а не значення. Порядок для двох викликів із ключем: `nil`
+  (`ErrNilRequest`), порожній ключ (`ErrIdempotencyKeyRequired`, як і раніше), формат
+  ключа, далі решта полів. Код, що передавав у ці виклики ключ чи id не у форматі UUID,
+  тепер отримає помилку; ключ від `business.NewIdempotencyKey` підходить. Нових
+  експортованих імен немає, інтерфейс `API` не змінено. Раніше такі значення доходили до
+  банку як є.
+
 - **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
   приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
   `MonoPaySignedOrder` з полями `signature`, `requestId` і `payloadBase64` для

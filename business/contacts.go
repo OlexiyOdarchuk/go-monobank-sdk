@@ -26,8 +26,8 @@ var ErrNilRequest = errors.New("business: request body is nil")
 // for the salary registries, 3–256 characters for payment prepare), so
 // the SDK refuses to send a request without one. A key that is not
 // empty is not this error: [Client.PreparePayment] refuses one outside
-// 3–256 characters with [ErrInvalidRequest], and the salary calls send
-// the key as given.
+// 3–256 characters with [ErrInvalidRequest], and the salary calls refuse
+// one that is not a UUID with [ErrInvalidRequest] too.
 var ErrIdempotencyKeyRequired = errors.New("business: Idempotency-Key is required")
 
 // ErrInvalidTimeRange is returned by [Client.Statement] and
