@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -305,6 +306,136 @@ func TestParseMonoPayPrivateKeyErrors(t *testing.T) {
 			assert.NotContains(t, err.Error(), "secret", "the error quotes the input")
 		})
 	}
+}
+
+func unhex(t *testing.T, s string) []byte {
+	t.Helper()
+	raw, err := hex.DecodeString(s)
+	require.NoError(t, err)
+
+	return raw
+}
+
+func der(t *testing.T, class, tag int, compound bool, parts ...[]byte) []byte {
+	t.Helper()
+	raw, err := asn1.Marshal(asn1.RawValue{Class: class, Tag: tag, IsCompound: compound, Bytes: bytes.Join(parts, nil)})
+	require.NoError(t, err)
+
+	return raw
+}
+
+// The structures are built field by field from RFC 5915, section 3, and
+// RFC 5208, section 5. The key is the one of RFC 6979, appendix A.2.5,
+// which also publishes its public key; the other point is the base point
+// of P-256 (SEC 2, section 2.4.2).
+func TestParseMonoPayPrivateKeyEmbeddedPublicKey(t *testing.T) {
+	const (
+		p256   = "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff"
+		scalar = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
+		pubX   = "60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"
+		pubY   = "7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"
+		baseX  = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+		baseY  = "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+	)
+	x, y := unhex(t, pubX), unhex(t, pubY)
+	minusY := new(big.Int).Sub(new(big.Int).SetBytes(unhex(t, p256)), new(big.Int).SetBytes(y)).FillBytes(make([]byte, 32))
+	point := func(form byte, coordinates ...[]byte) []byte {
+		return append([]byte{form}, bytes.Join(coordinates, nil)...)
+	}
+	own := point(4, x, y)
+	offCurve := bytes.Clone(own)
+	offCurve[64] ^= 1
+
+	const universal, context = asn1.ClassUniversal, asn1.ClassContextSpecific
+	bitString := func(unused byte, b []byte) []byte {
+		return der(t, universal, asn1.TagBitString, false, []byte{unused}, b)
+	}
+	publicKey := func(b []byte) []byte { return der(t, context, 1, true, bitString(0, b)) }
+	version := func(v byte) []byte { return der(t, universal, asn1.TagInteger, false, []byte{v}) }
+	curve, err := asn1.Marshal(asn1.ObjectIdentifier{1, 2, 840, 10045, 3, 1, 7})
+	require.NoError(t, err)
+	algorithm, err := asn1.Marshal(asn1.ObjectIdentifier{1, 2, 840, 10045, 2, 1})
+	require.NoError(t, err)
+	parameters := der(t, context, 0, true, curve)
+	ecPrivateKeyOf := func(scalar []byte, rest ...[]byte) []byte {
+		return der(t, universal, asn1.TagSequence, true, version(1),
+			der(t, universal, asn1.TagOctetString, false, scalar), bytes.Join(rest, nil))
+	}
+	ecPrivateKey := func(rest ...[]byte) []byte { return ecPrivateKeyOf(unhex(t, scalar), rest...) }
+	// wrap returns the PrivateKeyInfo around an ECPrivateKey.
+	wrap := func(key []byte) []byte {
+		return der(t, universal, asn1.TagSequence, true, version(0),
+			der(t, universal, asn1.TagSequence, true, algorithm, curve),
+			der(t, universal, asn1.TagOctetString, false, key))
+	}
+
+	for name, tt := range map[string]struct {
+		publicKey []byte // the whole [1] field; nil leaves it out
+		ok        bool
+	}{
+		"absent":                   {nil, true},
+		"own":                      {publicKey(own), true},
+		"own, compressed":          {publicKey(point(3, x)), true}, // RFC 5480, section 2.2
+		"another point":            {publicKey(point(4, unhex(t, baseX), unhex(t, baseY))), false},
+		"another compressed point": {publicKey(point(3, unhex(t, baseX))), false},
+		"same X, other Y":          {publicKey(point(4, x, minusY)), false},
+		"compressed, other Y":      {publicKey(point(2, x)), false},
+		"not on the curve":         {publicKey(offCurve), false},
+		"all zero":                 {publicKey(make([]byte, 65)), false},
+		"point at infinity":        {publicKey([]byte{0}), false},
+		"empty":                    {publicKey(nil), false},
+		"one byte short":           {publicKey(own[:64]), false},
+		"only X":                   {publicKey(own[:33]), false},
+		"one byte long":            {publicKey(append(bytes.Clone(own), 0)), false},
+		"no form byte":             {publicKey(own[1:]), false},
+		"hybrid form":              {publicKey(point(7, x, y)), false},                           // RFC 5480 forbids it
+		"unused bits":              {der(t, context, 1, true, bitString(1, point(3, x))), false}, // X ends in a zero bit
+		"not a bit string": {der(t, context, 1, true,
+			der(t, universal, asn1.TagOctetString, false, own)), false},
+		"two bit strings":  {der(t, context, 1, true, bitString(0, own), bitString(0, own)), false},
+		"not explicit tag": {der(t, context, 1, false, []byte{0}, own), false},
+	} {
+		for form, in := range map[string]string{
+			"SEC1":                      pemBlock("EC PRIVATE KEY", ecPrivateKey(parameters, tt.publicKey)),
+			"SEC1 after EC PARAMETERS":  ecParameters + pemBlock("EC PRIVATE KEY", ecPrivateKey(parameters, tt.publicKey)),
+			"PKCS#8":                    pemBlock("PRIVATE KEY", wrap(ecPrivateKey(tt.publicKey))),
+			"PKCS#8, inner parameters":  pemBlock("PRIVATE KEY", wrap(ecPrivateKey(parameters, tt.publicKey))),
+			"PKCS#8, parameters not ID": pemBlock("PRIVATE KEY", wrap(ecPrivateKey(der(t, context, 0, true, version(1)), tt.publicKey))),
+		} {
+			t.Run(name+"/"+form, func(t *testing.T) {
+				got, err := acquiring.ParseMonoPayPrivateKey([]byte(in))
+				if tt.ok {
+					require.NoError(t, err)
+					assert.True(t, monoPayRFCKey(t).Equal(got))
+
+					return
+				}
+				require.ErrorIs(t, err, acquiring.ErrInvalidMonoPayKey)
+				assert.Nil(t, got)
+				// The fixed text leaves no room for bytes of the key.
+				require.EqualError(t, err, acquiring.ErrInvalidMonoPayKey.Error()+
+					": the embedded public key does not match the private key")
+				out := strings.ToLower(printedAll(err))
+				for _, hidden := range []string{scalar, pubX, pubY, baseX, baseY} {
+					assert.NotContains(t, out, hidden[:16])
+				}
+			})
+		}
+	}
+
+	// The key above has an odd Y. The order of the curve minus one gives
+	// the base point with the opposite Y, which is even.
+	t.Run("own, compressed, even Y", func(t *testing.T) {
+		d := new(big.Int).Sub(elliptic.P256().Params().N, big.NewInt(1)).Bytes()
+		parse := func(form byte) error {
+			_, err := acquiring.ParseMonoPayPrivateKey([]byte(pemBlock("EC PRIVATE KEY",
+				ecPrivateKeyOf(d, parameters, publicKey(point(form, unhex(t, baseX)))))))
+
+			return err
+		}
+		require.NoError(t, parse(2))
+		require.ErrorIs(t, parse(3), acquiring.ErrInvalidMonoPayKey)
+	})
 }
 
 // The two forms in which openssl writes a key with a passphrase.

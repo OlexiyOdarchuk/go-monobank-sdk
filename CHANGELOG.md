@@ -32,7 +32,10 @@
   `MonoPaySignedOrder` з полями `signature`, `requestId` і `payloadBase64` для
   `window.MonoPay.init`. Підписуються й кодуються ті самі байти, без змін.
   `ParseMonoPayPrivateKey` читає ключ із PEM (SEC 1 або PKCS#8), зокрема з файлу
-  `openssl ecparam -genkey`, де перед ключем є блок `EC PARAMETERS`. Нові помилки:
+  `openssl ecparam -genkey`, де перед ключем є блок `EC PARAMETERS`. Якщо в ключі
+  записано й публічний ключ, він має відповідати приватному, інакше функція повертає
+  `ErrInvalidMonoPayKey` (#364); ключ без публічного приймається. Функція нова в цьому
+  випуску, тож наявний код це не зачіпає. Нові помилки:
   `ErrInvalidMonoPayKey`, `ErrInvalidMonoPayPayload`, `ErrInvalidMonoPayRequestID`.
   У логах і `fmt` підпис і замовлення приховано. На живому банку підпис не перевірено.
 
