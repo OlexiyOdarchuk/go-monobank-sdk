@@ -140,7 +140,7 @@ func TestPaymentCallbackJSON(t *testing.T) {
 	// A field the caller can do without never fails the decode.
 	require.NoError(t, json.Unmarshal([]byte(`{"paymentId":"001","status":"success","externalId":1,"amount":1.25,"ccy":980,
  "purpose":[],"receiver":"x","legs":[{"maskedPan":1,"amount":"9","status":"success"},"x",{"amount":5,"status":null}],
- "expiresAt":"soon","modified":null}`), &got))
+ "expiresAt":"soon","modified":1765792821}`), &got))
 	assert.Equal(t, personal.PaymentStatus{
 		PaymentID: "001", Status: personal.PaymentSuccess, Amount: money.New(0, currency.UAH), Currency: currency.UAH,
 		Legs: personal.PaymentLegs{
@@ -149,7 +149,7 @@ func TestPaymentCallbackJSON(t *testing.T) {
 			{Amount: money.New(5, currency.UAH)},
 		},
 	}, got)
-	require.NoError(t, json.Unmarshal([]byte(`{"paymentId":"001","ccy":"x","legs":{}}`), &got))
+	require.NoError(t, json.Unmarshal([]byte(`{"paymentId":"001","ccy":"x","legs":{},"expiresAt":null,"modified":null}`), &got))
 	assert.Equal(t, personal.PaymentStatus{PaymentID: "001"}, got)
 	for _, body := range []string{`{"paymentId":1}`, `{"status":1}`, `[]`} {
 		require.Error(t, json.Unmarshal([]byte(body), &got), body)
@@ -243,10 +243,12 @@ func TestCreatePayment_externalIDLength(t *testing.T) {
 func TestCreatePayment_callbackURL(t *testing.T) {
 	const base = "https://example.test/s3cret"
 	longest := base + strings.Repeat("a", 2000-len(base))
+	// The limit counts characters, not bytes.
+	longestCyrillic := base + strings.Repeat("ї", 2000-len(base))
 	req := paymentRequest()
 	s := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.JSON(`{"paymentId":"001"}`))
 	accepting := personal.New("test-token", s.Option())
-	for _, address := range []string{"", base, longest, "http://localhost:8080/s3cret", "http://127.0.0.1/s3cret"} {
+	for _, address := range []string{"", base, longest, longestCyrillic, "http://localhost:8080/s3cret", "http://127.0.0.1/s3cret"} {
 		req.CallbackURL = address
 		_, err := accepting.CreatePayment(t.Context(), req)
 		require.NoError(t, err, address)
@@ -264,6 +266,7 @@ func TestCreatePayment_callbackURL(t *testing.T) {
 		{"userinfo", "https://s3cret@example.test/", personal.ErrInvalidCallback},
 		{"fragment", base + "#x", personal.ErrInvalidCallback},
 		{"too long", longest + "a", personal.ErrInvalidCallback},
+		{"too long, not ASCII", longestCyrillic + "ї", personal.ErrInvalidCallback},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := paymentRequest()
@@ -304,7 +307,7 @@ func TestCreatePayment_malformedOptionalFields(t *testing.T) {
 		body string
 		want personal.PaymentCreateResponse
 	}{
-		"wrong types": {`{"paymentId":"001","status":"awaiting_confirmation","expiresAt":1765792980,"payer":"x","receiver":[]}`,
+		"wrong types": {`{"paymentId":"001","status":"awaiting_confirmation","expiresAt":1765792980,"payer":"x","receiver":[],"modified":1}`,
 			personal.PaymentCreateResponse{}},
 		"null": {`{"paymentId":"001","status":"awaiting_confirmation","expiresAt":null,"payer":null,"receiver":null}`,
 			personal.PaymentCreateResponse{}},

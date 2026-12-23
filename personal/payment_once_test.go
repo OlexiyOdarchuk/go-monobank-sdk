@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -149,32 +150,75 @@ func TestCreatePayment_sentOnceOverHTTP2(t *testing.T) {
 	}
 }
 
-// A 5xx and a connection closed without an answer reach the caller after
-// one request, also with every retry the client can be given.
+// A 5xx reaches the caller after one request, also with every retry the
+// client can be given.
 func TestCreatePayment_sentOnce(t *testing.T) {
-	for name, fail := range map[string]http.HandlerFunc{
-		"503": func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		},
-		"dropped connection": func(http.ResponseWriter, *http.Request) {
-			panic(http.ErrAbortHandler)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var requests atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = io.Copy(io.Discard, r.Body)
-				requests.Add(1)
-				fail(w, r)
-			}))
-			defer srv.Close()
-			c := personal.New("test-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
-				monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c := personal.New("test-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+		monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 
-			_, err := c.CreatePayment(t.Context(), paymentRequest())
+	_, err := c.CreatePayment(t.Context(), paymentRequest())
 
-			assert.Error(t, err)
-			assert.EqualValues(t, 1, requests.Load())
-		})
+	assert.Error(t, err)
+	assert.EqualValues(t, 1, requests.Load())
+}
+
+// net/http repeats a request with an Idempotency-Key when a reused
+// connection closes without an answer. A create request must not be
+// repeated even then.
+func TestCreatePayment_sentOnceOnDroppedConnection(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		warm    string   // address of the connection the status call used
+		creates []string // the same for every create request
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/personal/payment/status", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		warm = r.RemoteAddr
+		mu.Unlock()
+		_, _ = io.WriteString(w, "{}")
+	})
+	mux.HandleFunc("/personal/payment/create", func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		creates = append(creates, r.RemoteAddr)
+		mu.Unlock()
+		panic(http.ErrAbortHandler)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := personal.New("test-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+		monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond),
+		monobank.WithRequestHook(func(r *http.Request) { r.Header.Set("Idempotency-Key", "k1") }))
+
+	// A connection returns to the idle pool a moment after its response
+	// is read, so under load the create call may open a new one, which
+	// net/http never repeats on. Try until it reuses the warm one.
+	for range 100 {
+		mu.Lock()
+		creates = nil
+		mu.Unlock()
+		_, err := c.PaymentStatus(t.Context(), "001")
+		require.NoError(t, err)
+
+		_, err = c.CreatePayment(t.Context(), paymentRequest())
+		require.Error(t, err)
+
+		mu.Lock()
+		reused, sent := len(creates) > 0 && creates[0] == warm, len(creates)
+		mu.Unlock()
+		if reused {
+			assert.Equal(t, 1, sent)
+
+			return
+		}
 	}
+	t.Fatal("the create call never reused a connection")
 }
