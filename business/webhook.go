@@ -76,6 +76,13 @@ func checkWebhookURL(field, raw string) error {
 // A timeout can leave the new settings in place. The bank documents
 // that submitting the same settings again is safe.
 //
+// When the token check fails the bank answers 400 and keeps the previous
+// settings. The reason is in the ErrorCode of the returned
+// [*monobank.APIError]: [ErrCodeWebhookTokenUnauthorized] (the token
+// endpoint answered 401 or 403), [ErrCodeWebhookTokenInvalidResponse]
+// (2xx without an access_token) or [ErrCodeWebhookTokenUnreachable]
+// (unreachable, too slow or another status).
+//
 // Both addresses are required and must be https (no loopback http
 // exception, unlike the personal and corporate SetWebHook), without
 // userinfo or a fragment. A refusal matches [ErrInvalidWebhook] and
