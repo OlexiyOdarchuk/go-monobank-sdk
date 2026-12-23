@@ -51,8 +51,10 @@ func run() error {
 		SigningSecrets: []string{signingSecret},
 		// The application serves its own token endpoint (the TokenURL given
 		// to SaveWebhook) and returns here every token it issued that has
-		// not expired yet. A fixed list stands in for that store. Tokens
-		// runs for every delivery, so keep it fast.
+		// not expired yet. A fixed list stands in for that store: it works
+		// only while the token endpoint keeps issuing this same token. A
+		// delivery with any other token is answered 401, and the bank does
+		// not repeat it. Tokens runs for every delivery, so keep it fast.
 		Tokens: func(context.Context) ([]string, error) {
 			return []string{accessToken}, nil
 		},

@@ -390,6 +390,7 @@ registered with `Client.SaveWebhook`. `business.NewWebhookHandler` receives and
 verifies them:
 
 ```go
+// tokenStore and storage stand for your own stores: the SDK has neither.
 h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
     // The same SigningSecret you gave to SaveWebhook.
     SigningSecrets: []string{os.Getenv("MONO_BUSINESS_SIGNING_SECRET")},
@@ -410,7 +411,7 @@ h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
             // A repeated delivery fails the same way: store the event for a
             // person to look at.
             log.Printf("payment %q (%s): amount: %v", e.Payment.ID, e.Type, err)
-            return nil
+            return storage.SaveEvent(ctx, e)
         }
         // Log only what is needed: the event also holds the counterparty's
         // name and IBAN.
@@ -423,7 +424,7 @@ h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
     // automatically.
     OnUnparsed: func(ctx context.Context, u *business.UnparsedWebhook) error {
         log.Print(u.Message())
-        return nil
+        return storage.Save(ctx, u.DedupKey(), u.Body)
     },
     OnError: func(err error) { log.Printf("business webhook: %v", err) },
 })
@@ -452,12 +453,14 @@ Delivery is at least once, so `OnEvent` has to be safe to run twice.
 Deduplication is on by default and lives in the memory of the process (up to
 10000 keys): it is empty after a restart and is not shared between instances.
 For production set `Dedup`, `DedupContext` or `DedupClaim` to a store that
-lasts.
+lasts. With several instances use `DedupClaim`: with the other two, two
+instances can still process one event at the same time.
 
 The bank delivers an event again (about every 5 minutes) only after a timeout,
 a connection error, a 3xx, 408, 429 or 5xx; any other 4xx is final: the event
-does not come again and has to be found in the statement. An error from
-`OnEvent` is answered 500, so the bank repeats the delivery. For tests without the bank,
+does not come again and has to be found in the statement. The bank promises
+neither the interval nor the number of attempts. An error from `OnEvent` is
+answered 500, so the bank repeats the delivery. For tests without the bank,
 `monobanktest.NewBusinessWebhookSigner` signs a request the way the bank does.
 A runnable program is [`examples/business-webhook`](examples/business-webhook).
 
@@ -855,7 +858,7 @@ Other useful sentinel errors:
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
-- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
+- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`

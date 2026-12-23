@@ -388,6 +388,7 @@ out, _ := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
 `Client.SaveWebhook`. Приймає й перевіряє їх `business.NewWebhookHandler`:
 
 ```go
+// tokenStore і storage — умовні назви ваших сховищ: у SDK їх немає.
 h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
     // Той самий SigningSecret, який ви передали в SaveWebhook.
     SigningSecrets: []string{os.Getenv("MONO_BUSINESS_SIGNING_SECRET")},
@@ -406,7 +407,7 @@ h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
             // Повтор доставки дасть ту саму помилку: збережіть подію, щоб на
             // неї глянула людина.
             log.Printf("платіж %q (%s): сума: %v", e.Payment.ID, e.Type, err)
-            return nil
+            return storage.SaveEvent(ctx, e)
         }
         // Друкуйте лише потрібне: у події є ще імʼя й IBAN контрагента.
         log.Printf("платіж %q: %s, %s", e.Payment.ID, e.Type, amount)
@@ -417,7 +418,7 @@ h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
     // репозиторії SDK зі звітом u.Report(); нічого не надсилається автоматично.
     OnUnparsed: func(ctx context.Context, u *business.UnparsedWebhook) error {
         log.Print(u.Message())
-        return nil
+        return storage.Save(ctx, u.DedupKey(), u.Body)
     },
     OnError: func(err error) { log.Printf("business webhook: %v", err) },
 })
@@ -434,22 +435,24 @@ http.Handle("/webhooks/monobank-business", h)
 виконує. Задайте `ReadHeaderTimeout` і `ReadTimeout` у `http.Server`: обробник
 сам не обмежує читання запиту.
 
-Сума: у виписці `amount` — ціле число в копійках зі знаком, а у вебхуку — десяткове
-число в гривнях (`1500.00` — це 1500 грн), і напрям платежу каже
-`WebhookEvent.Type`, а не знак. Для розрахунків беріть `WebhookPayment.AmountMoney()`.
-Рахуйте гроші отриманими, лише коли `Type` — `payment.incoming`, `Payment.Status` —
-`DONE`, а `Payment.Reverse` — `false`.
+Сума: у виписці `amount` — ціле число в копійках зі знаком, а у вебхуку —
+десяткове число в гривнях (`1500.00` — це 1500 грн), і напрям платежу каже
+`WebhookEvent.Type`, а не знак. Для розрахунків беріть
+`WebhookPayment.AmountMoney()`. Рахуйте гроші отриманими, лише коли `Type` —
+`payment.incoming`, `Payment.Status` — `DONE`, а `Payment.Reverse` — `false`.
 
 Доставка — щонайменше раз, тож `OnEvent` має бути безпечним для повтору.
 Дедуплікація ввімкнена за замовчуванням і тримається в памʼяті процесу (до 10000
 ключів): після перезапуску вона порожня, а між екземплярами не спільна. Для
 продакшену задайте `Dedup`, `DedupContext` або `DedupClaim` зі сховищем, яке
-переживає перезапуск.
+переживає перезапуск. Якщо екземплярів кілька, беріть `DedupClaim`: з двома
+іншими два екземпляри все ще можуть обробити одну подію одночасно.
 
 Банк повторює доставку (приблизно кожні 5 хвилин) лише після таймауту, помилки
 зʼєднання, 3xx, 408, 429 і 5xx; будь-яка інша відмова 4xx остаточна: подія не
-прийде знову, і шукати її треба у виписці. На помилку з `OnEvent` обробник
-відповідає 500, і банк повторює доставку. Для тестів без банку є `monobanktest.NewBusinessWebhookSigner`: він
+прийде знову, і шукати її треба у виписці. Ні інтервалу, ні кількості спроб банк
+не гарантує. На помилку з `OnEvent` обробник відповідає 500, і банк повторює
+доставку. Для тестів без банку є `monobanktest.NewBusinessWebhookSigner`: він
 підписує запит так, як це робить банк. Робочий приклад —
 [`examples/business-webhook`](examples/business-webhook).
 
@@ -844,7 +847,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
-- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
+- `business.{ErrIdempotencyKeyRequired, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`

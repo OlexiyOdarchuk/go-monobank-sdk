@@ -88,10 +88,11 @@ Count money as received only for an incoming payment with status `DONE` that is 
 reversal.
 
 Delivery is at least once. The default deduper is in memory and a restart clears it, so make
-the work for an event safe to run twice and set a deduper that lasts in production. The bank
-waits 15 seconds for the answer: queue the work and return. It repeats a delivery, about
-every 5 minutes, only after a timeout, a connection error, a 3xx, 408, 429 or 5xx; any other
-4xx is final. A signed event the SDK cannot read goes to `OnUnparsed` with its body: store
+the work for an event safe to run twice and set a deduper that lasts in production; with
+several instances use `DedupClaim`. The bank waits 15 seconds for the answer: queue the work
+and return. It repeats a delivery, about every 5 minutes, only after a timeout, a connection
+error, a 3xx, 408, 429 or 5xx; any other 4xx is final. The bank promises neither the interval
+nor the number of attempts. A signed event the SDK cannot read goes to `OnUnparsed` with its body: store
 it, because the bank does not repeat it after a 200.
 
 This test sends the same payment twice, the second time under new delivery ids as a retry
