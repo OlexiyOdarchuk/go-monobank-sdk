@@ -340,6 +340,8 @@ func TestTokenWithSpaceAtAnEndIsTrimmedOverHTTP11(t *testing.T) {
 			conn, err := net.Dial("tcp", e.srv.Listener.Addr().String())
 			require.NoError(t, err)
 			defer conn.Close()
+			// A server that never answers fails this test, not the whole run.
+			require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
 			_, err = fmt.Fprintf(conn, "GET /relay/v1/whoami HTTP/1.1\r\nHost: relay.example\r\n"+
 				"X-Token: %s\r\nConnection: close\r\n\r\n", tc.value)
 			require.NoError(t, err)
