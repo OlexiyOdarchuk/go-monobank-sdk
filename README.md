@@ -382,6 +382,10 @@ out, _ := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
 ключем гарантовано безпечний — банк віддасть ту саму відповідь, не дублюючи
 операцію. Порожній ключ відхиляється локально (`ErrIdempotencyKeyRequired`),
 бо банк потрактує відсутність ключа як «дедуп не треба» і створить дубль.
+Для зарплатних реєстрів (`CreateSalaryRegistry`, `SubmitSalaryRegistryBatch`)
+ключ має бути UUID, а `id` у `SalaryRegistryStatus` і непорожній `RegistryID` у
+`SearchSalaryRegistryRecipients` теж: інше значення відхиляється локально
+(`ErrInvalidRequest`), запит не надсилається.
 
 ### Вебхуки про платежі
 

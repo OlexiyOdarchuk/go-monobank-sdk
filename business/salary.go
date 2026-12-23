@@ -41,16 +41,6 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 	return nil
 }
 
-// checkUUID refuses a value that is not a UUID. The error names the field and
-// never the value.
-func checkUUID(field, v string) error {
-	if !isUUID(v) {
-		return fmt.Errorf("%w: %s must be a UUID", ErrInvalidRequest, field)
-	}
-
-	return nil
-}
-
 // CreateSalaryRegistry creates a new salary registry. idempotencyKey
 // is a UUID (the spec asks for one and recommends v4;
 // [NewIdempotencyKey] makes one) that lets you safely retry the call on

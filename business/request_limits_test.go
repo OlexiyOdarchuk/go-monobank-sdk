@@ -445,13 +445,17 @@ func TestPreparePayment_keyRefusalNeverCarriesTheValue(t *testing.T) {
 // long, is refused before the request. Until then this test pinned the opposite
 // ("not checked"); the full cases are in salary_uuid_test.go.
 func TestSalaryCalls_keyMustBeAUUID(t *testing.T) {
-	for _, key := range []string{"k", "uniq-key-42", strings.Repeat("a", 36)} {
-		t.Run("CreateSalaryRegistry "+key, func(t *testing.T) {
+	for name, key := range map[string]string{
+		"one character":              "k",
+		"words with dashes":          "uniq-key-42",
+		"36 characters, all letters": strings.Repeat("a", 36),
+	} {
+		t.Run("CreateSalaryRegistry, "+name, func(t *testing.T) {
 			p := newLimitsProbe(t)
 			_, err := p.c.CreateSalaryRegistry(t.Context(), key, &business.CreateSalaryRegistryRequest{})
 			p.requireRefusal(t, err, salaryKeyRefusal)
 		})
-		t.Run("SubmitSalaryRegistryBatch "+key, func(t *testing.T) {
+		t.Run("SubmitSalaryRegistryBatch, "+name, func(t *testing.T) {
 			p := newLimitsProbe(t)
 			in := business.SubmitSalaryRegistryBatchRequest{Recipients: business.SalaryRecipients{salaryRecipient(100)}}
 			_, err := p.c.SubmitSalaryRegistryBatch(t.Context(), key, &in)

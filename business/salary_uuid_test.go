@@ -364,7 +364,8 @@ func TestSalaryKeyCalls_acceptGeneratedKeys(t *testing.T) {
 			for range n {
 				key, err := business.NewIdempotencyKey()
 				require.NoError(t, err)
-				require.NoError(t, call.do(p, key), key)
+				// The key is not printed on failure.
+				require.NoError(t, call.do(p, key))
 			}
 			assert.Len(t, p.sent(), n)
 		})
