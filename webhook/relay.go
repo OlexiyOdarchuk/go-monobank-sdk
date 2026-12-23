@@ -40,14 +40,14 @@ var (
 // The handler calls Stopping at the start of every POST and answers 503
 // while it returns true. For each verified, new event it calls Forward
 // once, before OnEvent, OnUnknownType, OnOtherAccount or OnUnparsed;
-// with a deduper, after the event's id is claimed, so a delivery already
-// processed is not passed on. A nil error lets the handler go on. An
-// error wrapping [ErrShuttingDown] is answered 503 and any other error
-// 500, without calling the caller's function and with the id's claim
-// released, so the bank delivers the event again. A signed body that
-// [Parse] refuses is given to Forward too, with a nil Event, unless it is
-// older than MaxEventAge; its id for the deduper is the SHA-256 of the
-// body (see [Options.OnUnparsed]).
+// unless [Options.NoDedup] is set, after the event's id is claimed, so
+// a delivery already processed is not passed on. A nil error lets the
+// handler go on. An error wrapping [ErrShuttingDown] is answered 503
+// and any other error 500, without calling the caller's function and
+// with the id's claim released, so the bank delivers the event again. A
+// signed body that [Parse] refuses is given to Forward too, with a nil
+// Event, unless it is older than MaxEventAge; its id for the deduper is
+// the SHA-256 of the body (see [Options.OnUnparsed]).
 //
 // Forward runs inside the bank's 5 s and must not wait for the
 // targets. Its context is the one OnEvent gets ([Options.EventTimeout]).

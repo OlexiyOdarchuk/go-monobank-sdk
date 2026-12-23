@@ -394,7 +394,8 @@ func TestHandler_RelaySeesSignedBodiesParseRefuses(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, serve(h, forged))
 	assert.Len(t, rl.forwarded(), 1)
 
-	// The relay cannot take it: the bank delivers it again.
+	// The relay cannot take a new one: the bank delivers it again.
 	rl.err = errors.New("store down")
-	assert.Equal(t, http.StatusInternalServerError, serve(h, freshPOST(t, body)))
+	assert.Equal(t, http.StatusInternalServerError,
+		serve(h, freshPOST(t, unparsed(time.Now().Add(-time.Minute)))))
 }

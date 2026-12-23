@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -353,7 +354,7 @@ func TestCallbackHandler_dedupClaimAcrossReplicas(t *testing.T) {
 }
 
 // A failing deduper is answered as in the SDK's other handlers: a failed
-// check is 500 without OnEvent; a failed record is still 200, and this
+// check is 503 without OnEvent; a failed record is still 200, and this
 // handler remembers the key.
 func TestCallbackHandler_failingDeduper(t *testing.T) {
 	storeErr := errors.New("store is down")
@@ -368,7 +369,7 @@ func TestCallbackHandler_failingDeduper(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		assert.Equal(t, http.StatusInternalServerError, post(h, cbClient(t), cbBody))
+		assert.Equal(t, http.StatusServiceUnavailable, post(h, cbClient(t), cbBody))
 		assert.Equal(t, int32(0), runs.n.Load())
 		errs := log.all()
 		require.Len(t, errs, 1)
@@ -403,7 +404,7 @@ func TestCallbackHandler_failingDeduper(t *testing.T) {
 			releases  int
 			failFirst int32 // OnEvent fails its first runs
 		}{
-			"Claim fails":    {func(s *sharedClaims) { s.claimErr = storeErr }, 500, 0, 500, 0, 0},
+			"Claim fails":    {func(s *sharedClaims) { s.claimErr = storeErr }, 503, 0, 503, 0, 0},
 			"unknown state":  {func(s *sharedClaims) { s.claimAs = 42 }, 500, 0, 500, 0, 0},
 			"Complete fails": {func(s *sharedClaims) { s.doneErr = storeErr }, 200, 1, 200, 0, 0},
 			"Release fails":  {func(s *sharedClaims) { s.releaseErr = storeErr }, 500, 1, 200, 1, 1},
@@ -578,9 +579,9 @@ func TestMemoryDeduper_zeroValue(t *testing.T) {
 	assert.Equal(t, 0, d.Len())
 	assert.False(t, d.Has("a"))
 	for i := range defaultMemoryCapacity + 1 {
-		d.Add(string(rune('a')) + strings.Repeat("x", i))
+		d.Add("k" + strconv.Itoa(i))
 	}
 	assert.Equal(t, defaultMemoryCapacity, d.Len(), "the default capacity")
-	assert.False(t, d.Has("a"), "the oldest key was evicted")
-	assert.True(t, d.Has("a"+strings.Repeat("x", defaultMemoryCapacity)))
+	assert.False(t, d.Has("k0"), "the oldest key was evicted")
+	assert.True(t, d.Has("k"+strconv.Itoa(defaultMemoryCapacity)))
 }

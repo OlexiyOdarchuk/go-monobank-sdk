@@ -21,7 +21,6 @@ func TestSetWebHook_address(t *testing.T) {
 		name, uri string
 		want      error
 	}{
-		{"empty", "", nil},
 		{"https with a path", "https://example.com/webhook/s3cret", nil},
 		{"https with port and query", "https://example.com:8443/webhook?token=s3cret", nil},
 		{"upper-case scheme", "HTTPS://example.com/s3cret", nil},
@@ -29,6 +28,10 @@ func TestSetWebHook_address(t *testing.T) {
 		{"http on 127.0.0.1", "http://127.0.0.1/s3cret", nil},
 		{"http on 127.0.0.0/8", "http://127.1.2.3/s3cret", nil},
 		{"http on ::1", "http://[::1]:8080/s3cret", nil},
+
+		{"empty", "", ErrInvalidWebHook},
+		{"spaces only", "  ", ErrInvalidWebHook},
+		{"other blank characters only", "\t\r\n", ErrInvalidWebHook},
 
 		{"http on a public host", "http://example.com/s3cret", ErrInsecureWebHook},
 		{"http on a private address", "http://192.168.1.10/s3cret", ErrInsecureWebHook},
@@ -63,8 +66,7 @@ func TestSetWebHook_address(t *testing.T) {
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 				mu.Lock()
 				defer mu.Unlock()
-				// Decoding into webhookRequest would treat an omitted URL
-				// and a request to unsubscribe as the same value.
+				// Raw, so that a wrong field name cannot cancel out.
 				sent = append(sent, body)
 			})
 
@@ -86,5 +88,20 @@ func TestSetWebHook_address(t *testing.T) {
 			var urlErr *url.Error
 			assert.False(t, errors.As(err, &urlErr))
 		})
+	}
+}
+
+// #380: an empty address used to remove the webhook, so its refusal says
+// what to call instead.
+func TestSetWebHook_emptyNamesDeleteWebHook(t *testing.T) {
+	c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("nothing must reach the server")
+	})
+
+	for _, uri := range []string{"", " "} {
+		err := c.SetWebHook(context.Background(), uri)
+		require.ErrorIs(t, err, ErrInvalidWebHook)
+		assert.ErrorContains(t, err, "empty")
+		assert.ErrorContains(t, err, "DeleteWebHook")
 	}
 }

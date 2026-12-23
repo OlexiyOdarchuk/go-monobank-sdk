@@ -45,9 +45,6 @@ const (
 	// installmentCallbackPath has no secret segment: a callback is signed
 	// with the store's own secret, so one that verifies is this store's.
 	installmentCallbackPath = "/webhooks/monobank/installment"
-	// dedupCapacity is the size of the in-memory deduper a handler gets
-	// when the application sets none, as in the webhook example.
-	dedupCapacity = 1024
 )
 
 // buildWebhooks builds the handler of each webhook route that cfg mounts,
@@ -87,9 +84,6 @@ func (m *Monobank) buildPersonalWebhook(cfg *Config) error {
 		// The key is public (/bank/sync): no token needed.
 		opts.Keys = bank.New(cfg.ClientOptions...)
 	}
-	if opts.Dedup == nil && opts.DedupContext == nil && opts.DedupClaim == nil {
-		opts.Dedup = webhook.NewMemoryDeduper(dedupCapacity)
-	}
 	handler, err := webhook.NewHandler(context.Background(), opts)
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: personal webhook: %w", err)
@@ -113,9 +107,6 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 		}
 		opts.Keys = m.acquiring
 	}
-	if opts.Dedup == nil && opts.DedupContext == nil && opts.DedupClaim == nil {
-		opts.Dedup = acquiring.NewMemoryDeduper(dedupCapacity)
-	}
 	handler, err := acquiring.NewWebhookHandler(context.Background(), opts)
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: acquiring webhook: %w", err)
@@ -127,8 +118,7 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 
 // buildInstallmentCallback builds the handler of the installment route when
 // cfg.InstallmentCallback.OnEvent is set. It checks callbacks with the
-// package's installment client unless the application set its own, and
-// gives the handler an in-memory deduper unless the application set one.
+// package's installment client unless the application set its own.
 func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 	opts := cfg.InstallmentCallback
 	if opts.OnEvent == nil {
@@ -140,9 +130,6 @@ func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 				"and the route checks each callback with that store's secret", envInstallmentStoreID, envInstallmentSecret)
 		}
 		opts.Client = m.installment
-	}
-	if opts.Dedup == nil && opts.DedupContext == nil && opts.DedupClaim == nil {
-		opts.Dedup = installment.NewMemoryDeduper(dedupCapacity)
 	}
 	handler, err := installment.NewCallbackHandler(opts)
 	if err != nil {

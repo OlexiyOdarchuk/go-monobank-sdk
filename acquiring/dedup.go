@@ -29,11 +29,12 @@ import (
 // OnEvent succeeds — recording before would "poison" the key so a
 // transient 5xx is never retried.
 //
-// The default [NewMemoryDeduper] is an in-memory LRU, safe for
-// concurrent use. For production across replicas or restarts, plug in
-// a persistent implementation (Redis, SQL): an in-memory set loses
-// state on restart, which re-opens the replay window (acquiring
-// payloads carry no freshness token — see [VerifyWebhookFresh]).
+// The default [NewMemoryDeduper], used when the options set no
+// deduper, is an in-memory LRU, safe for concurrent use. Each process
+// has its own. For production across replicas or restarts, plug in a
+// persistent implementation (Redis, SQL): an in-memory set loses state
+// on restart, which re-opens the replay window (acquiring payloads
+// carry no freshness token — see [VerifyWebhookFresh]).
 //
 // Has and Add must not panic: the handler does not recover from a panic
 // in them, and a key whose Add panicked can be handled again by a
@@ -197,11 +198,13 @@ func deliveryKey(invoiceID string, body []byte) string {
 }
 
 // defaultMemoryCapacity is the capacity of a [MemoryDeduper] built with
-// a capacity ≤ 0, or used as a zero value.
-const defaultMemoryCapacity = 1024
+// a capacity ≤ 0, or used as a zero value, and so of the deduper a
+// handler uses by default. The same as in the business package and in
+// monobank-rs.
+const defaultMemoryCapacity = 10000
 
 // NewMemoryDeduper returns an in-memory LRU [Deduper] with the given
-// capacity. A capacity ≤ 0 falls back to 1024.
+// capacity. A capacity ≤ 0 means 10 000.
 func NewMemoryDeduper(capacity int) *MemoryDeduper {
 	d := &MemoryDeduper{}
 	d.init(capacity)
@@ -211,7 +214,7 @@ func NewMemoryDeduper(capacity int) *MemoryDeduper {
 
 // MemoryDeduper is a fixed-size LRU set of strings, safe for
 // concurrent use. The zero value is ready to use, with a capacity of
-// 1024. Once more keys are recorded than the capacity, the least
+// 10 000. Once more keys are recorded than the capacity, the least
 // recently used one is forgotten (as is everything after a restart), and
 // a redelivery with that key runs OnEvent again.
 type MemoryDeduper struct {
@@ -233,7 +236,7 @@ func (d *MemoryDeduper) init(capacity int) {
 	}
 	d.capacity = capacity
 	d.order = list.New()
-	d.index = make(map[string]*list.Element, capacity)
+	d.index = make(map[string]*list.Element)
 }
 
 // Has reports whether key is currently in the set, refreshing its

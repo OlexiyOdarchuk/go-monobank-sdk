@@ -50,9 +50,8 @@ func webhookRefusal(field, rule string) error {
 }
 
 // checkWebhookURL applies the rules of the bank's webhook addresses. The
-// shared check allows an empty address and http on a loopback host, which
-// the personal and corporate SetWebHook accept; corp-api accepts neither,
-// so both are refused here.
+// shared check allows an empty address and http on a loopback host;
+// corp-api accepts neither, so both are refused here.
 func checkWebhookURL(field, raw string) error {
 	if raw == "" {
 		return webhookRefusal(field, "it is empty")

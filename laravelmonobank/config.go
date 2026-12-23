@@ -99,14 +99,15 @@ type Config struct {
 	// PersonalWebhook configures the personal webhook handler
 	// (webhook.NewHandler). Setting OnEvent mounts the route. When Keys
 	// is nil, the key comes from the bank's public /bank/sync. When no
-	// deduper is set, an in-memory one is used.
+	// deduper is set, an in-memory one is used, unless NoDedup is set.
 	PersonalWebhook webhook.Options
 
 	// AcquiringWebhook configures the acquiring webhook handler
 	// (acquiring.NewWebhookHandler). Setting OnEvent mounts the route.
 	// When Keys is nil, the key is fetched with the acquiring client, so
 	// MONOBANK_ACQUIRING_TOKEN or MONOBANK_ACQUIRING_TEST_TOKEN must be set.
-	// When no deduper is set, an in-memory one is used.
+	// When no deduper is set, an in-memory one is used, unless NoDedup is
+	// set.
 	AcquiringWebhook acquiring.WebhookHandlerOptions
 
 	// InstallmentCallback configures the handler of Покупка частинами
@@ -114,7 +115,8 @@ type Config struct {
 	// the route, which has no path secret. When Client is nil, callbacks
 	// are checked with the installment client, so
 	// MONOBANK_INSTALLMENT_STORE_ID and MONOBANK_INSTALLMENT_SECRET must be
-	// set. When no deduper is set, an in-memory one is used.
+	// set. When no deduper is set, an in-memory one is used, unless NoDedup
+	// is set.
 	InstallmentCallback installment.CallbackHandlerOptions
 }
 
