@@ -67,7 +67,7 @@ func (e *pauseEnv) unavailable(token, retryAfter string, calls int32) {
 }
 
 // After a block page no token is asked about until the pause is over: not
-// a new one, not one accepted lately, not one whose answer is still kept.
+// a new one, and not one accepted lately whose answer is no longer kept.
 func TestBlockPagePausesEveryAccountCheck(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newPauseEnv(t)
@@ -96,24 +96,65 @@ func TestBlockPagePausesEveryAccountCheck(t *testing.T) {
 	})
 }
 
-// Answers kept from before the pause are not given during it, and are
-// there again after it.
-func TestBlockPausePutsKeptAnswersOnHold(t *testing.T) {
+// An answer still kept needs no bank call, so it applies during the pause;
+// once it is no longer kept, the token waits like any other.
+func TestKeptAnswersApplyDuringThePause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newPauseEnv(t)
 		require.Equal(t, http.StatusOK, e.whoami(ownerToken).Code)
-		time.Sleep(bankCheckInterval)
+		time.Sleep(acceptedFor - time.Minute)
 		require.Equal(t, http.StatusForbidden, e.whoami(otherToken).Code)
 		time.Sleep(bankCheckInterval)
-		e.block("")
-		e.unavailable("blocked", "5", 3)
+		e.block("300")
+		e.unavailable("blocked", "300", 3)
+		e.unblock()
+
 		time.Sleep(time.Second)
-		e.unavailable(ownerToken, "4", 3)
-		e.unavailable(otherToken, "4", 3)
-		time.Sleep(4 * time.Second)
+		assert.Equal(t, http.StatusOK, e.whoami(ownerToken).Code, "accepted 9 minutes ago")
+		assert.Equal(t, http.StatusForbidden, e.whoami(otherToken).Code, "refused 6 s ago")
+		assert.Len(t, failureTimes(e.r.api, "192.0.2.1"), 2, "a kept refusal counts as before")
+		e.unavailable("new", "299", 3)
+
+		time.Sleep(54 * time.Second) // both answers are now too old
+		e.unavailable(ownerToken, "245", 3)
+		e.unavailable(otherToken, "245", 3)
+	})
+}
+
+// A kept acceptance without the client-info does not answer GET
+// /personal/client-info: that needs the bank.
+func TestClientInfoWaitsForThePause(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newPauseEnv(t)
+		clientInfo := func() *httptest.ResponseRecorder {
+			return call(t, e.r.APIHandler(), http.MethodGet, "/personal/client-info", ownerToken, "")
+		}
+		require.Equal(t, http.StatusOK, clientInfo().Code)
+		time.Sleep(profileFor - time.Second)
+		e.block("30")
+		e.unavailable("blocked", "30", 2)
+		e.unblock()
+		assert.Equal(t, http.StatusOK, clientInfo().Code, "the client-info is still kept")
+		time.Sleep(2 * time.Second)
+		rec := clientInfo()
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "28", rec.Header().Get("Retry-After"))
 		assert.Equal(t, http.StatusOK, e.whoami(ownerToken).Code)
-		assert.Equal(t, http.StatusForbidden, e.whoami(otherToken).Code)
-		assert.Equal(t, int32(3), e.bank.calls.Load())
+		assert.Equal(t, int32(2), e.bank.calls.Load())
+	})
+}
+
+// A token held back for longer than the pause is told its own wait.
+func TestPauseDoesNotShortenTheWaitOfAToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newPauseEnv(t)
+		e.bank.down.Store(http.StatusTooManyRequests)
+		e.bank.retryAfter = "60"
+		e.unavailable("limited", "60", 1)
+		time.Sleep(bankCheckInterval)
+		e.block("")
+		e.unavailable("blocked", "5", 2)
+		e.unavailable("limited", "55", 2)
 	})
 }
 
@@ -164,15 +205,62 @@ func TestSecondBlockPageRestartsThePause(t *testing.T) {
 	})
 }
 
-// Checks of two remembered tokens can overlap: the block that comes last
-// does not cut short the pause of the other.
-func TestOverlappingBlockPagesKeepTheLongerPause(t *testing.T) {
+// Checks of two remembered tokens can overlap: a block page that arrives
+// during the pause does not cut it short, and its caller is told the time
+// left, not the shorter wait of that page.
+func TestOverlappingBlockPagesKeepTheLaterEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c := &accountCheck{}
-		now := time.Now()
-		c.pause(time.Minute, now)
-		c.pause(5*time.Second, now.Add(time.Second))
-		assert.Equal(t, time.Minute, c.pausedUntil.Sub(now))
+		var blocked atomic.Bool
+		var calls atomic.Int32
+		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			if !blocked.Load() {
+				return answer(http.StatusOK, `{"clientId":"`+ownerID+`"}`, nil), nil
+			}
+			resp := answer(http.StatusForbidden, blockPage, nil)
+			resp.Header.Set("Content-Type", "text/html")
+			if req.Header.Get("X-Token") == "slow" {
+				time.Sleep(2 * time.Second)
+			} else {
+				resp.Header.Set("Retry-After", "60")
+			}
+
+			return resp, nil
+		})
+		r, err := New(Options{AnyAccount: true, API: &APIOptions{
+			IngressURL: "https://relay.example/hook",
+			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
+				monobank.WithHTTPClient(&http.Client{Transport: rt}),
+			}},
+		}})
+		require.NoError(t, err)
+		h := r.APIHandler()
+		whoami := func(token string) *httptest.ResponseRecorder {
+			return call(t, h, http.MethodGet, "/relay/v1/whoami", token, "")
+		}
+		for _, token := range []string{"slow", "fast"} {
+			require.Equal(t, http.StatusOK, whoami(token).Code)
+			time.Sleep(bankCheckInterval)
+		}
+		time.Sleep(acceptedFor)
+		blocked.Store(true)
+
+		slow := make(chan *httptest.ResponseRecorder, 1)
+		go func() { slow <- whoami("slow") }()
+		synctest.Wait() // its request is at the bank
+		assert.Equal(t, "60", whoami("fast").Header().Get("Retry-After"))
+		rec := <-slow
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "58", rec.Header().Get("Retry-After"))
+
+		blocked.Store(false)
+		time.Sleep(57500 * time.Millisecond)
+		for _, token := range []string{"slow", "fast", "new"} {
+			assert.Equal(t, "1", whoami(token).Header().Get("Retry-After"), token)
+		}
+		assert.Equal(t, int32(4), calls.Load())
+		time.Sleep(500 * time.Millisecond)
+		assert.Equal(t, http.StatusOK, whoami("slow").Code)
 	})
 }
 

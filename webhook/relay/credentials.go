@@ -116,11 +116,12 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // BANK_UNAVAILABLE with Retry-After, never 403. After such an answer the
 // relay does not ask about the same token again for as long as the bank's
 // Retry-After says, from 5 s to 5 minutes. After a 403 with a page it asks
-// about no token for that long: every account token, one accepted before
-// too, gets 503 at once, with the time left in Retry-After. That counts as
-// no failed credential, and the relay still remembers the tokens the bank
-// accepted. The bank's answer itself is kept in memory for 60 s, for GET
-// /personal/client-info.
+// about no token for that long: an answer still kept applies, and every
+// check that needs the bank, also of a token remembered from the last 24
+// hours, gets 503 at once, with the time left in Retry-After. That counts
+// as no failed credential, and the relay still remembers the tokens the
+// bank accepted. The bank's answer itself is kept in memory for 60 s, for
+// GET /personal/client-info.
 //
 // [AccountCheck.LogValue] and [AccountCheck.Format] mask the ClientID.
 type AccountCheck struct {
@@ -502,8 +503,8 @@ type accountCheck struct {
 	timers   sync.WaitGroup
 	lastCall time.Time
 	// pausedUntil is when the bank may be asked again after it answered
-	// with a block page. Until then no token is asked about or accepted:
-	// the page is about the relay's address, not about a token.
+	// with a block page. Until then no token is asked about: the page is
+	// about the relay's address, not about a token.
 	pausedUntil time.Time
 	// known are the tokens the bank accepted lately: a check of one does
 	// not wait for the relay-wide interval, nor use it.
@@ -640,48 +641,48 @@ func (c *accountCheck) check(ctx context.Context, v string, profile bool, report
 	return e, wait
 }
 
-// pause holds back every check for wait after a block page that came at
-// now. A longer pause already running, from a check made at the same
-// time, stays.
-func (c *accountCheck) pause(wait time.Duration, now time.Time) {
+// pause holds back every bank call for wait after a block page that came
+// at now, and returns how long the pause still lasts: longer than wait
+// when a check made at the same time began one that ends later.
+func (c *accountCheck) pause(wait time.Duration, now time.Time) time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if until := now.Add(wait); until.After(c.pausedUntil) {
 		c.pausedUntil = until
 	}
+
+	return c.pausedUntil.Sub(now)
 }
 
-// cached returns the answer kept about a token, and for checkUnavailable
-// how long until the bank may be asked again. During a pause that is the
-// answer for every token, whatever is kept about it. With profile, an
-// accepted token whose profile is gone is asked about again.
-func (c *accountCheck) cached(digest [sha256.Size]byte, profile bool, now time.Time) (cachedCheck, time.Duration, bool) {
+// cached returns the answer kept about a token, which applies during a
+// pause too. When there is none and the bank may not be asked now, it
+// returns checkUnavailable and how long until it may be: until the pause
+// is over, or longer when the token itself is held back for longer. ok is
+// false when the bank is to be asked. With profile, an accepted token
+// whose profile is gone is asked about again.
+func (c *accountCheck) cached(digest [sha256.Size]byte, profile bool, now time.Time) (e cachedCheck, wait time.Duration, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if wait := c.pausedUntil.Sub(now); wait > 0 {
+	wait = c.pausedUntil.Sub(now)
+	e, kept := c.cache[digest]
+	if kept && !now.Before(e.until) {
+		c.forget(digest)
+		kept = false
+	}
+	switch {
+	case !kept:
+	case e.outcome == checkUnavailable:
+		wait = max(wait, e.until.Sub(now))
+	case profile && e.outcome == checkAccepted && e.profile == nil:
+		wait = max(wait, e.profileAfter.Sub(now))
+	default:
+		return e, 0, true
+	}
+	if wait > 0 {
 		return cachedCheck{outcome: checkUnavailable}, wait, true
 	}
-	e, ok := c.cache[digest]
-	if !ok {
-		return cachedCheck{}, 0, false
-	}
-	if !now.Before(e.until) {
-		c.forget(digest)
 
-		return cachedCheck{}, 0, false
-	}
-	if e.outcome == checkUnavailable {
-		return e, e.until.Sub(now), true
-	}
-	if profile && e.outcome == checkAccepted && e.profile == nil {
-		if wait := e.profileAfter.Sub(now); wait > 0 {
-			return cachedCheck{outcome: checkUnavailable}, wait, true
-		}
-
-		return cachedCheck{}, 0, false
-	}
-
-	return e, 0, true
+	return cachedCheck{}, 0, false
 }
 
 // forget removes the answer kept about a token; c.mu is held.
@@ -850,7 +851,7 @@ func (c *accountCheck) ask(ctx context.Context, v, want string, report func(erro
 		switch {
 		case page:
 			// Before the report, so that a slow OnError lets no check through.
-			c.pause(wait, time.Now())
+			wait = c.pause(wait, time.Now())
 			report(errors.New("relay: the bank could not check an account token: HTTP 403 with a page, not an answer of its API"))
 		case s == http.StatusUnauthorized || s == http.StatusForbidden:
 			return checkRefused, nil, 0
