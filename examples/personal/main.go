@@ -7,10 +7,11 @@
 //
 //	MONO_TOKEN=xxx go run ./examples/personal
 //
-// Get a token at https://api.monobank.ua/. The personal API is
-// rate-limited to one /personal/client-info call per 60 seconds and one
-// /personal/statement call per 60 seconds per account, so don't run this
-// in a tight loop.
+// Get a token at https://api.monobank.ua/. The spec allows one
+// /personal/client-info call and one /personal/statement call per 60
+// seconds, and does not say whether the statement limit counts per
+// account or per token. The SDK does not coordinate separate statement
+// calls, so don't run this in a tight loop.
 package main
 
 import (

@@ -28,8 +28,10 @@ func TestClientInfo_apiError(t *testing.T) {
 	assert.Contains(t, string(apiErr.Body), "Unknown 'X-Token'")
 }
 
-// Per-account /personal/statement returns 429 with Retry-After when over
-// the quota. The WithRetry policy must retry transparently.
+// The spec allows one /personal/statement call per 60 seconds but does
+// not say whether the limit counts per token or per account. A 429 with
+// Retry-After when over the quota must be retried transparently by the
+// WithRetry policy.
 func TestTransactions_retriesOn429(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
