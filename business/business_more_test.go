@@ -35,6 +35,14 @@ const (
 	testContactID2 = "223e4567-e89b-12d3-a456-426614174000"
 )
 
+// An Idempotency-Key and a registry id in the format the spec gives them
+// (format uuid); the salary registry calls refuse any other.
+const (
+	testSalaryKey  = "323e4567-e89b-12d3-a456-426614174000"
+	testSalaryKey2 = "423e4567-e89b-12d3-a456-426614174000"
+	testRegistryID = "523e4567-e89b-12d3-a456-426614174000"
+)
+
 func TestContactByID(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/ext/v1/salary-contacts/"+testContactID, r.URL.Path)
@@ -86,7 +94,7 @@ func TestCreateSalaryRegistry_setsIdempotencyKey(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"reg-1","state":"SAVED","createTimestamp":"2026-08-15T10:30:00Z"}`))
 	})
 
-	out, err := c.CreateSalaryRegistry(context.Background(), "uniq-key-42",
+	out, err := c.CreateSalaryRegistry(context.Background(), testSalaryKey,
 		&CreateSalaryRegistryRequest{
 			RegistryName:       "August 2026",
 			SenderIBAN:         "UA1",
@@ -98,7 +106,7 @@ func TestCreateSalaryRegistry_setsIdempotencyKey(t *testing.T) {
 			},
 		})
 	require.NoError(t, err)
-	assert.Equal(t, "uniq-key-42", seenKey)
+	assert.Equal(t, testSalaryKey, seenKey)
 	assert.Equal(t, "reg-1", out.ID)
 }
 
@@ -110,11 +118,11 @@ func TestCreateSalaryRegistry_nil(t *testing.T) {
 
 func TestSalaryRegistryStatus(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/ext/v1/payments/salary/registries/reg-9/status", r.URL.Path)
+		assert.Equal(t, "/ext/v1/payments/salary/registries/"+testRegistryID+"/status", r.URL.Path)
 		_, _ = w.Write([]byte(`{"status":"FAIL","updatedAt":"2026-08-15T11:45:00Z","declineReason":"insufficient funds"}`))
 	})
 
-	out, err := c.SalaryRegistryStatus(context.Background(), "reg-9")
+	out, err := c.SalaryRegistryStatus(context.Background(), testRegistryID)
 	require.NoError(t, err)
 	assert.Equal(t, RegistryFail, out.Status)
 	assert.Equal(t, "insufficient funds", out.DeclineReason)
@@ -141,7 +149,7 @@ func TestSubmitSalaryRegistryBatch(t *testing.T) {
 			`"createTimestamp":"2026-09-15T10:30:00Z"}`))
 	})
 
-	out, err := c.SubmitSalaryRegistryBatch(context.Background(), "uniq-key-7",
+	out, err := c.SubmitSalaryRegistryBatch(context.Background(), testSalaryKey2,
 		&SubmitSalaryRegistryBatchRequest{
 			RegistryReference:  "salary-2026-09-acme-001",
 			SenderIBAN:         "UA1",
@@ -151,7 +159,7 @@ func TestSubmitSalaryRegistryBatch(t *testing.T) {
 			Recipients:         SalaryRecipients{{INN: "2962300713", IBAN: "UA2", Amount: 50000}},
 		})
 	require.NoError(t, err)
-	assert.Equal(t, "uniq-key-7", seenKey)
+	assert.Equal(t, testSalaryKey2, seenKey)
 	assert.Equal(t, "salary-2026-09-acme-001", out.RegistryReference)
 	assert.Equal(t, RegistryAPILoading, out.State)
 }
@@ -167,9 +175,9 @@ func TestSubmitSalaryRegistryBatch_rejectsBeforeSending(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNilRequest)
 	_, err = c.SubmitSalaryRegistryBatch(ctx, "", &SubmitSalaryRegistryBatchRequest{})
 	assert.ErrorIs(t, err, ErrIdempotencyKeyRequired)
-	_, err = c.SubmitSalaryRegistryBatch(ctx, "k", &SubmitSalaryRegistryBatchRequest{})
+	_, err = c.SubmitSalaryRegistryBatch(ctx, testSalaryKey, &SubmitSalaryRegistryBatchRequest{})
 	assert.ErrorIs(t, err, ErrBatchSize)
-	_, err = c.SubmitSalaryRegistryBatch(ctx, "k", full)
+	_, err = c.SubmitSalaryRegistryBatch(ctx, testSalaryKey, full)
 	assert.ErrorIs(t, err, ErrBatchSize)
 }
 

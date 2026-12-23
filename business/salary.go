@@ -42,15 +42,21 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 }
 
 // CreateSalaryRegistry creates a new salary registry. idempotencyKey
-// is a UUID v4 (recommended) that lets you safely retry the call on
+// is a UUID (the spec asks for one and recommends v4;
+// [NewIdempotencyKey] makes one) that lets you safely retry the call on
 // network failures: a repeat with the same key will not create a
-// duplicate.
+// duplicate. The SDK refuses a key that is not a UUID with
+// [ErrInvalidRequest] before any request is made, in canonical form
+// (36 characters, hex digits in either case, dashes after the 8th, 13th,
+// 18th and 23rd). An empty key is [ErrIdempotencyKeyRequired]. The error
+// names the field, never the key.
 //
 // The amount of each recipient must be 1 to 10000000000 minor units, as
 // the spec says. A recipient outside it is [ErrInvalidRequest],
-// checked before any request is made. The error names the recipient by
-// its position in the list, counting from 1, never the amount. The spec
-// sets no limit on the number of recipients of this version.
+// checked before any request is made, after the key. The error names the
+// recipient by its position in the list, counting from 1, never the
+// amount. The spec sets no limit on the number of recipients of this
+// version.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-registries
 func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string,
 	in *CreateSalaryRegistryRequest) (*SalaryRegistryCreated, error) {
@@ -60,6 +66,9 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	}
 	if idempotencyKey == "" {
 		return nil, ErrIdempotencyKeyRequired
+	}
+	if err := checkUUID("Idempotency-Key", idempotencyKey); err != nil {
+		return nil, err
 	}
 	if err := checkSalaryAmounts(in.Recipients); err != nil {
 		return nil, err
@@ -108,8 +117,17 @@ func (c *Client) SalaryRegistryTypes(ctx context.Context) ([]SalaryRegistryType,
 // [RegistryStatus.Terminal] to stop polling, since it also accepts the
 // FAIL / PAYMENTS_DONE spelling of earlier spec versions. For a
 // declined registry DeclineReason explains why.
+//
+// id must be a UUID, as the spec says (it is the ID that
+// [Client.CreateSalaryRegistry] or [Client.SubmitSalaryRegistryBatch]
+// returned). The SDK refuses anything else, an empty id included, with
+// [ErrInvalidRequest] before any request is made; the error names the
+// field, never the id.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-registries-status
 func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRegistryStatus, error) {
+	if err := checkUUID("id", id); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payments/salary/registries/"+url.PathEscape(id)+"/status", http.NoBody)
 	if err != nil {
@@ -127,14 +145,19 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // RegistryReference creates the registry in [RegistryAPILoading];
 // later calls with the same reference append batches to it. Call
 // [Client.FinalizeSalaryRegistry] once every batch is uploaded.
-// idempotencyKey is a UUID v4 that makes a retry of the same batch
-// safe.
+// idempotencyKey is a UUID (the spec asks for one and recommends v4;
+// [NewIdempotencyKey] makes one) that makes a retry of the same batch
+// safe. The SDK refuses a key that is not a UUID with [ErrInvalidRequest]
+// before any request is made, in canonical form (36 characters, hex
+// digits in either case, dashes after the 8th, 13th, 18th and 23rd). An
+// empty key is [ErrIdempotencyKeyRequired]. The error names the field,
+// never the key.
 //
-// A batch without recipients, or with more than
+// After the key, a batch without recipients, or with more than
 // [MaxSalaryBatchRecipients], is [ErrBatchSize]. After that, the amount
 // of each recipient must be 1 to 10000000000 minor units, as the spec
-// says; a recipient outside it is [ErrInvalidRequest]. Both are
-// checked before any request is made. The second error names the
+// says; a recipient outside it is [ErrInvalidRequest]. All of them are
+// checked before any request is made. The amount error names the
 // recipient by its position in the batch, counting from 1, never the
 // amount.
 // https://corp-api.monobank.ua/docs/#operation/submit-salary-registry-batch
@@ -146,6 +169,9 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	}
 	if idempotencyKey == "" {
 		return nil, ErrIdempotencyKeyRequired
+	}
+	if err := checkUUID("Idempotency-Key", idempotencyKey); err != nil {
+		return nil, err
 	}
 	if n := len(in.Recipients); n == 0 || n > MaxSalaryBatchRecipients {
 		return nil, fmt.Errorf("%w: %d recipients, want 1..%d",

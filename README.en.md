@@ -384,6 +384,10 @@ key are guaranteed safe — the bank returns the same response without
 duplicating the operation. An empty key is refused locally with
 `ErrIdempotencyKeyRequired`, because the bank treats a missing header as
 "no dedupe" and would happily create a duplicate.
+For the salary registry calls (`CreateSalaryRegistry`, `SubmitSalaryRegistryBatch`)
+the key must be a UUID, and so must the `id` of `SalaryRegistryStatus` and a
+non-empty `RegistryID` of `SearchSalaryRegistryRecipients`: any other value is
+refused locally (`ErrInvalidRequest`) and no request is sent.
 
 ### Payment webhooks
 
