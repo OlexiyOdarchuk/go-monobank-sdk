@@ -140,13 +140,24 @@ type Options struct {
 	// failed; and from the HTTP API, a state file that could not be
 	// written and a bank that could not check an account token. The
 	// errors name a target by its host only, and hold no credential,
-	// path or client address. A panic in it is recovered.
+	// path or client address. A panic in it is recovered. It may be called
+	// from several goroutines at once.
 	//
 	// It runs on the goroutine that met the problem, so it should return
 	// soon and must not wait for [Relay.Shutdown]: Shutdown waits for the
 	// deliveries, and so for an OnError called from one, even past its
 	// context, and calls OnError itself for what it dropped. To stop the
 	// relay from OnError, call Shutdown in a goroutine of its own.
+	//
+	// Forward and the HTTP API call it holding no lock that other events or
+	// account-token checks need: while it runs only the call that reported
+	// waits for it, and it may itself use the Relay, such as its HTTP API.
+	// The one exception is by design: a repeat of the same event waits, until
+	// its context ends. Forward reports a full queue and a failed Record.Add
+	// before the event is done, and a webhook.Handler with a deduper holds a
+	// repeat for as long as Forward runs, so for the owner's client-info too.
+	// So the hook must not pass the event it is called for to Forward or to
+	// the handler again.
 	//
 	// [New] may call it too, for a target in the state file that the
 	// options no longer allow, before it has returned the Relay. In that
@@ -212,7 +223,9 @@ type Relay struct {
 	record   webhook.ContextDeduper
 	memory   *webhook.MemoryDeduper
 	// recordLocks serializes Forward per record key, so two concurrent
-	// deliveries of one event do not both queue it.
+	// deliveries of one event do not both queue it. By design Record and
+	// OnError are called under it: a repeat of the event is to find it
+	// recorded, and no other event waits for this key.
 	recordLocks keylock.Map
 	onError     func(error)
 	client      *http.Client
