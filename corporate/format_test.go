@@ -114,3 +114,11 @@ var noTime = &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr
 
 	return a
 }}
+
+func TestGrantRevokeResponseMasksRequestID(t *testing.T) {
+	out := corporate.GrantRevokeResponse{RequestID: "secret-grant"}
+	assert.NotContains(t, printedAll(out), out.RequestID)
+	body, err := json.Marshal(out)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"requestId":"secret-grant","expiresAt":""}`, string(body))
+}

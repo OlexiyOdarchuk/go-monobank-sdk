@@ -85,6 +85,7 @@ func accountRelay(t *testing.T, bank *fakeBank, errs *[]error) *Relay {
 	t.Helper()
 	var mu sync.Mutex
 	r, err := New(Options{
+		AnyAccount: true,
 		OnError: func(err error) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -207,7 +208,7 @@ func TestClientInfoWithoutClientIDGives503(t *testing.T) {
 
 			return answer(http.StatusOK, `{"name":"x"}`, nil), nil
 		})
-		r, err := New(Options{API: &APIOptions{
+		r, err := New(Options{AnyAccount: true, API: &APIOptions{
 			IngressURL: "https://relay.example/hook",
 			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
 				monobank.WithHTTPClient(&http.Client{Transport: rt}),
@@ -481,13 +482,13 @@ func TestNewChecksAPIOptions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := New(Options{API: &tt.api})
+			_, err := New(Options{AnyAccount: true, API: &tt.api})
 			require.ErrorIs(t, err, ErrInvalidAPIOptions)
 			assert.NotContains(t, err.Error(), "short-secret")
 			assert.NotContains(t, err.Error(), sampleKey)
 		})
 	}
-	_, err := New(Options{API: &APIOptions{IngressURL: "http://localhost:8080/hook", AdminSecret: NewSecret(adminSecret)}})
+	_, err := New(Options{AnyAccount: true, API: &APIOptions{IngressURL: "http://localhost:8080/hook", AdminSecret: NewSecret(adminSecret)}})
 	require.NoError(t, err, "a plain http ingress is the operator's choice")
 }
 
@@ -518,7 +519,7 @@ func TestAccountCheckFollowsTheRequestContext(t *testing.T) {
 				return answer(http.StatusOK, `{"clientId":"`+ownerID+`"}`, nil), nil
 			}
 		})
-		r, err := New(Options{API: &APIOptions{
+		r, err := New(Options{AnyAccount: true, API: &APIOptions{
 			IngressURL: "https://relay.example/hook",
 			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
 				monobank.WithHTTPClient(&http.Client{Transport: rt}),

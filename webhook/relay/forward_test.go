@@ -116,6 +116,13 @@ func (e *errs) text() string {
 	return b.String()
 }
 
+// counters is s without what says which target it is.
+func counters(s TargetStatus) TargetStatus {
+	s.ID, s.Owner = "", ""
+
+	return s
+}
+
 func shutdownNow(t *testing.T, r *Relay) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -138,7 +145,7 @@ func TestFailingTargetIsTriedAt60And600SecondsThenDropped(t *testing.T) {
 		assert.Equal(t, 60*time.Second, l.at[1].Sub(l.at[0]))
 		assert.Equal(t, 600*time.Second, l.at[2].Sub(l.at[1]))
 		st := r.Targets()[0]
-		assert.Equal(t, TargetStatus{Host: "a.example", Dropped: 1}, st)
+		assert.Equal(t, TargetStatus{Host: "a.example", Dropped: 1}, counters(st))
 		assert.Contains(t, log.text(), "a.example after 3 attempts: HTTP 503")
 		assert.NotContains(t, log.text(), "secret-path")
 		assert.False(t, r.targets[0].running, "an idle target has no goroutine")
@@ -212,7 +219,7 @@ func TestAtMostFourDeliveriesAreInFlightPerTarget(t *testing.T) {
 		close(release)
 		synctest.Wait()
 		assert.Equal(t, int32(4), peak.Load())
-		assert.Equal(t, TargetStatus{Host: "a.example", Delivered: 6}, r.Targets()[0])
+		assert.Equal(t, TargetStatus{Host: "a.example", Delivered: 6}, counters(r.Targets()[0]))
 		assert.False(t, r.targets[0].running)
 	})
 }
@@ -403,7 +410,7 @@ func TestShutdownWaitsForQueuedDeliveriesUpToTheDeadline(t *testing.T) {
 		defer cancel()
 		require.NoError(t, r.Shutdown(ctx))
 		assert.Equal(t, 4*time.Second, time.Since(start), "4 at a time, 2 s each")
-		assert.Equal(t, TargetStatus{Host: "a.example", Delivered: 6}, r.Targets()[0])
+		assert.Equal(t, TargetStatus{Host: "a.example", Delivered: 6}, counters(r.Targets()[0]))
 		assert.True(t, r.Stopping())
 		assert.ErrorIs(t, r.Forward(context.Background(), delivery(t, stmt("a", "late", -1))), webhook.ErrShuttingDown)
 	})
@@ -421,7 +428,7 @@ func TestShutdownDoesNotWaitForRetriesDueAfterItsDeadline(t *testing.T) {
 		defer cancel()
 		require.NoError(t, r.Shutdown(ctx))
 		assert.Zero(t, time.Since(start))
-		assert.Equal(t, TargetStatus{Host: "a.example", Dropped: 1}, r.Targets()[0])
+		assert.Equal(t, TargetStatus{Host: "a.example", Dropped: 1}, counters(r.Targets()[0]))
 		assert.Contains(t, log.text(), "1 deliveries to a.example not sent")
 	})
 }
@@ -441,7 +448,7 @@ func TestShutdownCancelsWhatIsInFlightWhenItsContextEnds(t *testing.T) {
 		start := time.Now()
 		require.ErrorIs(t, r.Shutdown(ctx), context.DeadlineExceeded)
 		assert.Equal(t, 3*time.Second, time.Since(start))
-		assert.Equal(t, TargetStatus{Host: "a.example", Dropped: 2}, r.Targets()[0])
+		assert.Equal(t, TargetStatus{Host: "a.example", Dropped: 2}, counters(r.Targets()[0]))
 	})
 }
 
@@ -462,7 +469,7 @@ func TestSecondShutdownWaitsForTheFirstAndDropsNothing(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		assert.Equal(t, TargetStatus{Host: "a.example", Delivered: 1}, r.Targets()[0])
+		assert.Equal(t, TargetStatus{Host: "a.example", Delivered: 1}, counters(r.Targets()[0]))
 	})
 }
 
