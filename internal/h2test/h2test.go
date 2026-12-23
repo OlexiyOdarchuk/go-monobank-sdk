@@ -5,6 +5,7 @@ package h2test
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"encoding/binary"
 	"io"
@@ -25,9 +26,12 @@ const (
 	ResetRefusedStream
 	// GoAway is GOAWAY with NO_ERROR and last stream 0.
 	GoAway
+	// InformationalThenRefused is a 103 response followed by RST_STREAM
+	// with REFUSED_STREAM.
+	InformationalThenRefused
 )
 
-// Faults names every [Fault], for table tests.
+// Faults names the faults without a response, for table tests.
 var Faults = map[string]Fault{
 	"RST_STREAM PROTOCOL_ERROR": ResetProtocolError,
 	"RST_STREAM REFUSED_STREAM": ResetRefusedStream,
@@ -58,22 +62,55 @@ const (
 	status200 = 0x88
 )
 
+var (
+	// status103 is ":status: 103" as an HPACK literal without indexing.
+	status103 = []byte{0x08, 3, '1', '0', '3'}
+	// zeroLength is "content-length: 0" as net/http's encoder writes it
+	// on a new connection: a literal with indexing, name from the static
+	// table.
+	zeroLength = []byte{0x5c, 1, '0'}
+)
+
+// Request is what the server read of one request.
+type Request struct {
+	Body string
+	// EndsWithHeaders is END_STREAM on HEADERS: no DATA frame follows.
+	EndsWithHeaders bool
+	// ZeroLength is a "content-length: 0" header. It is reliable for the
+	// first request of a connection.
+	ZeroLength bool
+}
+
 // Server applies a [Fault] to the first request it reads in full and
-// answers the later ones with 200 and the body {}.
+// answers the later ones with 200 and the body {}. One made by
+// [NewAlways] applies it to every request.
 type Server struct {
 	URL string
 
-	srv   *httptest.Server
-	fault Fault
+	srv    *httptest.Server
+	fault  Fault
+	always bool
 
-	mu     sync.Mutex
-	bodies []string
+	mu       sync.Mutex
+	requests []Request
 }
 
 // New starts a server that is closed when the test ends.
 func New(t *testing.T, fault Fault) *Server {
 	t.Helper()
-	s := &Server{fault: fault}
+
+	return start(t, &Server{fault: fault})
+}
+
+// NewAlways starts a server that applies fault to every request.
+func NewAlways(t *testing.T, fault Fault) *Server {
+	t.Helper()
+
+	return start(t, &Server{fault: fault, always: true})
+}
+
+func start(t *testing.T, s *Server) *Server {
+	t.Helper()
 	s.srv = httptest.NewUnstartedServer(http.NotFoundHandler())
 	s.srv.TLS = &tls.Config{NextProtos: []string{"h2"}, MinVersion: tls.VersionTLS12}
 	s.srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
@@ -101,19 +138,29 @@ func (s *Server) Client(t *testing.T) *http.Client {
 
 // Bodies returns the body of each request the server has read, in order.
 func (s *Server) Bodies() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	var bodies []string
+	for _, r := range s.Requests() {
+		bodies = append(bodies, r.Body)
+	}
 
-	return append([]string(nil), s.bodies...)
+	return bodies
 }
 
-// record stores a request and reports whether it is the first one.
-func (s *Server) record(body []byte) bool {
+// Requests returns each request the server has read, in order.
+func (s *Server) Requests() []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.bodies = append(s.bodies, string(body))
 
-	return len(s.bodies) == 1
+	return append([]Request(nil), s.requests...)
+}
+
+// record stores a request and reports whether the fault applies to it.
+func (s *Server) record(r Request) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.requests = append(s.requests, r)
+
+	return s.always || len(s.requests) == 1
 }
 
 // serve handles one connection until the client closes it, the deadline
@@ -128,7 +175,7 @@ func (s *Server) serve(conn *tls.Conn) {
 	if writeFrame(conn, frameSettings, 0, 0, nil) != nil {
 		return
 	}
-	bodies := map[uint32][]byte{}
+	requests := map[uint32]Request{}
 	for {
 		var head [9]byte
 		if _, err := io.ReadFull(r, head[:]); err != nil {
@@ -145,18 +192,23 @@ func (s *Server) serve(conn *tls.Conn) {
 				return
 			}
 		case frameData, frameHeaders:
+			req := requests[stream]
 			if kind == frameData {
-				bodies[stream] = append(bodies[stream], payload...)
+				req.Body += string(payload)
+			} else {
+				req.EndsWithHeaders = flags&flagEndStream != 0
+				req.ZeroLength = bytes.Contains(payload, zeroLength)
 			}
-			if flags&flagEndStream != 0 && s.answer(conn, stream, bodies[stream]) != nil {
+			requests[stream] = req
+			if flags&flagEndStream != 0 && s.answer(conn, stream, req) != nil {
 				return
 			}
 		}
 	}
 }
 
-func (s *Server) answer(w io.Writer, stream uint32, body []byte) error {
-	if !s.record(body) {
+func (s *Server) answer(w io.Writer, stream uint32, req Request) error {
+	if !s.record(req) {
 		if err := writeFrame(w, frameHeaders, flagEndHeaders, stream, []byte{status200}); err != nil {
 			return err
 		}
@@ -164,6 +216,12 @@ func (s *Server) answer(w io.Writer, stream uint32, body []byte) error {
 		return writeFrame(w, frameData, flagEndStream, stream, []byte("{}"))
 	}
 	switch s.fault {
+	case InformationalThenRefused:
+		if err := writeFrame(w, frameHeaders, flagEndHeaders, stream, status103); err != nil {
+			return err
+		}
+
+		return writeFrame(w, frameRSTStream, 0, stream, binary.BigEndian.AppendUint32(nil, codeRefusedStream))
 	case ResetRefusedStream:
 		return writeFrame(w, frameRSTStream, 0, stream, binary.BigEndian.AppendUint32(nil, codeRefusedStream))
 	case GoAway:
