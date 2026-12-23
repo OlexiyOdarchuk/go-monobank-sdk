@@ -4,7 +4,9 @@ For a checkout store the order reference, expected amount and currency. Create a
 invoice with `acquiring.Client.CreateInvoice`, save the invoice ID and direct the
 buyer to PageURL. A hold still needs capture with `acquiring.Client.FinalizeInvoice`.
 Before fulfillment check the verified event or `acquiring.Client.InvoiceStatus`
-against the saved order and payment state. A later event can change the state.
+against the saved order and payment state. Events may arrive out of order: the one
+with the larger `modifiedDate` is current. Compare `modifiedDate` with what you
+stored, and never let an event with an older `modifiedDate` overwrite a newer state.
 
 | Delivery | Entry point | Verification material |
 | --- | --- | --- |
@@ -16,9 +18,11 @@ against the saved order and payment state. A later event can change the state.
 Verify the original bytes before trusting any fields. Re-encoding JSON can change
 the signed bytes. Keep the personal callback path secret and restrict accepted
 accounts. The personal bank request can time out after five seconds and return after
-60 and 600 seconds. Persist work promptly. A memory deduper only covers one process
-until eviction or restart. For multiple replicas, use a shared atomic claim and
-make the business transition idempotent. Distinct invoice updates can share an ID.
+60 and 600 seconds. If the third attempt gets no answer too, monobank switches the
+personal webhook off, and it has to be set again with `personal.Client.SetWebHook`.
+Persist work promptly. A memory deduper only covers one process until eviction or
+restart. For multiple replicas, use a shared atomic claim and make the business
+transition idempotent. Distinct invoice updates can share an ID.
 
 This test signs the same body twice. Both deliveries get a successful response,
 and the handler processes the payload once.
