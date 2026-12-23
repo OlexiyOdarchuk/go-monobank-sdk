@@ -133,7 +133,10 @@ type AccountCheck struct {
 	// and sets X-Token itself; an authorizer in Options is replaced. A
 	// limiter set with monobank.WithRateLimiter is not used: the relay has
 	// its own limit of one check per 5 s, and a check neither waits for
-	// the application's requests nor takes from their number.
+	// the application's requests nor takes from their number. The one
+	// exception is with [Options.Owner] set, also when ClientID is: until
+	// the owner's clientId is known, a check first reads it through
+	// Owner's own client, and so waits for that client's limiter.
 	// Request and response hooks in Options see the value checked, in
 	// X-Token: keep them from logging it.
 	Options []monobank.Option
