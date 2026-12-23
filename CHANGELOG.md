@@ -9,6 +9,14 @@
 
 ### Added
 
+- **`business.PreparePayment` перевіряє межі зі специфікації до надсилання (#299).**
+  Поле поза межами дає нову помилку `business.ErrInvalidPaymentRequest` з назвою поля,
+  запит не надсилається. У символах, не байтах: `destination` 6–420, `payCode` рівно 3,
+  `additionalInfo` 6–130 без розриву рядка, `externalReference` 3–256,
+  `ultimateDebit.name` 3–240; `amount` від 1 до 10000000000 мінімальних одиниць.
+  Незаповнені `payCode`, `additionalInfo`, `externalReference` та `ultimateDebit` не
+  перевіряються.
+
 - **`auth`: константи для решти прав зі специфікації corporate (#319).**
   `PermAccountList` (`S`), `PermFOPList` (`F`), `PermJar` (`j`), `PermAdult` (`A`) і
   `PermMonoID` (`d`) доповнюють `PermSt`, `PermPI` і `PermFOP`. Раніше ці літери
