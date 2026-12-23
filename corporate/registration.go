@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
@@ -107,6 +108,65 @@ const MaxUpdateLogoBytes = 100 << 10
 // [MaxUpdateLogoBytes]. Nothing is sent in either case.
 var ErrLogoTooLarge = errors.New("corporate: logo exceeds the size limit")
 
+// ErrInvalidRegistration is returned from [Client.Register] when a field of
+// the request is outside the limits of the published spec: name, description
+// or contactPerson longer than [RegistrationRequest] allows, or a phone that is
+// not 10 or 12 digits. Nothing is sent. The error text names the field and its
+// limit, never its value.
+var ErrInvalidRegistration = errors.New("corporate: invalid registration request")
+
+// Limits of the RegistrationKeyRequest schema, in characters.
+const (
+	maxRegistrationNameLength          = 200
+	maxRegistrationDescriptionLength   = 94
+	maxRegistrationContactPersonLength = 100
+)
+
+// checkRegistrationLength counts characters, as maxLength does: a Cyrillic
+// letter is one, though it is two bytes.
+func checkRegistrationLength(field, value string, maxLen int) error {
+	if utf8.RuneCountInString(value) > maxLen {
+		return fmt.Errorf("%w: %s must be at most %d characters", ErrInvalidRegistration, field, maxLen)
+	}
+
+	return nil
+}
+
+// validRegistrationPhone reports whether phone is 10 or 12 ASCII digits.
+func validRegistrationPhone(phone string) bool {
+	if len(phone) != 10 && len(phone) != 12 {
+		return false
+	}
+	for i := 0; i < len(phone); i++ {
+		if phone[i] < '0' || phone[i] > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+
+// checkRegistrationRequest checks the fields that have a limit in the spec's
+// RegistrationKeyRequest schema. The logo is checked apart, as it has its own
+// error. The rules only the bank can apply (a unique name, an email not used by
+// another application) and an empty name or contactPerson are left to it.
+func checkRegistrationRequest(in *RegistrationRequest) error {
+	if err := checkRegistrationLength("name", in.Name, maxRegistrationNameLength); err != nil {
+		return err
+	}
+	if err := checkRegistrationLength("description", in.Description, maxRegistrationDescriptionLength); err != nil {
+		return err
+	}
+	if err := checkRegistrationLength("contactPerson", in.ContactPerson, maxRegistrationContactPersonLength); err != nil {
+		return err
+	}
+	if !validRegistrationPhone(in.Phone) {
+		return fmt.Errorf("%w: phone must be 10 or 12 digits, without a plus or spaces", ErrInvalidRegistration)
+	}
+
+	return nil
+}
+
 // checkLogoSize returns an error that matches [ErrLogoTooLarge] when a
 // logo of size bytes is larger than limit.
 func checkLogoSize(size, limit int) error {
@@ -126,15 +186,21 @@ func checkLogoSize(size, limit int) error {
 // the raw bytes of the company logo image, also base64-encoded: a
 // square PNG or JPEG, at most [MaxRegistrationLogoBytes].
 //
-// The spec also sets these limits. The SDK does not check them; per the
-// spec the bank answers 400 to a request outside them:
+// The spec also sets these limits, and per the spec the bank answers 400 to
+// a request outside them. [Client.Register] checks the first four below
+// before any request is made and returns [ErrInvalidRegistration], naming the
+// field and never its value. Lengths are in characters, not bytes:
 //   - Name: at most 200 characters, and not the name of a company already
-//     registered (case and spaces are ignored);
+//     registered (case and spaces are ignored; the SDK cannot know that);
 //   - Description (what the API is used for): at most 94 characters;
 //   - ContactPerson: at most 100 characters;
-//   - Phone: 10 or 12 digits, without a plus or spaces;
+//   - Phone: 10 or 12 ASCII digits, without a plus or spaces;
 //   - Email: not the one of another application that is still
-//     [RegistrationDraft] or [RegistrationNew].
+//     [RegistrationDraft] or [RegistrationNew] (the SDK cannot know that
+//     either).
+//
+// An empty Name or ContactPerson and a malformed Email, which the spec lists
+// as 400 errors too, are left to the bank.
 type RegistrationRequest struct {
 	Pubkey        []byte `json:"pubkey"`
 	Name          string `json:"name"`
@@ -184,6 +250,11 @@ type RegistrationStatusResponse struct {
 // already exists) as HTTP 200 with status FAILED; Register returns
 // [ErrRegistrationFailed] for it, never a response.
 //
+// A nil request is [ErrNilRequest], a logo over [MaxRegistrationLogoBytes] is
+// [ErrLogoTooLarge], and then a name, description, contactPerson or phone
+// outside the limits listed at [RegistrationRequest] is
+// [ErrInvalidRegistration], in that order; in each case nothing is sent.
+//
 // The bank checks X-Sign with the public key from the body, so
 // [RegistrationRequest].Pubkey has to belong to the private key the
 // client signs with. The spec lists only X-Time and X-Sign here and
@@ -195,6 +266,9 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 		return nil, ErrNilRequest
 	}
 	if err := checkLogoSize(len(in.Logo), MaxRegistrationLogoBytes); err != nil {
+		return nil, err
+	}
+	if err := checkRegistrationRequest(in); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
