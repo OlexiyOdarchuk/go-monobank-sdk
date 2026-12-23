@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // RegistrationState is the state of a corporate-API registration
@@ -214,10 +216,17 @@ type RegistrationCancelResponse struct {
 // signature or review. The bank refuses approved or closed applications.
 // As with [Client.RegistrationStatus], pass the entire PEM public key
 // used for registration. The SDK also sends the optional X-Key-Id.
+//
+// The request is sent once, without the client's automatic retries,
+// even with monobank.WithUnsafeRetries: if the bank canceled the
+// application and only the answer was lost, a retry would be refused
+// as a cancellation of a closed application and report work that was
+// done as a failure. After a timeout or a 5xx the application may
+// already be canceled; [Client.RegistrationStatus] shows its state.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1cancel/post
 func (c *Client) RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*RegistrationCancelResponse, error) {
 	var out RegistrationCancelResponse
-	if err := c.registrationByKey(ctx, "/personal/auth/registration/cancel", pubkeyPEM, &out); err != nil {
+	if err := c.registrationByKey(noretry.With(ctx), "/personal/auth/registration/cancel", pubkeyPEM, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
