@@ -132,6 +132,7 @@ For `otelmonobank`:
 Once before you say you are done, everything CI runs:
 
 ```sh
+python3 scripts/test_check_spec_drift.py   # step "test check-spec-drift.py"
 gofmt -l .   # must print nothing
 GOWORK=off go vet ./...
 python3 scripts/check-skill.py   # step "Check Agent Skill examples and SDK names"
