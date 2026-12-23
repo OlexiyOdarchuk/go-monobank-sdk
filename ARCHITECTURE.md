@@ -105,12 +105,13 @@ that was done as a failure; `WithUnsafeRetries` does not turn these back on. The
 in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
-The rule for `POST` and `PATCH` holds below the client too: without the mark, one that has
-no `Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` also goes
-through `noretry.DisableReplay`, at the same cost. `installment`, which has no retries and
-no idempotency key, does this for each request it sends. A body-less `POST` or `PATCH` then
-goes out without `Content-Length: 0`: with an empty chunked body over HTTP/1.1, with an
-empty DATA frame over HTTP/2.
+The rule for `POST` and `PATCH` holds below the client too: one that has no
+`Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
+by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
+cost; `installment`, which has no retries and no idempotency key, does this for each request
+it sends. Without a body it goes through `noretry.Guard`, which leaves the request on the
+wire as it is and stops a second HTTP/2 attempt through `net/http/httptrace`. The clients of
+`jar` and `webhook/relay` are outside this rule.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
