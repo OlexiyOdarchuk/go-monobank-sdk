@@ -10,10 +10,10 @@
 ### Added
 
 - **`auth`: константи для решти прав зі специфікації corporate (#319).**
-  `PermStList` (`S`), `PermFOPList` (`F`), `PermJar` (`j`), `PermAdult` (`A`) і
+  `PermAccountList` (`S`), `PermFOPList` (`F`), `PermJar` (`j`), `PermAdult` (`A`) і
   `PermMonoID` (`d`) доповнюють `PermSt`, `PermPI` і `PermFOP`. Раніше ці літери
-  доводилося писати як `Permission("S")`. `i` і `m` специфікація не визначає, тож
-  констант для них немає.
+  доводилося писати як `Permission("S")`. `i`, `m` і `c` специфікація згадує, але не
+  визначає, тож констант для них немає.
 
 - **`webhook/relay`: реєстрація цілей через HTTP API (#183).** Клієнт SDK з базовою
   адресою relay і relay-ключем ставить, читає й прибирає свій вебхук, як у банку:

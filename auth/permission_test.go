@@ -12,8 +12,8 @@ import (
 // spec (https://api.monobank.ua/docs/corporate.json, section "Права
 // (permissions)") gives the permission. The letters are typed here from
 // the spec, not taken from the constants, so a wrong letter or the wrong
-// case fails the test. The spec has more letters ("i" and "m") that it
-// does not define; they have no constants.
+// case fails the test. The spec has more letters ("i", "m" and "c") that
+// it does not define; they have no constants.
 var permissionLetters = []struct {
 	name   string
 	perm   Permission
@@ -22,7 +22,7 @@ var permissionLetters = []struct {
 	{"PermPI", PermPI, "p"},
 	{"PermSt", PermSt, "s"},
 	{"PermFOP", PermFOP, "f"},
-	{"PermStList", PermStList, "S"},
+	{"PermAccountList", PermAccountList, "S"},
 	{"PermFOPList", PermFOPList, "F"},
 	{"PermJar", PermJar, "j"},
 	{"PermAdult", PermAdult, "A"},
@@ -43,7 +43,7 @@ func TestPermission_lettersMatchSpec(t *testing.T) {
 // A lower-case and an upper-case letter are different permissions: "s"
 // has the balance and the statement, "S" only the list of IBANs.
 func TestPermission_caseIsSignificant(t *testing.T) {
-	assert.NotEqual(t, PermSt, PermStList)
+	assert.NotEqual(t, PermSt, PermAccountList)
 	assert.NotEqual(t, PermFOP, PermFOPList)
 }
 

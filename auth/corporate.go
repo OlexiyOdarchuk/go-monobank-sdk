@@ -37,8 +37,10 @@ import (
 // F (list of FOP IBANs), j (jars, needs sendIds in the request body),
 // A (whether the client is an adult), d (monoID identification, granted
 // only on separate review). It also says that i cannot be combined with
-// other letters, without defining it, and mentions m for accountants
-// (client-info, managedClients).
+// other letters, without defining it, mentions m for accountants
+// (client-info, managedClients), and names c (Checkbox) next to d as a
+// special permission whose client-info response has a separate format
+// that it does not describe.
 //
 // The typed string protects against accidental typos: the compiler
 // will not let you pass "x" where a [Permission] is expected. When
@@ -47,7 +49,7 @@ import (
 type Permission string
 
 // Constants for the letters the corporate spec defines (see
-// [Permission]). The two it mentions without defining, i and m, have
+// [Permission]). The ones it mentions without defining, i, m and c, have
 // none: use Permission("m") and so on. A lower-case and an upper-case
 // letter are different permissions.
 //
@@ -64,10 +66,10 @@ const (
 	// PermFOP is "f": sole-proprietor (FOP) accounts with balance and
 	// their statements.
 	PermFOP Permission = "f"
-	// PermStList is "S": the list of the client's personal accounts
+	// PermAccountList is "S": the list of the client's personal accounts
 	// (IBAN) without balance or statements. With "s" the same accounts
 	// come with both.
-	PermStList Permission = "S"
+	PermAccountList Permission = "S"
 	// PermFOPList is "F": the list of the client's sole-proprietor (FOP)
 	// accounts (IBAN) without balance or statements. With "f" the same
 	// accounts come with both.
@@ -85,7 +87,11 @@ const (
 	PermAdult Permission = "A"
 	// PermMonoID is "d": identification of the client through monoID.
 	// The spec says the bank grants it only after a separate review,
-	// usually to government bodies.
+	// usually to government bodies. It also says that client-info
+	// answers a separate format for this permission and does not
+	// describe it, so [github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank.ClientInfo]
+	// from [github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate.Client.ClientInfo]
+	// may stay empty or fail to decode.
 	PermMonoID Permission = "d"
 )
 
