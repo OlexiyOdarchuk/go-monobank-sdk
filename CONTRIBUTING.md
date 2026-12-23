@@ -108,8 +108,11 @@ gopls, golangci-lint, gotools, gh, git).
 - HTTP-клієнти тестуються проти фейкового сервера, без мережі:
   `monobanktest.NewServer` (менше бойлерплейту) або `httptest.NewServer`,
   як у більшості наявних тестів.
-- Цільове покриття змінених рядків (patch) — **80% з допуском 5%**
-  (`.codecov.yml`): нижче 75% перевірка codecov червона.
+- Покриття лише інформаційне, умовою злиття воно не є: GitHub App Codecov
+  не встановлено, тож перевірок `codecov/project` і `codecov/patch` на PR
+  немає. CI надсилає звіти з токеном (значок у README і число для `main`);
+  новий код усе одно покривайте тестами за правилами вище. Профіль
+  кореневого модуля, як у CI, локально дає `make cover`.
 - Тести проти справжніх API monobank (або їхніх sandbox) — з build
   tag-ом `//go:build integration`. CI на PR їх не запускає; раз на
   тиждень їх ганяє `integration.yaml`.

@@ -29,11 +29,11 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `openbanking/` | Open Banking (PSD2) over mTLS. |
 | `jar/` | Public jar lookups and `PayLink`, the link that opens a jar with an amount and a comment. Has its own HTTP client. |
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
-| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter and forwarding to targets set in code. |
+| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter, forwarding to targets set in code or registered over HTTP, and the HTTP API for keys and targets. |
 | `undocumented/` | Process-wide settings (`Configure`) and the `Report` type for undocumented API behaviour. No client or handler produces reports yet. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
-| `internal/` | Shared by the `webhook`, `acquiring` and `corporate` handlers: key cache (`keycache`), per-key lock (`keylock`). Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Access for `acquiring`'s own options to the root client (`acquiringopt`). Lenient reader of a webhook body for the relay and the age check (`eventjson`); the type that seals `webhook.Relay` (`relayseal`). Reports of undocumented API behaviour, names and JSON types only (`undoc`). |
+| `internal/` | Shared by the `webhook`, `acquiring` and `corporate` handlers: key cache (`keycache`), per-key lock (`keylock`). Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Access for `acquiring`'s own options to the root client (`acquiringopt`). Lenient reader of a webhook body for the relay and the age check (`eventjson`); the type that seals `webhook.Relay` (`relayseal`). Reports of undocumented API behaviour, names and JSON types only (`undoc`). HTTP/2 server for tests (`h2test`). |
 | `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
 | `laravelmonobank/` | Package for Laravel Go (`go.laravel.com`). **A separate Go module**, Go 1.27, not in `go.work`; test it from its directory with `GOWORK=off`. |
 | `examples/` | Runnable programs, part of the root module. |
@@ -51,6 +51,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `webhook/relay.Relay.enqueue` | `run` schedules deliveries for one target until idle, cancelled or left with only retries beyond the shutdown deadline. |
 | `webhook/relay.Relay.run` | Each `attempt` sends once and exits after recording the result, including any retry or drop. |
 | `webhook/relay.Relay.Shutdown` | A waiter closes the completion channel and exits when all workers and attempts finish. |
+| `webhook/relay.accountCheck.store` | Not a `go` statement: a `time.AfterFunc` callback drops the client-info kept for an account token after 60 s. `Shutdown` stops the timers and waits for a callback in progress. |
 
 ## Before you write code
 
@@ -135,7 +136,7 @@ gofmt -l .   # must print nothing
 GOWORK=off go vet ./...
 python3 scripts/check-skill.py   # step "Check Agent Skill examples and SDK names"
 GOWORK=off go build ./examples/...
-GOWORK=off go test -race -coverprofile=coverage.txt ./...
+GOWORK=off go test -race -coverpkg=./... -coverprofile=coverage.txt ./...
 (cd otelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)
 (cd laravelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)   # Go 1.27
 GOWORK=off go test -count=10 -race -timeout=300s ./...   # job race-stress

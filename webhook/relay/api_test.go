@@ -83,6 +83,10 @@ func TestUnknownEndpointsAre404(t *testing.T) {
 		{http.MethodPatch, "/relay/v1/keys/zzzzzzzzzz"},
 		{http.MethodDelete, "/relay/v1/keys/zzzzzzzzzz"},
 		{http.MethodGet, "/relay/v1/keys/"},
+		{http.MethodGet, "/relay/v1/targets/"},
+		{http.MethodDelete, "/relay/v1/targets/abc"},
+		{http.MethodPatch, "/relay/v1/targets/abc"},
+		{http.MethodGet, "/personal/statement/0/0"},
 		{http.MethodGet, "/relay/v1/keys/abcdefgh23/more"},
 		{http.MethodGet, "/relay/v2/info"},
 	} {
@@ -99,6 +103,10 @@ func TestOtherMethodsAre405(t *testing.T) {
 		"/relay/v1/whoami":          "GET",
 		"/relay/v1/keys":            "GET, POST",
 		"/relay/v1/keys/abcdefgh23": "PATCH, DELETE",
+		"/personal/webhook":         "POST",
+		"/personal/client-info":     "GET",
+		"/relay/v1/targets":         "GET, POST",
+		"/relay/v1/targets/abc":     "PATCH, DELETE",
 	} {
 		for _, method := range []string{
 			http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,

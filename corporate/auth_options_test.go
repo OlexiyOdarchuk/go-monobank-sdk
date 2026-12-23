@@ -21,6 +21,7 @@ const testSendID = "jar/9FbwRMoYJt"
 type authRequestSeen struct {
 	body, contentType, callback string
 	hasPermissions              bool
+	deeplink                    []string
 }
 
 // authOptionsServer records the body and headers of each request and
@@ -44,6 +45,7 @@ func authOptionsServer(t *testing.T, m signingMaker) (c *Client, seen func() []s
 			contentType:    r.Header.Get("Content-Type"),
 			callback:       r.Header.Get("X-Callback"),
 			hasPermissions: hasPerm,
+			deeplink:       r.Header.Values("X-Use-Deeplink"),
 		})
 		mu.Unlock()
 		h(w, r)
@@ -114,6 +116,7 @@ func TestAuthWithOptions_emptyOptionsSendNoBody(t *testing.T) {
 	require.Len(t, b, 2)
 	for i := range b {
 		assert.Empty(t, b[i].body)
+		assert.Nil(t, b[i].deeplink)
 		assert.True(t, seen()[i].verified)
 	}
 }
@@ -168,4 +171,32 @@ func TestAuthWithOptions_bankRefusesSendIDs(t *testing.T) {
 	require.True(t, errors.As(err, &apiErr))
 	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 	assert.Equal(t, "invalid 'sendIds'", apiErr.ErrorDescription)
+}
+
+func TestAuthWithOptions_disableDeeplink(t *testing.T) {
+	c, seen, bodies := authOptionsServer(t, newSigningMaker(t))
+	_, err := c.AuthWithOptions(context.Background(), "", AuthOptions{DisableDeeplink: true}, auth.PermSt)
+	require.NoError(t, err)
+	b := bodies()
+	require.Len(t, b, 1)
+	assert.Equal(t, []string{"false"}, b[0].deeplink)
+	assert.Empty(t, b[0].body)
+	assert.True(t, seen()[0].verified)
+}
+
+func TestAuthWithOptions_disableDeeplinkWithJars(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "false", r.Header.Get("X-Use-Deeplink"))
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.JSONEq(t, `{"sendIds":["jar/unknown"]}`, string(body))
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errorDescription":"invalid 'sendIds'"}`))
+	})
+	opts := AuthOptions{DisableDeeplink: true, SendIDs: []string{"jar/unknown"}}
+	tok, err := c.AuthWithOptions(context.Background(), "", opts, "j")
+	assert.Nil(t, tok)
+	var apiErr *monobank.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 }

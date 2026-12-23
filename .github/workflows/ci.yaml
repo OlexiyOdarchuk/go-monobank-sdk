@@ -47,16 +47,33 @@ jobs:
         # `go test ./...` already compiles them — keeps the signal obvious
         # and fast-fails before the (slower) test run.
         run: go build ./examples/...
-      - run: go test -race -coverprofile=coverage.txt ./...
+      # -coverpkg=./... counts a package's lines when a test in another
+      # package runs them, not only when its own tests do. Without it,
+      # such code shows as uncovered (internal/undoc/legacy.go was at 0%).
+      - run: go test -race -coverpkg=./... -coverprofile=coverage.txt ./...
       - name: test otelmonobank sub-module
         run: |
           cd otelmonobank
           go vet ./...
-          go test -race ./...
+          go test -race -coverpkg=./... -coverprofile=coverage.txt ./...
+      # One report per module, each with its own flag. disable_search keeps
+      # an upload from picking up another module's coverage.txt on its own.
+      # Keep the uploads last: the action writes the Codecov token to
+      # $GITHUB_ENV, so every later step would inherit it.
       - if: matrix.go == '1.26.x'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.txt
+          disable_search: true
+          flags: root
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+      - if: matrix.go == '1.26.x'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: ./otelmonobank/coverage.txt
+          disable_search: true
+          flags: otelmonobank
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
@@ -80,13 +97,26 @@ jobs:
           cache: true
           cache-dependency-path: laravelmonobank/go.sum
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test -race -coverpkg=./... -coverprofile=coverage.txt ./...
       - name: govulncheck
         # Allowed to fail, as the root module's govulncheck job is.
         continue-on-error: true
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
+      # Last on purpose: the action puts the Codecov token into $GITHUB_ENV, so
+      # a later step would inherit it, and govulncheck above installs unpinned
+      # code. continue-on-error there keeps this step running.
+      # The job default directory is laravelmonobank/: set the action's own
+      # explicitly so the paths it sends are relative to the repository root.
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          working-directory: ${{ github.workspace }}
+          files: laravelmonobank/coverage.txt
+          disable_search: true
+          flags: laravelmonobank
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
 
   race-stress:
     name: race-stress (10x)

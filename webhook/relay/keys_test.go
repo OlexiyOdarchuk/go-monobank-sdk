@@ -91,7 +91,7 @@ func newAPIRelay(t *testing.T, api APIOptions) *Relay {
 	if api.IngressURL == "" {
 		api.IngressURL = "https://relay.example/mono/hook"
 	}
-	r, err := New(Options{API: &api})
+	r, err := New(Options{Accounts: []string{"jar"}, API: &api})
 	require.NoError(t, err)
 
 	return r
@@ -187,12 +187,12 @@ func TestUpdateAndRevokeKey(t *testing.T) {
 	assert.True(t, info.ExpiresAt.IsZero(), "a pointer to the zero time removes the expiry")
 
 	// The key still works after the change.
-	cred, aerr := r.api.recognize(ctx, []string{issued.Key.Reveal()})
+	cred, aerr := r.api.recognize(ctx, []string{issued.Key.Reveal()}, false)
 	require.Nil(t, aerr)
 	assert.Equal(t, "renamed", cred.key.Name)
 
 	require.NoError(t, r.RevokeKey(ctx, issued.Info.ID))
-	_, aerr = r.api.recognize(ctx, []string{issued.Key.Reveal()})
+	_, aerr = r.api.recognize(ctx, []string{issued.Key.Reveal()}, false)
 	assert.Equal(t, errForbidden, aerr)
 }
 

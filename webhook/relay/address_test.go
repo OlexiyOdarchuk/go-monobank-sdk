@@ -116,8 +116,8 @@ func TestCheckTargetURL(t *testing.T) {
 		{"https://93.184.216.34/hook", false, nil},
 		{"https://[2a00:1450:4001:82a::200e]/hook", false, nil},
 		{"https://[2A00:1450:4001:82A::200E]/hook", false, nil},
-		{"https://relay.example/mono/hook", false, nil},
-		{"https://relay.example/mono/hook?k=2", false, nil},
+		{"https://relay.example/mono/hook", false, errAddressForbidden},
+		{"https://relay.example/mono/hook?k=2", false, errAddressForbidden},
 		{"HTTPS://example.com/hook", false, nil},
 
 		{"/hook", false, errBadURL},
