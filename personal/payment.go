@@ -1,0 +1,448 @@
+package personal
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+	"unicode/utf8"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
+)
+
+// ErrInvalidPaymentAmount means the amount is below 100 kopiykas or
+// a currency other than UAH was specified. No request was sent.
+var ErrInvalidPaymentAmount = errors.New("personal: payment requires at least 100 kopiykas in UAH")
+
+// ErrInvalidExternalID is returned by [Client.CreatePayment] when
+// ExternalID is longer than 50 characters. No request was sent.
+var ErrInvalidExternalID = errors.New("personal: externalId is longer than 50 characters")
+
+// ErrInvalidCallback is returned by [Client.CreatePayment] when a
+// non-empty CallbackURL cannot be parsed, is not an absolute http(s) URL
+// with a host, contains userinfo or a fragment, or is longer than 2000
+// characters. No request was sent. The error text does not contain the
+// address.
+var ErrInvalidCallback = errors.New("personal: invalid payment callback address")
+
+// ErrInsecureCallback is returned by [Client.CreatePayment] when
+// CallbackURL is http:// on a host that is not loopback. No request was
+// sent. The error text does not contain the address.
+var ErrInsecureCallback = errors.New("personal: payment callback address must be https for non-loopback hosts")
+
+// ErrEmptyID is returned by [Client.PaymentStatus] and
+// [Client.CancelPayment] when the payment ID is empty. No request was
+// sent.
+var ErrEmptyID = errors.New("personal: empty identifier")
+
+// Limits of the create request, from the spec.
+const (
+	minPaymentAmount    = 100 // kopiykas
+	maxExternalIDLength = 50
+	maxCallbackLength   = 2000
+)
+
+// PaymentReceiverType identifies the recipient details to send.
+type PaymentReceiverType string
+
+const (
+	PaymentReceiverIBAN  PaymentReceiverType = "iban"
+	PaymentReceiverCard  PaymentReceiverType = "card"
+	PaymentReceiverPhone PaymentReceiverType = "phone"
+)
+
+// PaymentReceiver is the destination of a personal payment. Supply only
+// the details for Type. Name and Code are optional for an IBAN destination
+// and must match the company's records if supplied.
+type PaymentReceiver struct {
+	Type  PaymentReceiverType `json:"type"`
+	IBAN  string              `json:"iban,omitempty"`
+	Name  string              `json:"name,omitempty"`
+	Code  string              `json:"code,omitempty"`
+	Card  string              `json:"card,omitempty"`
+	Phone string              `json:"phone,omitempty"`
+}
+
+// PaymentCreateRequest asks the bank to send a confirmation prompt.
+// ExternalID is your unique payment identifier of at most 50 characters;
+// the bank refuses a repeated one from the same client for 24 hours
+// ("протягом 24 годин відхиляється"). Purpose is required and must have 3 to 420 characters.
+type PaymentCreateRequest struct {
+	ExternalID string          `json:"externalId"`
+	Receiver   PaymentReceiver `json:"receiver"`
+	Amount     money.Money     `json:"amount"`
+	// Currency defaults to Amount.Code, then to the bank's default UAH.
+	Currency currency.Code `json:"ccy,omitempty"`
+	Purpose  string        `json:"purpose"`
+	// CallbackURL receives the final PaymentStatus as a POST; see
+	// [Client.CreatePayment] on how to treat it. It must be https, or
+	// http on localhost or a loopback IP, without userinfo or a
+	// fragment, and at most 2000 characters. When it is empty, the bank
+	// uses the token's statement webhook if one is set.
+	CallbackURL string `json:"callbackUrl,omitempty"`
+}
+
+// PaymentState is a payment's status. A bank may add new states.
+type PaymentState string
+
+const (
+	PaymentAwaitingConfirmation PaymentState = "awaiting_confirmation"
+	PaymentConfirmed            PaymentState = "confirmed"
+	PaymentProcessing           PaymentState = "processing"
+	PaymentSuccess              PaymentState = "success"
+	PaymentPartiallyCompleted   PaymentState = "partially_completed"
+	PaymentFailed               PaymentState = "failed"
+	PaymentDeclined             PaymentState = "declined"
+	PaymentExpired              PaymentState = "expired"
+	PaymentCancelled            PaymentState = "cancelled"
+)
+
+// PaymentCardType identifies the payer's card in the creation response.
+type PaymentCardType string
+
+const (
+	PaymentCardIron     PaymentCardType = "iron"
+	PaymentCardPlatinum PaymentCardType = "platinum"
+	PaymentCardPersonal PaymentCardType = "personal"
+	PaymentCardOther    PaymentCardType = "other"
+)
+
+// PaymentPayer describes the card selected by the bank.
+type PaymentPayer struct {
+	MaskedPAN string          `json:"maskedPan"`
+	Type      PaymentCardType `json:"type"`
+}
+
+// PaymentReceiverInfo is the recipient as shown on creation.
+type PaymentReceiverInfo struct {
+	MaskedName string `json:"maskedName"`
+}
+
+// PaymentCreateResponse describes a payment awaiting confirmation.
+// ExpiresAt is the deadline for the client to confirm it in the app.
+//
+// Only PaymentID and Status are decoded strictly. Another field that is
+// absent, null or of an unexpected JSON type is left at its zero value,
+// so that it cannot cost the caller the PaymentID.
+type PaymentCreateResponse struct {
+	PaymentID string              `json:"paymentId"`
+	Status    PaymentState        `json:"status"`
+	ExpiresAt time.Time           `json:"expiresAt"`
+	Payer     PaymentPayer        `json:"payer"`
+	Receiver  PaymentReceiverInfo `json:"receiver"`
+}
+
+// PaymentLegState is the state of one card debit.
+type PaymentLegState string
+
+const (
+	PaymentLegPlanned    PaymentLegState = "planned"
+	PaymentLegProcessing PaymentLegState = "processing"
+	PaymentLegSuccess    PaymentLegState = "success"
+	PaymentLegFailed     PaymentLegState = "failed"
+)
+
+// PaymentLeg is the part of the payment charged to one card.
+type PaymentLeg struct {
+	MaskedPAN string          `json:"maskedPan"`
+	Amount    money.Money     `json:"amount"`
+	Status    PaymentLegState `json:"status"`
+}
+
+// PaymentLegs is a slice of [PaymentLeg].
+type PaymentLegs []PaymentLeg
+
+// PaymentStatusReceiver is the recipient in a payment status or callback.
+type PaymentStatusReceiver struct {
+	Type       PaymentReceiverType `json:"type"`
+	Masked     string              `json:"masked"`
+	MaskedName string              `json:"maskedName"`
+}
+
+// PaymentStatus is returned by [Client.PaymentStatus] and [Client.CancelPayment].
+// It is also the body of a final payment callback.
+//
+// Only PaymentID and Status are decoded strictly. Another field that is
+// absent, null or of an unexpected JSON type is left at its zero value.
+type PaymentStatus struct {
+	PaymentID  string                `json:"paymentId"`
+	ExternalID string                `json:"externalId"`
+	Status     PaymentState          `json:"status"`
+	Amount     money.Money           `json:"amount"`
+	Currency   currency.Code         `json:"ccy"`
+	Purpose    string                `json:"purpose"`
+	Receiver   PaymentStatusReceiver `json:"receiver"`
+	Legs       PaymentLegs           `json:"legs"`
+	ExpiresAt  time.Time             `json:"expiresAt"`
+	Modified   time.Time             `json:"modified"`
+}
+
+// optional decodes a field the caller can do without: a value that does
+// not fit T leaves V at its zero value and is not an error.
+type optional[T any] struct{ V T }
+
+func (o *optional[T]) UnmarshalJSON(data []byte) error {
+	var v T
+	if json.Unmarshal(data, &v) == nil {
+		o.V = v
+	}
+
+	return nil
+}
+
+// UnmarshalJSON decodes PaymentCreateResponse; see the type on which
+// fields may be missing or malformed.
+func (p *PaymentCreateResponse) UnmarshalJSON(data []byte) error {
+	var w struct {
+		PaymentID string              `json:"paymentId"`
+		Status    PaymentState        `json:"status"`
+		ExpiresAt optional[time.Time] `json:"expiresAt"`
+		Payer     optional[struct {
+			MaskedPAN optional[string]          `json:"maskedPan"`
+			Type      optional[PaymentCardType] `json:"type"`
+		}] `json:"payer"`
+		Receiver optional[struct {
+			MaskedName optional[string] `json:"maskedName"`
+		}] `json:"receiver"`
+	}
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	*p = PaymentCreateResponse{
+		PaymentID: w.PaymentID,
+		Status:    w.Status,
+		ExpiresAt: w.ExpiresAt.V,
+		Payer:     PaymentPayer{MaskedPAN: w.Payer.V.MaskedPAN.V, Type: w.Payer.V.Type.V},
+		Receiver:  PaymentReceiverInfo{MaskedName: w.Receiver.V.MaskedName.V},
+	}
+
+	return nil
+}
+
+// UnmarshalJSON decodes PaymentStatus and applies the payment currency
+// to the total and to every card debit; see the type on which fields may
+// be missing or malformed.
+func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
+	type leg struct {
+		MaskedPAN optional[string]          `json:"maskedPan"`
+		Amount    optional[money.Money]     `json:"amount"`
+		Status    optional[PaymentLegState] `json:"status"`
+	}
+	var w struct {
+		PaymentID  string                  `json:"paymentId"`
+		ExternalID optional[string]        `json:"externalId"`
+		Status     PaymentState            `json:"status"`
+		Amount     optional[money.Money]   `json:"amount"`
+		Currency   optional[currency.Code] `json:"ccy"`
+		Purpose    optional[string]        `json:"purpose"`
+		Receiver   optional[struct {
+			Type       optional[PaymentReceiverType] `json:"type"`
+			Masked     optional[string]              `json:"masked"`
+			MaskedName optional[string]              `json:"maskedName"`
+		}] `json:"receiver"`
+		Legs      optional[[]optional[leg]] `json:"legs"`
+		ExpiresAt optional[time.Time]       `json:"expiresAt"`
+		Modified  optional[time.Time]       `json:"modified"`
+	}
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	code := w.Currency.V
+	*p = PaymentStatus{
+		PaymentID:  w.PaymentID,
+		ExternalID: w.ExternalID.V,
+		Status:     w.Status,
+		Amount:     money.New(w.Amount.V.Minor, code),
+		Currency:   code,
+		Purpose:    w.Purpose.V,
+		Receiver: PaymentStatusReceiver{
+			Type:       w.Receiver.V.Type.V,
+			Masked:     w.Receiver.V.Masked.V,
+			MaskedName: w.Receiver.V.MaskedName.V,
+		},
+		ExpiresAt: w.ExpiresAt.V,
+		Modified:  w.Modified.V,
+	}
+	if w.Legs.V != nil {
+		p.Legs = make(PaymentLegs, len(w.Legs.V))
+	}
+	for i, l := range w.Legs.V {
+		p.Legs[i] = PaymentLeg{
+			MaskedPAN: l.V.MaskedPAN.V,
+			Amount:    money.New(l.V.Amount.V.Minor, code),
+			Status:    l.V.Status.V,
+		}
+	}
+
+	return nil
+}
+
+// CreatePayment asks the bank to create a payment and prompt the client
+// for confirmation. Enable payments for the token at https://api.monobank.ua/
+// first. Creation does not mean the money has been transferred.
+//
+// [ErrInvalidPaymentAmount], [ErrInvalidExternalID], [ErrInvalidCallback]
+// and [ErrInsecureCallback] are returned before anything is sent. The
+// bank validates the recipient, the purpose and the rest.
+//
+// The request is sent once, without the client's automatic retries, and
+// [monobank.WithUnsafeRetries] does not turn them back on. An
+// [*monobank.APIError] with a 4xx status means the bank refused this
+// request. After any other error, a timeout, a 5xx or an answer that
+// cannot be decoded included, the payment may have been created.
+// Repeating the call with the same ExternalID is then safe: the bank
+// refuses a repeated externalId of the same client for 24 hours
+// ("Повторний externalId того самого клієнта протягом 24 годин
+// відхиляється"), so there is no second payment within that time. The
+// refusal is a 400 with "duplicate externalId", or possibly one saying
+// that a payment already awaits confirmation, which the spec lists under
+// 400 too ("вже є платіж, що очікує підтвердження").
+//
+// A 4xx on a repeat refuses only the repeat: the earlier request may
+// have created the payment. Do not switch to a new ExternalID because of
+// it, since a new ExternalID can make a second payment. The refusal
+// carries no paymentId (the spec shows only errorDescription); the
+// callback does, next to your externalId.
+//
+// The request is sent once only through the SDK's client and transport; a RoundTripper of yours that replaces the body or sets
+// GetBody, or a retry layer of your own (a retrying round tripper,
+// [monobank.WithHTTPDoer]), can send it again.
+//
+// Store the PaymentID of the response. The bank POSTs the final status
+// to CallbackURL with the same body as [PaymentStatus], but the spec
+// documents no signature for that request. Treat it as a hint and
+// confirm the result with [Client.PaymentStatus] and the stored
+// PaymentID. Without CallbackURL the bank sends the final status to the
+// token's statement webhook, if one is set ([Client.SetWebHook]). That
+// body is a payment status as well, not a statement event: it has no
+// "type" field, so [webhook.Parse] returns [webhook.ErrUnknownType]. A
+// [webhook.Handler] passes a signed one to OnUnknownType and answers
+// 200, but answers 401 to one without a valid X-Sign. Repeated
+// answers other than 200 may make the bank switch the statement webhook
+// off, so give payments a CallbackURL of their own.
+//
+// https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1create/post
+//
+// [webhook.Parse]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#Parse
+// [webhook.ErrUnknownType]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#ErrUnknownType
+// [webhook.Handler]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#Handler
+func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*PaymentCreateResponse, error) {
+	if p.Currency == 0 {
+		p.Currency = p.Amount.Code
+	}
+	if p.Amount.Minor < minPaymentAmount || (p.Currency != 0 && p.Currency != currency.UAH) || (p.Amount.Code != 0 && p.Amount.Code != p.Currency) {
+		return nil, ErrInvalidPaymentAmount
+	}
+	if utf8.RuneCountInString(p.ExternalID) > maxExternalIDLength {
+		return nil, ErrInvalidExternalID
+	}
+	if utf8.RuneCountInString(p.CallbackURL) > maxCallbackLength {
+		return nil, fmt.Errorf("%w: it is longer than %d characters", ErrInvalidCallback, maxCallbackLength)
+	}
+	if err := webhookurl.Check(p.CallbackURL, ErrInvalidCallback, ErrInsecureCallback); err != nil {
+		return nil, err
+	}
+
+	var answer paymentAnswer
+	if err := c.postPayment(noretry.With(ctx), "/personal/payment/create", p, &answer); err != nil {
+		if answer.received {
+			return nil, outcomeUnknown(err)
+		}
+
+		return nil, err
+	}
+	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
+		return nil, outcomeUnknown(monobank.ErrEmptyResponse)
+	}
+	var out PaymentCreateResponse
+	if err := json.Unmarshal(answer.body.Bytes(), &out); err != nil {
+		return nil, outcomeUnknown(fmt.Errorf("decode response: %w", err))
+	}
+	if out.PaymentID == "" {
+		return nil, outcomeUnknown(errors.New("the response has no paymentId"))
+	}
+
+	return &out, nil
+}
+
+// outcomeUnknown wraps the reason why the bank's answer to a create
+// request, already accepted with 200, gives the caller no payment ID.
+func outcomeUnknown(err error) error {
+	return fmt.Errorf("personal: the payment may have been created, its outcome is unknown: %w", err)
+}
+
+// paymentAnswer receives the body of a create response. received is set
+// once the bank has answered 200, even if reading the body then fails:
+// [monobank.Client.Do] copies only the body of an expected status, and
+// [io.Copy] calls ReadFrom before the first read.
+type paymentAnswer struct {
+	body     bytes.Buffer
+	received bool
+}
+
+func (a *paymentAnswer) ReadFrom(r io.Reader) (int64, error) {
+	a.received = true
+
+	return a.body.ReadFrom(r)
+}
+
+func (a *paymentAnswer) Write(p []byte) (int, error) {
+	a.received = true
+
+	return a.body.Write(p)
+}
+
+// PaymentStatus reads a payment created by this client. The bank returns
+// HTTP 400 for an unknown payment ID or one belonging to another client.
+// An empty paymentID returns [ErrEmptyID] and nothing is sent.
+//
+// The spec marks no response field as required. A {} answer is not an
+// error and gives a zero [PaymentStatus]: an empty Status says nothing
+// about the payment.
+// https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1status/post
+func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentStatus, error) {
+	return c.paymentByID(ctx, "/personal/payment/status", paymentID)
+}
+
+// CancelPayment cancels a payment still awaiting confirmation. The bank
+// returns its updated status. A prompt already sent may remain in the app.
+// An empty paymentID returns [ErrEmptyID] and nothing is sent.
+//
+// The spec marks no response field as required. A {} answer is not an
+// error and gives a zero [PaymentStatus]: unless Status is
+// [PaymentCancelled], check the payment with [Client.PaymentStatus].
+// https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1cancel/post
+func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentStatus, error) {
+	return c.paymentByID(ctx, "/personal/payment/cancel", paymentID)
+}
+
+func (c *Client) paymentByID(ctx context.Context, path, id string) (*PaymentStatus, error) {
+	if id == "" {
+		return nil, ErrEmptyID
+	}
+	var out PaymentStatus
+	if err := c.postPayment(ctx, path, map[string]string{"paymentId": id}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) postPayment(ctx context.Context, path string, in, out any) error {
+	data, err := json.Marshal(in)
+	if err != nil {
+		return fmt.Errorf("marshal payment: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("create payment request: %w", err)
+	}
+	return c.c.Do(req, out, http.StatusOK)
+}

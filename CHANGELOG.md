@@ -9,6 +9,17 @@
 
 ### Added
 
+- **`personal` (#249)** — `CreatePayment`, `PaymentStatus` і `CancelPayment`
+  для платежів з особистої картки, моделі платежу й частин списання (`PaymentLegs`).
+  `CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`; після
+  таймауту, 5xx або нечитабельної відповіді виклик можна повторити з тим самим
+  `ExternalID`. До надсилання перевіряються сума (`ErrInvalidPaymentAmount`), довжина
+  `ExternalID` (`ErrInvalidExternalID`), `CallbackURL` (`ErrInvalidCallback`,
+  `ErrInsecureCallback`) і порожній ідентифікатор платежу (`ErrEmptyID`).
+  **Несумісна зміна інтерфейсу** — власні реалізації й моки `personal.API` мають
+  додати всі три методи. У `monobanktest.Server` додано `WithPaymentCreate`,
+  `WithPaymentStatus` і `WithPaymentCancel`.
+
 - **`webhook/relay`: HTTP API relay, ключі та облікові дані (#182).** Нове поле
   `relay.Options.API` (`relay.APIOptions`) і `Relay.APIHandler()`: `GET /relay/v1/info`,
   `GET /relay/v1/whoami`, `GET`/`POST /relay/v1/keys`, `PATCH`/`DELETE /relay/v1/keys/<id>`;
@@ -31,6 +42,8 @@
   реєстрації цілей у наступному кроці.
 - **`jar.PayLink`: посилання на банку з підставленими сумою й коментарем (#173).** `jar.PayLink(jarID, amount, comment)` будує `https://send.monobank.ua/jar/<id>?a=…&t=…` без запиту до банку й повертає `jar.ErrInvalidPayLink` на суму не в гривнях або не більшу за нуль, порожній чи без видимих символів коментар, керівний символ, понад 160 одиниць UTF-16, id не з латинських літер і цифр. Коментар записано байт у байт як `%XX`: сторінка зводить адресу до нижнього регістру, і великі літери зберігаються. Межі суми банки (10–29 999 ₴ на перевірених) не перевіряються, вони свої в кожної банки. Параметри `a` і `t` банк не документує. Поведінка та сама, що в monobank-rs. Банка — для зборів; приймати на неї оплату за товари чи послуги неофіційно, і це регулює НБУ.
 
+- **[Agent Skill для Go](skills/monobank/SKILL.md) (#76).** Додано поради щодо
+  інтеграції SDK, чотири приклади з тестами й архів `monobank-skill.zip` у релізах.
 - **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
   поведінку API monobank, а також тип `Report` і `Kind`. Поки що SDK нічого не виявляє й
   нічого не надсилає: `Configure` лише зберігає налаштування.
