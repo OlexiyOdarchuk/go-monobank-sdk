@@ -2409,10 +2409,11 @@ defer klim.Stop()
   додаткових залежностей. Один токен витрачається на логічний `Do`
   (а не на кожну спробу retry).
 - `monobank.WithRateLimiter(RateLimiter)` — опція клієнта.
-- `monobank.KeyedLimiter` — per-key token bucket для endpoint-ів із
-  per-account/per-resource лімітами (наприклад,
-  `/personal/statement/{account}/…`). Реалізує `RateLimiter`; ключ
-  береться з контексту через `monobank.WithLimiterKey`.
+- `monobank.KeyedLimiter` — per-key token bucket для endpoint-ів, ліміт
+  яких може рахуватися окремо на ключ (наприклад, на рахунок для
+  `/personal/statement/{account}/…`; специфікація одиницю ліміту не
+  вказує). Реалізує `RateLimiter`; ключ береться з контексту через
+  `monobank.WithLimiterKey`.
 - `monobank.WithLimiterKey(ctx, key)` — context helper для прокидання
   ключа в `KeyedLimiter`.
 - `APIError.ErrorDescription` — розпарсене значення поля `errorDescription`
