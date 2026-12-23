@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -32,13 +33,19 @@ func (r GrantRevokeResponse) Format(f fmt.State, verb rune) { redact.Format(f, v
 //
 // This is a company-level call. The request ID goes in the JSON
 // body only, and X-Sign covers X-Time and the path.
+//
+// The request is sent once, without the client's automatic retries,
+// even with monobank.WithUnsafeRetries: if the bank revoked the grant
+// and only the answer was lost, a retry would be refused with 400
+// "grant is not active" and report work that was done as a failure.
+// After a timeout or a 5xx the grant may already be revoked.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants~1revoke/post
 func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevokeResponse, error) {
 	body, err := json.Marshal(map[string]string{"requestId": requestID})
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/personal/corp/grants/revoke", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, "/personal/corp/grants/revoke", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
