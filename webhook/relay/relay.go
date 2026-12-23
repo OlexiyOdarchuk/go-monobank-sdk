@@ -140,8 +140,28 @@ type Options struct {
 	// failed; and from the HTTP API, a state file that could not be
 	// written and a bank that could not check an account token. The
 	// errors name a target by its host only, and hold no credential,
-	// path or client address. It may be called from the relay's
-	// goroutines; a panic in it is recovered.
+	// path or client address. A panic in it is recovered.
+	//
+	// It runs on the goroutine that met the problem, so it should return
+	// soon and must not wait for [Relay.Shutdown]: Shutdown waits for the
+	// deliveries, and so for an OnError called from one, even past its
+	// context, and calls OnError itself for what it dropped. To stop the
+	// relay from OnError, call Shutdown in a goroutine of its own.
+	//
+	// [New] may call it too, for a target in the state file that the
+	// options no longer allow, before it has returned the Relay. In that
+	// call the hook must not use the Relay it is being built for, not even
+	// in a goroutine: let it signal one that stops the Relay once New has
+	// returned.
+	//
+	// Do not send to a channel that may have no reader (for example
+	// errCh <- err while main waits in Shutdown): use a buffered channel
+	// with a select and default.
+	//
+	// A call made by Forward, by a request to the HTTP API or by a change
+	// of the keys or targets may come, or still be running, after Shutdown
+	// has returned: do not close what OnError writes to, such as a log,
+	// before it is done.
 	OnError func(err error)
 
 	// API is optional: it switches on the relay's HTTP API, served by
@@ -203,7 +223,8 @@ type Relay struct {
 	stopping atomic.Bool
 	// gate is read-held by Forward from its last stop check to its last
 	// enqueue, and taken by Shutdown to set stopping: once Shutdown has
-	// it, every event that got past the check is queued.
+	// it, every event that got past the check is queued. No option's
+	// function is called under it: Shutdown takes it whatever its context.
 	gate sync.RWMutex
 	// deadline is when Shutdown stops waiting; zero for none. Written
 	// under gate before workers are woken, read by workers under their
@@ -419,10 +440,14 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		keyID: d.Header.Get("X-Key-Id"),
 		hops:  hops + 1,
 	}
-	if !r.enqueueAll(wanted, f) {
+	full, ok := r.enqueueAll(wanted, f)
+	if !ok {
 		// Nothing was queued, so nothing is recorded: the bank's
 		// redelivery is relayed by the next instance.
 		return webhook.ErrShuttingDown
+	}
+	for _, t := range full {
+		r.reportError(queueFullError(t))
 	}
 	r.memory.Add(key)
 	if r.record != nil {
@@ -455,22 +480,26 @@ func (r *Relay) wanted(e *event, parsed *webhook.Response) []*target {
 }
 
 // enqueueAll queues f for every target in ts, unless the relay is
-// stopping; it reports whether it did.
-func (r *Relay) enqueueAll(ts []*target, f *forward) bool {
+// stopping; ok reports whether it did. full are the targets that lost
+// their oldest delivery to it, for the caller to report: OnError may block
+// or call Shutdown, which waits for the gate held here.
+func (r *Relay) enqueueAll(ts []*target, f *forward) (full []*target, ok bool) {
 	// Held from the stop check to the last enqueue, with nothing that
 	// waits in between: Shutdown takes the write side to set stopping,
 	// so an event never lands in a queue nobody drains.
 	r.gate.RLock()
 	defer r.gate.RUnlock()
 	if r.Stopping() {
-		return false
+		return nil, false
 	}
 	now := time.Now()
 	for _, t := range ts {
-		r.enqueue(t, &job{fwd: f, notBefore: now})
+		if r.enqueue(t, &job{fwd: f, notBefore: now}) {
+			full = append(full, t)
+		}
 	}
 
-	return true
+	return full, true
 }
 
 // recordKey is the relay's record key of an event:
@@ -528,6 +557,14 @@ func incomingHops(h http.Header) (int, bool) {
 // has ended: when everything is sent, when all that is left are retries
 // due after the deadline, or when ctx ends, then with ctx.Err(). Without
 // a deadline it waits for the retries too, up to 11 minutes.
+//
+// An OnError that a delivery called is part of that delivery: Shutdown
+// waits for it to return, even past ctx, because it promises that no
+// goroutine of the relay is left. It does not wait for an OnError called
+// by Forward, by a request to the HTTP API, or by IssueKey, UpdateKey,
+// RevokeKey or AdoptExisting: such a report may come after Shutdown has
+// returned. It reports what it dropped before it returns, so an OnError
+// that blocks there holds it up too.
 //
 // With [Options.API], changes of keys and targets are refused from now on
 // with [webhook.ErrShuttingDown], 503 over HTTP. Shutdown waits for one

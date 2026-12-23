@@ -118,13 +118,14 @@ func (t *target) push(j *job) bool {
 	return dropped
 }
 
-// enqueue queues j for t and starts t's worker if it is not running.
-func (r *Relay) enqueue(t *target, j *job) {
+// enqueue queues j for t and starts t's worker if it is not running. It
+// reports whether t's oldest delivery was dropped for it.
+func (r *Relay) enqueue(t *target, j *job) bool {
 	t.mu.Lock()
 	if t.removed || t.paused {
 		t.mu.Unlock()
 
-		return
+		return false
 	}
 	dropped := t.push(j)
 	if !t.running {
@@ -134,9 +135,12 @@ func (r *Relay) enqueue(t *target, j *job) {
 	}
 	t.mu.Unlock()
 	t.signal()
-	if dropped {
-		r.reportError(fmt.Errorf("relay: the queue of the target at %s is full; its oldest delivery was dropped", t.host))
-	}
+
+	return dropped
+}
+
+func queueFullError(t *target) error {
+	return fmt.Errorf("relay: the queue of the target at %s is full; its oldest delivery was dropped", t.host)
 }
 
 // run is the worker of one target: it starts due jobs, at most
@@ -282,7 +286,7 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	case o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil:
 		j.notBefore = time.Now().Add(retryDelays[j.attempts-1])
 		if t.push(j) {
-			report = fmt.Errorf("relay: the queue of the target at %s is full; its oldest delivery was dropped", t.host)
+			report = queueFullError(t)
 		}
 	default:
 		t.dropped++
