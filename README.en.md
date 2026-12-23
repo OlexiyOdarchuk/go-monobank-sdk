@@ -812,8 +812,9 @@ cli := personal.New(token,
 )
 ```
 
-`Wait` runs once per logical `Do` (not per retry attempt), so a token is
-never spent twice. `RateLimiter.Wait(ctx)` matches the signature of
+`Wait` runs before every attempt, including a retry after a `429` or
+`5xx`, so each attempt takes one token from the limiter.
+`RateLimiter.Wait(ctx)` matches the signature of
 `*golang.org/x/time/rate.Limiter` — drop yours in if you need finer
 controls.
 

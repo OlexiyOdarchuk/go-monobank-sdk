@@ -124,25 +124,33 @@ func h2Client(srv *httptest.Server) *personal.Client {
 		monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 }
 
-// net/http repeats an HTTP/2 request by itself after these three
-// refusals. The status call shows that it does so here; the create call
-// must reach the server once.
+// After each of these three refusals the status call reaches the server
+// the number of times given in the table; the create call must reach it
+// once.
 func TestCreatePayment_sentOnceOverHTTP2(t *testing.T) {
-	for name, refuse := range map[string]h2Refusal{
-		"REFUSED_STREAM": h2Reset(h2RefusedStream),
-		"PROTOCOL_ERROR": h2Reset(h2ProtocolError),
-		"GOAWAY":         h2Leave,
+	for _, tc := range []struct {
+		name           string
+		refuse         h2Refusal
+		statusRequests int
+	}{
+		{"REFUSED_STREAM", h2Reset(h2RefusedStream), 2},
+		{"PROTOCOL_ERROR", h2Reset(h2ProtocolError), protocolErrorStatusRequests},
+		{"GOAWAY", h2Leave, 2},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 
-			srv, requests := newH2Server(t, refuse)
+			srv, requests := newH2Server(t, tc.refuse)
 			_, err := h2Client(srv).PaymentStatus(ctx, "001")
-			require.NoError(t, err)
-			assert.EqualValues(t, 2, requests.Load(), "an unmarked request is repeated by net/http")
+			if tc.statusRequests > 1 {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+			assert.EqualValues(t, tc.statusRequests, requests.Load(), "requests the server read for the status call")
 
-			srv, requests = newH2Server(t, refuse)
+			srv, requests = newH2Server(t, tc.refuse)
 			_, err = h2Client(srv).CreatePayment(ctx, paymentRequest())
 			assert.Error(t, err)
 			assert.EqualValues(t, 1, requests.Load())
