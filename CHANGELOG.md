@@ -985,6 +985,10 @@
 
 ### Fixed
 
+- **`webhook`, `acquiring`, `installment`: ключ події, який не вдалося записати, обробник
+  запам'ятовує до виклику `OnError` (#293).** Якщо `OnEvent` (чи `webhook.Options.OnUnparsed`)
+  виконався, а `Add` або `Complete` дедуплікатора повернув помилку, повторна доставка в цей
+  процес отримує 200 без повторного виклику, навіть коли `OnError` панікує.
 - **`Client.Do` застосовує правила повторів POST і на рівні транспорту.** POST або PATCH
   без `Idempotency-Key` (чи `X-Idempotency-Key`) і без `WithUnsafeRetries` транспорт
   `net/http` теж не повторює. У такого запиту з тілом `GetBody` дорівнює `nil`, це може
