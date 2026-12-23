@@ -5,11 +5,12 @@
 # checks that, then compares each code with Code.Category by the name of the
 # category, which is also what the relay/1 event filter matches on.
 #
-# Source: monobank-rs, Mcc::category in crates/monobank-types/src/mcc.rs, on the
-# branch types/mcc-gaps (head 6360a67, pull request #124). Each line is the
-# result of calling category().as_str() for the codes of the range; Rust commits
-# the same table in that pull request. To change a category, change both SDKs
-# and replace this file with the new output of the Rust side.
+# Source: the Rust implementation, Mcc::category in monobank-types
+# (crates/monobank-types/src/mcc.rs), from branch types/mcc-gaps, pull request #124
+# of monobank-rs. Each line is the result of calling category().as_str() for the
+# codes of the range. The table body must stay byte-identical to the one Rust
+# commits. To change a category, change both SDKs and replace this file with the
+# new output of the Rust side.
 0 0 Unknown
 1 1499 Agriculture
 1500 2999 ContractedServices
