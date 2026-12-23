@@ -63,18 +63,20 @@ func TestSDKRegistersReadsAndClearsSlot(t *testing.T) {
 	defer srv.Close()
 	c := personal.New(key, monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
 	defer c.Close()
-	for _, raw := range []string{"https://tickets.example/hook", "https://second.example/hook", ""} {
-		if raw == "" {
-			require.NoError(t, c.DeleteWebHook(t.Context()))
-		} else {
-			require.NoError(t, c.SetWebHook(t.Context(), raw))
-		}
+	check := func(raw string) {
+		t.Helper()
 		info, err := c.ClientInfo(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, raw, info.WebHookURL)
 		assert.Equal(t, "desk", info.Name)
 		assert.Empty(t, info.Accounts)
 	}
+	for _, raw := range []string{"https://tickets.example/hook", "https://second.example/hook"} {
+		require.NoError(t, c.SetWebHook(t.Context(), raw))
+		check(raw)
+	}
+	require.NoError(t, c.DeleteWebHook(t.Context()))
+	check("")
 	assert.EqualValues(t, 2, gets.Load())
 	assert.Empty(t, r.Targets())
 }

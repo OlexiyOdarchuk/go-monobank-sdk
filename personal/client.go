@@ -264,6 +264,10 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 // DeleteWebHook switches the webhook off. It sends the same request as
 // [Client.SetWebHook] with an empty webHookUrl, which the spec defines as
 // switching off; the field is required even then.
+//
+// Repeating the call ends in the same state, but it is a POST, so
+// [monobank.WithRetry] repeats it only together with
+// [monobank.WithUnsafeRetries]; otherwise it is sent once.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
 func (c *Client) DeleteWebHook(ctx context.Context) error {
 	return c.postWebHook(ctx, "")
