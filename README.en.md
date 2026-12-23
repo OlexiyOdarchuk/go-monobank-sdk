@@ -517,7 +517,8 @@ refunds (full with `CancelInvoice`, partial with `CancelInvoicePartial`;
 both `*Partial` methods return `ErrInvalidAmount` for an amount of 0 and
 send nothing), fiscal receipts, statement export for reconciliation, direct PAN
 flows (for merchants in PCI DSS scope), monopay button
-(`MonoPayKeyImport/Delete/List`), split payments (`SplitReceivers`),
+(`MonoPayKeyImport/Delete/List`, order signing with `SignMonoPayOrder`),
+split payments (`SplitReceivers`),
 T2P terminals (`Terminals`, `T2PPaymentStatus`), POS transaction
 refunds (`POSTransactionCancelWithResponse`, `POSTransactionCancelStatus`).
 
@@ -861,7 +862,7 @@ Other useful sentinel errors:
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidPaymentRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
-- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
+- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`

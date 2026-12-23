@@ -1,7 +1,12 @@
 package acquiring_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -212,4 +217,43 @@ func ExampleIsNotFound() {
 	case err != nil:
 		log.Fatal(err)
 	}
+}
+
+func ExampleSignMonoPayOrder() {
+	// In a real program the key comes from the merchant's PEM file:
+	// key, err := acquiring.ParseMonoPayPrivateKey(pemBytes)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Write the JSON as JSON.stringify does: <, > and & stay as they
+	// are, and there is no newline at the end.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(acquiring.CreateInvoiceRequest{
+		Amount:   5000, // 50.00 UAH in kopecks
+		Currency: currency.UAH,
+		MerchantPaymInfo: &acquiring.MerchantPaymInfo{
+			Reference:   "order_123456",
+			Destination: "Чай & кава <100 г>",
+		},
+	}); err != nil {
+		log.Fatal(err)
+	}
+	payload := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+
+	order, err := acquiring.SignMonoPayOrder(key, rand.Text(), payload)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Send order as JSON to the page, together with the keyId of
+	// Client.MonoPayKeyImport, for window.MonoPay.init.
+	fmt.Println(order.PayloadBase64 != "" && order.Signature != "")
+	fmt.Println(string(payload))
+	// Output:
+	// true
+	// {"amount":5000,"ccy":980,"merchantPaymInfo":{"reference":"order_123456","destination":"Чай & кава <100 г>"}}
 }

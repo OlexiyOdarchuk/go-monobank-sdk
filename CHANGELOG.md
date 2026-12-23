@@ -9,6 +9,15 @@
 
 ### Added
 
+- **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
+  приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
+  `MonoPaySignedOrder` з полями `signature`, `requestId` і `payloadBase64` для
+  `window.MonoPay.init`. Підписуються й кодуються ті самі байти, без змін.
+  `ParseMonoPayPrivateKey` читає ключ із PEM (SEC 1 або PKCS#8), зокрема з файлу
+  `openssl ecparam -genkey`, де перед ключем є блок `EC PARAMETERS`. Нові помилки:
+  `ErrInvalidMonoPayKey`, `ErrInvalidMonoPayPayload`, `ErrInvalidMonoPayRequestID`.
+  У логах і `fmt` підпис і замовлення приховано. На живому банку підпис не перевірено.
+
 - **`business.PreparePayment` перевіряє межі зі специфікації до надсилання (#299).**
   Поле поза межами дає нову помилку `business.ErrInvalidPaymentRequest` з назвою поля,
   запит не надсилається. У символах, не байтах: `destination` 6–420, `payCode` рівно 3,

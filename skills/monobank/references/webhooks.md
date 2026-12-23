@@ -8,6 +8,11 @@ against the saved order and payment state. Events may arrive out of order: the o
 with the larger `modifiedDate` is current. Compare `modifiedDate` with what you
 stored, and never let an event with an older `modifiedDate` overwrite a newer state.
 
+For the monopay button, sign the order on the server with `acquiring.SignMonoPayOrder`
+and read the key with `acquiring.ParseMonoPayPrivateKey`. Take the amount and items from
+the saved order, not from the browser, and use a new request ID for every order. The buyer
+can read the whole payload.
+
 | Delivery | Entry point | Verification material |
 | --- | --- | --- |
 | Personal statement | `webhook.NewHandler` | Bank key from `bank.New` |
