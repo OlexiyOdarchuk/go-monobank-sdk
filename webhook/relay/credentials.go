@@ -52,9 +52,9 @@ const (
 	// profileFor is how long the bank's client-info of an accepted token
 	// is kept: the bank allows one call per 60 s.
 	profileFor = time.Minute
-	// maxBankWait bounds how long the relay does not ask the bank about a
-	// token after an answer the bank could not give, whatever Retry-After
-	// the bank sent.
+	// maxBankWait bounds how long the relay does not ask the bank, about a
+	// token after an answer the bank could not give or about any after a
+	// block page, whatever Retry-After the bank sent.
 	maxBankWait = 5 * time.Minute
 	// maxCheckCache bounds the answers kept.
 	maxCheckCache = 1024
@@ -113,10 +113,14 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // in front of the bank's API, such as a block of the relay's address, and
 // says nothing about the token. When the relay may not ask yet, or the
 // bank gives any other answer or none, the request gets 503
-// BANK_UNAVAILABLE with Retry-After, never 403. After
-// such an answer the relay does not ask about the same token again for as
-// long as the bank's Retry-After says, from 5 s to 5 minutes. The bank's
-// answer itself is kept in memory for 60 s, for GET /personal/client-info.
+// BANK_UNAVAILABLE with Retry-After, never 403. After such an answer the
+// relay does not ask about the same token again for as long as the bank's
+// Retry-After says, from 5 s to 5 minutes. After a 403 with a page it asks
+// about no token for that long: every account token, one accepted before
+// too, gets 503 at once, with the time left in Retry-After. That counts as
+// no failed credential, and the relay still remembers the tokens the bank
+// accepted. The bank's answer itself is kept in memory for 60 s, for GET
+// /personal/client-info.
 //
 // [AccountCheck.LogValue] and [AccountCheck.Format] mask the ClientID.
 type AccountCheck struct {
@@ -497,6 +501,10 @@ type accountCheck struct {
 	// timers counts the timers in cache that have not run to their end.
 	timers   sync.WaitGroup
 	lastCall time.Time
+	// pausedUntil is when the bank may be asked again after it answered
+	// with a block page. Until then no token is asked about or accepted:
+	// the page is about the relay's address, not about a token.
+	pausedUntil time.Time
 	// known are the tokens the bank accepted lately: a check of one does
 	// not wait for the relay-wide interval, nor use it.
 	known knownTokens
@@ -632,12 +640,27 @@ func (c *accountCheck) check(ctx context.Context, v string, profile bool, report
 	return e, wait
 }
 
+// pause holds back every check for wait after a block page that came at
+// now. A longer pause already running, from a check made at the same
+// time, stays.
+func (c *accountCheck) pause(wait time.Duration, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if until := now.Add(wait); until.After(c.pausedUntil) {
+		c.pausedUntil = until
+	}
+}
+
 // cached returns the answer kept about a token, and for checkUnavailable
-// how long until the bank may be asked again. With profile, an accepted
-// token whose profile is gone is asked about again.
+// how long until the bank may be asked again. During a pause that is the
+// answer for every token, whatever is kept about it. With profile, an
+// accepted token whose profile is gone is asked about again.
 func (c *accountCheck) cached(digest [sha256.Size]byte, profile bool, now time.Time) (cachedCheck, time.Duration, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if wait := c.pausedUntil.Sub(now); wait > 0 {
+		return cachedCheck{outcome: checkUnavailable}, wait, true
+	}
 	e, ok := c.cache[digest]
 	if !ok {
 		return cachedCheck{}, 0, false
@@ -744,14 +767,18 @@ func (c *accountCheck) stop() {
 }
 
 // reserve takes the relay's next bank call, or returns how long until it
-// may. A token the bank accepted lately needs no turn, so tokens nobody
-// holds do not keep the owner waiting. How often the bank is asked about
-// it is limited by its lock and by the answer kept in cache: acceptedFor
+// may. A pause that began after cached looked holds back every token.
+// Otherwise a token the bank accepted lately needs no turn, so tokens
+// nobody holds do not keep the owner waiting. How often the bank is asked
+// about it is limited by its lock and by the answer kept in cache: acceptedFor
 // when accepted, at least bankCheckInterval when the bank could not
 // answer.
 func (c *accountCheck) reserve(digest [sha256.Size]byte, now time.Time) time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if wait := c.pausedUntil.Sub(now); wait > 0 {
+		return wait
+	}
 	if c.known.has(digest, now) {
 		return 0
 	}
@@ -818,9 +845,12 @@ func (c *accountCheck) ask(ctx context.Context, v, want string, report func(erro
 		// edge sends it when it blocks an address. A 403 with no body has
 		// nothing to tell it from a refusal, so it is one.
 		s := apiErr.StatusCode
+		wait := min(max(apiErr.RetryAfter, bankCheckInterval), maxBankWait)
 		page := s == http.StatusForbidden && (html || !jsonOrEmpty(apiErr.Body))
 		switch {
 		case page:
+			// Before the report, so that a slow OnError lets no check through.
+			c.pause(wait, time.Now())
 			report(errors.New("relay: the bank could not check an account token: HTTP 403 with a page, not an answer of its API"))
 		case s == http.StatusUnauthorized || s == http.StatusForbidden:
 			return checkRefused, nil, 0
@@ -828,7 +858,7 @@ func (c *accountCheck) ask(ctx context.Context, v, want string, report func(erro
 			report(fmt.Errorf("relay: the bank could not check an account token: HTTP %d", s))
 		}
 
-		return checkUnavailable, nil, min(max(apiErr.RetryAfter, bankCheckInterval), maxBankWait)
+		return checkUnavailable, nil, wait
 	default:
 		// The error is not reported as it is: it may hold the request.
 		report(errors.New("relay: the bank could not be reached to check an account token"))

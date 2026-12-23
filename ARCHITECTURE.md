@@ -420,10 +420,14 @@ last failure, so a full table (10 000) forgets the oldest without a scan. The ad
 port; a hop that is not an address is counted per proxy). The account check takes the
 expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
 account token while the two disagree; only the bank's 401 and 403 refuse a token, and
-any other answer holds back checks of that token alone for the bank's `Retry-After` (5 s to
+any other answer holds back checks of that token for the bank's `Retry-After` (5 s to
 5 minutes). A 403 with an HTML page (`Content-Type: text/html`), or with another body that
-is not JSON, is such an other answer: the bank's edge sends it when it blocks an address. A
-403 with no body refuses. Request bodies are
+is not JSON, is such an other answer, but it holds back the checks of every token, because
+the bank's edge sends it when it blocks an address: until the same wait has passed, each
+account token, also one accepted before, gets 503 `BANK_UNAVAILABLE` with the time left in
+`Retry-After` and without a bank call. This pause is one value for the whole relay; it
+counts no failed credential and leaves the 24-hour memory as it is. Another such answer
+after it starts a new one. A 403 with no body refuses. Request bodies are
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
 filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,
