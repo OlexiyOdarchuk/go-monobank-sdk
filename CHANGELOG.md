@@ -15,6 +15,16 @@
   доводилося писати як `Permission("S")`. `i`, `m` і `c` специфікація згадує, але не
   визначає, тож констант для них немає.
 
+- **`business`: константи для кодів помилок зі специфікації corp-api (#318).**
+  `ErrCodeWebhookTokenUnauthorized`, `ErrCodeWebhookTokenInvalidResponse`,
+  `ErrCodeWebhookTokenUnreachable` (їх повертає `SaveWebhook`),
+  `ErrCodeRegistryIdentifierRequired`, `ErrCodeRecipientIdentifierRequired`,
+  `ErrCodeIncorrectRecipientIdentifiers`, `ErrCodeIncompleteDocument`,
+  `ErrCodeRegistryNotFound`, `ErrCodeRecipientNotFound` і `ErrCodeRegistryNotProcessed`
+  (їх повертає `SearchSalaryRegistryRecipients`) порівнюються з `APIError.ErrorCode`,
+  як `ErrCodeSalaryAdditionalPurposeNotSupported`. Документація `SaveWebhook`
+  називає свої коди `WEBHOOK_TOKEN_*`.
+
 - **`webhook/relay`: реєстрація цілей через HTTP API (#183).** Клієнт SDK з базовою
   адресою relay і relay-ключем ставить, читає й прибирає свій вебхук, як у банку:
   `POST /personal/webhook` (з необов'язковим `filter`) і `GET /personal/client-info`.
@@ -1539,6 +1549,11 @@
   `ParseWebhook`, `PollInvoice` і пакета та обидва README це уточнюють.
   `ParseWebhook` і `WebhookHandler` статус не фільтрують: події `expired`
   доходять до `OnEvent`, що тепер перевіряють тести. Поведінка не змінилася.
+- **Обидва README більше не кажуть, що `WithRateLimiter` викликає `Wait` один раз на запит
+  (#274).** `Wait` викликається перед кожною спробою, включно з повтором після `429` чи
+  5xx, і кожна спроба бере з лімітера один токен. Так було з v1.3.0, а godoc
+  `WithRateLimiter`, `ARCHITECTURE.md` і тест `TestWithRateLimiter_CalledPerRetryAttempt`
+  це вже казали. Запис v1.1.0 нижче описує поведінку того часу. Поведінка не змінилася.
 
 ## [2.3.0] — 2026-11-16
 
