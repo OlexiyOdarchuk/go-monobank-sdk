@@ -88,10 +88,10 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // permissions are sent in the X-Permissions header, one letter per
 // permission (see [auth.Permission]). With none, no header is sent and
 // the bank requests every permission the company has. A letter given
-// twice is sent once. "i" together with other letters, and "j", return
-// [ErrInvalidPermissions] without a request: the bank refuses the first,
-// and the second needs sendIds in the body, which Auth does not send.
-// Request "j" with [Client.AuthWithOptions].
+// twice is sent once. "i" together with other letters, and "j"
+// ([auth.PermJar]), return [ErrInvalidPermissions] without a request: the
+// bank refuses the first, and the second needs sendIds in the body, which
+// Auth does not send. Request "j" with [Client.AuthWithOptions].
 //
 // SECURITY: a non-empty callbackURL must be https on non-loopback
 // hosts. Over plain http the requestID Mono sends in the callback can
@@ -129,12 +129,12 @@ type authBody struct {
 
 // AuthWithOptions is [Client.Auth] with control over the return link
 // and an optional request body. Use
-// it to request permission "j" (jars), which needs
+// it to request permission "j" ([auth.PermJar], jars), which needs
 // [AuthOptions.SendIDs]:
 //
 //	tok, err := cli.AuthWithOptions(ctx, "", corporate.AuthOptions{
 //		SendIDs: []string{"jar/9FbwRMoYJt"},
-//	}, "j")
+//	}, auth.PermJar)
 //
 // The body is not signed: X-Sign covers X-Time, X-Permissions and the
 // path, as for Auth. With empty opts no body is sent and the call is

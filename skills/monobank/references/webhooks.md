@@ -16,7 +16,7 @@ can read the whole payload.
 | Delivery | Entry point | Verification material |
 | --- | --- | --- |
 | Personal statement | `webhook.NewHandler` | Bank key from `bank.New` |
-| Corporate request | `corporate.NewBankRequestHandler` | Bank key and original request |
+| Corporate webhook event | `corporate.NewBankRequestHandler` | Bank key and original request |
 | Acquiring invoice | `acquiring.NewWebhookHandler` | Merchant public key from the acquiring client |
 | Business payment | `business.NewWebhookHandler` | Signing secret and the application's access tokens |
 | Installment callback | `installment.NewCallbackHandler` | Store secret |

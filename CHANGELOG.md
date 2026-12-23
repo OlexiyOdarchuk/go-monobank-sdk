@@ -18,6 +18,12 @@
   `ErrInvalidMonoPayKey`, `ErrInvalidMonoPayPayload`, `ErrInvalidMonoPayRequestID`.
   У логах і `fmt` підпис і замовлення приховано. На живому банку підпис не перевірено.
 
+- **`auth`: константи для решти прав зі специфікації corporate (#319).**
+  `PermAccountList` (`S`), `PermFOPList` (`F`), `PermJar` (`j`), `PermAdult` (`A`) і
+  `PermMonoID` (`d`) доповнюють `PermSt`, `PermPI` і `PermFOP`. Раніше ці літери
+  доводилося писати як `Permission("S")`. `i`, `m` і `c` специфікація згадує, але не
+  визначає, тож констант для них немає.
+
 - **`business`: константи для кодів помилок зі специфікації corp-api (#318).**
   `ErrCodeWebhookTokenUnauthorized`, `ErrCodeWebhookTokenInvalidResponse`,
   `ErrCodeWebhookTokenUnreachable` (їх повертає `SaveWebhook`),
@@ -484,6 +490,9 @@
 - **`corporate.TokenRequest`**: у журналах і при друку показується замаскованим, як
   інші типи пакета: ідентифікатор запиту як `***`, у посиланні лише схема й хост.
   JSON не змінився.
+- **`corporate.SignatureCreateResponse` і `SignatureStatusResponse`**: у журналах і
+  при друку ідентифікатор запиту показується як `***`, у посиланні `Deeplink` лише
+  схема й хост, як в інших типах пакета. JSON не змінився.
 - **`jar.APIError.Error()` не містить сирого тіла відповіді.** Текст
   помилки — статус, код і текст помилки від банку; тіло лишається в
   полі `Body`. Помилки мережі з `ByLongID` містять адресу з
@@ -772,8 +781,8 @@
   помилки, щоб банк не вимкнув вебхук) і йде в `OnOtherAccount`, якщо його
   задано: `func(ctx, *webhook.Response)` у `webhook`, `func(ctx, []byte)` у
   `corporate`. Перевірка йде після підпису й до дедуплікатора; у `corporate`
-  фільтруються лише тіла з `"type": "StatementItem"`, а callback-и monoKEP і
-  невідомі типи подій доходять до `OnRequest`. `nil` — як раніше, усі події; порожній список чи
+  фільтруються лише тіла з `"type": "StatementItem"`, а інші тіла й невідомі
+  типи подій доходять до `OnRequest`. `nil` — як раніше, усі події; порожній список чи
   порожній id — помилка конструктора (`ErrInvalidAccounts`). Спільні картки
   й деякі банки мають id, яких немає в client-info, тож їх додають явно
   (#175).
@@ -797,7 +806,11 @@
   `monobank.WithLogger` (`mode=test`).
 - **Перевірка підпису запитів банку в `corporate`:** `VerifyBankSignature`
   і `BankRequestHandler` (`NewBankRequestHandler`, `BankRequestOptions`)
-  для подій corporate-вебхука й callback-ів monoKEP. За специфікацією
+  для подій corporate-вебхука. Специфікація (v261113) описує підпис для
+  подій вебхука; про запит на `callbackUrl` monoKEP вона не каже ні що він
+  підписаний, ні що не підписаний, а обробник відповідає 401 на запит без
+  `X-Sign`, тож такий callback приймайте власним обробником як підказку й
+  звіряйте стан через `SignatureStatus`. За специфікацією
   (опис `GET /bank/sync`): `X-Key-Id` має збігатися з `serverKeyId`,
   `X-Sign` — base64 від 64 байтів `r||s` ECDSA secp256k1 над SHA-256
   сирого тіла. Обробник кешує ключ і перезапитує його, коли `X-Key-Id`
@@ -1002,8 +1015,20 @@
   `New` лишається для тестового видавця сертифікатів, якому сертифікат
   не потрібен, і для власного транспорту.
 
+### Deprecated
+
+- `corporate.HashGost` — специфікація (v261113) називає Gost застарілим
+  («не використовуйте») і просить передавати `Dstu256`. Банк і далі читає
+  `hashType`, якого немає в запиті, як Gost, тож у `Document.HashType`
+  задавайте `HashDstu256`. Приклад `ExampleClient_SignatureCreate` тепер
+  використовує геш ДСТУ 7564 із заданим `HashType`.
+
 ### Fixed
 
+- **`webhook`, `acquiring`, `installment`: ключ події, який не вдалося записати, обробник
+  запам'ятовує до виклику `OnError` (#293).** Якщо `OnEvent` (чи `webhook.Options.OnUnparsed`)
+  виконався, а `Add` або `Complete` дедуплікатора повернув помилку, повторна доставка в цей
+  процес отримує 200 без повторного виклику, навіть коли `OnError` панікує.
 - **`Client.Do` застосовує правила повторів POST і на рівні транспорту.** POST або PATCH
   без `Idempotency-Key` (чи `X-Idempotency-Key`) і без `WithUnsafeRetries` транспорт
   `net/http` теж не повторює. У такого запиту з тілом `GetBody` дорівнює `nil`, це може
