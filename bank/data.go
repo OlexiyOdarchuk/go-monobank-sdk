@@ -70,7 +70,7 @@ type ClientInfo struct {
 	ManagedClients ManagedClients `json:"managedClients,omitempty"`
 	// IsAdult tells whether the client is 18 or older. Both the personal
 	// and the corporate API send it only with the grant
-	// auth.Permission("A"). A nil pointer means the bank omitted the
+	// auth.PermAdult ("A"). A nil pointer means the bank omitted the
 	// field; it does not mean the client is a minor, and the corporate
 	// spec says its absence tells nothing about the client's age. The
 	// corporate spec also allows false when the date of birth is
