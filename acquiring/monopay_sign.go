@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -30,6 +31,8 @@ var (
 	// [ErrEmptyID].
 	ErrInvalidMonoPayRequestID = errors.New("acquiring: invalid monopay request id")
 )
+
+var errEncryptedMonoPayKey = fmt.Errorf("%w: encrypted keys are not supported", ErrInvalidMonoPayKey)
 
 // MonoPaySignedOrder is the result of [SignMonoPayOrder]. The fields and
 // their JSON names are parameters of window.MonoPay.init; the page adds
@@ -122,8 +125,9 @@ func SignMonoPayOrder(key *ecdsa.PrivateKey, requestID string, payload []byte) (
 }
 
 // ParseMonoPayPrivateKey reads the merchant's P-256 private key for
-// [SignMonoPayOrder] from PEM: SEC 1 ("EC PRIVATE KEY") or unencrypted
-// PKCS#8 ("PRIVATE KEY"). The first block of either type is used and
+// [SignMonoPayOrder] from PEM: unencrypted SEC 1 ("EC PRIVATE KEY") or
+// unencrypted PKCS#8 ("PRIVATE KEY"). A key with a passphrase is not
+// supported in either form. The first block of either type is used and
 // blocks of other types are skipped, so the "EC PARAMETERS" block that
 // `openssl ecparam -name prime256v1 -genkey` writes before the key does
 // no harm.
@@ -132,9 +136,13 @@ func SignMonoPayOrder(key *ecdsa.PrivateKey, requestID string, payload []byte) (
 //
 // Docs: https://monobank.ua/api-docs/acquiring/methods/monopay/docs--signature-example
 func ParseMonoPayPrivateKey(pemBytes []byte) (*ecdsa.PrivateKey, error) {
+	encrypted := false
 	for {
 		var block *pem.Block
 		block, pemBytes = pem.Decode(pemBytes)
+		if block == nil && encrypted {
+			return nil, errEncryptedMonoPayKey
+		}
 		if block == nil {
 			return nil, fmt.Errorf("%w: no EC PRIVATE KEY or PRIVATE KEY block in the PEM", ErrInvalidMonoPayKey)
 		}
@@ -143,9 +151,16 @@ func ParseMonoPayPrivateKey(pemBytes []byte) (*ecdsa.PrivateKey, error) {
 		var err error
 		switch block.Type {
 		case "EC PRIVATE KEY":
+			// RFC 1421 header of a SEC 1 key with a passphrase.
+			if strings.HasSuffix(block.Headers["Proc-Type"], "ENCRYPTED") {
+				return nil, errEncryptedMonoPayKey
+			}
 			parsed, err = x509.ParseECPrivateKey(block.Bytes)
 		case "PRIVATE KEY":
 			parsed, err = x509.ParsePKCS8PrivateKey(block.Bytes)
+		case "ENCRYPTED PRIVATE KEY":
+			encrypted = true
+			continue
 		default:
 			continue
 		}

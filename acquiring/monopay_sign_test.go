@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,7 +32,7 @@ const (
 )
 
 // monoPayRFCKey returns the P-256 key of RFC 6979, appendix A.2.5.
-func monoPayRFCKey(t *testing.T) *ecdsa.PrivateKey {
+func monoPayRFCKey(t testing.TB) *ecdsa.PrivateKey {
 	t.Helper()
 	d, err := hex.DecodeString("C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721")
 	require.NoError(t, err)
@@ -49,10 +50,12 @@ func newECKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
 	return key
 }
 
-// The payloadBase64 values are copied from the widget page. The page has
-// no signature example, so the signatures were computed with a separate
-// pure-Python implementation of RFC 6979 (hashlib and hmac only), itself
-// checked against the vectors of appendix A.2.5.
+// The payloadBase64 values of "init example" and "payloadBase64 example"
+// are copied from the widget page. For "signing scheme" the page gives
+// only the JSON; its base64 was computed with Python's base64 module. The
+// page has no signature example, so the signatures were computed with a
+// separate pure-Python implementation of RFC 6979 (hashlib and hmac
+// only), itself checked against the vectors of appendix A.2.5.
 func TestSignMonoPayOrderVectors(t *testing.T) {
 	for name, tt := range map[string]struct{ payload, payloadBase64, signature string }{
 		"signing scheme": {
@@ -88,6 +91,33 @@ func TestMonoPaySignedOrderJSON(t *testing.T) {
 	raw, err := json.Marshal(acquiring.MonoPaySignedOrder{Signature: "s", RequestID: "r", PayloadBase64: "p"})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"signature":"s","requestId":"r","payloadBase64":"p"}`, string(raw))
+}
+
+// Run with -race: a server signs many orders with one key.
+func TestSignMonoPayOrderConcurrent(t *testing.T) {
+	key := newECKey(t, elliptic.P256())
+	payload := []byte(monoPayOrder)
+	want, err := acquiring.SignMonoPayOrder(key, monoPayRequestID, payload)
+	require.NoError(t, err)
+
+	const workers = 64
+	got := make([]*acquiring.MonoPaySignedOrder, workers)
+	errs := make([]error, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			<-start
+			got[i], errs[i] = acquiring.SignMonoPayOrder(key, monoPayRequestID, payload)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	for i := range workers {
+		require.NoError(t, errs[i])
+		assert.Equal(t, want, got[i])
+	}
 }
 
 func TestSignMonoPayOrderProperties(t *testing.T) {
@@ -204,7 +234,7 @@ func pemBlock(typ string, der []byte) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der}))
 }
 
-func sec1(t *testing.T, key *ecdsa.PrivateKey) string {
+func sec1(t testing.TB, key *ecdsa.PrivateKey) string {
 	t.Helper()
 	der, err := x509.MarshalECPrivateKey(key)
 	require.NoError(t, err)
@@ -212,7 +242,7 @@ func sec1(t *testing.T, key *ecdsa.PrivateKey) string {
 	return pemBlock("EC PRIVATE KEY", der)
 }
 
-func pkcs8(t *testing.T, key any) string {
+func pkcs8(t testing.TB, key any) string {
 	t.Helper()
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	require.NoError(t, err)
@@ -277,7 +307,43 @@ func TestParseMonoPayPrivateKeyErrors(t *testing.T) {
 	}
 }
 
+// The two forms in which openssl writes a key with a passphrase.
+func TestParseMonoPayPrivateKeyEncrypted(t *testing.T) {
+	sec1Encrypted := string(pem.EncodeToMemory(&pem.Block{
+		Type: "EC PRIVATE KEY",
+		Headers: map[string]string{
+			"Proc-Type": "4,ENCRYPTED",
+			"DEK-Info":  "AES-128-CBC,00112233445566778899AABBCCDDEEFF",
+		},
+		Bytes: []byte("secret"),
+	}))
+	pkcs8Encrypted := pemBlock("ENCRYPTED PRIVATE KEY", []byte("secret"))
+
+	for name, in := range map[string]string{
+		"SEC1":                     sec1Encrypted,
+		"SEC1 after EC PARAMETERS": ecParameters + sec1Encrypted,
+		"PKCS#8":                   pkcs8Encrypted,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := acquiring.ParseMonoPayPrivateKey([]byte(in))
+			require.ErrorIs(t, err, acquiring.ErrInvalidMonoPayKey)
+			assert.Nil(t, got)
+			assert.EqualError(t, err, acquiring.ErrInvalidMonoPayKey.Error()+": encrypted keys are not supported")
+		})
+	}
+
+	// A block of a type that is not read does not hide a later key.
+	key := monoPayRFCKey(t)
+	got, err := acquiring.ParseMonoPayPrivateKey([]byte(pkcs8Encrypted + sec1(t, key)))
+	require.NoError(t, err)
+	assert.True(t, key.Equal(got))
+}
+
 func FuzzParseMonoPayPrivateKey(f *testing.F) {
+	// The published RFC 6979 key, so that the seeds also reach the code
+	// after a successful parse.
+	f.Add([]byte(ecParameters + sec1(f, monoPayRFCKey(f))))
+	f.Add([]byte(pkcs8(f, monoPayRFCKey(f))))
 	f.Add([]byte(ecParameters))
 	f.Add([]byte("-----BEGIN EC PRIVATE KEY-----\n\n-----END EC PRIVATE KEY-----\n"))
 	f.Fuzz(func(t *testing.T, raw []byte) {
