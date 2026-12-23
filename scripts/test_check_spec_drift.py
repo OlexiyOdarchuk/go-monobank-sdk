@@ -360,6 +360,30 @@ class FetchTest(unittest.TestCase):
             with self.subTest(framing=name), self.assertRaisesRegex(ValueError, "exceeds 8 bytes"):
                 self.fetch_within(base + "/spec", max_bytes=8)
 
+    def test_reading_stops_at_the_limit(self):
+        # The length check alone would also catch an oversized body, but only
+        # after the whole body was read; with a body that never ends that
+        # would be a wait for the deadline instead of an immediate failure.
+        def endless(framing: str):
+            def route(h):
+                chunked = framing == "chunked"
+                self.head(h, *([("Transfer-Encoding", "chunked")] if chunked else []))
+                piece = b"x" * 512
+                frame = b"200\r\n" + piece + b"\r\n" if chunked else piece
+                while not self.stop.is_set():
+                    h.wfile.write(frame)  # fails once the client hangs up
+
+            return route
+
+        for framing in ("unsized", "chunked"):
+            base = self.serve({"/spec": endless(framing)})
+            url = base + "/spec"
+            with self.subTest(framing=framing):
+                started = time.monotonic()
+                with self.assertRaisesRegex(ValueError, "exceeds 1024 bytes"):
+                    self.fetch_within(url, max_bytes=1024, timeout=2.0)
+                self.assertLess(time.monotonic() - started, 1.5)
+
     def test_body_of_a_redirect_response_is_not_read(self):
         # urllib reads the body of a 3xx response before it follows Location,
         # with no limit of its own.
@@ -455,8 +479,9 @@ class FetchTest(unittest.TestCase):
         base = self.serve({"/spec": route})
         started = time.monotonic()
         # The socket timeout and the deadline are both FETCH_TIMEOUT, so
-        # either may report first.
-        with self.assertRaisesRegex(TimeoutError, "deadline|timed out"):
+        # either may report first. Before Python 3.10 the socket one is
+        # socket.timeout, which is not a TimeoutError.
+        with self.assertRaisesRegex((TimeoutError, socket.timeout), "deadline|timed out"):
             self.fetch_within(base + "/spec", timeout=0.1)
         self.assertLess(time.monotonic() - started, 3)
 
