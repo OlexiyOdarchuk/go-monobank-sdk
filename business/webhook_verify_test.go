@@ -346,6 +346,8 @@ func TestCheckWebhookToken(t *testing.T) {
 		{"longer", "token-11", two, false},
 		{"other case", "TOKEN-1", two, false},
 		{"no known tokens", "token-1", nil, false},
+		{"empty entry and empty token", "", []string{""}, false},
+		{"empty entry before the token", "token-1", []string{"", "token-1"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

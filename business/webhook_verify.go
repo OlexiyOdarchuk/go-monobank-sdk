@@ -25,8 +25,8 @@ var (
 	ErrWebhookHeader = errors.New("business: webhook header refused")
 	// ErrWebhookStale indicates that X-Bank-Timestamp is more than 300 s
 	// away from this server's clock. The error text has the difference in
-	// seconds: when every delivery fails this way, check the clock. The
-	// answer is 503, so the bank delivers the payment again.
+	// seconds: when every delivery fails this way, check the clock. With
+	// a valid signature it is meant to be answered with 503, not 401.
 	ErrWebhookStale = errors.New("business: webhook timestamp is outside the allowed window")
 	// ErrWebhookBadSignature indicates that X-Bank-Signature does not match
 	// the request.
@@ -117,13 +117,16 @@ func webhookBearer(h http.Header) (string, error) {
 // checkWebhookToken looks for the token among those in force. The digests
 // have equal length, so the comparison does not depend on the length of a
 // token, and every token is compared, so the time does not tell which one
-// matched.
+// matched. An empty entry never matches.
 func checkWebhookToken(bearer string, inForce []string) error {
 	got := sha256.Sum256([]byte(bearer))
 	match := 0
 	for _, t := range inForce {
 		want := sha256.Sum256([]byte(t))
-		match |= subtle.ConstantTimeCompare(got[:], want[:])
+		equal := subtle.ConstantTimeCompare(got[:], want[:])
+		if t != "" {
+			match |= equal
+		}
 	}
 	if match != 1 {
 		return webhookUnauthorized(ErrWebhookToken, "Authorization: unknown token")
