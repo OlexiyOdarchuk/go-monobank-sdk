@@ -37,8 +37,9 @@ const webhookTokensTimeout = 3 * time.Second
 const dedupRecordTimeout = 2 * time.Second
 
 // unrecordedCapacity bounds the in-memory set of keys whose event was
-// processed but could not be recorded. It only has to bridge the deliveries
-// to this process until the store records the key again.
+// processed but could not be recorded. This process never tries to record
+// such a key again while it is in the set: a repeat is answered from memory,
+// without asking the store.
 const unrecordedCapacity = 1024
 
 // ErrInvalidWebhookHandler indicates options [NewWebhookHandler] refuses.
@@ -245,11 +246,12 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 // tells the direction. Use [WebhookPayment.AmountMoney], which gives minor
 // units.
 //
-// # Stopping
+// # Server timeouts
 //
 // The handler starts no goroutines and answers after the function returned,
 // so http.Server.Shutdown waits for it: give Shutdown's context more than
-// EventTimeout.
+// EventTimeout. The handler sets no deadline for reading a request, so set
+// ReadHeaderTimeout and ReadTimeout of the http.Server.
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type WebhookHandler struct {
@@ -535,6 +537,10 @@ func (*webhookReadError) Error() string {
 
 func (e *webhookReadError) Unwrap() error { return e.cause }
 
+// Format prints the text of Error for every verb: %#v and %d would show the
+// cause.
+func (e *webhookReadError) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, e.Error()) }
+
 // deliver runs the caller's function run (called name in errors) for a
 // verified event, with the deduper around it. Events that share lockKey run
 // one at a time; key is the event's own.
@@ -586,10 +592,11 @@ func (rc *webhookReceiver) deliver(
 	succeeded = true
 	if err = rc.record(ctx, rc.dedup.Complete, key); err != nil {
 		// The event is processed; an error answer would only bring it back.
-		rc.report(fmt.Errorf("business: webhook dedup record: %w", err))
+		// The key is kept before the report, in case OnError panics.
 		if rc.unrecorded != nil {
 			rc.unrecorded.Add(key)
 		}
+		rc.report(fmt.Errorf("business: webhook dedup record: %w", err))
 	}
 
 	return nil

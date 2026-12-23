@@ -306,9 +306,10 @@ how long it repeats. Events are serialized by payment id, not by key, so `PENDIN
 and `Release` are as described below for `webhook`: when the bank hangs up after 15 s, the
 function still finishes and is recorded.
 
-A signature is answered 401 only after it failed against a key fetched after the request
-arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check runs when
-`X-Key-Id` differs from the cached key). When the throttle allows no such fetch yet, or
+In the handlers that verify with the bank's public key (`webhook`, `acquiring` and
+`corporate`), a signature is answered 401 only after it failed against a key fetched after
+the request arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check
+runs when `X-Key-Id` differs from the cached key). When the throttle allows no such fetch yet, or
 the fetch fails, the answer is 503, so monobank delivers the body again when a newer
 key can be fetched. This includes the first 5 s after `Warm`: a request with a wrong
 signature then gets 503, not 401. Every rejected `POST` is reported to `OnError`, without

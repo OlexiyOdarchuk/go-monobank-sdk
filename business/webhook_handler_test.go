@@ -1,6 +1,7 @@
 package business
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/hmac"
@@ -500,6 +501,21 @@ func TestWebhookHandler_Body(t *testing.T) {
 		run.wantRefusal(t, run.send(r), 408, io.ErrUnexpectedEOF)
 		assert.NotContains(t, run.errs[0].Error(), "PRIVATE", "net/http can quote the request in such an error")
 	})
+	t.Run("malformed trailer", func(t *testing.T) {
+		raw, err := http.ReadRequest(bufio.NewReader(strings.NewReader(
+			"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nPRIVATE\r\n\r\n")))
+		require.NoError(t, err)
+		run := newRun(t, nil)
+		r := run.request(t, "{}")
+		r.Body = raw.Body
+		run.wantRefusal(t, run.send(r), 408, nil)
+		reported := run.errs[0]
+		require.Contains(t, errors.Unwrap(reported).Error(), "PRIVATE", "the cause does not quote the trailer any more")
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%q", "%x"} {
+			assert.Equal(t, reported.Error(), fmt.Sprintf(verb, reported), verb)
+		}
+		assert.NotContains(t, whLogged(reported), "PRIVATE")
+	})
 }
 
 // An event the SDK cannot read goes to OnUnparsed, once; its bytes stay as
@@ -755,6 +771,80 @@ func TestWebhookHandler_EventContext(t *testing.T) {
 	}
 }
 
+// whCheckHook runs in Has and Claim with their context.
+type whCheckHook struct {
+	*whStore
+	*whClaims
+	check func(ctx context.Context) error
+}
+
+func (s whCheckHook) Has(ctx context.Context, key string) (bool, error) {
+	if err := s.check(ctx); err != nil {
+		return false, err
+	}
+	return s.whStore.Has(ctx, key)
+}
+
+func (s whCheckHook) Claim(ctx context.Context, key string) (ClaimState, error) {
+	if err := s.check(ctx); err != nil {
+		return 0, err
+	}
+	return s.whClaims.Claim(ctx, key)
+}
+
+// The deduper's check runs on the context of the function, not on the
+// request's: the request ending meanwhile does not stop it.
+func TestWebhookHandler_CheckContext(t *testing.T) {
+	for name, set := range map[string]func(*WebhookHandlerOptions, whCheckHook){
+		"Has":   func(o *WebhookHandlerOptions, s whCheckHook) { o.DedupContext = s },
+		"Claim": func(o *WebhookHandlerOptions, s whCheckHook) { o.DedupClaim = s },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.WithValue(t.Context(), whContextKey{}, "value"))
+				defer cancel()
+				run := newRun(t, func(o *WebhookHandlerOptions) {
+					o.EventTimeout = 40 * time.Second
+					set(o, whCheckHook{newWhStore(), newWhClaims(), func(store context.Context) error {
+						deadline, ok := store.Deadline()
+						assert.True(t, ok)
+						assert.Equal(t, 40*time.Second, time.Until(deadline))
+						assert.Equal(t, "value", store.Value(whContextKey{}))
+						cancel()
+						synctest.Wait()
+						return store.Err()
+					}})
+				})
+				assert.Equal(t, 200, run.send(run.request(t, whSpecEvent).WithContext(ctx)).Code)
+				assert.Len(t, run.events, 1)
+				assert.Empty(t, run.errs)
+			})
+		})
+	}
+}
+
+// An OnError that panics does not lose the key of an event that was
+// processed but not recorded.
+func TestWebhookHandler_OnErrorPanicKeepsTheKey(t *testing.T) {
+	down := errors.New("store is down")
+	for name, set := range map[string]func(*WebhookHandlerOptions){
+		"Add": func(o *WebhookHandlerOptions) { o.DedupContext = &whStore{addErr: down} },
+		"Complete": func(o *WebhookHandlerOptions) {
+			o.DedupClaim = &whClaims{state: map[string]ClaimState{}, doneErr: down}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := newRun(t, func(o *WebhookHandlerOptions) {
+				set(o)
+				o.OnError = func(err error) { panic(err) }
+			})
+			assert.Panics(t, func() { run.post(t, whSpecEvent) })
+			assert.Equal(t, 200, run.post(t, whSpecEvent))
+			assert.Len(t, run.events, 1)
+		})
+	}
+}
+
 func TestWebhookHandler_ManyIdenticalDeliveries(t *testing.T) {
 	for name, set := range whDedupers() {
 		t.Run(name, func(t *testing.T) {
@@ -970,8 +1060,13 @@ func FuzzWebhookRequest(f *testing.F) {
 		genuine := sig == whIndependentMAC(secret, ts, eventID, deliveryID, eventType, body)
 		switch rec.Code {
 		case 200:
-			if !genuine || !strings.HasSuffix(auth, " "+whhToken) || calls != 1 {
-				t.Fatalf("accepted: genuine %v, Authorization %q, %d calls", genuine, auth, calls)
+			if !genuine || !strings.HasSuffix(auth, " "+whhToken) || version != "1" || calls != 1 {
+				t.Fatalf("accepted: genuine %v, Authorization %q, version %q, %d calls", genuine, auth, version, calls)
+			}
+			sent, err := strconv.ParseInt(ts, 10, 64)
+			// The clock may have moved on by a few seconds since the check.
+			if age := time.Now().Unix() - sent; err != nil || age > 310 || age < -300 {
+				t.Fatalf("accepted a timestamp %q, %d s old", ts, age)
 			}
 		case 401, 413, 503:
 			if calls != 0 {
