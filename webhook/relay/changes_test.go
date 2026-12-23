@@ -57,7 +57,8 @@ func overlapRelay(t *testing.T, maxKeys int) (*Relay, IssuedKey) {
 }
 
 // held returns the keys by id, after checking that memory and the state
-// file hold the same.
+// file hold the same. When a key was last used is left out: a use is saved
+// only with the next change.
 func held(t *testing.T, r *Relay) map[string]KeyInfo {
 	t.Helper()
 	saved, targets, err := loadState(r.api.stateFile)
@@ -73,11 +74,14 @@ func held(t *testing.T, r *Relay) map[string]KeyInfo {
 	require.NoError(t, err)
 	out := make(map[string]KeyInfo, len(list))
 	for _, k := range list {
+		k.LastUsedAt = time.Time{}
 		out[k.ID] = k
 	}
 	onDisk := make(map[string]KeyInfo, len(saved))
 	for id, k := range saved {
-		onDisk[id] = k.info()
+		info := k.info()
+		info.LastUsedAt = time.Time{}
+		onDisk[id] = info
 	}
 	assert.Equal(t, onDisk, out, "the state file and memory hold the same keys")
 
