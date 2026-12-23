@@ -21,15 +21,17 @@ business               corp-api for legal entities (X-Token, own host)       mon
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
 openbanking            PSD2 (client certificate)                             monobank, internal
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
-jar                    public jar lookups, own HTTP client                   internal
+jar                    public jar lookups and top-up links, own HTTP client  internal
 webhook                personal webhooks                                     bank, internal
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
+undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of a webhook body's filter keys        -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals the webhook.Relay interface to this module      -
+internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/webhookurl    checks the address given to SetWebHook                -
 
 money, currency, mcc   value types, no I/O
@@ -349,6 +351,13 @@ for the workers until `ctx` ends, cancels the attempts in flight if it does, clo
 idle connections of the relay's own HTTP client, and counts what was not sent as
 dropped. When it returns, no goroutine of the relay is left. `http.Server.Shutdown` does
 not wait for them, so the relay is stopped first.
+
+Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
+because a warn is given once per process: the settings from `undocumented.Configure`
+(an atomic pointer, replaced whole), the sets of reports already warned about and sent
+(each at most 1024, under one mutex that is never held around a log call), and a flag
+that stops detection after a panic in report code or when a set is full. No goroutine
+is started for them.
 
 ## Staying true to the API
 

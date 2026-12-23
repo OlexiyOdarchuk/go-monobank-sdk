@@ -1,0 +1,73 @@
+{
+  "payload": {
+    "v": 1,
+    "sdk": "go-monobank-sdk 2.4.0",
+    "platform": {
+      "os": "linux",
+      "arch": "amd64"
+    },
+    "date": "2026-12-18",
+    "kind": "new-field",
+    "where": "GET /personal/client-info",
+    "options": [
+      "rate-limiter",
+      "retry"
+    ],
+    "request": {
+      "client": "personal",
+      "query": [],
+      "body": null,
+      "attempt": 1
+    },
+    "webhook": null,
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "headers": [
+        "Content-Type",
+        "Date"
+      ],
+      "otherHeaders": 1,
+      "rateLimitHeaders": false,
+      "retryAfter": false,
+      "body": {
+        "clientId": "string",
+        "name": "string",
+        "accounts": [
+          {
+            "id": "string",
+            "type": "string",
+            "balance": "integer",
+            "currencyCode": "integer",
+            "iban": "string",
+            "?": [
+              "string"
+            ]
+          }
+        ],
+        "?": "string"
+      },
+      "bodyCut": false
+    },
+    "expected": {
+      "path": "accounts[].?",
+      "type": "object"
+    },
+    "got": {
+      "type": "array"
+    },
+    "action": "decoded-as-unknown"
+  },
+  "signature": "c72d4a2b9bc730273362763b73914173e714f5b184167c408a6b728e7341073d",
+  "issue": {
+    "kind": "new-field",
+    "platform": "linux/amd64 go1.26.2",
+    "reason": "GET /personal/client-info answered 200, and accounts[] had a field the SDK does not know, holding an array; decoded as unknown.",
+    "sdk": "go-monobank-sdk 2.4.0",
+    "shape": "{\n  \"request\": {\"client\":\"personal\",\"query\":[],\"body\":null,\"attempt\":1},\n  \"response\": {\"status\":200,\"contentType\":\"application/json\",\"headers\":[\"Content-Type\",\"Date\"],\"otherHeaders\":1,\"rateLimitHeaders\":false,\"retryAfter\":false,\"body\":{\"clientId\":\"string\",\"name\":\"string\",\"accounts\":[{\"id\":\"string\",\"type\":\"string\",\"balance\":\"integer\",\"currencyCode\":\"integer\",\"iban\":\"string\",\"?\":[\"string\"]}],\"?\":\"string\"},\"bodyCut\":false},\n  \"expected\": {\"path\":\"accounts[].?\",\"type\":\"object\"},\n  \"got\": {\"type\":\"array\"}\n}",
+    "template": "undocumented.yml",
+    "title": "Undocumented behaviour: new-field GET /personal/client-info",
+    "where": "GET /personal/client-info"
+  },
+  "warn": "monobank did something this SDK does not describe: GET /personal/client-info answered 200, and accounts[] had a field the SDK does not know, holding an array; decoded as unknown. Report it here, nothing has been sent: https://github.com/OlexiyOdarchuk/go-monobank-sdk/issues/new?kind=new-field&platform=linux%2Famd64+go1.26.2&reason=GET+%2Fpersonal%2Fclient-info+answered+200%2C+and+accounts%5B%5D+had+a+field+the+SDK+does+not+know%2C+holding+an+array%3B+decoded+as+unknown.&sdk=go-monobank-sdk+2.4.0&shape=%7B%0A++%22request%22%3A+%7B%22client%22%3A%22personal%22%2C%22query%22%3A%5B%5D%2C%22body%22%3Anull%2C%22attempt%22%3A1%7D%2C%0A++%22response%22%3A+%7B%22status%22%3A200%2C%22contentType%22%3A%22application%2Fjson%22%2C%22headers%22%3A%5B%22Content-Type%22%2C%22Date%22%5D%2C%22otherHeaders%22%3A1%2C%22rateLimitHeaders%22%3Afalse%2C%22retryAfter%22%3Afalse%2C%22body%22%3A%7B%22clientId%22%3A%22string%22%2C%22name%22%3A%22string%22%2C%22accounts%22%3A%5B%7B%22id%22%3A%22string%22%2C%22type%22%3A%22string%22%2C%22balance%22%3A%22integer%22%2C%22currencyCode%22%3A%22integer%22%2C%22iban%22%3A%22string%22%2C%22%3F%22%3A%5B%22string%22%5D%7D%5D%2C%22%3F%22%3A%22string%22%7D%2C%22bodyCut%22%3Afalse%7D%2C%0A++%22expected%22%3A+%7B%22path%22%3A%22accounts%5B%5D.%3F%22%2C%22type%22%3A%22object%22%7D%2C%0A++%22got%22%3A+%7B%22type%22%3A%22array%22%7D%0A%7D&template=undocumented.yml&title=Undocumented+behaviour%3A+new-field+GET+%2Fpersonal%2Fclient-info&where=GET+%2Fpersonal%2Fclient-info. To send such reports automatically (names and types only, no values), see https://github.com/OlexiyOdarchuk/go-monobank-sdk/blob/main/README.en.md#undocumented-behaviour-reports."
+}
