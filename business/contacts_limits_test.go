@@ -32,7 +32,7 @@ import (
 //
 // minLength counts characters (code points), not bytes. The spec makes query
 // optional, so an empty one is left out of the request, and a limit of 0 or
-// less is left out as well: both are documented behaviour, not refusals.
+// less is left out as well: both are documented behavior, not refusals.
 
 // contactsProbe is a client whose server, request hook and rate limiter all
 // count what reaches them, so that a refusal can be shown to have happened
