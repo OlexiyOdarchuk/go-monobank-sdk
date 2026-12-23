@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // ErrInsecureCallback is returned by [Client.Auth] when the
@@ -48,6 +50,20 @@ type TokenRequest struct {
 	RequestID string `json:"tokenRequestId"`
 	AcceptURL string `json:"acceptUrl"`
 }
+
+// LogValue implements [slog.LogValuer]. The request identifier is
+// hidden and the link keeps only its scheme and host. The JSON is the
+// wire format and is not masked.
+func (t TokenRequest) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("requestId", redact.Secret(t.RequestID)),
+		slog.String("acceptUrl", redact.URL(t.AcceptURL)),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [TokenRequest.LogValue] gives slog.
+func (t TokenRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, t.LogValue()) }
 
 const urlPathAuth = "/personal/auth/request"
 
