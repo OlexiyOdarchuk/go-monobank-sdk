@@ -19,10 +19,38 @@ var ErrBatchSize = errors.New("business: salary batch size out of range")
 // [Client.FinalizeSalaryRegistry] when registryReference is empty.
 var ErrEmptyRegistryReference = errors.New("business: registry reference is required")
 
+// Limits of the amount of a registry recipient: schemas
+// SalaryRecipientModel (v1) and SalaryRegistryBatchRecipientModel (v2).
+const (
+	minSalaryAmount = 1
+	maxSalaryAmount = 10_000_000_000
+)
+
+// checkSalaryAmounts checks the amount of each recipient against the spec's
+// limits. The error names the recipient by its position, counting from 1,
+// and never the amount or anything else the row holds: a row carries a
+// name, a tax id and an IBAN.
+func checkSalaryAmounts(recipients SalaryRecipients) error {
+	for i := range recipients {
+		if a := recipients[i].Amount; a < minSalaryAmount || a > maxSalaryAmount {
+			return fmt.Errorf("%w: recipient %d: amount must be %d to %d minor units",
+				ErrInvalidPaymentRequest, i+1, minSalaryAmount, int64(maxSalaryAmount))
+		}
+	}
+
+	return nil
+}
+
 // CreateSalaryRegistry creates a new salary registry. idempotencyKey
 // is a UUID v4 (recommended) that lets you safely retry the call on
 // network failures: a repeat with the same key will not create a
 // duplicate.
+//
+// The amount of each recipient must be 1 to 10000000000 minor units, as
+// the spec says. A recipient outside it is [ErrInvalidPaymentRequest],
+// checked before any request is made. The error names the recipient by
+// its position in the list, counting from 1, never the amount. The spec
+// sets no limit on the number of recipients of this version.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-registries
 func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string,
 	in *CreateSalaryRegistryRequest) (*SalaryRegistryCreated, error) {
@@ -32,6 +60,9 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	}
 	if idempotencyKey == "" {
 		return nil, ErrIdempotencyKeyRequired
+	}
+	if err := checkSalaryAmounts(in.Recipients); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -98,6 +129,14 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // [Client.FinalizeSalaryRegistry] once every batch is uploaded.
 // idempotencyKey is a UUID v4 that makes a retry of the same batch
 // safe.
+//
+// A batch without recipients, or with more than
+// [MaxSalaryBatchRecipients], is [ErrBatchSize]. After that, the amount
+// of each recipient must be 1 to 10000000000 minor units, as the spec
+// says; a recipient outside it is [ErrInvalidPaymentRequest]. Both are
+// checked before any request is made. The second error names the
+// recipient by its position in the batch, counting from 1, never the
+// amount.
 // https://corp-api.monobank.ua/docs/#operation/submit-salary-registry-batch
 func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey string,
 	in *SubmitSalaryRegistryBatchRequest) (*SalaryRegistryBatchAccepted, error) {
@@ -111,6 +150,9 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if n := len(in.Recipients); n == 0 || n > MaxSalaryBatchRecipients {
 		return nil, fmt.Errorf("%w: %d recipients, want 1..%d",
 			ErrBatchSize, n, MaxSalaryBatchRecipients)
+	}
+	if err := checkSalaryAmounts(in.Recipients); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

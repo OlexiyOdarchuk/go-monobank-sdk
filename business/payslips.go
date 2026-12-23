@@ -9,15 +9,30 @@ import (
 	"net/url"
 )
 
+// Limit of BatchPayslipRequest.employees in the spec: minItems 1, and
+// maxItems 1000 per batch.
+const (
+	minPayslipEmployees = 1
+	maxPayslipEmployees = 1000
+)
+
 // UploadPayslips uploads a batch of payslips for a period (YYYY-MM).
 // Up to 1000 employees per batch; you can call it multiple times for
 // the same period — the statistics accumulate in OverallStats.
 // FailedEmployees lists those that could not be found in the contacts
 // directory (a prior [Client.CreateContact] is required).
+//
+// A batch of fewer than 1 or more than 1000 employees, the spec's limits,
+// is [ErrInvalidPaymentRequest], checked before any request is made. The
+// error does not say how many employees there were.
 // https://corp-api.monobank.ua/docs/#operation/batchUploadPayslips
 func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*BatchPayslipResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if n := len(in.Employees); n < minPayslipEmployees || n > maxPayslipEmployees {
+		return nil, fmt.Errorf("%w: employees must be %d to %d",
+			ErrInvalidPaymentRequest, minPayslipEmployees, maxPayslipEmployees)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
