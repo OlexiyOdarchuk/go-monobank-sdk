@@ -81,7 +81,10 @@ type SubscriptionCreateRequest struct {
 	RedirectURL string                   `json:"redirectUrl,omitempty"`
 	WebHookURLs *SubscriptionWebHookURLs `json:"webHookUrls,omitempty"`
 	Interval    string                   `json:"interval"`
-	Validity    int64                    `json:"validity,omitempty"`
+	// Validity is in seconds. The spec words it as for an invoice: the
+	// default is 24 hours and the maximum is 30 days, and a longer value
+	// is cut to 30 days.
+	Validity int64 `json:"validity,omitempty"`
 }
 
 // SubscriptionCreateResponse is the response of /subscription/create.
