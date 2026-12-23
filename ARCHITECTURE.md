@@ -461,8 +461,10 @@ the bank's edge sends it when it blocks an address: until the same wait has pass
 that needs the bank, also of a token remembered for 24 hours, gets 503 `BANK_UNAVAILABLE`
 with the time left in `Retry-After` and without a bank call. An answer still cached applies
 as usual. This pause is one value for the whole relay; it counts no failed credential and
-leaves the 24-hour memory as it is. Another such answer starts it again, and of two that
-overlap the later end counts. A 403 with no body refuses. Request bodies are
+leaves the 24-hour memory as it is. Another block page starts it again, and of two that
+overlap the later end counts. No `503 BANK_UNAVAILABLE` counts as a failed credential.
+Bank calls are bounded by the relay-wide interval for tokens not remembered, and by the
+answer kept and the per-token lock for the others. A 403 with no body refuses. Request bodies are
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
 filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,

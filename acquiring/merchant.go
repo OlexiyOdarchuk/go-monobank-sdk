@@ -34,6 +34,10 @@ func (c *Client) MerchantDetails(ctx context.Context) (*MerchantDetails, error) 
 // tipsEmployeeId. The endpoint is absent from the current spec (v2412)
 // and may stop working.
 // https://api.monobank.ua/docs/acquiring.html#tag/Vyklyki-dlya-mercha/paths/~1api~1merchant~1employee~1list/get
+//
+// Deprecated: the endpoint is gone from the current spec (v2412) and from
+// monobank.ua/api-docs, so it can stop working at any time. The SDK keeps
+// it, so existing callers still compile; do not build new code on it.
 func (c *Client) Employees(ctx context.Context) ([]Employee, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/merchant/employee/list", http.NoBody)
 	if err != nil {

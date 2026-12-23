@@ -19,6 +19,8 @@ type MerchantDetails struct {
 // (api.monobank.ua/docs/acquiring.html); monobank.ua/api-docs has no
 // page for it. It is absent from the current spec (v2412) and may
 // stop working.
+//
+// Deprecated: see [Client.Employees].
 type Employee struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -28,6 +30,8 @@ type Employee struct {
 // EmployeeList is the wire shape of /api/merchant/employee/list. Like
 // [Employee], it is absent from the current spec (v2412) and may stop
 // working.
+//
+// Deprecated: see [Client.Employees].
 type EmployeeList struct {
 	List []Employee `json:"list"`
 }
@@ -269,6 +273,9 @@ type CreateInvoiceRequest struct {
 	// (api.monobank.ua/docs/acquiring.html); the invoice create pages
 	// on monobank.ua/api-docs no longer list it. It is absent from the
 	// current spec (v2412) and may stop working.
+	//
+	// Deprecated: the field is gone from the current spec (v2412); the SDK
+	// keeps sending it when set, so existing callers still compile.
 	TipsEmployeeID string `json:"tipsEmployeeId,omitempty"`
 	// DisplayType selects the checkout rendering (see [DisplayType]);
 	// empty means the default full-page checkout.
@@ -368,6 +375,9 @@ type WalletData struct {
 // Described only in the older ReDoc spec; the invoice status pages on
 // monobank.ua/api-docs no longer list tipsInfo. It is absent from the
 // current spec (v2412) and may stop working.
+//
+// Deprecated: the object is gone from the current spec (v2412); the SDK
+// keeps decoding it, so existing callers still compile.
 type TipsInfo struct {
 	EmployeeID string `json:"employeeId"`
 	Amount     int64  `json:"amount,omitempty"`
@@ -436,7 +446,8 @@ type InvoiceStatusResponse struct {
 	CancelList    []CancelOp    `json:"cancelList,omitempty"`
 	PaymentInfo   *PaymentInfo  `json:"paymentInfo,omitempty"`
 	WalletData    *WalletData   `json:"walletData,omitempty"`
-	TipsInfo      *TipsInfo     `json:"tipsInfo,omitempty"`
+	// Deprecated: see [TipsInfo].
+	TipsInfo *TipsInfo `json:"tipsInfo,omitempty"`
 }
 
 // UnmarshalJSON attaches Currency to every monetary field — Amount,

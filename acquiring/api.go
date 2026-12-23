@@ -14,6 +14,7 @@ import (
 type API interface {
 	// Merchant.
 	MerchantDetails(ctx context.Context) (*MerchantDetails, error)
+	// Deprecated: see [Client.Employees].
 	Employees(ctx context.Context) ([]Employee, error)
 	PubKey(ctx context.Context) (*ServerKey, error)
 	Submerchants(ctx context.Context) ([]Submerchant, error)
