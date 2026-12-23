@@ -1,10 +1,12 @@
 package relay
 
 import (
+	"bytes"
 	"container/list"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -105,9 +107,13 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // for a token accepted and 1 minute for one refused. It asks the bank at
 // most once per 5 s; a token the bank accepted in the last 24 hours, which
 // the relay remembers in memory by its SHA-256, does not wait for that
-// interval until the bank refuses it. Only 401 and 403 from the bank refuse a token; when
-// the relay may not ask yet, or the bank gives any other answer or none,
-// the request gets 503 BANK_UNAVAILABLE with Retry-After, never 403. After
+// interval until the bank refuses it. Only 401 and 403 from the bank
+// refuse a token, and of the 403 only one with a JSON body or with none:
+// an HTML page, or another body that is not JSON, comes from what stands
+// in front of the bank's API, such as a block of the relay's address, and
+// says nothing about the token. When the relay may not ask yet, or the
+// bank gives any other answer or none, the request gets 503
+// BANK_UNAVAILABLE with Retry-After, never 403. After
 // such an answer the relay does not ask about the same token again for as
 // long as the bank's Retry-After says, from 5 s to 5 minutes. The bank's
 // answer itself is kept in memory for 60 s, for GET /personal/client-info.
@@ -781,19 +787,32 @@ func (c *accountCheck) ask(ctx context.Context, v, want string, report func(erro
 	}
 	req.Header.Set(tokenHeader, v)
 	var body []byte
-	err = c.client.Do(req, &body, http.StatusOK)
+	// APIError has no headers: a hook on a copy of the client, for this
+	// call only, reads the one that is needed.
+	client, html := c.client, false
+	client.ChainResponseHook(func(resp *http.Response, _ error) {
+		html = resp != nil && isHTML(resp.Header)
+	})
+	err = client.Do(req, &body, http.StatusOK)
 	var apiErr *monobank.APIError
 	switch {
 	case err == nil:
 	case errors.As(err, &apiErr):
 		// Only 401 and 403 say the token is not valid. Any other answer (a
 		// 404 from a wrong base URL, a 400, a redirect, 429, 5xx) tells
-		// nothing about the token.
+		// nothing about the token, nor does a 403 with a page: the bank's
+		// edge sends it when it blocks an address. A 403 with no body has
+		// nothing to tell it from a refusal, so it is one.
 		s := apiErr.StatusCode
-		if s == http.StatusUnauthorized || s == http.StatusForbidden {
+		page := s == http.StatusForbidden && (html || !jsonOrEmpty(apiErr.Body))
+		switch {
+		case page:
+			report(errors.New("relay: the bank could not check an account token: HTTP 403 with a page, not an answer of its API"))
+		case s == http.StatusUnauthorized || s == http.StatusForbidden:
 			return checkRefused, nil, 0
+		default:
+			report(fmt.Errorf("relay: the bank could not check an account token: HTTP %d", s))
 		}
-		report(fmt.Errorf("relay: the bank could not check an account token: HTTP %d", s))
 
 		return checkUnavailable, nil, min(max(apiErr.RetryAfter, bankCheckInterval), maxBankWait)
 	default:
@@ -814,4 +833,17 @@ func (c *accountCheck) ask(ctx context.Context, v, want string, report func(erro
 	}
 
 	return checkRefused, nil, 0
+}
+
+// isHTML reports whether h names an HTML body, with any parameters.
+func isHTML(h http.Header) bool {
+	mediaType, _, _ := strings.Cut(h.Get("Content-Type"), ";")
+
+	return strings.EqualFold(strings.TrimSpace(mediaType), "text/html")
+}
+
+// jsonOrEmpty reports whether body may be an answer of the bank's API: it
+// is JSON, or there is none.
+func jsonOrEmpty(body []byte) bool {
+	return len(bytes.TrimSpace(body)) == 0 || json.Valid(body)
 }
