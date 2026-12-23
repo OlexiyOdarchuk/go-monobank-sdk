@@ -88,6 +88,14 @@ func TestCreateInvoice_amountByPaymentType(t *testing.T) {
 		{"unknown/zero", acquiring.PaymentType("future"), 0, true},
 		{"unknown/negative", acquiring.PaymentType("future"), -1, false},
 		{"unknown/positive", acquiring.PaymentType("future"), 1, true},
+
+		// The comparison is exact: a known name in another case, or with
+		// a trailing space, is an unknown type here and gets only the
+		// negative check. This documents current behaviour; the bank
+		// decides what it makes of such a value.
+		{"other case/zero", acquiring.PaymentType("Debit"), 0, true},
+		{"trailing space/zero", acquiring.PaymentType("debit "), 0, true},
+		{"other case/negative", acquiring.PaymentType("Debit"), -1, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
