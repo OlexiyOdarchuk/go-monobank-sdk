@@ -45,7 +45,7 @@ type deleteCall struct {
 
 var singleDeletes = []deleteCall{
 	{"DeleteContact", http.StatusOK, func(ctx context.Context, c *Client) error {
-		return c.DeleteContact(ctx, "c-1")
+		return c.DeleteContact(ctx, testContactID)
 	}},
 	{"DeletePayslips", http.StatusNoContent, func(ctx context.Context, c *Client) error {
 		return c.DeletePayslips(ctx, &DeletePayslipsRequest{Period: "2026-01", Identifications: []string{"1"}})
@@ -109,7 +109,7 @@ func TestDelete_retriedOtherErrorIsKept(t *testing.T) {
 // outcome is unknown rather than given a plain 404 or a success.
 func TestDeleteContactsBatch_retried404IsUnknown(t *testing.T) {
 	c, calls := newRetryingClient(t, http.StatusGatewayTimeout, http.StatusNotFound)
-	err := c.DeleteContactsBatch(context.Background(), []string{"a", "b"})
+	err := c.DeleteContactsBatch(context.Background(), []string{testContactID, testContactID2})
 	assert.ErrorIs(t, err, ErrOutcomeUnknown)
 	assert.ErrorIs(t, err, monobank.ErrNotFound, "the bank's answer is kept")
 	var apiErr *monobank.APIError
@@ -119,7 +119,7 @@ func TestDeleteContactsBatch_retried404IsUnknown(t *testing.T) {
 
 func TestDeleteContactsBatch_first404IsNotFound(t *testing.T) {
 	c, _ := newRetryingClient(t, http.StatusNotFound)
-	err := c.DeleteContactsBatch(context.Background(), []string{"a"})
+	err := c.DeleteContactsBatch(context.Background(), []string{testContactID})
 	assert.ErrorIs(t, err, monobank.ErrNotFound)
 	assert.NotErrorIs(t, err, ErrOutcomeUnknown)
 }
@@ -143,9 +143,9 @@ func TestDeleteContactsBatch_retrySendsBody(t *testing.T) {
 	c := New("t", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
 		monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 
-	require.NoError(t, c.DeleteContactsBatch(context.Background(), []string{"a", "b"}))
+	require.NoError(t, c.DeleteContactsBatch(context.Background(), []string{testContactID, testContactID2}))
 	require.Len(t, bodies, 2)
-	assert.Equal(t, `{"ids":["a","b"]}`, bodies[0])
+	assert.Equal(t, `{"ids":["`+testContactID+`","`+testContactID2+`"]}`, bodies[0])
 	assert.Equal(t, bodies[0], bodies[1])
 }
 
@@ -177,7 +177,9 @@ func TestDelete_single404WithGetBodyReaders(t *testing.T) {
 		}
 	}
 	calls := append(slices.Clone(singleDeletes), deleteCall{"DeleteContactsBatch", http.StatusOK,
-		func(ctx context.Context, c *Client) error { return c.DeleteContactsBatch(ctx, []string{"a"}) }})
+		func(ctx context.Context, c *Client) error {
+			return c.DeleteContactsBatch(ctx, []string{testContactID})
+		}})
 	for _, tc := range calls {
 		for name, opt := range map[string]func(*http.Client) monobank.Option{
 			"hook": func(*http.Client) monobank.Option { return monobank.WithRequestHook(readBody) },
@@ -219,6 +221,6 @@ func TestDelete_retried404WithCallerHook(t *testing.T) {
 		monobank.WithRetry(3, time.Millisecond, time.Millisecond),
 		monobank.WithRequestHook(func(*http.Request) { hookCalls.Add(1) }))
 
-	require.NoError(t, c.DeleteContact(context.Background(), "c-1"))
+	require.NoError(t, c.DeleteContact(context.Background(), testContactID))
 	assert.Equal(t, int32(2), hookCalls.Load(), "the caller's hook still runs on every attempt")
 }

@@ -2,7 +2,12 @@ package corporate
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -223,6 +228,31 @@ func TestRegister_serverSideRulesAreNotChecked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			in := validRegistration()
 			set(in)
+			newRegistrationProbe(t).requireSent(t, in)
+		})
+	}
+}
+
+// Pubkey is not parsed: the spec has the bank answer 400 when it cannot parse
+// the PEM block (the invalid-pubkey example, corporate.json lines 1320-1325),
+// and 500 when the key is not secp256k1 or its structure is damaged (line
+// 1476), and the SDK leaves both to the bank. Whatever bytes the caller gives
+// are sent.
+func TestRegister_pubkeyIsNotParsed(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	require.NoError(t, err)
+
+	for name, pubkey := range map[string][]byte{
+		"text that is not PEM":         []byte("not a key"),
+		"a PEM block of another curve": pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}),
+		"a PEM block with junk inside": pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte{1, 2, 3}}),
+		"a block labeled private key":  pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := validRegistration()
+			in.Pubkey = pubkey
 			newRegistrationProbe(t).requireSent(t, in)
 		})
 	}

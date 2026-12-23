@@ -200,7 +200,12 @@ func checkLogoSize(size, limit int) error {
 //     either).
 //
 // An empty Name or ContactPerson and a malformed Email, which the spec lists
-// as 400 errors too, are left to the bank.
+// as 400 errors too, are left to the bank: the format of Email is not checked.
+//
+// Pubkey is not parsed either, and is sent as given. The spec says the bank
+// answers 400 when it cannot parse the PEM block, and 500 when the key is not
+// secp256k1 or its structure is damaged; either comes back as the usual API
+// error.
 type RegistrationRequest struct {
 	Pubkey        []byte `json:"pubkey"`
 	Name          string `json:"name"`
@@ -254,6 +259,7 @@ type RegistrationStatusResponse struct {
 // [ErrLogoTooLarge], and then a name, description, contactPerson or phone
 // outside the limits listed at [RegistrationRequest] is
 // [ErrInvalidRegistration], in that order; in each case nothing is sent.
+// The key and the email are not checked, see [RegistrationRequest].
 //
 // The bank checks X-Sign with the public key from the body, so
 // [RegistrationRequest].Pubkey has to belong to the private key the

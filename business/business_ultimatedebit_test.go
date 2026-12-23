@@ -21,7 +21,7 @@ func TestPreparePayment_ultimateDebitOmittedWhenUnset(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"pmt-1"}`))
 	})
 
-	_, err := c.PreparePayment(context.Background(), "k", &PaymentRequest{
+	_, err := c.PreparePayment(context.Background(), "key-1", &PaymentRequest{
 		SenderIBAN:  "UA-from",
 		Receiver:    PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
 		Destination: "test payment",
@@ -40,7 +40,7 @@ func TestPreparePayment_sendsUltimateDebit(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"pmt-1"}`))
 	})
 
-	_, err := c.PreparePayment(context.Background(), "k", &PaymentRequest{
+	_, err := c.PreparePayment(context.Background(), "key-1", &PaymentRequest{
 		SenderIBAN:    "UA-from",
 		Receiver:      PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
 		Destination:   "budget",

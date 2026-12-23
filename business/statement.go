@@ -14,9 +14,14 @@ import (
 // (inclusive). A zero to omits the path segment, which the spec
 // describes as "буде підставлено поточний час" (the current time).
 // limit and direction map to the matching query parameters; pass
-// StatementDirection("") for the API default (DOWN). The spec caps
-// limit at [StatementMaxLimit] (default 10); see [StatementDirection]
-// for the order. The API takes both bounds in whole seconds.
+// StatementDirection("") for the API default (DOWN). The spec allows a
+// limit of at most [StatementMaxLimit]: a larger one is refused with
+// [ErrInvalidRequest] before any request is made, and a limit of 0 or
+// less is left out of the request, so the API default (10) applies. A
+// window the URL cannot carry is [ErrInvalidTimeRange], and it is
+// checked first. See [StatementDirection] for the order. The API takes
+// both bounds in whole seconds. [Client.StatementAll] sends a larger page
+// size as [StatementMaxLimit] instead of refusing it.
 //
 // The spec states no maximum window, unlike the 31-day limit of the
 // Personal/Corporate Open API; it is not known whether the server
@@ -37,6 +42,9 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	// which it refuses with 400.
 	if !to.IsZero() && to.Unix() <= from.Unix() {
 		return nil, fmt.Errorf("%w: to must be at least a second after from", ErrInvalidTimeRange)
+	}
+	if limit > StatementMaxLimit {
+		return nil, fmt.Errorf("%w: limit must be at most %d", ErrInvalidRequest, StatementMaxLimit)
 	}
 
 	uri := "/ext/v1/statement/" + url.PathEscape(account) + "/" + strconv.FormatInt(from.Unix(), 10)

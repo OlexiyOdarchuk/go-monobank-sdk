@@ -28,26 +28,33 @@ func TestSearchContacts(t *testing.T) {
 	assert.Equal(t, "Петренко П.", out.Contacts[0].FullName)
 }
 
+// Contact ids in the format the spec gives them (format uuid); the contacts
+// calls refuse any other.
+const (
+	testContactID  = "123e4567-e89b-12d3-a456-426614174000"
+	testContactID2 = "223e4567-e89b-12d3-a456-426614174000"
+)
+
 func TestContactByID(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/ext/v1/salary-contacts/abc-123", r.URL.Path)
-		_, _ = w.Write([]byte(`{"id":"abc-123","fullName":"X","iban":"UA1","documentType":"ID_CARD"}`))
+		assert.Equal(t, "/ext/v1/salary-contacts/"+testContactID, r.URL.Path)
+		_, _ = w.Write([]byte(`{"id":"` + testContactID + `","fullName":"X","iban":"UA1","documentType":"ID_CARD"}`))
 	})
 
-	out, err := c.ContactByID(context.Background(), "abc-123")
+	out, err := c.ContactByID(context.Background(), testContactID)
 	require.NoError(t, err)
-	assert.Equal(t, "abc-123", out.ID)
+	assert.Equal(t, testContactID, out.ID)
 	assert.Equal(t, IDCard, out.DocumentType)
 }
 
 func TestDeleteContact(t *testing.T) {
 	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodDelete, r.Method)
-		assert.Equal(t, "/ext/v1/salary-contacts/abc-123", r.URL.Path)
+		assert.Equal(t, "/ext/v1/salary-contacts/"+testContactID, r.URL.Path)
 		_, _ = w.Write([]byte(`{}`))
 	})
 
-	require.NoError(t, c.DeleteContact(context.Background(), "abc-123"))
+	require.NoError(t, c.DeleteContact(context.Background(), testContactID))
 }
 
 // --- accounts: single by IBAN ---
