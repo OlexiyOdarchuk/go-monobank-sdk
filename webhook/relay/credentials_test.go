@@ -715,6 +715,48 @@ func TestClientAddress(t *testing.T) {
 	}
 }
 
+func TestClientAddressWithIPv4MappedTrustedProxy(t *testing.T) {
+	r, err := New(Options{AnyAccount: true, API: &APIOptions{
+		IngressURL:     "https://relay.example/hook",
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("::ffff:10.0.0.0/104")},
+	}})
+	require.NoError(t, err)
+
+	req, err := http.NewRequest(http.MethodGet, "/", nil)
+	require.NoError(t, err)
+	req.RemoteAddr = "10.0.0.5:5000"
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+
+	addr, _, ok := r.api.clientAddr(req)
+	require.True(t, ok)
+	assert.Equal(t, "203.0.113.9", addr.String())
+}
+
+func TestNewNormalizesIPv4MappedTrustedProxies(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"mapped /96", "::ffff:0:0/96", "0.0.0.0/0"},
+		{"mapped /104", "::ffff:10.0.0.0/104", "10.0.0.0/8"},
+		{"mapped with host bits", "::ffff:10.1.2.3/104", "10.0.0.0/8"},
+		{"mapped /128", "::ffff:10.1.2.3/128", "10.1.2.3/32"},
+		{"unmapped IPv6", "2001:db8::/32", "2001:db8::/32"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := netip.MustParsePrefix(tt.in)
+			r, err := New(Options{AnyAccount: true, API: &APIOptions{
+				IngressURL: "https://relay.example/hook", TrustedProxies: []netip.Prefix{p},
+			}})
+			require.NoError(t, err)
+			require.Len(t, r.api.trustedProxies, 1)
+			assert.Equal(t, tt.want, r.api.trustedProxies[0].String())
+		})
+	}
+}
+
 func TestNewChecksAPIOptions(t *testing.T) {
 	tests := []struct {
 		name string
@@ -726,6 +768,7 @@ func TestNewChecksAPIOptions(t *testing.T) {
 		{"admin secret in the key form", APIOptions{IngressURL: "https://r.example/h", AdminSecret: NewSecret(sampleKey)}},
 		{"account check without client id", APIOptions{IngressURL: "https://r.example/h", AccountCheck: &AccountCheck{}}},
 		{"invalid proxy", APIOptions{IngressURL: "https://r.example/h", TrustedProxies: []netip.Prefix{{}}}},
+		{"mapped proxy shorter than /96", APIOptions{IngressURL: "https://r.example/h", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("::ffff:0:0/95")}}},
 		{"negative MaxKeys", APIOptions{IngressURL: "https://r.example/h", MaxKeys: -1}},
 	}
 	for _, tt := range tests {

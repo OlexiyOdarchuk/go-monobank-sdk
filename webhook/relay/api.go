@@ -91,6 +91,12 @@ type APIOptions struct {
 	// counter. A hop in X-Forwarded-For may carry a port; a hop that is
 	// not an address (such as "unknown") is counted per proxy that sent
 	// it, apart from every other client.
+	//
+	// An IPv4-mapped prefix means the IPv4 prefix it holds:
+	// ::ffff:10.0.0.0/104 is 10.0.0.0/8, and ::ffff:0:0/96 is 0.0.0.0/0,
+	// every IPv4 address. [New] refuses a mapped prefix shorter than /96.
+	// List only your own proxies: the X-Forwarded-For of every address in
+	// these prefixes is believed.
 	TrustedProxies []netip.Prefix
 
 	// AllowPrivateTargets lets the account and the admin register
@@ -250,6 +256,12 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 	for i, p := range o.TrustedProxies {
 		if !p.IsValid() {
 			return nil, fmt.Errorf("%w: TrustedProxies[%d] is not a valid prefix", ErrInvalidAPIOptions, i)
+		}
+		if p.Addr().Is4In6() {
+			if p.Bits() < 96 {
+				return nil, fmt.Errorf("%w: TrustedProxies[%d] is a mapped prefix shorter than /96", ErrInvalidAPIOptions, i)
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 		}
 		a.trustedProxies = append(a.trustedProxies, p.Masked())
 	}
