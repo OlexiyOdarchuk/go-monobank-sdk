@@ -45,7 +45,7 @@ func Is(ctx context.Context) bool {
 // DisableReplay makes net/http's transport put req on the wire at most
 // once. Call it just before the request is sent, on a marked request or
 // on a POST or PATCH with a body that the retry rules do not allow to
-// repeat; [Guard] is for one without a body.
+// repeat; [Guard] is for one without a body and without a key.
 //
 // Below the root client's retry loop, http.Transport has a retry of its
 // own: when a reused keep-alive connection fails before the first byte
@@ -71,9 +71,8 @@ func Is(ctx context.Context) bool {
 // of the caller's may add an Idempotency-Key after this runs. On
 // HTTP/1.1, for the first four, the transport reads one byte of such a
 // body, sees EOF and sends the request without a body, byte for byte as
-// with http.NoBody. If the process is frozen for more
-// than 200 ms at that moment, the transport gives up waiting for the
-// byte and sends the GET with an empty chunked body, which the real API
+// with http.NoBody. If the process is frozen for more than 200 ms at that
+// moment, the transport gives up waiting for the byte and sends the GET with an empty chunked body, which the real API
 // accepts. HTTP/2 sends an empty DATA frame that ends the stream.
 //
 // A body-less POST or PATCH looks different on the wire once sealed. On
@@ -81,7 +80,9 @@ func Is(ctx context.Context) bool {
 // Content-Length: 0, on HTTP/2 without content-length: 0 and with the
 // empty DATA frame. net/http gives no way to keep the zero length: it
 // writes one only for a nil body or http.NoBody, and those are what the
-// HTTP/2 transport repeats. The client uses [Guard] for an unmarked one.
+// HTTP/2 transport repeats. The client uses [Guard] for one
+// without an idempotency key, marked or not, so only a marked one with a
+// key is sealed.
 //
 // Other body-less methods are left alone: the SDK sends no body-less
 // PUT, and TRACE must not carry a body at all. The mark alone does not

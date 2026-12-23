@@ -88,8 +88,8 @@ request for an endpoint that is not safe to repeat (`internal/noretry`), and `Cl
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
 `Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
 `GET` again by itself when a reused connection breaks before the first byte of the
-response, so a body-less marked `GET`, `HEAD`, `OPTIONS`, `DELETE`, `POST` or `PATCH` gets
-an empty body it cannot reopen; one with a body only loses `GetBody` (`noretry.DisableReplay`). The cost is
+response, so a body-less marked `GET`, `HEAD`, `OPTIONS` or `DELETE` gets an empty body it
+cannot reopen; one with a body only loses `GetBody` (`noretry.DisableReplay`). The cost is
 on HTTP/2, which the default client speaks to the real API: there Go repeats only what
 the protocol says the server did not process (a refused stream, a `GOAWAY`), and a marked
 request now gets an error instead; the repeat that Go 1.26 makes after a `PROTOCOL_ERROR`
@@ -109,9 +109,11 @@ The rule for `POST` and `PATCH` holds below the client too: one that has no
 `Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
 by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
 cost; `installment`, which has no retries and no idempotency key, does this for each request
-it sends. Without a body it goes through `noretry.Guard`, which leaves the request on the
-wire as it is and stops a second HTTP/2 attempt through `net/http/httptrace`. The clients of
-`jar` and `webhook/relay` are outside this rule.
+it sends. Without a body it goes through `noretry.Guard`, marked or not, which leaves the
+request on the wire as it is and stops a second HTTP/2 attempt through
+`net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
+caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
+clients of `jar` and `webhook/relay` are outside this rule.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
