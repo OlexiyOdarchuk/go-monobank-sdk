@@ -41,6 +41,9 @@ type fakeBank struct {
 	unreached  atomic.Bool
 	// page, when set, is the whole answer to every call.
 	page atomic.Pointer[bankPage]
+	// hold, when set, runs before every answer; its error ends the call.
+	// Set it before the relay is used.
+	hold func(ctx context.Context) error
 }
 
 // bankPage is an answer with a body and a Content-Type of its own; an
@@ -52,6 +55,11 @@ type bankPage struct {
 
 func (b *fakeBank) RoundTrip(req *http.Request) (*http.Response, error) {
 	b.calls.Add(1)
+	if b.hold != nil {
+		if err := b.hold(req.Context()); err != nil {
+			return nil, err
+		}
+	}
 	if b.unreached.Load() {
 		return nil, errors.New("connection refused")
 	}
@@ -803,36 +811,6 @@ func TestAPIOptionsMaskSecrets(t *testing.T) {
 		assert.NotContains(t, out, ownerID)
 		assert.NotContains(t, out, "/var/lib")
 	}
-}
-
-// The bank-check client must not outlive a cancelled request.
-func TestAccountCheckFollowsTheRequestContext(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		block := make(chan struct{})
-		rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			select {
-			case <-req.Context().Done():
-				return nil, req.Context().Err()
-			case <-block:
-				return answer(http.StatusOK, `{"clientId":"`+ownerID+`"}`, nil), nil
-			}
-		})
-		r, err := New(Options{AnyAccount: true, API: &APIOptions{
-			IngressURL: "https://relay.example/hook",
-			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
-				monobank.WithHTTPClient(&http.Client{Transport: rt}),
-			}},
-		}})
-		require.NoError(t, err)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "/relay/v1/whoami", nil)
-		req.Header.Set("X-Token", ownerToken)
-		rec := newRecorder()
-		r.APIHandler().ServeHTTP(rec, req)
-		assert.Equal(t, http.StatusServiceUnavailable, rec.status)
-		close(block)
-	})
 }
 
 // An answer the bank could not give holds only until the relay may ask

@@ -43,7 +43,8 @@ const (
 	// nobody holds cannot make the relay call the bank often. A token the
 	// bank accepted lately does not wait for it (knownFor).
 	bankCheckInterval = 5 * time.Second
-	// bankCheckTimeout bounds one call; the caller waits for it.
+	// bankCheckTimeout bounds one call; the caller waits for it, also when
+	// its own client has gone.
 	bankCheckTimeout = 5 * time.Second
 	// acceptedFor and refusedFor are how long the answer about a token is
 	// kept, by the token's SHA-256.
@@ -129,6 +130,13 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // no answer about it is kept and no wait above applies. A request that may
 // not ask yet gets its 503 without a call. The bank's answer itself is kept
 // in memory for 60 s, for GET /personal/client-info.
+//
+// A client that goes away while the bank is being asked does not end the
+// call, which takes at most 5 s: its answer is kept and reported to OnError
+// as any other. The client's own request is not served if the token was
+// accepted after the request's context ended; net/http ends it on a
+// disconnect only once the request's body has been read. A request whose
+// context ends before the call starts none.
 //
 // A value that cannot be a monobank token, longer than 128 bytes or with a
 // character other than A-Z a-z 0-9 - _ . ~ + / =, is refused (403) without
@@ -676,11 +684,21 @@ func (c *accountCheck) checkOnce(ctx context.Context, v string, profile bool) (e
 	if !ok {
 		return unavailable, c.orPause(bankCheckInterval, time.Now()), problem
 	}
+	if ctx.Err() != nil {
+		// The client went away before the call, which does not follow ctx:
+		// do not start it for nobody.
+		return unavailable, c.orPause(bankCheckInterval, time.Now()), nil
+	}
 	if wait := c.reserve(digest, time.Now()); wait > 0 {
 		return unavailable, wait, nil
 	}
 	e.outcome, e.profile, wait, problem = c.ask(ctx, v, want)
 	c.store(digest, e, wait, time.Now())
+	if e.outcome == checkAccepted && ctx.Err() != nil {
+		// The answer is kept for the next check, but a request nobody waits
+		// for any more is not served: it may be for a change.
+		e, wait = unavailable, bankCheckInterval
+	}
 	if e.outcome == checkUnavailable {
 		wait = c.orPause(wait, time.Now())
 	}
@@ -873,11 +891,13 @@ func (c *accountCheck) accountID(ctx context.Context) (id string, ok bool, probl
 
 // ask calls the bank's client-info with v as the token, and accepts it
 // when the answer's clientId is want; it then returns the answer too.
-// problem is what the caller is to report, if anything.
+// problem is what the caller is to report, if anything. The end of ctx does
+// not end the call, only bankCheckTimeout does: the answer, and how long to
+// wait after it, count for the later checks too.
 func (c *accountCheck) ask(ctx context.Context, v, want string) (
 	outcome checkOutcome, profile []byte, wait time.Duration, problem error,
 ) {
-	ctx, cancel := context.WithTimeout(noretry.With(ctx), bankCheckTimeout)
+	ctx, cancel := context.WithTimeout(noretry.With(context.WithoutCancel(ctx)), bankCheckTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {

@@ -464,7 +464,14 @@ as usual. This pause is one value for the whole relay; it counts no failed crede
 leaves the 24-hour memory as it is. Another block page starts it again, and of two that
 overlap the later end counts. No `503 BANK_UNAVAILABLE` counts as a failed credential.
 Bank calls are bounded by the relay-wide interval for tokens not remembered, and by the
-answer kept and the per-token lock for the others. A 403 with no body refuses. Request bodies are
+answer kept and the per-token lock for the others. A bank call in progress does not end
+when the client that asked goes away, only at its own 5 s timeout, so its answer and the
+wait it implies are kept either way; a request whose context has ended by then is not
+served. The wait for
+the per-token lock does end with the client, and a client gone before the call starts none.
+The call runs on the goroutine of the request, so `http.Server.Shutdown` may wait for it, and
+`Relay.Shutdown` does not; an answer that comes after `Relay.Shutdown` is not kept.
+A 403 with no body refuses. Request bodies are
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
 filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,
