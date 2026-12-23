@@ -510,7 +510,8 @@ func TestWebhookVerify_errorsHoldNoValues(t *testing.T) {
 //   - the loop over the candidates calls the constant-time function, and never
 //     inside an if, a switch, && or ||, so no candidate goes without it;
 //   - the token loop also calls sha256.Sum256, to compare equal lengths;
-//   - the loop has no return, break, continue or goto;
+//   - the loop is a range over the candidates, not a for with a condition,
+//     and has no return, break, continue or goto;
 //   - == and != are used only on match after the loop, and != also against "".
 //
 // It does not look into the functions these two call.
@@ -561,6 +562,9 @@ func checkConstantTime(t *testing.T, fn *ast.FuncDecl, calls []string) {
 		}
 		path = append(path, n)
 		switch n := n.(type) {
+		case *ast.ForStmt:
+			// Its condition could end the loop at a match.
+			t.Errorf("%s: a for loop with a condition, want range", name)
 		case *ast.ReturnStmt, *ast.BranchStmt:
 			if inLoop {
 				t.Errorf("%s: %T inside the loop", name, n)

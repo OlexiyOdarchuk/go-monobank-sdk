@@ -938,6 +938,16 @@
   бути кілька на час заміни. Дедуплікація увімкнена, типово в пам'яті на 10 000 ключів; для
   спільного сховища є `DedupContext` і `DedupClaim`. Причини відмов: `ErrWebhookToken`,
   `ErrWebhookHeader`, `ErrWebhookVersion`, `ErrWebhookBadSignature`, `ErrWebhookStale`.
+- **`business.NewTokenHandler` (#296)**: готовий токен-ендпоінт (`TokenURL`) для платіжних
+  вебхуків corp-api. `TokenHandler` перевіряє `client_id` і `client_secret` банку та видає
+  токен на 10 хвилин, а його метод `Tokens` передається в `WebhookHandlerOptions.Tokens`.
+  Токени обчислюються з `TokenSecret`, а не зберігаються: вони чинні після перезапуску і в
+  усіх екземплярів із тим самим секретом. `TokenSecret` має бути не коротший за 32 байти; на
+  час заміни секрету в `TokenHandlerOptions.Credentials` (`TokenCredentials`) може бути
+  кілька пар; у логах, `fmt` і `json.Marshal` їхні поля замасковані.
+  Помилки: `ErrInvalidTokenHandler`, `ErrTokenRequest`, `ErrTokenCredentials`.
+- **`monobanktest.BusinessTokenRequest` (#296)** будує запит до токен-ендпоінта так, як його
+  надсилає банк.
 - **`monobanktest.BusinessWebhookSigner` (#276)** підписує тестові запити так, як платіжний
   вебхук corp-api.
 - **`business.Client.SaveWebhook(ctx, in)` (#164)** створює або замінює налаштування

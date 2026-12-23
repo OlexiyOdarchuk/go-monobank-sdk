@@ -33,7 +33,9 @@
 //
 // The package also receives the payment webhooks that [Client.SaveWebhook]
 // registers: [NewWebhookHandler] verifies each delivery and reads the event,
-// see [WebhookHandler]. That is a receiver, not one of the operations above.
+// see [WebhookHandler]. [NewTokenHandler] serves the token endpoint those
+// webhooks need, see [TokenHandler]. These are handlers for the application's
+// own server, not operations of the list above.
 //
 // Idempotency: mutating endpoints with Idempotency-Key
 // (PreparePayment, CreateSalaryRegistry, SubmitSalaryRegistryBatch)

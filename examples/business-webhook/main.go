@@ -1,26 +1,28 @@
 // Command business-webhook receives the payment webhooks of corp-api
 // (corp-api.monobank.ua, the API for legal entities) and logs one line for
-// each payment event. It uses business.WebhookHandler, which checks the access
-// token and the signature of every delivery and reads the event.
+// each payment event. It serves the two addresses the bank calls:
+// business.TokenHandler issues the access tokens, and business.WebhookHandler
+// checks the token and the signature of every delivery and reads the event.
 //
-// It only receives: it does not register the webhook with the bank. The bank
-// calls the application's token endpoint while Client.SaveWebhook runs and may
-// deliver events right after it, so serve the token endpoint and this
-// receiver first, then call SaveWebhook with the same signing secret.
+// It does not register the webhook with the bank. The bank calls the token
+// endpoint while Client.SaveWebhook runs and may deliver events right after
+// it, so start this program first, then call SaveWebhook with the same login
+// and secrets.
 //
 // Usage:
 //
-//	MONO_BUSINESS_SIGNING_SECRET=xxx MONO_BUSINESS_WEBHOOK_TOKEN=yyy \
-//		go run ./examples/business-webhook
+//	MONO_BUSINESS_WEBHOOK_LOGIN=xxx MONO_BUSINESS_TOKEN_SECRET=yyy \
+//		MONO_BUSINESS_SIGNING_SECRET=zzz go run ./examples/business-webhook
 //
-// MONO_BUSINESS_SIGNING_SECRET is the SigningSecret given to SaveWebhook,
-// exactly the same text. MONO_BUSINESS_WEBHOOK_TOKEN is the access token that
-// the application's token endpoint issued to the bank.
+// The three are the Login, TokenSecret and SigningSecret given to
+// SaveWebhook, exactly the same text. The two secrets differ, and
+// MONO_BUSINESS_TOKEN_SECRET is at least 32 bytes long.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -42,22 +44,25 @@ func run() error {
 	if signingSecret == "" {
 		return errors.New("MONO_BUSINESS_SIGNING_SECRET env var is required: the signing secret given to SaveWebhook")
 	}
-	accessToken := os.Getenv("MONO_BUSINESS_WEBHOOK_TOKEN")
-	if accessToken == "" {
-		return errors.New("MONO_BUSINESS_WEBHOOK_TOKEN env var is required: the access token the application issued to the bank")
+	// The token endpoint: the TokenURL given to SaveWebhook. It keeps no
+	// tokens but computes them from the secret, so a restart or a second
+	// instance with the same secret accepts the tokens already issued. A
+	// missing or short secret is refused here.
+	tokens, err := business.NewTokenHandler(business.TokenHandlerOptions{
+		Credentials: []business.TokenCredentials{{
+			Login:       os.Getenv("MONO_BUSINESS_WEBHOOK_LOGIN"),
+			TokenSecret: os.Getenv("MONO_BUSINESS_TOKEN_SECRET"),
+		}},
+		OnError: func(err error) { log.Printf("business token endpoint: %v", err) },
+	})
+	if err != nil {
+		return fmt.Errorf("MONO_BUSINESS_WEBHOOK_LOGIN and MONO_BUSINESS_TOKEN_SECRET env vars: %w", err)
 	}
 
 	h, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
 		SigningSecrets: []string{signingSecret},
-		// The application serves its own token endpoint (the TokenURL given
-		// to SaveWebhook) and returns here every token it issued that has
-		// not expired yet. A fixed list stands in for that store: it works
-		// only while the token endpoint keeps issuing this same token. A
-		// delivery with any other token is answered 401, and the bank does
-		// not repeat it. Tokens runs for every delivery, so keep it fast.
-		Tokens: func(context.Context) ([]string, error) {
-			return []string{accessToken}, nil
-		},
+		// The tokens the token endpoint issued that are still in force.
+		Tokens: tokens.Tokens,
 		// The bank waits 15 s for the whole response and does not repeat
 		// an event after a 200. So put the work in a queue or a database
 		// and return nil once the event is safe there. The handler answers
@@ -103,8 +108,9 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("/webhooks/monobank-business/token", tokens)
 	mux.Handle("/webhooks/monobank-business", h)
-	// The handler sets no deadline for reading a request, so set
+	// The handlers set no deadline for reading a request, so set
 	// ReadHeaderTimeout and ReadTimeout here.
 	srv := &http.Server{
 		Addr:              ":8080",

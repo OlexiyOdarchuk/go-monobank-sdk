@@ -82,15 +82,23 @@ func TestInvoiceDelivery(t *testing.T) {
 }
 ```
 
-Business (corp-api) payment webhooks need more setup. Your application serves its own
-token endpoint and gives the handler, through `Tokens`, every access token it issued that
-has not expired. The bank calls that endpoint while `business.Client.SaveWebhook` runs, so
-the order is: serve the token endpoint, serve the receiver, then call
-`business.Client.SaveWebhook` with the same signing secret. In the statement `amount` is an
-integer in kopiykas with a sign. In the webhook it is a decimal in hryvnias, and the event's
-`Type` tells the direction: convert with `business.WebhookPayment.AmountMoney`, never a float.
-Count money as received only for an incoming payment with status `DONE` that is not a
-reversal.
+Business (corp-api) payment webhooks need two addresses. `business.NewTokenHandler` serves
+the token endpoint: it checks the login and the token secret the bank sends and issues an
+access token for 10 minutes. `business.NewWebhookHandler` receives the events; set its
+`Tokens` to `business.TokenHandler.Tokens` of the first handler. The tokens are computed from
+the token secret and not stored, so instances with the same secret accept each other's
+tokens, also after a restart. The token secret has to be at least 32 bytes long. The bank
+calls the token endpoint while `business.Client.SaveWebhook` runs, so the order is: serve
+both handlers, then call `business.Client.SaveWebhook` with the same login and secrets. To
+replace the token secret, list the new and the old pair in `Credentials`, call
+`business.Client.SaveWebhook`, and remove the old pair 12 minutes later or more. An
+application with its own token endpoint returns from `Tokens` every access token it issued
+that has not expired.
+
+In the statement `amount` is an integer in kopiykas with a sign. In the webhook it is a
+decimal in hryvnias, and the event's `Type` tells the direction: convert with
+`business.WebhookPayment.AmountMoney`, never a float. Count money as received only for an
+incoming payment with status `DONE` that is not a reversal.
 
 Delivery is at least once. The default deduper is in memory and a restart clears it, so make
 the work for an event safe to run twice and set a deduper that lasts in production; with
@@ -100,8 +108,9 @@ error, a 3xx, 408, 429 or 5xx; any other 4xx is final. The bank promises neither
 nor the number of attempts. A signed event the SDK cannot read goes to `OnUnparsed` with its body: store
 it, because the bank does not repeat it after a 200.
 
-This test sends the same payment twice, the second time under new delivery ids as a retry
-would. Both deliveries get a successful response, and `OnEvent` runs once.
+This test gets a token as the bank does and sends the same payment twice, the second time
+under new delivery ids as a retry would. Both deliveries get a successful response, and
+`OnEvent` runs once.
 
 <!-- example: business_webhook -->
 ```go
@@ -109,6 +118,7 @@ package skill_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
@@ -117,13 +127,17 @@ import (
 )
 
 func TestBusinessPaymentDelivery(t *testing.T) {
-	signer := monobanktest.NewBusinessWebhookSigner(t, "signing-secret", "access-token")
+	const login, tokenSecret = "client-id", "at-least-32-random-bytes-as-text"
+	tokens, err := business.NewTokenHandler(business.TokenHandlerOptions{
+		Credentials: []business.TokenCredentials{{Login: login, TokenSecret: tokenSecret}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	handler, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
 		SigningSecrets: []string{"signing-secret"},
-		Tokens: func(context.Context) ([]string, error) {
-			return []string{"access-token"}, nil
-		},
+		Tokens:         tokens.Tokens,
 		OnEvent: func(_ context.Context, e *business.WebhookEvent) error {
 			// The webhook amount is a decimal in hryvnias; the statement has
 			// kopiykas. AmountMoney converts without a float.
@@ -147,6 +161,18 @@ func TestBusinessPaymentDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// The bank first asks the token endpoint for an access token.
+	rec := httptest.NewRecorder()
+	tokens.ServeHTTP(rec, monobanktest.BusinessTokenRequest(t, "/token", login, tokenSecret))
+	var issued struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil || rec.Code != 200 {
+		t.Fatalf("token endpoint: status %d, %v", rec.Code, err)
+	}
+
+	signer := monobanktest.NewBusinessWebhookSigner(t, "signing-secret", issued.AccessToken)
 	body := []byte(`{"payment":{"id":"payment_123","time":1789043696,` +
 		`"amount":1500.00,"currencyCode":"UAH","reverse":false,"status":"DONE"}}`)
 	for range 2 {

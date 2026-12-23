@@ -26,6 +26,8 @@ var ErrInvalidWebhook = errors.New("business: invalid webhook settings")
 // from TokenSecret. The bank recommends at least 32 random bytes.
 // Encode random bytes as text (for example, base64) and use that
 // same text as the secret on both sides. All fields must be UTF-8.
+// [TokenHandler] serves TokenURL and takes a TokenSecret of at least
+// 32 bytes; [WebhookHandler] serves HookURL.
 type WebhookRequest struct {
 	Login         string `json:"login"`
 	TokenSecret   string `json:"tokenSecret"`
