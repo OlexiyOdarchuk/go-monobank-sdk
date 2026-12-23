@@ -168,6 +168,11 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 	case opaqueNode:
 		return Mismatch{}, false
 	default:
+		// The structs that hold these fields read null as unset, even where
+		// the field's own type (epoch.Seconds) would refuse it.
+		if firstByte(raw) == 'n' {
+			return Mismatch{}, false
+		}
 		if n.quoted && decodesQuoted(raw, n.typ) || !n.quoted && decodes(raw, n.typ) {
 			return Mismatch{}, false
 		}

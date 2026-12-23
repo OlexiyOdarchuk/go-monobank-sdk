@@ -32,7 +32,7 @@ internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals the webhook.Relay interface to this module      -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
-internal/webhookurl    checks the address given to SetWebHook                -
+internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -115,7 +115,9 @@ window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a
 an order the corporate spec says not to rely on, so a full page moves `to` to its oldest
 row by `time`, and repeats of that one second are dropped by id. When a full page lies
 within one second, the rest of that second cannot be fetched, and the drain stops with
-`bank.ErrStatementOverflow` rather than lose rows without saying so. An open-ended `to` is
+`bank.ErrStatementOverflow` rather than lose rows without saying so. A row without a time
+(`time` missing or `null`, read as the zero time) cannot be placed in the window, so it
+stops the drain with an error too. An open-ended `to` is
 fixed when a call, or each range over an iterator, starts. The `personal` helpers also
 wait between their own requests, because the bank allows one statement call a minute.
 
@@ -164,6 +166,13 @@ wait between their own requests, because the bank allows one statement call a mi
 they send it (`internal/webhookurl`): an empty one is sent as is, any other has to be
 https, or http on loopback, without userinfo or a fragment. A refusal is a sentinel error
 whose text does not contain the address, because its path may hold a secret.
+
+`business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but
+stricter, as corp-api asks: both are required and https only, loopback included. It also
+refuses a `Login` or secret that is empty or not UTF-8 (`encoding/json` would replace the
+bad bytes and register a different secret) and a `SigningSecret` equal to `TokenSecret`.
+Every local refusal matches `business.ErrInvalidWebhook` and names the field and the rule
+(for example `TokenURL: the scheme must be https`), never the value.
 
 Each API signs differently, so each verifier lives with its API:
 
@@ -323,6 +332,42 @@ body's SHA-256 for an event without an id; in memory and optionally in a
 `ContextDeduper`), serialized per key with `internal/keylock`, and queues the event. A
 repeat of an event already queued, such as the bank's redelivery after a failed
 `OnEvent`, is not queued again.
+
+`relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
+host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
+and is recognized in a fixed order: a relay key (`mrk_` + 10-character id + `_` + 43
+characters, parsed by position; stored as its SHA-256), the admin secret (kept as its
+SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank's
+client-info with it, at most once per 5 s for the whole relay, and caches the answer by the
+token's SHA-256; a token the bank accepted in the last 24 hours, remembered in memory by
+its SHA-256, at most 1024 of them, does not wait for the 5 s). Digests are compared in
+constant time. Failed credentials are counted
+per client address before the credential is looked at, and an attempt counts while it is
+checked, so parallel attempts cannot pass the limit together. From a limited address only a
+valid relay key is accepted, checked in memory and not counted. The limiter holds only
+clients with failures in the last minute or an attempt in progress, in the order of their
+last failure, so a full table (10 000) forgets the oldest without a scan. The address is
+`RemoteAddr`, or from `X-Forwarded-For` only behind `TrustedProxies` (a hop may carry a
+port; a hop that is not an address is counted per proxy). The account check takes the
+expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
+account token while the two disagree; only the bank's 401 and 403 refuse a token, and
+any other answer holds back checks of that token alone for the bank's `Retry-After` (5 s to
+5 minutes). Request bodies are
+read with one `json.Decoder` token pass at the top level and the filter re-read from its
+exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
+filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,
+`Sync`, rename, directory sync). Changes of the keys are made one at a time, the write
+included, under a lock that key checks do not take, so a slow disk holds up only other
+changes. A new or changed key is put in memory once the file has it; a revocation is in
+memory at once and is undone if it cannot be saved. Errors that do not undo a change are
+reported after that lock is released, so `OnError` may change keys. An expired key is treated as revoked: dropped at the next change and at
+load. The rules for
+target addresses are in `address.go`; targets registered over HTTP use them: IPv4 outside
+the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:db8::/32`
+and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
+address they carry, IP literals in canonical form, and a dialer that resolves and checks
+on every connection. The table of answers and error codes is in the package
+documentation ("HTTP API"). The API starts no goroutines.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
