@@ -40,12 +40,17 @@ var (
 // 32 bytes each.
 const rawSignatureLen = 64
 
-// VerifyBankSignature checks a request the bank sent to you: an event
-// on the corporate webhook ([Client.SetWebHook]) or a monoKEP callback
-// ([SignatureCreateRequest.CallbackURL]). keyID and xSign are the
-// request's X-Key-Id and X-Sign headers, body is the request body
-// exactly as received, and key is the bank key from GET /bank/sync
+// VerifyBankSignature checks an event the bank sent to your corporate
+// webhook ([Client.SetWebHook]). keyID and xSign are the request's
+// X-Key-Id and X-Sign headers, body is the request body exactly as
+// received, and key is the bank key from GET /bank/sync
 // ([bank.Client.ServerKey]).
+//
+// The spec describes these headers for webhook events. It does not say
+// whether the request to a monoKEP callbackUrl
+// ([SignatureCreateRequest.CallbackURL]) carries them; the function
+// checks whatever body and headers it is given and says nothing about
+// that callback.
 //
 // It follows the steps the corporate spec (v261113) gives under GET
 // /bank/sync: X-Key-Id must equal the key's serverKeyId, and X-Sign is
@@ -121,22 +126,21 @@ type BankRequestOptions struct {
 	// the handler answer 500, so the bank delivers it again; nil answers
 	// 200.
 	//
-	// Tell a webhook event from a monoKEP callback by the body, not by
-	// the URL it came to: an event has "type" and "data", a callback
-	// has "requestId" and "documents". The signature proves only that
-	// the bank sent the body, so give the bank an address that cannot be
-	// guessed, with a random segment in the path. Act on a callback only
-	// if its requestId is one you got from [Client.SignatureCreate]. To
-	// receive the events of some accounts only, set Accounts; when an
-	// event should trigger something of its own, check what that
-	// depends on.
+	// The spec describes the signature for webhook events: a body with
+	// "type" and "data". It does not say that a monoKEP callback (a body
+	// with "requestId" and "documents") is signed, so the handler is for
+	// webhook events; take a callback on your own endpoint and confirm
+	// the state with [Client.SignatureStatus]. The signature proves only
+	// that the bank sent the body, so give the bank an address that
+	// cannot be guessed, with a random segment in the path. To receive
+	// the events of some accounts only, set Accounts; when an event
+	// should trigger something of its own, check what that depends on.
 	//
 	// Deduplicate before acting. The spec gives a webhook event 5 s to
 	// be answered with 200 and retries it right away, after 60 s and
 	// after 600 s, and the same operation can arrive more than once
 	// (retries, several active requests of a client): key an event on
-	// statementItem.id, and a callback on requestId with the status of
-	// each document. Use a persistent store (Redis, SQL): an in-memory
+	// statementItem.id. Use a persistent store (Redis, SQL): an in-memory
 	// one loses its state on restart, and the body carries no freshness
 	// token, so a validly signed body intercepted once can be sent again
 	// after the restart and pass. Hand slow work off to a queue.
@@ -174,8 +178,8 @@ type BankRequestOptions struct {
 	// and only from a body with "type": "StatementItem", the event the
 	// spec describes. Such an event on another account, or without
 	// data.account, is answered 200 without OnRequest and passed to
-	// OnOtherAccount. Other bodies, monoKEP callbacks and event types the
-	// SDK does not know among them, reach OnRequest as without Accounts.
+	// OnOtherAccount. Other bodies, and event types the SDK does not
+	// know, reach OnRequest as without Accounts.
 	Accounts []string
 
 	// OnOtherAccount is optional. It receives the bodies of events that
@@ -227,10 +231,14 @@ var (
 	ErrInvalidAccounts = errors.New("corporate: BankRequestOptions.Accounts: want nil or a list of non-empty ids")
 )
 
-// BankRequestHandler is an http.Handler for the requests the bank
-// signs and sends to you: corporate webhook events and monoKEP
-// callbacks. One handler serves both, on one URL or several; tell them
-// apart by the body, as [BankRequestOptions.OnRequest] says.
+// BankRequestHandler is an http.Handler for the webhook events the bank
+// signs and sends to your corporate webhook (X-Key-Id and X-Sign).
+//
+// It does not serve a monoKEP callback ([SignatureCreateRequest.CallbackURL]):
+// the spec (v261113) does not say that request is signed, and does not
+// say it is unsigned, and the handler answers a request without X-Sign
+// with 401. Take that callback on your own endpoint, treat it as a hint
+// and confirm the state with [Client.SignatureStatus].
 //
 // For a POST it reads the body, checks it with [VerifyBankSignature]
 // and passes it to [BankRequestOptions.OnRequest]:
@@ -325,9 +333,9 @@ func accountSet(ids []string) (map[string]struct{}, error) {
 
 // parseEvent reads data.account and data.statementItem.id of a
 // StatementItem event; ok is false for any other body. Only that type is
-// filtered and serialized: a monoKEP callback, a body that is not JSON,
-// or an event type added later, which may have no data.account, is the
-// caller's to judge, as without Accounts.
+// filtered and serialized: a body of another shape, one that is not
+// JSON, or an event type added later, which may have no data.account,
+// is the caller's to judge, as without Accounts.
 func parseEvent(body []byte) (account, id string, ok bool) {
 	var ev struct {
 		Type string `json:"type"`

@@ -753,8 +753,8 @@
   помилки, щоб банк не вимкнув вебхук) і йде в `OnOtherAccount`, якщо його
   задано: `func(ctx, *webhook.Response)` у `webhook`, `func(ctx, []byte)` у
   `corporate`. Перевірка йде після підпису й до дедуплікатора; у `corporate`
-  фільтруються лише тіла з `"type": "StatementItem"`, а callback-и monoKEP і
-  невідомі типи подій доходять до `OnRequest`. `nil` — як раніше, усі події; порожній список чи
+  фільтруються лише тіла з `"type": "StatementItem"`, а інші тіла й невідомі
+  типи подій доходять до `OnRequest`. `nil` — як раніше, усі події; порожній список чи
   порожній id — помилка конструктора (`ErrInvalidAccounts`). Спільні картки
   й деякі банки мають id, яких немає в client-info, тож їх додають явно
   (#175).
@@ -778,7 +778,11 @@
   `monobank.WithLogger` (`mode=test`).
 - **Перевірка підпису запитів банку в `corporate`:** `VerifyBankSignature`
   і `BankRequestHandler` (`NewBankRequestHandler`, `BankRequestOptions`)
-  для подій corporate-вебхука й callback-ів monoKEP. За специфікацією
+  для подій corporate-вебхука. Специфікація (v261113) описує підпис для
+  подій вебхука; про запит на `callbackUrl` monoKEP вона не каже ні що він
+  підписаний, ні що не підписаний, а обробник відповідає 401 на запит без
+  `X-Sign`, тож такий callback приймайте власним обробником як підказку й
+  звіряйте стан через `SignatureStatus`. За специфікацією
   (опис `GET /bank/sync`): `X-Key-Id` має збігатися з `serverKeyId`,
   `X-Sign` — base64 від 64 байтів `r||s` ECDSA secp256k1 над SHA-256
   сирого тіла. Обробник кешує ключ і перезапитує його, коли `X-Key-Id`
@@ -982,6 +986,14 @@
   Транспорт той самий, що будує `NewMTLSHTTPClient`, з таймаутом 30 с.
   `New` лишається для тестового видавця сертифікатів, якому сертифікат
   не потрібен, і для власного транспорту.
+
+### Deprecated
+
+- `corporate.HashGost` — специфікація (v261113) називає Gost застарілим
+  («не використовуйте») і просить передавати `Dstu256`. Банк і далі читає
+  `hashType`, якого немає в запиті, як Gost, тож у `Document.HashType`
+  задавайте `HashDstu256`. Приклад `ExampleClient_SignatureCreate` тепер
+  використовує геш ДСТУ 7564 із заданим `HashType`.
 
 ### Fixed
 
