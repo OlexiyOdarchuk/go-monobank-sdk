@@ -57,20 +57,31 @@ func overlapRelay(t *testing.T, maxKeys int) (*Relay, IssuedKey) {
 }
 
 // held returns the keys by id, after checking that memory and the state
-// file hold the same.
+// file hold the same. When a key was last used is left out: a use is saved
+// only with the next change.
 func held(t *testing.T, r *Relay) map[string]KeyInfo {
 	t.Helper()
-	saved, err := loadState(r.api.stateFile)
+	saved, targets, err := loadState(r.api.stateFile)
 	require.NoError(t, err)
+	var inMemory []storedTarget
+	for _, g := range r.registrations(false) {
+		if g.owner != ownerStatic {
+			inMemory = append(inMemory, g.stored())
+		}
+	}
+	assert.Equal(t, targets, inMemory, "the state file and memory hold the same targets")
 	list, err := r.Keys()
 	require.NoError(t, err)
 	out := make(map[string]KeyInfo, len(list))
 	for _, k := range list {
+		k.LastUsedAt = time.Time{}
 		out[k.ID] = k
 	}
 	onDisk := make(map[string]KeyInfo, len(saved))
 	for id, k := range saved {
-		onDisk[id] = k.info()
+		info := k.info()
+		info.LastUsedAt = time.Time{}
+		onDisk[id] = info
 	}
 	assert.Equal(t, onDisk, out, "the state file and memory hold the same keys")
 
@@ -299,6 +310,7 @@ func TestOnErrorMayChangeKeys(t *testing.T) {
 		var r *Relay
 		var reported []error
 		r, err := New(Options{
+			AnyAccount: true,
 			OnError: func(err error) {
 				reported = append(reported, err)
 				if len(reported) == 1 {
@@ -384,8 +396,8 @@ func TestSavingAChangeDoesNotSaveTheRevocationOfItsKey(t *testing.T) {
 	delete(a.keys, key.id)
 	a.revoked[key.id] = key
 	a.mu.Unlock()
-	require.NoError(t, a.save(key))
+	require.NoError(t, a.save(key, a.targets))
 	assert.Contains(t, a.revoked, key.id)
-	require.NoError(t, a.save(nil))
+	require.NoError(t, a.save(nil, a.targets))
 	assert.Empty(t, a.revoked)
 }

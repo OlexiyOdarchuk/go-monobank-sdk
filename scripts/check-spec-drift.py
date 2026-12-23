@@ -38,16 +38,23 @@ Usage:  check-spec-drift.py [--update]
 
 Exit code 1: a source could not be read or, without --update, a spec
 changed or a source has no pin yet. With --update, a source that could
-not be read keeps its old pin.
+not be read keeps its old pin. A source is also unreadable if its
+download exceeds 32 MiB or does not finish within 60 seconds in total.
 """
 import hashlib
+import http.client
+import io
 import json
 import pathlib
 import re
+import socket
 import sys
+import threading
 import urllib.request
 
 UA = "go-monobank-sdk spec-drift check (+https://github.com/OlexiyOdarchuk/go-monobank-sdk)"
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+FETCH_TIMEOUT = 60.0
 CHECKSUMS = pathlib.Path(__file__).resolve().parent.parent / "testdata" / "spec-checksums.json"
 
 SOURCES = {
@@ -60,10 +67,61 @@ SOURCES = {
 }
 
 
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Follow redirects without reading the body of the redirect response.
+
+    The stock handler calls fp.read() on that body, with no limit, before it
+    follows Location: a redirect with a huge body would bypass
+    MAX_RESPONSE_BYTES.
+    """
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        fp.close()
+        return super().http_error_302(req, io.BytesIO(), code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
 def fetch(url: str) -> bytes:
+    """Download one source within a byte limit and a total wall-clock deadline.
+
+    The timeout of urlopen bounds one socket operation, not the download: a
+    server that sends a byte every few seconds, or trickles its headers, or
+    answers with a slow chain of redirects, never trips it. So the whole
+    exchange runs in a daemon thread and the caller stops waiting after
+    FETCH_TIMEOUT. A thread that is given up on ends by itself: it reads at
+    most MAX_RESPONSE_BYTES + 1 bytes of the final response, none of a
+    redirect response, and each of its socket operations is bound by the
+    same timeout.
+    """
+    # Read once: a thread that outlives the call must not see later changes.
+    limit, timeout = MAX_RESPONSE_BYTES, FETCH_TIMEOUT
     req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return resp.read()
+    outcome: dict = {}
+
+    def download() -> None:
+        try:
+            with urllib.request.build_opener(_Redirects).open(req, timeout=timeout) as resp:
+                body = resp.read(limit + 1)
+                if len(body) > limit:
+                    raise ValueError(f"response from {url} exceeds {limit} bytes")
+                # Unlike read(), read(n) does not raise when the server closed
+                # the connection early: it returns what arrived, and the
+                # unread rest of Content-Length stays in resp.length.
+                if resp.length:
+                    raise http.client.IncompleteRead(body, resp.length)
+                outcome["body"] = body
+        except BaseException as exc:  # noqa: BLE001 — handed over to the caller
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=download, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError(f"download from {url} exceeded {timeout:g}s deadline")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["body"]
 
 
 def redoc_spec(html: str) -> dict:
@@ -114,6 +172,19 @@ def portal_spec(body: bytes, key: str) -> dict:
     raise ValueError(f"no spec with key {key!r} on the portal")
 
 
+def describe(name: str, exc: Exception) -> str:
+    """The text for the report: a timeout or a short body does not say which
+    download it was, so the URL goes in front of it."""
+    # URLError wraps the error that urllib's own code ran into.
+    cause = getattr(exc, "reason", exc)
+    text = str(exc)
+    if isinstance(cause, (TimeoutError, socket.timeout, http.client.IncompleteRead)):
+        url = SOURCES[name][0]
+        if url not in text:
+            return f"{url}: {text}"
+    return text
+
+
 def digest(name: str) -> tuple[str, str]:
     url, kind = SOURCES[name]
     body = fetch(url)
@@ -138,7 +209,7 @@ def main() -> int:
         try:
             sha, version = digest(name)
         except Exception as exc:  # noqa: BLE001 — any failure is worth reporting
-            print(f"{name:12} ERROR  {exc}")
+            print(f"{name:12} ERROR  {describe(name, exc)}")
             failed.append(name)
             # A source that could not be read keeps its pin: dropping it
             # would make the next check record whatever it gets as new.

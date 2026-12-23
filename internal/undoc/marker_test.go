@@ -1,6 +1,7 @@
 package undoc_test
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -153,7 +154,9 @@ func assertNoMarker(t *testing.T, where, text string) {
 	}
 	// Plain loops: this runs some hundred thousand times.
 	for _, m := range markers {
-		if strings.Contains(text, m) || strings.Contains(unescaped, m) || strings.Contains(text, url.QueryEscape(m)) {
+		hexMarker := hex.EncodeToString([]byte(m))
+		if strings.Contains(text, m) || strings.Contains(unescaped, m) || strings.Contains(text, url.QueryEscape(m)) ||
+			strings.Contains(text, hexMarker) || strings.Contains(text, strings.ToUpper(hexMarker)) {
 			t.Errorf("%s holds %q: %s", where, m, text)
 		}
 	}

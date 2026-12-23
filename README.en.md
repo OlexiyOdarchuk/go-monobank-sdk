@@ -76,8 +76,8 @@ The internal mobile API has no public spec — out of scope.
 | API | Spec | Subpackage | Endpoints |
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 in `bank` |
-| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
-| corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 26 of 27 |
+| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 16 |
+| corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 27 of 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Installment (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
 | Open Banking (PSD2, mTLS) | [ob.mono.bank](https://ob.mono.bank/) | `openbanking` | 17 |
@@ -93,7 +93,7 @@ go-monobank-sdk/
 │                   (ClientInfo, Account, Jar, Transaction) + Rates.Convert
 ├── personal/       Personal Open API (X-Token)
 ├── corporate/      Corporate Open API (ECDSA) + monoКЕП
-├── business/       corp-api.monobank.ua — 26 of 27 endpoints
+├── business/       corp-api.monobank.ua — 27 of 27 endpoints
 ├── acquiring/      /api/merchant/* — 33 endpoints (invoices, QR, wallet,
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA webhook verification
@@ -920,6 +920,35 @@ err = r.Shutdown(ctxWithDeadline)
 - Targets see the personal data of the events their filter lets through:
   tell whoever runs them.
 
+#### Registering applications with the relay
+
+For a charity event, put the jar ID in `Options.Accounts`. Enable
+`Options.API` with the bank handler's `IngressURL` and a dedicated
+`StateFile` for keys and URLs. Limit the ticket desk to credits to that jar.
+
+```go
+desk, err := r.IssueKey(ctx, relay.KeyRequest{
+    Name: "tickets", Scope: relay.Filter{Accounts: []string{jarID}, Direction: relay.Credit},
+})
+```
+
+Share `desk.Key.Reveal()` privately. Serve `r.APIHandler()` at the root
+of its own HTTPS host. The [ticket desk example](examples/relay-charity)
+uses that host and key with `personal.New`. Fetch the signature verification
+key directly from the bank.
+
+`SetWebHook` checks an HTTPS URL by GET (exactly 200 within 5 seconds).
+`ClientInfo` returns the first URL and `SetWebHook(ctx, "")` clears the key's
+slots. A key defaults to one slot. Use `/relay/v1/targets` to list, filter,
+pause or delete targets. Both the key scope and the target filter apply.
+A failed attempt after 24 hours of continuous failures removes a registered
+target. The state file holds the targets' full URLs: keep it as a secret.
+
+Once the ingress is live, `r.AdoptExisting(ctx, bankClient)` registers
+the previous webhook and switches the bank to the relay. An application
+that restores its URL can take the webhook back. Give it a relay key and
+check `r.BankWebhookPointsHere(ctx, bankClient)` occasionally.
+
 ### `acquiring` — test token
 
 The acquiring test token is issued at https://api.monobank.ua/. Same host
@@ -1175,6 +1204,7 @@ Runnable programs in [`examples/`](examples/):
 | `examples/openbanking` | PSD2: consent → authorisation → accounts and balances (mTLS) |
 | `examples/jar` | Lookup a jar by longJarId or short clientId |
 | `examples/webhook` | HTTP server with ECDSA verification + dedup |
+| `examples/relay-charity` | Registering the ticket desk of a charity event with a relay: key, `SetWebHook`, `ClientInfo` |
 
 Each one runs as `go run ./examples/<name>` with the matching env
 (`MONO_TOKEN`, `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_ACQUIRING_TOKEN`,

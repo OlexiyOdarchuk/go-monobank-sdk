@@ -78,8 +78,8 @@ Test offline with monobanktest and keep real credentials out of fixtures.
 | API | Специфікація | Підпакет | Endpoints |
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 у `bank` |
-| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 11 |
-| corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 26 з 27 |
+| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 16 |
+| corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 27 з 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Покупка частинами (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
 | Open Banking (PSD2, mTLS) | [ob.mono.bank](https://ob.mono.bank/) | `openbanking` | 17 |
@@ -95,7 +95,7 @@ go-monobank-sdk/
 │                   (ClientInfo, Account, Jar, Transaction) + Rates.Convert
 ├── personal/       Personal Open API (X-Token)
 ├── corporate/      Corporate Open API (ECDSA) + monoКЕП
-├── business/       corp-api.monobank.ua — 26 з 27 endpoint-ів
+├── business/       corp-api.monobank.ua — 27 з 27 endpoint-ів
 ├── acquiring/      /api/merchant/* — 33 endpoint-и (інвойси, QR, wallet,
 │                   subscriptions, monopay-keys, split, T2P, POS) +
 │                   ECDSA-верифікація webhook
@@ -913,6 +913,36 @@ err = r.Shutdown(ctxWithDeadline)
 - Цілі бачать персональні дані подій, які пропускає їхній фільтр: скажіть
   про це тим, хто їх запускає.
 
+#### Реєстрація програм через relay
+
+Для благодійного заходу задайте в `Options.Accounts` id банки. Увімкніть
+`Options.API` з `IngressURL` обробника банку й окремим `StateFile` для
+ключів та адрес. Видайте касі ключ лише на надходження цієї банки.
+
+```go
+desk, err := r.IssueKey(ctx, relay.KeyRequest{
+    Name: "tickets", Scope: relay.Filter{Accounts: []string{jarID}, Direction: relay.Credit},
+})
+```
+
+Передайте `desk.Key.Reveal()` захищеним каналом. На окремому HTTPS-хості
+в корені розмістіть `r.APIHandler()`. [Приклад каси](examples/relay-charity)
+використовує цей хост і ключ через звичайний `personal.New`. Перевіряйте
+підписи за ключем безпосередньо з банку.
+
+`SetWebHook` перевіряє HTTPS-адресу через GET (рівно 200 за 5 с).
+`ClientInfo` показує першу адресу ключа, `SetWebHook(ctx, "")` звільняє
+його слоти. За замовчуванням ключ має один слот. Через `/relay/v1/targets`
+можна переглянути цілі, змінити фільтр, призупинити чи видалити ціль.
+Фільтр діє разом з обмеженнями ключа. Зареєстрована ціль видаляється після
+чергової невдалої спроби, якщо з першої помилки минула доба без успіху.
+Файл стану містить повні адреси цілей, тож зберігайте його як секрет.
+
+Коли обробник банку вже працює, `r.AdoptExisting(ctx, bankClient)`
+додає попередній вебхук як ціль і перемикає банк на relay. Якщо стара
+програма сама відновлює свою адресу, вона забере вебхук назад. Переведіть
+її на ключ relay і перевіряйте `r.BankWebhookPointsHere(ctx, bankClient)`.
+
 ### `acquiring` — тестовий токен
 
 Тестовий токен еквайрингу видає https://api.monobank.ua/. Хост і шляхи ті
@@ -1165,6 +1195,7 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 | `examples/openbanking` | PSD2: згода → авторизація → рахунки й баланси (mTLS) |
 | `examples/jar` | Lookup банки за longJarId та коротким clientId |
 | `examples/webhook` | HTTP-сервер з ECDSA-верифікацією і дедупом |
+| `examples/relay-charity` | Реєстрація каси благодійного заходу в relay: ключ, `SetWebHook`, `ClientInfo` |
 
 Кожен — `go run ./examples/<name>` з відповідною env-змінною (`MONO_TOKEN`,
 `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,

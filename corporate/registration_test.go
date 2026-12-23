@@ -2,12 +2,18 @@ package corporate
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 // The spec answers a registration it did not save (one with this key
@@ -83,4 +89,59 @@ func TestRegister_logoSizeLimit(t *testing.T) {
 	require.ErrorIs(t, err, ErrLogoTooLarge)
 	assert.Nil(t, out)
 	assert.EqualValues(t, 1, requests.Load(), "an oversized logo must not be sent")
+}
+
+func TestRegistrationCancel(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/personal/auth/registration/cancel", r.URL.Path)
+		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.JSONEq(t, `{"pubkey":"UEVNCg=="}`, string(body))
+		_, _ = w.Write([]byte(`{"status":"Canceled"}`))
+	})
+	out, err := c.RegistrationCancel(context.Background(), []byte("PEM\n"))
+	require.NoError(t, err)
+	assert.Equal(t, RegistrationCanceled, out.Status)
+}
+
+func TestRegistrationCancel_unknownKey(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"errorDescription":"key not found"}`))
+	})
+	out, err := c.RegistrationCancel(context.Background(), []byte("PEM"))
+	assert.Nil(t, out)
+	require.ErrorIs(t, err, monobank.ErrNotFound)
+	var apiErr *monobank.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, "key not found", apiErr.ErrorDescription)
+}
+
+// A 503 can arrive after the bank has canceled the application, so
+// RegistrationCancel is sent once, also with WithUnsafeRetries, which
+// covers POST.
+func TestRegistrationCancel_sentOnce(t *testing.T) {
+	for _, unsafe := range []bool{false, true} {
+		t.Run(fmt.Sprintf("unsafe=%t", unsafe), func(t *testing.T) {
+			var n atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/personal/auth/registration/cancel", r.URL.Path)
+				n.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(srv.Close)
+			c, err := New(stubMaker{}, monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+				monobank.WithRetry(3, time.Millisecond, time.Millisecond), monobank.WithUnsafeRetries(unsafe))
+			require.NoError(t, err)
+
+			out, err := c.RegistrationCancel(context.Background(), []byte("PEM"))
+			assert.Nil(t, out)
+			var apiErr *monobank.APIError
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, http.StatusServiceUnavailable, apiErr.StatusCode)
+			assert.Equal(t, int32(1), n.Load())
+		})
+	}
 }

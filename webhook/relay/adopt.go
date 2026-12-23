@@ -1,0 +1,231 @@
+package relay
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
+)
+
+// WebhookClient reads and sets the account's webhook at the bank, for
+// [Relay.AdoptExisting]. *personal.Client implements it; it must use the
+// owner's token and talk to the bank itself, not to a relay.
+type WebhookClient interface {
+	ClientInfoReader
+	SetWebHook(ctx context.Context, uri string) error
+}
+
+// refusedByBank reports whether err says that the bank did not change its
+// webhook. After anything else, 408, 429 and 5xx included, it may have.
+func refusedByBank(err error) bool {
+	api, ok := errors.AsType[*monobank.APIError](err)
+
+	return ok && api.StatusCode >= 400 && api.StatusCode < 500 &&
+		api.StatusCode != http.StatusRequestTimeout && api.StatusCode != http.StatusTooManyRequests
+}
+
+// bankError is an error of a call to the bank about its webhook, without
+// the bank's text or anything else that may quote the webhook's URL.
+// errors.Is sees the cause; errors.As finds a *monobank.APIError with the
+// status, the error code and RetryAfter only.
+type bankError struct{ cause error }
+
+func (e *bankError) Error() string {
+	if api, ok := e.answer(); ok {
+		text := "the bank answered HTTP " + strconv.Itoa(api.StatusCode)
+		if api.ErrorCode != "" {
+			text += " " + api.ErrorCode
+		}
+
+		return text
+	}
+	for _, known := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(e.cause, known) {
+			return known.Error()
+		}
+	}
+	// Its text has addresses and system errors only.
+	if op, ok := errors.AsType[*net.OpError](e.cause); ok {
+		return op.Error()
+	}
+
+	return "the call failed"
+}
+
+// Format keeps every verb to Error: %#v would print the cause.
+func (e *bankError) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, e.Error()) }
+
+func (e *bankError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+func (e *bankError) As(target any) bool {
+	p, ok := target.(**monobank.APIError)
+	if !ok {
+		return false
+	}
+	api, ok := e.answer()
+	if ok {
+		*p = api
+	}
+
+	return ok
+}
+
+func (e *bankError) answer() (*monobank.APIError, bool) {
+	api, ok := errors.AsType[*monobank.APIError](e.cause)
+	if !ok {
+		return nil, false
+	}
+	clean := &monobank.APIError{StatusCode: api.StatusCode, RetryAfter: api.RetryAfter}
+	if isErrorCode(api.ErrorCode) {
+		clean.ErrorCode = api.ErrorCode
+	}
+
+	return clean, true
+}
+
+// isErrorCode reports whether s has the form of an error code rather than
+// of a text or a URL.
+func isErrorCode(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' {
+			return false
+		}
+	}
+
+	return len(s) <= 64
+}
+
+// bankWebhook reads the webhook the bank has, and whether it is
+// APIOptions.IngressURL.
+func (r *Relay) bankWebhook(ctx context.Context, c ClientInfoReader) (raw string, here bool, err error) {
+	if r.api == nil {
+		return "", false, ErrNoAPI
+	}
+	if c == nil {
+		return "", false, errors.New("relay: no client to read the bank's webhook with")
+	}
+	info, err := c.ClientInfo(ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("relay: read the bank's webhook: %w", &bankError{cause: err})
+	}
+	if info == nil {
+		return "", false, errors.New("relay: read the bank's webhook: the client returned no client-info")
+	}
+	u, err := url.Parse(r.api.ingress)
+	if err != nil {
+		return "", false, errors.New("relay: IngressURL cannot be parsed")
+	}
+
+	return info.WebHookURL, info.WebHookURL != "" && sameURL(u, info.WebHookURL), nil
+}
+
+// BankWebhookPointsHere reports whether the bank sends events to
+// [APIOptions.IngressURL], for an occasional check: a program that sets
+// its own webhook at the bank again takes it from the relay, which then
+// gets no events. The bank allows one read of client-info per 60 s.
+func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (bool, error) {
+	_, here, err := r.bankWebhook(ctx, c)
+
+	return here, err
+}
+
+// AdoptExisting puts the relay in front of the program that has the
+// account's webhook now. It reads the webhook from the bank, sends it a
+// GET, which must be answered with 200, adds it as a target with an empty
+// filter, and sets the bank's webhook to [APIOptions.IngressURL], which
+// must be served already: the bank sends it a GET too. It does nothing
+// when the bank's webhook is the relay's already.
+//
+// The old webhook must pass the address rules of targets registered over
+// HTTP; AllowPrivateTargets does not apply to it. As any target, it gets
+// only the events of accounts the relay passes on.
+//
+// When the bank refuses the new webhook (a 4xx but 408 and 429), the
+// target is removed again, or put back as it was if the relay had it, also
+// when ctx has ended; an error in that is joined to the one returned.
+// After any other error, such as a timeout or a 5xx, the bank may have the
+// new webhook already: the target stays, so that the old URL is not lost,
+// and the error says that the result is unknown. Then, and when the
+// process stops halfway, call AdoptExisting again: it finds out what the
+// bank has, and does what is left. To give the adoption up instead, delete
+// the target whose owner is "adopted" by its id: while its URL is served,
+// it gets events as soon as the bank sends them to the relay, also after
+// another webhook was adopted.
+//
+// Set [APIOptions.StateFile]: without it a restart after the bank switched
+// loses the old webhook's URL.
+//
+// Calls run one after another. Once [Relay.Shutdown] was called, nothing
+// is added or removed: the error is [webhook.ErrShuttingDown].
+//
+// No error holds the webhook's URL, so of the bank's answer it has only
+// the status and the error code.
+func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
+	if r.api == nil {
+		return ErrNoAPI
+	}
+	if c == nil {
+		return errors.New("relay: no client to set the bank's webhook with")
+	}
+	if r.Stopping() {
+		return webhook.ErrShuttingDown
+	}
+	a := r.api
+	// The bank has one webhook: another call reads it once this one has
+	// set it, or undone its target.
+	select {
+	case a.adopting <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-a.adopting }()
+	old, here, err := r.bankWebhook(ctx, c)
+	if err != nil || here {
+		return err
+	}
+	var added registration
+	var before *registration
+	if old != "" {
+		added, before, err = a.addTarget(ctx, ownerAdopted, old, false, nil)
+		if err != nil {
+			return fmt.Errorf("relay: add the bank's webhook as a target: %w", err)
+		}
+	}
+	err = c.SetWebHook(ctx, a.ingress)
+	if err == nil {
+		return nil
+	}
+	if !refusedByBank(err) {
+		return fmt.Errorf("relay: set the bank's webhook: the result is unknown, call AdoptExisting again: %w",
+			&bankError{cause: err})
+	}
+	err = fmt.Errorf("relay: set the bank's webhook: %w", &bankError{cause: err})
+	if old == "" {
+		return err
+	}
+
+	return errors.Join(err, a.changeTargets(context.WithoutCancel(ctx), func(gs []registration) ([]registration, error) {
+		i := slices.IndexFunc(gs, func(g registration) bool {
+			// Not one that somebody has changed since.
+			return g.target == added.target && g.revision == added.revision
+		})
+		if i < 0 {
+			return gs, nil
+		}
+		if before == nil {
+			return slices.Delete(gs, i, i+1), nil
+		}
+		gs[i] = *before
+
+		return gs, nil
+	}))
+}

@@ -134,6 +134,11 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 
 			return err
 		}},
+		{"RevokeGrant", "/personal/corp/grants/revoke", "", "", func() error {
+			_, err := c.RevokeGrant(ctx, "rq-1")
+
+			return err
+		}},
 		{"ClientInfo", "/personal/client-info", "rq-1", "", func() error {
 			_, err := c.ClientInfo(ctx, "rq-1")
 
@@ -154,6 +159,11 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 
 			return err
 		}},
+		{"RenameCancel", "/personal/corp/rename/cancel", "", "", func() error {
+			_, err := c.RenameCancel(ctx)
+
+			return err
+		}},
 		{"SetWebHook", "/personal/corp/webhook", "", "", func() error { return c.SetWebHook(ctx, "https://example.com/hook") }},
 		{"Register", "/personal/auth/registration", "", "", func() error {
 			_, err := c.Register(ctx, &RegistrationRequest{Name: "n"})
@@ -162,6 +172,11 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 		}},
 		{"RegistrationStatus", "/personal/auth/registration/status", "", "", func() error {
 			_, err := c.RegistrationStatus(ctx, []byte("pem"))
+
+			return err
+		}},
+		{"RegistrationCancel", "/personal/auth/registration/cancel", "", "", func() error {
+			_, err := c.RegistrationCancel(ctx, []byte("pem"))
 
 			return err
 		}},

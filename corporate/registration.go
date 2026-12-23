@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // RegistrationState is the state of a corporate-API registration
@@ -88,12 +90,32 @@ var ErrRegistrationFailed = errors.New("corporate: registration not saved: an ap
 // takes the more permissive reading, so that it does not refuse a logo
 // the bank would accept. Only the size is checked here: format and
 // proportions are left to the bank. (The limit for changing the logo
-// later, via POST /personal/corp/update, is 100 KB.)
+// later is [MaxUpdateLogoBytes].)
 const MaxRegistrationLogoBytes = 200 << 10
 
+// MaxUpdateLogoBytes is the largest [UpdateCompanyRequest].Logo the SDK
+// sends: 100 KiB of image bytes, before base64. The spec asks for a
+// PNG or a JPEG of up to 100 KB that is square (width and height
+// differ by at most 5 px) and, as for [MaxRegistrationLogoBytes], does
+// not say whether KB is 1000 or 1024 bytes; the SDK takes the more
+// permissive reading. Only the size is checked here.
+const MaxUpdateLogoBytes = 100 << 10
+
 // ErrLogoTooLarge is returned from [Client.Register] when
-// RegistrationRequest.Logo exceeds [MaxRegistrationLogoBytes].
-var ErrLogoTooLarge = errors.New("corporate: registration logo exceeds the size limit")
+// RegistrationRequest.Logo exceeds [MaxRegistrationLogoBytes], and from
+// [Client.UpdateCompany] when UpdateCompanyRequest.Logo exceeds
+// [MaxUpdateLogoBytes]. Nothing is sent in either case.
+var ErrLogoTooLarge = errors.New("corporate: logo exceeds the size limit")
+
+// checkLogoSize returns an error that matches [ErrLogoTooLarge] when a
+// logo of size bytes is larger than limit.
+func checkLogoSize(size, limit int) error {
+	if size > limit {
+		return fmt.Errorf("%w: %d bytes (max %d)", ErrLogoTooLarge, size, limit)
+	}
+
+	return nil
+}
 
 // RegistrationRequest is the body of POST /personal/auth/registration:
 // the initial application for corporate-API approval. All fields are
@@ -123,7 +145,8 @@ type RegistrationResponse struct {
 }
 
 // RegistrationStatusRequest is the body of POST
-// /personal/auth/registration/status: the same PEM pubkey that was
+// /personal/auth/registration/status and /personal/auth/registration/cancel:
+// the same PEM pubkey that was
 // submitted at registration — Mono uses it as the application
 // identifier.
 type RegistrationStatusRequest struct {
@@ -161,9 +184,8 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if len(in.Logo) > MaxRegistrationLogoBytes {
-		return nil, fmt.Errorf("%w: %d bytes (max %d)",
-			ErrLogoTooLarge, len(in.Logo), MaxRegistrationLogoBytes)
+	if err := checkLogoSize(len(in.Logo), MaxRegistrationLogoBytes); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -196,18 +218,47 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 // needed.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1status/post
 func (c *Client) RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error) {
-	body, err := json.Marshal(RegistrationStatusRequest{Pubkey: pubkeyPEM})
-	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"/personal/auth/registration/status", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
 	var out RegistrationStatusResponse
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	if err := c.registrationByKey(ctx, "/personal/auth/registration/status", pubkeyPEM, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// RegistrationCancelResponse reports the state after cancellation.
+// The bank currently returns [RegistrationCanceled].
+type RegistrationCancelResponse struct {
+	Status RegistrationState `json:"status"`
+}
+
+// RegistrationCancel cancels a draft or an application awaiting a
+// signature or review. The bank refuses approved or closed applications.
+// As with [Client.RegistrationStatus], pass the entire PEM public key
+// used for registration. The SDK also sends the optional X-Key-Id.
+//
+// The request is sent once, without the client's automatic retries,
+// even with monobank.WithUnsafeRetries: if the bank canceled the
+// application and only the answer was lost, a retry would be refused
+// as a cancellation of a closed application and report work that was
+// done as a failure. After a timeout or a 5xx the application may
+// already be canceled; [Client.RegistrationStatus] shows its state.
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1cancel/post
+func (c *Client) RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*RegistrationCancelResponse, error) {
+	var out RegistrationCancelResponse
+	if err := c.registrationByKey(noretry.With(ctx), "/personal/auth/registration/cancel", pubkeyPEM, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) registrationByKey(ctx context.Context, path string, pubkeyPEM []byte, out any) error {
+	body, err := json.Marshal(RegistrationStatusRequest{Pubkey: pubkeyPEM})
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+	return c.do(req, c.authMaker.New(""), out, http.StatusOK)
 }

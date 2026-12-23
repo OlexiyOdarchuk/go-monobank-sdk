@@ -45,6 +45,20 @@ func fmtSignerValue() corporate.Signer {
 	}
 }
 
+func TestProviderInfoMasksContactsAndRequests(t *testing.T) {
+	p := corporate.ProviderInfo{
+		ContactPerson: fmtSigner, Email: fmtEmail, Phone: fmtPhone, Description: "private-text",
+		RenameRequest:     &corporate.RenameRequestView{Name: "private-new", OldName: "private-old", Cause: "private-comment"},
+		PermissionRequest: &corporate.PermissionRequestView{Cause: "private-comment"},
+	}
+	for _, v := range []any{p, p.RenameRequest, p.PermissionRequest} {
+		got := printedAll(v)
+		for _, secret := range []string{fmtSigner, fmtEmail, fmtPhone, "private-"} {
+			assert.NotContains(t, got, secret)
+		}
+	}
+}
+
 func TestFormatMasksSignersAndApplicants(t *testing.T) {
 	signer := fmtSignerValue()
 	doc := corporate.Document{
@@ -100,3 +114,11 @@ var noTime = &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr
 
 	return a
 }}
+
+func TestGrantRevokeResponseMasksRequestID(t *testing.T) {
+	out := corporate.GrantRevokeResponse{RequestID: "secret-grant"}
+	assert.NotContains(t, printedAll(out), out.RequestID)
+	body, err := json.Marshal(out)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"requestId":"secret-grant","expiresAt":""}`, string(body))
+}

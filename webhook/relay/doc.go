@@ -54,8 +54,9 @@
 // A relay passes on only the events of the owner's own accounts and jars
 // (read from client-info with [Options.Owner] when an event names an
 // account not known yet, at most once a minute) and of the ids in
-// [Options.Accounts]. [Options.AnyAccount] passes on all of them. Targets
-// without any of the three are refused by [New]. The account is
+// [Options.Accounts]. [Options.AnyAccount] passes on all of them. The rule
+// covers every target, also one registered over the HTTP API, so [New]
+// refuses targets or an API without any of the three. The account is
 // data.account, read from the body as the filters read it. An event of
 // another account, and one without a readable account (missing,
 // repeated, not a string, empty; any type but StatementItem), is still
@@ -89,8 +90,10 @@
 //     that the oldest is dropped.
 //   - Redirects are never followed, and the proxies of the environment
 //     (HTTP_PROXY, HTTPS_PROXY) are never used.
-//   - Targets are in your code, so they are trusted: any address, https,
-//     or plain http to this machine or with [Target.AllowInsecure].
+//   - Targets in your code are trusted: any address, https, or plain
+//     http to this machine or with [Target.AllowInsecure]. Those
+//     registered over the HTTP API have the rules under "Targets over
+//     HTTP".
 //
 // The queue is in memory: deliveries not sent when the process stops are
 // lost.
@@ -107,7 +110,9 @@
 // deadline. When it returns, none is left. http.Server.Shutdown does not
 // wait for them; call Relay.Shutdown first. OnError runs on the goroutine
 // that met the problem, so one that blocks in a delivery keeps Shutdown
-// waiting past its context.
+// waiting past its context. With [APIOptions.AccountCheck] there is one
+// timer per account token checked, whose callback drops the token's
+// client-info from memory after 60 s; Shutdown stops these too.
 //
 // Two other parts of the SDK start goroutines of their own, not related
 // to a relay: the key cache of the webhook handlers (each fetch is given
@@ -159,13 +164,15 @@
 // a base URL's path). Programs call it as they call the bank: the same
 // X-Token header, so any monobank SDK talks to it unchanged.
 //
-//	r, err := relay.New(relay.Options{Owner: personal.New(token), API: &relay.APIOptions{
+//	bankClient := personal.New(token)
+//	r, err := relay.New(relay.Options{Owner: bankClient, API: &relay.APIOptions{
 //	    IngressURL:  "https://relay.example/mono/<secret>",
 //	    AdminSecret: relay.NewSecret(os.Getenv("RELAY_ADMIN")),
 //	    StateFile:   "/var/lib/relay/state.json",
 //	}})
 //	k, err := r.IssueKey(ctx, relay.KeyRequest{Name: "bot", Scope: relay.Filter{Accounts: []string{jar}}})
-//	// give k.Key.Reveal() to the program; the relay cannot show it again
+//	// give k.Key.Reveal() to the program; the relay cannot show it again:
+//	// personal.New(key, monobank.WithBaseURL("https://api.relay.example"))
 //	go (&http.Server{Addr: ":8443", Handler: r.APIHandler()}).ListenAndServe()
 //
 // X-Token holds one of three credentials, recognized in this order:
@@ -174,12 +181,18 @@
 //     "mrk_", a 10-character id, "_", 43 characters of 256 random bits.
 //     The relay stores its SHA-256 only. A key has a scope, the most its
 //     programs may ever receive, a number of targets, and an optional
-//     expiry; it may not manage keys.
+//     expiry; it manages its own targets, and no keys. Its targets are
+//     removed, with what they have queued, when it is revoked or expires.
 //   - The admin secret ([APIOptions.AdminSecret]), for the operator: at
-//     least 32 characters, kept as its SHA-256.
+//     least 32 characters, kept as its SHA-256. Without it the admin's
+//     targets are paused at the next start; a new value leaves them as they
+//     are, so delete by hand any that were added with a leaked secret.
 //   - The account's own monobank token, only with
 //     [APIOptions.AccountCheck]: the relay asks the bank's client-info
-//     whether the token is the account's. See [AccountCheck].
+//     whether the token is the account's. A 401 or 403 from the bank
+//     refuses it; a 403 with an HTML page, or another body that is not
+//     JSON, does not: the bank then counts as unavailable. See
+//     [AccountCheck].
 //
 // Secrets are compared in constant time, as SHA-256 digests of equal
 // length. A missing X-Token is 401 UNAUTHORIZED, one not accepted 403
@@ -189,13 +202,12 @@
 // valid relay key: a key the relay holds is still accepted, so programs
 // that share an address with someone else keep working.
 //
-// Endpoints so far: GET /relay/v1/info (no credential), GET
-// /relay/v1/whoami (any credential), and GET and POST /relay/v1/keys,
-// PATCH and DELETE /relay/v1/keys/<id> (the account and the admin). Any
-// /bank/* path is 404: a relay never serves the bank's key, which
-// targets fetch from the bank. Bodies are JSON of at most 64 KiB, read
+// GET /relay/v1/info needs no credential. The endpoints for keys, and
+// POST /relay/v1/targets, are for the account and the admin; the others
+// take any credential. Any /bank/* path is 404: a relay never serves the
+// bank's key, which targets fetch from the bank. Bodies are JSON of at most 64 KiB, read
 // as strictly as filters (an unknown or repeated field is 400
-// BAD_REQUEST, a bad scope 400 BAD_FILTER). A key's name is at most 256
+// BAD_REQUEST, a bad scope or filter 400 BAD_FILTER). A key's name is at most 256
 // bytes, and its expiresAt at most 253402300799 unix seconds, the end of
 // the year 9999. Every answer carries [ProtocolHeader]; an error is the
 // bank's {"errCode", "errText"}. The errText for an unknown field of a
@@ -203,12 +215,18 @@
 //
 // Successful answers:
 //
-//	GET    /relay/v1/info       200  {"protocol": "relay/1"}
-//	GET    /relay/v1/whoami     200  {"kind", "id", "name", "scope", "maxTargets", "expiresAt"}
-//	GET    /relay/v1/keys       200  {"keys": [key, ...]}
-//	POST   /relay/v1/keys       200  {"id", "key"}
-//	PATCH  /relay/v1/keys/<id>  200  the key
-//	DELETE /relay/v1/keys/<id>  204  no body
+//	POST   /personal/webhook       200  no body
+//	GET    /personal/client-info   200  as the bank's
+//	GET    /relay/v1/info          200  {"protocol": "relay/1"}
+//	GET    /relay/v1/whoami        200  {"kind", "id", "name", "scope", "maxTargets", "expiresAt"}
+//	GET    /relay/v1/targets       200  {"targets": [target, ...]}
+//	POST   /relay/v1/targets       200  the target
+//	PATCH  /relay/v1/targets/<id>  200  the target
+//	DELETE /relay/v1/targets/<id>  204  no body
+//	GET    /relay/v1/keys          200  {"keys": [key, ...]}
+//	POST   /relay/v1/keys          200  {"id", "key"}
+//	PATCH  /relay/v1/keys/<id>     200  the key
+//	DELETE /relay/v1/keys/<id>     204  no body
 //
 // A key in them is {"id", "name", "scope", "maxTargets", "expiresAt",
 // "createdAt", "lastUsedAt"}, without its secret; times are unix seconds,
@@ -216,22 +234,96 @@
 // "admin" and "maxTargets" null, the account "account" and 1; both have
 // "scope" {} and "expiresAt" null.
 //
+// A target is {"id", "url", "filter", "owner", "paused", "createdAt",
+// "lastSuccessAt", "failingSince", "queued", "dropped"}. Its owner is the
+// id of a key, "account", "admin", "static" (from [Options.Targets]) or
+// "adopted" (by [Relay.AdoptExisting]). A key sees its own targets only,
+// the account and the admin all of them; another's is 404.
+//
 // Errors:
 //
-//	400  BAD_REQUEST         the body or a field of it is not accepted
-//	400  BAD_FILTER          the scope is not a filter
-//	401  UNAUTHORIZED        no X-Token
-//	403  FORBIDDEN           the credential is not accepted, or may not do this
-//	404  NOT_FOUND           no such endpoint or key; any /bank/* path
-//	405  METHOD_NOT_ALLOWED  another method on a known path; Allow lists its methods
-//	409  TOO_MANY_KEYS       the relay holds APIOptions.MaxKeys keys
-//	429  RATE_LIMITED        too many failed credentials; with Retry-After
-//	500  INTERNAL_ERROR      the state file could not be written; nothing changed
-//	503  BANK_UNAVAILABLE    the account token could not be checked now; with Retry-After
-//	503  SHUTTING_DOWN       Relay.Shutdown was called; every path except /bank/*
+//	400  BAD_REQUEST               the body, a field of it or the target's URL is not accepted
+//	400  BAD_FILTER                the scope or the filter is not a filter
+//	401  UNAUTHORIZED              no X-Token
+//	403  FORBIDDEN                 the credential is not accepted, or may not do this
+//	403  OUT_OF_SCOPE              no event can pass both the filter and the key's scope
+//	404  NOT_FOUND                 no such endpoint, key or target; any /bank/* path
+//	405  METHOD_NOT_ALLOWED        another method on a known path; Allow lists its methods
+//	409  KEY_FULL                  a key with more than one slot has them all taken
+//	409  TOO_MANY_KEYS             the relay holds APIOptions.MaxKeys keys
+//	409  TOO_MANY_TARGETS          the relay holds APIOptions.MaxTargets targets
+//	422  TARGET_CHECK_FAILED       the target did not answer the GET with 200 within 5 s
+//	422  TARGET_ADDRESS_FORBIDDEN  the target's URL breaks the address rules
+//	429  RATE_LIMITED              too many failed credentials, or URLs to validate; with
+//	                               Retry-After
+//	500  INTERNAL_ERROR            the state file could not be written; nothing changed
+//	503  BANK_UNAVAILABLE          the account token could not be checked, or its client-info
+//	                               read, now; with Retry-After
+//	503  SHUTTING_DOWN             Relay.Shutdown was called; every path except /bank/*
 //
-// Keys are kept in [APIOptions.StateFile], replaced atomically and
-// written with mode 0600, or only in memory without one. [New] makes a
+// # Targets over HTTP
+//
+// A program registers its webhook as at the bank, POST /personal/webhook
+// with {"webHookUrl"} and optionally "filter": the monobank SDKs do it
+// with the relay's address as their base URL. Each credential has slots:
+// a relay key its maxTargets (1 unless set), the account one, the admin
+// any number.
+//
+//   - With one slot, a new URL takes the place of the old one, as at the
+//     bank. With more, it takes a free slot.
+//   - The same URL again without a filter keeps the filter it has, so a
+//     program that sets its webhook at each start does not widen it.
+//   - An empty URL empties the credential's slots.
+//   - GET /personal/client-info has the URL in the first slot as
+//     webHookUrl. For a key and the admin the rest is empty but for the id
+//     and the name; the account gets the bank's client-info, at most 60 s
+//     old, with that member replaced.
+//
+// A target gets the events that pass the rule of "Whose events", its
+// key's scope and its own filter. POST /relay/v1/targets with {"url",
+// "filter"} adds a target of the account or the admin that takes no slot.
+// PATCH /relay/v1/targets/<id> changes "filter" or "paused"; a paused
+// target gets nothing, and nothing is queued for it. Changes of targets
+// from [Options.Targets] last until the process ends.
+//
+// A URL has to be https, on port 443 or above 1024, without user info,
+// not IngressURL (however its path is spelled, with any query), and its
+// host must have only globally reachable addresses, which is checked on
+// every connection. With [APIOptions.AllowPrivateTargets] the account and
+// the admin may register other addresses, a key may not. Before a target
+// is saved it is sent a GET, as the bank does, and must answer 200 itself:
+// redirects are not followed. No error quotes a URL or what a target
+// answered. A credential has one such GET in progress at most and 10 a
+// minute, and the whole relay 16 in progress; past that the answer is 429
+// RATE_LIMITED, which does not count as a failed credential.
+//
+// A target in the state file that the options no longer allow does not
+// stop [New]: it is paused, reported to [Options.OnError] with its id and
+// owner, and listed as paused, so that its owner can delete it. To unpause
+// it, or to register its URL again, is refused with the error a new
+// registration gets until it is allowed; then either brings it back.
+//
+// A target registered over HTTP or adopted is removed, with a report to
+// [Options.OnError], at the first failed attempt more than
+// [APIOptions.FailureTTL] (24 hours) after it began to fail. One that gets
+// no events is not failing. Failures count anew once it has answered the
+// GET of a new registration, or is no longer paused.
+//
+// [Relay.AdoptExisting] puts the relay in front of a program that has the
+// account's webhook already, and keeps that program as a target. When it
+// is unknown whether the bank switched, the target stays and the call can
+// be made again. If the program sets its own URL at the bank again, the
+// relay gets no more events: give it a relay key and the relay's address,
+// and check [Relay.BankWebhookPointsHere] now and then.
+//
+// # State file
+//
+// Keys, and targets registered over HTTP or adopted, are kept in
+// [APIOptions.StateFile], replaced atomically and written with mode 0600,
+// or only in memory without one. It holds the targets' full URLs: keep it
+// as a secret. A change is used once the file has it. After Shutdown has
+// returned the file is not written, so the next process may use it. [New]
+// makes a
 // state file that others may read 0600, and fails when it cannot, for
 // example because another user owns the file. It also drops the keys that
 // have expired by the system clock: with a clock set far ahead at start,

@@ -14,10 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 // ProtocolHeader is on every answer of the relay's HTTP API, with the
@@ -40,8 +42,8 @@ const (
 var ErrInvalidAPIOptions = errors.New("relay: invalid API options")
 
 // APIOptions switches on the relay's HTTP API ([Options.API]): programs
-// get relay keys and, later, register their webhooks with the relay as
-// they do with the bank. See "HTTP API" in the package documentation.
+// get relay keys and register their webhooks with the relay as they do
+// with the bank. See "HTTP API" in the package documentation.
 //
 // [APIOptions.LogValue] and [APIOptions.Format] mask the ingress URL's
 // path, the admin secret and the client id, and show only whether a
@@ -56,19 +58,29 @@ type APIOptions struct {
 	// /relay/v1 without the bank token. Optional; at least 32 characters
 	// and not in the form of a relay key. The relay keeps only its
 	// SHA-256.
+	//
+	// Removing it pauses the admin's targets at the next start. Changing
+	// its value does not: delete by hand the targets that were added with
+	// a leaked secret.
 	AdminSecret Secret
 
 	// AccountCheck, when set, accepts the account's own monobank token,
 	// checked with the bank. Off by default.
 	AccountCheck *AccountCheck
 
-	// StateFile is where keys are kept between restarts, as JSON written
-	// with mode 0600; empty keeps them in memory only. [New] reads it,
-	// makes it 0600 if others may read or write it, and removes the
+	// StateFile is where keys and the targets registered over HTTP are
+	// kept between restarts, as JSON written with mode 0600; empty keeps
+	// them in memory only. Keep it as a secret: it holds the targets' full
+	// URLs. [New] reads it, makes it 0600 if others may read or write it, and removes the
 	// temporary files an interrupted write left next to it. Each write
 	// replaces the file with a new one by rename, so a symlink at this
 	// path is replaced by a regular file. One process per state file: two
 	// relays sharing it overwrite each other, and the last write wins.
+	//
+	// A target in it that the options no longer allow (IngressURL,
+	// AllowPrivateTargets or MaxTargets changed, or its owner's credential
+	// is not set) is loaded paused and reported to OnError with its id and
+	// owner; the file keeps it as it was.
 	StateFile string
 
 	// TrustedProxies are the reverse proxies in front of the API. Only
@@ -88,6 +100,17 @@ type APIOptions struct {
 
 	// MaxKeys bounds the keys the relay holds; 0 means 256.
 	MaxKeys int
+
+	// MaxTargets bounds the targets the relay holds, those of
+	// Options.Targets included; 0 means 256. Of more in the state file,
+	// the last are paused.
+	MaxTargets int
+
+	// FailureTTL is how long a target registered over HTTP, or adopted,
+	// may go without a success: the first failed delivery after that
+	// removes it. 0 means 24 hours. Targets from Options.Targets are never
+	// removed.
+	FailureTTL time.Duration
 }
 
 // LogValue implements [slog.LogValuer].
@@ -99,6 +122,8 @@ func (o APIOptions) LogValue() slog.Value {
 		slog.Int("trustedProxies", len(o.TrustedProxies)),
 		slog.Bool("allowPrivateTargets", o.AllowPrivateTargets),
 		slog.Int("maxKeys", o.MaxKeys),
+		slog.Int("maxTargets", o.MaxTargets),
+		slog.Duration("failureTTL", o.FailureTTL),
 	}
 	if o.AccountCheck != nil {
 		attrs = append(attrs, slog.Any("accountCheck", *o.AccountCheck))
@@ -120,19 +145,37 @@ type api struct {
 	trustedProxies []netip.Prefix
 	allowPrivate   bool
 	maxKeys        int
+	maxTargets     int
+	failureTTL     time.Duration
 	report         func(error)
+	stopping       func() bool // Relay.Stopping
+
+	// strictClient is for the targets of keys and adopted ones,
+	// privilegedClient for those of the account and the admin, which may
+	// have private addresses with allowPrivate. They share no connections.
+	strictClient     *http.Client
+	privilegedClient *http.Client
+
+	checks checkLimiter
+
+	// adopting lets one AdoptExisting run at a time.
+	adopting chan struct{}
 
 	failures failureLimiter
 
-	// mu guards keys (other than their lastUsed) and revoked. It is held
-	// for memory only, never during a write of the state file.
+	// mu guards keys (other than their lastUsed), revoked and targets. It
+	// is held for memory only, never during a write of the state file; a
+	// target's own lock is taken after it.
 	mu   sync.RWMutex
 	keys map[string]*apiKey
 	// revoked are keys no longer in keys whose removal is not in the
 	// state file yet.
 	revoked map[string]*apiKey
+	// targets are all targets, those from code first. Changed only while
+	// changing is held too.
+	targets []registration
 
-	// changing is held for the whole of a change of the keys, the write
+	// changing is held for the whole of a change of keys or targets, the write
 	// of the state file included, so changes are made one at a time (see
 	// lockChanges). It is taken before mu, never while mu is held.
 	changing chan struct{}
@@ -143,7 +186,9 @@ type api struct {
 	write func(path string, data []byte) error
 }
 
-func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
+// newAPI checks o and reads the state file. static are the targets from
+// code, which the API lists and may change until the process ends.
+func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (*api, error) {
 	if o.IngressURL == "" {
 		return nil, fmt.Errorf("%w: IngressURL is empty", ErrInvalidAPIOptions)
 	}
@@ -156,16 +201,34 @@ func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 		stateFile:    o.StateFile,
 		allowPrivate: o.AllowPrivateTargets,
 		maxKeys:      o.MaxKeys,
+		maxTargets:   o.MaxTargets,
+		failureTTL:   o.FailureTTL,
 		report:       report,
-		revoked:      make(map[string]*apiKey),
-		changing:     make(chan struct{}, 1),
-		write:        writeFileAtomic,
+
+		strictClient:     newTargetClient(newTargetDialer(false)),
+		privilegedClient: newTargetClient(newTargetDialer(o.AllowPrivateTargets)),
+		adopting:         make(chan struct{}, 1),
+		revoked:          make(map[string]*apiKey),
+		changing:         make(chan struct{}, 1),
+		write:            writeFileAtomic,
 	}
 	if a.maxKeys < 0 {
 		return nil, fmt.Errorf("%w: MaxKeys is negative", ErrInvalidAPIOptions)
 	}
 	if a.maxKeys == 0 {
 		a.maxKeys = defaultMaxKeys
+	}
+	if a.maxTargets < 0 {
+		return nil, fmt.Errorf("%w: MaxTargets is negative", ErrInvalidAPIOptions)
+	}
+	if a.maxTargets == 0 {
+		a.maxTargets = defaultMaxTargets
+	}
+	if a.failureTTL < 0 {
+		return nil, fmt.Errorf("%w: FailureTTL is negative", ErrInvalidAPIOptions)
+	}
+	if a.failureTTL == 0 {
+		a.failureTTL = defaultFailureTTL
 	}
 	if s := o.AdminSecret.Reveal(); s != "" {
 		if utf8.RuneCountInString(s) < minAdminSecret {
@@ -190,14 +253,23 @@ func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 		}
 		a.trustedProxies = append(a.trustedProxies, p.Masked())
 	}
-	keys := make(map[string]*apiKey)
+	if len(static) > a.maxTargets {
+		return nil, fmt.Errorf("%w: MaxTargets is less than the targets in Options.Targets", ErrInvalidAPIOptions)
+	}
+	for _, t := range static {
+		a.targets = append(a.targets, registration{target: t, owner: ownerStatic, created: time.Now(), filter: t.filter})
+	}
+	a.keys = make(map[string]*apiKey)
 	if a.stateFile != "" {
-		var err error
-		if keys, err = loadState(a.stateFile); err != nil {
+		keys, stored, err := loadState(a.stateFile)
+		if err != nil {
+			return nil, err
+		}
+		a.keys = keys
+		if err := a.restoreTargets(stored); err != nil {
 			return nil, err
 		}
 	}
-	a.keys = keys
 
 	return a, nil
 }
@@ -207,8 +279,9 @@ func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 // https://api.monobank.ua: monobank SDKs drop a base URL's path. It may
 // be the ingress's host, with the webhook.Handler on its own path.
 //
-// It answers GET /relay/v1/info, /relay/v1/whoami and /relay/v1/keys,
-// and 404 for any /bank/* path, which a relay never serves: programs
+// It answers POST /personal/webhook and GET /personal/client-info, as the
+// bank does, and /relay/v1/info, /relay/v1/whoami, /relay/v1/keys and
+// /relay/v1/targets, and 404 for any /bank/* path, which a relay never serves: programs
 // fetch the bank's key from the bank. Another method on one of its paths,
 // HEAD and OPTIONS too, is 405 METHOD_NOT_ALLOWED with Allow. Without [Options.API] every path is
 // 404. Once [Relay.Shutdown] is called, every answer except /bank/* is
@@ -230,19 +303,23 @@ func (r *Relay) serveAPI(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if r.Stopping() {
-		writeError(w, &apiError{status: http.StatusServiceUnavailable, code: "SHUTTING_DOWN", text: "the relay is stopping"})
+		writeError(w, errShuttingDown)
 
 		return
 	}
 	id, isKey := strings.CutPrefix(path, "/relay/v1/keys/")
 	isKey = isKey && id != "" && !strings.Contains(id, "/")
+	targetID, isTarget := strings.CutPrefix(path, pathTargets+"/")
+	isTarget = isTarget && targetID != "" && !strings.Contains(targetID, "/")
 	var allow []string
 	switch {
-	case path == "/relay/v1/info", path == "/relay/v1/whoami":
+	case path == pathWebhook:
+		allow = []string{http.MethodPost}
+	case path == "/relay/v1/info", path == "/relay/v1/whoami", path == pathClientInfo:
 		allow = []string{http.MethodGet}
-	case path == "/relay/v1/keys":
+	case path == "/relay/v1/keys", path == pathTargets:
 		allow = []string{http.MethodGet, http.MethodPost}
-	case isKey:
+	case isKey, isTarget:
 		allow = []string{http.MethodPatch, http.MethodDelete}
 	default:
 		writeError(w, errNoEndpoint)
@@ -260,13 +337,28 @@ func (r *Relay) serveAPI(w http.ResponseWriter, req *http.Request) {
 
 		return
 	}
-	cred, ok := r.api.authorize(w, req, path != "/relay/v1/whoami")
+	// Any credential may read about itself and manage its own targets;
+	// keys, and targets that take no slot, are for the account and admin.
+	manage := path == "/relay/v1/keys" || isKey || (path == pathTargets && req.Method == http.MethodPost)
+	cred, ok := r.api.authorize(w, req, manage)
 	if !ok {
 		return
 	}
 	switch {
 	case path == "/relay/v1/whoami":
 		writeJSON(w, http.StatusOK, whoami(cred))
+	case path == pathWebhook:
+		r.setWebhook(w, req, cred)
+	case path == pathClientInfo:
+		r.clientInfo(w, cred)
+	case path == pathTargets && req.Method == http.MethodGet:
+		r.listTargets(w, cred)
+	case path == pathTargets:
+		r.postTarget(w, req, cred)
+	case isTarget && req.Method == http.MethodPatch:
+		r.patchTarget(w, req, cred, targetID)
+	case isTarget:
+		r.deleteTarget(w, req, cred, targetID)
 	case req.Method == http.MethodGet:
 		r.listKeys(w)
 	case req.Method == http.MethodPost:
@@ -324,9 +416,9 @@ func whoami(c credential) whoamiAnswer {
 		// The account token has one slot, shared by every program using it.
 		one := 1
 
-		return whoamiAnswer{Kind: "account", ID: "account", Name: "account", MaxTargets: &one}
+		return whoamiAnswer{Kind: "account", ID: ownerAccount, Name: ownerAccount, MaxTargets: &one}
 	default:
-		return whoamiAnswer{Kind: "admin", ID: "admin", Name: "admin"}
+		return whoamiAnswer{Kind: "admin", ID: ownerAdmin, Name: ownerAdmin}
 	}
 }
 
@@ -425,12 +517,7 @@ func (r *Relay) revokeKey(w http.ResponseWriter, req *http.Request, id string) {
 func readKeyBody(w http.ResponseWriter, req *http.Request) (keyFields, *apiError) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxBodyBytes))
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return keyFields{}, badRequest(fmt.Sprintf("the body is larger than %d bytes", maxBodyBytes))
-		}
-
-		return keyFields{}, badRequest("the body could not be read")
+		return keyFields{}, bodyError(err)
 	}
 	f, err := readKeyFields(data)
 	if err != nil {
@@ -438,6 +525,20 @@ func readKeyBody(w http.ResponseWriter, req *http.Request) (keyFields, *apiError
 	}
 
 	return f, nil
+}
+
+var errShuttingDown = &apiError{
+	status: http.StatusServiceUnavailable, code: "SHUTTING_DOWN", text: "the relay is stopping",
+}
+
+// bodyError is the answer to a body that could not be read.
+func bodyError(err error) *apiError {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return badRequest(fmt.Sprintf("the body is larger than %d bytes", maxBodyBytes))
+	}
+
+	return badRequest("the body could not be read")
 }
 
 func badRequest(text string) *apiError {
@@ -457,6 +558,8 @@ func fieldsError(err error) *apiError {
 // keyError is the answer to an error of a key method.
 func (r *Relay) keyError(err error) *apiError {
 	switch {
+	case errors.Is(err, webhook.ErrShuttingDown):
+		return errShuttingDown
 	case errors.Is(err, errBadFilter), errors.Is(err, ErrInvalidKeyRequest), errors.Is(err, errBadBody):
 		return fieldsError(err)
 	case errors.Is(err, ErrKeyNotFound):

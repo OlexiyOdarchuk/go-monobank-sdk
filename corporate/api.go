@@ -20,10 +20,15 @@ type API interface {
 	AuthWithOptions(ctx context.Context, callbackURL string, opts AuthOptions, permissions ...auth.Permission) (*TokenRequest, error)
 	CheckAuth(ctx context.Context, requestID string) error
 	CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error)
+	RevokeGrant(ctx context.Context, requestID string) (*GrantRevokeResponse, error)
 	Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error)
 	RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error)
+	RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*RegistrationCancelResponse, error)
 	GetSettings(ctx context.Context) (*Settings, error)
 	SetWebHook(ctx context.Context, uri string) error
+	Rename(ctx context.Context, name string) (*ProviderInfo, error)
+	RenameCancel(ctx context.Context) (*ProviderInfo, error)
+	UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*ProviderInfo, error)
 
 	// Client data.
 	ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error)
