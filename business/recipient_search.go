@@ -27,10 +27,10 @@ type SearchSalaryRegistryRecipientRequest struct {
 // order. RegistryState can be IN_PROGRESS, DONE or REJECTED. It is
 // distinct from [RegistryStatus] returned by [Client.SalaryRegistryStatus].
 type SalaryRegistryRecipientSearchResponse struct {
-	RegistryID        string                    `json:"registryId"`
-	RegistryReference *string                   `json:"registryReference"`
-	RegistryState     string                    `json:"registryState"`
-	Recipients        []SalaryRegistryRecipient `json:"recipients"`
+	RegistryID        string                   `json:"registryId"`
+	RegistryReference *string                  `json:"registryReference"`
+	RegistryState     string                   `json:"registryState"`
+	Recipients        SalaryRegistryRecipients `json:"recipients"`
 }
 
 // SalaryRegistryRecipient is one payment. Even after a registry is DONE,
@@ -46,14 +46,33 @@ type SalaryRegistryRecipient struct {
 	// Amount is in minor units. A missing amount differs from zero.
 	Amount *int64 `json:"amount"`
 	// Status can be IN_PROGRESS, DONE, REVERSED or FAILED.
-	Status    string                         `json:"status"`
-	ReceiptID *string                        `json:"receiptId"`
-	Errors    []SalaryRegistryRecipientError `json:"errors"`
+	Status    string                        `json:"status"`
+	ReceiptID *string                       `json:"receiptId"`
+	Errors    SalaryRegistryRecipientErrors `json:"errors"`
 }
 
 // SalaryRegistryRecipientError describes a row rejected during upload.
 type SalaryRegistryRecipientError struct {
 	Description string `json:"description"`
+}
+
+// SalaryRegistryRecipients is the list of matching payments. It is a
+// named type so that the slice itself is masked when logged: slog's JSON
+// handler does not call LogValue on the elements of a bare slice.
+type SalaryRegistryRecipients []SalaryRegistryRecipient
+
+// LogValue implements [slog.LogValuer] for the slice.
+func (rs SalaryRegistryRecipients) LogValue() slog.Value {
+	return listValue(len(rs), func(i int) slog.Value { return rs[i].LogValue() })
+}
+
+// SalaryRegistryRecipientErrors lists the problems found in one uploaded
+// row. It is a named type for the same reason as [SalaryRegistryRecipients].
+type SalaryRegistryRecipientErrors []SalaryRegistryRecipientError
+
+// LogValue implements [slog.LogValuer] for the slice.
+func (es SalaryRegistryRecipientErrors) LogValue() slog.Value {
+	return listValue(len(es), func(i int) slog.Value { return es[i].LogValue() })
 }
 
 // LogValue hides all search identifiers.
@@ -94,8 +113,26 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 
 // SearchSalaryRegistryRecipients returns every matching payment in a
 // registry submitted for processing, including rows with validation
-// errors. The bank returns 409 before processing and 404 for a missing
-// registry or recipient. The bank validates the identifier combination.
+// errors. The bank validates the identifier combination.
+//
+// There is no pagination: one request returns all matches, bounded only
+// by the client's response limit ([monobank.WithMaxResponseSize], which
+// fails the call with [monobank.ErrResponseTooLarge]).
+//
+// The call only reads, but it is a POST without an Idempotency-Key, so
+// the default retry policy does not repeat it after a 5xx or 429; set
+// [monobank.WithUnsafeRetries] on the client if you want that, since
+// repeating this search is harmless. The spec documents 429, so
+// expect [monobank.ErrTooManyRequests] under load.
+//
+// The bank answers 409 (REGISTRY_NOT_PROCESSED) before the registry is
+// processed. A registry that is missing, belongs to another company or
+// is deleted is a 404 REGISTRY_NOT_FOUND, and a registry without the
+// recipient is a 404 RECIPIENT_NOT_FOUND, not an empty list. Both are
+// returned as [*monobank.APIError] and match [monobank.ErrNotFound]; tell
+// them apart by its ErrorCode. A row whose tax ID or document failed
+// validation on upload is stored without it, so searching for that
+// identifier gives RECIPIENT_NOT_FOUND as well.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-registry-recipients
 func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchSalaryRegistryRecipientRequest) (*SalaryRegistryRecipientSearchResponse, error) {
 	if in == nil {
