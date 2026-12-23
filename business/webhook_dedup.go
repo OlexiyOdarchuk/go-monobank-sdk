@@ -145,9 +145,8 @@ func (l legacyDeduper) Add(_ context.Context, key string) error {
 }
 
 // defaultMemoryCapacity is the capacity of a [MemoryDeduper] built with a
-// capacity ≤ 0, or used as a zero value. It is above the 1024 of the SDK's
-// other handlers, because the bank does not say for how long it repeats a
-// delivery.
+// capacity ≤ 0, or used as a zero value, the same as in the SDK's
+// other handlers. The bank does not say for how long it repeats a delivery.
 const defaultMemoryCapacity = 10000
 
 // NewMemoryDeduper returns an in-memory LRU [Deduper] with the given

@@ -23,8 +23,10 @@ func ExampleNewHandler() {
 	}
 
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
-		Keys:  keys,
-		Dedup: webhook.NewMemoryDeduper(1024),
+		Keys: keys,
+		// Repeated deliveries are skipped by default, in the memory of this
+		// process. In production set Dedup, DedupContext or DedupClaim to a
+		// store that lasts.
 		OnEvent: func(_ context.Context, e *webhook.Response) error {
 			// bank.Transaction prints masked.
 			log.Printf("transaction %v", e.Data.Transaction)

@@ -42,8 +42,10 @@ func main() {
 	keys := bank.New()
 
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
-		Keys:  keys,
-		Dedup: webhook.NewMemoryDeduper(1024),
+		Keys: keys,
+		// Repeated deliveries are skipped by default, in the memory of this
+		// process. In production set Dedup, DedupContext or DedupClaim to a
+		// store that lasts.
 		OnEvent: func(_ context.Context, event *webhook.Response) error {
 			// bank.Transaction prints masked: the amount and ids stay,
 			// the description, comment and counterparty do not. Do not

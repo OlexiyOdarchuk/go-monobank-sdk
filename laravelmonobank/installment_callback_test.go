@@ -123,6 +123,22 @@ func TestTheInstallmentRouteKeepsTheApplicationsDeduper(t *testing.T) {
 	}
 }
 
+func TestNoDedupTurnsDeduplicationOffOnTheInstallmentRoute(t *testing.T) {
+	var r runs
+	client := installmentApp(t, &r, func(cfg *laravelmonobank.Config) {
+		cfg.InstallmentCallback.NoDedup = true
+	})
+
+	for range 2 {
+		if got := postInstallment(client, installmentSignature, installmentBody); got != http.StatusOK {
+			t.Errorf("status %d, want 200", got)
+		}
+	}
+	if got := r.count.Load(); got != 2 {
+		t.Errorf("OnEvent ran %d times, want 2", got)
+	}
+}
+
 func TestTheInstallmentRouteHasNoGet(t *testing.T) {
 	var r runs
 	client := installmentApp(t, &r)

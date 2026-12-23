@@ -302,7 +302,7 @@ func TestHandler_DedupContext(t *testing.T) {
 		})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, validPOST())
-		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 		assert.False(t, called, "OnEvent must not run when Has fails")
 		require.Len(t, log.all(), 1)
 		assert.ErrorIs(t, log.all()[0], storeDown)
