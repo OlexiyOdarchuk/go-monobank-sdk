@@ -7,12 +7,15 @@ directory, so testdata/spec-checksums.json is never read or written.
 Usage:  python3 scripts/test_check_spec_drift.py
 """
 import contextlib
+import http.server
 import importlib.util
 import io
 import json
 import pathlib
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -188,6 +191,68 @@ class DigestTest(unittest.TestCase):
     def test_json_source_not_json(self):
         with self.assertRaises(ValueError):
             self.digest(b"<!DOCTYPE html><html></html>")
+
+
+class FetchLimitTest(unittest.TestCase):
+    def serve(self, handler):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = True
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        return f"http://127.0.0.1:{server.server_port}/spec"
+
+    def run_fetch_check(self, url: str, *, max_bytes: int, timeout: float) -> tuple[int, str]:
+        out = io.StringIO()
+        with (
+            mock.patch.object(drift, "CHECKSUMS", pathlib.Path(tempfile.gettempdir()) / "missing-spec-pins.json"),
+            mock.patch.object(drift, "SOURCES", {"test-source": (url, "raw")}),
+            mock.patch.object(drift, "MAX_RESPONSE_BYTES", max_bytes),
+            mock.patch.object(drift, "FETCH_TIMEOUT", timeout),
+            mock.patch.object(sys, "argv", ["check-spec-drift.py"]),
+            contextlib.redirect_stdout(out),
+        ):
+            code = drift.main()
+        return code, out.getvalue()
+
+    def test_oversized_response_fails_with_source_name(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b"x" * 9
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                pass
+
+        url = self.serve(Handler)
+        code, out = self.run_fetch_check(url, max_bytes=8, timeout=1.0)
+        self.assertEqual(code, 1, out)
+        self.assertIn("test-source ERROR", out)
+        self.assertIn(url, out)
+        self.assertIn("exceeds 8 bytes", out)
+
+    def test_stalled_response_fails_at_total_deadline(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "1")
+                self.end_headers()
+                self.wfile.flush()
+                time.sleep(0.3)
+
+            def log_message(self, format, *args):
+                pass
+
+        url = self.serve(Handler)
+        code, out = self.run_fetch_check(url, max_bytes=8, timeout=0.05)
+        self.assertEqual(code, 1, out)
+        self.assertIn("test-source ERROR", out)
+        self.assertIn(url, out)
+        self.assertIn("deadline", out)
 
 
 if __name__ == "__main__":
