@@ -220,6 +220,8 @@ type SaveCardData struct {
 
 // CreateInvoiceRequest is the body of POST /api/merchant/invoice/create.
 type CreateInvoiceRequest struct {
+	// Amount is in minor units. Which amounts [Client.CreateInvoice]
+	// refuses with [ErrInvalidAmount] depends on PaymentType.
 	Amount           int64             `json:"amount"`
 	Currency         currency.Code     `json:"ccy,omitempty"`
 	MerchantPaymInfo *MerchantPaymInfo `json:"merchantPaymInfo,omitempty"`

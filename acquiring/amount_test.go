@@ -2,8 +2,10 @@ package acquiring_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,6 +57,91 @@ func TestCreateInvoice_negativeAmountNotSent(t *testing.T) {
 		&acquiring.CreateInvoiceRequest{Amount: -1})
 	require.ErrorIs(t, err, acquiring.ErrInvalidAmount)
 	assert.Nil(t, out)
+}
+
+// The bank refuses an amount of zero for debit, hold and the default
+// type, and an amount other than zero for verification. A type this SDK
+// does not know is left to the bank, except for a negative amount.
+func TestCreateInvoice_amountByPaymentType(t *testing.T) {
+	cases := []struct {
+		name        string
+		paymentType acquiring.PaymentType
+		amount      int64
+		sent        bool
+	}{
+		{"empty/zero", "", 0, false},
+		{"empty/negative", "", -1, false},
+		{"empty/positive", "", 1, true},
+
+		{"debit/zero", acquiring.PaymentDebit, 0, false},
+		{"debit/negative", acquiring.PaymentDebit, -1, false},
+		{"debit/positive", acquiring.PaymentDebit, 1, true},
+
+		{"hold/zero", acquiring.PaymentHold, 0, false},
+		{"hold/negative", acquiring.PaymentHold, -1, false},
+		{"hold/positive", acquiring.PaymentHold, 1, true},
+
+		{"verification/zero", acquiring.PaymentVerification, 0, true},
+		{"verification/negative", acquiring.PaymentVerification, -1, false},
+		{"verification/positive", acquiring.PaymentVerification, 1, false},
+
+		{"unknown/zero", acquiring.PaymentType("future"), 0, true},
+		{"unknown/negative", acquiring.PaymentType("future"), -1, false},
+		{"unknown/positive", acquiring.PaymentType("future"), 1, true},
+
+		// The comparison is exact: a known name in another case, or with
+		// a trailing space, is an unknown type here and gets only the
+		// negative check. This documents current behaviour; the bank
+		// decides what it makes of such a value.
+		{"other case/zero", acquiring.PaymentType("Debit"), 0, true},
+		{"trailing space/zero", acquiring.PaymentType("debit "), 0, true},
+		{"other case/negative", acquiring.PaymentType("Debit"), -1, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := &acquiring.CreateInvoiceRequest{Amount: tc.amount, PaymentType: tc.paymentType}
+
+			if !tc.sent {
+				cli := failIfSent(t, "/api/merchant/invoice/create")
+
+				out, err := cli.CreateInvoice(context.Background(), in)
+				require.ErrorIs(t, err, acquiring.ErrInvalidAmount)
+				assert.Contains(t, err.Error(), strconv.FormatInt(tc.amount, 10))
+				assert.Nil(t, out)
+
+				return
+			}
+
+			cli, body := captureBody(t, "/api/merchant/invoice/create",
+				`{"invoiceId":"i1","pageUrl":"https://pay/x"}`)
+
+			out, err := cli.CreateInvoice(context.Background(), in)
+			require.NoError(t, err)
+			assert.Equal(t, "i1", out.InvoiceID)
+
+			var sent struct {
+				Amount      *int64 `json:"amount"`
+				PaymentType string `json:"paymentType"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(*body), &sent))
+			require.NotNil(t, sent.Amount, "amount must be on the wire, zero included")
+			assert.Equal(t, tc.amount, *sent.Amount)
+			assert.Equal(t, string(tc.paymentType), sent.PaymentType)
+		})
+	}
+}
+
+// The SDK does not check SaveCardData for verification: the bank does,
+// and what it requires there is not the SDK's to decide.
+func TestCreateInvoice_verificationWithoutSaveCardDataSent(t *testing.T) {
+	cli, body := captureBody(t, "/api/merchant/invoice/create",
+		`{"invoiceId":"i1","pageUrl":"https://pay/x"}`)
+
+	_, err := cli.CreateInvoice(context.Background(), &acquiring.CreateInvoiceRequest{
+		PaymentType: acquiring.PaymentVerification,
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"amount":0,"paymentType":"verification"}`, *body)
 }
 
 // A zero Amount is valid on invoice/create: the docs require it for card

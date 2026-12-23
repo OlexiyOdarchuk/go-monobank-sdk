@@ -9,6 +9,30 @@
 
 ### Added
 
+- **`webhook/relay`: реєстрація цілей через HTTP API (#183).** Клієнт SDK з базовою
+  адресою relay і relay-ключем ставить, читає й прибирає свій вебхук, як у банку:
+  `POST /personal/webhook` (з необов'язковим `filter`) і `GET /personal/client-info`.
+  `GET`/`POST /relay/v1/targets`, `PATCH`/`DELETE /relay/v1/targets/<id>` — перелік, фільтр,
+  пауза, видалення. Перед збереженням ціль має відповісти `200` на `GET` за 5 с, адреси
+  перевіряються на кожному з'єднанні. Нові коди: `403 OUT_OF_SCOPE`, `409 KEY_FULL`,
+  `409 TOO_MANY_TARGETS`, `422 TARGET_CHECK_FAILED`, `422 TARGET_ADDRESS_FORBIDDEN`.
+  Перевірочних `GET` — один одночасно й 10 за хвилину на ключ, 16 одночасно на весь
+  relay, понад це `429` з `Retry-After`. Ціль, яка не приймає події
+  добу (`APIOptions.FailureTTL`), видаляється; цілі відкликаного чи простроченого ключа —
+  теж. Усього цілей не більше за `APIOptions.MaxTargets` (256). `Relay.AdoptExisting`
+  додає наявний вебхук банку як ціль і ставить relay на його місце,
+  `Relay.BankWebhookPointsHere` перевіряє, чи банк надсилає події на relay.
+  Якщо невідомо, чи банк перемкнувся, стара адреса лишається ціллю, а виклик можна
+  повторити. Збережена ціль, яку налаштування більше не дозволяють, завантажується на паузі
+  з повідомленням в `OnError`. `TargetStatus` має `ID` і `Owner`. Файл стану містить
+  повні адреси цілей: зберігайте його як секрет. Після `Shutdown` зміни ключів і цілей повертають
+  `webhook.ErrShuttingDown` (`503`), а файл стану більше не записується. З `Options.API`
+  потрібне одне з `Owner`, `Accounts` чи `AnyAccount`, інакше `New` повертає `ErrInvalidAccounts`. Приклад: `examples/relay-charity`.
+
+- **`corporate.AuthOptions.DisableDeeplink` (#164).** Якщо встановити `true`,
+  `AuthWithOptions` надсилає `X-Use-Deeplink: false`, щоб після надання чи відхилення
+  доступу клієнт не повертався до застосунку компанії. Типово заголовок відсутній.
+
 - **`personal` (#249)** — `CreatePayment`, `PaymentStatus` і `CancelPayment`
   для платежів з особистої картки, моделі платежу й частин списання (`PaymentLegs`).
   `CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`; після
@@ -36,10 +60,9 @@
   відомому шляху — `405` з `Allow`, ключ понад `MaxKeys` — `409 TOO_MANY_KEYS`; повна
   таблиця відповідей — у документації пакета. Нові типи й помилки: `Secret`, `KeyRequest`,
   `KeyUpdate`, `KeyInfo`, `IssuedKey`, `ProtocolHeader`, `ErrInvalidAPIOptions`, `ErrNoAPI`,
-  `ErrKeyNotFound`, `ErrInvalidKeyRequest`, `ErrTooManyKeys`. Правила адрес цілей (лише
-  `https`, перелік діапазонів IPv4 із протоколу, з IPv6 лише `2000::/3` без службових
-  діапазонів і `64:ff9b::/96`, перевірка адреси на кожному з'єднанні) підготовлено для
-  реєстрації цілей у наступному кроці.
+  `ErrKeyNotFound`, `ErrInvalidKeyRequest`, `ErrTooManyKeys`. Адреси цілей: лише
+  `https`, без діапазонів IPv4 з переліку протоколу, з IPv6 лише `2000::/3` без службових
+  діапазонів і `64:ff9b::/96`.
 - **`jar.PayLink`: посилання на банку з підставленими сумою й коментарем (#173).** `jar.PayLink(jarID, amount, comment)` будує `https://send.monobank.ua/jar/<id>?a=…&t=…` без запиту до банку й повертає `jar.ErrInvalidPayLink` на суму не в гривнях або не більшу за нуль, порожній чи без видимих символів коментар, керівний символ, понад 160 одиниць UTF-16, id не з латинських літер і цифр. Коментар записано байт у байт як `%XX`: сторінка зводить адресу до нижнього регістру, і великі літери зберігаються. Межі суми банки (10–29 999 ₴ на перевірених) не перевіряються, вони свої в кожної банки. Параметри `a` і `t` банк не документує. Поведінка та сама, що в monobank-rs. Банка — для зборів; приймати на неї оплату за товари чи послуги неофіційно, і це регулює НБУ.
 
 - **[Agent Skill для Go](skills/monobank/SKILL.md) (#76).** Додано поради щодо
@@ -127,6 +150,11 @@
 
 ### Changed
 
+- **Несумісна зміна для власних реалізацій `corporate.API` (#164).** До інтерфейсу
+  та клієнта додано `RegistrationCancel(ctx, pubkeyPEM)` для скасування заявки на
+  реєстрацію компанії. Власні реалізації й моки мають додати цей метод. Запит
+  надсилається один раз, без автоматичних повторів, навіть з `WithUnsafeRetries`.
+
 - **Увага: `mcc.Code.Category` повертає іншу категорію для кодів 7210-7299, 7300-7399,
   7500-7599, 7600-7699 і 8100-8199 (#261).** Раніше 7210-7299 (пральні, перукарні,
   фотостудії, похоронні послуги) були `CategoryHotels`, а 7300-7399, 7500-7699 і
@@ -148,9 +176,19 @@
   діапазонами в `MCC` або другої цілі (`Target`) з окремим фільтром.
 - **Увага: `CreateInvoice` не надсилає відʼємну суму (#252).** Відʼємний
   `CreateInvoiceRequest.Amount` тепер повертає `acquiring.ErrInvalidAmount` до
-  створення запиту, як інші виклики, що рухають гроші. Нуль лишається дозволеним:
-  документація вимагає `amount: 0` для перевірки картки (`PaymentVerification`
-  разом із `saveCardData.saveCard: true`), тож такий рахунок і далі надсилається.
+  створення запиту, як інші виклики, що рухають гроші. Нуль для перевірки картки
+  (`PaymentVerification` разом із `saveCardData.saveCard: true`) лишається дозволеним
+  і надсилається; для решти типів нуль розглянуто в наступному пункті.
+- **Увага: `CreateInvoice` не надсилає суму, яка не підходить до типу платежу (#264).**
+  Сума 0 для порожнього `PaymentType`, `PaymentDebit` і `PaymentHold`, а також будь-яка
+  сума, крім 0, для `PaymentVerification` тепер повертають `acquiring.ErrInvalidAmount`
+  до створення запиту: банк відхиляє нуль для debit і hold та ненульову суму для
+  verification. Відʼємну суму SDK не надсилає для жодного типу. Рахунок
+  `PaymentVerification` із сумою 0 надсилається, як і раніше; `SaveCardData` SDK не
+  перевіряє. Значення `PaymentType`, якого SDK не знає, як і раніше, перевіряється лише
+  на відʼємну суму, бо банк може додати нові типи. Хто створював рахунок для debit чи
+  hold із сумою 0 або для verification із ненульовою сумою, замість відповіді банку
+  тепер отримує `ErrInvalidAmount`.
 - **Увага: `acquiring` перевіряє суму до відправки в решті викликів, що рухають гроші
   (#171).** `PaymentDirect`, `SyncPayment`, `WalletPayment`, `SubscriptionCreate`,
   `POSTransactionCancel` і `POSTransactionCancelWithResponse` на суму 0 чи відʼємну
@@ -617,6 +655,12 @@
   статусом `Draft` (а не `New`, як писала документація SDK): її треба
   завершити й підписати договір у кабінеті https://api.monobank.ua/.
 
+- **Несумісна зміна для власних реалізацій `corporate.API` (#164).**
+  `RevokeGrant(ctx, requestID)` відкликає доступ компанії до даних клієнта.
+  Метод додано до клієнта й інтерфейсу, тож оновіть свої реалізації та моки.
+  Запит надсилається один раз, без автоматичних повторів, навіть з
+  `WithUnsafeRetries`.
+
 ### Added
 
 - **Новий пакет `webhook/relay`: фільтр подій для webhook relay (протокол
@@ -890,6 +934,10 @@
 
 ### Fixed
 
+- **`Client.Do` застосовує правила повторів POST і на рівні транспорту.** POST або PATCH
+  без `Idempotency-Key` (чи `X-Idempotency-Key`) і без `WithUnsafeRetries` транспорт
+  `net/http` теж не повторює. У такого запиту з тілом `GetBody` дорівнює `nil`, це може
+  помітити власний `RoundTripper`. Те саме правило діє в `installment`.
 - **`acquiring.Client.Statement`: незвичне `metadata` в одному рядку не ламає всієї
   виписки (#170).** Раніше `metadata`, що не є обʼєктом рядків (`""`, `[]`,
   `{"a":1}`), давало помилку декодування на всю виписку. Тепер у такого рядка
@@ -2426,10 +2474,11 @@ defer klim.Stop()
   додаткових залежностей. Один токен витрачається на логічний `Do`
   (а не на кожну спробу retry).
 - `monobank.WithRateLimiter(RateLimiter)` — опція клієнта.
-- `monobank.KeyedLimiter` — per-key token bucket для endpoint-ів із
-  per-account/per-resource лімітами (наприклад,
-  `/personal/statement/{account}/…`). Реалізує `RateLimiter`; ключ
-  береться з контексту через `monobank.WithLimiterKey`.
+- `monobank.KeyedLimiter` — per-key token bucket для endpoint-ів, ліміт
+  яких може рахуватися окремо на ключ (наприклад, на рахунок для
+  `/personal/statement/{account}/…`; специфікація одиницю ліміту не
+  вказує). Реалізує `RateLimiter`; ключ береться з контексту через
+  `monobank.WithLimiterKey`.
 - `monobank.WithLimiterKey(ctx, key)` — context helper для прокидання
   ключа в `KeyedLimiter`.
 - `APIError.ErrorDescription` — розпарсене значення поля `errorDescription`

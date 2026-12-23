@@ -49,6 +49,8 @@ var userAgent = sync.OnceValue(func() string {
 
 // forward is one event to forward, shared by the targets that get it.
 type forward struct {
+	// event is body as the filters read it.
+	event event
 	body  []byte
 	sign  string
 	keyID string
@@ -63,18 +65,30 @@ type job struct {
 	notBefore time.Time
 }
 
-// target is a static target with its queue.
+// target is a destination with its queue.
 type target struct {
+	id string
+	// client is for targets registered over HTTP and adopted ones: it
+	// checks the address of every connection. nil for targets from code.
+	client *http.Client
 	url    string
 	host   string
 	filter Filter
 	match  func(*webhook.Response) bool
 
-	mu        sync.Mutex
+	mu sync.Mutex
+	// removed and paused keep an event chosen just before the change out
+	// of the queue.
+	removed   bool
+	paused    bool
 	waiting   []*job // oldest first
 	inFlight  int
 	delivered uint64
 	dropped   uint64
+	// lastSuccess is when a delivery last succeeded, and failingSince when
+	// the first one after it failed; zero for never.
+	lastSuccess  time.Time
+	failingSince time.Time
 	// running is whether the target's worker goroutine is alive.
 	running bool
 	// wake tells the worker that something changed: a new job, an
@@ -107,6 +121,11 @@ func (t *target) push(j *job) bool {
 // enqueue queues j for t and starts t's worker if it is not running.
 func (r *Relay) enqueue(t *target, j *job) {
 	t.mu.Lock()
+	if t.removed || t.paused {
+		t.mu.Unlock()
+
+		return
+	}
 	dropped := t.push(j)
 	if !t.running {
 		t.running = true
@@ -230,6 +249,15 @@ func earliest(waiting []*job) time.Time {
 // attempt makes one attempt of j and records what came of it.
 func (r *Relay) attempt(t *target, j *job) {
 	defer r.wg.Done()
+	if !r.stillGets(t, &j.fwd.event) {
+		t.mu.Lock()
+		t.inFlight--
+		t.dropped++
+		t.mu.Unlock()
+		t.signal()
+
+		return
+	}
 	j.attempts++
 	o := r.send(r.ctx, t, j.fwd)
 	r.finish(t, j, o)
@@ -241,9 +269,16 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	t.mu.Lock()
 	t.inFlight--
 	var report error
+	registered := r.api != nil && t.client != nil
+	// An attempt that Shutdown cancelled says nothing about the target.
+	says := o.kind == delivered || r.ctx.Err() == nil
+	healthChanged := says && t.noteHealth(o.kind == delivered, time.Now())
+	remove := registered && says && t.failingLongerThan(r.api.failureTTL, time.Now())
 	switch {
 	case o.kind == delivered:
 		t.delivered++
+	case t.removed || t.paused:
+		t.dropped++
 	case o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil:
 		j.notBefore = time.Now().Add(retryDelays[j.attempts-1])
 		if t.push(j) {
@@ -259,6 +294,39 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	if report != nil {
 		r.reportError(report)
 	}
+	switch {
+	case remove:
+		r.removeFailing(t)
+	case registered && healthChanged:
+		r.saveHealth()
+	}
+}
+
+// noteHealth records what an attempt says about the target, and reports
+// whether it began to fail or stopped failing. t.mu is held.
+func (t *target) noteHealth(ok bool, now time.Time) bool {
+	was := t.failingSince.IsZero()
+	switch {
+	case ok:
+		t.lastSuccess, t.failingSince = now, time.Time{}
+	case was:
+		t.failingSince = now
+	}
+
+	return t.failingSince.IsZero() != was
+}
+
+// failingLongerThan reports whether every attempt of the last d failed.
+// t.mu is held.
+func (t *target) failingLongerThan(d time.Duration, now time.Time) bool {
+	return !t.failingSince.IsZero() && now.Sub(t.failingSince) > d
+}
+
+func (t *target) failedFor(d time.Duration, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.failingLongerThan(d, now)
 }
 
 type outcomeKind int
@@ -331,7 +399,11 @@ func (r *Relay) post(ctx context.Context, t *target, f *forward) outcome {
 	if f.keyID != "" {
 		req.Header["X-Key-Id"] = []string{f.keyID}
 	}
-	resp, err := r.client.Do(req)
+	client := r.client
+	if t.client != nil {
+		client = t.client
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		// The error names the URL: it is not reported.
 		if errors.Is(err, context.DeadlineExceeded) {
