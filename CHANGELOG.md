@@ -15,12 +15,16 @@
   `GET`/`POST /relay/v1/targets`, `PATCH`/`DELETE /relay/v1/targets/<id>` — перелік, фільтр,
   пауза, видалення. Перед збереженням ціль має відповісти `200` на `GET` за 5 с, адреси
   перевіряються на кожному з'єднанні. Нові коди: `403 OUT_OF_SCOPE`, `409 KEY_FULL`,
-  `422 TARGET_CHECK_FAILED`, `422 TARGET_ADDRESS_FORBIDDEN`. Ціль, яка не приймає події
+  `409 TOO_MANY_TARGETS`, `422 TARGET_CHECK_FAILED`, `422 TARGET_ADDRESS_FORBIDDEN`.
+  Перевірочних `GET` — один одночасно й 10 за хвилину на ключ, 16 одночасно на весь
+  relay, понад це `429` з `Retry-After`. Ціль, яка не приймає події
   добу (`APIOptions.FailureTTL`), видаляється; цілі відкликаного чи простроченого ключа —
   теж. Усього цілей не більше за `APIOptions.MaxTargets` (256). `Relay.AdoptExisting`
   додає наявний вебхук банку як ціль і ставить relay на його місце,
   `Relay.BankWebhookPointsHere` перевіряє, чи банк надсилає події на relay.
-  `TargetStatus` має `ID` і `Owner`. Файл стану містить повні адреси цілей: зберігайте
+  Якщо невідомо, чи банк перемкнувся, стара адреса лишається ціллю, а виклик можна
+  повторити. Збережена ціль, яку налаштування більше не дозволяють, завантажується на паузі
+  з повідомленням в `OnError`. `TargetStatus` має `ID` і `Owner`. Файл стану містить повні адреси цілей: зберігайте
   його як секрет. Після `Shutdown` зміни ключів і цілей повертають
   `webhook.ErrShuttingDown` (`503`), а файл стану більше не записується. З `Options.API` потрібне одне з `Owner`, `Accounts` чи `AnyAccount`,
   інакше `New` повертає `ErrInvalidAccounts`. Приклад: `examples/relay-charity`.

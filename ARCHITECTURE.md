@@ -382,9 +382,15 @@ relay's account rule, the key's scope and the target's filter; that is asked aga
 each attempt, so a retry due after a change follows the change. Targets of keys and
 adopted ones share an HTTP client whose dialer refuses addresses that are not globally
 reachable; those of the account and the admin have their own, which
-`AllowPrivateTargets` relaxes. `AdoptExisting` runs one at a time and undoes the target
-it added when the bank refuses the new webhook, unless somebody edited it meanwhile. Its
-errors have the bank's status and error code, never the bank's text, which may repeat a
+`AllowPrivateTargets` relaxes. Validation GETs are limited (`checkLimiter`): one in flight
+and 10 a minute per owner, 16 in flight in the relay; past that `429 RATE_LIMITED`, with
+nothing fetched or saved. The relay-wide limit of targets answers `409 TOO_MANY_TARGETS`,
+that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held
+back at start: paused for everybody, reported by id and owner, while the file keeps the
+`paused` its owner set, so options that allow it again bring it back. `AdoptExisting` runs
+one at a time. It undoes the target it added only when the bank definitely refused the new
+webhook (a 4xx but 408 and 429) and nobody edited the target meanwhile; after anything else
+the bank may have switched, so the target stays and the call can be repeated. Its errors have the bank's status and error code, never the bank's text, which may repeat a
 webhook's URL. Changes of keys and targets are refused once `Shutdown` was called, checked
 under the change lock, and `Shutdown` waits for the one that has the lock, so the state
 file is not written after it returns.
