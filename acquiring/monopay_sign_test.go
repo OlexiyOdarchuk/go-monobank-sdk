@@ -362,11 +362,33 @@ func TestParseMonoPayPrivateKeyEmbeddedPublicKey(t *testing.T) {
 			der(t, universal, asn1.TagOctetString, false, scalar), bytes.Join(rest, nil))
 	}
 	ecPrivateKey := func(rest ...[]byte) []byte { return ecPrivateKeyOf(unhex(t, scalar), rest...) }
-	// wrap returns the PrivateKeyInfo around an ECPrivateKey.
-	wrap := func(key []byte) []byte {
-		return der(t, universal, asn1.TagSequence, true, version(0),
+	// oneAsymmetricKey is the structure of RFC 5958, section 2.
+	oneAsymmetricKey := func(v byte, key []byte, rest ...[]byte) []byte {
+		return der(t, universal, asn1.TagSequence, true, version(v),
 			der(t, universal, asn1.TagSequence, true, algorithm, curve),
-			der(t, universal, asn1.TagOctetString, false, key))
+			der(t, universal, asn1.TagOctetString, false, key), bytes.Join(rest, nil))
+	}
+	// wrap returns the PrivateKeyInfo around an ECPrivateKey.
+	wrap := func(key []byte) []byte { return oneAsymmetricKey(0, key) }
+
+	check := func(t *testing.T, in string, ok bool) {
+		t.Helper()
+		got, err := acquiring.ParseMonoPayPrivateKey([]byte(in))
+		if ok {
+			require.NoError(t, err)
+			assert.True(t, monoPayRFCKey(t).Equal(got))
+
+			return
+		}
+		require.ErrorIs(t, err, acquiring.ErrInvalidMonoPayKey)
+		assert.Nil(t, got)
+		// The fixed text leaves no room for bytes of the key.
+		require.EqualError(t, err, acquiring.ErrInvalidMonoPayKey.Error()+
+			": the embedded public key does not match the private key")
+		out := strings.ToLower(printedAll(err))
+		for _, hidden := range []string{scalar, pubX, pubY, baseX, baseY} {
+			assert.NotContains(t, out, hidden[:16])
+		}
 	}
 
 	for name, tt := range map[string]struct {
@@ -402,26 +424,49 @@ func TestParseMonoPayPrivateKeyEmbeddedPublicKey(t *testing.T) {
 			"PKCS#8, inner parameters":  pemBlock("PRIVATE KEY", wrap(ecPrivateKey(parameters, tt.publicKey))),
 			"PKCS#8, parameters not ID": pemBlock("PRIVATE KEY", wrap(ecPrivateKey(der(t, context, 0, true, version(1)), tt.publicKey))),
 		} {
-			t.Run(name+"/"+form, func(t *testing.T) {
-				got, err := acquiring.ParseMonoPayPrivateKey([]byte(in))
-				if tt.ok {
-					require.NoError(t, err)
-					assert.True(t, monoPayRFCKey(t).Equal(got))
-
-					return
-				}
-				require.ErrorIs(t, err, acquiring.ErrInvalidMonoPayKey)
-				assert.Nil(t, got)
-				// The fixed text leaves no room for bytes of the key.
-				require.EqualError(t, err, acquiring.ErrInvalidMonoPayKey.Error()+
-					": the embedded public key does not match the private key")
-				out := strings.ToLower(printedAll(err))
-				for _, hidden := range []string{scalar, pubX, pubY, baseX, baseY} {
-					assert.NotContains(t, out, hidden[:16])
-				}
-			})
+			t.Run(name+"/"+form, func(t *testing.T) { check(t, in, tt.ok) })
 		}
 	}
+
+	// RFC 5958: publicKey [1] BIT STRING of the outer structure, where the
+	// module has implicit tags.
+	outerKey := func(b []byte) []byte { return der(t, context, 1, false, []byte{0}, b) }
+	another := point(4, unhex(t, baseX), unhex(t, baseY))
+	attributes := der(t, context, 0, true, der(t, universal, asn1.TagSequence, true, algorithm,
+		der(t, universal, asn1.TagSet, true, version(1))))
+	for name, tt := range map[string]struct {
+		outer []byte // the whole [1] field; nil leaves it out
+		ok    bool
+	}{
+		"absent":                   {nil, true},
+		"own":                      {outerKey(own), true},
+		"own, compressed":          {outerKey(point(3, x)), true},
+		"another point":            {outerKey(another), false},
+		"another compressed point": {outerKey(point(3, unhex(t, baseX))), false},
+		"same X, other Y":          {outerKey(point(4, x, minusY)), false},
+		"not on the curve":         {outerKey(offCurve), false},
+		"all zero":                 {outerKey(make([]byte, 65)), false},
+		"point at infinity":        {outerKey([]byte{0}), false},
+		"empty":                    {outerKey(nil), false},
+		"no content":               {der(t, context, 1, false), false},
+		"one byte short":           {outerKey(own[:64]), false},
+		"one byte long":            {outerKey(append(bytes.Clone(own), 0)), false},
+		"hybrid form":              {outerKey(point(7, x, y)), false},
+		"unused bits":              {der(t, context, 1, false, []byte{1}, point(3, x)), false},
+		"explicit tag":             {publicKey(own), false},
+	} {
+		for form, key := range map[string][]byte{
+			"no inner":                   oneAsymmetricKey(1, ecPrivateKey(), tt.outer),
+			"own inner":                  oneAsymmetricKey(1, ecPrivateKey(publicKey(own)), tt.outer),
+			"after attributes":           oneAsymmetricKey(1, ecPrivateKey(), attributes, tt.outer),
+			"version 1 of the structure": oneAsymmetricKey(0, ecPrivateKey(), tt.outer),
+		} {
+			t.Run("outer/"+name+"/"+form, func(t *testing.T) { check(t, pemBlock("PRIVATE KEY", key), tt.ok) })
+		}
+	}
+	t.Run("outer/own/another inner", func(t *testing.T) {
+		check(t, pemBlock("PRIVATE KEY", oneAsymmetricKey(1, ecPrivateKey(publicKey(another)), outerKey(own))), false)
+	})
 
 	// The key above has an odd Y. The order of the curve minus one gives
 	// the base point with the opposite Y, which is even.
