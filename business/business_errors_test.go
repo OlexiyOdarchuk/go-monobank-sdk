@@ -65,7 +65,7 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("ContactByID", func(t *testing.T) {
-		_, err := newErrorClient(t).ContactByID(ctx, "c1")
+		_, err := newErrorClient(t).ContactByID(ctx, testContactID)
 		assertAPIError(t, err)
 	})
 	t.Run("CreateContact", func(t *testing.T) {
@@ -73,11 +73,11 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("DeleteContact", func(t *testing.T) {
-		err := newErrorClient(t).DeleteContact(ctx, "c1")
+		err := newErrorClient(t).DeleteContact(ctx, testContactID)
 		assertAPIError(t, err)
 	})
 	t.Run("DeleteContactsBatch", func(t *testing.T) {
-		err := newErrorClient(t).DeleteContactsBatch(ctx, []string{"c1", "c2"})
+		err := newErrorClient(t).DeleteContactsBatch(ctx, []string{testContactID, testContactID2})
 		assertAPIError(t, err)
 	})
 	t.Run("PreparePayment", func(t *testing.T) {

@@ -117,12 +117,12 @@ func TestDeleteContactsBatch(t *testing.T) {
 			IDs []string `json:"ids"`
 		}
 		require.NoError(t, json.Unmarshal(body, &got))
-		assert.Equal(t, []string{"a", "b"}, got.IDs)
+		assert.Equal(t, []string{testContactID, testContactID2}, got.IDs)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{}`))
 	})
 
-	require.NoError(t, c.DeleteContactsBatch(context.Background(), []string{"a", "b"}))
+	require.NoError(t, c.DeleteContactsBatch(context.Background(), []string{testContactID, testContactID2}))
 }
 
 func TestPreparePayment_setsIdempotencyKey(t *testing.T) {

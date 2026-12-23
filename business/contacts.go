@@ -24,7 +24,10 @@ var ErrNilRequest = errors.New("business: request body is nil")
 // when the idempotencyKey argument is empty. The spec marks the
 // idempotency-key header as required on all three endpoints (a UUID
 // for the salary registries, 3–256 characters for payment prepare), so
-// the SDK refuses to send a request without one.
+// the SDK refuses to send a request without one. A key that is not
+// empty is not this error: [Client.PreparePayment] refuses one outside
+// 3–256 characters with [ErrInvalidRequest], and the salary calls send
+// the key as given.
 var ErrIdempotencyKeyRequired = errors.New("business: Idempotency-Key is required")
 
 // ErrInvalidTimeRange is returned by [Client.Statement] and
@@ -37,11 +40,16 @@ var ErrIdempotencyKeyRequired = errors.New("business: Idempotency-Key is require
 var ErrInvalidTimeRange = errors.New("business: invalid time range")
 
 // Limits of the contacts endpoints in the spec: limit is 1 to 500 (default
-// 100) on both, and query of the search is at least 3 characters.
+// 100) and offset at least 0 (default 0) on both, and query of the search is
+// at least 3 characters.
 const (
 	maxContactsLimit     = 500
+	minContactsOffset    = 0
 	minSearchQueryLength = 3
 )
+
+// uuidLength is the length of a UUID in its canonical 8-4-4-4-12 form.
+const uuidLength = 36
 
 // checkContactsLimit refuses a limit above the largest page the spec allows.
 // A limit of 0 or less is not checked: it is left out of the request, so the
@@ -49,6 +57,65 @@ const (
 func checkContactsLimit(limit int) error {
 	if limit > maxContactsLimit {
 		return fmt.Errorf("%w: limit must be at most %d", ErrInvalidRequest, maxContactsLimit)
+	}
+
+	return nil
+}
+
+// checkContactsOffset refuses an offset below the spec's minimum. An offset of
+// 0 is the default and is left out of the request.
+func checkContactsOffset(offset int) error {
+	if offset < minContactsOffset {
+		return fmt.Errorf("%w: offset must be at least %d", ErrInvalidRequest, minContactsOffset)
+	}
+
+	return nil
+}
+
+// isUUID reports whether s is a UUID in the canonical form that the spec's
+// format uuid names: 36 characters, hex digits in groups of 8, 4, 4, 4 and 12
+// with a dash between the groups, in either case. The version and variant bits
+// are not looked at, since the spec sets none. It works on bytes: every
+// character of a valid UUID is ASCII, so a multi-byte character fails at its
+// first byte.
+func isUUID(s string) bool {
+	if len(s) != uuidLength {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+// checkContactID refuses a path id that is not a UUID. The error never repeats
+// the id.
+func checkContactID(id string) error {
+	if !isUUID(id) {
+		return fmt.Errorf("%w: id must be a UUID", ErrInvalidRequest)
+	}
+
+	return nil
+}
+
+// checkContactIDs refuses the first id of the list that is not a UUID, naming
+// it by its position counting from 1, never by its value.
+func checkContactIDs(ids []string) error {
+	for i, id := range ids {
+		if !isUUID(id) {
+			return fmt.Errorf("%w: ids: item %d must be a UUID", ErrInvalidRequest, i+1)
+		}
 	}
 
 	return nil
@@ -66,14 +133,17 @@ func checkSearchQuery(query string) error {
 }
 
 // Contacts returns a page of the payroll-contacts directory. Pass
-// limit=0 / offset=0 to use the API defaults (limit=100). The spec
-// allows a limit of at most 500: a larger one is refused with
-// [ErrInvalidRequest] before any request is made, and a limit of 0 or
-// less is left out of the request. For free-form search use
-// [Client.SearchContacts].
+// limit=0 / offset=0 to use the API defaults (limit=100, offset=0). The
+// spec allows a limit of at most 500 and an offset of at least 0: a larger
+// limit and a negative offset are refused with [ErrInvalidRequest] before
+// any request is made, and a limit of 0 or less is left out of the
+// request. For free-form search use [Client.SearchContacts].
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contacts
 func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage, error) {
 	if err := checkContactsLimit(limit); err != nil {
+		return nil, err
+	}
+	if err := checkContactsOffset(offset); err != nil {
 		return nil, err
 	}
 	q := url.Values{}
@@ -103,17 +173,21 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 // number, full name, or card PAN. Pagination is limit/offset (0
 // means API defaults).
 //
-// The spec asks for a query of at least 3 characters and a limit of at
-// most 500. A query of 1 or 2 characters (counted as characters, not
-// bytes) and a limit above 500 are refused with [ErrInvalidRequest]
-// before any request is made. An empty query is not refused: the spec makes
-// it optional, and it is left out of the request, as is a limit of 0 or less.
+// The spec asks for a query of at least 3 characters, a limit of at
+// most 500 and an offset of at least 0. A query of 1 or 2 characters
+// (counted as characters, not bytes), a limit above 500 and a negative
+// offset are refused with [ErrInvalidRequest] before any request is made.
+// An empty query is not refused: the spec makes it optional, and it is
+// left out of the request, as is a limit of 0 or less.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-contacts
 func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset int) (*ContactsPage, error) {
 	if err := checkSearchQuery(query); err != nil {
 		return nil, err
 	}
 	if err := checkContactsLimit(limit); err != nil {
+		return nil, err
+	}
+	if err := checkContactsOffset(offset); err != nil {
 		return nil, err
 	}
 	q := url.Values{}
@@ -141,9 +215,16 @@ func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset
 	return &out, nil
 }
 
-// ContactByID returns a single contact by its UUID.
+// ContactByID returns a single contact by its UUID. The spec gives the
+// id the format uuid, so an id that is not a UUID in its canonical form
+// (36 characters, hex digits in either case, dashes after the 8th, 13th,
+// 18th and 23rd) is refused with [ErrInvalidRequest] before any request is
+// made. The error does not repeat the id.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contact-by-id
 func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
+	if err := checkContactID(id); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/salary-contacts/"+url.PathEscape(id), http.NoBody)
 	if err != nil {
@@ -177,7 +258,9 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 }
 
 // DeleteContact removes a contact by its UUID. For batch removal
-// see [Client.DeleteContactsBatch].
+// see [Client.DeleteContactsBatch]. An id that is not a UUID in its
+// canonical form is refused with [ErrInvalidRequest] before any request
+// is made, as in [Client.ContactByID].
 //
 // With retries on ([monobank.WithRetry]), a 5xx can come from a proxy
 // after the bank has deleted the contact; the repeated attempt then
@@ -187,6 +270,9 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 // not have been deleted; deleting it again is safe.
 // https://corp-api.monobank.ua/docs/#operation/delete-salary-contact-by-id
 func (c *Client) DeleteContact(ctx context.Context, id string) error {
+	if err := checkContactID(id); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
 		"/ext/v1/salary-contacts/"+url.PathEscape(id), http.NoBody)
 	if err != nil {
@@ -244,6 +330,12 @@ func (c *Client) doDelete(req *http.Request, expected ...int) error {
 // Faster than a sequential loop of [Client.DeleteContact] — one
 // HTTP request.
 //
+// The spec asks for at least one id, each with the format uuid. An empty or
+// nil list returns [ErrNilRequest] and sends nothing. An id that is not a UUID
+// in its canonical form is refused with [ErrInvalidRequest] before any request
+// is made; the error names the position of the first such id, counting from 1,
+// and does not repeat it.
+//
 // With retries on ([monobank.WithRetry]), a 404 on a repeated attempt
 // does not tell whether the earlier attempt deleted the contacts or one
 // of the ids does not exist, so it is returned wrapped in
@@ -254,6 +346,9 @@ func (c *Client) doDelete(req *http.Request, expected ...int) error {
 func (c *Client) DeleteContactsBatch(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
 		return ErrNilRequest
+	}
+	if err := checkContactIDs(ids); err != nil {
+		return err
 	}
 	body, err := json.Marshal(struct {
 		IDs []string `json:"ids"`

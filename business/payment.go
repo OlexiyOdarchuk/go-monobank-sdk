@@ -22,10 +22,15 @@ import (
 // [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
 // [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
 // [Client.UploadPayslips] also the number of employees and their rows, and for
-// [Client.DeletePayslips] that the list is not empty), and the contacts calls
-// [Client.Contacts] (a limit above 500), [Client.SearchContacts] (the same,
-// and a query of 1 or 2 characters) and [Client.SearchContactsAll] (the
-// query; the iterator yields the error); each one lists its limits.
+// [Client.DeletePayslips] that the list is not empty), the contacts calls
+// [Client.Contacts] (a limit above 500, a negative offset),
+// [Client.SearchContacts] (the same, and a query of 1 or 2 characters),
+// [Client.SearchContactsAll] (the query; the iterator yields the error),
+// [Client.ContactByID], [Client.DeleteContact] and
+// [Client.DeleteContactsBatch] (an id that is not a UUID), and
+// [Client.Statement] (a limit above 500); for [Client.PreparePayment] also
+// an Idempotency-Key that is not empty and is outside 3 to 256 characters.
+// Each one lists its limits.
 var ErrInvalidRequest = errors.New("business: invalid request")
 
 // PreparePayment creates a payment draft and sends it into the
@@ -33,11 +38,13 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // returned [PaymentPrepared.ID] is the key for polling the state via
 // [Client.PaymentState]. idempotencyKey is required: use a new
 // UUID v4 per logical attempt — repeating with the same key is safe.
+// An empty key is [ErrIdempotencyKeyRequired].
 //
-// The limits of the spec are checked first, and a field outside them is
+// The limits of the spec are checked first, and a value outside them is
 // [ErrInvalidRequest] with no request made. Lengths are in
 // characters, not bytes:
 //
+//   - idempotencyKey: 3 to 256, when not empty
 //   - Destination: 6 to 420
 //   - Amount: 1 to 10000000000 minor units
 //   - PayCode: exactly 3, when set
@@ -54,6 +61,9 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	}
 	if idempotencyKey == "" {
 		return nil, ErrIdempotencyKeyRequired
+	}
+	if err := checkLength("Idempotency-Key", idempotencyKey, minPaymentKeyLength, maxPaymentKeyLength); err != nil {
+		return nil, err
 	}
 	if err := checkPaymentRequest(in); err != nil {
 		return nil, err
@@ -76,10 +86,13 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	return &out, nil
 }
 
-// Limits of the CreatePaymentRequest schema.
+// Limits of the CreatePaymentRequest schema, and of the idempotency-key header
+// of the prepare operation (minLength 3, maxLength 256).
 const (
-	minPaymentAmount = 1
-	maxPaymentAmount = 10_000_000_000
+	minPaymentAmount    = 1
+	maxPaymentAmount    = 10_000_000_000
+	minPaymentKeyLength = 3
+	maxPaymentKeyLength = 256
 )
 
 // lineTerminators are the characters that "." does not match in an

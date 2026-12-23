@@ -26,7 +26,7 @@ func TestErrors_doNotContainRequestValues(t *testing.T) {
 		extRef  = "ext-ref-MARK-5"
 		payID   = "pay-MARK-6"
 		regID   = "reg-MARK-7"
-		contact = "contact-MARK-8"
+		contact = "d00dfeed-4b1d-4bad-8bad-0123456789ab"
 	)
 	from, to := time.Unix(1700000000, 0), time.Unix(1700086400, 0)
 	values := []string{iban, taxID, query, url.QueryEscape(query), "4111111111111111", extRef,
