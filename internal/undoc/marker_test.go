@@ -128,8 +128,11 @@ func leakyReports(t *testing.T) []*undoc.Report {
 
 // pointerAddress matches an address that fmt prints for a pointer (%v, %p).
 // Any run of digits is valid hex, so a part of a marker such as 98765 can
-// occur inside one by chance.
-var pointerAddress = regexp.MustCompile(`0x[0-9a-f]+`)
+// occur inside one by chance. %d, %x and %X print an address alone in
+// braces, without 0x. At least 6 digits: the addresses here have more, and
+// the partial markers at most 5, so a leak of one of them, even as
+// "0x45678", is not cut out.
+var pointerAddress = regexp.MustCompile(`0x[0-9a-f]{6,}|\{[0-9a-fA-F]{6,}\}`)
 
 func assertNoMarker(t *testing.T, where, text string) {
 	t.Helper()
