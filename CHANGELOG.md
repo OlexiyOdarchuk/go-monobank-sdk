@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`webhook/relay`: IPv4-mapped `TrustedProxies` prefixes.** Префікси IPv4-mapped виду
+  `::ffff:a.b.c.d/96+n` тепер нормалізуються до IPv4-префікса з `n` бітами перед
+  перевіркою адреси проксі; mapped-префікси коротші за `/96` відхиляються як
+  `ErrInvalidAPIOptions`. IPv4- та звичайні IPv6-префікси не змінюють поведінки (#278).
+
+
 ### Added
 
 - **`webhook/relay`: реєстрація цілей через HTTP API (#183).** Клієнт SDK з базовою
