@@ -86,6 +86,13 @@ class SpecDriftTest(unittest.TestCase):
         self.assertIn("DRIFTED", out)
         self.assertEqual(self.read_pins(), {"one": pin("aaa")})
 
+    def test_status_column_lines_up_for_long_names(self):
+        self.write_pins({"a": pin("aaa"), "a-source-with-a-long-name": pin("bbb")})
+        code, out = self.run_script({"a": "aaa", "a-source-with-a-long-name": "bbb"})
+        self.assertEqual(code, 0, out)
+        columns = {line.index("unchanged") for line in out.splitlines()}
+        self.assertEqual(len(columns), 1, out)
+
     def test_unreadable(self):
         self.write_pins({"one": pin("aaa")})
         code, out = self.run_script({"one": OSError("connection reset")})
@@ -198,6 +205,554 @@ class DigestTest(unittest.TestCase):
     def test_json_source_not_json(self):
         with self.assertRaises(ValueError):
             self.digest(b"<!DOCTYPE html><html></html>")
+
+
+class JsLiteralTest(unittest.TestCase):
+    """js_literal() reads an object literal of a minified bundle as data.
+
+    The expected values come from the JavaScript rules for literals, not from
+    the implementation.
+    """
+
+    def parse(self, text: str):
+        value, end = drift.js_literal(text, 0)
+        self.assertEqual(end, len(text), "the literal must be read to its end")
+        return value
+
+    def test_objects_and_keys(self):
+        self.assertEqual(self.parse("{}"), {})
+        self.assertEqual(self.parse("{a:1,b:\"x\"}"), {"a": 1, "b": "x"})
+        self.assertEqual(
+            self.parse("{\"a-b\":1,'c':2,200:3,$x:4,_y:5,\u0436:6}"),
+            {"a-b": 1, "c": 2, "200": 3, "$x": 4, "_y": 5, "\u0436": 6},
+        )
+        self.assertEqual(self.parse("{\n a : 1 ,\tb : [ 2 ] }"), {"a": 1, "b": [2]})
+        self.assertEqual(self.parse("{a:1,}"), {"a": 1})  # a trailing comma is legal
+        self.assertEqual(self.parse("{a:1,a:2}"), {"a": 2})  # the last duplicate wins
+        self.assertEqual(self.parse("{__proto__:null}"), {"__proto__": None})
+
+    def test_arrays(self):
+        self.assertEqual(self.parse("[]"), [])
+        self.assertEqual(self.parse("[1,\"a\",[2],{}]"), [1, "a", [2], {}])
+        self.assertEqual(self.parse("[1,2,]"), [1, 2])
+
+    def test_end_and_start_offsets(self):
+        self.assertEqual(drift.js_literal("{a:1},rest", 0), ({"a": 1}, 5))
+        self.assertEqual(drift.js_literal("var n={a:[1]};", 6), ({"a": [1]}, 13))
+
+    def test_keywords_and_minified_booleans(self):
+        self.assertEqual(self.parse("[true,false,null,!0,!1]"), [True, False, None, True, False])
+        self.assertIs(self.parse("!0"), True)
+        self.assertIs(self.parse("!1"), False)
+
+    def test_whole_numbers_become_integers(self):
+        # JavaScript has one number type, so 5e3, 5000 and 5000.0 are the same
+        # value. Python would make the first and the last a float and print
+        # 5000.0, which changes the hash of the same object.
+        for text in ("5e3", "5000", "5000.0", "5E3", "50e2", "5000.00", "5000.", "0x1388"):
+            with self.subTest(text=text):
+                value = self.parse(text)
+                self.assertEqual(value, 5000)
+                self.assertIs(type(value), int)
+        for text, expected in (("0", 0), ("0.0", 0), ("-3", -3), ("-3.0", -3), ("1e0", 1)):
+            with self.subTest(text=text):
+                value = self.parse(text)
+                self.assertEqual(value, expected)
+                self.assertIs(type(value), int)
+
+    def test_fractions_stay_floats(self):
+        for text, expected in (("1.5", 1.5), (".5", 0.5), ("25e-1", 2.5), ("-0.25", -0.25), ("1.5e1", 15)):
+            with self.subTest(text=text):
+                self.assertEqual(self.parse(text), expected)
+        self.assertIs(type(self.parse("1.5")), float)
+        self.assertIs(type(self.parse("1.5e1")), int)  # 15 is whole
+
+    def test_same_object_with_every_spelling_of_a_number_has_one_form(self):
+        forms = {
+            json.dumps(self.parse("{a:{example:%s}}" % n), sort_keys=True)
+            for n in ("5e3", "5000", "5000.0")
+        }
+        self.assertEqual(forms, {'{"a": {"example": 5000}}'})
+
+    def test_string_escapes(self):
+        cases = {
+            r'"\n"': "\n", r'"\t\r\b\f\v"': "\t\r\b\f\v", r'"\0"': "\0",
+            r'"\x41"': "A", r'"\u0041"': "A", r'"\u{1F600}"': "\U0001F600",
+            r'"\ud83d\ude00"': "\U0001F600", r'"\\"': "\\", r'"\""': '"', r"'\''": "'",
+            r'"\/"': "/", r'"\q"': "q", '"a\\\nb"': "ab", '"a\\\r\nb"': "ab",
+            '"\u041f\u0440\u0438\u0432\u0456\u0442"': "\u041f\u0440\u0438\u0432\u0456\u0442",
+            "'a\"b'": 'a"b', '"a\u2028b"': "a\u2028b",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(self.parse(text), expected)
+
+    def test_template_literals(self):
+        cases = {
+            "`a\nb`": "a\nb", "`a\r\nb`": "a\nb", "`a\rb`": "a\nb", r"`\``": "`",
+            r"`\${x}`": "${x}", "`a$b`": "a$b", "`a{b}`": "a{b}", "``": "",
+            "`a\\\nb`": "ab", '`"q" \'s\'`': "\"q\" 's'",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(self.parse(text), expected)
+
+    def test_values_that_are_not_data_are_refused(self):
+        for text in (
+            "{a:b}", "{a:1+2}", "{a:f()}", "{a:void 0}", "{a:undefined}", "{a:NaN}",
+            "{a:-}", "{a:-x}", "{a:1/0}", "{...x}", "{a}", "{[a]:1}", "{a(){}}",
+            "{get a(){return 1}}", "[...x]", "[1,,2]", "{a:1,,b:2}", '{"a":1 "b":2}',
+            "{a:1", "[1", "{a:", "", "   ", "}", "{a:/re/}",
+            '"abc', "'a\nb'", '"a\nb"', "`a${b}`", "`abc",
+            "{a:01}", "{a:1_000}", "{a:1n}", "{a:1e}", "{a:0x}", "{a:1..2}",
+            r'{a:"\u12"}', r'{a:"\x4"}', r'{a:"\u{110000}"}', r'{a:"\u{}"}',
+            r'{a:"\ud83d"}', r'{a:"\ude00"}', r'{a:"\ud83dx"}', r'{a:"\1"}',
+            r'{a:"\ud83d\u0041"}', r'{a:"\ud83d\ud83d"}',
+            "{01:1}", "{1.5:1}", "{1e3:1}", "{a-b:1}", "{a b:1}",
+            "{a:1e999}", "{a:-1e999}",
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                drift.js_literal(text, 0)
+
+    def test_a_literal_must_end_where_the_token_ends(self):
+        # At top level nothing after the value checks that it is whole.
+        for text in ("01", "1_000", "1n", "1e", "5x", "1..2", "1.5.2", "0x", "!0x", "!0.x", "!2", "truex", "nullx"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                drift.js_literal(text, 0)
+        self.assertEqual(drift.js_literal("5,", 0), (5, 1))
+        self.assertEqual(drift.js_literal("!0,", 0), (True, 2))
+
+    def test_the_error_names_the_offset(self):
+        with self.assertRaisesRegex(ValueError, r"offset 3\b"):
+            drift.js_literal("{a:b}", 0)
+
+    def test_deep_nesting_is_an_error_not_a_crash(self):
+        with self.assertRaises(ValueError):
+            drift.js_literal("[" * 100000, 0)
+
+
+# A trimmed copy of what the portal serves: one file with several specs as
+# `var n={...},s={...}` and the code that exports them. Written by hand from
+# the structure of openapi-data-*.js, so every spec has a title, a path, a
+# minified number (5e3), a boolean (!0), a template literal and a numeric key.
+ACQUIRING_JS = (
+    'n={openapi:"3.0.3",servers:[{url:"https://api.monobank.ua"}],'
+    'info:{title:"Acquiring",version:"v2412",description:`First line\n\nSecond [link](https://example.invalid/a).`},'
+    'paths:{"/api/merchant/invoice/create":{post:{operationId:"invoice-create",summary:"\u0421\u0442\u0432\u043e\u0440\u0435\u043d\u043d\u044f",'
+    'parameters:[{name:"X-Token",in:"header",required:!0,schema:{type:"string"}}],'
+    'requestBody:{content:{"application/json":{schema:{type:"object",properties:{amount:{type:"integer",format:"int64",example:%s}}}}}},'
+    'responses:{200:{description:"OK"}}}},'
+    '"/api/merchant/invoice/status?invoiceId={invoiceId}":{get:{deprecated:!1}}}}'
+)
+MONOBANK_JS = (
+    'r={openapi:"3.0.3",servers:[{url:"https://api.monobank.ua"}],'
+    'info:{title:"Monobank open API",version:"v2303"},'
+    'paths:{"/bank/currency":{get:{summary:"Rates",responses:{200:{description:"OK"}}}}}}'
+)
+OTHER_JS = (
+    's={openapi:"3.0.3",info:{title:"Checkout",version:"106"},'
+    'paths:{"/personal/checkout/order":{post:{}}}}'
+)
+# The same title with another set of paths: an older Acquiring spec.
+OLD_ACQUIRING_JS = 'o={openapi:"3.0.3",info:{title:"Acquiring",version:"v2410"},paths:{"/api/merchant/invoice/status":{get:{}}}}'
+# What follows the specs in the file: code that is not a literal.
+BUNDLE_TAIL = (
+    ',t=n.openapi;const b=Object.freeze(Object.defineProperty({__proto__:null,default:t,paths:n.paths},'
+    'Symbol.toStringTag,{value:"Module"}));export{s as a,r as b,n as d};'
+)
+
+
+def acquiring_js(example: str = "5e3") -> str:
+    return ACQUIRING_JS % example
+
+
+def bundle_js(example: str = "5e3", *specs: str) -> str:
+    """One openapi-data file: Acquiring (unless specs are given), then the others."""
+    parts = specs or (acquiring_js(example), OTHER_JS, MONOBANK_JS)
+    return "var " + ",".join(parts) + BUNDLE_TAIL
+
+
+# The same Acquiring spec as data. The 5e3 of the file is 5000 here, written
+# without the help of the parser.
+ACQUIRING_SPEC = {
+    "openapi": "3.0.3",
+    "servers": [{"url": "https://api.monobank.ua"}],
+    "info": {
+        "title": "Acquiring",
+        "version": "v2412",
+        "description": "First line\n\nSecond [link](https://example.invalid/a).",
+    },
+    "paths": {
+        "/api/merchant/invoice/create": {"post": {
+            "operationId": "invoice-create",
+            "summary": "\u0421\u0442\u0432\u043e\u0440\u0435\u043d\u043d\u044f",
+            "parameters": [{"name": "X-Token", "in": "header", "required": True, "schema": {"type": "string"}}],
+            "requestBody": {"content": {"application/json": {"schema": {
+                "type": "object",
+                "properties": {"amount": {"type": "integer", "format": "int64", "example": 5000}},
+            }}}},
+            "responses": {"200": {"description": "OK"}},
+        }},
+        "/api/merchant/invoice/status?invoiceId={invoiceId}": {"get": {"deprecated": False}},
+    },
+}
+MONOBANK_SPEC = {
+    "openapi": "3.0.3",
+    "servers": [{"url": "https://api.monobank.ua"}],
+    "info": {"title": "Monobank open API", "version": "v2303"},
+    "paths": {"/bank/currency": {"get": {"summary": "Rates", "responses": {"200": {"description": "OK"}}}}},
+}
+
+
+def canonical_sha(spec: dict) -> str:
+    return hashlib.sha256(json.dumps(spec, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+ACQUIRING_SELECTOR = ("Acquiring", "/api/merchant/invoice/create")
+MONOBANK_SELECTOR = ("Monobank open API", "/bank/currency")
+
+
+class BundleSpecTest(unittest.TestCase):
+    """bundle_spec(): pick one spec out of the text of openapi-data-*.js."""
+
+    def test_picks_the_spec_by_title_and_path(self):
+        files = [bundle_js()]
+        self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+        self.assertEqual(drift.bundle_spec(files, *MONOBANK_SELECTOR), MONOBANK_SPEC)
+
+    def test_position_and_declaration_do_not_matter(self):
+        reordered = bundle_js("5e3", OTHER_JS, MONOBANK_JS, acquiring_js())
+        self.assertEqual(drift.bundle_spec([reordered], *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+        self.assertEqual(drift.bundle_spec([reordered.replace("var ", "const ", 1)], *ACQUIRING_SELECTOR),
+                         ACQUIRING_SPEC)
+        spaced = bundle_js().replace("n={", "n = {", 1)
+        self.assertEqual(drift.bundle_spec([spaced], *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_the_version_does_not_select(self):
+        newer = bundle_js().replace("v2412", "v9999")
+        spec = drift.bundle_spec([newer], *ACQUIRING_SELECTOR)
+        self.assertEqual(spec["info"]["version"], "v9999")
+
+    def test_a_spec_found_in_one_of_several_files(self):
+        files = ["export const x={a:1};", bundle_js(), "let y=2;"]
+        self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_title_alone_or_path_alone_does_not_match(self):
+        # The old spec has the title but not the path; the checkout spec has
+        # neither; a decoy has the path under another title.
+        decoy = (
+            'd={openapi:"3.0.3",info:{title:"Something else",version:"1"},'
+            'paths:{"/api/merchant/invoice/create":{post:{}}}}'
+        )
+        only_old = bundle_js("5e3", OLD_ACQUIRING_JS, OTHER_JS, decoy)
+        with self.assertRaisesRegex(ValueError, "Acquiring"):
+            drift.bundle_spec([only_old], *ACQUIRING_SELECTOR)
+        with_both = bundle_js("5e3", OLD_ACQUIRING_JS, decoy, acquiring_js())
+        self.assertEqual(drift.bundle_spec([with_both], *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_title_and_path_are_read_from_the_top_level_only(self):
+        # A title or a path of a nested object, or the words inside a string,
+        # do not make a spec.
+        nested = (
+            'n={openapi:"3.0.3",info:{title:"Other"},components:{info:{title:"Acquiring"}},'
+            'paths:{"/x":{post:{description:"/api/merchant/invoice/create",paths:{"/api/merchant/invoice/create":{}}}}}}'
+        )
+        with self.assertRaises(ValueError):
+            drift.bundle_spec([bundle_js("5e3", nested)], *ACQUIRING_SELECTOR)
+
+    def test_missing_object_is_an_error_that_names_the_selector(self):
+        for files in ([], [""], ["export{};"], [bundle_js("5e3", OTHER_JS, MONOBANK_JS)]):
+            with self.subTest(files=files), self.assertRaises(ValueError) as caught:
+                drift.bundle_spec(files, *ACQUIRING_SELECTOR)
+            self.assertIn("Acquiring", str(caught.exception))
+            self.assertIn("/api/merchant/invoice/create", str(caught.exception))
+
+    def test_a_literal_that_is_not_data_is_skipped_but_reported(self):
+        # The target is the literal that cannot be read: nothing is guessed.
+        broken = acquiring_js().replace("example:5e3", "example:compute()")
+        with self.assertRaisesRegex(ValueError, r"could not be read as data"):
+            drift.bundle_spec([bundle_js("5e3", broken, OTHER_JS)], *ACQUIRING_SELECTOR)
+        # An unrelated literal that is not data does not hide the target.
+        unrelated = "u={a:compute()}"
+        files = [bundle_js("5e3", unrelated, acquiring_js())]
+        self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_two_different_specs_are_ambiguous(self):
+        other = acquiring_js().replace("v2412", "v2413")
+        with self.assertRaisesRegex(ValueError, "more than one"):
+            drift.bundle_spec([bundle_js("5e3", acquiring_js(), "x=" + other[2:])], *ACQUIRING_SELECTOR)
+
+    def test_the_same_spec_twice_is_not_ambiguous(self):
+        files = [bundle_js("5e3", acquiring_js(), "x=" + acquiring_js()[2:])]
+        self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+        self.assertEqual(drift.bundle_spec([bundle_js(), bundle_js()], *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_braces_inside_strings_do_not_confuse_the_reader(self):
+        # "{invoiceId}" in a path and "={" in a description.
+        tricky = acquiring_js().replace("First line", "a={b} and \\\"{\\\"")
+        spec = drift.bundle_spec([bundle_js("5e3", tricky)], *ACQUIRING_SELECTOR)
+        self.assertEqual(spec["info"]["description"].split("\n")[0], 'a={b} and "{"')
+
+
+class FakePortal:
+    """The files of the portal by URL, and a fetch() that serves them."""
+
+    HOST = "https://portal.invalid"
+    PAGE = HOST + "/api-docs/acquiring"
+
+    def __init__(self, bundle: str | None = None, *, page: str | None = None, index: str | None = None,
+                 main: str | None = None, pages: str | None = None):
+        self.files = {
+            self.PAGE: page if page is not None else (
+                '<html><head><link rel="preload" as="style" href="/assets/index-B64D_BmN.css">'
+                '<script async type="module" src="/assets/index-Cxfofzp2.js"></script></head></html>'),
+            self.HOST + "/assets/index-Cxfofzp2.js": index if index is not None else (
+                'import{a as at}from"./main-6wa22j_I.js";const x=1;'),
+            self.HOST + "/assets/main-6wa22j_I.js": main if main is not None else (
+                'const r=[{name:"api-docs",path:"api-docs/:category(.*)*",'
+                'component:()=>u(()=>import("./pages-api_docs-CKoSwvtK.js").then(d=>d.I),__vite__mapDeps([0,15]))}];'),
+            self.HOST + "/assets/pages-api_docs-CKoSwvtK.js": pages if pages is not None else (
+                'import{d as ca}from"./openapi-data-CWrRQ-LF.js";import{M as ua}from"./modal-base-BZpbHa-5.js";'),
+            self.HOST + "/assets/openapi-data-CWrRQ-LF.js": bundle if bundle is not None else bundle_js(),
+        }
+        # The monobank section is another page of the same application.
+        self.files[self.HOST + "/api-docs/monobank"] = self.files[self.PAGE]
+        self.requested: list[str] = []
+
+    def fetch(self, url: str) -> bytes:
+        self.requested.append(url)
+        if url not in self.files:
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        return self.files[url].encode()
+
+
+class FollowBundleTest(unittest.TestCase):
+    """The hops from the portal page to openapi-data-*.js."""
+
+    def follow(self, portal: FakePortal) -> list[str]:
+        with mock.patch.object(drift, "fetch", portal.fetch):
+            page = portal.fetch(portal.PAGE).decode()
+            return drift.follow_bundle(portal.PAGE, page)
+
+    def test_follows_page_index_main_pages_openapi_data(self):
+        portal = FakePortal()
+        self.assertEqual(self.follow(portal), [portal.files[portal.HOST + "/assets/openapi-data-CWrRQ-LF.js"]])
+        self.assertEqual(portal.requested, [
+            portal.PAGE,
+            portal.HOST + "/assets/index-Cxfofzp2.js",
+            portal.HOST + "/assets/main-6wa22j_I.js",
+            portal.HOST + "/assets/pages-api_docs-CKoSwvtK.js",
+            portal.HOST + "/assets/openapi-data-CWrRQ-LF.js",
+        ])
+
+    def test_a_missing_hop_is_an_error_that_names_it(self):
+        cases = {
+            "index": FakePortal(page="<html>no script</html>"),
+            "main": FakePortal(index="const x=1;"),
+            "pages-api_docs": FakePortal(main="const x=1;"),
+            "openapi-data": FakePortal(pages="const x=1;"),
+        }
+        for hop, portal in cases.items():
+            with self.subTest(hop=hop), self.assertRaises(ValueError) as caught:
+                self.follow(portal)
+            self.assertIn(hop, str(caught.exception))
+
+    def test_stylesheets_and_other_scripts_are_not_followed(self):
+        page = ('<link href="/assets/index-B64D_BmN.css"><script src="/assets/other-X.js"></script>'
+                '<script src="/assets/index-Cxfofzp2.js"></script>')
+        portal = FakePortal(page=page, index='import"./main-6wa22j_I.js";import"./main-X.css";import"./main-Y.json";')
+        self.follow(portal)
+        self.assertEqual([u.rsplit("/", 1)[1] for u in portal.requested[1:3]],
+                         ["index-Cxfofzp2.js", "main-6wa22j_I.js"])
+
+    def test_a_name_that_only_ends_or_contains_the_pattern_is_not_a_hop(self):
+        # A longer chunk name that contains "main-X.js" and a longer extension
+        # are other files. Each hop has its own decoy; none may be requested.
+        decoys = {
+            "page": '<script src="/assets/index-Other123.json"></script><script src="/assets/xindex-Q.js"></script>',
+            "index": 'import"./pages-main-AAAAAAAA.js";import"./main-Y.json";import"./xmain-Z.js";',
+            "main": 'import"./pages-api_docs-ZZZZ.json";import"./xpages-api_docs-ZZZZ.js";',
+            "pages": 'import"./openapi-data-ZZZZ.json";import"./myopenapi-data-ZZZZ.js";',
+        }
+        base = FakePortal()
+        portal = FakePortal(
+            page=base.files[base.PAGE] + decoys["page"],
+            index=base.files[base.HOST + "/assets/index-Cxfofzp2.js"] + decoys["index"],
+            main=base.files[base.HOST + "/assets/main-6wa22j_I.js"] + decoys["main"],
+            pages=base.files[base.HOST + "/assets/pages-api_docs-CKoSwvtK.js"] + decoys["pages"],
+        )
+        self.assertEqual(self.follow(portal), [portal.files[portal.HOST + "/assets/openapi-data-CWrRQ-LF.js"]])
+        self.assertEqual(portal.requested, [
+            portal.PAGE, portal.HOST + "/assets/index-Cxfofzp2.js", portal.HOST + "/assets/main-6wa22j_I.js",
+            portal.HOST + "/assets/pages-api_docs-CKoSwvtK.js", portal.HOST + "/assets/openapi-data-CWrRQ-LF.js",
+        ])
+
+    def test_every_candidate_of_a_hop_is_tried(self):
+        # A neighbouring chunk with a longer name matches the same pattern; the
+        # one that leads to the data must still be found.
+        main = ('import("./pages-api_docs-components-Bnc-zecL.js");'
+                'import("./pages-api_docs-CKoSwvtK.js");')
+        portal = FakePortal(main=main)
+        portal.files[portal.HOST + "/assets/pages-api_docs-components-Bnc-zecL.js"] = "const unrelated=1;"
+        self.assertEqual(self.follow(portal), [portal.files[portal.HOST + "/assets/openapi-data-CWrRQ-LF.js"]])
+
+    def test_a_chunk_listed_twice_is_downloaded_once(self):
+        main = 'import("./pages-api_docs-CKoSwvtK.js");import("./pages-api_docs-CKoSwvtK.js");'
+        portal = FakePortal(main=main)
+        self.follow(portal)
+        self.assertEqual(sum(u.endswith("pages-api_docs-CKoSwvtK.js") for u in portal.requested), 1)
+
+    def test_too_many_candidates_is_an_error(self):
+        main = "".join(f'import("./pages-api_docs-chunk{i}-AAAAAAAA.js");' for i in range(drift.MAX_HOP_FILES + 1))
+        portal = FakePortal(main=main)
+        with self.assertRaisesRegex(ValueError, "pages-api_docs"):
+            self.follow(portal)
+        # Nothing was downloaded for the hop that was refused.
+        self.assertEqual(len(portal.requested), 3)
+
+    def test_references_stay_on_the_host_of_the_page(self):
+        # Only the file name is taken from a reference; the host is the page's.
+        page = '<script src="https://other.invalid/assets/index-Cxfofzp2.js"></script>'
+        portal = FakePortal(page=page)
+        self.follow(portal)
+        self.assertTrue(all(u.startswith(portal.HOST + "/") for u in portal.requested), portal.requested)
+
+    def test_a_failed_download_passes_through(self):
+        portal = FakePortal()
+        del portal.files[portal.HOST + "/assets/openapi-data-CWrRQ-LF.js"]
+        with self.assertRaises(urllib.error.HTTPError):
+            self.follow(portal)
+
+
+class BundleSourceTest(unittest.TestCase):
+    """A bundle source end to end: digest() and main() over a fake portal."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pins = pathlib.Path(tmp.name) / "spec-checksums.json"
+
+    def sources(self) -> dict:
+        # The real selectors, a fake host.
+        return {
+            "acq": (FakePortal.PAGE, drift.SOURCES["acquiring-portal"][1]),
+            "mono": (FakePortal.HOST + "/api-docs/monobank", drift.SOURCES["monobank"][1]),
+        }
+
+    def run_main(self, portal: FakePortal, *args: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with (
+            mock.patch.object(drift, "CHECKSUMS", self.pins),
+            mock.patch.object(drift, "SOURCES", self.sources()),
+            mock.patch.object(drift, "fetch", portal.fetch),
+            mock.patch.object(sys, "argv", ["check-spec-drift.py", *args]),
+            contextlib.redirect_stdout(out),
+        ):
+            code = drift.main()
+        return code, out.getvalue()
+
+    def pinned(self, **shas: str):
+        self.pins.write_text(json.dumps({k: {"sha256": v, "version": "v1"} for k, v in shas.items()}))
+
+    def test_sources_of_the_portal_bundle(self):
+        self.assertEqual(drift.SOURCES["acquiring-portal"], (
+            "https://monobank.ua/api-docs/acquiring", "bundle:Acquiring:/api/merchant/invoice/create"))
+        self.assertEqual(drift.SOURCES["monobank"], (
+            "https://monobank.ua/api-docs/monobank", "bundle:Monobank open API:/bank/currency"))
+        # The ReDoc page stays: it is a different document.
+        self.assertEqual(drift.SOURCES["acquiring"], ("https://api.monobank.ua/docs/acquiring.html", "redoc"))
+
+    def test_digest_is_the_canonical_hash_of_the_spec(self):
+        with mock.patch.object(drift, "SOURCES", self.sources()), mock.patch.object(drift, "fetch", FakePortal().fetch):
+            self.assertEqual(drift.digest("acq"), (canonical_sha(ACQUIRING_SPEC), "v2412"))
+            self.assertEqual(drift.digest("mono"), (canonical_sha(MONOBANK_SPEC), "v2303"))
+
+    def test_digest_does_not_depend_on_how_a_number_is_written(self):
+        shas = set()
+        for example in ("5e3", "5000", "5000.0"):
+            portal = FakePortal(bundle_js(example))
+            with mock.patch.object(drift, "SOURCES", self.sources()), mock.patch.object(drift, "fetch", portal.fetch):
+                shas.add(drift.digest("acq"))
+        self.assertEqual(shas, {(canonical_sha(ACQUIRING_SPEC), "v2412")})
+
+    def test_digest_changes_with_the_content(self):
+        for example in ("5001", "4999.5"):
+            portal = FakePortal(bundle_js(example))
+            with mock.patch.object(drift, "SOURCES", self.sources()), mock.patch.object(drift, "fetch", portal.fetch):
+                self.assertNotEqual(drift.digest("acq")[0], canonical_sha(ACQUIRING_SPEC), example)
+
+    def test_unchanged_exits_zero(self):
+        self.pinned(acq=canonical_sha(ACQUIRING_SPEC), mono=canonical_sha(MONOBANK_SPEC))
+        code, out = self.run_main(FakePortal())
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?m)^acq\s+unchanged\b")
+        self.assertRegex(out, r"(?m)^mono\s+unchanged\b")
+
+    def test_changed_spec_is_drift(self):
+        self.pinned(acq=canonical_sha(ACQUIRING_SPEC), mono=canonical_sha(MONOBANK_SPEC))
+        before = self.pins.read_text()
+        code, out = self.run_main(FakePortal(bundle_js("6000")))
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^acq\s+DRIFTED\b")
+        self.assertRegex(out, r"(?m)^mono\s+unchanged\b")
+        self.assertIn("A published spec changed", out)
+        self.assertEqual(self.pins.read_text(), before)
+
+    def test_source_without_a_pin_fails_and_writes_nothing(self):
+        self.pinned(acq=canonical_sha(ACQUIRING_SPEC))
+        before = self.pins.read_text()
+        code, out = self.run_main(FakePortal())
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^mono\s+NEW\b")
+        self.assertIn("No pin yet: mono", out)
+        self.assertEqual(self.pins.read_text(), before)
+
+    def test_missing_hop_is_unreadable_and_keeps_the_pin_on_update(self):
+        pins = {"acq": {"sha256": "aaa", "version": "v1"}, "mono": {"sha256": "bbb", "version": "v1"}}
+        self.pins.write_text(json.dumps(pins))
+        code, out = self.run_main(FakePortal(main="const x=1;"), "--update")
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^acq\s+ERROR\b.*pages-api_docs")
+        self.assertIn("Could not read: acq, mono", out)
+        self.assertEqual(json.loads(self.pins.read_text()), pins)
+
+    def test_missing_spec_in_the_bundle_is_unreadable(self):
+        self.pinned(acq=canonical_sha(ACQUIRING_SPEC), mono=canonical_sha(MONOBANK_SPEC))
+        code, out = self.run_main(FakePortal(bundle_js("5e3", OTHER_JS, MONOBANK_JS)))
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^acq\s+ERROR\b.*Acquiring")
+        self.assertRegex(out, r"(?m)^mono\s+unchanged\b")
+        self.assertNotIn("A published spec changed", out)
+
+    def test_download_failure_is_unreadable(self):
+        self.pinned(acq=canonical_sha(ACQUIRING_SPEC), mono=canonical_sha(MONOBANK_SPEC))
+        portal = FakePortal()
+        del portal.files[portal.HOST + "/assets/openapi-data-CWrRQ-LF.js"]
+        code, out = self.run_main(portal)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"(?m)^acq\s+ERROR\s+HTTP Error 404")
+
+    def test_update_records_the_bundle_sources(self):
+        self.pinned(acq="old")
+        code, out = self.run_main(FakePortal(), "--update")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(self.pins.read_text()), {
+            "acq": {"sha256": canonical_sha(ACQUIRING_SPEC), "version": "v2412"},
+            "mono": {"sha256": canonical_sha(MONOBANK_SPEC), "version": "v2303"},
+        })
+
+    def test_the_other_kinds_hash_as_before(self):
+        # Guard: reading bundles must not change what an existing kind does,
+        # in particular a float written as 5000.0 still prints as 5000.0.
+        body = b'{"info":{"version":"v1"},"paths":{},"x":5000.0}'
+        with (
+            mock.patch.object(drift, "SOURCES", {"doc": ("https://example.invalid/doc.json", "json")}),
+            mock.patch.object(drift, "fetch", lambda url: body),
+        ):
+            sha, _ = drift.digest("doc")
+        expected = json.dumps({"info": {"version": "v1"}, "paths": {}, "x": 5000.0}, sort_keys=True, ensure_ascii=False)
+        self.assertEqual(sha, hashlib.sha256(expected.encode()).hexdigest())
+        self.assertIn("5000.0", expected)
 
 
 class FetchTest(unittest.TestCase):
