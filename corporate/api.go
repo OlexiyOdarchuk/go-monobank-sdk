@@ -20,6 +20,7 @@ type API interface {
 	AuthWithOptions(ctx context.Context, callbackURL string, opts AuthOptions, permissions ...auth.Permission) (*TokenRequest, error)
 	CheckAuth(ctx context.Context, requestID string) error
 	CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error)
+	RevokeGrant(ctx context.Context, requestID string) (*GrantRevokeResponse, error)
 	Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error)
 	RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error)
 	RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*RegistrationCancelResponse, error)
