@@ -18,6 +18,9 @@ type API interface {
 	TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error)
 	TransactionsRangeIter(ctx context.Context, accountID string, from, to time.Time) iter.Seq2[bank.Transaction, error]
 	SetWebHook(ctx context.Context, uri string) error
+	CreatePayment(ctx context.Context, request PaymentCreateRequest) (*PaymentCreateResponse, error)
+	PaymentStatus(ctx context.Context, paymentID string) (*PaymentStatus, error)
+	CancelPayment(ctx context.Context, paymentID string) (*PaymentStatus, error)
 }
 
 // Compile-time assert: *Client satisfies [API].

@@ -41,11 +41,17 @@ func (b *statementBank) handle(t *testing.T) http.HandlerFunc {
 			return
 		}
 		var rows []string
-		for _, s := range b.seconds {
+		// Keep the newest 500 rows and return them oldest first.
+		seconds := slices.Clone(b.seconds)
+		slices.Sort(seconds)
+		for _, s := range seconds {
 			if s >= from && s <= to {
 				id := strconv.FormatInt(s, 10)
 				rows = append(rows, `{"id":"`+id+`","time":`+id+`,"amount":1,"currencyCode":980}`)
 			}
+		}
+		if len(rows) > 500 {
+			rows = rows[len(rows)-500:]
 		}
 		_, _ = w.Write([]byte("[" + strings.Join(rows, ",") + "]"))
 	}
@@ -130,4 +136,21 @@ func TestTransactionsRangeIter_zeroToIsNowOnEveryRange(t *testing.T) {
 	require.Len(t, b.requests, 2)
 	assert.Equal(t, "/personal/statement/0/1699990000/1700000000", b.requests[0])
 	assert.Equal(t, "/personal/statement/0/1699990000/1700003600", b.requests[1])
+}
+
+func TestTransactionsRangeDrainsFullPersonalPage(t *testing.T) {
+	b := &statementBank{}
+	for i := range 501 {
+		b.seconds = append(b.seconds, rangeT0+int64(i))
+	}
+	c := newTestClient(t, b.handle(t))
+	txs, err := c.TransactionsRange(t.Context(), "0", time.Unix(rangeT0, 0), time.Unix(rangeT0+500, 0))
+	require.NoError(t, err)
+	require.Len(t, txs, 501)
+	for i, tx := range txs {
+		require.Equal(t, strconv.FormatInt(rangeT0+500-int64(i), 10), tx.ID)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	assert.Equal(t, []string{"/personal/statement/0/1700000000/1700000500", "/personal/statement/0/1700000000/1700000001"}, b.requests)
 }
