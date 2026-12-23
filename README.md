@@ -849,8 +849,9 @@ desk, err := r.IssueKey(ctx, relay.KeyRequest{
 `ClientInfo` показує першу адресу ключа, `SetWebHook(ctx, "")` звільняє
 його слоти. За замовчуванням ключ має один слот. Через `/relay/v1/targets`
 можна переглянути цілі, змінити фільтр, призупинити чи видалити ціль.
-Фільтр діє разом з обмеженнями ключа. Динамічна ціль видаляється після
+Фільтр діє разом з обмеженнями ключа. Зареєстрована ціль видаляється після
 чергової невдалої спроби, якщо з першої помилки минула доба без успіху.
+Файл стану містить повні адреси цілей, тож зберігайте його як секрет.
 
 Коли обробник банку вже працює, `r.AdoptExisting(ctx, bankClient)`
 додає попередній вебхук як ціль і перемикає банк на relay. Якщо стара
@@ -1109,6 +1110,7 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 | `examples/openbanking` | PSD2: згода → авторизація → рахунки й баланси (mTLS) |
 | `examples/jar` | Lookup банки за longJarId та коротким clientId |
 | `examples/webhook` | HTTP-сервер з ECDSA-верифікацією і дедупом |
+| `examples/relay-charity` | Реєстрація каси благодійного заходу в relay: ключ, `SetWebHook`, `ClientInfo` |
 
 Кожен — `go run ./examples/<name>` з відповідною env-змінною (`MONO_TOKEN`,
 `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET`, `MONO_ACQUIRING_TOKEN`, `CHAST_STORE_ID`+`CHAST_SECRET`,

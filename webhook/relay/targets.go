@@ -211,11 +211,11 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 			validated = true
 		}
 		err := a.changeTargets(ctx, func(gs []registration) ([]registration, error) {
-			i, validate, aerr := a.place(gs, &g, f)
+			i, needed, aerr := a.place(gs, &g, f)
 			if aerr != nil {
 				return nil, aerr
 			}
-			if validate && !validated {
+			if needed && !validated {
 				return nil, errValidateFirst
 			}
 			if i < 0 {
@@ -226,15 +226,7 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 			added = g
 			if u, err := url.Parse(raw); err == nil && sameURL(u, gs[i].target.url) {
 				old := gs[i]
-				before = &old
-				added = old
-				added.revision++
-				if owner == ownerAdopted {
-					added.paused, added.filter = false, Filter{}
-				}
-				if f != nil {
-					added.filter = *f
-				}
+				before, added = &old, old.again(f)
 			}
 			gs[i] = added
 
@@ -247,14 +239,29 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 	}
 }
 
+// again is g registered once more with the same URL, and with f, nil when
+// none was sent: it keeps its queue and, without f, its filter. A webhook
+// adopted again gets every event again, as from the bank.
+func (g registration) again(f *Filter) registration {
+	g.revision++
+	if g.owner == ownerAdopted {
+		g.paused, g.filter = false, Filter{}
+	}
+	if f != nil {
+		g.filter = *f
+	}
+
+	return g
+}
+
 // ownTarget reports whether c may see and change g.
 func (c credential) ownTarget(g *registration) bool { return c.manages() || g.owner == c.owner() }
 
 // owner is c as the owner of targets.
 func (c credential) owner() string { return whoami(c).ID }
 
-// editTarget changes the target with the given id, or removes it when f
-// and paused are nil and remove is set.
+// editTarget makes edit's changes to the target with the given id, or
+// removes the target.
 func (a *api) editTarget(ctx context.Context, c credential, id string, edit targetFields, remove bool) (registration, error) {
 	var edited registration
 	err := a.changeTargets(ctx, func(gs []registration) ([]registration, error) {

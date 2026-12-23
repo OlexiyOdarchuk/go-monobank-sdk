@@ -367,7 +367,23 @@ the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:
 and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
-documentation ("HTTP API"). The API starts no goroutines.
+documentation ("HTTP API"). The API starts no goroutines; one timer callback is described
+under "Background work".
+
+Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
+`AdoptExisting` are in one list with those from code, each with an owner: a key id,
+`account`, `admin`, `adopted` or `static`. The list changes under the same lock as the
+keys: a copy is edited and written to the state file, and only then takes the list's
+place, so a failed write leaves nothing. Revoking a key stops its targets at once; they
+are removed when the file has the revocation. Targets of an expired key get nothing and
+are dropped with it. The validation GET runs without a lock, and slots, scope and key are
+checked again when the target is added. An event goes to a target if it passes the
+relay's account rule, the key's scope and the target's filter; that is asked again before
+each attempt, so a retry due after a change follows the change. Targets of keys and
+adopted ones share an HTTP client whose dialer refuses addresses that are not globally
+reachable; those of the account and the admin have their own, which
+`AllowPrivateTargets` relaxes. `AdoptExisting` runs one at a time and undoes the target
+it added when the bank refuses the new webhook, unless somebody edited it meanwhile.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
@@ -412,6 +428,10 @@ The SDK starts goroutines in three packages, at six `go` statements.
   requeueing the job or reporting a drop.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
   when all workers and attempts have finished.
+- Besides the `go` statements, `accountCheck.store` in `webhook/relay` sets a
+  `time.AfterFunc` for the client-info it keeps for an account token (only for
+  `GET /personal/client-info`). The callback drops it from memory after 60 s.
+  `Relay.Shutdown` stops the timers and waits for a callback in progress.
 
 Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
 relay work. The relay sets its stop flag under a lock that `Forward` holds for

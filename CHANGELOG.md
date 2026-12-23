@@ -9,12 +9,20 @@
 
 ### Added
 
-- **`webhook/relay` (#183)** — реєстрація через `/personal/webhook`,
-  `/personal/client-info` і `/relay/v1/targets`, перевірка адрес і прибирання
-  несправних цілей. `Relay.AdoptExisting` переносить наявний вебхук,
-  `Relay.BankWebhookPointsHere` перевіряє налаштування банку. Файл стану
-  тепер може містити повні URL. Захищайте його як секрет.
-
+- **`webhook/relay`: реєстрація цілей через HTTP API (#183).** Клієнт SDK з базовою
+  адресою relay і relay-ключем ставить, читає й прибирає свій вебхук, як у банку:
+  `POST /personal/webhook` (з необов'язковим `filter`) і `GET /personal/client-info`.
+  `GET`/`POST /relay/v1/targets`, `PATCH`/`DELETE /relay/v1/targets/<id>` — перелік, фільтр,
+  пауза, видалення. Перед збереженням ціль має відповісти `200` на `GET` за 5 с, адреси
+  перевіряються на кожному з'єднанні. Нові коди: `403 OUT_OF_SCOPE`, `409 KEY_FULL`,
+  `422 TARGET_CHECK_FAILED`, `422 TARGET_ADDRESS_FORBIDDEN`. Ціль, яка не приймає події
+  добу (`APIOptions.FailureTTL`), видаляється; цілі відкликаного чи простроченого ключа —
+  теж. Усього цілей не більше за `APIOptions.MaxTargets` (256). `Relay.AdoptExisting`
+  додає наявний вебхук банку як ціль і ставить relay на його місце,
+  `Relay.BankWebhookPointsHere` перевіряє, чи банк надсилає події на relay.
+  `TargetStatus` має `ID` і `Owner`. Файл стану містить повні адреси цілей: зберігайте
+  його як секрет. З `Options.API` потрібне одне з `Owner`, `Accounts` чи `AnyAccount`,
+  інакше `New` повертає `ErrInvalidAccounts`. Приклад: `examples/relay-charity`.
 - **`webhook/relay`: HTTP API relay, ключі та облікові дані (#182).** Нове поле
   `relay.Options.API` (`relay.APIOptions`) і `Relay.APIHandler()`: `GET /relay/v1/info`,
   `GET /relay/v1/whoami`, `GET`/`POST /relay/v1/keys`, `PATCH`/`DELETE /relay/v1/keys/<id>`;
@@ -31,10 +39,9 @@
   відомому шляху — `405` з `Allow`, ключ понад `MaxKeys` — `409 TOO_MANY_KEYS`; повна
   таблиця відповідей — у документації пакета. Нові типи й помилки: `Secret`, `KeyRequest`,
   `KeyUpdate`, `KeyInfo`, `IssuedKey`, `ProtocolHeader`, `ErrInvalidAPIOptions`, `ErrNoAPI`,
-  `ErrKeyNotFound`, `ErrInvalidKeyRequest`, `ErrTooManyKeys`. Правила адрес цілей (лише
-  `https`, перелік діапазонів IPv4 із протоколу, з IPv6 лише `2000::/3` без службових
-  діапазонів і `64:ff9b::/96`, перевірка адреси на кожному з'єднанні) підготовлено для
-  реєстрації цілей у наступному кроці.
+  `ErrKeyNotFound`, `ErrInvalidKeyRequest`, `ErrTooManyKeys`. Адреси цілей: лише
+  `https`, без діапазонів IPv4 з переліку протоколу, з IPv6 лише `2000::/3` без службових
+  діапазонів і `64:ff9b::/96`.
 - **`jar.PayLink`: посилання на банку з підставленими сумою й коментарем (#173).** `jar.PayLink(jarID, amount, comment)` будує `https://send.monobank.ua/jar/<id>?a=…&t=…` без запиту до банку й повертає `jar.ErrInvalidPayLink` на суму не в гривнях або не більшу за нуль, порожній чи без видимих символів коментар, керівний символ, понад 160 одиниць UTF-16, id не з латинських літер і цифр. Коментар записано байт у байт як `%XX`: сторінка зводить адресу до нижнього регістру, і великі літери зберігаються. Межі суми банки (10–29 999 ₴ на перевірених) не перевіряються, вони свої в кожної банки. Параметри `a` і `t` банк не документує. Поведінка та сама, що в monobank-rs. Банка — для зборів; приймати на неї оплату за товари чи послуги неофіційно, і це регулює НБУ.
 
 - **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
