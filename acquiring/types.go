@@ -127,7 +127,8 @@ type Adjustment struct {
 	Tax []int `json:"tax,omitempty"`
 }
 
-// BasketItem is one line in a basket order.
+// BasketItem is one line in a basket order. Tax is the list of tax rates
+// used for fiscalization; [WithBasketTax] says when the spec requires it.
 type BasketItem struct {
 	Name      string       `json:"name"`
 	Qty       float64      `json:"qty"`
@@ -572,9 +573,10 @@ type FiscalCheck struct {
 	TaxURL              string              `json:"taxUrl,omitempty"`
 	File                string              `json:"file,omitempty"`
 	FiscalizationSource FiscalizationSource `json:"fiscalizationSource"`
-	// SplitReceiverID is the reference of the receiver of a split
-	// payment. The spec marks it optional and does not say when the
-	// bank sends it, so it is empty whenever the response omits it.
+	// SplitReceiverID identifies the split receiver whose cash register
+	// issued the check. Per the spec the bank returns it only for
+	// invoices of a terminal with payment splitting; it is empty when
+	// the response omits it.
 	SplitReceiverID string `json:"splitReceiverId,omitempty"`
 }
 
