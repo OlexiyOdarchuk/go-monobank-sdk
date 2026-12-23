@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
@@ -38,11 +40,43 @@ type Settings struct {
 	Permission string  `json:"permission"`
 	Logo       string  `json:"logo"`
 	Webhook    *string `json:"webhook"`
+
+	// Status is absent for a key with no associated application.
+	Status        RegistrationState `json:"status,omitempty"`
+	ContactPerson string            `json:"contactPerson,omitempty"`
+	Description   string            `json:"description,omitempty"`
+	Email         string            `json:"email,omitempty"`
+	Phone         string            `json:"phone,omitempty"`
+	// PermissionsWhitelist can be granted without operator review.
+	PermissionsWhitelist string `json:"permissionsWhitelist,omitempty"`
+	// PermissionsPending waits for the operator's decision.
+	PermissionsPending string `json:"permissionsPending,omitempty"`
+	// PermissionRequest is the latest request to change the
+	// permissions; nil when there was none.
+	PermissionRequest *PermissionRequestView `json:"permissionRequest,omitempty"`
+	// CanRename tells whether a name change can be requested now. It
+	// is nil when the bank did not say, which is not the same as false.
+	CanRename *bool `json:"canRename,omitempty"`
+	// RenameRequest is the latest name change request; nil when there
+	// was none.
+	RenameRequest *RenameRequestView `json:"renameRequest,omitempty"`
+}
+
+// LogValue omits contact details, keys, the webhook URL and free text.
+func (s Settings) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("status", string(s.Status)), slog.String("permission", s.Permission))
+}
+
+// Format uses the same masked view as [Settings.LogValue].
+func (s Settings) Format(f fmt.State, verb rune) {
+	redact.Format(f, verb, s.LogValue())
 }
 
 // GetSettings returns the profile of the company registered with the
-// bank. Useful for diagnostics (which permissions are approved, and
-// whether the webhook is configured).
+// bank. Useful for diagnostics (which permissions are approved, whether
+// the webhook is configured, and how the latest request to change the
+// permissions or the name stands, see [Settings.PermissionRequest] and
+// [Settings.RenameRequest]).
 //
 // This is a company-level call: it has no X-Request-Id, and X-Sign
 // covers X-Time and the path.

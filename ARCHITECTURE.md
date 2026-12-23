@@ -28,6 +28,7 @@ undocumented           Configure and Report for undocumented API behaviour   int
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of a webhook body's filter keys        -
+internal/h2test        HTTP/2 server for this module's tests                 -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals the webhook.Relay interface to this module      -
@@ -103,6 +104,16 @@ a grant or file a name change, where a repeat after a lost answer could report w
 that was done as a failure; `WithUnsafeRetries` does not turn these back on. The `DELETE`s
 in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
+
+The rule for `POST` and `PATCH` holds below the client too: one that has no
+`Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
+by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
+cost; `installment`, which has no retries and no idempotency key, does this for each request
+it sends. Without a body it goes through `noretry.Guard`, marked or not, which leaves the
+request on the wire as it is and stops a second HTTP/2 attempt through
+`net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
+caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
+clients of `jar` and `webhook/relay` are outside this rule.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
@@ -351,7 +362,8 @@ host because monobank SDKs drop a base URL's path). Every credential travels in 
 and is recognized in a fixed order: a relay key (`mrk_` + 10-character id + `_` + 43
 characters, parsed by position; stored as its SHA-256), the admin secret (kept as its
 SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank's
-client-info with it, at most once per 5 s for the whole relay, and caches the answer by the
+client-info with it, at most once per 5 s for the whole relay and without any
+`monobank.WithRateLimiter` from its `Options`, and caches the answer by the
 token's SHA-256; a token the bank accepted in the last 24 hours, remembered in memory by
 its SHA-256, at most 1024 of them, does not wait for the 5 s). Digests are compared in
 constant time. Failed credentials are counted
@@ -365,7 +377,9 @@ port; a hop that is not an address is counted per proxy). The account check take
 expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
 account token while the two disagree; only the bank's 401 and 403 refuse a token, and
 any other answer holds back checks of that token alone for the bank's `Retry-After` (5 s to
-5 minutes). Request bodies are
+5 minutes). A 403 with an HTML page (`Content-Type: text/html`), or with another body that
+is not JSON, is such an other answer: the bank's edge sends it when it blocks an address. A
+403 with no body refuses. Request bodies are
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
 filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,
