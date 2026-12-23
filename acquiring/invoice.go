@@ -511,6 +511,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // no basket the split guard of [ErrTestMode] has nothing to check. A zero
 // or negative Amount returns [ErrInvalidAmount] and nothing is sent.
 //
+// Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
+// payment module for a CMS: the spec lists them on this operation too.
+//
 // The older ReDoc spec describes this endpoint. monobank.ua/api-docs has
 // no page of its own for it: the payment-direct page carries it only in
 // its hidden machine-readable text, with the same two merchantPaymInfo

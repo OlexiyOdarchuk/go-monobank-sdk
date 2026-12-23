@@ -239,8 +239,7 @@ func main() {
     }
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
-        Keys:  keys,
-        Dedup: webhook.NewMemoryDeduper(1024),
+        Keys: keys,
         OnEvent: func(_ context.Context, e *webhook.Response) error {
             // The transaction prints masked: no description, comment
             // or counterparty.
@@ -264,6 +263,7 @@ func main() {
 ```
 
 Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
+To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an empty URL.
 
 `webhook.Handler` automatically:
 - loads the public key via `Keys.ServerKey` on the first POST that needs
@@ -281,7 +281,9 @@ Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/
   body that is not JSON) to `OnUnparsed` raw, with the reason and a ready
   link to report it; without `OnUnparsed` it answers 200 and passes the
   reason and the link to `OnError` (read the report before you submit it),
-- consults `Deduper` so monobank retries don't run your callback twice,
+- skips repeated deliveries so monobank retries don't run your callback twice:
+  by default in the memory of this process (10,000 events); in production set
+  `Dedup`, `DedupContext` or `DedupClaim` to a store that lasts,
 - runs `OnEvent` on a context that is not cancelled when the bank hangs up
   after 5 s, bounded by `EventTimeout` (30 s by default), so a database write
   finishes and is recorded by the deduper,
@@ -589,18 +591,20 @@ For the `result_callback` address there is a ready `http.Handler`,
 over the raw body, parses the callback and passes it to `OnEvent` (an error →
 500, otherwise 200). Callbacks of one `order_id` run one at a time, and
 `OnEvent`'s `ctx` is not cancelled when the bank hangs up (bounded by
-`EventTimeout`, 30 s). A deduper is optional: `Dedup`, `DedupContext` or
-`DedupClaim`, as in acquiring, keyed by `order_id|state|order_sub_state`
-(`installment.DedupKey`). A repeated callback gets 200 without `OnEvent`; an
-`OnEvent` error releases the key and answers 500, because a key left recorded
-after a failure would answer the repeated callback 200 without handling it. A
-panic in `OnEvent` releases the key too, then propagates as a panic of the
-handler (`net/http` aborts the connection without an answer). Without a
-deduper, record that key in the same transaction as the work, or delete it when
-the work fails. The deduper is not a protection against a replayed request: the
-signature covers no time, and an in-memory deduper forgets its keys on restart
-and its oldest key once it holds more than its capacity (1024 by default), so a
-repeated callback can run `OnEvent` again.
+`EventTimeout`, 30 s). Deduplication is on by default, in the memory of this
+process; for a store that lasts set `Dedup`, `DedupContext` or `DedupClaim`, as
+in acquiring, and `NoDedup` turns it off. The key is
+`order_id|state|order_sub_state` (`installment.DedupKey`). A repeated callback
+gets 200 without `OnEvent`; an `OnEvent` error releases the key and answers
+500, because a key left recorded after a failure would answer the repeated
+callback 200 without handling it. A panic in `OnEvent` releases the key too,
+then propagates as a panic of the handler (`net/http` aborts the connection
+without an answer). Without a deduper that lasts, record that key in the same
+transaction as the work, or delete it when the work fails. The deduper is not a
+protection against a replayed request: the signature covers no time, and an
+in-memory deduper forgets its keys on restart and its oldest key once it holds
+more than its capacity (10,000 by default), so a repeated callback can run
+`OnEvent` again.
 Take a callback as a hint: read the state with `OrderState`, on
 `WAITING_FOR_STORE_CONFIRM` hand over the goods (once per `order_id`), then
 call `ConfirmOrder`, as the spec's flow has it. If `ConfirmOrder` fails, check
@@ -613,7 +617,7 @@ h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
     OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
         return orders.QueueCheck(ctx, info.OrderID) // your queue
     },
-    Dedup: installment.NewMemoryDeduper(1024), // or a persistent DedupContext/DedupClaim
+    // Dedup, DedupContext or DedupClaim: a store that lasts; the default is process memory
 })
 if err != nil { return err }
 http.Handle("POST /api/chast/cb", h)
@@ -903,8 +907,13 @@ Other useful sentinel errors:
   unreachable (`NewHandler`, then `Warm`). Recommended at startup: besides
   failing early, it keeps the key fetch out of the first delivery's 5 s.
   Bounded by `ctx`'s deadline, or 10 s without one.
+- Deduplication is on by default: without `Dedup`, `DedupContext` and
+  `DedupClaim` the handler uses its own `MemoryDeduper` of 10,000 events. It
+  lives in one process: a restart empties it and other processes do not see
+  it. `Options.NoDedup` turns deduplication off; together with a deduper it
+  is `ErrDedupConflict`.
 - `Options.DedupContext` (`ContextDeduper`) — dedup for stores that take
-  a context and can fail (Redis, SQL). A `Has` error → 500 without
+  a context and can fail (Redis, SQL). A `Has` error → 503 without
   calling `OnEvent`; an `Add` error after `OnEvent` succeeded → 200 and
   `OnError`. Mono retries after 60 s and 600 s and then disables the
   webhook, so a store outage of about 11 minutes or more can switch it
@@ -913,7 +922,7 @@ Other useful sentinel errors:
   transaction id inside the payload). Swap in your own `Deduper` for
   Redis/SQL — the in-memory variant loses state on restart, which makes
   replay of a previously-valid webhook possible. The zero value of
-  `MemoryDeduper` is ready to use too (capacity 1024); once more keys are
+  `MemoryDeduper` is ready to use too (capacity 10,000); once more keys are
   recorded than its capacity, the least recently used one is forgotten, and a redelivery
   with that key runs `OnEvent` again.
 - `Options.MaxBodyBytes` — request-body cap (default 1 MiB via
@@ -923,7 +932,7 @@ Other useful sentinel errors:
   the next one starts no sooner than 5 s after the previous one,
   successful or not, and each is bounded by 3 s. POSTs with random
   `X-Key-Id` cost at most one call to `/bank/sync` per 5 s.
-- With `Dedup` or `DedupContext`, concurrent deliveries of the same
+- Unless deduplication is off, concurrent deliveries of the same
   transaction run one after another within the process, so `OnEvent`
   does not run twice. For several replicas use `DedupClaim`
   (`ClaimDeduper`): an atomic `Claim` in the shared store, then
@@ -1035,7 +1044,7 @@ uses that host and key with `personal.New`. Fetch the signature verification
 key directly from the bank.
 
 `SetWebHook` checks an HTTPS URL by GET (exactly 200 within 5 seconds).
-`ClientInfo` returns the first URL and `SetWebHook(ctx, "")` clears the key's
+`ClientInfo` returns the first URL and `DeleteWebHook(ctx)` clears the key's
 slots. A key defaults to one slot. Use `/relay/v1/targets` to list, filter,
 pause or delete targets. Both the key scope and the target filter apply.
 A failed attempt after 24 hours of continuous failures removes a registered
@@ -1085,8 +1094,8 @@ production tasks:
 //    Dedup by invoiceId and the body hash; the key auto-refreshes on a bad sig.
 //    The key is loaded on the first POST; h.Warm(ctx) loads it now.
 h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
-    Keys:  cli,                              // *acquiring.Client (PubKeyProvider)
-    Dedup: acquiring.NewMemoryDeduper(4096), // use a persistent one in prod
+    Keys: cli, // *acquiring.Client (PubKeyProvider)
+    // Dedup defaults to process memory; use a persistent one in prod
     OnEvent: func(ctx context.Context, inv *acquiring.InvoiceStatusResponse) error {
         return fulfil(ctx, inv) // error → 500 → Mono retries; nil → 200
     },
@@ -1136,13 +1145,15 @@ case acquiring.HealthActive:       // ok
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; the handler keys a delivery
   as `invoiceId|sha256(body)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` is for code without
-  the body. `DedupContext` (`ContextDeduper`) for Redis/SQL: a `Has`
-  error → 500 without `OnEvent`, an `Add` error → 200 and `OnError`.
+  the body. Without a deduper of your own the handler uses a
+  `MemoryDeduper` in process memory; `NoDedup` turns deduplication off.
+  `DedupContext` (`ContextDeduper`) for Redis/SQL: a `Has`
+  error → 503 without `OnEvent`, an `Add` error → 200 and `OnError`.
   `DedupClaim` (`ClaimDeduper`) for several replicas sharing a store: an
   `OnEvent` error releases the key and answers 500; a panic releases it too
   and then goes on as a panic of the handler (`net/http` aborts the
   response: the connection on HTTP/1.x, the stream on HTTP/2). The zero value
-  of `MemoryDeduper` is ready to use (capacity 1024); once more keys are
+  of `MemoryDeduper` is ready to use (capacity 10,000); once more keys are
   recorded than its capacity, the least recently used one is forgotten, and a
   redelivery with that key runs `OnEvent` again.
 - `EventTimeout` (30 s by default) works as in `webhook`: a dropped

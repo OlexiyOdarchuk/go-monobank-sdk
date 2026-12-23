@@ -241,8 +241,7 @@ func main() {
     }
 
     h, err := webhook.NewHandler(context.Background(), webhook.Options{
-        Keys:  keys,
-        Dedup: webhook.NewMemoryDeduper(1024),
+        Keys: keys,
         OnEvent: func(_ context.Context, e *webhook.Response) error {
             // Транзакція друкується замаскованою: без опису, коментаря
             // й контрагента.
@@ -266,6 +265,7 @@ func main() {
 ```
 
 Підписатись на URL — один раз: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
+Вимкнути вебхук: `DeleteWebHook(ctx)`; порожню адресу `SetWebHook` відхиляє.
 
 `webhook.Handler` сам:
 - завантажує ключ через `Keys.ServerKey` на першому POST, якому він
@@ -283,7 +283,9 @@ func main() {
   JSON), віддає сирою в `OnUnparsed` разом із причиною й готовим посиланням
   на issue, а без `OnUnparsed` відповідає 200 і передає причину й посилання в
   `OnError` (звіт перед надсиланням прочитайте),
-- консультується з `Deduper`, щоб Mono-ретраї не виконали ваш callback двічі,
+- відсіює повторні доставки, щоб Mono-ретраї не виконали ваш callback двічі:
+  типово в памʼяті цього процесу (10 000 подій), а для продакшену задайте
+  `Dedup`, `DedupContext` чи `DedupClaim` з постійним сховищем,
 - виконує `OnEvent` на контексті, який не скасовується, коли банк розриває
   зʼєднання через 5 с, а обмежений `EventTimeout` (типово 30 с), тож запис у
   базу доходить до кінця й потрапляє в дедуплікатор,
@@ -580,17 +582,18 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
 `installment.NewCallbackHandler`: він обмежує розмір тіла, перевіряє підпис на
 сирому тілі, розбирає callback і передає його в `OnEvent` (помилка → 500, інакше
 200). Callback-и одного `order_id` обробляються по одному, а `ctx` в `OnEvent` не
-скасовується, коли банк розриває з'єднання (межа — `EventTimeout`, 30 с). Дедуплікатор
-необов'язковий: `Dedup`, `DedupContext` або `DedupClaim`, як в еквайрингу, з ключем
+скасовується, коли банк розриває з'єднання (межа — `EventTimeout`, 30 с). Дедуплікація
+ввімкнена за замовчуванням, у пам'яті цього процесу; для постійного сховища задайте
+`Dedup`, `DedupContext` або `DedupClaim`, як в еквайрингу, а `NoDedup` її вимикає. Ключ —
 `order_id|state|order_sub_state` (`installment.DedupKey`). Повторний callback отримує
 200 без `OnEvent`; помилка `OnEvent` звільняє ключ і дає 500, бо ключ, що лишився
 записаним після збою, відповів би на повторний callback 200 без обробки. Паніка
 `OnEvent` теж звільняє ключ, а тоді йде далі як паніка обробника (`net/http` обриває
 з'єднання без відповіді). Без
-дедуплікатора записуйте цей ключ у тій самій транзакції, що й роботу, або видаляйте,
-коли робота не вдалася. Дедуплікатор не захищає від повтору чужого запиту: підпис не
-покриває часу, а дедуплікатор у пам'яті забуває ключі після перезапуску й
-найстаріший ключ, коли їх більше за місткість (типово 1024), тож повторний callback
+постійного дедуплікатора записуйте цей ключ у тій самій транзакції, що й роботу, або
+видаляйте, коли робота не вдалася. Дедуплікатор не захищає від повтору чужого запиту:
+підпис не покриває часу, а дедуплікатор у пам'яті забуває ключі після перезапуску й
+найстаріший ключ, коли їх більше за місткість (типово 10 000), тож повторний callback
 може знову запустити `OnEvent`. Callback —
 лише підказка: прочитайте стан через
 `OrderState`, на `WAITING_FOR_STORE_CONFIRM` видайте товар (один раз на `order_id`) і
@@ -604,7 +607,7 @@ h, err := installment.NewCallbackHandler(installment.CallbackHandlerOptions{
     OnEvent: func(ctx context.Context, info *installment.OrderStateInfo) error {
         return orders.QueueCheck(ctx, info.OrderID) // ваша черга
     },
-    Dedup: installment.NewMemoryDeduper(1024), // або постійний DedupContext/DedupClaim
+    // Dedup, DedupContext чи DedupClaim — постійне сховище; типово — пам'ять процесу
 })
 if err != nil { return err }
 http.Handle("POST /api/chast/cb", h)
@@ -892,8 +895,13 @@ sentinels дозволяють security-телеметрії розрізнят�
   банк недоступний (`NewHandler`, тоді `Warm`). Рекомендовано на старті:
   крім раннього збою, це виносить запит ключа з 5 с першої доставки.
   Обмежений дедлайном `ctx`, без нього — 10 с.
+- Дедуплікація ввімкнена за замовчуванням: без `Dedup`, `DedupContext` і
+  `DedupClaim` обробник бере власний `MemoryDeduper` на 10 000 подій. Він
+  живе в одному процесі: після перезапуску порожній, інші процеси його не
+  бачать. `Options.NoDedup` вимикає дедуплікацію; разом із дедуплікатором
+  це помилка `ErrDedupConflict`.
 - `Options.DedupContext` (`ContextDeduper`) — дедуп для сховищ із
-  контекстом і помилками (Redis, SQL). Помилка `Has` → 500 без виклику
+  контекстом і помилками (Redis, SQL). Помилка `Has` → 503 без виклику
   `OnEvent`; помилка `Add` після успішного `OnEvent` → 200 і `OnError`.
   Mono повторює вебхук через 60 і 600 с, а тоді вимикає його, тож збій
   сховища на ~11 хвилин і довше може вимкнути вебхук. Разом із `Dedup`
@@ -902,7 +910,7 @@ sentinels дозволяють security-телеметрії розрізнят�
   з payload-у); підставте власну реалізацію `Deduper` для Redis/SQL —
   in-memory deduper втрачає стан при рестарті, що дозволяє replay
   валідно підписаного webhook-у. Нульове значення `MemoryDeduper` теж
-  готове до роботи (місткість 1024); коли ключів більше за місткість,
+  готове до роботи (місткість 10 000); коли ключів більше за місткість,
   забувається найдавніше використаний, і повторна доставка з ним знову запустить
   `OnEvent`.
 - `Options.MaxBodyBytes` — стеля на розмір тіла запиту (за дефолтом
@@ -912,7 +920,7 @@ sentinels дозволяють security-телеметрії розрізнят�
   дроселюється: наступний не раніше ніж через 5 с після попереднього,
   успішного чи ні, кожен обмежений 3 с. POST-и з випадковим `X-Key-Id`
   коштують не більше одного звернення до `/bank/sync` на 5 с.
-- З `Dedup` чи `DedupContext` одночасні доставки тієї самої транзакції
+- Поки дедуплікацію не вимкнено, одночасні доставки тієї самої транзакції
   виконуються по черзі в межах процесу, тож `OnEvent` не запуститься
   двічі. Для кількох реплік — `DedupClaim` (`ClaimDeduper`): атомарний
   `Claim` у спільному сховищі, далі `Complete` чи `Release`; доставка,
@@ -1021,7 +1029,7 @@ desk, err := r.IssueKey(ctx, relay.KeyRequest{
 підписи за ключем безпосередньо з банку.
 
 `SetWebHook` перевіряє HTTPS-адресу через GET (рівно 200 за 5 с).
-`ClientInfo` показує першу адресу ключа, `SetWebHook(ctx, "")` звільняє
+`ClientInfo` показує першу адресу ключа, `DeleteWebHook(ctx)` звільняє
 його слоти. За замовчуванням ключ має один слот. Через `/relay/v1/targets`
 можна переглянути цілі, змінити фільтр, призупинити чи видалити ціль.
 Фільтр діє разом з обмеженнями ключа. Зареєстрована ціль видаляється після
@@ -1071,8 +1079,8 @@ errors.Is(err, acquiring.ErrTestMode) // true, запит не надсилав�
 //    Dedup за invoiceId і хешем тіла; ключ авторефрешиться при поганому підписі.
 //    Ключ завантажується на першому POST; h.Warm(ctx) — одразу.
 h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
-    Keys:  cli,                              // *acquiring.Client (PubKeyProvider)
-    Dedup: acquiring.NewMemoryDeduper(4096), // у проді — persistent (Redis/SQL)
+    Keys: cli, // *acquiring.Client (PubKeyProvider)
+    // Dedup типово — у памʼяті процесу; у проді — persistent (Redis/SQL)
     OnEvent: func(ctx context.Context, inv *acquiring.InvoiceStatusResponse) error {
         return fulfil(ctx, inv) // помилка → 500 → Mono ретраїть; nil → 200
     },
@@ -1121,12 +1129,14 @@ case acquiring.HealthActive:       // ок
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; обробник ключує доставку як
   `invoiceId|sha256(тіла)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` — для коду без тіла.
-  `DedupContext` (`ContextDeduper`) — для Redis/SQL: помилка `Has` → 500 без
+  Без власного дедуплікатора обробник бере `MemoryDeduper` у памʼяті процесу;
+  `NoDedup` вимикає дедуплікацію.
+  `DedupContext` (`ContextDeduper`) — для Redis/SQL: помилка `Has` → 503 без
   `OnEvent`, помилка `Add` → 200 і `OnError`. `DedupClaim` (`ClaimDeduper`) —
   для кількох реплік зі спільним сховищем: помилка `OnEvent` звільняє ключ і
   дає 500, паніка теж звільняє ключ, а тоді йде далі як паніка обробника
   (`net/http` обриває відповідь: з'єднання в HTTP/1.x, потік в HTTP/2). Нульове значення
-  `MemoryDeduper` готове до роботи (місткість 1024); коли ключів більше за
+  `MemoryDeduper` готове до роботи (місткість 10 000); коли ключів більше за
   місткість, забувається найдавніше використаний, і повторна доставка з ним знову запустить
   `OnEvent`.
 - `EventTimeout` (типово 30 с) — як у `webhook`: `OnEvent` не переривається,

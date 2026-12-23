@@ -178,18 +178,21 @@ func (a TokenAuth) SetAuth(r *http.Request) error {
 }
 
 // cmsPaths are the endpoints whose docs list the optional X-Cms and
-// X-Cms-Version headers.
+// X-Cms-Version headers: the four operations of the acquiring spec
+// (v2412) that have them among their parameters. Add a path here only
+// when the spec lists the headers on that operation.
 var cmsPaths = []string{
 	"/api/merchant/invoice/create",
 	"/api/merchant/invoice/payment-direct",
 	"/api/merchant/wallet/payment",
+	"/api/merchant/invoice/sync-payment",
 }
 
 // WithCMS sets the optional X-Cms (CMS name) and X-Cms-Version
 // headers, which the docs ask for when you build a payment module for
 // a CMS. They are added only to the endpoints that document them:
-// invoice create, payment-direct and wallet/payment. Empty values are
-// not sent.
+// invoice create, payment-direct, wallet/payment and sync-payment
+// ([Client.SyncPayment]). Empty values are not sent.
 //
 //	cli := acquiring.New(token, acquiring.WithCMS("WooCommerce", "8.9"))
 //

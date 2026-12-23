@@ -36,10 +36,10 @@ var ErrInsecureCallback = errors.New("corporate: X-Callback must be https for no
 var ErrInvalidCallback = errors.New("corporate: X-Callback is unparseable")
 
 // ErrInvalidPermissions is returned by [Client.Auth] and
-// [Client.AuthWithOptions] for a permission set the bank is documented
-// to refuse with 400: "i" together with other letters, "j" without
-// [AuthOptions.SendIDs] (Auth sends none), or SendIDs with permissions
-// that do not include "j".
+// [Client.AuthWithOptions] for an empty permission, and for a permission
+// set the bank is documented to refuse with 400: "i" together with other
+// letters, "j" without [AuthOptions.SendIDs] (Auth sends none), or
+// SendIDs with permissions that do not include "j".
 var ErrInvalidPermissions = errors.New("corporate: invalid X-Permissions")
 
 // TokenRequest is the response from POST /personal/auth/request.
@@ -86,12 +86,18 @@ func (c *Client) AllowInsecureCallback(allow bool) {
 // [Client.CheckAuth].
 //
 // permissions are sent in the X-Permissions header, one letter per
-// permission (see [auth.Permission]). With none, no header is sent and
-// the bank requests every permission the company has. A letter given
-// twice is sent once. "i" together with other letters, and "j"
-// ([auth.PermJar]), return [ErrInvalidPermissions] without a request: the
-// bank refuses the first, and the second needs sendIds in the body, which
-// Auth does not send. Request "j" with [Client.AuthWithOptions].
+// permission (see [auth.Permission]). A letter given twice is sent once.
+// "i" together with other letters, and "j" ([auth.PermJar]), return
+// [ErrInvalidPermissions] without a request: the bank refuses the first,
+// and the second needs sendIds in the body, which Auth does not send.
+// Request "j" with [Client.AuthWithOptions].
+//
+// To request every permission the company has, pass no permissions at
+// all: no header is sent, which the bank reads that way. A list without
+// elements passed as permissions... is the same call. An empty or blank
+// permission, alone or among others, is not: it returns
+// [ErrInvalidPermissions] without a request, because a value that was
+// left unset must not ask for everything.
 //
 // SECURITY: a non-empty callbackURL must be https on non-loopback
 // hosts. Over plain http the requestID Mono sends in the callback can
@@ -199,12 +205,18 @@ func dedup(values []string) []string {
 // permissionLetters splits permissions into single letters, drops
 // repeats (the bank answers them with 400 "Duplicate values in
 // 'X-Permissions'") and refuses the sets the bank is documented to
-// refuse. withSendIDs says whether the request carries sendIds, which
+// refuse. It also refuses an empty element, which would drop out here and
+// could leave no header at all, that is, a request for every permission;
+// a blank one counts as empty because HTTP trims header values.
+// withSendIDs says whether the request carries sendIds, which
 // "j" needs and which need "j". Letters it does not know pass through:
 // the bank may add more.
 func permissionLetters(permissions []auth.Permission, withSendIDs bool) ([]auth.Permission, error) {
 	var letters []auth.Permission
-	for _, p := range permissions {
+	for i, p := range permissions {
+		if strings.TrimSpace(string(p)) == "" {
+			return nil, fmt.Errorf("%w: permission %d of %d is empty", ErrInvalidPermissions, i+1, len(permissions))
+		}
 		for _, l := range string(p) {
 			if !slices.Contains(letters, auth.Permission(l)) {
 				letters = append(letters, auth.Permission(l))

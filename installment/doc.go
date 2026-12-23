@@ -44,15 +44,16 @@
 //     [Client.ReturnOrder].
 //
 // [NewCallbackHandler] serves the callbacks: it verifies the signature
-// over the raw body, parses it and passes it to OnEvent. An optional
-// deduper ([CallbackHandlerOptions.Dedup], DedupContext or DedupClaim)
-// answers a callback already processed 200 without running OnEvent,
-// keyed by order_id, state and order_sub_state ([DedupKey]). An OnEvent
-// error releases the key: a key left recorded after a failure would
-// answer the callback sent again 200 without handling it. The deduper
-// is not a protection against a replayed request: the signature covers
-// no time, so read the order's state with [Client.OrderState] before
-// acting on a callback.
+// over the raw body, parses it and passes it to OnEvent. A deduper (in
+// the process's memory by default, or [CallbackHandlerOptions.Dedup],
+// DedupContext or DedupClaim; NoDedup turns it off) answers a callback
+// already processed 200 without running OnEvent, keyed by order_id,
+// state and order_sub_state ([DedupKey]). An OnEvent error releases
+// the key: a key left recorded after a failure would answer the
+// callback sent again 200 without handling it. The deduper is not a
+// protection against a replayed request: the signature covers no time,
+// so read the order's state with [Client.OrderState] before acting on
+// a callback.
 //
 // On the wire every monetary field is a JSON number of hryvnias with
 // kopecks (2499.99), not minor units as in the other monobank APIs.

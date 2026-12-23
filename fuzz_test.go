@@ -1,6 +1,7 @@
 package monobank
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 )
@@ -14,12 +15,20 @@ func FuzzParseErrorBody(f *testing.F) {
 	f.Add([]byte(`<html>error</html>`))
 	f.Add([]byte(`{"errorDescription": null}`))
 	f.Add([]byte(`{"errorDescription": 42}`))
+	f.Add([]byte(`{"errorDescription":"bad","errorCode":1001}`))
+	f.Add([]byte(`{"errorDescription":"bad","errorCode":1e3}`))
+	f.Add([]byte(`{"errorDescription":"bad","errorCode":[1]}`))
+	f.Add([]byte(`{"errorDescription":"bad","errorCode":10`))
 
 	f.Fuzz(func(t *testing.T, body []byte) {
 		// Property: never panics on arbitrary input. Fields are always
 		// strings (possibly empty) — implementation MUST NOT crash on
-		// malformed JSON, weird types, huge inputs, etc.
-		_ = parseErrorBody(body)
+		// malformed JSON, weird types, huge inputs, etc. A body that is
+		// not valid JSON gives nothing.
+		got := parseErrorBody(body)
+		if !json.Valid(body) && (got.ErrorDescription != "" || got.ErrorCode != "") {
+			t.Fatalf("fields from a body that is not JSON: %+v", got)
+		}
 	})
 }
 
