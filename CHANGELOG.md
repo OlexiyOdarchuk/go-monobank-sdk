@@ -63,6 +63,12 @@
   як `ErrCodeSalaryAdditionalPurposeNotSupported`. Документація `SaveWebhook`
   називає свої коди `WEBHOOK_TOKEN_*`.
 
+- **`business`: константи для кодів `VALIDATION_ERROR` і `BAD_REQUEST` (#354).**
+  `ErrCodeValidationError` і `ErrCodeBadRequest` порівнюються з `APIError.ErrorCode`,
+  як решта `ErrCode*`. Специфікація друкує обидва коди у відповідях 400 для
+  `SaveWebhook` і `SearchSalaryRegistryRecipients`. Це загальні слова, їх
+  використовують й інші сервіси, тож порівнюйте їх із помилкою саме цих викликів.
+
 - **`installment` перевіряє мінімальні суми зі специфікації до надсилання (#300).**
   `CreateOrder` не надсилає `total_sum` менше 1 грн, `ReturnOrder` — `sum` менше 1 грн,
   `CreateOrder`, `CreateQRCartWithResponse` і `CreateQRCart` — товар із `count` менше 1
