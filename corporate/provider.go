@@ -14,7 +14,9 @@ import (
 // The two request records are optional. The spec gives no timestamp
 // format, so the records preserve dates as strings.
 type ProviderInfo struct {
-	CanRename            bool                   `json:"canRename"`
+	// CanRename tells whether a name change can be requested now. It
+	// is nil when the bank did not say, which is not the same as false.
+	CanRename            *bool                  `json:"canRename,omitempty"`
 	ContactPerson        string                 `json:"contactPerson"`
 	Description          string                 `json:"description"`
 	Email                string                 `json:"email"`
@@ -52,7 +54,12 @@ type RenameRequestView struct {
 
 // LogValue omits contact details, free text and nested records.
 func (p ProviderInfo) LogValue() slog.Value {
-	return slog.GroupValue(slog.String("status", string(p.Status)), slog.Bool("canRename", p.CanRename))
+	attrs := []slog.Attr{slog.String("status", string(p.Status))}
+	if p.CanRename != nil {
+		attrs = append(attrs, slog.Bool("canRename", *p.CanRename))
+	}
+
+	return slog.GroupValue(attrs...)
 }
 
 // Format uses the same masked view as [ProviderInfo.LogValue].

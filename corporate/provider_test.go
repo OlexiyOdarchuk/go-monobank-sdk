@@ -82,3 +82,29 @@ func TestRenameCancel_sentOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderInfoCanRename(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name, body string
+		want       *bool
+	}{
+		{"absent", `{}`, nil},
+		{"null", `{"canRename":null}`, nil},
+		{"true", `{"canRename":true}`, &yes},
+		{"false", `{"canRename":false}`, &no},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p ProviderInfo
+			require.NoError(t, json.Unmarshal([]byte(tc.body), &p))
+			assert.Equal(t, tc.want, p.CanRename)
+
+			// A flag the bank did not send is not sent back as false.
+			out, err := json.Marshal(p)
+			require.NoError(t, err)
+			if tc.want == nil {
+				assert.NotContains(t, string(out), "canRename")
+			}
+		})
+	}
+}
