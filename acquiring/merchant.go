@@ -31,7 +31,8 @@ func (c *Client) MerchantDetails(ctx context.Context) (*MerchantDetails, error) 
 // CreateInvoiceRequest.TipsEmployeeID.
 // Described only in the older ReDoc spec: monobank.ua/api-docs has no
 // page for this endpoint, and its invoice pages no longer list
-// tipsEmployeeId.
+// tipsEmployeeId. The endpoint is absent from the current spec (v2412)
+// and may stop working.
 // https://api.monobank.ua/docs/acquiring.html#tag/Vyklyki-dlya-mercha/paths/~1api~1merchant~1employee~1list/get
 func (c *Client) Employees(ctx context.Context) ([]Employee, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/merchant/employee/list", http.NoBody)

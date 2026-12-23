@@ -51,6 +51,10 @@ const (
 // So: [T2PStatusPending] is the only documented non-final state;
 // [T2PStatusSuccess] is the only success. Treat everything else as
 // "not successful". Any value not listed here is preserved verbatim.
+//
+// The spec lists no required fields for this response, so the status
+// may be absent and decode as an empty string. An empty value means the
+// status was not determined, not that the payment failed.
 type T2PStatus string
 
 // Possible T2PStatus values.

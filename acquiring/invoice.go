@@ -115,6 +115,15 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // deduplication by ExtRef, so sending the same request twice can
 // refund twice.
 //
+// What the bank does depends on the invoice, not on a parameter. For a
+// hold invoice that is not finalized yet, the call unblocks the held
+// funds (a reverse), at any moment during the hold; after finalize it
+// refunds. For a regular payment, a cancel of the whole amount on the
+// day of payment (Kyiv time) is a reverse, and any other cancel,
+// including a partial one, is a refund. Cancelling an amount that is
+// already unblocked again returns an error. For cards of other banks
+// the unblock may show up late, depending on the issuer.
+//
 // What each outcome means:
 //   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or
 //     [ErrInvalidAmount] (a negative Amount): nothing was sent.
@@ -165,10 +174,11 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 // captures the previously authorized amount. For a partial capture,
 // where the rest of the authorized funds is released, use
 // [Client.FinalizeInvoicePartial], which refuses a zero amount instead
-// of leaving it off the wire. The current docs mark Amount as
-// required; see [FinalizeRequest.Amount]. Items are needed for
-// fiscalization when the finalized amount differs from the original
-// payment.
+// of leaving it off the wire. The current spec marks Amount as
+// required, so pass it explicitly; a zero Amount is still accepted
+// and finalizes the whole hold, see [FinalizeRequest.Amount]. Items
+// are needed for fiscalization when the finalized amount differs from
+// the original payment.
 //
 // What each outcome means:
 //   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or

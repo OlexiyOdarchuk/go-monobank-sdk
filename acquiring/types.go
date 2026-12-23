@@ -17,14 +17,17 @@ type MerchantDetails struct {
 // Employee is one row from /api/merchant/employee/list. The endpoint
 // is described only in the older ReDoc spec
 // (api.monobank.ua/docs/acquiring.html); monobank.ua/api-docs has no
-// page for it.
+// page for it. It is absent from the current spec (v2412) and may
+// stop working.
 type Employee struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	ExtRef string `json:"extRef"`
 }
 
-// EmployeeList is the wire shape of /api/merchant/employee/list.
+// EmployeeList is the wire shape of /api/merchant/employee/list. Like
+// [Employee], it is absent from the current spec (v2412) and may stop
+// working.
 type EmployeeList struct {
 	List []Employee `json:"list"`
 }
@@ -103,16 +106,22 @@ const (
 // basket item. Stored on the wire as `discounts` (the bank's term),
 // renamed here because it encompasses both reductions and surcharges.
 type Adjustment struct {
-	Type  AdjustmentType `json:"type"`
-	Mode  AdjustmentMode `json:"mode"`
-	Value float64        `json:"value"`
+	Type AdjustmentType `json:"type"`
+	Mode AdjustmentMode `json:"mode"`
+	// Value is read by Mode. For [AdjustmentValue] it is a whole number
+	// of kopiykas (300 is 3 UAH). For [AdjustmentPercent] it is a
+	// percentage with up to two decimals (10 or 10.5): the spec says
+	// extra digits are dropped, and the resulting amount is rounded to
+	// the nearest kopiyka. Keep to these forms: the SDK sends the
+	// number as given.
+	Value float64 `json:"value"`
 	// Tax is the list of tax rates used for fiscalization. The docs are
-	// ambiguous here: monobank.ua/api-docs types discounts[].tax as
-	// "array of object" without an item schema, while basketOrder[].tax
-	// is "array of integer"; the older ReDoc spec has no tax on
-	// discounts at all. []int mirrors the basket tax array; if the
-	// bank actually expects objects, a non-empty Tax here may be
-	// rejected — leave it empty unless you have confirmed the format.
+	// ambiguous here: the spec gives discounts[].tax the type array and
+	// no item type, while basketOrder[].tax and the fiscalization item
+	// type their items as integers; the older ReDoc spec has no tax on
+	// discounts at all. []int mirrors basketOrder[].tax; if the bank
+	// actually expects objects, a non-empty Tax here may be rejected —
+	// leave it empty unless you have confirmed the format.
 	Tax []int `json:"tax,omitempty"`
 }
 
@@ -158,8 +167,12 @@ type CancelItem struct {
 
 // MerchantPaymInfo is the marketing/checkout metadata attached to an invoice.
 type MerchantPaymInfo struct {
-	Reference      string       `json:"reference,omitempty"`
-	Destination    string       `json:"destination,omitempty"`
+	Reference string `json:"reference,omitempty"`
+	// Destination is the payment purpose. The spec limits it to 280
+	// characters (maxLength).
+	Destination string `json:"destination,omitempty"`
+	// Comment is the service information field. The spec limits it to
+	// 280 characters (maxLength).
 	Comment        string       `json:"comment,omitempty"`
 	CustomerEmails []string     `json:"customerEmails,omitempty"`
 	Discounts      []Adjustment `json:"discounts,omitempty"`
@@ -169,7 +182,8 @@ type MerchantPaymInfo struct {
 	// the invoice status response has no metadata field. The docs type
 	// it only as "object" and say nothing about value types; this SDK
 	// models it as string→string, so send numbers and booleans in their
-	// string form.
+	// string form. The spec sets maxItems to 10 on it, so send at most
+	// 10 entries.
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
@@ -235,8 +249,11 @@ type CreateInvoiceRequest struct {
 	SuccessURL string `json:"successUrl,omitempty"`
 	// FailURL overrides RedirectURL for a failed payment. Disabled by
 	// default, like SuccessURL.
-	FailURL         string        `json:"failUrl,omitempty"`
-	WebHookURL      string        `json:"webHookUrl,omitempty"`
+	FailURL    string `json:"failUrl,omitempty"`
+	WebHookURL string `json:"webHookUrl,omitempty"`
+	// Validity is the invoice lifetime in seconds; the default is 24
+	// hours. The maximum is 30 days: the spec says a longer value is
+	// cut to 30 days, not refused.
 	Validity        int64         `json:"validity,omitempty"`
 	PaymentType     PaymentType   `json:"paymentType,omitempty"`
 	QrID            string        `json:"qrId,omitempty"`
@@ -245,7 +262,8 @@ type CreateInvoiceRequest struct {
 	AgentFeePercent float64       `json:"agentFeePercent,omitempty"`
 	// TipsEmployeeID is described only in the older ReDoc spec
 	// (api.monobank.ua/docs/acquiring.html); the invoice create pages
-	// on monobank.ua/api-docs no longer list it.
+	// on monobank.ua/api-docs no longer list it. It is absent from the
+	// current spec (v2412) and may stop working.
 	TipsEmployeeID string `json:"tipsEmployeeId,omitempty"`
 	// DisplayType selects the checkout rendering (see [DisplayType]);
 	// empty means the default full-page checkout.
@@ -343,7 +361,8 @@ type WalletData struct {
 // minor units of the invoice's currency (kopecks for UAH). int64
 // avoids the 32-bit-platform overflow trap on the bare int type.
 // Described only in the older ReDoc spec; the invoice status pages on
-// monobank.ua/api-docs no longer list tipsInfo.
+// monobank.ua/api-docs no longer list tipsInfo. It is absent from the
+// current spec (v2412) and may stop working.
 type TipsInfo struct {
 	EmployeeID string `json:"employeeId"`
 	Amount     int64  `json:"amount,omitempty"`
@@ -472,14 +491,16 @@ type PartialCancelRequest struct {
 // FinalizeRequest is the body of POST /api/merchant/invoice/finalize.
 type FinalizeRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	// Amount is the amount to capture, in minor units. monobank.ua/
-	// api-docs marks it required, while the older ReDoc spec makes it
-	// optional (finalizing the full held amount). The SDK leaves a zero
-	// Amount off the wire, which relies on the ReDoc behavior; set it
-	// explicitly to follow the current docs. A negative value is
-	// rejected with [ErrInvalidAmount] before sending. For a partial
-	// capture prefer [Client.FinalizeInvoicePartial], which rejects zero
-	// too.
+	// Amount is the amount to capture, in minor units. The current spec
+	// (v2412, monobank.ua/api-docs) marks it required, so an explicit
+	// amount is the safe form. The older ReDoc page (v2410) makes it
+	// optional and describes a finalize without an amount as finalizing
+	// the whole hold. A zero Amount is still accepted and left off the
+	// wire: that is the existing documented behavior of this published
+	// v2 API, refusing it would break callers, and whether to refuse it
+	// is the maintainer's decision. A negative value is rejected with
+	// [ErrInvalidAmount] before sending. For a partial capture prefer
+	// [Client.FinalizeInvoicePartial], which rejects zero too.
 	Amount int64        `json:"amount,omitempty"`
 	Items  []CancelItem `json:"items,omitempty"`
 }
