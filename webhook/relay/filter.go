@@ -46,8 +46,10 @@ type MCCRange struct {
 //	Categories     categories     the [mcc.Category] of statementItem.mcc, by name
 //	Hold           hold           statementItem.hold
 //
-// An event without a field the filter tests does not match it, and an
-// event whose type is not StatementItem matches only the zero Filter.
+// The codes of each category are listed in [mcc.Code.Category], the same
+// table as monobank-rs's. An event without a field the filter tests does
+// not match it, and an event whose type is not StatementItem matches only
+// the zero Filter.
 //
 // A list that is set but has no values is not "match nothing": it is
 // invalid, and so are MinAmount above MaxAmount, negative amounts,

@@ -65,17 +65,42 @@ var healthMCC = map[Code]struct{}{
 //
 // Specific codes (for example 5411 — grocery stores) are matched
 // before the range that contains them (first-match wins), so
-// grocery does not get bucketed as generic Retail. The 3000-3999
-// block, often labeled "Travel/Transport", is split:
+// grocery does not get bucketed as generic Retail. The healthMCC
+// override table promotes pharmacies, opticians, doctors, hospitals
+// etc. from generic Retail/Professional to [CategoryHealth].
 //
-//   - 3000-3299: airlines
-//   - 3300-3499: car rental
-//   - 3500-3999: lodging
+// The groups, by code:
 //
-// — and lodging is reported as [CategoryHotels], not Transport. The
-// healthMCC override table promotes pharmacies, opticians, doctors,
-// hospitals etc. from generic Retail/Professional to
-// [CategoryHealth].
+//   - 1-1499: [CategoryAgriculture]
+//   - 1500-2999, 7210-7299 (laundry, barbers, funerals) and 7600-7699
+//     (repair shops): [CategoryContracted]
+//   - 3000-3299 (airlines), 3300-3499 (car rental), 4000-4799 and
+//     7500-7599 (vehicle rental, parking, car services): [CategoryTransport]
+//   - 3500-3999 (lodging) and 7000-7209 (hotels, timeshares, camps):
+//     [CategoryHotels]
+//   - 4812, 4813, 4814, 4816, 4821, 4899: [CategoryTelecom]
+//   - 4829: [CategoryTransfer]
+//   - 4900-4999: [CategoryUtilities]
+//   - 5000-5599 and 5700-5999, except the rows below: [CategoryRetail]
+//   - 5411, 5422, 5441, 5451, 5462, 5499: [CategoryGroceries]
+//   - 5541, 5542, 5552, 5983: [CategoryFuel]
+//   - 5600-5699: [CategoryClothing]
+//   - 5811-5814: [CategoryRestaurants]
+//   - 6000-6999: [CategoryFinancial]
+//   - 7800-7999: [CategoryEntertain]
+//   - 8000-8099, and 5122, 5292, 5912, 5975, 5976 from the retail range:
+//     [CategoryHealth]
+//   - 8200-8299: [CategoryEducation]
+//   - 7300-7399 (business services), 8100-8199 (legal services) and
+//     8300-8999 except 8398: [CategoryProfessional]
+//   - 8398: [CategoryCharity]
+//   - 9000-9999: [CategoryGovernment]
+//   - everything else, including 0, 4800-4899 not listed above, 7400-7499,
+//     7700-7799, 10000 and up, and negative values: [CategoryUnknown]
+//
+// The table is the same as monobank-rs's Mcc::category: the relay/1 event
+// filter matches on these names, so a change here is made in both SDKs, and
+// TestCategoryMatchesRust compares the two code by code.
 func (c Code) Category() Category {
 	if _, ok := healthMCC[c]; ok {
 		return CategoryHealth
@@ -118,12 +143,29 @@ func (c Code) Category() Category {
 		return CategoryRetail
 	case c >= 6000 && c <= 6999:
 		return CategoryFinancial
-	case c >= 7000 && c <= 7299:
+	// 7000-7209: hotels (7011), timeshares, camps.
+	case c >= 7000 && c <= 7209:
 		return CategoryHotels
+	// 7210-7299: laundry, barbers, photo studios, funerals.
+	case c >= 7210 && c <= 7299:
+		return CategoryContracted
+	// 7300-7399: advertising, computer services, consulting, equipment rental.
+	case c >= 7300 && c <= 7399:
+		return CategoryProfessional
+	// 7400-7499 and 7700-7799 have no code in the public lists: Unknown.
+	// 7500-7599: vehicle rental (7512), parking (7523), car wash, towing.
+	case c >= 7500 && c <= 7599:
+		return CategoryTransport
+	// 7600-7699: repair shops.
+	case c >= 7600 && c <= 7699:
+		return CategoryContracted
 	case c >= 7800 && c <= 7999:
 		return CategoryEntertain
 	case c >= 8000 && c <= 8099:
 		return CategoryHealth
+	// 8100-8199: legal services (8111 is the only assigned code).
+	case c >= 8100 && c <= 8199:
+		return CategoryProfessional
 	case c >= 8200 && c <= 8299:
 		return CategoryEducation
 	case c >= 8300 && c <= 8999:

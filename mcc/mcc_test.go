@@ -99,10 +99,11 @@ func TestCode_Category(t *testing.T) {
 		6500: CategoryFinancial,
 		6999: CategoryFinancial,
 
-		// Hotels (7000-7299).
+		// Hotels (7000-7209). 7210-7299 used to be here too; they are personal
+		// services now, see TestCode_Category_blocks7000to8199.
 		7000: CategoryHotels,
 		7100: CategoryHotels,
-		7299: CategoryHotels,
+		7209: CategoryHotels,
 
 		// Entertainment (7800-7999).
 		7800: CategoryEntertain,
@@ -131,10 +132,10 @@ func TestCode_Category(t *testing.T) {
 
 		// --- unknown fallbacks ---
 		0:     CategoryUnknown, // below all ranges
-		7300:  CategoryUnknown, // gap between Hotels (7299) and Entertain (7800)
+		7400:  CategoryUnknown, // empty in the public code lists, between 7399 and 7500
+		7499:  CategoryUnknown,
+		7700:  CategoryUnknown, // empty in the public code lists, between 7699 and 7800
 		7799:  CategoryUnknown,
-		8100:  CategoryUnknown, // gap between Health (8099) and Education (8200)
-		8199:  CategoryUnknown,
 		10000: CategoryUnknown, // above all ranges
 		-1:    CategoryUnknown, // negative
 	}
@@ -188,4 +189,103 @@ func TestCode_Category_lodgingIsHotels(t *testing.T) {
 // match monobank-rs: a relay filter on categories runs in both SDKs.
 func TestCategory5295IsRetail(t *testing.T) {
 	assert.Equal(t, CategoryRetail, Code(5295).Category())
+}
+
+// TestCode_Category_blocks7000to8199 pins the blocks that issue #261 filled in.
+// Before it, 7210-7299 were Hotels and 7300-7399, 7500-7699 and 8100-8199 were
+// Unknown, although the public Visa and Mastercard lists give them codes. Every
+// expectation below is the category the Rust SDK gives (monobank-rs,
+// crates/monobank-types/src/mcc.rs on the branch types/mcc-gaps, tests
+// "personal_services_are_not_lodging" and the ones after it); the codes in the
+// rows are copied from those tests. TestCategoryMatchesRust checks all codes, so
+// this test is for reading: it says which code stands for which kind of shop.
+func TestCode_Category_blocks7000to8199(t *testing.T) {
+	tests := []struct {
+		name  string
+		codes []Code
+		want  Category
+	}{
+		{
+			// Rust "personal_services_are_not_lodging", second half: the
+			// lodging that stays lodging. 7209 is the last code before the
+			// personal services.
+			name:  "hotels, timeshares and camps stay Hotels",
+			codes: []Code{7000, 7011, 7012, 7032, 7033, 7209},
+			want:  CategoryHotels,
+		},
+		{
+			// Rust "personal_services_are_not_lodging", first half: laundry
+			// (7210) to funerals (7299), including barbers, photo studios, tax
+			// preparation, massage and spas. Issue #261: 7210-7299.
+			name:  "personal services are ContractedServices",
+			codes: []Code{7210, 7211, 7216, 7217, 7221, 7230, 7251, 7261, 7273, 7276, 7277, 7278, 7296, 7297, 7298, 7299},
+			want:  CategoryContracted,
+		},
+		{
+			// Rust "business_services_are_professional_services": advertising,
+			// credit reporting, copying, cleaning, employment agencies,
+			// computer services, consulting, security, equipment rental.
+			// Issue #261: 7300-7399.
+			name:  "business services are ProfessionalServices",
+			codes: []Code{7300, 7311, 7321, 7332, 7333, 7338, 7339, 7342, 7349, 7361, 7372, 7375, 7379, 7392, 7393, 7394, 7395, 7399},
+			want:  CategoryProfessional,
+		},
+		{
+			// Rust "the_new_blocks_end_where_their_neighbours_start": no public
+			// list assigns a code in 7400-7499 or 7700-7799, so they stay
+			// Unknown. Issue #261 lists the edges.
+			name:  "empty blocks stay Unknown",
+			codes: []Code{7400, 7450, 7499, 7700, 7750, 7799},
+			want:  CategoryUnknown,
+		},
+		{
+			// Rust "vehicle_rental_parking_and_car_services_are_transport":
+			// truck stop, car, truck and motor home rental (7511-7519),
+			// parking (7523), body shops, tyres, car washes, towing (7549).
+			// Issue #261: 7500-7599.
+			name:  "vehicle rental, parking and car services are Transport",
+			codes: []Code{7500, 7511, 7512, 7513, 7519, 7523, 7531, 7534, 7535, 7538, 7542, 7549, 7599},
+			want:  CategoryTransport,
+		},
+		{
+			// Rust "repair_shops_are_contracted_services": electronics (7622),
+			// air conditioning, appliances, watches, furniture, welding,
+			// other repairs (7699). Issue #261: 7600-7699.
+			name:  "repair shops are ContractedServices",
+			codes: []Code{7600, 7622, 7623, 7629, 7631, 7641, 7692, 7699},
+			want:  CategoryContracted,
+		},
+		{
+			// 7800 is where Entertainment starts, 8099 where Health ends:
+			// unchanged by #261, listed in its boundary codes.
+			name:  "the neighbours do not move",
+			codes: []Code{7800, 7999},
+			want:  CategoryEntertain,
+		},
+		{
+			name:  "Health ends at 8099",
+			codes: []Code{8000, 8099},
+			want:  CategoryHealth,
+		},
+		{
+			// Rust "legal_services_are_professional_services": 8111 is the
+			// only assigned code of 8100-8199. Issue #261: 8100-8199.
+			name:  "legal services are ProfessionalServices",
+			codes: []Code{8100, 8111, 8199},
+			want:  CategoryProfessional,
+		},
+		{
+			// Education starts at 8200 as before; the block above it moved.
+			name:  "Education starts at 8200",
+			codes: []Code{8200, 8299},
+			want:  CategoryEducation,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, c := range tt.codes {
+				assert.Equalf(t, tt.want, c.Category(), "MCC %d must be %s", int(c), tt.want)
+			}
+		})
+	}
 }
