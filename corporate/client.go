@@ -53,10 +53,17 @@
 //     request-id.
 //   - monoKEP: [Client.SignatureCreate] / [Client.SignatureStatus] /
 //     [Client.SignatureCancel] — create a deeplink that the signer
-//     opens in the Mono mobile app to sign documents.
-//   - Requests the bank sends to you (webhook events, monoKEP
-//     callbacks) are signed with the bank key: check them with
-//     [VerifyBankSignature] or serve them with [BankRequestHandler].
+//     opens in the Mono mobile app to sign documents. Set
+//     [Document.HashType] to [HashDstu256]: the spec calls Gost
+//     deprecated and the bank reads an omitted hashType as Gost.
+//   - Webhook events the bank sends to you carry the bank's X-Key-Id
+//     and X-Sign: check them with [VerifyBankSignature] or serve them
+//     with [BankRequestHandler]. The spec (v261113) does not say
+//     whether the request to a monoKEP callbackUrl is signed, so
+//     [BankRequestHandler] is not meant for it (it answers 401 without
+//     X-Sign): take that callback on your own endpoint as a hint and
+//     confirm the state with [Client.SignatureStatus]
+//     ([SignatureCreateRequest.CallbackURL]).
 //
 // [AuthOptions.DisableDeeplink] of [Client.AuthWithOptions] stops the
 // bank from sending the client back to your app after the client

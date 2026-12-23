@@ -43,8 +43,14 @@ type HashType string
 const (
 	// HashGost — ГОСТ 34.311-95. Mono applies it when the field is
 	// omitted, so leaving HashType unset also yields Gost.
+	//
+	// Deprecated: the spec (v261113) calls Gost "застарілий, не
+	// використовуйте" (outdated, do not use it) and asks for
+	// [HashDstu256]. An omitted [Document.HashType] still means Gost,
+	// so set HashDstu256 explicitly.
 	HashGost HashType = "Gost"
-	// HashDstu256 — ДСТУ 7564:2014 "Купина-256".
+	// HashDstu256 — ДСТУ 7564:2014 "Купина-256". The spec says to send
+	// this value ("Передавайте Dstu256").
 	HashDstu256 HashType = "Dstu256"
 )
 
@@ -70,7 +76,10 @@ const (
 //
 // On a request the spec requires Name, Hash and Type; HashType and
 // Link are optional. Hash is the document hash in HEX, computed with
-// [Document.HashType] ([HashGost] when omitted). Type is one of the
+// the algorithm named by [Document.HashType]. Set HashType to
+// [HashDstu256] and hash the document with DSTU 7564 (Kupyna-256): the
+// bank reads an omitted HashType as [HashGost], which the spec calls
+// outdated, and the SDK does not fill it in. Type is one of the
 // DocType constants ([DocTypePDF] and so on; the bank answers another
 // value with 400 "invalid document type"). The SDK does not check
 // Type and leaves an empty one out of the body, so set it.
@@ -101,8 +110,15 @@ type Signer struct {
 // SignatureCreateRequest is the body of POST
 // /personal/signature/create. Documents must contain 1..10 elements.
 // CallbackURL (optional) — Mono POSTs to it on status changes, with a
-// body shaped like [SignatureStatusResponse]. RedirectURL (optional)
-// is where the client is sent after signing.
+// body shaped like [SignatureStatusResponse]. The spec (v261113) does
+// not say that this request is signed, and does not say it is
+// unsigned. [BankRequestHandler] answers a request without X-Sign with
+// 401 and is not meant for this callback; take it on your own
+// endpoint, treat it as a hint and confirm the state with
+// [Client.SignatureStatus] before acting on it. Look up only a
+// requestId that you got from [Client.SignatureCreate]; ignore any
+// other value. RedirectURL (optional) is where the client is sent
+// after signing.
 //
 // OneSigner is not in the published spec (v261113): the request
 // schema has only documents, callbackUrl and redirectUrl. The SDK

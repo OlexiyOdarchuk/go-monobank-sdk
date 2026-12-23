@@ -60,14 +60,21 @@ func ExampleClient_SignatureCreate() {
 	maker, _ := auth.NewCorpAuthMaker(pem)
 	cli, _ := corporate.New(maker)
 
-	// hash is the GOST 34.311-95 digest of the document body, in hex.
+	// Hash is the DSTU 7564 (Kupyna-256) digest of the document, in hex:
+	// 64 digits, 256 bits. The value below is the example from the spec,
+	// not the digest of a real document; compute your own. HashType is
+	// set because the bank reads an omitted one as Gost, which the spec
+	// calls outdated.
 	resp, err := cli.SignatureCreate(context.Background(), &corporate.SignatureCreateRequest{
 		Documents: []corporate.Document{{
-			Name: "Договір на поставку товарів",
-			Hash: "A421FD4D4AB19BE76EC02A0F84AC2379822943FE85EB6ED7F22B30F73CB9CAF9",
-			Type: corporate.DocTypePDF,
-			Link: "https://yourapp.example.com/agreement.pdf",
+			Name:     "Договір на поставку товарів",
+			Hash:     "DE50349D679C55142B182DF0145D0B6EF6EF9879FB79B23D5D598CEB2E50643A",
+			HashType: corporate.HashDstu256,
+			Type:     corporate.DocTypePDF,
+			Link:     "https://yourapp.example.com/agreement.pdf",
 		}},
+		// The bank POSTs status changes here. Treat the body as a hint and
+		// confirm the state with SignatureStatus.
 		CallbackURL: "https://yourapp.example.com/sign-cb",
 	})
 	if err != nil {
