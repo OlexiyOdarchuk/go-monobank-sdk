@@ -166,16 +166,22 @@ func TestPreparePayment_amountLimits(t *testing.T) {
 }
 
 func TestPreparePayment_limitErrorHasNoValue(t *testing.T) {
-	const secret = "Їжак"
-	in := limitsRequest()
-	in.Destination = secret
-	_, err := prepare(t, &in)
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), secret)
-
-	in = limitsRequest()
-	in.Amount = -987654321
-	_, err = prepare(t, &in)
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "987654321")
+	const text = "Їжак"
+	for name, tc := range map[string]struct {
+		set   func(*business.PaymentRequest)
+		value string
+	}{
+		"length range":  {func(r *business.PaymentRequest) { r.Destination = text }, text},
+		"exact length":  {func(r *business.PaymentRequest) { r.PayCode = text }, text},
+		"line break":    {func(r *business.PaymentRequest) { r.AdditionalInfo = text + "\n" + text }, text},
+		"amount limits": {func(r *business.PaymentRequest) { r.Amount = -987654321 }, "987654321"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := limitsRequest()
+			tc.set(&in)
+			_, err := prepare(t, &in)
+			require.ErrorIs(t, err, business.ErrInvalidPaymentRequest)
+			assert.NotContains(t, err.Error(), tc.value)
+		})
+	}
 }
