@@ -9,6 +9,10 @@
 
 ### Added
 
+- **`corporate.AuthOptions.DisableDeeplink` (#164).** Якщо встановити `true`,
+  `AuthWithOptions` надсилає `X-Use-Deeplink: false`, щоб після надання чи відхилення
+  доступу клієнт не повертався до застосунку компанії. Типово заголовок відсутній.
+
 - **`personal` (#249)** — `CreatePayment`, `PaymentStatus` і `CancelPayment`
   для платежів з особистої картки, моделі платежу й частин списання (`PaymentLegs`).
   `CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`; після

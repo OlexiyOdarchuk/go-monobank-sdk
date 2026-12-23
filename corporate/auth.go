@@ -87,8 +87,8 @@ func (c *Client) Auth(ctx context.Context, callbackURL string, permissions ...au
 	return c.AuthWithOptions(ctx, callbackURL, AuthOptions{}, permissions...)
 }
 
-// AuthOptions holds the optional body of POST /personal/auth/request,
-// which [Client.Auth] does not send.
+// AuthOptions configures POST /personal/auth/request. The zero value
+// sends the same request as [Client.Auth].
 type AuthOptions struct {
 	// SendIDs are the sendId values of the client's jars that access
 	// is requested to, sent as sendIds. A sendId is the part of the
@@ -99,6 +99,11 @@ type AuthOptions struct {
 	// sent once. The SDK does not check the format: the bank answers a
 	// malformed or unknown sendId with 400.
 	SendIDs []string
+
+	// DisableDeeplink sends X-Use-Deeplink: false so the client is
+	// not redirected to the company's app after granting or denying
+	// access. By default the header is omitted.
+	DisableDeeplink bool
 }
 
 // authBody is the JSON body of POST /personal/auth/request.
@@ -106,7 +111,8 @@ type authBody struct {
 	SendIDs []string `json:"sendIds"`
 }
 
-// AuthWithOptions is [Client.Auth] with the optional request body. Use
+// AuthWithOptions is [Client.Auth] with control over the return link
+// and an optional request body. Use
 // it to request permission "j" (jars), which needs
 // [AuthOptions.SendIDs]:
 //
@@ -148,6 +154,10 @@ func (c *Client) AuthWithOptions(
 	}
 	if callbackURL != "" {
 		req.Header.Set("X-Callback", callbackURL)
+	}
+
+	if opts.DisableDeeplink {
+		req.Header.Set("X-Use-Deeplink", "false")
 	}
 
 	var out TokenRequest
