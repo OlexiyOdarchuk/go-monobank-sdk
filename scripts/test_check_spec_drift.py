@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from unittest import mock
 
 # The file name has dashes, so it cannot be imported the usual way.
@@ -356,6 +357,30 @@ class FetchTest(unittest.TestCase):
             with self.subTest(framing=name), self.assertRaisesRegex(ValueError, "exceeds 8 bytes"):
                 self.fetch_within(base + "/spec", max_bytes=8)
 
+    def test_body_of_a_redirect_response_is_not_read(self):
+        # urllib reads the body of a 3xx response before it follows Location,
+        # with no limit of its own.
+        total = 256 * 1024 * 1024
+        sent = []
+        finished = threading.Event()
+
+        def big_redirect(h):
+            try:
+                self.head(h, ("Location", "/spec"), ("Content-Length", str(total)), status=302)
+                block = bytes(1024 * 1024)
+                sent.append(0)
+                for _ in range(total // len(block)):
+                    h.wfile.write(block)
+                    sent[0] += len(block)
+            finally:
+                finished.set()
+
+        base = self.serve({"/old": big_redirect, "/spec": self.sized(b"moved here")})
+        self.assertEqual(self.fetch_within(base + "/old"), b"moved here")
+        self.assertTrue(finished.wait(10), "the server never noticed that the client hung up")
+        # Socket buffers hold a few megabytes at most.
+        self.assertLess(sent[0], total // 4)
+
     # A body that ends before the server said it would.
 
     def test_truncated_sized_body(self):
@@ -436,7 +461,7 @@ class FetchTest(unittest.TestCase):
         # A connect or read timeout is a different failure from the total
         # deadline, and the report must not call it one.
         with (
-            mock.patch.object(drift.urllib.request, "urlopen", side_effect=TimeoutError("timed out")),
+            mock.patch.object(urllib.request.OpenerDirector, "open", side_effect=TimeoutError("timed out")),
             self.assertRaisesRegex(TimeoutError, "^timed out$"),
         ):
             drift.fetch("https://example.invalid/spec")

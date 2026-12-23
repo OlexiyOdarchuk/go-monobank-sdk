@@ -43,6 +43,7 @@ download exceeds 32 MiB or does not finish within 60 seconds in total.
 """
 import hashlib
 import http.client
+import io
 import json
 import pathlib
 import re
@@ -65,6 +66,21 @@ SOURCES = {
 }
 
 
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Follow redirects without reading the body of the redirect response.
+
+    The stock handler calls fp.read() on that body, with no limit, before it
+    follows Location: a redirect with a huge body would bypass
+    MAX_RESPONSE_BYTES.
+    """
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        fp.close()
+        return super().http_error_302(req, io.BytesIO(), code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
 def fetch(url: str) -> bytes:
     """Download one source within a byte limit and a total wall-clock deadline.
 
@@ -73,8 +89,9 @@ def fetch(url: str) -> bytes:
     answers with a slow chain of redirects, never trips it. So the whole
     exchange runs in a daemon thread and the caller stops waiting after
     FETCH_TIMEOUT. A thread that is given up on ends by itself: it reads at
-    most MAX_RESPONSE_BYTES + 1 bytes and each of its socket operations is
-    bound by the same timeout.
+    most MAX_RESPONSE_BYTES + 1 bytes of the final response, none of a
+    redirect response, and each of its socket operations is bound by the
+    same timeout.
     """
     # Read once: a thread that outlives the call must not see later changes.
     limit, timeout = MAX_RESPONSE_BYTES, FETCH_TIMEOUT
@@ -83,7 +100,7 @@ def fetch(url: str) -> bytes:
 
     def download() -> None:
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with urllib.request.build_opener(_Redirects).open(req, timeout=timeout) as resp:
                 body = resp.read(limit + 1)
                 if len(body) > limit:
                     raise ValueError(f"response from {url} exceeds {limit} bytes")
