@@ -396,15 +396,19 @@ reachable; those of the account and the admin have their own, which
 `AllowPrivateTargets` relaxes. Validation GETs are limited (`checkLimiter`): one in flight
 and 10 a minute per owner, 16 in flight in the relay; past that `429 RATE_LIMITED`, with
 nothing fetched or saved. The relay-wide limit of targets answers `409 TOO_MANY_TARGETS`,
-that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held
-back at start: paused for everybody, reported by id and owner, while the file keeps the
-`paused` its owner set, so options that allow it again bring it back. `AdoptExisting` runs
-one at a time. It undoes the target it added only when the bank definitely refused the new
-webhook (a 4xx but 408 and 429) and nobody edited the target meanwhile; after anything else
-the bank may have switched, so the target stays and the call can be repeated. Its errors have the bank's status and error code, never the bank's text, which may repeat a
-webhook's URL. Changes of keys and targets are refused once `Shutdown` was called, checked
-under the change lock, and `Shutdown` waits for the one that has the lock, so the state
-file is not written after it returns.
+that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held back
+at start: paused for everybody, reported by id and owner, while the file keeps the `paused`
+its owner set, so options that allow it again bring it back; so does registering its URL
+again once it is allowed, and until then that is refused like a new registration.
+`AdoptExisting` runs one at a time. It undoes the target it added only when the bank
+definitely refused the new webhook (a 4xx but 408 and 429) and nobody edited the target
+meanwhile; after anything else the bank may have switched, so the target stays and the call
+can be repeated. An adoption that is given up leaves a target to delete by id, or it gets
+events once the bank sends them to the relay. Set a `StateFile` when adopting: without one
+a restart loses the old URL. Its errors have the bank's status and error code, never the
+bank's text, which may repeat a webhook's URL. Changes of keys and targets are refused once
+`Shutdown` was called, checked under the change lock, and `Shutdown` waits for the one that
+has the lock, so the state file is not written after it returns.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:

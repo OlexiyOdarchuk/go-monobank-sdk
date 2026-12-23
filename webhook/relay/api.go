@@ -58,6 +58,10 @@ type APIOptions struct {
 	// /relay/v1 without the bank token. Optional; at least 32 characters
 	// and not in the form of a relay key. The relay keeps only its
 	// SHA-256.
+	//
+	// Removing it pauses the admin's targets at the next start. Changing
+	// its value does not: delete by hand the targets that were added with
+	// a leaked secret.
 	AdminSecret Secret
 
 	// AccountCheck, when set, accepts the account's own monobank token,

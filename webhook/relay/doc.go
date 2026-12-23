@@ -184,7 +184,9 @@
 //     expiry; it manages its own targets, and no keys. Its targets are
 //     removed, with what they have queued, when it is revoked or expires.
 //   - The admin secret ([APIOptions.AdminSecret]), for the operator: at
-//     least 32 characters, kept as its SHA-256.
+//     least 32 characters, kept as its SHA-256. Without it the admin's
+//     targets are paused at the next start; a new value leaves them as they
+//     are, so delete by hand any that were added with a leaked secret.
 //   - The account's own monobank token, only with
 //     [APIOptions.AccountCheck]: the relay asks the bank's client-info
 //     whether the token is the account's. See [AccountCheck].
@@ -295,8 +297,8 @@
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and
 // owner, and listed as paused, so that its owner can delete it. To unpause
-// it is refused, with the error a new registration gets, until it is
-// allowed.
+// it, or to register its URL again, is refused with the error a new
+// registration gets until it is allowed; then either brings it back.
 //
 // A target registered over HTTP or adopted is removed, with a report to
 // [Options.OnError], at the first failed attempt more than

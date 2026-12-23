@@ -156,8 +156,16 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // new webhook already: the target stays, so that the old URL is not lost,
 // and the error says that the result is unknown. Then, and when the
 // process stops halfway, call AdoptExisting again: it finds out what the
-// bank has, and does what is left. Calls run one after another. Once [Relay.Shutdown] was called, nothing is added or
-// removed: the error is [webhook.ErrShuttingDown].
+// bank has, and does what is left. To give the adoption up instead, delete
+// the target whose owner is "adopted" by its id: while its URL is served,
+// it gets events as soon as the bank sends them to the relay, also after
+// another webhook was adopted.
+//
+// Set [APIOptions.StateFile]: without it a restart after the bank switched
+// loses the old webhook's URL.
+//
+// Calls run one after another. Once [Relay.Shutdown] was called, nothing
+// is added or removed: the error is [webhook.ErrShuttingDown].
 //
 // No error holds the webhook's URL, so of the bank's answer it has only
 // the status and the error code.
