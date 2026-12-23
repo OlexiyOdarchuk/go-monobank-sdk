@@ -136,7 +136,7 @@ func TestWebhookVerify_missingRepeatedAltered(t *testing.T) {
 		altCode int
 	}{
 		{"Authorization", ErrWebhookToken, "Bearer token-2", ErrWebhookToken, 401},
-		{"X-Bank-Signature-Version", ErrWebhookHeader, "2", errWebhookVersion, 503},
+		{"X-Bank-Signature-Version", ErrWebhookHeader, "2", ErrWebhookVersion, 503},
 		{"X-Bank-Event-Id", ErrWebhookHeader, other, ErrWebhookBadSignature, 401},
 		{"X-Bank-Delivery-Id", ErrWebhookHeader, other, ErrWebhookBadSignature, 401},
 		{"X-Bank-Event-Type", ErrWebhookHeader, "payment.outgoing", ErrWebhookBadSignature, 401},
@@ -257,7 +257,7 @@ func TestParseWebhookHeaders_unknownVersion(t *testing.T) {
 			h.Set("X-Bank-Signature", "another-format")
 			h.Del("X-Bank-Delivery-Id")
 			_, err := parseWebhookHeaders(h)
-			wantRejection(t, err, errWebhookVersion, 503)
+			wantRejection(t, err, ErrWebhookVersion, 503)
 			if errors.Is(err, ErrWebhookHeader) {
 				t.Error("an unknown version also matches ErrWebhookHeader")
 			}

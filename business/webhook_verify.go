@@ -25,18 +25,19 @@ var (
 	ErrWebhookHeader = errors.New("business: webhook header refused")
 	// ErrWebhookStale indicates that X-Bank-Timestamp is more than 300 s
 	// away from this server's clock. The error text has the difference in
-	// seconds: when every delivery fails this way, check the clock. With
-	// a valid signature it is meant to be answered with 503, not 401.
+	// seconds: when every delivery fails this way, check the clock. The
+	// signature was valid, so the answer is 503 and the bank delivers the
+	// event again.
 	ErrWebhookStale = errors.New("business: webhook timestamp is outside the allowed window")
 	// ErrWebhookBadSignature indicates that X-Bank-Signature does not match
 	// the request.
 	ErrWebhookBadSignature = errors.New("business: webhook signature is invalid")
+	// ErrWebhookVersion indicates an X-Bank-Signature-Version this SDK does
+	// not know. It is apart from [ErrWebhookHeader] because it is not final:
+	// the answer is 503, and a delivery repeated after an upgrade of the SDK
+	// can be accepted.
+	ErrWebhookVersion = errors.New("business: webhook signature version is not supported")
 )
-
-// errWebhookVersion indicates a signature version this SDK does not know. It
-// is apart from [ErrWebhookHeader] because it is not final: the answer is 503,
-// and a delivery repeated after an upgrade can be accepted.
-var errWebhookVersion = errors.New("business: webhook signature version is not supported")
 
 // webhookMaxSkew is the window the specification recommends, in seconds.
 const webhookMaxSkew = 300
@@ -161,7 +162,7 @@ func parseWebhookHeaders(h http.Header) (webhookHeaders, error) {
 	case !consistsOf(version, isVersionChar):
 		return webhookHeaders{}, webhookUnauthorized(ErrWebhookHeader, headerWebhookSignatureVersion+": malformed")
 	case version != webhookSignatureVersion:
-		return webhookHeaders{}, webhookUnavailable(errWebhookVersion, headerWebhookSignatureVersion)
+		return webhookHeaders{}, webhookUnavailable(ErrWebhookVersion, headerWebhookSignatureVersion)
 	}
 	for _, f := range []struct {
 		name  string

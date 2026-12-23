@@ -860,6 +860,15 @@
   порівнюються, як і раніше.
 - **`acquiring.ErrInvalidAmount`, `acquiring.ErrInvalidPeriod` і
   `acquiring.ErrBasketOverflow`** — див. зміни вище.
+- **`business.NewWebhookHandler` (#276)**: приймає платіжні вебхуки corp-api: перевіряє
+  токен, час і підпис, відсіює повтори. Платіж отримує `OnEvent` (`WebhookEvent`, сума —
+  `WebhookPayment.AmountMoney`), а підписану подію, яку SDK не зміг прочитати, —
+  `OnUnparsed` (`UnparsedWebhook`). Чинні токени дає функція `Tokens`, секретів підпису може
+  бути кілька на час заміни. Дедуплікація увімкнена, типово в пам'яті на 10 000 ключів; для
+  спільного сховища є `DedupContext` і `DedupClaim`. Причини відмов: `ErrWebhookToken`,
+  `ErrWebhookHeader`, `ErrWebhookVersion`, `ErrWebhookBadSignature`, `ErrWebhookStale`.
+- **`monobanktest.BusinessWebhookSigner` (#276)** підписує тестові запити так, як платіжний
+  вебхук corp-api.
 - **`business.Client.SaveWebhook(ctx, in)` (#164)** створює або замінює налаштування
   платіжного вебхука компанії. **Несумісна зміна** для власних реалізацій та моків
   `business.API` — до інтерфейсу додано `SaveWebhook`.
