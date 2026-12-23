@@ -31,10 +31,12 @@ const dedupAddTimeout = 2 * time.Second
 // the redelivery finds the first attempt finished.
 const defaultEventTimeout = 30 * time.Second
 
-// unrecordedCapacity bounds the in-memory set of keys whose OnEvent
-// succeeded but whose DedupContext.Add failed. It only has to bridge
-// redeliveries to this process until the store records the key again,
-// so a small LRU is enough.
+// unrecordedCapacity bounds the in-memory set of keys of events that
+// were handled (OnEvent or OnUnparsed succeeded, or OnUnparsed is not
+// set) but whose DedupContext.Add or DedupClaim.Complete failed. This
+// process does not try to record such a key again while it is in the
+// set: a repeat is answered from memory, without asking the store. A
+// full set forgets the least recently used key.
 const unrecordedCapacity = 1024
 
 // KeyProvider is anything that knows how to return the bank's current
@@ -354,9 +356,10 @@ type Handler struct {
 	opts         Options
 	maxBodyBytes int64
 	dedup        ClaimDeduper // from Dedup, DedupContext or DedupClaim; nil if none
-	// unrecorded holds ids whose OnEvent succeeded but whose
+	// unrecorded holds keys of events that were handled (OnEvent or
+	// OnUnparsed succeeded, or OnUnparsed is not set) but whose
 	// DedupContext.Add or DedupClaim.Complete failed, so this process
-	// does not run OnEvent for them again. Nil with Dedup or no deduper.
+	// does not handle them again. Nil with Dedup or no deduper.
 	unrecorded *MemoryDeduper
 	// accounts is the set from Options.Accounts; nil delivers every event.
 	accounts     map[string]struct{}
@@ -796,7 +799,7 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 	// Deferred so a panicking OnEvent still releases the id.
 	defer unlock()
 	if h.unrecorded != nil && h.unrecorded.Has(id) {
-		// OnEvent already succeeded here; only the store missed it.
+		// The event was already handled here; only the store missed it.
 		w.WriteHeader(http.StatusOK)
 
 		return
