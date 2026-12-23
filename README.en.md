@@ -443,8 +443,8 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 cli, err := jar.New()
 if err != nil { return err }
 
-// 1) If you know the longJarId (from the widget URL) — straight to /bank/jar/{id}:
-info, _ := cli.ByLongID(ctx, "2zQL6sqnKgTYi7e69271YYWKTXTfMK8g")
+// 1) If you know the longJarId (from the widget URL; a placeholder here) — straight to /bank/jar/{id}:
+info, _ := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 fmt.Println(info.Title, info.Amount, "/", info.Goal)
 
 // 2) If you only have a short share link send.monobank.ua/<id>:
