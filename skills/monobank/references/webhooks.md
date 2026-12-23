@@ -90,11 +90,10 @@ replace the token secret, list the new and the old pair in `Credentials`, call
 application with its own token endpoint returns from `Tokens` every access token it issued
 that has not expired.
 
-In the statement `amount` is an
-integer in kopiykas with a sign. In the webhook it is a decimal in hryvnias, and the event's
-`Type` tells the direction: convert with `business.WebhookPayment.AmountMoney`, never a float.
-Count money as received only for an incoming payment with status `DONE` that is not a
-reversal.
+In the statement `amount` is an integer in kopiykas with a sign. In the webhook it is a
+decimal in hryvnias, and the event's `Type` tells the direction: convert with
+`business.WebhookPayment.AmountMoney`, never a float. Count money as received only for an
+incoming payment with status `DONE` that is not a reversal.
 
 Delivery is at least once. The default deduper is in memory and a restart clears it, so make
 the work for an event safe to run twice and set a deduper that lasts in production; with
@@ -104,8 +103,9 @@ error, a 3xx, 408, 429 or 5xx; any other 4xx is final. The bank promises neither
 nor the number of attempts. A signed event the SDK cannot read goes to `OnUnparsed` with its body: store
 it, because the bank does not repeat it after a 200.
 
-This test gets a token as the bank does and sends the same payment twice, the second time under new delivery ids as a retry
-would. Both deliveries get a successful response, and `OnEvent` runs once.
+This test gets a token as the bank does and sends the same payment twice, the second time
+under new delivery ids as a retry would. Both deliveries get a successful response, and
+`OnEvent` runs once.
 
 <!-- example: business_webhook -->
 ```go

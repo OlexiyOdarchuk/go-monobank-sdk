@@ -727,7 +727,8 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
   `acquiring.TokenAuth`, `*installment.Client`,
   `openbanking.MTLSConfig`: у slog і в `fmt` з будь-яким дієсловом
   (`%v`, `%+v`, `%#v`, `%s`…). `json.Marshal` дає `{"Token":"***"}` для
-  обох `TokenAuth`, а для `MTLSConfig` пропускає `KeyPEM`. Клієнти
+  обох `TokenAuth`, маскує обидва поля `business.TokenCredentials`, а для
+  `MTLSConfig` пропускає `KeyPEM`. Клієнти
   (`monobank.Client` з будь-яким авторизатором із `monobank.WithAuth`,
   клієнти `personal`, `business`, `acquiring`, `corporate`,
   `installment`) при друку теж не показують токен чи ключ.

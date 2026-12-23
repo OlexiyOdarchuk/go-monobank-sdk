@@ -563,6 +563,57 @@ func TestTokenHandler_masksSecrets(t *testing.T) {
 	}
 }
 
+func TestTokenCredentials_marshalJSONMasks(t *testing.T) {
+	pair := TokenCredentials{Login: "PRIVATE-login", TokenSecret: "PRIVATE-secret-0123456789-0123456789"}
+	const masked = `{"Login":"***","TokenSecret":"***"}`
+	for want, v := range map[string]any{
+		masked:                 pair,
+		" " + masked:           &pair,
+		`{"C":` + masked + `}`: struct{ C TokenCredentials }{pair},
+		`[` + masked + `]`:     []TokenCredentials{pair},
+		// An empty field stays visible.
+		`{"Login":"","TokenSecret":""}`: TokenCredentials{},
+	} {
+		got, err := json.Marshal(v)
+		require.NoError(t, err)
+		assert.Equal(t, strings.TrimSpace(want), string(got))
+	}
+
+	var log bytes.Buffer
+	slog.New(slog.NewJSONHandler(&log, nil)).Info("x", "pair", pair,
+		"list", []TokenCredentials{pair}, "nested", struct{ C TokenCredentials }{pair})
+	assert.NotContains(t, log.String(), "PRIVATE")
+	assert.Contains(t, log.String(), `"list":[`+masked+`]`)
+	assert.Contains(t, log.String(), `"nested":{"C":`+masked+`}`)
+}
+
+// A configuration written with json.Marshal holds the mask, which the
+// constructor does not take for a secret.
+func TestTokenCredentials_savedConfigIsRefused(t *testing.T) {
+	saved, err := json.Marshal([]TokenCredentials{{Login: thLogin, TokenSecret: thSecret}})
+	require.NoError(t, err)
+	var loaded []TokenCredentials
+	require.NoError(t, json.Unmarshal(saved, &loaded))
+	_, err = NewTokenHandler(TokenHandlerOptions{Credentials: loaded})
+	require.ErrorIs(t, err, ErrInvalidTokenHandler)
+	assert.ErrorContains(t, err, "Credentials[0].TokenSecret: it is shorter than 32 bytes")
+}
+
+// The options hold a function, so encoding/json refuses them, and a handler
+// has no exported fields.
+func TestTokenHandler_marshalJSON(t *testing.T) {
+	out, err := json.Marshal(TokenHandlerOptions{
+		Credentials: []TokenCredentials{{Login: thLogin, TokenSecret: thSecret}},
+	})
+	assert.Empty(t, out)
+	_, ok := errors.AsType[*json.UnsupportedTypeError](err)
+	assert.True(t, ok, "%v", err)
+
+	out, err = json.Marshal(newTokenRun(t).TokenHandler)
+	require.NoError(t, err)
+	assert.Equal(t, `{}`, string(out))
+}
+
 // FuzzTokenRequest compares the answer with a second reading of the body
 // made with encoding/json.
 func FuzzTokenRequest(f *testing.F) {

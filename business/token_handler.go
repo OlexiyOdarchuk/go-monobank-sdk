@@ -59,7 +59,8 @@ var (
 // TokenCredentials is what the bank presents to the token endpoint, as it was
 // given to [Client.SaveWebhook].
 //
-// [TokenCredentials.LogValue] and [TokenCredentials.Format] hide both fields.
+// [TokenCredentials.LogValue], [TokenCredentials.Format] and
+// [TokenCredentials.MarshalJSON] hide both fields.
 type TokenCredentials struct {
 	// Login is [WebhookRequest.Login], exactly the same text. The bank sends
 	// it as client_id.
@@ -82,6 +83,13 @@ func (c TokenCredentials) LogValue() slog.Value {
 // Format prints, for every verb, the masked view that
 // [TokenCredentials.LogValue] gives slog.
 func (c TokenCredentials) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
+
+// MarshalJSON writes both fields masked, so credentials that end up in a JSON
+// dump of a configuration do not show there. [NewTokenHandler] refuses
+// credentials read back from such a dump.
+func (c TokenCredentials) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct{ Login, TokenSecret string }{redact.Secret(c.Login), redact.Secret(c.TokenSecret)})
+}
 
 // TokenHandlerOptions configures [NewTokenHandler].
 //

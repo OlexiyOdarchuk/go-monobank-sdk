@@ -738,7 +738,8 @@ What is covered:
   `acquiring.TokenAuth`, `*installment.Client`,
   `openbanking.MTLSConfig`: in slog and in `fmt` with any verb (`%v`,
   `%+v`, `%#v`, `%s`…). `json.Marshal` gives `{"Token":"***"}` for both
-  `TokenAuth` types and leaves `KeyPEM` out of `MTLSConfig`. Clients
+  `TokenAuth` types, masks both fields of `business.TokenCredentials` and
+  leaves `KeyPEM` out of `MTLSConfig`. Clients
   (a `monobank.Client` with any authorizer from `monobank.WithAuth`,
   and the `personal`, `business`, `acquiring`, `corporate` and
   `installment` clients) do not show the token or key when printed

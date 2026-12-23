@@ -904,7 +904,8 @@
   Токени обчислюються з `TokenSecret`, а не зберігаються: вони чинні після перезапуску і в
   усіх екземплярів із тим самим секретом. `TokenSecret` має бути не коротший за 32 байти; на
   час заміни секрету в `TokenHandlerOptions.Credentials` (`TokenCredentials`) може бути
-  кілька пар. Помилки: `ErrInvalidTokenHandler`, `ErrTokenRequest`, `ErrTokenCredentials`.
+  кілька пар; у логах, `fmt` і `json.Marshal` їхні поля замасковані.
+  Помилки: `ErrInvalidTokenHandler`, `ErrTokenRequest`, `ErrTokenCredentials`.
 - **`monobanktest.BusinessTokenRequest` (#296)** будує запит до токен-ендпоінта так, як його
   надсилає банк.
 - **`monobanktest.BusinessWebhookSigner` (#276)** підписує тестові запити так, як платіжний
