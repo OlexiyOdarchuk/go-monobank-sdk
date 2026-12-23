@@ -5,8 +5,8 @@
 // The [bank] package holds account and statement models shared with
 // the corporate client. Personal payments have their own models here.
 // All three payment calls require payments to be enabled for the token.
-// Keep the default POST retry policy. Reusing an external ID within
-// 24 hours fails even if the first response never reached the caller.
+// [Client.CreatePayment] is sent once, whatever the retry options; its
+// godoc says what to do when the outcome is unknown.
 //
 // Rate limits: the spec allows /personal/client-info and
 // /personal/statement "не частіше ніж 1 раз у 60 секунд" each. It does

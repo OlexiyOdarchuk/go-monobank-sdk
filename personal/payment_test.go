@@ -178,12 +178,14 @@ func TestPaymentRedaction(t *testing.T) {
 	created := personal.PaymentCreateResponse{PaymentID: "private-id", Payer: personal.PaymentPayer{MaskedPAN: "private-pan"}, Receiver: personal.PaymentReceiverInfo{MaskedName: "private-name"}}
 	status := personal.PaymentStatus{PaymentID: "private-id", ExternalID: req.ExternalID, Purpose: req.Purpose,
 		Receiver: personal.PaymentStatusReceiver{Masked: "private-number", MaskedName: "private-name"},
-		Legs:     []personal.PaymentLeg{{MaskedPAN: "private-pan"}}}
-	for _, value := range []any{req, req.Receiver, created, created.Payer, created.Receiver, status, status.Receiver, status.Legs[0]} {
+		Legs:     personal.PaymentLegs{{MaskedPAN: "private-pan"}}}
+	for _, value := range []any{req, req.Receiver, created, created.Payer, created.Receiver, status, status.Receiver, status.Legs[0], status.Legs} {
 		var buf bytes.Buffer
 		slog.New(slog.NewJSONHandler(&buf, nil)).Info("test", "payment", value)
+		slog.New(slog.NewTextHandler(&buf, nil)).Info("test", "payment", value)
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
 			fmt.Fprintf(&buf, verb, value)
+			fmt.Fprintf(&buf, verb, struct{ V any }{value})
 		}
 		assert.NotContains(t, buf.String(), "private")
 		assert.NotContains(t, buf.String(), req.Receiver.Phone)
@@ -191,4 +193,25 @@ func TestPaymentRedaction(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, strings.Contains(string(raw), "private"), "wire JSON must retain the original data")
 	}
+}
+
+// Both handlers write the legs as a group keyed by index; without
+// LogValue on the slice slog would print the card masks.
+func TestPaymentLegs_LogValueUnderEveryHandler(t *testing.T) {
+	legs := personal.PaymentLegs{
+		{MaskedPAN: "444111******1111", Status: personal.PaymentLegSuccess},
+		{MaskedPAN: "444111******2222", Status: personal.PaymentLegFailed},
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "v", legs)
+	var rec struct {
+		V map[string]map[string]string `json:"v"`
+	}
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), buf.String())
+	assert.Equal(t, map[string]map[string]string{"0": {"status": "success"}, "1": {"status": "failed"}}, rec.V)
+
+	buf.Reset()
+	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "v", legs)
+	assert.Contains(t, buf.String(), "v.0.status=success v.1.status=failed")
+	assert.NotContains(t, buf.String(), "444111")
 }

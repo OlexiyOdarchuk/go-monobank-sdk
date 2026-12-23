@@ -116,6 +116,9 @@ type PaymentLeg struct {
 	Status    PaymentLegState `json:"status"`
 }
 
+// PaymentLegs is a slice of [PaymentLeg].
+type PaymentLegs []PaymentLeg
+
 // PaymentStatusReceiver is the recipient in a payment status or callback.
 type PaymentStatusReceiver struct {
 	Type       PaymentReceiverType `json:"type"`
@@ -133,7 +136,7 @@ type PaymentStatus struct {
 	Currency   currency.Code         `json:"ccy"`
 	Purpose    string                `json:"purpose"`
 	Receiver   PaymentStatusReceiver `json:"receiver"`
-	Legs       []PaymentLeg          `json:"legs"`
+	Legs       PaymentLegs           `json:"legs"`
 	ExpiresAt  time.Time             `json:"expiresAt"`
 	Modified   time.Time             `json:"modified"`
 }

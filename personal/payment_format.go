@@ -3,6 +3,7 @@ package personal
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -54,6 +55,19 @@ func (p PaymentLeg) LogValue() slog.Value {
 
 // Format applies the same masking as LogValue for every verb.
 func (p PaymentLeg) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogValue()) }
+
+// LogValue implements [slog.LogValuer] for the slice: slog does not
+// reach through a slice to the element's LogValuer. The legs are a group
+// keyed by index, as in [bank.Accounts.LogValue]. fmt formats each
+// element by itself, so the slice needs no Format.
+func (ls PaymentLegs) LogValue() slog.Value {
+	attrs := make([]slog.Attr, len(ls))
+	for i := range ls {
+		attrs[i] = slog.Attr{Key: strconv.Itoa(i), Value: ls[i].LogValue()}
+	}
+
+	return slog.GroupValue(attrs...)
+}
 
 // LogValue omits personal and payment details from logs.
 func (p PaymentStatusReceiver) LogValue() slog.Value {
