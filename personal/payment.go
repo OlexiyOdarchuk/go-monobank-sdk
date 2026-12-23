@@ -295,17 +295,24 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 //
 // The request is sent once, without the client's automatic retries, and
 // [monobank.WithUnsafeRetries] does not turn them back on. An
-// [*monobank.APIError] with a 4xx status means the bank refused the
+// [*monobank.APIError] with a 4xx status means the bank refused this
 // request. After any other error, a timeout, a 5xx or an answer that
 // cannot be decoded included, the payment may have been created.
 // Repeating the call with the same ExternalID is then safe: the bank
 // refuses a repeated externalId of the same client for 24 hours
 // ("Повторний externalId того самого клієнта протягом 24 годин
 // відхиляється"), so there is no second payment within that time. The
-// refusal is a 400 with "duplicate externalId" and carries no paymentId;
-// the callback does, next to your externalId. A new ExternalID makes a
-// new payment. The request is sent once only through the SDK's client
-// and transport; a RoundTripper of yours that replaces the body or sets
+// refusal is a 400 with "duplicate externalId", or possibly one saying
+// that a payment already awaits confirmation, which the spec lists under
+// 400 too ("вже є платіж, що очікує підтвердження").
+//
+// A 4xx on a repeat refuses only the repeat: the earlier request may
+// have created the payment. Do not switch to a new ExternalID because of
+// it, since a new ExternalID can make a second payment. The refusal
+// carries no paymentId (the spec shows only errorDescription); the
+// callback does, next to your externalId.
+//
+// The request is sent once only through the SDK's client and transport; a RoundTripper of yours that replaces the body or sets
 // GetBody, or a retry layer of your own (a retrying round tripper,
 // [monobank.WithHTTPDoer]), can send it again.
 //
@@ -316,9 +323,17 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // PaymentID. Without CallbackURL the bank sends the final status to the
 // token's statement webhook, if one is set ([Client.SetWebHook]). That
 // body is a payment status as well, not a statement event: it has no
-// "type" field, so a handler of statement events may report it as an
-// event it could not parse.
+// "type" field, so [webhook.Parse] returns [webhook.ErrUnknownType]. A
+// [webhook.Handler] passes a signed one to OnUnknownType and answers
+// 200, but answers 401 to one without a valid X-Sign. Repeated
+// answers other than 200 may make the bank switch the statement webhook
+// off, so give payments a CallbackURL of their own.
+//
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1create/post
+//
+// [webhook.Parse]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#Parse
+// [webhook.ErrUnknownType]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#ErrUnknownType
+// [webhook.Handler]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#Handler
 func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*PaymentCreateResponse, error) {
 	if p.Currency == 0 {
 		p.Currency = p.Amount.Code

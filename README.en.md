@@ -165,7 +165,9 @@ Save `created.PaymentID`. While confirmation is pending, you can call
 `CreatePayment` sends its request once, even with `WithUnsafeRetries`. After a
 timeout, a 5xx or an answer that could not be read, the payment may have been
 created. Repeat the call with the same `ExternalID`: the bank refuses a repeated
-`externalId` for 24 hours, so there will be no second payment.
+`externalId` for 24 hours, so there will be no second payment. A 4xx answer to a
+repeat refuses only the repeat: the first request may have created the payment, so do
+not switch to a new `ExternalID` because of it.
 
 Use `monobanktest.NewServer(t)` with `WithPaymentCreate`, `WithPaymentStatus`
 and `WithPaymentCancel` to test without real payments. Each accepts a
