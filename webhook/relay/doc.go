@@ -191,7 +191,9 @@
 //     [APIOptions.AccountCheck]: the relay asks the bank's client-info
 //     whether the token is the account's. A 401 or 403 from the bank
 //     refuses it; a 403 with an HTML page, or another body that is not
-//     JSON, does not: the bank then counts as unavailable. See
+//     JSON, does not: the bank then counts as unavailable, and until its
+//     Retry-After has passed (5 s to 5 minutes) the relay asks about no
+//     token, and one it has no kept answer about gets 503. See
 //     [AccountCheck].
 //
 // Secrets are compared in constant time, as SHA-256 digests of equal

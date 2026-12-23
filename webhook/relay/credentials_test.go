@@ -260,6 +260,8 @@ func TestBlockPageIsNotARefusal(t *testing.T) {
 
 				bank.page.Store(&tt.page)
 				unavailable(whoami(ownerToken))
+				unavailable(whoami("another-token"))
+				assert.Equal(t, int32(1), bank.calls.Load(), "no other token is asked about either")
 				unavailable(whoami(ownerToken))
 				assert.Equal(t, int32(1), bank.calls.Load(), "the bank is not asked again before the wait is over")
 				require.Len(t, errs, 1, "reported once")
@@ -272,7 +274,12 @@ func TestBlockPageIsNotARefusal(t *testing.T) {
 
 				time.Sleep(acceptedFor)
 				bank.page.Store(&tt.page)
+				calls := bank.calls.Load()
 				unavailable(whoami(ownerToken))
+				// The check of a remembered token does not use the relay's
+				// interval, so only the pause can hold back this one.
+				unavailable(whoami("another-token"))
+				assert.Equal(t, calls+1, bank.calls.Load(), "every form of the page holds back every token")
 				bank.page.Store(nil)
 				time.Sleep(tt.wait)
 				require.Equal(t, http.StatusForbidden, whoami("unknown").Code, "uses the relay's interval")
@@ -860,12 +867,14 @@ func TestBankRefusalIsKeptForAMinute(t *testing.T) {
 // ownerReader is an Options.Owner that answers with id, or with err.
 type ownerReader struct {
 	id    string
+	delay time.Duration // before the answer
 	err   error
 	calls atomic.Int32
 }
 
 func (o *ownerReader) ClientInfo(context.Context) (*bank.ClientInfo, error) {
 	o.calls.Add(1)
+	time.Sleep(o.delay)
 	if o.err != nil {
 		return nil, o.err
 	}
