@@ -30,7 +30,11 @@ var (
 		status: http.StatusConflict, code: "KEY_FULL", text: "the key has as many targets as it may",
 	}
 	errTooManyTargets = &apiError{
-		status: http.StatusForbidden, code: "FORBIDDEN", text: "the relay holds as many targets as it may",
+		status: http.StatusConflict, code: "TOO_MANY_TARGETS", text: "the relay holds as many targets as it may",
+	}
+	errOwnerGone = &apiError{
+		status: http.StatusForbidden, code: "FORBIDDEN",
+		text: "the relay's options no longer have the credential of the target's owner",
 	}
 	outOfScope = &apiError{
 		status: http.StatusForbidden, code: "OUT_OF_SCOPE",
@@ -46,31 +50,84 @@ func addressForbidden(why string) *apiError {
 	return &apiError{status: http.StatusUnprocessableEntity, code: "TARGET_ADDRESS_FORBIDDEN", text: why}
 }
 
-// newDynamicTarget checks a URL sent over HTTP, or the bank's webhook to
-// adopt, and returns a target for it. Only the account and the admin may
-// use private addresses, and only with AllowPrivateTargets: their targets
-// have a client of their own, so that a connection it opened is never
-// used for the target of a key.
-func (a *api) newDynamicTarget(owner, raw string) (*target, *apiError) {
-	privileged := owner == ownerAdmin || owner == ownerAccount
-	if err := checkTargetURL(raw, a.ingress, privileged && a.allowPrivate); err != nil {
-		if errors.Is(err, errBadURL) {
-			return nil, badRequest(err.Error())
-		}
+// privileged reports whether owner may have targets at private addresses,
+// with AllowPrivateTargets.
+func privileged(owner string) bool { return owner == ownerAdmin || owner == ownerAccount }
 
-		return nil, addressForbidden(err.Error())
+// checkURL checks a URL that owner registers: sent over HTTP, or the
+// bank's webhook to adopt.
+func (a *api) checkURL(owner, raw string) *apiError {
+	err := checkTargetURL(raw, a.ingress, privileged(owner) && a.allowPrivate)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errBadURL):
+		return badRequest(err.Error())
+	default:
+		return addressForbidden(err.Error())
 	}
-	t, err := newTarget(Target{URL: raw})
+}
+
+// newDynamicTarget returns a target of owner for a URL, which it does not
+// check: see checkURL. Targets of the account and the admin have a client
+// of their own, so that a connection it opened to a private address is
+// never used for the target of a key.
+func (a *api) newDynamicTarget(owner, raw string) (*target, *apiError) {
+	// http is for checkURL to refuse, and then only to be kept paused.
+	t, err := newTarget(Target{URL: raw, AllowInsecure: true})
 	if err != nil {
 		return nil, badRequest("the target's URL cannot be used")
 	}
 	t.id = newTargetID()
 	t.client = a.strictClient
-	if privileged {
+	if privileged(owner) {
 		t.client = a.privilegedClient
 	}
 
 	return t, nil
+}
+
+// notAllowed tells why the options, or the slots of its owner, do not
+// allow gs[i], and returns nil when they do. The targets before it in the
+// list come first where there are too many. a.mu is held.
+func (a *api) notAllowed(gs []registration, i int) *apiError {
+	g := &gs[i]
+	if (g.owner == ownerAccount && a.check == nil) || (g.owner == ownerAdmin && a.admin == nil) {
+		return errOwnerGone
+	}
+	if aerr := a.checkURL(g.owner, g.target.url); aerr != nil {
+		return aerr
+	}
+	if limit := a.slotLimit(g.owner); g.slot && limit > 0 {
+		used := 0
+		for j := range gs[:i] {
+			if gs[j].owner == g.owner && gs[j].slot {
+				used++
+			}
+		}
+		if used >= limit {
+			return errKeyFull
+		}
+	}
+	if i >= a.maxTargets {
+		return errTooManyTargets
+	}
+
+	return nil
+}
+
+// validate is target.validate for a target of owner, within the limits of
+// checkLimiter.
+func (a *api) validate(ctx context.Context, owner string, t *target) *apiError {
+	if wait, ok := a.checks.begin(owner, time.Now()); !ok {
+		return &apiError{
+			status: http.StatusTooManyRequests, code: "RATE_LIMITED",
+			text: "too many URLs to validate; try again later", retryAfter: wait,
+		}
+	}
+	defer a.checks.end(owner)
+
+	return t.validate(ctx)
 }
 
 // validate sends t the GET the bank sends a new webhook: it must answer
@@ -187,6 +244,9 @@ var errValidateFirst = errors.New("relay: the target has to be validated first")
 // returns the registration, and what it replaced when that has the same
 // URL.
 func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Filter) (added registration, before *registration, err error) {
+	if aerr := a.checkURL(owner, raw); aerr != nil {
+		return registration{}, nil, aerr
+	}
 	t, aerr := a.newDynamicTarget(owner, raw)
 	if aerr != nil {
 		return registration{}, nil, aerr
@@ -205,7 +265,7 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 		if validate && !validated {
 			// No lock is held: it takes up to 5 s, and everything it
 			// depends on is checked again below.
-			if aerr := t.validate(ctx); aerr != nil {
+			if aerr := a.validate(ctx, owner, t); aerr != nil {
 				return registration{}, nil, aerr
 			}
 			validated = true
@@ -229,6 +289,15 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 				before, added = &old, old.again(f, validated)
 			}
 			gs[i] = added
+			// The place may be one that a target held back at start has. A
+			// key's stays paused; an adopted one has to get events.
+			if gs[i].target == t || owner == ownerAdopted {
+				if aerr := a.notAllowed(gs, i); aerr != nil {
+					return nil, aerr
+				}
+				gs[i].heldBack = false
+				added = gs[i]
+			}
 
 			return gs, nil
 		})
@@ -284,8 +353,14 @@ func (a *api) editTarget(ctx context.Context, c credential, id string, edit targ
 			g.filter = *edit.filter
 		}
 		if edit.paused != nil {
-			g.recovered = g.paused && !*edit.paused
+			if g.heldBack && !*edit.paused {
+				if aerr := a.notAllowed(gs, i); aerr != nil {
+					return nil, aerr
+				}
+			}
+			g.recovered = g.off() && !*edit.paused
 			g.paused = *edit.paused
+			g.heldBack = g.heldBack && g.paused
 		}
 		g.revision++
 		edited = *g
@@ -320,6 +395,7 @@ func (t targetAnswer) Format(s fmt.State, verb rune) { redact.Format(s, verb, t.
 func (g *registration) answer() targetAnswer {
 	s := g.stored()
 	s.Slot = false // not part of the protocol
+	s.Paused = g.off()
 	g.target.mu.Lock()
 	defer g.target.mu.Unlock()
 

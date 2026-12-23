@@ -43,9 +43,14 @@ type registration struct {
 	owner  string
 	// slot is whether the target takes one of its owner's slots: it was
 	// registered with POST /personal/webhook.
-	slot    bool
-	paused  bool
-	created time.Time
+	slot   bool
+	paused bool // by its owner
+	// heldBack pauses a target of the state file that the options no
+	// longer allow, until it is allowed and unpaused. The file keeps
+	// paused as it was, so options that allow the target again bring it
+	// back at the next start.
+	heldBack bool
+	created  time.Time
 	// filter is the target's own; a key's scope applies as well.
 	filter Filter
 	// revision counts edits, so that undoing an adoption leaves a target
@@ -57,6 +62,9 @@ type registration struct {
 	recovered bool
 }
 
+// off reports whether g gets no events.
+func (g *registration) off() bool { return g.paused || g.heldBack }
+
 // LogValue implements [slog.LogValuer]: the target's host, never the rest
 // of its URL.
 func (g registration) LogValue() slog.Value {
@@ -65,7 +73,7 @@ func (g registration) LogValue() slog.Value {
 		slog.String("host", g.target.host),
 		slog.String("owner", g.owner),
 		slog.Bool("slot", g.slot),
-		slog.Bool("paused", g.paused),
+		slog.Bool("paused", g.off()),
 		slog.Any("filter", g.filter),
 	)
 }
@@ -111,7 +119,7 @@ func (a *api) live(g *registration, now time.Time) bool {
 
 // passes reports whether g gets the event e now. a.mu is held.
 func (a *api) passes(g *registration, e *event, now time.Time) bool {
-	if g.paused || !a.live(g, now) || !g.filter.matches(e) {
+	if g.off() || !a.live(g, now) || !g.filter.matches(e) {
 		return false
 	}
 	k := a.keys[g.owner]
@@ -280,7 +288,7 @@ func (a *api) publish(next []registration) {
 	})
 	was := make(map[*target]bool, len(a.targets))
 	for _, g := range a.targets {
-		was[g.target] = g.paused
+		was[g.target] = g.off()
 		if !kept[g.target] {
 			g.target.close(true)
 		}
@@ -292,9 +300,9 @@ func (a *api) publish(next []registration) {
 			g.target.forgive()
 		}
 		switch {
-		case g.paused && !was[g.target]:
+		case g.off() && !was[g.target]:
 			g.target.close(false)
-		case !g.paused && was[g.target]:
+		case !g.off() && was[g.target]:
 			g.target.reopen()
 		}
 	}
@@ -389,8 +397,9 @@ func (g *registration) stored() storedTarget {
 }
 
 // restoreTargets puts the targets of the state file in memory; a.keys is
-// loaded already. One that the options no longer allow is an error rather
-// than dropped: a wrong option must not lose somebody's registration.
+// loaded already. One that the options no longer allow is held back, not
+// dropped, with a warning: a wrong option must not lose somebody's
+// registration, nor keep the relay from starting.
 func (a *api) restoreTargets(rows []storedTarget) error {
 	ids := make(map[string]bool, len(rows))
 	for i := range rows {
@@ -411,12 +420,9 @@ func (a *api) restoreTargets(rows []storedTarget) error {
 				return invalid("the owner is not a key in the file")
 			}
 		}
-		if limit := a.slotLimit(s.Owner); s.Slot && limit > 0 && a.slotsUsed(s.Owner) >= limit {
-			return invalid("its owner has more targets than slots")
-		}
 		t, aerr := a.newDynamicTarget(s.Owner, s.URL)
 		if aerr != nil {
-			return invalid("the address rules or IngressURL do not allow its URL: " + aerr.text)
+			return invalid(aerr.text)
 		}
 		u, err := url.Parse(s.URL)
 		if err != nil {
@@ -428,12 +434,18 @@ func (a *api) restoreTargets(rows []storedTarget) error {
 			}
 		}
 		t.id = s.ID
-		t.paused = s.Paused
 		t.lastSuccess, t.failingSince = fromUnixPtr(s.LastSuccessAt), fromUnixPtr(s.FailingSince)
 		a.targets = append(a.targets, registration{
 			target: t, owner: s.Owner, slot: s.Slot, paused: s.Paused,
 			created: time.Unix(s.CreatedAt, 0), filter: s.Filter,
 		})
+		last := len(a.targets) - 1
+		if aerr := a.notAllowed(a.targets, last); aerr != nil {
+			a.targets[last].heldBack = true
+			a.warnings = append(a.warnings, fmt.Errorf(
+				"relay: target %s of %s is paused, the options no longer allow it: %s", s.ID, s.Owner, aerr.text))
+		}
+		t.paused = a.targets[last].off()
 	}
 
 	return nil

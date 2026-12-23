@@ -240,16 +240,17 @@
 //	400  BAD_REQUEST               the body, a field of it or the target's URL is not accepted
 //	400  BAD_FILTER                the scope or the filter is not a filter
 //	401  UNAUTHORIZED              no X-Token
-//	403  FORBIDDEN                 the credential is not accepted, or may not do this;
-//	                               or the relay holds APIOptions.MaxTargets targets
+//	403  FORBIDDEN                 the credential is not accepted, or may not do this
 //	403  OUT_OF_SCOPE              no event can pass both the filter and the key's scope
 //	404  NOT_FOUND                 no such endpoint, key or target; any /bank/* path
 //	405  METHOD_NOT_ALLOWED        another method on a known path; Allow lists its methods
 //	409  KEY_FULL                  a key with more than one slot has them all taken
 //	409  TOO_MANY_KEYS             the relay holds APIOptions.MaxKeys keys
+//	409  TOO_MANY_TARGETS          the relay holds APIOptions.MaxTargets targets
 //	422  TARGET_CHECK_FAILED       the target did not answer the GET with 200 within 5 s
 //	422  TARGET_ADDRESS_FORBIDDEN  the target's URL breaks the address rules
-//	429  RATE_LIMITED              too many failed credentials; with Retry-After
+//	429  RATE_LIMITED              too many failed credentials, or URLs to validate; with
+//	                               Retry-After
 //	500  INTERNAL_ERROR            the state file could not be written; nothing changed
 //	503  BANK_UNAVAILABLE          the account token could not be checked, or its client-info
 //	                               read, now; with Retry-After
@@ -282,12 +283,20 @@
 //
 // A URL has to be https, on port 443 or above 1024, without user info,
 // not IngressURL (however its path is spelled, with any query), and its
-// host must have only globally reachable
-// addresses, which is checked on every connection. With
-// [APIOptions.AllowPrivateTargets] the account and the admin may register
-// other addresses, a key may not. Before a target is saved it is sent a
-// GET, as the bank does, and must answer 200 itself: redirects are not
-// followed. No error quotes a URL or what a target answered.
+// host must have only globally reachable addresses, which is checked on
+// every connection. With [APIOptions.AllowPrivateTargets] the account and
+// the admin may register other addresses, a key may not. Before a target
+// is saved it is sent a GET, as the bank does, and must answer 200 itself:
+// redirects are not followed. No error quotes a URL or what a target
+// answered. A credential has one such GET in progress at most and 10 a
+// minute, and the whole relay 16 in progress; past that the answer is 429
+// RATE_LIMITED, which does not count as a failed credential.
+//
+// A target in the state file that the options no longer allow does not
+// stop [New]: it is paused, reported to [Options.OnError] with its id and
+// owner, and listed as paused, so that its owner can delete it. To unpause
+// it is refused, with the error a new registration gets, until it is
+// allowed.
 //
 // A target registered over HTTP or adopted is removed, with a report to
 // [Options.OnError], at the first failed attempt more than
@@ -296,10 +305,11 @@
 // GET of a new registration, or is no longer paused.
 //
 // [Relay.AdoptExisting] puts the relay in front of a program that has the
-// account's webhook already, and keeps that program as a target. If the
-// program sets its own URL at the bank again, the relay gets no more
-// events: give it a relay key and the relay's address, and check
-// [Relay.BankWebhookPointsHere] now and then.
+// account's webhook already, and keeps that program as a target. When it
+// is unknown whether the bank switched, the target stays and the call can
+// be made again. If the program sets its own URL at the bank again, the
+// relay gets no more events: give it a relay key and the relay's address,
+// and check [Relay.BankWebhookPointsHere] now and then.
 //
 // # State file
 //

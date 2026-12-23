@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -208,8 +209,8 @@ func TestAdoptExisting(t *testing.T) {
 	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), errCheckFailed)
 	assert.Empty(t, r.Targets())
 	b.url = "https://tickets.example/hook"
-	b.err = errors.New("bank refused")
-	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), b.err)
+	b.err = &monobank.APIError{StatusCode: http.StatusBadRequest}
+	require.Error(t, r.AdoptExisting(t.Context(), b))
 	assert.Empty(t, r.Targets())
 	b.err = nil
 	require.NoError(t, r.AdoptExisting(t.Context(), b))
@@ -318,8 +319,8 @@ func TestReAdoptionValidatesAndRestoresSettings(t *testing.T) {
 	path := pathTargets + "/" + r.api.targets[0].target.id
 	require.Equal(t, 200, call(t, r.APIHandler(), "PATCH", path, adminSecret, `{"paused":true,"filter":{"direction":"debit"}}`).Code)
 	b.url = "https://tickets.example/hook"
-	b.err = errors.New("bank refused")
-	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), b.err)
+	b.err = &monobank.APIError{StatusCode: http.StatusForbidden}
+	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), monobank.ErrForbidden)
 	assert.True(t, r.api.targets[0].paused)
 	assert.Equal(t, Debit, r.api.targets[0].filter.Direction)
 	b.err = nil
@@ -373,7 +374,7 @@ func (b *switchingBank) SetWebHook(ctx context.Context, raw string) error {
 func TestAdoptionWaitsAndRollbackRespectsAnAdminEdit(t *testing.T) {
 	r := adminRelay(t)
 	fakeTargets(t, r)
-	b := &switchingBank{adoptionBank: adoptionBank{url: "https://tickets.example/hook", err: errors.New("bank unavailable")}}
+	b := &switchingBank{adoptionBank: adoptionBank{url: "https://tickets.example/hook", err: &monobank.APIError{StatusCode: 400}}}
 	b.duringSwitch = func() {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -381,7 +382,7 @@ func TestAdoptionWaitsAndRollbackRespectsAnAdminEdit(t *testing.T) {
 		path := pathTargets + "/" + r.api.targets[0].target.id
 		require.Equal(t, 200, call(t, r.APIHandler(), "PATCH", path, adminSecret, `{"paused":true}`).Code)
 	}
-	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), b.err)
+	require.Error(t, r.AdoptExisting(t.Context(), b))
 	require.Len(t, r.api.targets, 1)
 	assert.True(t, r.api.targets[0].paused)
 }
@@ -551,6 +552,7 @@ func TestOverlappingTargetChangesKeepMemoryAndFileTheSame(t *testing.T) {
 	}
 	h := r.APIHandler()
 	for range 20 {
+		r.api.checks = checkLimiter{}
 		var wg sync.WaitGroup
 		for range 8 {
 			wg.Go(func() {
@@ -595,8 +597,11 @@ func TestLimitsOfTargets(t *testing.T) {
 			call(t, h, http.MethodPost, pathWebhook, key, fmt.Sprintf(`{"webHookUrl":"https://t%d.example/"}`, i)).Code)
 	}
 	rec := call(t, h, http.MethodPost, pathTargets, adminSecret, `{"url":"https://more.example/"}`)
-	assert.Equal(t, http.StatusForbidden, rec.Code)
-	assert.Equal(t, "FORBIDDEN", errCode(t, rec))
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "TOO_MANY_TARGETS", errCode(t, rec))
+	rec = call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://more.example/"}`)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "KEY_FULL", errCode(t, rec), "the key's own limit")
 
 	_, err = r.UpdateKey(t.Context(), id, KeyUpdate{MaxTargets: ptr(1)})
 	require.ErrorIs(t, err, ErrInvalidKeyRequest, "not below the targets the key has")
@@ -703,25 +708,6 @@ func TestRegistrationChecksTheAddress(t *testing.T) {
 	}
 }
 
-func TestStateWithATargetTheOptionsForbidIsRefused(t *testing.T) {
-	opts := APIOptions{
-		AdminSecret: NewSecret(adminSecret), AllowPrivateTargets: true, StateFile: filepath.Join(t.TempDir(), "relay.json"),
-	}
-	r := newAPIRelay(t, opts)
-	fakeTargets(t, r)
-	require.Equal(t, http.StatusOK,
-		call(t, r.APIHandler(), http.MethodPost, pathWebhook, adminSecret, `{"webHookUrl":"https://10.0.0.1/s3cret"}`).Code)
-	opts.AllowPrivateTargets = false
-	opts.IngressURL = "https://relay.example/mono/hook"
-	_, err := New(Options{AnyAccount: true, API: &opts})
-	require.ErrorIs(t, err, errState)
-	assert.NotContains(t, err.Error(), "s3cret")
-	opts.AllowPrivateTargets = true
-	r, err = New(Options{AnyAccount: true, API: &opts})
-	require.NoError(t, err, "nothing was lost")
-	assert.Len(t, r.Targets(), 1)
-}
-
 // A bank that cannot answer about the profile does not take away what is
 // known about the token.
 func TestProfileOutageKeepsTheTokenAccepted(t *testing.T) {
@@ -773,10 +759,12 @@ func TestAdoptionIsUndoneAfterItsContextEnded(t *testing.T) {
 	fakeTargets(t, r)
 	ctx, cancel := context.WithCancel(t.Context())
 	b := &switchingBank{
-		adoptionBank: adoptionBank{url: "https://tickets.example/s3cret", err: context.Canceled}, duringSwitch: cancel,
+		adoptionBank: adoptionBank{url: "https://tickets.example/s3cret", err: &monobank.APIError{StatusCode: 400}},
+		duringSwitch: cancel,
 	}
 	err := r.AdoptExisting(ctx, b)
-	require.ErrorIs(t, err, context.Canceled)
+	require.Error(t, err)
+	require.Error(t, ctx.Err())
 	assert.NotContains(t, err.Error(), "s3cret")
 	assert.Empty(t, r.Targets())
 	held(t, r)
@@ -1266,4 +1254,350 @@ func TestPrivateAddressOfAKeyIsRefusedBeforeDialing(t *testing.T) {
 	assert.Equal(t, "TARGET_ADDRESS_FORBIDDEN", errCode(t, rec))
 	assert.Zero(t, gets.Load())
 	assert.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPost, pathWebhook, adminSecret, body).Code)
+}
+
+// When the bank may have switched already, the old webhook stays a target,
+// and the call can be made again whether it has or not.
+func TestAdoptionWithAnUnknownResult(t *testing.T) {
+	for name, cause := range map[string]error{
+		"timeout":       context.DeadlineExceeded,
+		"network error": errors.New("connection reset"),
+		"408":           &monobank.APIError{StatusCode: http.StatusRequestTimeout},
+		"429":           &monobank.APIError{StatusCode: http.StatusTooManyRequests},
+		"500":           &monobank.APIError{StatusCode: http.StatusInternalServerError},
+		"503":           &monobank.APIError{StatusCode: http.StatusServiceUnavailable},
+	} {
+		for _, switched := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, bank switched: %v", name, switched), func(t *testing.T) {
+				opts := APIOptions{IngressURL: "https://relay.example/mono/hook", StateFile: filepath.Join(t.TempDir(), "relay.json")}
+				r := newAPIRelay(t, opts)
+				gets := fakeTargets(t, r)
+				b := &switchingBank{adoptionBank: adoptionBank{url: "https://tickets.example/hook", err: cause}}
+				b.duringSwitch = func() {
+					if switched {
+						b.url = opts.IngressURL
+					}
+				}
+				err := r.AdoptExisting(t.Context(), b)
+				require.ErrorIs(t, err, cause)
+				assert.Contains(t, err.Error(), "unknown")
+				assert.Contains(t, err.Error(), "again")
+				before := r.Targets()
+				require.Len(t, before, 1)
+				held(t, r)
+
+				b.err, b.duringSwitch = nil, func() {}
+				for range 2 {
+					require.NoError(t, r.AdoptExisting(t.Context(), b))
+					assert.Equal(t, opts.IngressURL, b.url)
+					assert.Equal(t, before, r.Targets())
+				}
+				if switched {
+					assert.EqualValues(t, 1, gets.Load())
+				}
+				held(t, r)
+			})
+		}
+	}
+}
+
+func TestValidationsPerOwnerAreLimited(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, key, _, w := heldKeyTarget(t, 1) // the first GET of the minute
+		gets := fakeTargets(t, r)
+		h := r.APIHandler()
+		go func() {
+			for range w.started {
+				w.results <- nil
+			}
+		}()
+		defer close(w.started)
+		time.Sleep(10 * time.Second)
+		for i := range maxChecksPerWindow - 1 {
+			require.Equal(t, http.StatusOK,
+				call(t, h, http.MethodPost, pathWebhook, key, fmt.Sprintf(`{"webHookUrl":"https://t%d.example/"}`, i)).Code)
+		}
+		writes := w.count
+		want := r.Targets()
+		for range 30 {
+			rec := call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://more.example/"}`)
+			require.Equal(t, http.StatusTooManyRequests, rec.Code)
+			assert.Equal(t, "RATE_LIMITED", errCode(t, rec))
+			assert.Equal(t, "50", rec.Header().Get("Retry-After"))
+		}
+		assert.EqualValues(t, maxChecksPerWindow-1, gets.Load(), "nothing is fetched")
+		assert.Equal(t, writes, w.count, "nothing is written")
+		assert.Equal(t, want, r.Targets())
+		assert.Empty(t, r.api.failures.clients, "not a failure of the credential")
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":""}`).Code,
+			"what needs no GET is not limited")
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodPost, pathWebhook, adminSecret, hookBody).Code,
+			"another credential has its own limit")
+
+		time.Sleep(50 * time.Second)
+		more := `{"webHookUrl":"https://more.example/"}`
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodPost, pathWebhook, key, more).Code, "the window slides")
+		rec := call(t, h, http.MethodPost, pathWebhook, key, more)
+		assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+		assert.Equal(t, "10", rec.Header().Get("Retry-After"))
+	})
+}
+
+func TestValidationsInFlightAreLimited(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newAPIRelay(t, APIOptions{AdminSecret: NewSecret(adminSecret)})
+		h := r.APIHandler()
+		answered := make(chan struct{})
+		gets := 0
+		var mu sync.Mutex
+		r.api.strictClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			mu.Lock()
+			gets++
+			mu.Unlock()
+			<-answered
+
+			return answer(http.StatusOK, "", nil), nil
+		})}
+		var wg sync.WaitGroup
+		keys := make([]string, maxChecks+1)
+		for i := range keys {
+			keys[i] = issueForTarget(t, r, 2)
+		}
+		for _, key := range keys[:maxChecks] {
+			wg.Go(func() {
+				assert.Equal(t, http.StatusOK, call(t, h, http.MethodPost, pathWebhook, key, hookBody).Code)
+			})
+			synctest.Wait()
+			if key == keys[0] {
+				rec := call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://two.example/"}`)
+				assert.Equal(t, http.StatusTooManyRequests, rec.Code, "one at a time for a credential")
+				assert.Equal(t, "5", rec.Header().Get("Retry-After"))
+			}
+		}
+		last := keys[maxChecks]
+		rec := call(t, h, http.MethodPost, pathWebhook, last, hookBody)
+		assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+		assert.Equal(t, "RATE_LIMITED", errCode(t, rec))
+		assert.Equal(t, maxChecks, gets)
+		assert.Empty(t, r.Targets())
+		b := &adoptionBank{url: "https://old.example/"}
+		err := r.AdoptExisting(t.Context(), b)
+		var aerr *apiError
+		require.ErrorAs(t, err, &aerr, "adoption is under the same limit")
+		assert.Equal(t, "RATE_LIMITED", aerr.code)
+		assert.Equal(t, "https://old.example/", b.url)
+
+		close(answered)
+		wg.Wait()
+		assert.Len(t, r.Targets(), maxChecks)
+		assert.Equal(t, http.StatusOK, call(t, h, http.MethodPost, pathWebhook, last, hookBody).Code)
+	})
+}
+
+func TestCheckLimiterForgetsIdleOwners(t *testing.T) {
+	var l checkLimiter
+	now := time.Unix(1_800_000_000, 0)
+	for i := range 100 {
+		_, ok := l.begin(fmt.Sprint(i), now)
+		require.True(t, ok)
+		l.end(fmt.Sprint(i))
+	}
+	_, ok := l.begin("busy", now)
+	require.True(t, ok)
+	_, ok = l.begin("last", now.Add(checkWindow))
+	require.True(t, ok)
+	assert.Len(t, l.owners, 2, "the busy one and the new one")
+	assert.Equal(t, 2, l.inFlight)
+}
+
+// A stored target that the options no longer allow is loaded paused,
+// reported and listed; the file keeps it as it was.
+func TestStoredTargetTheOptionsForbidIsHeldBack(t *testing.T) {
+	base := APIOptions{
+		IngressURL: "https://relay.example/hook", AdminSecret: NewSecret(adminSecret), AllowPrivateTargets: true,
+		StateFile: filepath.Join(t.TempDir(), "relay.json"),
+	}
+	r := newAPIRelay(t, base)
+	fakeTargets(t, r)
+	h := r.APIHandler()
+	key := issueForTarget(t, r, 2)
+	keyID, _ := parseKey(key)
+	for _, url := range []string{"https://one.example/s3cret", "https://two.example/s3cret"} {
+		require.Equal(t, http.StatusOK, call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"`+url+`"}`).Code)
+	}
+	require.Equal(t, http.StatusOK,
+		call(t, h, http.MethodPost, pathWebhook, adminSecret, `{"webHookUrl":"https://10.0.0.1/s3cret"}`).Code)
+	all := r.Targets()
+	file, err := os.ReadFile(base.StateFile)
+	require.NoError(t, err)
+
+	const oneSlot = `"maxTargets": 1`
+	for name, tt := range map[string]struct {
+		change func(o *APIOptions, state []byte) []byte
+		held   int // index in all
+		status int
+		code   string
+	}{
+		"address rules": {func(o *APIOptions, state []byte) []byte {
+			o.AllowPrivateTargets = false
+
+			return state
+		}, 2, http.StatusUnprocessableEntity, "TARGET_ADDRESS_FORBIDDEN"},
+		"ingress": {func(o *APIOptions, state []byte) []byte {
+			o.IngressURL = "https://two.example/s3cret"
+
+			return state
+		}, 1, http.StatusUnprocessableEntity, "TARGET_ADDRESS_FORBIDDEN"},
+		"MaxTargets": {func(o *APIOptions, state []byte) []byte {
+			o.MaxTargets = 2
+
+			return state
+		}, 2, http.StatusConflict, "TOO_MANY_TARGETS"},
+		"the key's slots": {func(_ *APIOptions, state []byte) []byte {
+			return []byte(strings.Replace(string(state), `"maxTargets": 2`, oneSlot, 1))
+		}, 1, http.StatusConflict, "KEY_FULL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := base
+			opts.StateFile = filepath.Join(t.TempDir(), "relay.json")
+			state := tt.change(&opts, file)
+			require.NoError(t, os.WriteFile(opts.StateFile, state, 0o600))
+			var reported []error
+			r, err := New(Options{AnyAccount: true, API: &opts, OnError: func(err error) { reported = append(reported, err) }})
+			require.NoError(t, err)
+			gets := fakeTargets(t, r)
+			h := r.APIHandler()
+			now, err := os.ReadFile(opts.StateFile)
+			require.NoError(t, err)
+			assert.Equal(t, state, now, "New does not write the file")
+
+			held := all[tt.held]
+			require.Len(t, reported, 1)
+			assert.Contains(t, reported[0].Error(), held.ID)
+			assert.Contains(t, reported[0].Error(), held.Owner)
+			assert.NotContains(t, reported[0].Error(), "s3cret")
+			assert.NotContains(t, reported[0].Error(), held.Host)
+
+			var list struct{ Targets []targetAnswer }
+			require.NoError(t, json.Unmarshal(call(t, h, http.MethodGet, pathTargets, adminSecret, "").Body.Bytes(), &list))
+			require.Len(t, list.Targets, 3)
+			for i, got := range list.Targets {
+				assert.Equal(t, i == tt.held, got.Paused, all[i].Host)
+			}
+			assert.NotContains(t, wantedHosts(r), held.Host)
+			assert.Len(t, wantedHosts(r), 2)
+
+			token, path := adminSecret, pathTargets+"/"+held.ID
+			if held.Owner == keyID {
+				token = key
+			}
+			rec := call(t, h, http.MethodPatch, path, token, `{"paused":false}`)
+			assert.Equal(t, tt.status, rec.Code)
+			assert.Equal(t, tt.code, errCode(t, rec))
+			assert.NotContains(t, wantedHosts(r), held.Host)
+			require.Equal(t, http.StatusOK, call(t, h, http.MethodPatch, path, token, `{"filter":{"direction":"credit"}}`).Code)
+			assert.NotContains(t, wantedHosts(r), held.Host, "another change does not resume it")
+			saved := savedTargets(t, r)
+			require.Len(t, saved, 3)
+			for _, s := range saved {
+				assert.False(t, s.Paused, "the file keeps what the owner set")
+			}
+			assert.Zero(t, gets.Load())
+
+			// Options that allow it again bring it back.
+			again := base
+			again.StateFile = opts.StateFile
+			if name != "the key's slots" {
+				back := newAPIRelay(t, again)
+				assert.Contains(t, wantedHosts(back), held.Host)
+			}
+			require.Equal(t, http.StatusNoContent, call(t, h, http.MethodDelete, path, token, "").Code)
+			assert.Len(t, r.Targets(), 2)
+		})
+	}
+}
+
+// Room made by deleting another target lets the owner resume it.
+func TestHeldBackTargetIsResumedOnceAllowed(t *testing.T) {
+	opts := APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json")}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	for _, url := range []string{"https://one.example/", "https://two.example/"} {
+		require.Equal(t, http.StatusOK,
+			call(t, r.APIHandler(), http.MethodPost, pathTargets, adminSecret, `{"url":"`+url+`"}`).Code)
+	}
+	opts.MaxTargets = 1
+	r = newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	h := r.APIHandler()
+	ts := r.Targets()
+	require.Len(t, ts, 2)
+	assert.Equal(t, []string{"one.example"}, wantedHosts(r))
+	require.Equal(t, http.StatusOK, call(t, h, http.MethodPost, pathTargets, adminSecret, `{"url":"https://two.example/"}`).Code)
+	assert.Equal(t, []string{"one.example"}, wantedHosts(r), "registering its URL again keeps it paused")
+	require.Equal(t, http.StatusNoContent, call(t, h, http.MethodDelete, pathTargets+"/"+ts[0].ID, adminSecret, "").Code)
+	assert.Empty(t, wantedHosts(r))
+	require.Equal(t, http.StatusOK, call(t, h, http.MethodPatch, pathTargets+"/"+ts[1].ID, adminSecret, `{"paused":false}`).Code)
+	assert.Equal(t, []string{"two.example"}, wantedHosts(r))
+}
+
+// The admin's and the account's targets are paused when the options no
+// longer have their credential.
+func TestStoredTargetsOfAMissingCredentialAreHeldBack(t *testing.T) {
+	opts := APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json")}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPost, pathWebhook, adminSecret, hookBody).Code)
+	state, err := os.ReadFile(opts.StateFile)
+	require.NoError(t, err)
+	for _, owner := range []string{ownerAdmin, ownerAccount} {
+		require.NoError(t, os.WriteFile(opts.StateFile,
+			[]byte(strings.Replace(string(state), `"owner": "admin"`, `"owner": "`+owner+`"`, 1)), 0o600))
+		next := newAPIRelay(t, APIOptions{StateFile: opts.StateFile})
+		assert.Len(t, next.Targets(), 1)
+		assert.Empty(t, wantedHosts(next), owner)
+	}
+}
+
+// Adopting puts the old webhook behind the relay, so it cannot be left
+// paused: the bank is not switched then.
+func TestAdoptionOfAHeldBackTargetIsRefused(t *testing.T) {
+	opts := APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json")}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	require.Equal(t, http.StatusOK,
+		call(t, r.APIHandler(), http.MethodPost, pathTargets, adminSecret, `{"url":"https://one.example/"}`).Code)
+	b := &adoptionBank{url: "https://old.example/", err: context.DeadlineExceeded}
+	require.Error(t, r.AdoptExisting(t.Context(), b))
+	require.Len(t, r.Targets(), 2)
+	b.err = nil
+	opts.MaxTargets = 1
+	r = newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	require.ErrorIs(t, r.AdoptExisting(t.Context(), b), errTooManyTargets)
+	assert.Equal(t, "https://old.example/", b.url)
+	first := r.Targets()[0]
+	require.Equal(t, http.StatusNoContent,
+		call(t, r.APIHandler(), http.MethodDelete, pathTargets+"/"+first.ID, adminSecret, "").Code)
+	require.NoError(t, r.AdoptExisting(t.Context(), b))
+	assert.Equal(t, []string{"old.example"}, wantedHosts(r))
+}
+
+// Another URL in the slot of a held-back target is under the same limit.
+func TestHeldBackSlotTakesNoNewURL(t *testing.T) {
+	opts := APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json")}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	require.Equal(t, http.StatusOK,
+		call(t, r.APIHandler(), http.MethodPost, pathTargets, adminSecret, `{"url":"https://one.example/"}`).Code)
+	key := issueForTarget(t, r, 1)
+	require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, hookBody).Code)
+	opts.MaxTargets = 1
+	r = newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	rec := call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://new.example/"}`)
+	assert.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "TOO_MANY_TARGETS", errCode(t, rec))
+	assert.Equal(t, []string{"one.example"}, wantedHosts(r))
+	held(t, r)
 }

@@ -277,6 +277,11 @@ func New(opts Options) (*Relay, error) {
 		}
 		a.stopping = r.Stopping
 		r.api = a
+		warnings := a.warnings
+		a.warnings = nil
+		for _, err := range warnings {
+			r.reportError(err)
+		}
 	}
 
 	return r, nil

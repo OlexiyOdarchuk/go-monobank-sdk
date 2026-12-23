@@ -67,13 +67,16 @@ type APIOptions struct {
 	// StateFile is where keys and the targets registered over HTTP are
 	// kept between restarts, as JSON written with mode 0600; empty keeps
 	// them in memory only. Keep it as a secret: it holds the targets' full
-	// URLs. [New] reads it, fails when a target in it is no longer allowed
-	// (IngressURL or AllowPrivateTargets changed),
-	// makes it 0600 if others may read or write it, and removes the
+	// URLs. [New] reads it, makes it 0600 if others may read or write it, and removes the
 	// temporary files an interrupted write left next to it. Each write
 	// replaces the file with a new one by rename, so a symlink at this
 	// path is replaced by a regular file. One process per state file: two
 	// relays sharing it overwrite each other, and the last write wins.
+	//
+	// A target in it that the options no longer allow (IngressURL,
+	// AllowPrivateTargets or MaxTargets changed, or its owner's credential
+	// is not set) is loaded paused and reported to OnError with its id and
+	// owner; the file keeps it as it was.
 	StateFile string
 
 	// TrustedProxies are the reverse proxies in front of the API. Only
@@ -95,7 +98,8 @@ type APIOptions struct {
 	MaxKeys int
 
 	// MaxTargets bounds the targets the relay holds, those of
-	// Options.Targets included; 0 means 256.
+	// Options.Targets included; 0 means 256. Of more in the state file,
+	// the last are paused.
 	MaxTargets int
 
 	// FailureTTL is how long a target registered over HTTP, or adopted,
@@ -147,6 +151,8 @@ type api struct {
 	// have private addresses with allowPrivate. They share no connections.
 	strictClient     *http.Client
 	privilegedClient *http.Client
+
+	checks checkLimiter
 
 	// adopting lets one AdoptExisting run at a time.
 	adopting chan struct{}
@@ -243,6 +249,9 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 		}
 		a.trustedProxies = append(a.trustedProxies, p.Masked())
 	}
+	if len(static) > a.maxTargets {
+		return nil, fmt.Errorf("%w: MaxTargets is less than the targets in Options.Targets", ErrInvalidAPIOptions)
+	}
 	for _, t := range static {
 		a.targets = append(a.targets, registration{target: t, owner: ownerStatic, created: time.Now(), filter: t.filter})
 	}
@@ -256,9 +265,6 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 		if err := a.restoreTargets(stored); err != nil {
 			return nil, err
 		}
-	}
-	if len(a.targets) > a.maxTargets {
-		return nil, fmt.Errorf("%w: MaxTargets is less than the targets in Options.Targets and the state file", ErrInvalidAPIOptions)
 	}
 
 	return a, nil
