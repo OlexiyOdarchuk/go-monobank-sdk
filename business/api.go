@@ -47,6 +47,8 @@ type API interface {
 	SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey string,
 		in *SubmitSalaryRegistryBatchRequest) (*SalaryRegistryBatchAccepted, error)
 	FinalizeSalaryRegistry(ctx context.Context, registryReference string) error
+	SearchSalaryRegistryRecipients(ctx context.Context,
+		in *SearchSalaryRegistryRecipientRequest) (*SalaryRegistryRecipientSearchResponse, error)
 
 	// Payment webhooks.
 	SaveWebhook(ctx context.Context, in *WebhookRequest) error
