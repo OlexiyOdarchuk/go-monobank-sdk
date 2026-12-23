@@ -83,9 +83,9 @@ func (b BalancePoint) MoneyChecked(code currency.Code) (money.Money, error) {
 	return exactMoney(b.Balance, code)
 }
 
-// ErrUnknownCurrency is returned by [Account.BalanceMoneyChecked] and
-// [BalancePoint.MoneyChecked] for a currency they do not convert, so
-// that a balance is not scaled by a guess.
+// ErrUnknownCurrency is returned by [Account.BalanceMoneyChecked],
+// [BalancePoint.MoneyChecked] and [WebhookPayment.AmountMoney] for a
+// currency they do not convert, so that an amount is not scaled by a guess.
 var ErrUnknownCurrency = errors.New("business: currency with an unknown number of decimals")
 
 // hasCheckedDecimals reports whether ISO 4217 List One gives code a

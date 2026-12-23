@@ -180,12 +180,20 @@ var enumClasses = []string{
 }
 
 func newEnumHit(path Path, value string) EnumHit {
-	h := EnumHit{path: path, value: value, length: min(utf8.RuneCountInString(value), maxEnumLength), class: enumClass(value)}
+	h := EnumHit{path: path, value: value}
+	h.class, h.length = ValueFacts(value)
 	if !enumValueShown(value) {
 		h.value = unknownSeg
 	}
 
 	return h
+}
+
+// ValueFacts is what a report may say about a value the SDK does not know:
+// its character class, and its length in characters, 64 at most. It is for
+// a value outside a body, such as a header's, which has no [EnumHit].
+func ValueFacts(v string) (class string, length int) {
+	return enumClass(v), min(utf8.RuneCountInString(v), maxEnumLength)
 }
 
 // enumClass is the character class of v: how it is written, never what

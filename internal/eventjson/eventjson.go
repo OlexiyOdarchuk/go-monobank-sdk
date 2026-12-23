@@ -1,6 +1,7 @@
-// Package eventjson reads the few keys of a personal webhook body that the
-// relay's filters and the handler's age check use, as monobank-rs reads
-// them.
+// Package eventjson reads the keys of a webhook body that the SDK looks at
+// itself, as monobank-rs reads them: the few keys of a personal webhook that
+// the relay's filters and the handler's age check use, and the payment of a
+// corp-api webhook (package business).
 //
 // The body is checked against the JSON grammar of RFC 8259 and nothing
 // more: a value nobody reads (another key's value, anything below the
@@ -22,8 +23,9 @@ import (
 )
 
 // maxReadDepth is how many levels of objects are read into the tree: the
-// body, data and data.statementItem. Deeper values are only checked
-// against the grammar.
+// body, data and data.statementItem of a personal webhook; the body, payment
+// and payment.ultimateDebit of a corp-api one. Deeper values are only
+// checked against the grammar.
 const maxReadDepth = 3
 
 // Object is a JSON object as read: every member in order, repeats
