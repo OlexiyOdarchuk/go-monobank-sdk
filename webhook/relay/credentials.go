@@ -47,6 +47,10 @@ const (
 	// kept, by the token's SHA-256.
 	acceptedFor = 10 * time.Minute
 	refusedFor  = time.Minute
+	// maxBankWait bounds how long the relay does not ask the bank about a
+	// token after an answer the bank could not give, whatever Retry-After
+	// the bank sent.
+	maxBankWait = 5 * time.Minute
 	// maxCheckCache bounds the answers kept.
 	maxCheckCache = 1024
 	// knownFor is how long a token the bank accepted is remembered, and
@@ -84,8 +88,9 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // the relay remembers in memory by its SHA-256, does not wait for that
 // interval until the bank refuses it. Only 401 and 403 from the bank refuse a token; when
 // the relay may not ask yet, or the bank gives any other answer or none,
-// the request gets 503 BANK_UNAVAILABLE with Retry-After, never 403, and
-// nothing is kept.
+// the request gets 503 BANK_UNAVAILABLE with Retry-After, never 403. After
+// such an answer the relay does not ask about the same token again for as
+// long as the bank's Retry-After says, from 5 s to 5 minutes.
 //
 // [AccountCheck.LogValue] and [AccountCheck.Format] mask the ClientID.
 type AccountCheck struct {
@@ -533,16 +538,16 @@ func newAccountCheck(c *AccountCheck, o *owner) (*accountCheck, error) {
 // also returns how long to wait.
 func (c *accountCheck) check(ctx context.Context, v string, report func(error)) (checkOutcome, time.Duration) {
 	digest := sha256.Sum256([]byte(v))
-	if o, ok := c.cached(digest, time.Now()); ok {
-		return o, 0
+	if o, wait, ok := c.cached(digest, time.Now()); ok {
+		return o, wait
 	}
 	unlock, err := c.locks.Lock(ctx, string(digest[:]))
 	if err != nil {
 		return checkUnavailable, bankCheckInterval
 	}
 	defer unlock()
-	if o, ok := c.cached(digest, time.Now()); ok {
-		return o, 0
+	if o, wait, ok := c.cached(digest, time.Now()); ok {
+		return o, wait
 	}
 	want, ok := c.accountID(ctx, report)
 	if !ok {
@@ -552,33 +557,36 @@ func (c *accountCheck) check(ctx context.Context, v string, report func(error)) 
 		return checkUnavailable, wait
 	}
 	o, wait := c.ask(ctx, v, want, report)
-	c.store(digest, o, time.Now())
+	c.store(digest, o, wait, time.Now())
 
 	return o, wait
 }
 
-func (c *accountCheck) cached(digest [sha256.Size]byte, now time.Time) (checkOutcome, bool) {
+// cached returns the answer kept about a token, and for checkUnavailable
+// how long until the bank may be asked again.
+func (c *accountCheck) cached(digest [sha256.Size]byte, now time.Time) (checkOutcome, time.Duration, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.cache[digest]
 	if !ok {
-		return 0, false
+		return 0, 0, false
 	}
 	if !now.Before(e.until) {
 		delete(c.cache, digest)
 
-		return 0, false
+		return 0, 0, false
+	}
+	if e.outcome == checkUnavailable {
+		return e.outcome, e.until.Sub(now), true
 	}
 
-	return e.outcome, true
+	return e.outcome, 0, true
 }
 
 // store keeps an answer about a token. An answer that the bank could not
-// give is never kept: the next request asks again.
-func (c *accountCheck) store(digest [sha256.Size]byte, o checkOutcome, now time.Time) {
-	if o != checkAccepted && o != checkRefused {
-		return
-	}
+// give is kept for wait only, and changes nothing in what is known about
+// the token.
+func (c *accountCheck) store(digest [sha256.Size]byte, o checkOutcome, wait time.Duration, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.cache) >= maxCheckCache {
@@ -597,20 +605,25 @@ func (c *accountCheck) store(digest [sha256.Size]byte, o checkOutcome, now time.
 			break
 		}
 	}
-	ttl := refusedFor
-	if o == checkAccepted {
+	ttl := wait
+	switch o {
+	case checkAccepted:
 		ttl = acceptedFor
 		c.known.add(digest, now)
-	} else {
+	case checkRefused:
+		ttl = refusedFor
 		c.known.remove(digest)
+	case checkUnavailable:
 	}
 	c.cache[digest] = cachedCheck{outcome: o, until: now.Add(ttl)}
 }
 
 // reserve takes the relay's next bank call, or returns how long until it
 // may. A token the bank accepted lately needs no turn, so tokens nobody
-// holds do not keep the owner waiting; its lock and the answer kept for
-// acceptedFor still limit how often the bank is asked about it.
+// holds do not keep the owner waiting. How often the bank is asked about
+// it is limited by its lock and by the answer kept in cache: acceptedFor
+// when accepted, at least bankCheckInterval when the bank could not
+// answer.
 func (c *accountCheck) reserve(digest [sha256.Size]byte, now time.Time) time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -677,7 +690,7 @@ func (c *accountCheck) ask(ctx context.Context, v, want string, report func(erro
 		}
 		report(fmt.Errorf("relay: the bank could not check an account token: HTTP %d", s))
 
-		return checkUnavailable, max(apiErr.RetryAfter, bankCheckInterval)
+		return checkUnavailable, min(max(apiErr.RetryAfter, bankCheckInterval), maxBankWait)
 	default:
 		// The error is not reported as it is: it may hold the request.
 		report(errors.New("relay: the bank could not be reached to check an account token"))

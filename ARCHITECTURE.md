@@ -342,7 +342,8 @@ last failure, so a full table (10 000) forgets the oldest without a scan. The ad
 port; a hop that is not an address is counted per proxy). The account check takes the
 expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
 account token while the two disagree; only the bank's 401 and 403 refuse a token, and
-nothing else is cached. Request bodies are
+any other answer holds back checks of that token alone for the bank's `Retry-After` (5 s to
+5 minutes). Request bodies are
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
 filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,

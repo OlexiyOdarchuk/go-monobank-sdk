@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -533,9 +536,9 @@ func TestAccountCheckFollowsTheRequestContext(t *testing.T) {
 	})
 }
 
-// An answer the bank could not give is not kept: five seconds later, once
-// the relay may ask again, the same token is checked again.
-func TestUnavailableAnswerIsNotKept(t *testing.T) {
+// An answer the bank could not give holds only until the relay may ask
+// again: five seconds later the same token is checked again.
+func TestUnavailableAnswerIsKeptOnlyForTheWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bank := &fakeBank{}
 		bank.down.Store(http.StatusServiceUnavailable)
@@ -766,5 +769,56 @@ func TestRememberedTokensAreBounded(t *testing.T) {
 	assert.False(t, k.has(digest(1), now), "the oldest is evicted")
 	for _, i := range []int{0, 2, maxKnownTokens} {
 		assert.True(t, k.has(digest(i), now), "token %d", i)
+	}
+}
+
+// While the bank cannot answer about a token it accepted before, the relay
+// asks once and then waits as long as the bank said, 5 s at least and 5
+// minutes at most.
+func TestBankOutageIsAskedAboutOncePerWait(t *testing.T) {
+	for _, tt := range []struct {
+		status     int
+		retryAfter string
+		wait       time.Duration
+	}{
+		{http.StatusTooManyRequests, "60", time.Minute},
+		{http.StatusTooManyRequests, "1", 5 * time.Second},
+		{http.StatusTooManyRequests, "3600", 5 * time.Minute},
+		{http.StatusInternalServerError, "", 5 * time.Second},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			var errs []error
+			bank := &fakeBank{retryAfter: tt.retryAfter}
+			h := accountRelay(t, bank, &errs).APIHandler()
+			whoami := func(token string) *httptest.ResponseRecorder {
+				return call(t, h, http.MethodGet, "/relay/v1/whoami", token, "", "192.0.2.10:1")
+			}
+			require.Equal(t, http.StatusOK, whoami(ownerToken).Code)
+			time.Sleep(acceptedFor)
+			bank.down.Store(int32(tt.status))
+			bank.calls.Store(0)
+
+			start := time.Now()
+			for range 100 {
+				rec := whoami(ownerToken)
+				require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+				require.Equal(t, "BANK_UNAVAILABLE", errCode(t, rec))
+				left := int(math.Ceil((tt.wait - time.Since(start)).Seconds()))
+				require.Equal(t, strconv.Itoa(left), rec.Header().Get("Retry-After"), "the time left")
+				time.Sleep(10 * time.Millisecond)
+			}
+			assert.Equal(t, int32(1), bank.calls.Load(), "HTTP %d: one bank call", tt.status)
+			assert.Len(t, errs, 1, "HTTP %d: one report", tt.status)
+
+			bank.down.Store(0)
+			require.Equal(t, http.StatusForbidden, whoami("unknown").Code, "another token does not wait for it")
+			time.Sleep(tt.wait - time.Since(start) - time.Millisecond)
+			require.Equal(t, http.StatusServiceUnavailable, whoami(ownerToken).Code)
+			assert.Equal(t, int32(2), bank.calls.Load())
+			time.Sleep(time.Millisecond)
+			assert.Equal(t, http.StatusOK, whoami(ownerToken).Code, "after the wait the bank is asked again")
+			assert.Equal(t, http.StatusOK, whoami(ownerToken).Code, "a successful answer ends the wait")
+			assert.Equal(t, int32(3), bank.calls.Load())
+		})
 	}
 }
