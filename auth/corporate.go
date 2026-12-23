@@ -46,8 +46,15 @@ import (
 // convert explicitly: string(p).
 type Permission string
 
-// Constants for the most used letters. For the others (see
-// [Permission]) use Permission("S") and so on.
+// Constants for the letters the corporate spec defines (see
+// [Permission]). The two it mentions without defining, i and m, have
+// none: use Permission("m") and so on. A lower-case and an upper-case
+// letter are different permissions.
+//
+// The personal spec says only that the permissions field has one letter
+// per permission, and names one letter: A, the grant that makes isAdult
+// appear, with the same meaning as in the corporate spec. The other
+// letters are defined only by the corporate spec.
 const (
 	// PermSt is "s": personal accounts with balance and their
 	// statements.
@@ -57,6 +64,29 @@ const (
 	// PermFOP is "f": sole-proprietor (FOP) accounts with balance and
 	// their statements.
 	PermFOP Permission = "f"
+	// PermStList is "S": the list of the client's personal accounts
+	// (IBAN) without balance or statements. With "s" the same accounts
+	// come with both.
+	PermStList Permission = "S"
+	// PermFOPList is "F": the list of the client's sole-proprietor (FOP)
+	// accounts (IBAN) without balance or statements. With "f" the same
+	// accounts come with both.
+	PermFOPList Permission = "F"
+	// PermJar is "j": the client's jars and their statements, only the
+	// jars whose sendId the request carries. The bank refuses a request
+	// with "j" and no sendIds, and sendIds without "j", so ask for it
+	// with [github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate.Client.AuthWithOptions],
+	// which takes the sendIds in AuthOptions.SendIDs.
+	PermJar Permission = "j"
+	// PermAdult is "A": whether the client is an adult (18 or older).
+	// Without it the isAdult field of the client info is absent, and its
+	// absence says nothing about the client's age. The personal spec
+	// calls this letter a grant and gives it the same meaning.
+	PermAdult Permission = "A"
+	// PermMonoID is "d": identification of the client through monoID.
+	// The spec says the bank grants it only after a separate review,
+	// usually to government bodies.
+	PermMonoID Permission = "d"
 )
 
 // Errors that may surface from the corporate-authorization helpers.
