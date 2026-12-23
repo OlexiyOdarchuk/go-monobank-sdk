@@ -526,8 +526,9 @@ class FetchTest(unittest.TestCase):
         code, out, after = self.check_main(url, "--update", pins=pins, timeout=0.3)
         self.assertEqual(code, 1, out)
         self.assertRegex(out, r"(?m)^test-source\s+ERROR\b")
-        self.assertIn(url, out)
         self.assertIn("deadline", out)
+        # The message already names the URL; the report must not add it again.
+        self.assertEqual(out.count(url), 1, out)
         self.assertEqual(after, pins)
 
     def test_main_names_the_url_of_a_timeout_and_of_a_truncated_body(self):
@@ -555,7 +556,7 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertRegex(out, r"(?m)^test-source +ERROR {2}HTTP Error 404: Not Found$")
 
-    def test_main_does_not_repeat_the_url(self):
+    def test_main_names_the_url_once_in_the_size_error(self):
         base = self.serve({"/spec": self.sized(b"x" * 9)})
         url = base + "/spec"
         _, out, _ = self.check_main(url, max_bytes=8)
