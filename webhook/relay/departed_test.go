@@ -99,9 +99,11 @@ func TestCheckKeepsTheAnswerOfADepartedClient(t *testing.T) {
 			b.retryAfter = "60"
 		}, 30 * time.Second, http.StatusServiceUnavailable, "30", http.StatusServiceUnavailable, []string{reportPage}},
 		{"429", ownerToken, status(429, "60"), 30 * time.Second, http.StatusServiceUnavailable, "30", http.StatusForbidden, []string{report429}},
-		{"429 for longer than the maximum", ownerToken, status(429, "3600"), 30 * time.Second, http.StatusServiceUnavailable, "270", http.StatusForbidden, []string{report429}},
+		{"429 for longer than the maximum", ownerToken, status(429, "3600"), 30 * time.Second,
+			http.StatusServiceUnavailable, "270", http.StatusForbidden, []string{report429}},
 		{"500", ownerToken, status(500, "60"), 30 * time.Second, http.StatusServiceUnavailable, "30", http.StatusForbidden, []string{report500}},
-		{"500 without Retry-After", ownerToken, status(500, ""), 2 * time.Second, http.StatusServiceUnavailable, "3", http.StatusServiceUnavailable, []string{report500}},
+		{"500 without Retry-After", ownerToken, status(500, ""), 2 * time.Second,
+			http.StatusServiceUnavailable, "3", http.StatusServiceUnavailable, []string{report500}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
