@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 // A relay key is "mrk_" + id + "_" + secret: the id is 10 characters of
@@ -294,15 +295,16 @@ func (k *apiKey) expired(now time.Time) bool {
 	return !k.meta.expiresAt.IsZero() && !now.Before(k.meta.expiresAt)
 }
 
-// dropExpired forgets the keys that have expired: an expired key is as
-// good as revoked, so it cannot be changed back to life, and it does not
-// count toward MaxKeys. The state file loses them at its next write.
+// dropExpired forgets the keys that have expired, and their targets: an
+// expired key is as good as revoked, so it cannot be changed back to life,
+// and it does not count toward MaxKeys. The state file loses them at its next write.
 // a.changing is held, so a key whose expiry is just being changed is not
 // dropped, and a.mu for writing.
 func (a *api) dropExpired(now time.Time) {
 	for id, k := range a.keys {
 		if k.expired(now) {
 			delete(a.keys, id)
+			a.forgetTargets(id)
 		}
 	}
 }
@@ -389,7 +391,7 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 		return IssuedKey{}, err
 	}
 
-	if err := a.lockChanges(ctx); err != nil {
+	if err := a.startChange(ctx); err != nil {
 		return IssuedKey{}, err
 	}
 	defer a.unlockChanges()
@@ -417,7 +419,7 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 		},
 	}
 	info := k.info()
-	if err := a.save(k); err != nil {
+	if err := a.save(k, a.targets); err != nil {
 		return IssuedKey{}, err
 	}
 	a.mu.Lock()
@@ -459,8 +461,8 @@ func (r *Relay) Keys() ([]KeyInfo, error) {
 // saves the change in the state file. The key keeps working as before.
 // An expired key is gone, as a revoked one is: [ErrKeyNotFound].
 //
-// It fails with [ErrNoAPI], [ErrKeyNotFound], [ErrInvalidKeyRequest], or
-// the error of the state file, then leaving the key unchanged.
+// It fails with [ErrNoAPI], [ErrKeyNotFound], [ErrInvalidKeyRequest],
+// [webhook.ErrShuttingDown] once Shutdown was called, or the error of the state file, then leaving the key unchanged.
 func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo, error) {
 	a := r.api
 	if a == nil {
@@ -492,7 +494,7 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 		}
 	}
 
-	if err := a.lockChanges(ctx); err != nil {
+	if err := a.startChange(ctx); err != nil {
 		return KeyInfo{}, err
 	}
 	defer a.unlockChanges()
@@ -503,6 +505,12 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 		a.mu.Unlock()
 
 		return KeyInfo{}, ErrKeyNotFound
+	}
+	if u.MaxTargets != nil && *u.MaxTargets < a.slotsUsed(id) {
+		a.mu.Unlock()
+
+		return KeyInfo{}, fmt.Errorf("%w: maxTargets is less than the targets the key has; remove some first",
+			ErrInvalidKeyRequest)
 	}
 	changed := &apiKey{id: k.id, digest: k.digest, createdAt: k.createdAt, meta: k.meta}
 	changed.lastUsed.Store(k.lastUsed.Load())
@@ -519,7 +527,7 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 	if u.ExpiresAt != nil {
 		changed.meta.expiresAt = expiresAt
 	}
-	if err := a.save(changed); err != nil {
+	if err := a.save(changed, a.targets); err != nil {
 		return KeyInfo{}, err
 	}
 	a.mu.Lock()
@@ -532,11 +540,14 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 }
 
 // RevokeKey removes the key with the given id: from then on it is
-// refused, at once, even while the state file is being written. The
-// change is then saved in the state file, whether or not ctx has ended.
+// refused and its targets get nothing, at once, even while the state file
+// is being written. The change is then saved in the state file, whether or
+// not ctx has ended, and the key's targets are removed with their queued
+// deliveries.
 //
-// It fails with [ErrNoAPI], [ErrKeyNotFound], or the error of the state
-// file; then the key works again, as the file still has it.
+// It fails with [ErrNoAPI], [ErrKeyNotFound], [webhook.ErrShuttingDown]
+// once Shutdown was called, or the error of the state file; then the key works again, with its targets, as the file still has
+// it.
 func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	a := r.api
 	if a == nil {
@@ -568,7 +579,11 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	unsaved := a.revoked[id] != nil // else another change's write saved it
 	a.mu.Unlock()
 	if unsaved {
-		if err := a.save(nil); err != nil {
+		err := webhook.ErrShuttingDown
+		if !a.stopping() {
+			err = a.save(nil, a.targets)
+		}
+		if err != nil {
 			a.mu.Lock()
 			delete(a.revoked, id)
 			a.keys[id] = k

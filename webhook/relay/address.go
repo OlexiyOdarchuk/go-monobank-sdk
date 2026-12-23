@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -113,7 +114,7 @@ func checkTargetURL(raw, ingress string, allowPrivate bool) error {
 	if _, err := targetHost(u, allowPrivate); err != nil {
 		return err
 	}
-	if ingress != "" && sameURL(u, ingress) {
+	if ingress != "" && reachesIngress(u, ingress) {
 		return fmt.Errorf("%w: it is the relay's own ingress", errAddressForbidden)
 	}
 
@@ -208,6 +209,29 @@ func validDNSName(host string) bool {
 	}
 
 	return true
+}
+
+// reachesIngress reports whether u may be served by the relay's ingress.
+// It is wider than sameURL, as servers take more than one spelling of a
+// path for the same: the scheme and the query do not count, nor a trailing
+// dot of the host, nor how the path is escaped, or slashes and dots in it
+// that change nothing.
+func reachesIngress(u *url.URL, ingress string) bool {
+	v, err := url.Parse(ingress)
+	if err != nil {
+		return false
+	}
+
+	return location(u) == location(v)
+}
+
+func location(u *url.URL) string {
+	port := u.Port()
+	if port == "443" || port == "80" {
+		port = ""
+	}
+
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") + ":" + port + path.Clean("/"+u.Path)
 }
 
 // sameURL reports whether u is the URL raw as relay/1 compares URLs:
@@ -336,6 +360,8 @@ func newTargetClient(d *targetDialer) *http.Client {
 		ResponseHeaderTimeout: deliveryTimeout,
 		IdleConnTimeout:       90 * time.Second,
 		MaxIdleConns:          100,
+		// Nothing in the headers is used but the status.
+		MaxResponseHeaderBytes: 64 << 10,
 	}
 
 	return &http.Client{
