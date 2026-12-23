@@ -118,13 +118,10 @@ func limiterKeyFrom(ctx context.Context) string {
 // KeyedLimiter lazily creates a separate [Limiter] per key — for
 // example the accountID. Note that monobank support (December 2026)
 // said the /personal/statement limit ("не частіше ніж 1 раз у 60
-// секунд") counts per token, so per-account keys are an assumption that
-// risks 429. Use KeyedLimiter only for limits known to be per key.
-// Implements [RateLimiter]: the key is taken from the context via
+// секунд") counts per token, so per-account keys for statements risk
+// 429. Use KeyedLimiter only for limits known to be per key. Implements
+// [RateLimiter]: the key is taken from the context via
 // [WithLimiterKey].
-//
-// The example below shows the mechanics only. For statements use one
-// shared [Limiter]: the 60-second statement limit is per token.
 //
 //	// idleTTL=10*time.Minute — buckets that have not been used for
 //	// 10 min are removed by a background sweeper so the map does
@@ -134,9 +131,9 @@ func limiterKeyFrom(ctx context.Context) string {
 //
 //	cli := personal.New(token, monobank.WithRateLimiter(klim))
 //
-//	for _, acc := range info.Accounts {
-//	    ctx := monobank.WithLimiterKey(ctx, acc.ID)
-//	    txs, err := cli.Transactions(ctx, acc.ID, from, to)
+//	for _, u := range users { // one token each
+//	    ctx := monobank.WithLimiterKey(ctx, u.ID)
+//	    txs, err := cli.Transactions(ctx, u.ID, from, to)
 //	    // …
 //	}
 //

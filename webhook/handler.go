@@ -291,9 +291,9 @@ type Options struct {
 //   - GET /your-path returns 200. The published personal spec says Mono
 //     pings the URL with a GET on subscription to verify it, requiring
 //     "строго HTTP статус-кодом 200". monobank support (December 2026)
-//     said no test request is sent when the personal address is set, and
-//     that answering a GET with 200 is harmless. Other methods than GET
-//     and POST get 405. Neither needs the bank key.
+//     said no test request is sent when the personal address is set; the
+//     handler still answers a GET with 200, which is harmless. Other
+//     methods than GET and POST get 405. Neither needs the bank key.
 //   - A POST with an empty body (zero bytes) gets 200 before the
 //     signature is checked, and does not reach the deduper, the relay, any
 //     function of the caller or OnError. The corporate spec (v261113)
@@ -568,11 +568,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The bank's documented check of the address: the corporate spec
 		// describes a POST without a body (its test request), and the
 		// personal spec describes a GET. monobank support (December 2026)
-		// said no test request is sent when the personal address is set,
-		// and answering a GET with 200 is harmless. A body of zero bytes
-		// is no signed event, so nothing in it is trusted or handed on,
-		// and no key is fetched for it. After the shutdown check, so a
-		// stopping process still sends the bank to the next instance.
+		// said no test request is sent when the personal address is set;
+		// the handler still answers a GET with 200, which is harmless.
+		// A body of zero bytes is no signed event, so nothing in it is
+		// trusted or handed on, and no key is fetched for it. After the
+		// shutdown check, so a stopping process still sends the bank to
+		// the next instance.
 		w.WriteHeader(http.StatusOK)
 
 		return

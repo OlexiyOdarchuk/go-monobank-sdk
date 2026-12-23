@@ -243,7 +243,8 @@ type webhookRequest struct {
 // monobank support (December 2026) said a 200 answer to
 // POST /personal/webhook means the address was accepted and saved, and
 // later events go to it. Support also said no test request is sent when
-// the personal address is set; answering a GET with 200 is harmless.
+// the personal address is set; a server that answers a GET with 200
+// anyway does no harm.
 //
 // Pass "" to switch the webhook off. The bank requires the webHookUrl
 // field even when its value is empty.

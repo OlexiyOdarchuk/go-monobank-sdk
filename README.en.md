@@ -799,15 +799,15 @@ never spent twice. `RateLimiter.Wait(ctx)` matches the signature of
 `*golang.org/x/time/rate.Limiter` — drop yours in if you need finer
 controls.
 
-The statement limit counts per token, so share one `Limiter` across
-statement calls and accounts. `KeyedLimiter` creates one bucket per context
-key for limits known to be per key; do not use it for statements, where
-per-account buckets would risk `429`. With a positive `idleTTL`, buckets idle
-for longer are evicted by a background sweeper so the map stays bounded under
-churn (pass `idleTTL <= 0` to disable eviction; long-running services should
-always pass a sensible TTL, e.g. ~10× the `every` interval). A bucket is
-removed only once it is full again and nobody waits on it, so eviction never
-lets a request skip the limit.
+The statement limit counts per token, so use one `Limiter` per token for
+all its statement calls, whatever the account. `KeyedLimiter` creates one
+bucket per context key, for limits that really count per key; for
+statements, per-account buckets risk `429`. With a positive `idleTTL`,
+buckets idle for longer are evicted by a background sweeper so the map
+stays bounded under churn (pass `idleTTL <= 0` to disable eviction;
+long-running services should always pass a sensible TTL, e.g. ~10× the
+`every` interval). A bucket is removed only once it is full again and
+nobody waits on it, so eviction never lets a request skip the limit.
 
 ### Structured errors
 

@@ -133,8 +133,9 @@
 //     unique across the client's accounts ("every value is unique"), so
 //     the id alone identifies a transaction; the account stays in the key
 //     for monobank-rs compatibility. An event without an id, or one the
-//     SDK could not parse, is keyed by "relay|sha256:<hex of the body>":
-//     in memory (the last 10 000), and in [Options.Record] when set.
+//     SDK could not parse, is keyed by "relay|sha256:<hex of the body>".
+//     The record is kept in memory (the last 10 000), and in
+//     [Options.Record] when set.
 //   - A handler with a relay ignores events older than
 //     [webhook.Options.MaxEventAge] (24 h unless set): answered 200, not
 //     processed, not relayed. So someone who captured a signed event

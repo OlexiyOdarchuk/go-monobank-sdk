@@ -17,9 +17,9 @@
 // fetch, and a caller can tell a key that is too old for it apart from
 // a fresh one that simply does not match.
 //
-// monobank support (December 2026) said the signing key has changed
-// once in all time, recently. Keep refreshing on mismatch; another
-// change should be expected.
+// monobank support (December 2026) said the bank's signing key has
+// changed once in all time, recently; the answer did not mention the
+// separate acquiring key. Keep refreshing on mismatch: a key can change.
 package keycache
 
 import (
