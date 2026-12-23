@@ -157,8 +157,11 @@ func WithUKTZED(code string) BasketOption { return func(it *BasketItem) { it.UKT
 
 // WithBasketTax sets the fiscal tax-rate codes (from the Checkbox
 // portal) for the line. The spec makes tax mandatory for Вчасно.Каса
-// and optional for Checkbox, and says tax rates are not applied for
-// now with the "API для податкової" cash register.
+// and optional for Checkbox. On a terminal with payment splitting it is
+// mandatory for the lines of split receivers that have Вчасно.Каса
+// connected and optional for the other lines. The spec also says tax
+// rates are not applied for now with the "API для податкової" cash
+// register. [BasketItem.Validate] does not check any of this.
 func WithBasketTax(tax ...int) BasketOption { return func(it *BasketItem) { it.Tax = tax } }
 
 // WithBasketHeader sets the fiscalization header text shown before

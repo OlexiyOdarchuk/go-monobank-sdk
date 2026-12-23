@@ -386,7 +386,11 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 // FiscalChecks returns the fiscal checks attached to an invoice
 // (fiscalized via Checkbox, monopay or Vchasno.Kasa — see
 // [FiscalizationSource]). One invoice may have multiple checks: a
-// sale and a return.
+// sale and a return. For an invoice of a terminal with payment
+// splitting the spec says the list holds the checks of every split
+// receiver with a cash register connected, in creation order, possibly
+// from different providers; [FiscalCheck.SplitReceiverID] names the
+// receiver of each check.
 // https://monobank.ua/api-docs/acquiring/extras/prro/get--api--merchant--invoice--fiscal-checks
 func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCheck, error) {
 	if invoiceID == "" {
