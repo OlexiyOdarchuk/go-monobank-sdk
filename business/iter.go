@@ -200,7 +200,7 @@ func checkOldestFirst(page StatementItems) error {
 // full-text search: it lazily iterates over every contact that
 // matches query (INN, IBAN, document number, full name, PAN) via
 // [Client.SearchContacts]. The limits of query and pageSize described
-// there apply: neither is checked or changed.
+// there apply, and what it says about unchecked values holds here too.
 func (c *Client) SearchContactsAll(ctx context.Context, query string, pageSize int) iter.Seq2[Contact, error] {
 	return func(yield func(Contact, error) bool) {
 		offset := 0
