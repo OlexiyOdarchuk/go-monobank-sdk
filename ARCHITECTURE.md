@@ -317,9 +317,12 @@ and is recognized in a fixed order: a relay key (`mrk_` + 10-character id + `_` 
 characters, parsed by position; stored as its SHA-256), the admin secret (kept as its
 SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank's
 client-info with it, at most once per 5 s for the whole relay, and caches the answer by the
-token's SHA-256). Digests are compared in constant time. Failed credentials are counted
+token's SHA-256; a token the bank accepted in the last 24 hours, remembered in memory by
+its SHA-256, at most 1024 of them, does not wait for the 5 s). Digests are compared in
+constant time. Failed credentials are counted
 per client address before the credential is looked at, and an attempt counts while it is
-checked, so parallel attempts cannot pass the limit together. The limiter holds only
+checked, so parallel attempts cannot pass the limit together. From a limited address only a
+valid relay key is accepted, checked in memory and not counted. The limiter holds only
 clients with failures in the last minute or an attempt in progress, in the order of their
 last failure, so a full table (10 000) forgets the oldest without a scan. The address is
 `RemoteAddr`, or from `X-Forwarded-For` only behind `TrustedProxies` (a hop may carry a

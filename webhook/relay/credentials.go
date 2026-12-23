@@ -38,7 +38,8 @@ const (
 
 	// bankCheckInterval is the relay's own limit on asking the bank about
 	// account tokens: one call per 5 s for the whole relay, so tokens
-	// nobody holds cannot make the relay call the bank often.
+	// nobody holds cannot make the relay call the bank often. A token the
+	// bank accepted lately does not wait for it (knownFor).
 	bankCheckInterval = 5 * time.Second
 	// bankCheckTimeout bounds one call; the caller waits for it.
 	bankCheckTimeout = 5 * time.Second
@@ -48,6 +49,10 @@ const (
 	refusedFor  = time.Minute
 	// maxCheckCache bounds the answers kept.
 	maxCheckCache = 1024
+	// knownFor is how long a token the bank accepted is remembered, and
+	// maxKnownTokens how many are; past it the oldest is forgotten.
+	knownFor       = 24 * time.Hour
+	maxKnownTokens = 1024
 )
 
 // credKind is who sent a request.
@@ -75,7 +80,9 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // accepts it when the answer's clientId is ClientID. It never stores or
 // logs the value: the answer is kept by the value's SHA-256, 10 minutes
 // for a token accepted and 1 minute for one refused. It asks the bank at
-// most once per 5 s. Only 401 and 403 from the bank refuse a token; when
+// most once per 5 s; a token the bank accepted in the last 24 hours, which
+// the relay remembers in memory by its SHA-256, does not wait for that
+// interval until the bank refuses it. Only 401 and 403 from the bank refuse a token; when
 // the relay may not ask yet, or the bank gives any other answer or none,
 // the request gets 503 BANK_UNAVAILABLE with Retry-After, never 403, and
 // nothing is kept.
@@ -448,6 +455,59 @@ type accountCheck struct {
 	mu       sync.Mutex
 	cache    map[[sha256.Size]byte]cachedCheck
 	lastCall time.Time
+	// known are the tokens the bank accepted lately: a check of one does
+	// not wait for the relay-wide interval, nor use it.
+	known knownTokens
+}
+
+// knownTokens remembers, in memory only, the SHA-256 of tokens the bank
+// accepted. The zero value is ready to use.
+type knownTokens struct {
+	byDigest map[[sha256.Size]byte]*list.Element
+	// byAge holds knownToken values, the oldest first.
+	byAge list.List
+}
+
+type knownToken struct {
+	digest [sha256.Size]byte
+	until  time.Time
+}
+
+// add remembers digest for knownFor, as the newest.
+func (k *knownTokens) add(digest [sha256.Size]byte, now time.Time) {
+	k.remove(digest)
+	if k.byDigest == nil {
+		k.byDigest = make(map[[sha256.Size]byte]*list.Element)
+	}
+	if len(k.byDigest) >= maxKnownTokens {
+		if oldest, ok := k.byAge.Front().Value.(knownToken); ok {
+			k.remove(oldest.digest)
+		}
+	}
+	k.byDigest[digest] = k.byAge.PushBack(knownToken{digest: digest, until: now.Add(knownFor)})
+}
+
+func (k *knownTokens) remove(digest [sha256.Size]byte) {
+	if e := k.byDigest[digest]; e != nil {
+		k.byAge.Remove(e)
+		delete(k.byDigest, digest)
+	}
+}
+
+// has reports whether digest is remembered, and forgets it once its time
+// is over.
+func (k *knownTokens) has(digest [sha256.Size]byte, now time.Time) bool {
+	e := k.byDigest[digest]
+	if e == nil {
+		return false
+	}
+	if t, ok := e.Value.(knownToken); !ok || !now.Before(t.until) {
+		k.remove(digest)
+
+		return false
+	}
+
+	return true
 }
 
 type cachedCheck struct {
@@ -488,7 +548,7 @@ func (c *accountCheck) check(ctx context.Context, v string, report func(error)) 
 	if !ok {
 		return checkUnavailable, bankCheckInterval
 	}
-	if wait := c.reserve(time.Now()); wait > 0 {
+	if wait := c.reserve(digest, time.Now()); wait > 0 {
 		return checkUnavailable, wait
 	}
 	o, wait := c.ask(ctx, v, want, report)
@@ -540,15 +600,23 @@ func (c *accountCheck) store(digest [sha256.Size]byte, o checkOutcome, now time.
 	ttl := refusedFor
 	if o == checkAccepted {
 		ttl = acceptedFor
+		c.known.add(digest, now)
+	} else {
+		c.known.remove(digest)
 	}
 	c.cache[digest] = cachedCheck{outcome: o, until: now.Add(ttl)}
 }
 
 // reserve takes the relay's next bank call, or returns how long until it
-// may.
-func (c *accountCheck) reserve(now time.Time) time.Duration {
+// may. A token the bank accepted lately needs no turn, so tokens nobody
+// holds do not keep the owner waiting; its lock and the answer kept for
+// acceptedFor still limit how often the bank is asked about it.
+func (c *accountCheck) reserve(digest [sha256.Size]byte, now time.Time) time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.known.has(digest, now) {
+		return 0
+	}
 	if !c.lastCall.IsZero() {
 		if wait := c.lastCall.Add(bankCheckInterval).Sub(now); wait > 0 {
 			return wait

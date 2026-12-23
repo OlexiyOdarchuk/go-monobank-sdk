@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -678,4 +679,92 @@ func TestValidKeyPassesALimitedAddress(t *testing.T) {
 		assert.Zero(t, bank.calls.Load(), "no bank call from a limited address")
 		assert.Equal(t, before, failureTimes(r.api, "198.51.100.7"), "nothing more is counted")
 	})
+}
+
+// A token the bank has accepted does not wait for the relay-wide interval
+// between bank calls, even while other addresses use it.
+func TestAcceptedTokenDoesNotWaitForTheInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bank := &fakeBank{}
+		h := accountRelay(t, bank, nil).APIHandler()
+		whoami := func(token, remote string) int {
+			return call(t, h, http.MethodGet, "/relay/v1/whoami", token, "", remote).Code
+		}
+		const owner, first, second = "192.0.2.10:1", "198.51.100.1:1", "198.51.100.2:1"
+		require.Equal(t, http.StatusOK, whoami(ownerToken, owner))
+		time.Sleep(acceptedFor)
+
+		require.Equal(t, http.StatusForbidden, whoami("unknown-1", first), "the first address uses the interval")
+		require.Equal(t, http.StatusServiceUnavailable, whoami("unknown-2", second), "the second waits for it")
+		assert.Equal(t, http.StatusOK, whoami(ownerToken, owner))
+		assert.Equal(t, int32(3), bank.calls.Load(), "the bank was asked about the owner's token again")
+		assert.Equal(t, http.StatusOK, whoami(ownerToken, owner))
+		assert.Equal(t, int32(3), bank.calls.Load(), "the 10-minute answer still holds")
+
+		time.Sleep(bankCheckInterval)
+		assert.Equal(t, http.StatusForbidden, whoami("unknown-2", second), "the owner's check did not use the interval")
+	})
+}
+
+func TestAcceptedTokenIsRememberedForADay(t *testing.T) {
+	for _, tt := range []struct {
+		after time.Duration
+		want  int
+	}{
+		{24*time.Hour - time.Second, http.StatusOK},
+		{24 * time.Hour, http.StatusServiceUnavailable},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			h := accountRelay(t, &fakeBank{}, nil).APIHandler()
+			require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+			time.Sleep(tt.after)
+			require.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/relay/v1/whoami", "unknown", "").Code)
+			assert.Equal(t, tt.want, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code, "after %s", tt.after)
+		})
+	}
+}
+
+// Only a refusal forgets an accepted token: a bank that cannot answer
+// says nothing about it.
+func TestRefusalForgetsAnAcceptedToken(t *testing.T) {
+	for _, tt := range []struct {
+		bank, first, then int
+	}{
+		{http.StatusForbidden, http.StatusForbidden, http.StatusServiceUnavailable},
+		{http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusOK},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			bank := &fakeBank{}
+			h := accountRelay(t, bank, nil).APIHandler()
+			whoami := func(token string) int {
+				return call(t, h, http.MethodGet, "/relay/v1/whoami", token, "").Code
+			}
+			require.Equal(t, http.StatusOK, whoami(ownerToken))
+			time.Sleep(acceptedFor)
+			bank.down.Store(int32(tt.bank))
+			require.Equal(t, tt.first, whoami(ownerToken))
+			bank.down.Store(0)
+
+			time.Sleep(refusedFor)
+			require.Equal(t, http.StatusForbidden, whoami("unknown"))
+			assert.Equal(t, tt.then, whoami(ownerToken), "after HTTP %d from the bank", tt.bank)
+		})
+	}
+}
+
+func TestRememberedTokensAreBounded(t *testing.T) {
+	var k knownTokens
+	now := time.Unix(1_800_000_000, 0)
+	digest := func(i int) [sha256.Size]byte { return sha256.Sum256([]byte{byte(i >> 8), byte(i)}) }
+	for i := range maxKnownTokens {
+		k.add(digest(i), now)
+	}
+	k.add(digest(0), now) // accepted again: now the newest
+	k.add(digest(maxKnownTokens), now)
+	assert.Len(t, k.byDigest, maxKnownTokens)
+	assert.Equal(t, maxKnownTokens, k.byAge.Len())
+	assert.False(t, k.has(digest(1), now), "the oldest is evicted")
+	for _, i := range []int{0, 2, maxKnownTokens} {
+		assert.True(t, k.has(digest(i), now), "token %d", i)
+	}
 }
