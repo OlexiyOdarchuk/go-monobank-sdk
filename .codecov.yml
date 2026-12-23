@@ -1,18 +1,14 @@
+# Coverage is informational and is not a merge condition. The Codecov GitHub
+# App is not installed, so the codecov/project and codecov/patch statuses
+# never appear on pull requests and thresholds here would have no effect.
+# What works is the token upload from CI (the badge and the number for main).
+# CI uploads one report per module, flagged root, otelmonobank and
+# laravelmonobank.
+
+# Paths that are not library code. Test files are not in a Go profile.
 ignore:
   - "examples/**"
-  - "**/*_test.go"
   - "monobanktest/**"
-
-coverage:
-  status:
-    project:
-      default:
-        target: auto
-        threshold: 0.5%
-    patch:
-      default:
-        target: 80%
-        threshold: 5%
 
 comment:
   layout: "reach, diff, flags, files"
