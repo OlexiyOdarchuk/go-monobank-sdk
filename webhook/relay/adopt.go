@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -20,6 +21,15 @@ import (
 type WebhookClient interface {
 	ClientInfoReader
 	SetWebHook(ctx context.Context, uri string) error
+}
+
+// refusedByBank reports whether err says that the bank did not change its
+// webhook. After anything else, 408, 429 and 5xx included, it may have.
+func refusedByBank(err error) bool {
+	api, ok := errors.AsType[*monobank.APIError](err)
+
+	return ok && api.StatusCode >= 400 && api.StatusCode < 500 &&
+		api.StatusCode != http.StatusRequestTimeout && api.StatusCode != http.StatusTooManyRequests
 }
 
 // bankError is an error of a call to the bank about its webhook, without
@@ -139,12 +149,14 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // HTTP; AllowPrivateTargets does not apply to it. As any target, it gets
 // only the events of accounts the relay passes on.
 //
-// When the bank refuses the new webhook, the target is removed again, or
-// put back as it was if the relay had it, also when ctx has ended; an
-// error in that is joined to the one returned. If the process stops
-// before the bank's webhook is set, the target stays and the bank still
-// sends events to the old webhook: call AdoptExisting again. Calls run
-// one after another. Once [Relay.Shutdown] was called, nothing is added or
+// When the bank refuses the new webhook (a 4xx but 408 and 429), the
+// target is removed again, or put back as it was if the relay had it, also
+// when ctx has ended; an error in that is joined to the one returned.
+// After any other error, such as a timeout or a 5xx, the bank may have the
+// new webhook already: the target stays, so that the old URL is not lost,
+// and the error says that the result is unknown. Then, and when the
+// process stops halfway, call AdoptExisting again: it finds out what the
+// bank has, and does what is left. Calls run one after another. Once [Relay.Shutdown] was called, nothing is added or
 // removed: the error is [webhook.ErrShuttingDown].
 //
 // No error holds the webhook's URL, so of the bank's answer it has only
@@ -183,6 +195,10 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 	err = c.SetWebHook(ctx, a.ingress)
 	if err == nil {
 		return nil
+	}
+	if !refusedByBank(err) {
+		return fmt.Errorf("relay: set the bank's webhook: the result is unknown, call AdoptExisting again: %w",
+			&bankError{cause: err})
 	}
 	err = fmt.Errorf("relay: set the bank's webhook: %w", &bankError{cause: err})
 	if old == "" {
