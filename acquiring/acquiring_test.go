@@ -157,6 +157,21 @@ func TestFiscalChecks(t *testing.T) {
 	require.Len(t, out, 1)
 	assert.Equal(t, FiscalSale, out[0].Type)
 	assert.Equal(t, FiscalDone, out[0].Status)
+	assert.Empty(t, out[0].SplitReceiverID, "the field is optional and stays empty when the bank omits it")
+}
+
+func TestFiscalChecksSplitReceiverID(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"checks":[` +
+			`{"id":"c1","type":"sale","status":"done","fiscalizationSource":"monopay","splitReceiverId":"sr_aB3dC5eF7g"},` +
+			`{"id":"c2","type":"return","status":"new","fiscalizationSource":"monopay"}]}`))
+	})
+
+	out, err := c.FiscalChecks(context.Background(), "i1")
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+	assert.Equal(t, "sr_aB3dC5eF7g", out[0].SplitReceiverID)
+	assert.Empty(t, out[1].SplitReceiverID)
 }
 
 func TestQRList(t *testing.T) {
