@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
 func ExampleClient_ByLongID() {
@@ -46,4 +48,31 @@ func ExampleClient_ByShortID() {
 		log.Fatal(err)
 	}
 	fmt.Printf("longJarId=%s\n", short.LongJarID)
+}
+
+// PayLink builds the link of a charity event: a donation of 500 UAH or
+// more gets a ticket, and the participant's code in the comment tells the
+// donation of one participant from another. The jar id here is made up;
+// take the real one from the share link of the fundraiser's jar.
+//
+// A jar is for fundraising. Taking payment for goods or services on a jar
+// is not an official way to accept payments, and accepting payments is
+// regulated by the National Bank of Ukraine; to sell, use the acquiring
+// package.
+func ExamplePayLink() {
+	// A random lowercase code from an alphabet without lookalikes is easy
+	// to retype. Store it with the participant, then find it in the comment
+	// of the donation without regard to case.
+	link, err := jar.PayLink("ExampleJar01", money.New(500_00, currency.UAH), "k7qf3m9t")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(link)
+
+	// A refused argument gives no link: an amount in another currency, say.
+	_, err = jar.PayLink("ExampleJar01", money.New(500_00, currency.USD), "k7qf3m9t")
+	fmt.Println(errors.Is(err, jar.ErrInvalidPayLink))
+	// Output:
+	// https://send.monobank.ua/jar/ExampleJar01?a=500&t=%6B%37%71%66%33%6D%39%74
+	// true
 }

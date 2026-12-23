@@ -21,15 +21,17 @@ business               corp-api for legal entities (X-Token, own host)       mon
 acquiring              /api/merchant/* (X-Token) and its webhooks            monobank, internal
 openbanking            PSD2 (client certificate)                             monobank, internal
 installment            Покупка частинами (HMAC-SHA256), own HTTP client      internal
-jar                    public jar lookups, own HTTP client                   internal
+jar                    public jar lookups and top-up links, own HTTP client  internal
 webhook                personal webhooks                                     bank, internal
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
+undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of a webhook body's filter keys        -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals the webhook.Relay interface to this module      -
+internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/webhookurl    checks the address given to SetWebHook                -
 
 money, currency, mcc   value types, no I/O
@@ -193,8 +195,12 @@ most one call to the bank per 5 s. The constructors do no I/O: the key is loaded
 first `POST` that needs it, or when the caller calls `Warm`, which is recommended at
 startup to fail early and to keep the fetch out of the first delivery. A `GET`, another
 method, an oversized body or a missing `X-Sign` is answered without the key; while it
-cannot be fetched, a `POST` gets 503. Concurrent requests share one fetch, which is not
-tied to the request that started it. On the request path it is bounded by 3 s, inside
+cannot be fetched, a `POST` gets 503. The personal handler also answers an empty `POST`
+(zero bytes, the test request the corporate spec describes for a webhook address) with
+200 before the signature check, again without the key, and calls neither the deduper,
+the relay nor the caller's functions; a body of one space or `{}` is not empty and is
+verified as any other. Concurrent requests share one fetch, which is not tied to the
+request that started it. On the request path it is bounded by 3 s, inside
 monobank's 5 s budget for the whole response; `Warm` runs outside that budget and uses
 the caller's deadline or 10 s, but a request that joins its fetch still waits at most
 3 s. A provider that never returns is abandoned at the bound; after four such calls the
@@ -206,9 +212,9 @@ monoKEP callbacks. It uses the same key cache and the same 503 rule below, but i
 parse or deduplicate: it passes the verified raw body to the caller. With `Accounts` set it
 reads only `data.account` of a body with `"type": "StatementItem"`, the event the spec
 describes; other bodies, monoKEP callbacks and event types added later among them, pass
-unfiltered. Unlike the personal handler it requires `X-Key-Id`, as the corporate spec does, accepts only the 64-byte
-`r||s` signature, and answers an empty `POST` (the bank's test request when the webhook
-is set) with 200 without checking it.
+unfiltered. Unlike the personal handler it requires `X-Key-Id`, as the corporate spec does, and accepts only the 64-byte
+`r||s` signature. Like the personal handler it answers an empty `POST` (the bank's test
+request when the webhook is set) with 200 without checking it.
 
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
 with the store's secret, so it needs no key cache: it checks the `signature` header with
@@ -265,9 +271,16 @@ it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
 (`ClaimDeduper`): checking and recording are one atomic `Claim` in the shared store,
 which answers acquired, done or busy. Busy is answered 503 without the caller's function;
-a failed function releases the claim, a successful one completes it. A claim that is
-never completed or released is the store's to expire after a lease. Internally every
-deduper goes through the same claim path; `Dedup` and `DedupContext` are adapted to it.
+a function that returns an error releases the claim and is answered 500, one that panics
+releases it and the panic goes on as a panic of the handler (`net/http` aborts the
+response: the connection on HTTP/1.x, the stream on HTTP/2), a successful one completes
+it. A claim that is never completed or released is the store's to expire after a lease.
+Internally every deduper goes through the same claim path; `Dedup` and `DedupContext` are
+adapted to it.
+`MemoryDeduper` (in `webhook`, `acquiring` and `installment`) is a fixed-size LRU whose
+zero value is ready to use, with a capacity of 1024; it forgets its least recently used
+key at capacity and everything on restart, so a repeat whose key was forgotten runs the
+function again.
 
 A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
 answered with 500 without calling the caller's function, because a later redelivery is
@@ -370,6 +383,13 @@ for the workers until `ctx` ends, cancels the attempts in flight if it does, clo
 idle connections of the relay's own HTTP client, and counts what was not sent as
 dropped. When it returns, no goroutine of the relay is left. `http.Server.Shutdown` does
 not wait for them, so the relay is stopped first.
+
+Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
+because a warn is given once per process: the settings from `undocumented.Configure`
+(an atomic pointer, replaced whole), the sets of reports already warned about and sent
+(each at most 1024, under one mutex that is never held around a log call), and a flag
+that stops detection after a panic in report code or when a set is full. No goroutine
+is started for them.
 
 ## Staying true to the API
 

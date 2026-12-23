@@ -185,6 +185,10 @@ func main() {
 - завантажує ключ через `Keys.ServerKey` на першому POST, якому він
   потрібен (або у `Warm`), і автоматично рефрешить при ротації (`X-Key-Id`
   у заголовку перестав збігатися); поки ключ недоступний, відповідає 503,
+- відповідає 200 на порожній POST (тіло нульової довжини, яким банк перевіряє
+  адресу корпоративного вебхука) ще до перевірки підпису й нічого не викликає: ні
+  `OnEvent`, ні дедуплікатор, ні relay, ні `OnError`; тіло з пробілу чи `{}` не
+  порожнє, і його підпис перевіряється як завжди,
 - перевіряє ECDSA-підпис у `X-Sign`,
 - парсить payload у типізований `Response`,
 - якщо задано `Accounts`, пропускає до `OnEvent` лише події по цих рахунках
@@ -225,6 +229,22 @@ OnEvent: func(ctx context.Context, e *webhook.Response) error {
     return tickets.IssueTicket(ctx, t.ID, t.Comment)
 },
 ```
+
+Щоб учасник не вводив суму й код вручну, `jar.PayLink` будує посилання, яке
+відкриває банку з уже підставленими сумою й коментарем (кодом учасника):
+
+```go
+// shortID — id з посилання на банку, send.monobank.ua/jar/<shortID>.
+link, err := jar.PayLink(shortID, money.New(500_00, currency.UAH), code)
+// https://send.monobank.ua/jar/<shortID>?a=500&t=%6B%37%71…
+```
+
+Параметри `a` і `t` банк не документує, сторінка може змінитися. Вона зводить
+адресу до нижнього регістру, тому коментар записано байт у байт як `%XX`:
+великі літери в ньому зберігаються. Суму поза межами банки (на перевірених
+10–29 999 ₴) сторінка ігнорує, а `PayLink` цього не перевіряє, бо межі свої в
+кожної банки. Учасник може змінити обидва поля: підтверджуйте донат за подією
+банки, а не за посиланням.
 
 > Банка — для зборів. Приймати на неї оплату за товари чи послуги — неофіційний
 > спосіб, а приймання платежів регулює НБУ. Так робити не варто, а якщо робите,
@@ -672,7 +692,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `acquiring.{ErrEmptyID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
 ### `bank` — публічні endpoint-и
@@ -706,7 +726,10 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `NewMemoryDeduper(n)` — LRU-set на `Data.Transaction.ID` (id транзакції
   з payload-у); підставте власну реалізацію `Deduper` для Redis/SQL —
   in-memory deduper втрачає стан при рестарті, що дозволяє replay
-  валідно підписаного webhook-у.
+  валідно підписаного webhook-у. Нульове значення `MemoryDeduper` теж
+  готове до роботи (місткість 1024); коли ключів більше за місткість,
+  забувається найдавніше використаний, і повторна доставка з ним знову запустить
+  `OnEvent`.
 - `Options.MaxBodyBytes` — стеля на розмір тіла запиту (за дефолтом
   1 MiB через `DefaultMaxBodyBytes`). Захист від OOM на публічно
   доступному webhook-URL.
@@ -719,7 +742,9 @@ sentinels дозволяють security-телеметрії розрізнят�
   двічі. Для кількох реплік — `DedupClaim` (`ClaimDeduper`): атомарний
   `Claim` у спільному сховищі, далі `Complete` чи `Release`; доставка,
   яку тримає інша репліка, отримує 503. Оренда в сховищі має бути довшою
-  за `EventTimeout` плюс 2 с і коротшою за 60 с.
+  за `EventTimeout` плюс 2 с і коротшою за 60 с. Помилка `OnEvent` звільняє
+  ключ і дає 500; паніка теж звільняє ключ, а тоді йде далі як паніка
+  обробника (`net/http` обриває відповідь: з'єднання в HTTP/1.x, потік в HTTP/2).
 - `Options.Accounts` — список id рахунків і банок; `nil` пропускає всі
   події, порожній список чи порожній id — помилка `ErrInvalidAccounts`.
   Події по інших рахунках отримують 200 без дедуплікатора й `OnEvent` і
@@ -891,7 +916,12 @@ case acquiring.HealthActive:       // ок
   `invoiceId|modifiedDate|status|walletData.status` — для коду без тіла.
   `DedupContext` (`ContextDeduper`) — для Redis/SQL: помилка `Has` → 500 без
   `OnEvent`, помилка `Add` → 200 і `OnError`. `DedupClaim` (`ClaimDeduper`) —
-  для кількох реплік зі спільним сховищем.
+  для кількох реплік зі спільним сховищем: помилка `OnEvent` звільняє ключ і
+  дає 500, паніка теж звільняє ключ, а тоді йде далі як паніка обробника
+  (`net/http` обриває відповідь: з'єднання в HTTP/1.x, потік в HTTP/2). Нульове значення
+  `MemoryDeduper` готове до роботи (місткість 1024); коли ключів більше за
+  місткість, забувається найдавніше використаний, і повторна доставка з ним знову запустить
+  `OnEvent`.
 - `EventTimeout` (типово 30 с) — як у `webhook`: `OnEvent` не переривається,
   коли зʼєднання обривається, а лише цим таймаутом.
 - Поганий підпис отримує 503, а не 401, поки ключ не можна отримати
