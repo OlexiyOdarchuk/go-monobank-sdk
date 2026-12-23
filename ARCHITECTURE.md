@@ -380,7 +380,37 @@ the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:
 and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
-documentation ("HTTP API"). The API starts no goroutines.
+documentation ("HTTP API"). The API starts no goroutines; one timer callback is described
+under "Background work".
+
+Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
+`AdoptExisting` are in one list with those from code, each with an owner: a key id,
+`account`, `admin`, `adopted` or `static`. The list changes under the same lock as the
+keys: a copy is edited and written to the state file, and only then takes the list's
+place, so a failed write leaves nothing. Revoking a key stops its targets at once; they
+are removed when the file has the revocation. Targets of an expired key get nothing and
+are dropped with it. The validation GET runs without a lock, and slots, scope and key are
+checked again when the target is added. An event goes to a target if it passes the
+relay's account rule, the key's scope and the target's filter; that is asked again before
+each attempt, so a retry due after a change follows the change. Targets of keys and
+adopted ones share an HTTP client whose dialer refuses addresses that are not globally
+reachable; those of the account and the admin have their own, which
+`AllowPrivateTargets` relaxes. Validation GETs are limited (`checkLimiter`): one in flight
+and 10 a minute per owner, 16 in flight in the relay; past that `429 RATE_LIMITED`, with
+nothing fetched or saved. The relay-wide limit of targets answers `409 TOO_MANY_TARGETS`,
+that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held back
+at start: paused for everybody, reported by id and owner, while the file keeps the `paused`
+its owner set, so options that allow it again bring it back; so does registering its URL
+again once it is allowed, and until then that is refused like a new registration.
+`AdoptExisting` runs one at a time. It undoes the target it added only when the bank
+definitely refused the new webhook (a 4xx but 408 and 429) and nobody edited the target
+meanwhile; after anything else the bank may have switched, so the target stays and the call
+can be repeated. An adoption that is given up leaves a target to delete by id, or it gets
+events once the bank sends them to the relay. Set a `StateFile` when adopting: without one
+a restart loses the old URL. Its errors have the bank's status and error code, never the
+bank's text, which may repeat a webhook's URL. Changes of keys and targets are refused once
+`Shutdown` was called, checked under the change lock, and `Shutdown` waits for the one that
+has the lock, so the state file is not written after it returns.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
@@ -425,6 +455,10 @@ The SDK starts goroutines in three packages, at six `go` statements.
   requeueing the job or reporting a drop.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
   when all workers and attempts have finished.
+- Besides the `go` statements, `accountCheck.store` in `webhook/relay` sets a
+  `time.AfterFunc` for the client-info it keeps for an account token (only for
+  `GET /personal/client-info`). The callback drops it from memory after 60 s.
+  `Relay.Shutdown` stops the timers and waits for a callback in progress.
 
 Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
 relay work. The relay sets its stop flag under a lock that `Forward` holds for

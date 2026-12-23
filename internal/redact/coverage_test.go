@@ -14,6 +14,7 @@ import (
 // data.
 var maskedPackages = []string{
 	"auth", "bank", "personal", "business", "acquiring", "openbanking", "installment", "corporate", "webhook",
+	"webhook/relay",
 	"internal/undoc", "undocumented",
 }
 

@@ -37,12 +37,14 @@ type accounts struct {
 	owner *owner // nil without Options.Owner
 }
 
-func newAccounts(opts *Options, hasTargets bool) (*accounts, error) {
+// newAccounts is the rule of opts. forwards is whether the relay may ever
+// have a target, from code or registered over HTTP.
+func newAccounts(opts *Options, forwards bool) (*accounts, error) {
 	if opts.AnyAccount {
 		return nil, nil
 	}
-	if hasTargets && opts.Owner == nil && len(opts.Accounts) == 0 {
-		return nil, fmt.Errorf("%w: relay targets need the accounts whose events they get: "+
+	if forwards && opts.Owner == nil && len(opts.Accounts) == 0 {
+		return nil, fmt.Errorf("%w: relay targets, also those registered over the HTTP API, need the accounts whose events they get: "+
 			"Owner (the owner's accounts and jars), Accounts, or AnyAccount", ErrInvalidAccounts)
 	}
 	a := &accounts{extra: make(map[string]struct{}, len(opts.Accounts))}

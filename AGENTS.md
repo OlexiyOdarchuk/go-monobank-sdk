@@ -29,7 +29,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `openbanking/` | Open Banking (PSD2) over mTLS. |
 | `jar/` | Public jar lookups and `PayLink`, the link that opens a jar with an amount and a comment. Has its own HTTP client. |
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
-| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter and forwarding to targets set in code. |
+| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter, forwarding to targets set in code or registered over HTTP, and the HTTP API for keys and targets. |
 | `undocumented/` | Process-wide settings (`Configure`) and the `Report` type for undocumented API behaviour. No client or handler produces reports yet. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
@@ -51,6 +51,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `webhook/relay.Relay.enqueue` | `run` schedules deliveries for one target until idle, cancelled or left with only retries beyond the shutdown deadline. |
 | `webhook/relay.Relay.run` | Each `attempt` sends once and exits after recording the result, including any retry or drop. |
 | `webhook/relay.Relay.Shutdown` | A waiter closes the completion channel and exits when all workers and attempts finish. |
+| `webhook/relay.accountCheck.store` | Not a `go` statement: a `time.AfterFunc` callback drops the client-info kept for an account token after 60 s. `Shutdown` stops the timers and waits for a callback in progress. |
 
 ## Before you write code
 
