@@ -167,6 +167,37 @@ func TestCategoryFilterFollowsTheMCCTable(t *testing.T) {
 	}
 }
 
+// The CHANGELOG tells those who relied on the old Hotels (3500-3999 and
+// 7000-7299) to list the codes in MCC instead of Categories. The fields of a
+// filter all have to match, so a category next to a range of codes outside it
+// is a filter that passes nothing, and still passes Validate.
+func TestOldHotelsAsMCCRangesInsteadOfCategories(t *testing.T) {
+	oldHotels := Filter{MCC: []MCCRange{{From: 3500, To: 3999}, {From: 7000, To: 7299}}}
+	if err := oldHotels.Validate(); err != nil {
+		t.Fatalf("Validate() = %v", err)
+	}
+	for _, code := range []int{3500, 3700, 7000, 7011, 7209, 7210, 7299} {
+		if !oldHotels.matchBody(eventWith("acc", -100, 980, code, false)) {
+			t.Errorf("mcc %d does not match the old Hotels as ranges", code)
+		}
+	}
+	for _, code := range []int{3499, 4000, 5411, 7300, 7523} {
+		if oldHotels.matchBody(eventWith("acc", -100, 980, code, false)) {
+			t.Errorf("mcc %d matches the old Hotels as ranges", code)
+		}
+	}
+
+	both := Filter{Categories: []mcc.Category{mcc.CategoryHotels}, MCC: []MCCRange{{From: 7210, To: 7299}}}
+	if err := both.Validate(); err != nil {
+		t.Fatalf("Validate() = %v, the filter is valid and passes nothing", err)
+	}
+	for _, code := range []int{7011, 7210} {
+		if both.matchBody(eventWith("acc", -100, 980, code, false)) {
+			t.Errorf("mcc %d matches a category together with a range outside it", code)
+		}
+	}
+}
+
 func TestOtherEventTypesMatchOnlyTheEmptyFilter(t *testing.T) {
 	empty := parse(t, `{}`)
 	if !(&Filter{}).matchBody(unknownEvent) || !empty.matchBody(unknownEvent) {
