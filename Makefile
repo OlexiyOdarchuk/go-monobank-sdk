@@ -23,8 +23,8 @@ test-all: ## Run tests of the workspace modules (root + otelmonobank; not larave
 	$(GO) test -race $(PKGS)
 	cd otelmonobank && $(GO) test -race ./...
 
-cover: ## Generate coverage profile at $(COVER_OUT).
-	$(GO) test -race -coverprofile=$(COVER_OUT) $(PKGS)
+cover: ## Generate coverage profile at $(COVER_OUT) (same flags as CI).
+	$(GO) test -race -coverpkg=$(PKGS) -coverprofile=$(COVER_OUT) $(PKGS)
 	@$(GO) tool cover -func=$(COVER_OUT) | tail -1
 
 cover-html: cover ## Open the HTML coverage report in the default browser.
