@@ -1733,6 +1733,35 @@ func TestHeldBackSlotTakesNoNewURL(t *testing.T) {
 // A state file that holds more of a key's targets than its maxTargets
 // allows refuses the held-back target when it is registered again, rather
 // than storing it twice.
+// A key with one slot takes a new address in place of its live target,
+// also when a hand-edited file holds more targets than the key may have.
+func TestOneSlotKeyReplacesItsTargetWhenFileHoldsMore(t *testing.T) {
+	opts := APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json")}
+	r := newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	key := issueForTarget(t, r, 2)
+	for _, body := range []string{`{"webHookUrl":"https://one.example/"}`, `{"webHookUrl":"https://two.example/"}`} {
+		require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, body).Code)
+	}
+	state, err := os.ReadFile(opts.StateFile)
+	require.NoError(t, err)
+	edited := strings.Replace(string(state), `"maxTargets": 2`, `"maxTargets": 1`, 1)
+	require.NotEqual(t, string(state), edited, "the key's maxTargets is in the file")
+	require.NoError(t, os.WriteFile(opts.StateFile, []byte(edited), 0o600))
+
+	r = newAPIRelay(t, opts)
+	fakeTargets(t, r)
+	h := r.APIHandler()
+	require.Equal(t, []string{"one.example"}, wantedHosts(r), "the second target is held back")
+	rec := call(t, h, http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://new.example/"}`)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, []string{"new.example"}, wantedHosts(r))
+	saved := savedTargets(t, r)
+	require.Len(t, saved, 2, "the held-back target stays stored")
+	assert.Equal(t, "https://new.example/", saved[0].URL)
+	assert.Equal(t, "https://two.example/", saved[1].URL)
+}
+
 func TestHeldBackTargetIsNotStoredTwice(t *testing.T) {
 	opts := APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json")}
 	r := newAPIRelay(t, opts)

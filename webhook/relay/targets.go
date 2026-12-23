@@ -223,7 +223,7 @@ func (a *api) place(gs []registration, g *registration, f *Filter) (i int, valid
 	if limit > 0 && used >= limit {
 		// A file may hold more slots than its key may have. With one slot
 		// the single target is replaced; with more the key is full.
-		if limit == 1 && used == 1 {
+		if limit == 1 {
 			return single, true, nil
 		}
 
