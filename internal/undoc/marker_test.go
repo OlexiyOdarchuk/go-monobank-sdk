@@ -1,6 +1,7 @@
 package undoc_test
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -126,6 +127,20 @@ func leakyReports(t *testing.T) []*undoc.Report {
 	return out
 }
 
+// hexMarkers are each marker's bytes in hex, lower and upper case, for
+// the same index as markers. fmt's %x and %X print strings that way, so if
+// Format is ever missing from a type holding these values they show up in
+// hex rather than as text.
+var hexMarkers = func() [][2]string {
+	out := make([][2]string, len(markers))
+	for i, m := range markers {
+		lower := hex.EncodeToString([]byte(m))
+		out[i] = [2]string{lower, strings.ToUpper(lower)}
+	}
+
+	return out
+}()
+
 // pointerAddress matches an address that fmt prints for a pointer (%v, %p).
 // Any run of digits is valid hex, so a part of a marker such as 98765 can
 // occur inside one by chance. %d, %x and %X print an address alone in
@@ -152,9 +167,14 @@ func assertNoMarker(t *testing.T, where, text string) {
 		unescaped = text
 	}
 	// Plain loops: this runs some hundred thousand times.
-	for _, m := range markers {
+	for i, m := range markers {
 		if strings.Contains(text, m) || strings.Contains(unescaped, m) || strings.Contains(text, url.QueryEscape(m)) {
 			t.Errorf("%s holds %q: %s", where, m, text)
+		}
+		lower, upper := hexMarkers[i][0], hexMarkers[i][1]
+		if strings.Contains(text, lower) || strings.Contains(text, upper) ||
+			strings.Contains(unescaped, lower) || strings.Contains(unescaped, upper) {
+			t.Errorf("%s holds hex of %q: %s", where, m, text)
 		}
 	}
 	// Each digit run of an amount, even in part, and parts of the others.
