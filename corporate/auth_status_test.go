@@ -84,6 +84,7 @@ func TestAuth_permissions(t *testing.T) {
 	}{
 		"repeat dropped":    {[]auth.Permission{auth.PermSt, auth.PermPI, auth.PermSt}, "sp"},
 		"letters in one":    {[]auth.Permission{"psf", auth.PermFOP}, "psf"},
+		"single":            {[]auth.Permission{auth.PermPI}, "p"},
 		"i alone":           {[]auth.Permission{"i"}, "i"},
 		"i repeated":        {[]auth.Permission{"i", "i"}, "i"},
 		"none, no header":   {nil, ""},
@@ -123,6 +124,47 @@ func TestAuth_permissionsRefused(t *testing.T) {
 
 			_, err := c.Auth(context.Background(), "", perms...)
 			require.ErrorIs(t, err, ErrInvalidPermissions)
+		})
+	}
+}
+
+// #379: a missing X-Permissions asks for every permission of the company,
+// so an empty value never stands for "none": the caller has to pass no
+// permissions at all. HTTP drops the spaces around a header value, so a
+// blank one is empty too.
+func TestAuth_emptyPermissionRefused(t *testing.T) {
+	jars := AuthOptions{SendIDs: []string{testSendID}}
+	for name, tc := range map[string]struct {
+		opts  AuthOptions
+		perms []auth.Permission
+		index string
+	}{
+		"empty":                      {AuthOptions{}, []auth.Permission{""}, "permission 1 "},
+		"blank":                      {AuthOptions{}, []auth.Permission{" \t"}, "permission 1 "},
+		"empty first":                {AuthOptions{}, []auth.Permission{"", auth.PermSt}, "permission 1 "},
+		"empty in the middle":        {AuthOptions{}, []auth.Permission{auth.PermSt, "", auth.PermPI}, "permission 2 "},
+		"empty last":                 {AuthOptions{}, []auth.Permission{auth.PermSt, auth.PermPI, ""}, "permission 3 "},
+		"blank last":                 {AuthOptions{}, []auth.Permission{auth.PermSt, " "}, "permission 2 "},
+		"all empty":                  {AuthOptions{}, []auth.Permission{"", ""}, "permission 1 "},
+		"empty with sendIds":         {jars, []auth.Permission{""}, "permission 1 "},
+		"empty next to j, with jars": {jars, []auth.Permission{"j", ""}, "permission 2 "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
+				t.Error("nothing must reach the server")
+			})
+
+			tok, err := c.AuthWithOptions(context.Background(), "", tc.opts, tc.perms...)
+			require.ErrorIs(t, err, ErrInvalidPermissions)
+			assert.ErrorContains(t, err, tc.index)
+			assert.Nil(t, tok)
+
+			if len(tc.opts.SendIDs) > 0 {
+				return
+			}
+			tok, err = c.Auth(context.Background(), "", tc.perms...)
+			require.ErrorIs(t, err, ErrInvalidPermissions)
+			assert.Nil(t, tok)
 		})
 	}
 }
