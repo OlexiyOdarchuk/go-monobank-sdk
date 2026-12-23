@@ -13,7 +13,7 @@ import (
 
 // errNotRepeated is what [GuardError] reports in place of the context
 // cancellation the guard uses to stop the transport.
-var errNotRepeated = errors.New("the request was sent and got no response; it is not sent again")
+var errNotRepeated = errors.New("the request was already sent; it is not sent again")
 
 // Guard returns a copy of req, which must have no body, that net/http's
 // HTTP/2 transport does not send again once its headers were written.
@@ -30,10 +30,15 @@ var errNotRepeated = errors.New("the request was sent and got no response; it is
 // still be followed by another.
 //
 // Limits. HTTP/1.1 is left alone: there the transport repeats a POST or
-// PATCH without an idempotency key only if it wrote nothing. A
+// PATCH without an idempotency key only if it wrote nothing. If a
+// RoundTripper of the caller's adds a key, the transport treats the
+// request as repeatable, as it does for any request with a key: the key
+// is the caller's statement that it is. A
 // RoundTripper of the caller's that sends the request again after a
-// response, to refresh a token for example, works as before; one that
-// does so after an error is stopped on HTTP/2. A RoundTripper that drops
+// response, to refresh a token for example, works as before, with one
+// exception on HTTP/2: if a 1xx response came first, the second send is
+// stopped, because httptrace does not report the final response after
+// it. A second send after an error is stopped on HTTP/2 too. A RoundTripper that drops
 // the request's context, or that does not report to httptrace, is
 // outside the guard. Do not use it for a request with an idempotency
 // key.
@@ -44,10 +49,10 @@ func Guard(req *http.Request) (guarded *http.Request, cancel context.CancelFunc)
 		GotConn:              func(httptrace.GotConnInfo) { g.gotConn() },
 		WroteHeaderField:     func(key string, _ []string) { g.wroteField(key) },
 		WroteHeaders:         g.wroteHeaders,
-		GotFirstResponseByte: func() { g.setSent(false) },
+		GotFirstResponseByte: func() { g.answer(true) },
 		Got1xxResponse: func(int, textproto.MIMEHeader) error {
 			// Not the response yet: the stream can still be refused.
-			g.setSent(true)
+			g.answer(false)
 
 			return nil
 		},
@@ -78,15 +83,16 @@ func GuardError(guarded *http.Request, err error) error {
 type guard struct {
 	cancel func()
 
-	mu    sync.Mutex
-	http1 bool // the current attempt is on HTTP/1.1
-	sent  bool // headers were written and no response came
+	mu       sync.Mutex
+	answered bool // the final response came, maybe before wroteHeaders ran
+	http1    bool // the current attempt is on HTTP/1.1
+	sent     bool // headers were written and no response came
 }
 
 func (g *guard) gotConn() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.http1 = false
+	g.http1, g.answered = false, false
 	if g.sent {
 		g.cancel()
 	}
@@ -103,15 +109,18 @@ func (g *guard) wroteField(key string) {
 }
 
 // wroteHeaders skips HTTP/1.1, where the headers may still be in a
-// buffer that never reaches the connection.
+// buffer that never reaches the connection. A fast response on HTTP/2
+// can be reported before it runs.
 func (g *guard) wroteHeaders() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.sent = !g.http1
+	g.sent = !g.http1 && !g.answered
 }
 
-func (g *guard) setSent(sent bool) {
+// answer records a response: the final one, or a 1xx.
+func (g *guard) answer(final bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.sent = sent && !g.http1
+	g.answered = final
+	g.sent = !final && !g.http1
 }
