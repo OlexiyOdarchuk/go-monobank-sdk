@@ -595,14 +595,15 @@ process; for a store that lasts set `Dedup`, `DedupContext` or `DedupClaim`, as
 in acquiring, and `NoDedup` turns it off. The key is
 `order_id|state|order_sub_state` (`installment.DedupKey`). A repeated callback
 gets 200 without `OnEvent`; an `OnEvent` error releases the key and answers
-500, because a key left recorded after a failure would answer the repeated callback 200 without handling it. A
-panic in `OnEvent` releases the key too, then propagates as a panic of the
-handler (`net/http` aborts the connection without an answer). Without a
-deduper that lasts, record that key in the same transaction as the work, or
-delete it when the work fails. The deduper is not a protection against a replayed request: the
-signature covers no time, and an in-memory deduper forgets its keys on restart
-and its oldest key once it holds more than its capacity (10,000 by default), so a
-repeated callback can run `OnEvent` again.
+500, because a key left recorded after a failure would answer the repeated
+callback 200 without handling it. A panic in `OnEvent` releases the key too,
+then propagates as a panic of the handler (`net/http` aborts the connection
+without an answer). Without a deduper that lasts, record that key in the same
+transaction as the work, or delete it when the work fails. The deduper is not a
+protection against a replayed request: the signature covers no time, and an
+in-memory deduper forgets its keys on restart and its oldest key once it holds
+more than its capacity (10,000 by default), so a repeated callback can run
+`OnEvent` again.
 Take a callback as a hint: read the state with `OrderState`, on
 `WAITING_FOR_STORE_CONFIRM` hand over the goods (once per `order_id`), then
 call `ConfirmOrder`, as the spec's flow has it. If `ConfirmOrder` fails, check

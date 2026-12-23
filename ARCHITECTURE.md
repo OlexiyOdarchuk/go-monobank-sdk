@@ -377,9 +377,9 @@ process, so several replicas or a restart need a store of the caller's. `NoDedup
 deduplication off; together with a deduper it is `ErrDedupConflict`.
 
 Unless `NoDedup` is set, deliveries with the same dedup key are serialized within the
-process (`internal/keylock`): a repeat that arrives while the first is still in the caller's
-function waits and then finds the event recorded. If its request ends while it waits,
-it is answered 503, so monobank delivers it again. This does not cover several
+process (`internal/keylock`): a repeat that arrives while the first is still in the
+caller's function waits and then finds the event recorded. If its request ends while it
+waits, it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
 (`ClaimDeduper`): checking and recording are one atomic `Claim` in the shared store,
 which answers acquired, done or busy. Busy is answered 503 without the caller's function;
@@ -429,9 +429,9 @@ sealed by a third method whose parameter type is in `internal/relayseal`, so not
 outside the module implements it; unsealing later breaks nobody, sealing later would. The
 handler calls `Forward` after the signature and the age check (`MaxEventAge`, 24 h with a
 relay), after the id is claimed (unless `NoDedup` is set) and before the caller's
-function; an error from it releases the claim and is answered 500 (503 while stopping), so the bank
-delivers the event again. A signed body `Parse` refuses is given to `Forward` too and then
-to `OnUnparsed`. `Forward` never waits for a target: it reads client-info (the
+function; an error from it releases the claim and is answered 500 (503 while stopping), so
+the bank delivers the event again. A signed body `Parse` refuses is given to `Forward` too
+and then to `OnUnparsed`. `Forward` never waits for a target: it reads client-info (the
 account rule) until 3 s after the delivery arrived at most, checks its own record of
 relayed events (`relay|<data.account>|<statementItem.id>`, as monobank-rs keys it;
 monobank support (December 2026) said a transaction id is unique across the client's
