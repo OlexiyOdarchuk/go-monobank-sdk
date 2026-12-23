@@ -187,9 +187,10 @@ wait between their own requests, because the bank allows one statement call a mi
 ## Webhooks and callbacks
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
-they send it (`internal/webhookurl`): an empty one is sent as is, any other has to be
-https, or http on loopback, without userinfo or a fragment. A refusal is a sentinel error
-whose text does not contain the address, because its path may hold a secret.
+they send it (`internal/webhookurl`): it has to be https, or http on loopback, without
+userinfo or a fragment. An empty one is refused too, because to the bank it means "remove
+the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text
+does not contain the address, because its path may hold a secret.
 
 `business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but
 stricter, as corp-api asks: both are required and https only, loopback included. It also

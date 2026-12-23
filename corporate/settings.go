@@ -8,15 +8,16 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
-// ErrInvalidWebHook is returned by [Client.SetWebHook] when a non-empty
-// address cannot be parsed, is not an absolute http(s) URL with a host,
-// or contains userinfo or a fragment. The error text does not contain
-// the address.
+// ErrInvalidWebHook is returned by [Client.SetWebHook] when the address
+// is empty or blank, cannot be parsed, is not an absolute http(s) URL
+// with a host, or contains userinfo or a fragment. The error text does
+// not contain the address.
 var ErrInvalidWebHook = errors.New("corporate: invalid webhook address")
 
 // ErrInsecureWebHook is returned by [Client.SetWebHook] when the
@@ -102,14 +103,14 @@ type webhookRequest struct {
 // every client who granted s, f or j. Unlike a personal webhook (one
 // per user), a corporate webhook is one per service, and a new URI
 // replaces the previous one. The event carries an AccountID so you can
-// map it back to the client. An empty uri deletes the webhook, for all
-// of those clients at once.
+// map it back to the client.
 //
-// A non-empty uri must be https, or http on localhost or a loopback IP,
-// without userinfo or a fragment. Otherwise nothing is sent and the
-// error matches [ErrInsecureWebHook] (http on another host) or
-// [ErrInvalidWebHook]. Neither error contains the uri, whose path may
-// hold a secret.
+// uri must be https, or http on localhost or a loopback IP, without
+// userinfo or a fragment. Otherwise nothing is sent and the error matches
+// [ErrInsecureWebHook] (http on another host) or [ErrInvalidWebHook].
+// Neither error contains the uri, whose path may hold a secret. An empty
+// or blank uri is an [ErrInvalidWebHook] too: to the bank it means "remove
+// the webhook", which is [Client.DeleteWebHook].
 //
 // Per the spec the bank first sends the address a test POST without a
 // body, with a timeout of 5 s. The call fails if that request cannot be
@@ -119,9 +120,31 @@ type webhookRequest struct {
 // Like [Client.GetSettings], the call has no X-Request-Id.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1webhook/post
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
+	// To the bank an empty address means "remove the webhook", so an
+	// unset variable must not get that far.
+	if strings.TrimSpace(uri) == "" {
+		return fmt.Errorf("%w: it is empty (DeleteWebHook removes the webhook)", ErrInvalidWebHook)
+	}
 	if err := webhookurl.Check(uri, ErrInvalidWebHook, ErrInsecureWebHook); err != nil {
 		return err
 	}
+
+	return c.postWebHook(ctx, uri)
+}
+
+// DeleteWebHook removes the webhook of the service, for every client who
+// granted access at once. It sends the same request as
+// [Client.SetWebHook] with an empty webHookUrl, which the spec defines as
+// removal.
+//
+// Like [Client.GetSettings], the call has no X-Request-Id.
+// https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1webhook/post
+func (c *Client) DeleteWebHook(ctx context.Context) error {
+	return c.postWebHook(ctx, "")
+}
+
+// postWebHook sends uri as is; an empty one removes the webhook.
+func (c *Client) postWebHook(ctx context.Context, uri string) error {
 	body, err := json.Marshal(webhookRequest{WebHookURL: uri})
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)

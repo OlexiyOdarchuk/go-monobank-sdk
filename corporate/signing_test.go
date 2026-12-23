@@ -165,6 +165,7 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 			return err
 		}},
 		{"SetWebHook", "/personal/corp/webhook", "", "", func() error { return c.SetWebHook(ctx, "https://example.com/hook") }},
+		{"DeleteWebHook", "/personal/corp/webhook", "", "", func() error { return c.DeleteWebHook(ctx) }},
 		{"Register", "/personal/auth/registration", "", "", func() error {
 			_, err := c.Register(ctx, validRegistration())
 

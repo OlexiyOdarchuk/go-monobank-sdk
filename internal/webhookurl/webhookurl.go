@@ -12,7 +12,8 @@ import (
 )
 
 // Check reports whether raw may be sent as a webhook address. An empty
-// raw passes. Otherwise raw must be an absolute https URL with a host
+// raw passes, as an optional callback address does; SetWebHook refuses it
+// itself. Otherwise raw must be an absolute https URL with a host
 // (http only on a loopback host), without userinfo and without a
 // fragment. A refusal wraps insecure for http on another host and
 // invalid for everything else.

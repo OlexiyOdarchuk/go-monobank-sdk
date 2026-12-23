@@ -34,6 +34,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -43,10 +44,10 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
-// ErrInvalidWebHook is returned by [Client.SetWebHook] when a non-empty
-// address cannot be parsed, is not an absolute http(s) URL with a host,
-// or contains userinfo or a fragment. The error text does not contain
-// the address.
+// ErrInvalidWebHook is returned by [Client.SetWebHook] when the address
+// is empty or blank, cannot be parsed, is not an absolute http(s) URL
+// with a host, or contains userinfo or a fragment. The error text does
+// not contain the address.
 var ErrInvalidWebHook = errors.New("personal: invalid webhook address")
 
 // ErrInsecureWebHook is returned by [Client.SetWebHook] when the
@@ -227,11 +228,12 @@ type webhookRequest struct {
 
 // SetWebHook subscribes the given URI to StatementItem events.
 //
-// A non-empty uri must be https, or http on localhost or a loopback IP,
-// without userinfo or a fragment. Otherwise nothing is sent and the
-// error matches [ErrInsecureWebHook] (http on another host) or
-// [ErrInvalidWebHook]. Neither error contains the uri, whose path may
-// hold a secret.
+// uri must be https, or http on localhost or a loopback IP, without
+// userinfo or a fragment. Otherwise nothing is sent and the error matches
+// [ErrInsecureWebHook] (http on another host) or [ErrInvalidWebHook].
+// Neither error contains the uri, whose path may hold a secret. An empty
+// or blank uri is an [ErrInvalidWebHook] too: to the bank it means "remove
+// the webhook", which is [Client.DeleteWebHook].
 //
 // Per the spec, Mono first sends a GET to the URI and the server must
 // answer "строго HTTP статус-кодом 200"; only then do POST events
@@ -245,14 +247,30 @@ type webhookRequest struct {
 // later events go to it. Support also said no test request is sent when
 // the personal address is set; a server that answers a GET with 200
 // anyway does no harm.
-//
-// Pass "" to switch the webhook off. The bank requires the webHookUrl
-// field even when its value is empty.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
+	// To the bank an empty address means "remove the webhook", so an
+	// unset variable must not get that far.
+	if strings.TrimSpace(uri) == "" {
+		return fmt.Errorf("%w: it is empty (DeleteWebHook removes the webhook)", ErrInvalidWebHook)
+	}
 	if err := webhookurl.Check(uri, ErrInvalidWebHook, ErrInsecureWebHook); err != nil {
 		return err
 	}
+
+	return c.postWebHook(ctx, uri)
+}
+
+// DeleteWebHook switches the webhook off. It sends the same request as
+// [Client.SetWebHook] with an empty webHookUrl, which the spec defines as
+// switching off; the field is required even then.
+// https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
+func (c *Client) DeleteWebHook(ctx context.Context) error {
+	return c.postWebHook(ctx, "")
+}
+
+// postWebHook sends uri as is; an empty one removes the webhook.
+func (c *Client) postWebHook(ctx context.Context, uri string) error {
 	body, err := json.Marshal(webhookRequest{WebHookURL: uri})
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
