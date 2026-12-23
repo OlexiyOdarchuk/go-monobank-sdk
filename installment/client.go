@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -510,6 +511,7 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set(HeaderStoreID, c.storeID)
 	req.Header.Set(HeaderSignature, c.Sign(body))
+	noretry.DisableReplay(req) // no idempotency key, so the transport must not repeat it
 	resp, err := c.h.Do(req)
 	if err != nil {
 		return fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
@@ -595,6 +597,7 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	req.Header.Set("Accept", "application/pdf")
 	req.Header.Set(HeaderStoreID, c.storeID)
 	req.Header.Set(HeaderSignature, c.Sign(body))
+	noretry.DisableReplay(req) // no idempotency key, so the transport must not repeat it
 	resp, err := c.h.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))

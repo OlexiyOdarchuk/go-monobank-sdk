@@ -35,6 +35,7 @@ func newRequest(t *testing.T, method, header, body string) *http.Request {
 	}
 	req, err := http.NewRequestWithContext(context.Background(), method, "http://example.test/x", rd)
 	require.NoError(t, err)
+	req.Method = method // NewRequest turns "" into GET
 	if header != "" {
 		req.Header.Set(header, "k1")
 	}
@@ -42,8 +43,8 @@ func newRequest(t *testing.T, method, header, body string) *http.Request {
 	return req
 }
 
-// A body-less GET, HEAD, OPTIONS or DELETE gets a body that is empty,
-// is not http.NoBody and cannot be reopened, whatever its headers: a
+// A body-less GET, HEAD, OPTIONS, DELETE, POST or PATCH gets a body that
+// is empty, is not http.NoBody and cannot be reopened, whatever its headers: a
 // RoundTripper of the caller's may add an Idempotency-Key later. A
 // request with a body keeps it and loses GetBody. Other body-less
 // methods are left as they are.
@@ -57,18 +58,19 @@ func TestDisableReplay(t *testing.T) {
 		wantKept   bool // the given body is still readable
 	}{
 		{name: "GET", method: http.MethodGet, wantSealed: true},
+		{name: "empty method, which is GET", method: "", wantSealed: true},
 		{name: "HEAD", method: http.MethodHead, wantSealed: true},
 		{name: "OPTIONS", method: http.MethodOptions, wantSealed: true},
 		{name: "DELETE", method: http.MethodDelete, wantSealed: true},
 		{name: "GET with Idempotency-Key", method: http.MethodGet, header: "Idempotency-Key", wantSealed: true},
 		{name: "DELETE with Idempotency-Key", method: http.MethodDelete, header: "Idempotency-Key", wantSealed: true},
-		// Not sealed: with no body they would go out with an empty
-		// chunked body instead of Content-Length: 0 (TRACE must have none).
-		{name: "POST", method: http.MethodPost},
+		{name: "POST", method: http.MethodPost, wantSealed: true},
+		{name: "PATCH", method: http.MethodPatch, wantSealed: true},
+		{name: "POST with Idempotency-Key", method: http.MethodPost, header: "Idempotency-Key", wantSealed: true},
+		// Not sealed: the SDK sends no body-less PUT, and TRACE must
+		// not carry a body.
 		{name: "PUT", method: http.MethodPut},
-		{name: "PATCH", method: http.MethodPatch},
 		{name: "TRACE", method: http.MethodTrace},
-		{name: "POST with Idempotency-Key", method: http.MethodPost, header: "Idempotency-Key"},
 		// A body stays; only GetBody goes, which is what makes the
 		// transport refuse to repeat the request.
 		{name: "POST with Idempotency-Key and a body", method: http.MethodPost, header: "Idempotency-Key",
