@@ -18,6 +18,7 @@ import (
 type recordFailure struct {
 	h       *Handler
 	request func() *http.Request
+	claims  *sharedClaims // the store of DedupClaim; nil with DedupContext
 	runs    atomic.Int32  // of OnEvent or OnUnparsed
 	reports atomic.Int32  // of the failed record
 	waiting chan struct{} // a delivery waits for another
@@ -70,6 +71,7 @@ func newRecordFailures(t *testing.T, onRecordError func(f *recordFailure)) map[s
 				},
 			}
 			set(&opts)
+			f.claims, _ = opts.DedupClaim.(*sharedClaims)
 			h, err := NewHandler(context.Background(), opts)
 			require.NoError(t, err)
 			h.inflight.OnWait = func(string) { f.waiting <- struct{}{} }
@@ -101,7 +103,8 @@ func (f *recordFailure) serve() <-chan int {
 }
 
 // The key of an event that was processed but not recorded is remembered
-// before OnError runs, so an OnError that panics does not lose it.
+// before OnError runs, so an OnError that panics does not lose it. Its
+// claim stays held in the store: other replicas do not get it.
 func TestHandler_onErrorPanicKeepsTheKey(t *testing.T) {
 	for name, f := range newRecordFailures(t, func(*recordFailure) { panic("OnError failed") }) {
 		t.Run(name, func(t *testing.T) {
@@ -110,6 +113,13 @@ func TestHandler_onErrorPanicKeepsTheKey(t *testing.T) {
 			assert.Equal(t, int32(1), f.runs.Load(), "the repeat ran the callback")
 			assert.Equal(t, int32(1), f.reports.Load())
 			assert.Equal(t, 0, f.h.inflight.Len())
+			if f.claims != nil {
+				assert.Equal(t, 0, f.claims.releases, "the claim was released")
+				assert.Len(t, f.claims.state, 1)
+				for _, st := range f.claims.state {
+					assert.Equal(t, ClaimBusy, st)
+				}
+			}
 		})
 	}
 }

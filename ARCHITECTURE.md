@@ -363,8 +363,10 @@ A deduper whose store can fail (`DedupContext`) fails closed: an error from its 
 answered with 500 without calling the caller's function, because a later redelivery is
 better than a second payment. An error when recording after the function succeeded is
 still answered with 200; the handler remembers the key in memory and then reports the
-error to `OnError`, so this process does not run the function for it again, even when
-`OnError` panics, while other processes and a restarted one only see the store.
+error to `OnError`, so this process does not run the function for it again, while other
+processes and a restarted one only see the store. When `OnError` panics, the panic goes on
+as a panic of the handler and that delivery gets no 200, but the key is already remembered,
+so a repeat to this process is answered 200 without the function.
 
 `webhook/relay` holds the filter of the webhook relay protocol `relay/1`, which
 monobank-rs implements too; both must select the same events. It reads filter JSON token by token
