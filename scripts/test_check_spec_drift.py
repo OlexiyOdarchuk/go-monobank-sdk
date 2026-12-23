@@ -417,6 +417,99 @@ ACQUIRING_SELECTOR = ("Acquiring", "/api/merchant/invoice/create")
 MONOBANK_SELECTOR = ("Monobank open API", "/bank/currency")
 
 
+class SourceEndTest(unittest.TestCase):
+    """_source_end(): where the bracket that opens at text[start] closes."""
+
+    def check(self, text: str, end: int | None = None, start: int = 0):
+        """The bracket at text[start] closes at end; None means at the very end of the text."""
+        self.assertEqual(drift._source_end(text, start), len(text) if end is None else end, text)
+
+    def test_the_end_is_the_index_after_the_closing_bracket(self):
+        self.check("{a:[1,(2)],b:{}}x", 16)
+        self.check("[{}]", 4)
+        self.check("({})", 4)
+        self.check("x{y}z", 4, start=1)
+
+    def test_a_bracket_that_never_closes_ends_at_the_end_of_the_text(self):
+        for text in ("{", "{a:[1", "{a:", "{a:(}"):
+            with self.subTest(text=text):
+                self.check(text)
+
+    def test_brackets_in_strings_do_not_count(self):
+        self.check('{a:"}",b:\'}\',c:"\\"}"}')
+        self.check("{a:'\\'}'}")
+        self.check('{a:"{{{"}')
+
+    def test_template_literals(self):
+        self.check("{a:`}`}")
+        self.check("{a:`\\`}`}")
+        self.check("{a:`$}`}")
+        self.check("{a:`${1}`}")
+        self.check("{a:`${{b:1}.b}x`,c:2}")
+
+    def test_a_template_in_a_substitution_of_a_template(self):
+        # The inner template closes with the second backtick, not the first
+        # one after `${`; the brackets between belong to the code of the
+        # substitution.
+        self.check("{a:`${f(`}`)}`}")
+        self.check("{a:`x${`${`}`}`}y`}")
+        self.check("{a:`${`}`}`,b:1}")
+        self.check("{a:`${'`'}`}")
+        self.check('{a:`${"`"}`,b:`}`}')
+        self.check("{a:`${/* ` */ 1}`}")
+        self.check("{a:`${ // `\n1}`}")
+
+    def test_a_template_with_several_substitutions(self):
+        self.check("{a:`${1}${f(`}`)}`}")
+        self.check("{a:`x${1}y${2}z`,b:{c:2}}")
+
+    def test_brackets_of_a_substitution_are_counted_in_it(self):
+        # The `}` that ends `{b:1}` is code of the substitution, not its end:
+        # the template after it, with a `}` in it, is still inside.
+        self.check("{a:`${{b:1}.b+`}`}`,c:1}")
+        self.check("{a:`${[1].map(x=>(x))}`,b:[2]}")
+
+    def test_a_substitution_that_never_closes_ends_at_the_end_of_the_text(self):
+        self.check("{a:`${ f(")
+        self.check("{a:`${ f(`}`)")
+
+    def test_deeply_nested_substitutions_are_not_a_crash(self):
+        depth = 20000
+        self.check("{a:" + "`${" * depth + "1" + "}`" * depth + "}")
+        self.check("{a:" + "`${" * depth)
+
+    def test_a_block_comment_hides_its_brackets(self):
+        self.check("{/* } */a:1}")
+        self.check("{/** } **/a:1}")
+        self.check("{/* ` */a:1}")
+
+    def test_a_block_comment_that_never_closes_ends_at_the_end_of_the_text(self):
+        self.check("{/* never closed }")
+        self.check("{/*")
+        self.check("{a:1}/* closed after the bracket", 5)
+
+    def test_a_block_comment_does_not_close_on_its_own_slash(self):
+        # `/*/` is a comment that has only started: its `*` is not the one
+        # of a closing `*/`.
+        self.check("{/*/ } */}")
+        self.check("{/*/ */}")
+
+    def test_a_line_comment_hides_its_brackets_up_to_the_line_break(self):
+        self.check("{// }\n}")
+        self.check("{// }\r\n}")
+        self.check("{// `\n}")
+
+    def test_a_line_comment_that_never_ends_runs_to_the_end_of_the_text(self):
+        self.check("{// never ended }")
+        self.check("{//")
+        self.check("{a:1}// no line break", 5)
+
+    def test_a_slash_that_starts_no_comment_is_code(self):
+        self.check("{a:4/2,b:6/ 3}")
+        # The slash that closes a comment is not the start of the next one.
+        self.check("{a:4/*c*//2}x", 12)
+
+
 class BundleSpecTest(unittest.TestCase):
     """bundle_spec(): pick one spec out of the text of openapi-data-*.js."""
 
@@ -555,6 +648,94 @@ class BundleSpecTest(unittest.TestCase):
         files = ["var u={a:compute()," + acquiring_js()]
         with self.assertRaisesRegex(ValueError, "mentions"):
             drift.bundle_spec(files, *ACQUIRING_SELECTOR)
+
+    def test_a_template_in_a_substitution_does_not_cut_the_literal_short(self):
+        # The `}` inside the inner template is text. If it closed the literal,
+        # the title after it would be out of reach and the copy skipped.
+        literal = 'u={a:compute(),t:`${f(`}`)}`,info:{title:"Acquiring"}}'
+        with self.assertRaisesRegex(ValueError, "mentions"):
+            drift.bundle_spec([bundle_js("5e3", acquiring_js(), literal)], *ACQUIRING_SELECTOR)
+
+    def test_a_comment_that_never_ends_hides_the_rest_of_the_file(self):
+        # What the comment covers is part of the literal as far as anyone can
+        # tell, so a mention in it counts.
+        for opening in ("/*", "//"):
+            literal = 'u={a:compute(),' + opening + ' info:{title:"Acquiring"}}'
+            with self.subTest(opening=opening), self.assertRaisesRegex(ValueError, "mentions"):
+                drift.bundle_spec(["var " + acquiring_js() + "," + literal], *ACQUIRING_SELECTOR)
+
+    def test_a_block_comment_opened_with_a_slash_star_slash_is_not_closed_by_it(self):
+        literal = 'u={a:compute(),/*/ } */info:{title:"Acquiring"}}'
+        with self.assertRaisesRegex(ValueError, "mentions"):
+            drift.bundle_spec([bundle_js("5e3", acquiring_js(), literal)], *ACQUIRING_SELECTOR)
+
+    def test_the_scan_resumes_after_the_start_of_an_unreadable_literal(self):
+        # A spec assigned inside a literal that cannot be read is found. The
+        # title and the path are written with escapes, which the mention rule
+        # does not see (documented), so the outer literal is not an error.
+        inner = (acquiring_js().replace('"Acquiring"', '"\\u0041cquiring"')
+                 .replace('"/api/merchant/invoice/create"', '"/api/merchant/invoice/\\u0063reate"'))
+        self.assertNotIn('"Acquiring"', inner)
+        outer = "u={a:compute(),s:" + inner + "}"
+        self.assertEqual(drift.bundle_spec(["var " + outer], *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def unreadable_literals(self, count: int) -> list[str]:
+        return [f"u{i}={{a:compute()}}" for i in range(count)]
+
+    def test_up_to_the_cap_of_unreadable_literals_are_skipped(self):
+        files = [bundle_js("5e3", acquiring_js(), *self.unreadable_literals(drift.MAX_UNREADABLE))]
+        self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_more_unreadable_literals_than_the_cap_are_an_error(self):
+        cap, many = drift.MAX_UNREADABLE, self.unreadable_literals(drift.MAX_UNREADABLE + 1)
+        half = self.unreadable_literals(cap // 2 + 1)
+        for name, files in {
+            "after the spec": [bundle_js("5e3", acquiring_js(), *many)],
+            "before the spec": [bundle_js("5e3", *many, acquiring_js())],
+            "in no spec's file": [bundle_js(), "var " + ",".join(many)],
+            "in two files": [bundle_js("5e3", acquiring_js(), *half), "var " + ",".join(half)],
+        }.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, rf"more than {cap} object literals"):
+                drift.bundle_spec(files, *ACQUIRING_SELECTOR)
+
+    def test_the_header_names_the_cap(self):
+        self.assertIn(f"MAX_UNREADABLE ({drift.MAX_UNREADABLE})", drift.__doc__)
+        self.assertTrue(100 <= drift.MAX_UNREADABLE <= 1000, "a few hundred")
+
+    def test_the_work_on_unreadable_literals_is_bounded_by_the_cap(self):
+        # Every literal that cannot be read and never closes is measured to the
+        # end of the file; without the cap that is the number of them times
+        # the size of the file.
+        cap = drift.MAX_UNREADABLE
+        hostile = "var " + "a={x:y," * (cap * 3) + "z" * 2000
+        with (mock.patch.object(drift, "_source_end", wraps=drift._source_end) as measured,
+              self.assertRaisesRegex(ValueError, "more than")):
+            drift.bundle_spec([hostile], *ACQUIRING_SELECTOR)
+        self.assertLessEqual(measured.call_count, cap)
+
+    # The reader has limits that leave a newer copy unseen, so an older
+    # readable copy is returned. They are listed in the header of the script;
+    # these tests pin what the header says.
+    def test_documented_limit_a_bracket_in_a_regular_expression_counts(self):
+        literal = 'u={a:compute(),r:/[}]/,info:{title:"Acquiring"}}'
+        files = [bundle_js("5e3", acquiring_js(), literal)]
+        self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_documented_limit_a_spec_split_across_variables_is_not_seen(self):
+        literal = 'x={openapi:"3.0.3",info:I,paths:Q}'
+        files = [bundle_js("5e3", acquiring_js(), literal)]
+        self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
+
+    def test_documented_limit_spellings_the_mention_rule_does_not_see(self):
+        for name, title, path in (
+            ("escapes", r'"\u0041cquiring"', r'"/api/merchant/invoice/\u0063reate"'),
+            ("pieces", '"Acqui"+"ring"', '"/api/merchant/invoice/"+"create"'),
+            ("a space inside the quotes", '"Acquiring "', '"/api/merchant/invoice/create "'),
+        ):
+            literal = "x={a:compute(),info:{title:" + title + "},paths:{" + path + ":{}}}"
+            with self.subTest(name):
+                files = [bundle_js("5e3", acquiring_js(), literal)]
+                self.assertEqual(drift.bundle_spec(files, *ACQUIRING_SELECTOR), ACQUIRING_SPEC)
 
     def test_the_scan_does_not_resume_inside_a_literal_it_read(self):
         # A string of a readable literal that looks like a spec assignment is
