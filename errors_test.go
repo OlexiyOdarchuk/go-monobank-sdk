@@ -74,6 +74,8 @@ func TestParseErrorBody_errorCodeTypes(t *testing.T) {
 		{"description null keeps the code", `{"errorDescription":null,"errorCode":"X"}`, "", "X"},
 		{"later value of another type clears the code", `{"errorCode":"A","errorCode":[1],"errorDescription":"bad"}`, "bad", ""},
 		{"later string replaces the code", `{"errorCode":[1],"errorCode":"A","errorDescription":"bad"}`, "bad", "A"},
+		{"null after a string clears the code", `{"errorCode":"A","errorCode":null,"errorDescription":"bad"}`, "bad", ""},
+		{"string after null sets the code", `{"errorCode":null,"errorCode":"A","errorDescription":"bad"}`, "bad", "A"},
 		{"field names in another case", `{"ERRORDESCRIPTION":"bad","ERRORCODE":1001}`, "bad", "1001"},
 		{"neither field", `{"traceId":"abc"}`, "", ""},
 		{"description in a string with a quote and a number-like text", `{"errorDescription":"code 1001 \"x\"","errorCode":7}`, `code 1001 "x"`, "7"},

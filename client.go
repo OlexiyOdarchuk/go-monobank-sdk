@@ -167,7 +167,9 @@ type errorCodeText string
 // written with. null, an object, an array and a boolean are no code, so
 // they leave the value empty. It never fails, so the other fields of the
 // body are still read; encoding/json calls it for each occurrence of a
-// repeated key, so the last one decides, as it does for a string field.
+// repeated key and each call replaces the value, so the last occurrence
+// decides. That holds for null too, which leaves a plain string field as
+// it was but empties this one.
 func (c *errorCodeText) UnmarshalJSON(data []byte) error {
 	*c = ""
 	if len(data) == 0 {
