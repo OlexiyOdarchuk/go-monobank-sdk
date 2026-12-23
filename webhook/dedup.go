@@ -25,6 +25,10 @@ import (
 // LRU and is safe for concurrent use. Plug in your own
 // implementation (Redis, SQLite etc.) through this interface — handy
 // when state must be shared across service replicas.
+//
+// Has and Add must not panic: the handler does not recover from a panic
+// in them, and a key whose Add panicked can be handled again by a
+// repeated delivery. Use [ContextDeduper] for a store that can fail.
 type Deduper interface {
 	// Has reports whether id was recorded by a previous Add.
 	Has(id string) bool
@@ -40,6 +44,10 @@ type Deduper interface {
 //
 // See [Options.DedupContext] for how the handler answers when Has or
 // Add fails.
+//
+// Report a failure by returning an error, not by panicking: the handler
+// does not recover from a panic in Has or Add, and a key whose Add
+// panicked can be handled again by a repeated delivery.
 type ContextDeduper interface {
 	// Has reports whether key was recorded by a previous Add.
 	Has(ctx context.Context, key string) (bool, error)
@@ -98,6 +106,12 @@ const (
 //
 // See [Options.DedupClaim] for how the handler answers when a call
 // fails.
+//
+// Report a failure by returning an error, not by panicking: the handler
+// does not recover from a panic in Claim, Complete or Release. An id
+// whose Complete or Release panicked can stay held until the lease ends,
+// with 503 for repeated deliveries; after that a repeated delivery can
+// run OnEvent again, even if it had succeeded.
 type ClaimDeduper interface {
 	// Claim acquires id, or reports that it is done or held by
 	// someone else.
