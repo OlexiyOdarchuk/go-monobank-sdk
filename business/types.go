@@ -257,6 +257,26 @@ const (
 	// [Client.SearchSalaryRegistryRecipients] returns when the registry
 	// has not been handed over to the bank for processing yet.
 	ErrCodeRegistryNotProcessed = "REGISTRY_NOT_PROCESSED"
+
+	// ErrCodeValidationError is the errorCode of the 400 that
+	// [Client.SaveWebhook] and [Client.SearchSalaryRegistryRecipients]
+	// return when the bank finds a field of the request invalid. For the
+	// recipient search the spec lists a registry ID that is not a UUID, a
+	// tax ID that is not 10 digits and an unknown document type, and says
+	// the error description names the field. For SaveWebhook it gives a
+	// missing or empty field and a URL that does not use HTTPS as
+	// examples; the SDK refuses those itself with [ErrInvalidWebhook],
+	// before any request. Other services also use generic words like this
+	// one as error codes, so read it together with the call that returned
+	// it.
+	ErrCodeValidationError = "VALIDATION_ERROR"
+	// ErrCodeBadRequest is the errorCode of the 400 that
+	// [Client.SaveWebhook] and [Client.SearchSalaryRegistryRecipients]
+	// return when the request body is not valid JSON (the spec's error
+	// description is "Invalid request body"). Other services also use
+	// generic words like this one as error codes, so read it together with
+	// the call that returned it.
+	ErrCodeBadRequest = "BAD_REQUEST"
 )
 
 // CreateSalaryRegistryRequest is the body of POST /ext/v1/payments/salary/registries.

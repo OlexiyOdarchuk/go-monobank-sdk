@@ -47,6 +47,12 @@ var errCodeCases = []struct {
 		"RECIPIENT_NOT_FOUND", http.StatusNotFound, "SearchSalaryRegistryRecipients"},
 	{"RegistryNotProcessed", ErrCodeRegistryNotProcessed,
 		"REGISTRY_NOT_PROCESSED", http.StatusConflict, "SearchSalaryRegistryRecipients"},
+	// The two generic codes are printed by both operations; the table
+	// lists save-webhook, TestErrCode_genericCodesInBothOperations runs both.
+	{"ValidationError", ErrCodeValidationError,
+		"VALIDATION_ERROR", http.StatusBadRequest, "SaveWebhook"},
+	{"BadRequest", ErrCodeBadRequest,
+		"BAD_REQUEST", http.StatusBadRequest, "SaveWebhook"},
 }
 
 func TestErrCode_valuesMatchSpec(t *testing.T) {
@@ -110,5 +116,32 @@ func TestErrCode_matchesAPIError(t *testing.T) {
 			assert.Equal(t, tc.status, apiErr.StatusCode)
 			assert.Equal(t, tc.code, apiErr.ErrorCode)
 		})
+	}
+}
+
+// VALIDATION_ERROR and BAD_REQUEST are printed by two operations of the
+// spec (save-webhook, response 400; search-salary-registry-recipients,
+// its table of errors, 400), so each is checked through both calls.
+func TestErrCode_genericCodesInBothOperations(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		code    string
+		literal string
+	}{
+		{"ValidationError", ErrCodeValidationError, "VALIDATION_ERROR"},
+		{"BadRequest", ErrCodeBadRequest, "BAD_REQUEST"},
+	} {
+		for _, call := range []string{"SaveWebhook", "SearchSalaryRegistryRecipients"} {
+			t.Run(tc.name+"/"+call, func(t *testing.T) {
+				err := callByName(t, call, http.StatusBadRequest,
+					`{"errorCode":"`+tc.literal+`","errorDescription":"text"}`)
+				require.Error(t, err)
+				var apiErr *monobank.APIError
+				require.True(t, errors.As(err, &apiErr), "want *monobank.APIError, got %T", err)
+				assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+				assert.Equal(t, tc.code, apiErr.ErrorCode)
+				assert.Equal(t, tc.literal, apiErr.ErrorCode)
+			})
+		}
 	}
 }
