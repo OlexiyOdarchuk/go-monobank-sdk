@@ -124,7 +124,12 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // under way when the pause starts gets the bank's answer; if there is
 // none, its Retry-After is at least the time left. The pause counts as no
 // failed credential, and the relay still remembers the tokens the bank
-// accepted. The bank's answer itself is kept in memory for 60 s, for GET
+// accepted. A 503 BANK_UNAVAILABLE counts as no failed credential either,
+// and no limit per client address applies to it: the relay's calls to the
+// bank are bounded for the whole relay (one per 5 s about tokens it does
+// not remember, and none about a token while the bank's Retry-After holds
+// it back), and a request that may not ask yet gets its 503 without a
+// call. The bank's answer itself is kept in memory for 60 s, for GET
 // /personal/client-info.
 //
 // A value that cannot be a monobank token, longer than 128 bytes or with a

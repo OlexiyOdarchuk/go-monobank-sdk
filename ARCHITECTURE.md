@@ -461,7 +461,10 @@ the bank's edge sends it when it blocks an address: until the same wait has pass
 that needs the bank, also of a token remembered for 24 hours, gets 503 `BANK_UNAVAILABLE`
 with the time left in `Retry-After` and without a bank call. An answer still cached applies
 as usual. This pause is one value for the whole relay; it counts no failed credential and
-leaves the 24-hour memory as it is. Another such answer starts it again, and of two that
+leaves the 24-hour memory as it is. A `503 BANK_UNAVAILABLE` of any kind counts as no
+failed credential and has no limit per client address, as in monobank-rs: what bounds the
+bank calls is the relay-wide interval and the answers kept, not the caller's address. A
+limit per address can be added if this is seen to matter in practice. Another such answer starts it again, and of two that
 overlap the later end counts. A 403 with no body refuses. Request bodies are
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
