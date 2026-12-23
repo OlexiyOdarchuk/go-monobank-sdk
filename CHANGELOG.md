@@ -1747,6 +1747,12 @@
   5xx, і кожна спроба бере з лімітера один токен. Так було з v1.3.0, а godoc
   `WithRateLimiter`, `ARCHITECTURE.md` і тест `TestWithRateLimiter_CalledPerRetryAttempt`
   це вже казали. Запис v1.1.0 нижче описує поведінку того часу. Поведінка не змінилася.
+- **`acquiring.WithCMS`: заголовки `X-Cms` і `X-Cms-Version` надсилаються й на
+  `invoice/sync-payment` (#378).** Специфікація (v2412) називає їх на чотирьох операціях:
+  `invoice/create`, `invoice/payment-direct`, `wallet/payment` і `invoice/sync-payment`.
+  SDK додавав їх лише на перші три, тож `SyncPayment` не називав CMS-модуль. Тепер
+  `SyncPayment` надсилає їх, коли задано `WithCMS`; на решту шляхів заголовки, як і раніше,
+  не додаються. Нових експортованих імен немає.
 
 ## [2.3.0] — 2026-11-16
 
