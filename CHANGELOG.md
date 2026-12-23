@@ -9,6 +9,16 @@
 
 ### Added
 
+- **`business`: константи для кодів помилок зі специфікації corp-api (#318).**
+  `ErrCodeWebhookTokenUnauthorized`, `ErrCodeWebhookTokenInvalidResponse`,
+  `ErrCodeWebhookTokenUnreachable` (їх повертає `SaveWebhook`),
+  `ErrCodeRegistryIdentifierRequired`, `ErrCodeRecipientIdentifierRequired`,
+  `ErrCodeIncorrectRecipientIdentifiers`, `ErrCodeIncompleteDocument`,
+  `ErrCodeRegistryNotFound`, `ErrCodeRecipientNotFound` і `ErrCodeRegistryNotProcessed`
+  (їх повертає `SearchSalaryRegistryRecipients`) порівнюються з `APIError.ErrorCode`,
+  як `ErrCodeSalaryAdditionalPurposeNotSupported`. Документація `SaveWebhook`
+  називає свої коди `WEBHOOK_TOKEN_*`.
+
 - **`webhook/relay`: реєстрація цілей через HTTP API (#183).** Клієнт SDK з базовою
   адресою relay і relay-ключем ставить, читає й прибирає свій вебхук, як у банку:
   `POST /personal/webhook` (з необов'язковим `filter`) і `GET /personal/client-info`.
