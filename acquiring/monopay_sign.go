@@ -135,11 +135,13 @@ func SignMonoPayOrder(key *ecdsa.PrivateKey, requestID string, payload []byte) (
 // `openssl ecparam -name prime256v1 -genkey` writes before the key does
 // no harm.
 //
-// Both forms can carry the public key next to the private one. If it is
-// there, it has to be the public key of this private key, as an
+// Both forms can carry the public key next to the private one, in the
+// publicKey field of the SEC 1 structure, which PKCS#8 also wraps. If it
+// is there, it has to be the public key of this private key, as an
 // uncompressed or compressed point; otherwise the key is refused, because
 // its signatures would not verify against that public key once it is
-// registered with the bank. A key without a public key is accepted.
+// registered with the bank. A key without a public key is accepted. The
+// separate public key field of PKCS#8 version 2 (RFC 5958) is not read.
 //
 // The error matches [ErrInvalidMonoPayKey].
 //
