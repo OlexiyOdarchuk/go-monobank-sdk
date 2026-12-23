@@ -47,16 +47,32 @@ jobs:
         # `go test ./...` already compiles them — keeps the signal obvious
         # and fast-fails before the (slower) test run.
         run: go build ./examples/...
-      - run: go test -race -coverprofile=coverage.txt ./...
+      # -coverpkg=./... counts a package's lines when a test in another
+      # package runs them, not only when its own tests do. Without it,
+      # code that is exercised through the public packages (internal/undoc,
+      # for one) shows as uncovered.
+      - run: go test -race -coverpkg=./... -coverprofile=coverage.txt ./...
       - name: test otelmonobank sub-module
         run: |
           cd otelmonobank
           go vet ./...
-          go test -race ./...
+          go test -race -coverpkg=./... -coverprofile=coverage.txt ./...
+      # One report per module, each with its own flag. disable_search keeps
+      # an upload from picking up another module's coverage.txt on its own.
       - if: matrix.go == '1.26.x'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.txt
+          disable_search: true
+          flags: root
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+      - if: matrix.go == '1.26.x'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: ./otelmonobank/coverage.txt
+          disable_search: true
+          flags: otelmonobank
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
@@ -80,7 +96,18 @@ jobs:
           cache: true
           cache-dependency-path: laravelmonobank/go.sum
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test -race -coverpkg=./... -coverprofile=coverage.txt ./...
+      # The job default is laravelmonobank/. Set the action's directory
+      # explicitly so that the path below, and the file paths the upload
+      # sends, are relative to the repository root as in the other jobs.
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          working-directory: ${{ github.workspace }}
+          files: laravelmonobank/coverage.txt
+          disable_search: true
+          flags: laravelmonobank
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
       - name: govulncheck
         # Allowed to fail, as the root module's govulncheck job is.
         continue-on-error: true
