@@ -409,7 +409,9 @@ SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank
 client-info with it, at most once per 5 s for the whole relay and without any
 `monobank.WithRateLimiter` from its `Options`, and caches the answer by the
 token's SHA-256; a token the bank accepted in the last 24 hours, remembered in memory by
-its SHA-256, at most 1024 of them, does not wait for the 5 s). Digests are compared in
+its SHA-256, at most 1024 of them, does not wait for the 5 s; a value that cannot be a
+monobank token, longer than 128 bytes or with a character outside
+`A-Z a-z 0-9 - _ . ~ + / =`, is refused without asking the bank). Digests are compared in
 constant time. Failed credentials are counted
 per client address before the credential is looked at, and an attempt counts while it is
 checked, so parallel attempts cannot pass the limit together. From a limited address only a
@@ -419,7 +421,7 @@ last failure, so a full table (10 000) forgets the oldest without a scan. The ad
 `RemoteAddr`, or from `X-Forwarded-For` only behind `TrustedProxies` (a hop may carry a
 port; a hop that is not an address is counted per proxy). The account check takes the
 expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
-account token while the two disagree; only the bank's 401 and 403 refuse a token, and
+account token while the two disagree; of the bank's answers only 401 and 403 refuse a token, and
 any other answer holds back checks of that token for the bank's `Retry-After` (5 s to
 5 minutes). A 403 with an HTML page (`Content-Type: text/html`), or with another body that
 is not JSON, is such an other answer, but it holds back the checks of every token, because
