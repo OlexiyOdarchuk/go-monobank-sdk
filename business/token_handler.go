@@ -176,8 +176,8 @@ func (o TokenHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f, v
 //
 // Unknown fields are ignored. The body of a refusal is {"error":"…"} with a
 // fixed text; details go only to OnError. SaveWebhook reports a 401 as the
-// error code WEBHOOK_TOKEN_UNAUTHORIZED and the other refusals as
-// WEBHOOK_TOKEN_UNREACHABLE.
+// error code [ErrCodeWebhookTokenUnauthorized] and the other refusals as
+// [ErrCodeWebhookTokenUnreachable].
 //
 // The handler starts no goroutines and sets no deadline for reading a
 // request, so set ReadHeaderTimeout and ReadTimeout of the http.Server.
