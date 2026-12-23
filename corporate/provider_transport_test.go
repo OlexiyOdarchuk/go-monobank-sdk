@@ -38,7 +38,10 @@ func TestRenameCancel_transportFollowsRetryRules(t *testing.T) {
 	}
 }
 
-// SignatureCancel is a marked DELETE; the same rule holds for it.
+// SignatureCancel is a marked DELETE; the same rule holds for it. A
+// marked DELETE has its empty body replaced so that net/http cannot
+// reopen it (noretry.DisableReplay), and over HTTP/2 that is an empty
+// DATA frame that ends the stream, not a header block that does.
 func TestSignatureCancel_transportFollowsRetryRules(t *testing.T) {
 	for faultName, fault := range h2test.Faults {
 		for _, unsafe := range []bool{false, true} {
@@ -52,7 +55,8 @@ func TestSignatureCancel_transportFollowsRetryRules(t *testing.T) {
 				err = c.SignatureCancel(context.Background(), "r-9")
 
 				require.Error(t, err)
-				assert.Equal(t, []string{""}, srv.Bodies())
+				require.NotErrorIs(t, err, context.Canceled, "the caller canceled nothing")
+				assert.Equal(t, []h2test.Request{{}}, srv.Requests())
 			})
 		}
 	}

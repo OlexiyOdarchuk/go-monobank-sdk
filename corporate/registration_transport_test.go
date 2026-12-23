@@ -31,7 +31,7 @@ func TestRegistrationCancel_transportFollowsRetryRules(t *testing.T) {
 
 				require.Error(t, err)
 				assert.Nil(t, out)
-				assert.Equal(t, []string{`{"pubkey":"UEVN"}`}, srv.Bodies())
+				assert.Equal(t, []h2test.Request{{Body: `{"pubkey":"UEVN"}`}}, srv.Requests())
 			})
 		}
 	}

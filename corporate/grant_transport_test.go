@@ -31,7 +31,7 @@ func TestRevokeGrant_transportFollowsRetryRules(t *testing.T) {
 
 				require.Error(t, err)
 				assert.Nil(t, out)
-				assert.Equal(t, []string{`{"requestId":"rq-1"}`}, srv.Bodies())
+				assert.Equal(t, []h2test.Request{{Body: `{"requestId":"rq-1"}`}}, srv.Requests())
 			})
 		}
 	}
