@@ -336,6 +336,52 @@ func TestAccountCheckKeepsTheResponseHook(t *testing.T) {
 	})
 }
 
+// blockingLimiter is an application's limiter with no request left: it
+// counts who asks, and lets nobody through.
+type blockingLimiter struct{ waits atomic.Int32 }
+
+func (l *blockingLimiter) Wait(ctx context.Context) error {
+	l.waits.Add(1)
+	<-ctx.Done()
+
+	return ctx.Err()
+}
+
+// The check neither waits for the application's limiter nor spends its
+// requests; the relay's own interval and the other options still hold.
+func TestAccountCheckDoesNotUseTheApplicationsLimiter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bank := &fakeBank{}
+		limiter := &blockingLimiter{}
+		var hosts []string
+		r, err := New(Options{AnyAccount: true, API: &APIOptions{
+			IngressURL: "https://relay.example/hook",
+			AccountCheck: &AccountCheck{ClientID: ownerID, Options: []monobank.Option{
+				monobank.WithRateLimiter(limiter),
+				monobank.WithBaseURL("https://bank.example"),
+				monobank.WithHTTPClient(&http.Client{Transport: bank}),
+				monobank.WithRequestHook(func(req *http.Request) { hosts = append(hosts, req.URL.Host) }),
+			}},
+		}})
+		require.NoError(t, err)
+		h := r.APIHandler()
+
+		start := time.Now()
+		require.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", ownerToken, "").Code)
+		assert.Zero(t, time.Since(start), "the check is not delayed")
+
+		rec := call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "")
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "5", rec.Header().Get("Retry-After"), "the relay's own interval")
+		assert.Equal(t, int32(1), bank.calls.Load())
+		time.Sleep(bankCheckInterval)
+		assert.Equal(t, http.StatusForbidden, call(t, h, http.MethodGet, "/relay/v1/whoami", otherToken, "").Code)
+
+		assert.Zero(t, limiter.waits.Load(), "the application's limiter is not asked")
+		assert.Equal(t, []string{"bank.example", "bank.example"}, hosts)
+	})
+}
+
 func TestClientInfoWithoutClientIDGives503(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32

@@ -130,7 +130,10 @@ type AccountCheck struct {
 	ClientID string
 	// Options configure the client that calls the bank: a base URL, an
 	// HTTP client. The relay sends each request once, without retries,
-	// and sets X-Token itself; an authorizer in Options is replaced.
+	// and sets X-Token itself; an authorizer in Options is replaced. A
+	// limiter set with monobank.WithRateLimiter is not used: the relay has
+	// its own limit of one check per 5 s, and a check neither waits for
+	// the application's requests nor takes from their number.
 	// Request and response hooks in Options see the value checked, in
 	// X-Token: keep them from logging it.
 	Options []monobank.Option
@@ -576,7 +579,8 @@ func newAccountCheck(c *AccountCheck, o *owner) (*accountCheck, error) {
 	if c.ClientID == "" && o == nil {
 		return nil, fmt.Errorf("%w: AccountCheck.ClientID is empty and there is no Options.Owner to read it", ErrInvalidAPIOptions)
 	}
-	opts := append(slices.Clone(c.Options), monobank.WithAuth(auth.Public{}))
+	// Both come last, so they replace what the application set.
+	opts := append(slices.Clone(c.Options), monobank.WithAuth(auth.Public{}), monobank.WithRateLimiter(noLimiter{}))
 
 	return &accountCheck{
 		clientID: c.ClientID,
@@ -585,6 +589,13 @@ func newAccountCheck(c *AccountCheck, o *owner) (*accountCheck, error) {
 		cache:    make(map[[sha256.Size]byte]cachedCheck),
 	}, nil
 }
+
+// noLimiter takes the place of the application's limiter, which no option
+// removes: [monobank.WithRateLimiter] ignores nil. The checks are limited
+// by accountCheck.reserve.
+type noLimiter struct{}
+
+func (noLimiter) Wait(context.Context) error { return nil }
 
 // check tells whether v is the account's token, and with profile gets the
 // bank's client-info with it. For checkUnavailable it also returns how
