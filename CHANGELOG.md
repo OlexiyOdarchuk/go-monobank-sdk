@@ -645,7 +645,8 @@
   `X-Key-Id` немає), `ErrBankPubKeyMissing`; ключ дає `BankKeyProvider`
   (`bank.Client` його реалізує).
 - **`corporate.Settings` (#164)** читає всі 16 полів профілю компанії, зокрема
-  контакти, статус заявки й запити на зміну прав та назви. У fmt і slog
+  контакти, статус заявки й запити на зміну прав та назви. `CanRename` —
+  `*bool`: `nil` означає, що банк прапорець не надіслав. У fmt і slog
   видно лише статус та дозволені права.
 - **`corporate.Client.AuthWithOptions` і `corporate.AuthOptions`** —
   запит доступу з правом `j` (банки): `AuthOptions.SendIDs` іде в тілі
