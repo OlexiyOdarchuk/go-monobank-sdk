@@ -867,12 +867,14 @@ func TestBankRefusalIsKeptForAMinute(t *testing.T) {
 // ownerReader is an Options.Owner that answers with id, or with err.
 type ownerReader struct {
 	id    string
+	delay time.Duration // before the answer
 	err   error
 	calls atomic.Int32
 }
 
 func (o *ownerReader) ClientInfo(context.Context) (*bank.ClientInfo, error) {
 	o.calls.Add(1)
+	time.Sleep(o.delay)
 	if o.err != nil {
 		return nil, o.err
 	}

@@ -118,10 +118,12 @@ func (c credential) manages() bool { return c.kind == credAdmin || c.kind == cre
 // Retry-After says, from 5 s to 5 minutes. After a 403 with a page it asks
 // about no token for that long: an answer still kept applies, and every
 // check that needs the bank, also of a token remembered from the last 24
-// hours, gets 503 at once, with the time left in Retry-After. That counts
-// as no failed credential, and the relay still remembers the tokens the
-// bank accepted. The bank's answer itself is kept in memory for 60 s, for
-// GET /personal/client-info.
+// hours, gets 503 at once, with the time left in Retry-After. A check
+// under way when the pause starts gets the bank's answer; if there is
+// none, its Retry-After is at least the time left. The pause counts as no
+// failed credential, and the relay still remembers the tokens the bank
+// accepted. The bank's answer itself is kept in memory for 60 s, for GET
+// /personal/client-info.
 //
 // [AccountCheck.LogValue] and [AccountCheck.Format] mask the ClientID.
 type AccountCheck struct {
@@ -628,7 +630,7 @@ func (c *accountCheck) check(ctx context.Context, v string, profile bool, report
 	}
 	want, ok := c.accountID(ctx, report)
 	if !ok {
-		return unavailable, bankCheckInterval
+		return unavailable, c.orPause(bankCheckInterval, time.Now())
 	}
 	if wait := c.reserve(digest, time.Now()); wait > 0 {
 		return unavailable, wait
@@ -637,21 +639,30 @@ func (c *accountCheck) check(ctx context.Context, v string, profile bool, report
 	var wait time.Duration
 	e.outcome, e.profile, wait = c.ask(ctx, v, want, report)
 	c.store(digest, e, wait, time.Now())
+	if e.outcome == checkUnavailable {
+		wait = c.orPause(wait, time.Now())
+	}
 
 	return e, wait
 }
 
 // pause holds back every bank call for wait after a block page that came
-// at now, and returns how long the pause still lasts: longer than wait
-// when a check made at the same time began one that ends later.
-func (c *accountCheck) pause(wait time.Duration, now time.Time) time.Duration {
+// at now. A pause already running that ends later stays.
+func (c *accountCheck) pause(wait time.Duration, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if until := now.Add(wait); until.After(c.pausedUntil) {
 		c.pausedUntil = until
 	}
+}
 
-	return c.pausedUntil.Sub(now)
+// orPause returns wait, or how long the pause still lasts when that is
+// longer: another token's check may have started one meanwhile.
+func (c *accountCheck) orPause(wait time.Duration, now time.Time) time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return max(wait, c.pausedUntil.Sub(now))
 }
 
 // cached returns the answer kept about a token, which applies during a
@@ -851,7 +862,7 @@ func (c *accountCheck) ask(ctx context.Context, v, want string, report func(erro
 		switch {
 		case page:
 			// Before the report, so that a slow OnError lets no check through.
-			wait = c.pause(wait, time.Now())
+			c.pause(wait, time.Now())
 			report(errors.New("relay: the bank could not check an account token: HTTP 403 with a page, not an answer of its API"))
 		case s == http.StatusUnauthorized || s == http.StatusForbidden:
 			return checkRefused, nil, 0
