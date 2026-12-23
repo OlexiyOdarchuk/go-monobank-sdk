@@ -435,10 +435,11 @@ func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *
 	err = h.dedup.Complete(rctx, key)
 	rcancel()
 	if err != nil {
-		h.reportError(fmt.Errorf("installment: dedup record: %w", err))
+		// The key is kept before the report, in case OnError panics.
 		if h.unrecorded != nil {
 			h.unrecorded.Add(key)
 		}
+		h.reportError(fmt.Errorf("installment: dedup record: %w", err))
 	}
 	w.WriteHeader(http.StatusOK)
 }

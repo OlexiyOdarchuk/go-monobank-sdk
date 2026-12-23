@@ -92,10 +92,11 @@ func (r SignatureCreateRequest) LogValue() slog.Value {
 // [SignatureCreateRequest.LogValue] gives slog.
 func (r SignatureCreateRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
-// LogValue implements [slog.LogValuer].
+// LogValue implements [slog.LogValuer]. The request identifier is
+// hidden; the documents are masked as in [Document.LogValue].
 func (r SignatureStatusResponse) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("requestId", r.RequestID),
+		slog.String("requestId", redact.Secret(r.RequestID)),
 		slog.Attr{Key: "documents", Value: documentsValue(r.Documents)},
 	)
 }
@@ -103,6 +104,19 @@ func (r SignatureStatusResponse) LogValue() slog.Value {
 // Format prints, for every verb, the masked view that
 // [SignatureStatusResponse.LogValue] gives slog.
 func (r SignatureStatusResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
+
+// LogValue implements [slog.LogValuer]. The request identifier is
+// hidden and the link keeps only its scheme and host.
+func (r SignatureCreateResponse) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("requestId", redact.Secret(r.RequestID)),
+		slog.String("deeplink", redact.URL(r.Deeplink)),
+	)
+}
+
+// Format prints, for every verb, the masked view that
+// [SignatureCreateResponse.LogValue] gives slog.
+func (r SignatureCreateResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. The contact person, phone and
 // e-mail are masked; the public key and the logo are logged as their

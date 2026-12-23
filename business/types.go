@@ -196,6 +196,58 @@ type SalaryRecipient struct {
 // [github.com/OlexiyOdarchuk/go-monobank-sdk/v2.APIError].ErrorCode.
 const ErrCodeSalaryAdditionalPurposeNotSupported = "SALARY_ADDITIONAL_PURPOSE_NOT_SUPPORTED"
 
+// Other errorCode values of the corp-api spec
+// (https://corp-api.monobank.ua/client-specification.yaml). Like
+// [ErrCodeSalaryAdditionalPurposeNotSupported], compare each with
+// [github.com/OlexiyOdarchuk/go-monobank-sdk/v2.APIError].ErrorCode. The
+// values are copied from the spec as printed.
+const (
+	// ErrCodeWebhookTokenUnauthorized is the errorCode of the 400 that
+	// [Client.SaveWebhook] returns when the company's token endpoint
+	// (TokenURL) answered 401 or 403. The previous settings stay in force.
+	ErrCodeWebhookTokenUnauthorized = "WEBHOOK_TOKEN_UNAUTHORIZED"
+	// ErrCodeWebhookTokenInvalidResponse is the errorCode of the 400 that
+	// [Client.SaveWebhook] returns when the token endpoint answered 2xx
+	// without an access_token. The previous settings stay in force.
+	ErrCodeWebhookTokenInvalidResponse = "WEBHOOK_TOKEN_INVALID_RESPONSE"
+	// ErrCodeWebhookTokenUnreachable is the errorCode of the 400 that
+	// [Client.SaveWebhook] returns when the token endpoint was
+	// unreachable, did not answer in time or returned another status.
+	// The previous settings stay in force.
+	ErrCodeWebhookTokenUnreachable = "WEBHOOK_TOKEN_UNREACHABLE"
+
+	// ErrCodeRegistryIdentifierRequired is the errorCode of the 400 that
+	// [Client.SearchSalaryRegistryRecipients] returns when the request has
+	// neither a registry ID nor a registry reference.
+	ErrCodeRegistryIdentifierRequired = "REGISTRY_IDENTIFIER_REQUIRED"
+	// ErrCodeRecipientIdentifierRequired is the errorCode of the 400 that
+	// [Client.SearchSalaryRegistryRecipients] returns when the request has
+	// no tax ID, no document type and no document number.
+	ErrCodeRecipientIdentifierRequired = "RECIPIENT_IDENTIFIER_REQUIRED"
+	// ErrCodeIncorrectRecipientIdentifiers is the errorCode of the 400
+	// that [Client.SearchSalaryRegistryRecipients] returns when the request
+	// has a tax ID together with any document field.
+	ErrCodeIncorrectRecipientIdentifiers = "INCORRECT_RECIPIENT_IDENTIFIERS"
+	// ErrCodeIncompleteDocument is the errorCode of the 400 that
+	// [Client.SearchSalaryRegistryRecipients] returns when the request has
+	// a document number without a document type, or the reverse.
+	ErrCodeIncompleteDocument = "INCOMPLETE_DOCUMENT"
+	// ErrCodeRegistryNotFound is the errorCode of the 404 that
+	// [Client.SearchSalaryRegistryRecipients] returns when the registry
+	// does not exist, belongs to another company or is deleted.
+	ErrCodeRegistryNotFound = "REGISTRY_NOT_FOUND"
+	// ErrCodeRecipientNotFound is the errorCode of the 404 that
+	// [Client.SearchSalaryRegistryRecipients] returns when the registry
+	// has no recipient with the given data. A row whose tax ID or document
+	// failed validation on upload is stored without it and cannot be
+	// found by it.
+	ErrCodeRecipientNotFound = "RECIPIENT_NOT_FOUND"
+	// ErrCodeRegistryNotProcessed is the errorCode of the 409 that
+	// [Client.SearchSalaryRegistryRecipients] returns when the registry
+	// has not been handed over to the bank for processing yet.
+	ErrCodeRegistryNotProcessed = "REGISTRY_NOT_PROCESSED"
+)
+
 // CreateSalaryRegistryRequest is the body of POST /ext/v1/payments/salary/registries.
 type CreateSalaryRegistryRequest struct {
 	RegistryName       string           `json:"registryName"`
