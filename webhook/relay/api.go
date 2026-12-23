@@ -205,8 +205,8 @@ func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 // and 404 for any /bank/* path, which a relay never serves: programs
 // fetch the bank's key from the bank. Another method on one of its paths,
 // HEAD and OPTIONS too, is 405 METHOD_NOT_ALLOWED with Allow. Without [Options.API] every path is
-// 404. Once [Relay.Shutdown] is called, every answer is 503
-// SHUTTING_DOWN.
+// 404. Once [Relay.Shutdown] is called, every answer except /bank/* is
+// 503 SHUTTING_DOWN.
 //
 // The client address, which the limit on failed credentials counts by,
 // is the request's RemoteAddr, or from X-Forwarded-For when RemoteAddr is

@@ -187,7 +187,8 @@
 // BAD_REQUEST, a bad scope 400 BAD_FILTER). A key's name is at most 256
 // bytes, and its expiresAt at most 253402300799 unix seconds, the end of
 // the year 9999. Every answer carries [ProtocolHeader]; an error is the
-// bank's {"errCode", "errText"}.
+// bank's {"errCode", "errText"}. The errText for an unknown field of a
+// body quotes the field's name, cut to 64 characters.
 //
 // Successful answers:
 //
@@ -216,7 +217,7 @@
 //	429  RATE_LIMITED        too many failed credentials; with Retry-After
 //	500  INTERNAL_ERROR      the state file could not be written; nothing changed
 //	503  BANK_UNAVAILABLE    the account token could not be checked now; with Retry-After
-//	503  SHUTTING_DOWN       Relay.Shutdown was called
+//	503  SHUTTING_DOWN       Relay.Shutdown was called; every path except /bank/*
 //
 // Keys are kept in [APIOptions.StateFile], replaced atomically and
 // written with mode 0600, or only in memory without one. Neither the API
