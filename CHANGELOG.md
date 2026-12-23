@@ -9,6 +9,15 @@
 
 ### Added
 
+- **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
+  приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
+  `MonoPaySignedOrder` з полями `signature`, `requestId` і `payloadBase64` для
+  `window.MonoPay.init`. Підписуються й кодуються ті самі байти, без змін.
+  `ParseMonoPayPrivateKey` читає ключ із PEM (SEC 1 або PKCS#8), зокрема з файлу
+  `openssl ecparam -genkey`, де перед ключем є блок `EC PARAMETERS`. Нові помилки:
+  `ErrInvalidMonoPayKey`, `ErrInvalidMonoPayPayload`, `ErrInvalidMonoPayRequestID`.
+  У логах і `fmt` підпис і замовлення приховано. На живому банку підпис не перевірено.
+
 - **`business.PreparePayment` перевіряє межі зі специфікації до надсилання (#299).**
   Поле поза межами дає нову помилку `business.ErrInvalidPaymentRequest` з назвою поля,
   запит не надсилається. У символах, не байтах: `destination` 6–420, `payCode` рівно 3,
@@ -196,6 +205,16 @@
   v2412 дозволяє в кожному елементі `checks[]` відповіді `FiscalChecks`. Поле необов'язкове:
   коли банк його не надсилає, воно порожнє. Раніше значення губилося під час розбору
   відповіді. Нове експортоване поле структури відповіді; наявну поведінку не змінює.
+- **`scripts/check-spec-drift.py` стежить за специфікаціями, вбудованими в JavaScript порталу
+  документації (#301).** Нові джерела: `acquiring-portal` (специфікація еквайрингу зі сторінки
+  `monobank.ua/api-docs/acquiring`, `v2412`; сторінка ReDoc, що лишається джерелом `acquiring`,
+  містить `v2410`) і `monobank` (розділ `monobank.ua/api-docs/monobank`, публічні курси).
+  Файл `openapi-data-<хеш>.js` міняє ім'я з кожним деплоєм, тому скрипт іде за посиланнями від
+  сторінки (`index`, `main`, `pages-api_docs`, `openapi-data`), шукає об'єкт за `info.title` і
+  шляхом, читає його як дані (код не виконується) і хешує канонічно. Цілі числа (`5e3`, `5000`,
+  `5000.0`) дають один відбиток. Якщо ланки чи об'єкта нема, джерело вважається нечитабельним.
+  Відбитки обох джерел додано до `testdata/spec-checksums.json`; наявні відбитки не змінено.
+  Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
 
@@ -936,6 +955,16 @@
   бути кілька на час заміни. Дедуплікація увімкнена, типово в пам'яті на 10 000 ключів; для
   спільного сховища є `DedupContext` і `DedupClaim`. Причини відмов: `ErrWebhookToken`,
   `ErrWebhookHeader`, `ErrWebhookVersion`, `ErrWebhookBadSignature`, `ErrWebhookStale`.
+- **`business.NewTokenHandler` (#296)**: готовий токен-ендпоінт (`TokenURL`) для платіжних
+  вебхуків corp-api. `TokenHandler` перевіряє `client_id` і `client_secret` банку та видає
+  токен на 10 хвилин, а його метод `Tokens` передається в `WebhookHandlerOptions.Tokens`.
+  Токени обчислюються з `TokenSecret`, а не зберігаються: вони чинні після перезапуску і в
+  усіх екземплярів із тим самим секретом. `TokenSecret` має бути не коротший за 32 байти; на
+  час заміни секрету в `TokenHandlerOptions.Credentials` (`TokenCredentials`) може бути
+  кілька пар; у логах, `fmt` і `json.Marshal` їхні поля замасковані.
+  Помилки: `ErrInvalidTokenHandler`, `ErrTokenRequest`, `ErrTokenCredentials`.
+- **`monobanktest.BusinessTokenRequest` (#296)** будує запит до токен-ендпоінта так, як його
+  надсилає банк.
 - **`monobanktest.BusinessWebhookSigner` (#276)** підписує тестові запити так, як платіжний
   вебхук corp-api.
 - **`business.Client.SaveWebhook(ctx, in)` (#164)** створює або замінює налаштування

@@ -23,7 +23,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `bank/` | Public rates and bank key; models and statement paging shared by personal and corporate. |
 | `personal/` | Personal Open API. |
 | `corporate/` | Corporate Open API, including monoKEP. |
-| `business/` | corp-api for legal entities, and the receiver of its payment webhooks (`NewWebhookHandler`). |
+| `business/` | corp-api for legal entities, the receiver of its payment webhooks (`NewWebhookHandler`) and the token endpoint they need (`NewTokenHandler`). |
 | `acquiring/` | Acquiring (`/api/merchant/*`), its webhook handler, polling, reconciliation. |
 | `installment/` | Покупка частинами and its callback verification. Has its own HTTP client. |
 | `openbanking/` | Open Banking (PSD2) over mTLS. |
@@ -33,7 +33,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `undocumented/` | Process-wide settings (`Configure`) and the `Report` type for undocumented API behaviour. No client or handler produces reports yet. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
-| `internal/` | Key cache (`keycache`), shared by the `webhook`, `acquiring` and `corporate` handlers. Per-key lock (`keylock`), used by those three, the `business` and `installment` handlers and `webhook/relay`. Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Access for `acquiring`'s own options to the root client (`acquiringopt`). Lenient reader of a webhook body for the relay, the age check and the payment of a corp-api webhook in `business` (`eventjson`); the type that seals `webhook.Relay` (`relayseal`). Reports of undocumented API behaviour, names and JSON types only (`undoc`). HTTP/2 server for tests (`h2test`). |
+| `internal/` | Key cache (`keycache`), shared by the `webhook`, `acquiring` and `corporate` handlers. Per-key lock (`keylock`), used by those three, the `business` and `installment` handlers and `webhook/relay`. Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Access for `acquiring`'s own options to the root client (`acquiringopt`). Lenient reader of a webhook body for the relay, the age check and the payment and the token request of a corp-api webhook in `business` (`eventjson`); the type that seals `webhook.Relay` (`relayseal`). Reports of undocumented API behaviour, names and JSON types only (`undoc`). HTTP/2 server for tests (`h2test`). |
 | `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
 | `laravelmonobank/` | Package for Laravel Go (`go.laravel.com`). **A separate Go module**, Go 1.27, not in `go.work`; test it from its directory with `GOWORK=off`. |
 | `examples/` | Runnable programs, part of the root module. |

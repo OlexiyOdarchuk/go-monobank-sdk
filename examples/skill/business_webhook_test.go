@@ -2,6 +2,7 @@ package skill_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
@@ -10,13 +11,17 @@ import (
 )
 
 func TestBusinessPaymentDelivery(t *testing.T) {
-	signer := monobanktest.NewBusinessWebhookSigner(t, "signing-secret", "access-token")
+	const login, tokenSecret = "client-id", "at-least-32-random-bytes-as-text"
+	tokens, err := business.NewTokenHandler(business.TokenHandlerOptions{
+		Credentials: []business.TokenCredentials{{Login: login, TokenSecret: tokenSecret}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	handler, err := business.NewWebhookHandler(business.WebhookHandlerOptions{
 		SigningSecrets: []string{"signing-secret"},
-		Tokens: func(context.Context) ([]string, error) {
-			return []string{"access-token"}, nil
-		},
+		Tokens:         tokens.Tokens,
 		OnEvent: func(_ context.Context, e *business.WebhookEvent) error {
 			// The webhook amount is a decimal in hryvnias; the statement has
 			// kopiykas. AmountMoney converts without a float.
@@ -40,6 +45,18 @@ func TestBusinessPaymentDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// The bank first asks the token endpoint for an access token.
+	rec := httptest.NewRecorder()
+	tokens.ServeHTTP(rec, monobanktest.BusinessTokenRequest(t, "/token", login, tokenSecret))
+	var issued struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &issued); err != nil || rec.Code != 200 {
+		t.Fatalf("token endpoint: status %d, %v", rec.Code, err)
+	}
+
+	signer := monobanktest.NewBusinessWebhookSigner(t, "signing-secret", issued.AccessToken)
 	body := []byte(`{"payment":{"id":"payment_123","time":1789043696,` +
 		`"amount":1500.00,"currencyCode":"UAH","reverse":false,"status":"DONE"}}`)
 	for range 2 {

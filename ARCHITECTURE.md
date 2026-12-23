@@ -198,6 +198,11 @@ bad bytes and register a different secret) and a `SigningSecret` equal to `Token
 Every local refusal matches `business.ErrInvalidWebhook` and names the field and the rule
 (for example `TokenURL: the scheme must be https`), never the value.
 
+In the other direction, `acquiring.SignMonoPayOrder` signs an order for the monopay button
+with the merchant's own P-256 key. It is a package function: it sends nothing and keeps no
+key. It takes the serialized order and signs and encodes those same bytes, so it refuses
+whitespace around the JSON rather than trim it.
+
 Each API signs differently, so each verifier lives with its API:
 
 - personal: ECDSA on secp256k1 against the bank's key, in `webhook` (the spec does not
@@ -271,12 +276,12 @@ godoc points to polling `OrderState` for a callback that did not arrive or faile
 `laravelmonobank` gives the route an in-memory deduper unless the application sets one.
 
 `business.WebhookHandler` receives the payment events of corp-api. The bank sends a bearer
-token, issued by the application's own token endpoint, and signs the `X-Bank-*` headers
-with the body. Who holds what:
+token, issued by the company's token endpoint (`business.TokenHandler` below, or the
+application's own), and signs the `X-Bank-*` headers with the body. Who holds what:
 
 | State | Owner | Limit |
 |---|---|---|
-| access tokens and their expiry | the application; `Tokens` is asked on every delivery | 3 s per call |
+| access tokens and their expiry | `Tokens`, asked on every delivery: `TokenHandler.Tokens` computes them, or the application stores them | 3 s per call |
 | signing secrets | the handler, a copy made by the constructor | - |
 | processed keys | the application's deduper, or the handler's `MemoryDeduper` | 10 000 keys |
 | processed keys the store failed to record | the handler | 1024 keys |
@@ -310,6 +315,23 @@ how long it repeats. Events are serialized by payment id, not by key, so `PENDIN
 `DONE` of one payment do not run at once. The context of the caller's function, `Complete`
 and `Release` are as described below for `webhook`: when the bank hangs up after 15 s, the
 function still finishes and is recorded.
+
+`business.TokenHandler` is that token endpoint. It holds only an immutable copy of the
+`Login` and `TokenSecret` pairs, behind a function value as above: no store, lock or
+goroutine. A token is HMAC-SHA256 with `TokenSecret` as the key over the label
+`monobank/business/token/1`, the number of the minute and `Login`, so every instance with the
+same secret computes the same tokens, also after a restart. `expires_in` is 600 s. `Tokens`
+returns, for each pair, the tokens of the current minute, the 11 before it and the next one:
+a token issued at any second of a minute lasts over its `expires_in` and at most 12 minutes,
+and an instance whose clock is up to a minute behind accepts it. Several pairs are for
+replacing the secret; a new number in the label is for a change of the rule.
+
+A request is read by `internal/eventjson`, which sees a repeated name and does not ignore the
+case of one. The answers are 405 (method), 413 and 408 (body, at most 64 KiB), 400 (not an
+object, or a field missing, empty, repeated or not a string) and 401 (unknown pair). The
+digests of both fields are compared with those of every pair in constant time, without an
+early exit. `Content-Type` refuses nothing, as in `WebhookHandler`. The constructor
+refuses a `TokenSecret` under 32 bytes.
 
 In the handlers that verify with the bank's public key (`webhook`, `acquiring` and
 `corporate`), a signature is answered 401 only after it failed against a key fetched after
