@@ -53,8 +53,9 @@ const (
 // "not successful". Any value not listed here is preserved verbatim.
 //
 // The spec lists no required fields for this response, so the status
-// may be absent and decode as an empty string. An empty value means the
-// status was not determined, not that the payment failed.
+// may be absent and decode as an empty string. The spec does not say
+// what an absent status means, so read an empty value as "not
+// determined": neither a success nor a failure.
 type T2PStatus string
 
 // Possible T2PStatus values.

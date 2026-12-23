@@ -121,7 +121,9 @@ type Adjustment struct {
 	// type their items as integers; the older ReDoc spec has no tax on
 	// discounts at all. []int mirrors basketOrder[].tax; if the bank
 	// actually expects objects, a non-empty Tax here may be rejected —
-	// leave it empty unless you have confirmed the format.
+	// leave it empty unless you have confirmed the format. The spec also
+	// makes this field mandatory for Вчасно.Каса, so with that cash
+	// register confirm the format with the bank.
 	Tax []int `json:"tax,omitempty"`
 }
 
@@ -494,12 +496,13 @@ type FinalizeRequest struct {
 	// Amount is the amount to capture, in minor units. The current spec
 	// (v2412, monobank.ua/api-docs) marks it required, so an explicit
 	// amount is the safe form. The older ReDoc page (v2410) makes it
-	// optional and describes a finalize without an amount as finalizing
-	// the whole hold. A zero Amount is still accepted and left off the
-	// wire: that is the existing documented behavior of this published
-	// v2 API, refusing it would break callers, and whether to refuse it
-	// is the maintainer's decision. A negative value is rejected with
-	// [ErrInvalidAmount] before sending. For a partial capture prefer
+	// optional but does not say what the bank does without it; this SDK
+	// has assumed that the whole hold is finalized. A zero Amount is
+	// still accepted by the SDK and left off the wire: that is the
+	// existing documented behavior of this published v2 API, refusing it
+	// would break callers, and whether to refuse it is the maintainer's
+	// decision. A negative value is rejected with [ErrInvalidAmount]
+	// before sending. For a partial capture prefer
 	// [Client.FinalizeInvoicePartial], which rejects zero too.
 	Amount int64        `json:"amount,omitempty"`
 	Items  []CancelItem `json:"items,omitempty"`
