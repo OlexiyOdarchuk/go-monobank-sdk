@@ -100,7 +100,10 @@ type APIError struct {
 	ErrorDescription string
 	// ErrorCode is the machine-readable errorCode field from the same
 	// JSON body, when present. Of the APIs on this error format only
-	// corp-api (package business) documents it.
+	// corp-api (package business) documents it, and its examples show
+	// strings. A number is kept as the text it was written with; a value
+	// of any other type leaves ErrorCode empty and does not affect
+	// ErrorDescription.
 	ErrorCode string
 	// Body is the response body, at most its first 64 KiB: a proxy or
 	// a captive portal in front of the API can answer with a page of
@@ -145,26 +148,69 @@ func (e *APIError) Is(target error) bool {
 	return false
 }
 
-// errorBody is the JSON shape of the error that Mono returns from the
-// personal, corporate and business APIs. Other sub-packages (acquiring
-// with errCode/errText, installment with message) have their own
-// formats and parse them themselves.
+// errorBody is the part of an error body that [APIError] keeps, as Mono
+// returns it from the personal, corporate and business APIs. Other
+// sub-packages (acquiring with errCode/errText, installment with
+// message) have their own formats and parse them themselves.
 type errorBody struct {
-	ErrorDescription string `json:"errorDescription"`
-	ErrorCode        string `json:"errorCode"`
+	ErrorDescription string
+	ErrorCode        string
+}
+
+// errorCodeText reads the errorCode of an error body as text, whatever
+// its JSON type. The APIs document a string, or no such field at all,
+// and an error body is not worth refusing for a code of another type: a
+// decoding error would also cost the caller the description beside it.
+type errorCodeText string
+
+// UnmarshalJSON keeps a string as it is and a number as the text it was
+// written with. null, an object, an array and a boolean are no code, so
+// they leave the value empty. It never fails, so the other fields of the
+// body are still read; encoding/json calls it for each occurrence of a
+// repeated key, so the last one decides, as it does for a string field.
+func (c *errorCodeText) UnmarshalJSON(data []byte) error {
+	*c = ""
+	if len(data) == 0 {
+		return nil
+	}
+	switch b := data[0]; {
+	case b == '"':
+		var s string
+		if json.Unmarshal(data, &s) == nil {
+			*c = errorCodeText(s)
+		}
+	case b == '-' || (b >= '0' && b <= '9'):
+		*c = errorCodeText(data)
+	}
+
+	return nil
 }
 
 // parseErrorBody extracts errorDescription and errorCode from a JSON
-// body. Both are "" if the body is not JSON or a field is missing.
+// body. Both are "" if the body is not a complete JSON object or a
+// field is missing. A field of an unexpected type is "" and does not
+// affect the other: errorCode is read by [errorCodeText], and for the
+// description encoding/json decodes the rest of the object after a type
+// mismatch, so that error is not a reason to drop the result.
 func parseErrorBody(body []byte) errorBody {
-	var e errorBody
 	if len(body) == 0 {
-		return e
-	}
-	if err := json.Unmarshal(body, &e); err != nil {
 		return errorBody{}
 	}
-	return e
+	var wire struct {
+		ErrorDescription string        `json:"errorDescription"`
+		ErrorCode        errorCodeText `json:"errorCode"`
+	}
+	if err := json.Unmarshal(body, &wire); err != nil {
+		// A body that is not valid JSON is rejected before anything is
+		// decoded. Only a type mismatch leaves a partial result worth
+		// keeping.
+		var typeErr *json.UnmarshalTypeError
+		if !errors.As(err, &typeErr) {
+			return errorBody{}
+		}
+	}
+
+	return errorBody{ErrorDescription: wire.ErrorDescription, ErrorCode: string(wire.ErrorCode)}
 }
 
 func truncate(b []byte, n int) string {
