@@ -97,9 +97,10 @@ const (
 // 503 until the lease ends.
 //
 // Report a failure by returning an error, not by panicking: the handler
-// does not recover from a panic in Claim, Complete or Release, and an id
-// whose Complete panicked is not marked done, so a repeated delivery can
-// run OnEvent again once the lease ends.
+// does not recover from a panic in Claim, Complete or Release. A key
+// whose Complete or Release panicked can stay held until the lease ends,
+// with 503 for repeated deliveries; after that a repeated delivery can
+// run OnEvent again, even if it had succeeded.
 type ClaimDeduper interface {
 	// Claim acquires key, or reports that it is done or held by someone
 	// else.
