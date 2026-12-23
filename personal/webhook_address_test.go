@@ -57,13 +57,15 @@ func TestSetWebHook_address(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
-			var sent []string
+			var sent []map[string]any
 			c := newTestClient(t, func(_ http.ResponseWriter, r *http.Request) {
-				var body webhookRequest
+				var body map[string]any
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 				mu.Lock()
 				defer mu.Unlock()
-				sent = append(sent, body.WebHookURL)
+				// Decoding into webhookRequest would treat an omitted URL
+				// and a request to unsubscribe as the same value.
+				sent = append(sent, body)
 			})
 
 			err := c.SetWebHook(context.Background(), tc.uri)
@@ -72,7 +74,7 @@ func TestSetWebHook_address(t *testing.T) {
 			defer mu.Unlock()
 			if tc.want == nil {
 				require.NoError(t, err)
-				assert.Equal(t, []string{tc.uri}, sent)
+				assert.Equal(t, []map[string]any{{"webHookUrl": tc.uri}}, sent)
 
 				return
 			}
