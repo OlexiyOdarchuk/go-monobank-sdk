@@ -9,18 +9,11 @@ import (
 )
 
 // StatementMaxRows is the maximum number of transactions a single
-// /personal/statement response contains. There is no offset cursor:
-// when a response comes back full, the older transactions of the
-// requested window were cut off and have to be fetched again with a
-// smaller `to`.
-//
-// The corporate spec documents the cap and the way around it: "Якщо у
-// відповіді рівно 500 транзакцій, можливо, є ще: повторіть запит,
-// змінивши to на час (time) найстарішої з отриманих транзакцій". It
-// also says not to rely on the order of the rows ("Не покладайтеся на
-// порядок елементів у відповіді — визначайте його за полем time"). The
-// personal spec (v250818) does not mention the cap; the corporate one
-// says the endpoint is the same for a personal token.
+// /personal/statement response contains. Both personal and corporate
+// specs say a full page may leave older rows out. Request the next
+// page with to set to the oldest timestamp returned and deduplicate
+// by transaction ID. The corporate spec warns that row order is
+// unspecified, so [DrainWindow] finds the oldest timestamp by value.
 const StatementMaxRows = 500
 
 // ErrStatementOverflow is matched by [errors.Is] when a statement
@@ -80,7 +73,10 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 // fetched, and stopping with an error is better than losing them
 // without one. For the same reason it returns an error when a response
 // has exactly StatementMaxRows rows and some are newer than to: the
-// server ignored to, and the cap may have cut the window.
+// server ignored to, and the cap may have cut the window. A row without
+// a time (a missing or null "time", which decodes as the zero time) is
+// an error for the same reason: its place in the window is unknown. The
+// rows of earlier pages were passed on before it.
 func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transaction) bool) (cont bool, err error) {
 	lo, hi := from.Unix(), to.Unix()
 	if hi < lo {
@@ -102,6 +98,17 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 		}
 		// A copy, so the fetcher's slice is not modified.
 		page = slices.Clone(page)
+		// A row without a time, absent or null on the wire, cannot be
+		// placed in the window: it would be skipped as older than from,
+		// and as the oldest row of a full page it would end the loop with
+		// rows of the window still unread. Before any row of this page is
+		// passed on; the text names the row, not what it holds.
+		for i := range page {
+			if page[i].Time.IsZero() {
+				return true, fmt.Errorf("bank: row %d of %d of the statement page for %d..%d has no time, so the rest of the window cannot be paged without losing rows",
+					i+1, len(page), reqFrom, hi)
+			}
+		}
 		sent := len(page)
 		// Before the page is counted: rows newer than hi say nothing
 		// about how much of the window is left.
