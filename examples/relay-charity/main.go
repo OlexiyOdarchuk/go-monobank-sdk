@@ -47,5 +47,5 @@ func main() {
 	if info.WebHookURL != hook {
 		log.Fatal("the relay has another webhook for this key")
 	}
-	fmt.Println("The ticket desk is registered. After the event, SetWebHook(ctx, \"\") removes it.")
+	fmt.Println("The ticket desk is registered. After the event, DeleteWebHook(ctx) removes it.")
 }

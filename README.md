@@ -266,6 +266,7 @@ func main() {
 ```
 
 Підписатись на URL — один раз: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
+Вимкнути вебхук: `DeleteWebHook(ctx)`; порожню адресу `SetWebHook` відхиляє.
 
 `webhook.Handler` сам:
 - завантажує ключ через `Keys.ServerKey` на першому POST, якому він
@@ -1021,7 +1022,7 @@ desk, err := r.IssueKey(ctx, relay.KeyRequest{
 підписи за ключем безпосередньо з банку.
 
 `SetWebHook` перевіряє HTTPS-адресу через GET (рівно 200 за 5 с).
-`ClientInfo` показує першу адресу ключа, `SetWebHook(ctx, "")` звільняє
+`ClientInfo` показує першу адресу ключа, `DeleteWebHook(ctx)` звільняє
 його слоти. За замовчуванням ключ має один слот. Через `/relay/v1/targets`
 можна переглянути цілі, змінити фільтр, призупинити чи видалити ціль.
 Фільтр діє разом з обмеженнями ключа. Зареєстрована ціль видаляється після

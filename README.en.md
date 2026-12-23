@@ -264,6 +264,7 @@ func main() {
 ```
 
 Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
+To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an empty URL.
 
 `webhook.Handler` automatically:
 - loads the public key via `Keys.ServerKey` on the first POST that needs
@@ -1035,7 +1036,7 @@ uses that host and key with `personal.New`. Fetch the signature verification
 key directly from the bank.
 
 `SetWebHook` checks an HTTPS URL by GET (exactly 200 within 5 seconds).
-`ClientInfo` returns the first URL and `SetWebHook(ctx, "")` clears the key's
+`ClientInfo` returns the first URL and `DeleteWebHook(ctx)` clears the key's
 slots. A key defaults to one slot. Use `/relay/v1/targets` to list, filter,
 pause or delete targets. Both the key scope and the target filter apply.
 A failed attempt after 24 hours of continuous failures removes a registered
