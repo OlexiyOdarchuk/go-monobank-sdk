@@ -1,6 +1,7 @@
 package openbanking
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -474,9 +475,70 @@ const CodeCurrencyMismatch = "CURRENCY_MISMATCH"
 // errorBody is the error envelope of this API. It is *not* the
 // {"errorDescription": ...} shape the rest of Mono uses, which is why
 // [monobank.APIError.ErrorDescription] stays empty here and
-// [Messages] parses the raw body instead.
+// [Messages] parses the raw body instead. The entries stay raw so that
+// each is read on its own by [messageOf]: one that is not an object is
+// skipped, and no entry is a reason to refuse the list.
 type errorBody struct {
-	APIClientMessages []ClientMessage `json:"apiClientMessages"`
+	APIClientMessages []json.RawMessage `json:"apiClientMessages"`
+}
+
+// clientMessageWire is the JSON shape of one [ClientMessage], with the
+// code read by [messageCodeText].
+type clientMessageWire struct {
+	Category string          `json:"category"`
+	Code     messageCodeText `json:"code"`
+	Text     string          `json:"text"`
+}
+
+// messageCodeText reads the code of an error entry as text, whatever its
+// JSON type. An entry is not worth refusing for a code of another type: a
+// decoding error would also cost the caller the text beside it.
+//
+// It is a private copy of the root package's errorCodeText: sharing it
+// would need an exported name, and the public API gains none.
+type messageCodeText string
+
+// UnmarshalJSON keeps a string as it is and a number as the text it was
+// written with. null, an object, an array and a boolean are no code, so
+// they leave the value empty. It never fails, so the other fields of the
+// entry are still read; encoding/json calls it for each occurrence of a
+// repeated key and each call replaces the value, so the last occurrence
+// decides. That holds for null too, which leaves a plain string field as
+// it was but empties this one.
+func (c *messageCodeText) UnmarshalJSON(data []byte) error {
+	*c = ""
+	if len(data) == 0 {
+		return nil
+	}
+	switch b := data[0]; {
+	case b == '"':
+		var s string
+		if json.Unmarshal(data, &s) == nil {
+			*c = messageCodeText(s)
+		}
+	case b == '-' || (b >= '0' && b <= '9'):
+		*c = messageCodeText(data)
+	}
+
+	return nil
+}
+
+// messageOf reads one entry of apiClientMessages. ok is false for an
+// entry that is not an object (a number, a string, null, a list): it
+// carries no message, so it is skipped rather than returned as an empty
+// one. A field of an unexpected type is left empty and the other fields
+// of the entry stay.
+func messageOf(raw json.RawMessage) (m ClientMessage, ok bool) {
+	if !bytes.HasPrefix(raw, []byte{'{'}) {
+		return ClientMessage{}, false
+	}
+	var wire clientMessageWire
+	// raw is a complete object, because the envelope was checked as
+	// valid JSON before it was split. The only error left is a field of
+	// another type, and it leaves the rest decoded.
+	_ = json.Unmarshal(raw, &wire)
+
+	return ClientMessage{Category: wire.Category, Code: string(wire.Code), Text: wire.Text}, true
 }
 
 // Messages extracts the apiClientMessages of a failed call. It
@@ -487,6 +549,12 @@ type errorBody struct {
 //	if msgs := openbanking.Messages(err); len(msgs) > 0 {
 //		log.Println(msgs[0].Code, msgs[0].Text)
 //	}
+//
+// A field of an unexpected type does not cost the caller the rest of the
+// list. A number in Code is kept as the text it was written with, and
+// Category, Text and a Code of any other type are left empty. An entry
+// that is not an object is skipped. A body that is not a complete JSON
+// object, or whose apiClientMessages is not a list, gives nil.
 //
 // The typed [monobank.APIError] (status code, raw body) remains
 // reachable through errors.As, and the usual sentinels —
@@ -501,8 +569,17 @@ func Messages(err error) []ClientMessage {
 	if jsonErr := json.Unmarshal(apiErr.Body, &body); jsonErr != nil {
 		return nil
 	}
+	if body.APIClientMessages == nil {
+		return nil
+	}
+	msgs := make([]ClientMessage, 0, len(body.APIClientMessages))
+	for _, raw := range body.APIClientMessages {
+		if m, ok := messageOf(raw); ok {
+			msgs = append(msgs, m)
+		}
+	}
 
-	return body.APIClientMessages
+	return msgs
 }
 
 // PSU describes the payment-service user the TPP acts for. The fields

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,4 +69,141 @@ func TestAPIError_unwrapKeepsSentinels(t *testing.T) {
 func TestCode_helper(t *testing.T) {
 	assert.Equal(t, acquiring.CodeBadRequest, acquiring.Code(apiErr(400, `{"errCode":"BAD_REQUEST"}`)))
 	assert.Equal(t, acquiring.ErrCode(""), acquiring.Code(errors.New("x")))
+}
+
+// The text is what the caller reads, so an errCode of a type the SDK
+// does not expect must not cost the caller the text, and the other way
+// round. The spec types both as strings; the table pins what happens
+// when the body does not keep to it.
+func TestAsAPIError_fieldTypes(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantCode acquiring.ErrCode
+		wantText string
+	}{
+		{"strings", `{"errCode":"NOT_FOUND","errText":"bad"}`, acquiring.CodeNotFound, "bad"},
+		{"string of digits", `{"errCode":"1001","errText":"bad"}`, "1001", "bad"},
+		{"empty string", `{"errCode":"","errText":"bad"}`, "", "bad"},
+		{"integer", `{"errCode":1001,"errText":"bad"}`, "1001", "bad"},
+		{"negative integer", `{"errCode":-5,"errText":"bad"}`, "-5", "bad"},
+		{"zero", `{"errCode":0,"errText":"bad"}`, "0", "bad"},
+		{"integer starting with 9", `{"errCode":9,"errText":"bad"}`, "9", "bad"},
+		{"float", `{"errCode":1001.5,"errText":"bad"}`, "1001.5", "bad"},
+		{"float with a zero fraction", `{"errCode":1001.0,"errText":"bad"}`, "1001.0", "bad"},
+		{"exponent", `{"errCode":1e3,"errText":"bad"}`, "1e3", "bad"},
+		{"number after the text", `{"errText":"bad","errCode":1001}`, "1001", "bad"},
+		{"number among other fields", `{"x":[1],"errCode":42,"errText":"bad","y":{"z":1}}`, "42", "bad"},
+		{"number with spaces around it", "{\"errCode\": 1001 ,\"errText\":\"bad\"}", "1001", "bad"},
+		{"null", `{"errText":"bad","errCode":null}`, "", "bad"},
+		{"object", `{"errText":"bad","errCode":{"id":1}}`, "", "bad"},
+		{"empty object", `{"errText":"bad","errCode":{}}`, "", "bad"},
+		{"array", `{"errText":"bad","errCode":[1,2]}`, "", "bad"},
+		{"empty array", `{"errText":"bad","errCode":[]}`, "", "bad"},
+		{"true", `{"errText":"bad","errCode":true}`, "", "bad"},
+		{"false", `{"errText":"bad","errCode":false}`, "", "bad"},
+		{"object before the text", `{"errCode":{"id":1},"errText":"bad"}`, "", "bad"},
+		{"array before the text", `{"errCode":[1],"errText":"bad"}`, "", "bad"},
+		{"number without a text", `{"errCode":1001}`, "1001", ""},
+		{"string without a text", `{"errCode":"NOT_FOUND"}`, acquiring.CodeNotFound, ""},
+		{"another type without a text", `{"errCode":true}`, "", ""},
+		{"text a number keeps the code", `{"errCode":"NOT_FOUND","errText":5}`, acquiring.CodeNotFound, ""},
+		{"text a number keeps the digits code", `{"errCode":"1001","errText":5}`, "1001", ""},
+		{"text a number keeps a number code", `{"errCode":1001,"errText":5}`, "1001", ""},
+		{"text null keeps the code", `{"errCode":"X","errText":null}`, "X", ""},
+		{"text an object keeps the code", `{"errCode":"X","errText":{"a":1}}`, "X", ""},
+		{"text an array keeps the code", `{"errCode":"X","errText":["a"]}`, "X", ""},
+		{"text a boolean keeps the code", `{"errCode":"X","errText":false}`, "X", ""},
+		{"text of another type before the code", `{"errText":5,"errCode":"X"}`, "X", ""},
+		{"both of another type", `{"errCode":[1],"errText":[2]}`, "", ""},
+		{"later value of another type clears the code", `{"errCode":"A","errCode":[1],"errText":"bad"}`, "", "bad"},
+		{"later string replaces the code", `{"errCode":[1],"errCode":"A","errText":"bad"}`, "A", "bad"},
+		{"null after a string clears the code", `{"errCode":"A","errCode":null,"errText":"bad"}`, "", "bad"},
+		{"string after null sets the code", `{"errCode":null,"errCode":"A","errText":"bad"}`, "A", "bad"},
+		{"field names in another case", `{"ERRCODE":1001,"ERRTEXT":"bad"}`, "1001", "bad"},
+		{"neither field", `{"traceId":"abc"}`, "", ""},
+		{"text with a quote and a number-like text", `{"errCode":7,"errText":"code 1001 \"x\""}`, "7", `code 1001 "x"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e, ok := acquiring.AsAPIError(apiErr(400, tc.body))
+			require.True(t, ok)
+			assert.Equal(t, tc.wantCode, e.Code, "code")
+			assert.Equal(t, tc.wantText, e.Text, "text")
+			assert.Equal(t, 400, e.StatusCode)
+			// The status stays the signal whatever the body held.
+			assert.True(t, acquiring.IsBadRequest(apiErr(400, tc.body)))
+		})
+	}
+}
+
+// A body that is not one complete JSON object gives no code and no
+// text, but the status and the sentinels still come through.
+func TestAsAPIError_notAnObject(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"empty", ``},
+		{"html", `<html>error</html>`},
+		{"truncated after a number", `{"errText":"bad","errCode":10`},
+		{"truncated after a string", `{"errText":"bad","errCode":"X`},
+		{"truncated in the text", `{"errCode":1001,"errText":"ba`},
+		{"truncated before the closing brace", `{"errText":"bad","errCode":1001`},
+		{"trailing text", `{"errText":"bad","errCode":1001} tail`},
+		{"two objects", `{"errText":"bad"}{"errCode":1}`},
+		{"array of objects", `[{"errText":"bad","errCode":1001}]`},
+		{"string", `"bad"`},
+		{"number", `1001`},
+		{"null", `null`},
+		{"true", `true`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e, ok := acquiring.AsAPIError(apiErr(404, tc.body))
+			require.True(t, ok)
+			assert.Empty(t, e.Code, "code")
+			assert.Empty(t, e.Text, "text")
+			assert.Equal(t, 404, e.StatusCode)
+			assert.ErrorIs(t, e, monobank.ErrNotFound)
+		})
+	}
+}
+
+// The text the base parser lifted from a personal-style body is still
+// the fallback, and a number code beside it is kept.
+func TestAsAPIError_textFallsBackToBase(t *testing.T) {
+	base := &monobank.APIError{
+		StatusCode:       400,
+		ErrorDescription: "from the base",
+		Body:             []byte(`{"errCode":1001,"errText":5}`),
+	}
+	e, ok := acquiring.AsAPIError(base)
+	require.True(t, ok)
+	assert.Equal(t, acquiring.CodeBadRequest1001, e.Code)
+	assert.Equal(t, "from the base", e.Text)
+}
+
+// What the caller gets through a real call: a number code is the
+// documented 1001 for the predicates, the code and the error text.
+func TestAsAPIError_numberCodeThroughClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errCode":1001,"errText":"bad"}`))
+	}))
+	defer srv.Close()
+
+	c := monobank.New(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "/x", http.NoBody)
+	require.NoError(t, err)
+	doErr := c.Do(req, nil)
+	require.Error(t, doErr)
+
+	e, ok := acquiring.AsAPIError(doErr)
+	require.True(t, ok)
+	assert.Equal(t, acquiring.CodeBadRequest1001, e.Code)
+	assert.Equal(t, "bad", e.Text)
+	assert.Equal(t, acquiring.CodeBadRequest1001, acquiring.Code(doErr))
+	assert.True(t, acquiring.IsBadRequest(doErr))
+	assert.Equal(t, "acquiring: HTTP 400 1001: bad", e.Error())
 }

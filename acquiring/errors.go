@@ -89,10 +89,13 @@ type APIError struct {
 	// StatusCode is the HTTP status of the response.
 	StatusCode int
 	// Code is the parsed `errCode`. Empty when the body did not carry
-	// one (for example a bare gateway 502 with an HTML body).
+	// one (for example a bare gateway 502 with an HTML body). A number
+	// is kept as the text it was written with; a value of any other
+	// type leaves Code empty and does not affect Text.
 	Code ErrCode
 	// Text is the parsed `errText` (human-readable, possibly
-	// localized). Empty when absent.
+	// localized). Empty when absent or not a string, and that does not
+	// affect Code.
 	Text string
 
 	// base is the underlying transport error this was derived from.
@@ -126,8 +129,52 @@ func (e *APIError) Unwrap() error {
 
 // errCodeBody is the acquiring error shape.
 type errCodeBody struct {
-	ErrCode string `json:"errCode"`
-	ErrText string `json:"errText"`
+	ErrCode errCodeText `json:"errCode"`
+	ErrText string      `json:"errText"`
+}
+
+// errCodeText reads the errCode of an error body as text, whatever its
+// JSON type. The spec types it as a string everywhere, and an error body
+// is not worth refusing for a code of another type: a decoding error
+// would also cost the caller the errText beside it.
+//
+// It is a private copy of the root package's errorCodeText: sharing it
+// would need an exported name, and the public API gains none.
+type errCodeText string
+
+// UnmarshalJSON keeps a string as it is and a number as the text it was
+// written with. null, an object, an array and a boolean are no code, so
+// they leave the value empty. It never fails, so the other fields of the
+// body are still read; encoding/json calls it for each occurrence of a
+// repeated key and each call replaces the value, so the last occurrence
+// decides. That holds for null too, which leaves a plain string field as
+// it was but empties this one.
+func (c *errCodeText) UnmarshalJSON(data []byte) error {
+	*c = ""
+	if len(data) == 0 {
+		return nil
+	}
+	switch b := data[0]; {
+	case b == '"':
+		var s string
+		if json.Unmarshal(data, &s) == nil {
+			*c = errCodeText(s)
+		}
+	case b == '-' || (b >= '0' && b <= '9'):
+		*c = errCodeText(data)
+	}
+
+	return nil
+}
+
+// isTypeMismatch reports whether err from encoding/json is a field of an
+// unexpected type. Only then did the decoder read the rest of the body
+// and leave a partial result worth keeping; a body that is not valid
+// JSON is rejected before anything is decoded.
+func isTypeMismatch(err error) bool {
+	var typeErr *json.UnmarshalTypeError
+
+	return errors.As(err, &typeErr)
 }
 
 // AsAPIError extracts a typed acquiring [APIError] from an error
@@ -146,6 +193,10 @@ type errCodeBody struct {
 // When the underlying body has no parseable errCode (an empty body,
 // HTML, or the personal-style errorDescription), ok is still true —
 // Code/Text are simply empty and StatusCode carries the signal.
+//
+// A field of an unexpected type does not cost the caller the other one:
+// a number errCode is kept as the text it was written with, and an
+// errCode or errText of any other type leaves only that field empty.
 func AsAPIError(err error) (*APIError, bool) {
 	if err == nil {
 		return nil, false
@@ -156,7 +207,7 @@ func AsAPIError(err error) (*APIError, bool) {
 	}
 	out := &APIError{StatusCode: base.StatusCode, base: base}
 	var body errCodeBody
-	if json.Unmarshal(base.Body, &body) == nil {
+	if err := json.Unmarshal(base.Body, &body); err == nil || isTypeMismatch(err) {
 		out.Code = ErrCode(body.ErrCode)
 		out.Text = body.ErrText
 	}

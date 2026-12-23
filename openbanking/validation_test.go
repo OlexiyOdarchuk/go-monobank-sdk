@@ -176,6 +176,183 @@ func TestMessages_ignoresForeignErrors(t *testing.T) {
 	assert.Nil(t, Messages(&monobank.APIError{}))
 }
 
+// One entry of apiClientMessages with a code of every JSON type. A code
+// of a type the SDK does not expect must not cost the caller the text
+// beside it, nor the other entries of the list.
+func TestMessages_codeTypes(t *testing.T) {
+	tests := []struct {
+		name     string
+		entry    string
+		wantCode string
+		wantText string
+	}{
+		{"string", `{"category":"ERROR","code":"BAD_REQUEST","text":"bad"}`, "BAD_REQUEST", "bad"},
+		{"string of digits", `{"category":"ERROR","code":"1001","text":"bad"}`, "1001", "bad"},
+		{"empty string", `{"category":"ERROR","code":"","text":"bad"}`, "", "bad"},
+		{"integer", `{"category":"ERROR","code":1001,"text":"bad"}`, "1001", "bad"},
+		{"negative integer", `{"category":"ERROR","code":-5,"text":"bad"}`, "-5", "bad"},
+		{"zero", `{"category":"ERROR","code":0,"text":"bad"}`, "0", "bad"},
+		{"integer starting with 9", `{"category":"ERROR","code":9,"text":"bad"}`, "9", "bad"},
+		{"float", `{"category":"ERROR","code":1001.5,"text":"bad"}`, "1001.5", "bad"},
+		{"float with a zero fraction", `{"category":"ERROR","code":1001.0,"text":"bad"}`, "1001.0", "bad"},
+		{"exponent", `{"category":"ERROR","code":1e3,"text":"bad"}`, "1e3", "bad"},
+		{"number after the text", `{"category":"ERROR","text":"bad","code":1001}`, "1001", "bad"},
+		{"number among other fields", `{"x":[1],"category":"ERROR","code":42,"text":"bad","y":{"z":1}}`, "42", "bad"},
+		{"number with spaces around it", "{\"category\":\"ERROR\",\"code\": 1001 ,\"text\":\"bad\"}", "1001", "bad"},
+		{"null", `{"category":"ERROR","text":"bad","code":null}`, "", "bad"},
+		{"object", `{"category":"ERROR","text":"bad","code":{"id":1}}`, "", "bad"},
+		{"empty object", `{"category":"ERROR","text":"bad","code":{}}`, "", "bad"},
+		{"array", `{"category":"ERROR","text":"bad","code":[1,2]}`, "", "bad"},
+		{"empty array", `{"category":"ERROR","text":"bad","code":[]}`, "", "bad"},
+		{"true", `{"category":"ERROR","text":"bad","code":true}`, "", "bad"},
+		{"false", `{"category":"ERROR","text":"bad","code":false}`, "", "bad"},
+		{"object before the text", `{"category":"ERROR","code":{"id":1},"text":"bad"}`, "", "bad"},
+		{"array before the text", `{"category":"ERROR","code":[1],"text":"bad"}`, "", "bad"},
+		{"number without a text", `{"category":"ERROR","code":1001}`, "1001", ""},
+		{"string without a text", `{"category":"ERROR","code":"BAD_REQUEST"}`, "BAD_REQUEST", ""},
+		{"another type without a text", `{"category":"ERROR","code":true}`, "", ""},
+		{"text a number keeps the code", `{"category":"ERROR","code":"BAD_REQUEST","text":5}`, "BAD_REQUEST", ""},
+		{"text a number keeps the digits code", `{"category":"ERROR","code":"1001","text":5}`, "1001", ""},
+		{"text a number keeps a number code", `{"category":"ERROR","code":1001,"text":5}`, "1001", ""},
+		{"text null keeps the code", `{"category":"ERROR","code":"X","text":null}`, "X", ""},
+		{"text an object keeps the code", `{"category":"ERROR","code":"X","text":{"a":1}}`, "X", ""},
+		{"text an array keeps the code", `{"category":"ERROR","code":"X","text":["a"]}`, "X", ""},
+		{"text a boolean keeps the code", `{"category":"ERROR","code":"X","text":false}`, "X", ""},
+		{"text of another type before the code", `{"category":"ERROR","text":5,"code":"X"}`, "X", ""},
+		{"both of another type", `{"category":"ERROR","code":[1],"text":[2]}`, "", ""},
+		{"later value of another type clears the code", `{"category":"ERROR","code":"A","code":[1],"text":"bad"}`, "", "bad"},
+		{"later string replaces the code", `{"category":"ERROR","code":[1],"code":"A","text":"bad"}`, "A", "bad"},
+		{"null after a string clears the code", `{"category":"ERROR","code":"A","code":null,"text":"bad"}`, "", "bad"},
+		{"string after null sets the code", `{"category":"ERROR","code":null,"code":"A","text":"bad"}`, "A", "bad"},
+		{"field names in another case", `{"CATEGORY":"ERROR","CODE":1001,"TEXT":"bad"}`, "1001", "bad"},
+		{"text with a quote and a number-like text", `{"category":"ERROR","code":7,"text":"code 1001 \"x\""}`, "7", `code 1001 "x"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := Messages(&monobank.APIError{Body: []byte(`{"apiClientMessages":[` + tc.entry + `]}`)})
+			require.Len(t, msgs, 1)
+			assert.Equal(t, tc.wantCode, msgs[0].Code, "code")
+			assert.Equal(t, tc.wantText, msgs[0].Text, "text")
+		})
+	}
+}
+
+// encoding/json never hands over an empty value, so this pins only that
+// the decoder itself does not depend on it.
+func TestMessageCodeText_emptyInput(t *testing.T) {
+	c := messageCodeText("old")
+	require.NoError(t, c.UnmarshalJSON(nil))
+	assert.Empty(t, string(c))
+}
+
+// The category is a plain string like the text: of another type it is
+// empty and the rest of the entry stays.
+func TestMessages_categoryOfAnotherType(t *testing.T) {
+	for _, category := range []string{`5`, `null`, `true`, `{"a":1}`, `["ERROR"]`} {
+		t.Run(category, func(t *testing.T) {
+			msgs := Messages(&monobank.APIError{Body: []byte(
+				`{"apiClientMessages":[{"category":` + category + `,"code":1001,"text":"bad"}]}`)})
+			require.Len(t, msgs, 1)
+			assert.Empty(t, msgs[0].Category)
+			assert.Equal(t, "1001", msgs[0].Code)
+			assert.Equal(t, "bad", msgs[0].Text)
+		})
+	}
+}
+
+// An entry that is not an object is no message and is skipped; the
+// others of the list stay, in their order.
+func TestMessages_listWithAWrongEntryKeepsTheRest(t *testing.T) {
+	tests := []struct {
+		name      string
+		list      string
+		wantCodes []string
+		wantTexts []string
+	}{
+		{"number between objects", `[{"code":"A","text":"a"},5,{"code":"B","text":"b"}]`, []string{"A", "B"}, []string{"a", "b"}},
+		{"string between objects", `[{"code":"A","text":"a"},"x",{"code":"B","text":"b"}]`, []string{"A", "B"}, []string{"a", "b"}},
+		{"null between objects", `[{"code":"A","text":"a"},null,{"code":"B","text":"b"}]`, []string{"A", "B"}, []string{"a", "b"}},
+		{"boolean between objects", `[{"code":"A","text":"a"},true,{"code":"B","text":"b"}]`, []string{"A", "B"}, []string{"a", "b"}},
+		{"array between objects", `[{"code":"A","text":"a"},[{"code":"X"}],{"code":"B","text":"b"}]`, []string{"A", "B"}, []string{"a", "b"}},
+		{"wrong entry first", `[7,{"code":"A","text":"a"}]`, []string{"A"}, []string{"a"}},
+		{"wrong entry last", `[{"code":"A","text":"a"},7]`, []string{"A"}, []string{"a"}},
+		{"only wrong entries", `[7,"x",null]`, nil, nil},
+		{"object with a field of another type stays", `[{"code":"A","text":"a"},{"code":"B","text":7},{"code":"C","text":"c"}]`, []string{"A", "B", "C"}, []string{"a", "", "c"}},
+		{"object with a number code stays", `[{"code":"A","text":"a"},{"code":1001,"text":"b"},{"code":"C","text":"c"}]`, []string{"A", "1001", "C"}, []string{"a", "b", "c"}},
+		{"empty list", `[]`, nil, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := Messages(&monobank.APIError{Body: []byte(`{"apiClientMessages":` + tc.list + `}`)})
+			var codes, texts []string
+			for _, m := range msgs {
+				codes = append(codes, m.Code)
+				texts = append(texts, m.Text)
+			}
+			assert.Equal(t, tc.wantCodes, codes)
+			assert.Equal(t, tc.wantTexts, texts)
+		})
+	}
+}
+
+// The list itself of another type, or a body that is not one complete
+// JSON object, gives nothing.
+func TestMessages_notTheEnvelope(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"list missing", `{"other":1}`},
+		{"list null", `{"apiClientMessages":null}`},
+		{"list an object", `{"apiClientMessages":{"code":"A","text":"a"}}`},
+		{"list a string", `{"apiClientMessages":"x"}`},
+		{"list a number", `{"apiClientMessages":5}`},
+		{"list a boolean", `{"apiClientMessages":true}`},
+		{"list repeated with another type", `{"apiClientMessages":[{"code":"A"}],"apiClientMessages":5}`},
+		{"html", `<html>error</html>`},
+		{"truncated in the list", `{"apiClientMessages":[{"code":"A","text":"a"}`},
+		{"truncated in an entry", `{"apiClientMessages":[{"code":"A","text":"a`},
+		{"trailing text", `{"apiClientMessages":[{"code":"A"}]} tail`},
+		{"two objects", `{"apiClientMessages":[{"code":"A"}]}{"x":1}`},
+		{"array of envelopes", `[{"apiClientMessages":[{"code":"A"}]}]`},
+		{"string", `"bad"`},
+		{"number", `1001`},
+		{"null", `null`},
+		{"true", `true`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Nil(t, Messages(&monobank.APIError{Body: []byte(tc.body)}))
+		})
+	}
+}
+
+// An empty list of an otherwise valid envelope stays an empty list,
+// not nil, as before.
+func TestMessages_emptyListIsNotNil(t *testing.T) {
+	msgs := Messages(&monobank.APIError{Body: []byte(`{"apiClientMessages":[]}`)})
+	assert.NotNil(t, msgs)
+	assert.Empty(t, msgs)
+}
+
+// What the caller gets through a real call: the sentinel by status, and
+// every entry of the list, whatever the types of their fields.
+func TestMessages_lenientThroughClient(t *testing.T) {
+	cli, _ := newTestClient(t, jsonHandler(http.StatusBadRequest, `{"apiClientMessages":[
+		{"category":"ERROR","code":1001,"text":"bad"},
+		"junk",
+		{"category":"ERROR","code":"CURRENCY_MISMATCH","text":5}
+	]}`))
+
+	_, err := cli.Balances(context.Background(), "a1", AccountOptions{ConsentID: "c1"})
+	require.Error(t, err)
+
+	msgs := Messages(err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, ClientMessage{Category: "ERROR", Code: "1001", Text: "bad"}, msgs[0])
+	assert.Equal(t, ClientMessage{Category: "ERROR", Code: CodeCurrencyMismatch}, msgs[1])
+}
+
 func TestDate_roundTrip(t *testing.T) {
 	var d Date
 	require.NoError(t, json.Unmarshal([]byte(`"2024-12-31"`), &d))
