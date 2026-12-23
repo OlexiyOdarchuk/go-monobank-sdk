@@ -1,0 +1,37 @@
+package corporate
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/h2test"
+)
+
+// Rename is a marked POST with a body and no key. The transport follows
+// the client's rule: whatever the first attempt ends with, net/http does
+// not send the request again, with or without WithUnsafeRetries.
+func TestRename_transportFollowsRetryRules(t *testing.T) {
+	for faultName, fault := range h2test.Faults {
+		for _, unsafe := range []bool{false, true} {
+			t.Run(faultName+fmt.Sprintf("/unsafe=%t", unsafe), func(t *testing.T) {
+				t.Parallel()
+				srv := h2test.New(t, fault)
+				c, err := New(stubMaker{}, monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client(t)),
+					monobank.WithRetry(3, time.Millisecond, time.Millisecond), monobank.WithUnsafeRetries(unsafe))
+				require.NoError(t, err)
+
+				out, err := c.Rename(context.Background(), "Test")
+
+				require.Error(t, err)
+				assert.Nil(t, out)
+				assert.Equal(t, []h2test.Request{{Body: `{"name":"Test"}`}}, srv.Requests())
+			})
+		}
+	}
+}
