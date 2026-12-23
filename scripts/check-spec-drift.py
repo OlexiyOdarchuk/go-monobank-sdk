@@ -49,6 +49,32 @@ Five kinds of source:
     of the source in quotes the source is unreadable too: another copy that
     reads would otherwise stand in for a newer one that does not.
 
+    A candidate is measured by its brackets, passing over strings, template
+    literals (their `${ }` nested to any depth) and comments. At most
+    MAX_UNREADABLE (200) candidates may fail to be read, in all the files
+    together; one more makes the source unreadable. The real bundle has
+    none today. Each is measured to the end of the file when its brackets never
+    close, so the cap keeps the work to that many passes over the file.
+
+    What the reader does not see. A newer copy that cannot be read is
+    skipped when nothing in it shows as a mention, and then an older copy
+    that reads is taken without a report. That happens with:
+
+      * a spec cut into variables (`info:I,paths:Q`, with I and Q defined
+        elsewhere): the candidate holds neither the title nor the path in
+        quotes;
+      * a title and a path that are both spelled so that no quoted string
+        equals them, in a candidate that cannot be read: written with
+        escapes (`"Acquirin\\u0067"`), joined from pieces
+        (`"Acqui"+"ring"`), or with something more inside the quotes
+        (`"Acquiring "`). Either one in plain quotes is enough to be seen.
+        A copy that reads is decoded, so its escapes do not matter;
+      * a regular expression literal: a bracket, quote, backtick or `//`
+        inside one is read as code, so the measured text can end too early
+        (a mention after it is missed, and the older copy is taken) or too
+        late (a mention in a neighbouring copy makes the source
+        unreadable, which is a false error).
+
 Not covered: the static pages of the portal (for example the monopay
 signature example) are not specs and are not hashed. The ReDoc acquiring
 page stays as a source of its own; it lags behind the portal's spec (it
@@ -108,6 +134,11 @@ BUNDLE_HOPS = (
 # shape: stop instead of downloading them all.
 MAX_HOP_FILES = 8
 MAX_LITERAL_DEPTH = 200
+# Candidates that cannot be read as data, all files together. The real bundles
+# have none. Each one is measured, to the end of the file when its brackets
+# never close, so without a limit a broken or hostile file costs the number of
+# them times its size; with it, at most this many times.
+MAX_UNREADABLE = 200
 
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
@@ -398,35 +429,83 @@ def js_literal(text: str, start: int = 0) -> tuple[object, int]:
     return _literal(text, start, 0)
 
 
+def _quoted_end(text: str, i: int) -> int:
+    """The index after the quoted string that opens at text[i], or the length of the text."""
+    quote, n = text[i], len(text)
+    i += 1
+    while i < n and text[i] != quote:
+        i += 2 if text[i] == "\\" else 1
+    return min(i + 1, n)
+
+
+def _template_text(text: str, i: int) -> tuple[int, bool]:
+    """Read the text of a template literal from text[i], just after its opening
+    backtick or after the `}` that closed a substitution.
+
+    Returns the index after the closing backtick and False, or the index after
+    the next `${` and True. The end of the text counts as the closing backtick.
+    """
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == "`":
+            return i + 1, False
+        if c == "\\":
+            i += 2
+        elif c == "$" and text.startswith("{", i + 1):
+            return i + 2, True
+        else:
+            i += 1
+    return n, False
+
+
 def _source_end(text: str, start: int) -> int:
     """Where the bracket that opens at text[start] closes, reading text as source.
 
     js_literal cannot say how long a literal is that it refuses, so this walks
     the brackets the way a reader of the code would: quoted strings, template
-    literals and comments are passed over. A regular expression literal is not
-    recognised. Returns the length of the text if the bracket never closes.
+    literals (with the code of their `${ }` substitutions, nested to any depth)
+    and comments are passed over. A regular expression literal is not
+    recognised: a bracket in one counts, so the end can come too early or too
+    late. Returns the length of the text if the bracket never closes.
     """
-    depth, i, n = 0, start, len(text)
+    # The bracket depth of each stretch of code: the literal itself, then one
+    # more for every `${` that is open.
+    depths = [0]
+    i, n = start, len(text)
     while i < n:
         c = text[i]
-        if c in "\"'`":
-            i += 1
-            while i < n and text[i] != c:
-                i += 2 if text[i] == "\\" else 1
-        elif text.startswith("/*", i):
+        if c in "\"'":
+            i = _quoted_end(text, i)
+            continue
+        if c == "`":
+            i, opened = _template_text(text, i + 1)
+            if opened:
+                depths.append(0)
+            continue
+        if text.startswith("/*", i):
             i = text.find("*/", i + 2)
             if i < 0:
                 return n
-            i += 1
-        elif text.startswith("//", i):
+            i += 2
+            continue
+        if text.startswith("//", i):
             i = text.find("\n", i)
             if i < 0:
                 return n
-        elif c in "{[(":
-            depth += 1
+            continue
+        if c in "{[(":
+            depths[-1] += 1
         elif c in "}])":
-            depth -= 1
-            if depth == 0:
+            if depths[-1] == 0 and len(depths) > 1:
+                # The end of a substitution: back to the text of its template.
+                depths.pop()
+                i, opened = _template_text(text, i + 1)
+                if opened:
+                    depths.append(0)
+                continue
+            depths[-1] -= 1
+            if depths[-1] == 0 and len(depths) == 1:
                 return i + 1
         i += 1
     return n
@@ -439,7 +518,8 @@ def bundle_spec(files: list[str], title: str, path: str) -> dict:
     One that cannot be read as data is skipped, and reported if nothing else
     matches, unless its text holds the title or the path in quotes: then it
     may be a copy of the spec, and the source is unreadable even if another
-    copy matches. Two different matches are an error too: picking one would
+    copy matches. More than MAX_UNREADABLE of them, in all the files, is an
+    error as well. Two different matches are an error too: picking one would
     hide the other.
     """
     found: dict[str, dict] = {}
@@ -451,6 +531,9 @@ def bundle_spec(files: list[str], title: str, path: str) -> dict:
             try:
                 value, pos = js_literal(text, m.end() - 1)
             except ValueError as exc:
+                if len(unreadable) >= MAX_UNREADABLE:
+                    raise ValueError(f"more than {MAX_UNREADABLE} object literals could not be read as data, "
+                                     f"the first: {unreadable[0]}") from exc
                 if mention.search(text, m.end() - 1, _source_end(text, m.end() - 1)):
                     raise ValueError(f"an object literal that mentions info.title {title!r} or path {path!r} "
                                      f"could not be read as data: {exc}") from exc
