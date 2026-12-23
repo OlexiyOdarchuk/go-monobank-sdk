@@ -546,6 +546,10 @@ type FiscalCheck struct {
 	TaxURL              string              `json:"taxUrl,omitempty"`
 	File                string              `json:"file,omitempty"`
 	FiscalizationSource FiscalizationSource `json:"fiscalizationSource"`
+	// SplitReceiverID is the reference of the receiver of a split
+	// payment. The spec marks it optional and does not say when the
+	// bank sends it, so it is empty whenever the response omits it.
+	SplitReceiverID string `json:"splitReceiverId,omitempty"`
 }
 
 // FiscalChecksResponse is the response to GET /api/merchant/invoice/fiscal-checks.
