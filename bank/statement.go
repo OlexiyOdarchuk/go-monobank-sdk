@@ -9,18 +9,11 @@ import (
 )
 
 // StatementMaxRows is the maximum number of transactions a single
-// /personal/statement response contains. There is no offset cursor:
-// when a response comes back full, the older transactions of the
-// requested window were cut off and have to be fetched again with a
-// smaller `to`.
-//
-// The corporate spec documents the cap and the way around it: "Якщо у
-// відповіді рівно 500 транзакцій, можливо, є ще: повторіть запит,
-// змінивши to на час (time) найстарішої з отриманих транзакцій". It
-// also says not to rely on the order of the rows ("Не покладайтеся на
-// порядок елементів у відповіді — визначайте його за полем time"). The
-// personal spec (v250818) does not mention the cap; the corporate one
-// says the endpoint is the same for a personal token.
+// /personal/statement response contains. Both personal and corporate
+// specs say a full page may leave older rows out. Request the next
+// page with to set to the oldest timestamp returned and deduplicate
+// by transaction ID. The corporate spec warns that row order is
+// unspecified, so [DrainWindow] finds the oldest timestamp by value.
 const StatementMaxRows = 500
 
 // ErrStatementOverflow is matched by [errors.Is] when a statement
