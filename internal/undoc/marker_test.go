@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -125,6 +126,11 @@ func leakyReports(t *testing.T) []*undoc.Report {
 	return out
 }
 
+// pointerAddress matches an address that fmt prints for a pointer (%v, %p).
+// Any run of digits is valid hex, so a part of a marker such as 98765 can
+// occur inside one by chance.
+var pointerAddress = regexp.MustCompile(`0x[0-9a-f]+`)
+
 func assertNoMarker(t *testing.T, where, text string) {
 	t.Helper()
 	unescaped, err := url.QueryUnescape(text)
@@ -138,8 +144,11 @@ func assertNoMarker(t *testing.T, where, text string) {
 		}
 	}
 	// Each digit run of an amount, even in part, and parts of the others.
+	// Addresses are cut out first: a part may sit in one without a leak.
+	// The full markers above are checked on the raw text, addresses included.
+	noAddresses := pointerAddress.ReplaceAllString(unescaped, "0x")
 	for _, m := range []string{"98765", "45678", "7f3a", "Петр", "Ivan", "kKGV", "UA21"} {
-		if strings.Contains(unescaped, m) {
+		if strings.Contains(noAddresses, m) {
 			t.Errorf("%s holds %q: %s", where, m, text)
 		}
 	}
