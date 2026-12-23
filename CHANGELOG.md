@@ -9,6 +9,13 @@
 
 ### Added
 
+- **`installment` перевіряє мінімальні суми зі специфікації до надсилання (#300).**
+  `CreateOrder` не надсилає `total_sum` менше 1 грн, `ReturnOrder` — `sum` менше 1 грн,
+  `CreateOrder`, `CreateQRCartWithResponse` і `CreateQRCart` — товар із `count` менше 1
+  чи `sum` менше 0,01 грн. Нова помилка `installment.ErrBelowMinimum` називає поле.
+  Для `total_sum` схема специфікації дає мінімум 2 грн, а її текст 1 грн, тож суму від
+  1 до 1,99 грн SDK надсилає, рішення за банком.
+
 - **`webhook/relay`: реєстрація цілей через HTTP API (#183).** Клієнт SDK з базовою
   адресою relay і relay-ключем ставить, читає й прибирає свій вебхук, як у банку:
   `POST /personal/webhook` (з необов'язковим `filter`) і `GET /personal/client-info`.

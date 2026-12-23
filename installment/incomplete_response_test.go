@@ -27,7 +27,7 @@ func callsWithResponseBody() []responseCall {
 
 	return []responseCall{
 		{"CreateOrder", created, func(c *installment.Client) (any, error) {
-			return c.CreateOrder(ctx, &installment.CreateOrderRequest{})
+			return c.CreateOrder(ctx, &installment.CreateOrderRequest{TotalSum: installment.NewMoney(2, 0)})
 		}},
 		{"CreateQRCartWithResponse", created, func(c *installment.Client) (any, error) {
 			return c.CreateQRCartWithResponse(ctx, &installment.CreateQRCartRequest{QRID: "qr-1"})
@@ -36,7 +36,7 @@ func callsWithResponseBody() []responseCall {
 		{"ConfirmOrder", ok, func(c *installment.Client) (any, error) { return c.ConfirmOrder(ctx, "o") }},
 		{"RejectOrder", ok, func(c *installment.Client) (any, error) { return c.RejectOrder(ctx, "o") }},
 		{"ReturnOrder", ok, func(c *installment.Client) (any, error) {
-			return c.ReturnOrder(ctx, &installment.ReturnRequest{OrderID: "o"})
+			return c.ReturnOrder(ctx, &installment.ReturnRequest{OrderID: "o", Sum: installment.NewMoney(1, 0)})
 		}},
 		{"OrderInfo", ok, func(c *installment.Client) (any, error) { return c.OrderInfo(ctx, "o") }},
 		{"OrderData", ok, func(c *installment.Client) (any, error) { return c.OrderData(ctx, "o") }},

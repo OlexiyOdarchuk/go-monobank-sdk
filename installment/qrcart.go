@@ -53,6 +53,9 @@ type QRCartIdentifierResponse struct {
 // new cart with a new store_order_id. A client who scanned the code
 // before the cancellation can still complete that purchase.
 //
+// A product with a Count below 1 or a Sum below 0.01 UAH, the minimums
+// in the spec, is [ErrBelowMinimum], and nothing is sent.
+//
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {
 	if in == nil {
@@ -60,6 +63,9 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 	}
 	if in.QRID == "" {
 		return nil, ErrEmptyQRID
+	}
+	if err := checkProducts(in.Products); err != nil {
+		return nil, err
 	}
 	var out QRCartIdentifierResponse
 	if err := c.doJSON(ctx, "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
@@ -84,6 +90,9 @@ func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) erro
 	}
 	if in.QRID == "" {
 		return ErrEmptyQRID
+	}
+	if err := checkProducts(in.Products); err != nil {
+		return err
 	}
 	// The body is not decoded, so a 201 the SDK cannot parse still
 	// counts as success here, as it always has.

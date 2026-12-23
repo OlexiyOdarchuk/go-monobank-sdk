@@ -70,6 +70,13 @@ var ErrEmptyPhone = errors.New("installment: phone is empty")
 // digits afterwards).
 var ErrInvalidPhone = errors.New("installment: phone must start with + and contain only digits")
 
+// ErrBelowMinimum is returned by [Client.CreateOrder],
+// [Client.ReturnOrder], [Client.CreateQRCartWithResponse] and
+// [Client.CreateQRCart] when an amount or an item count is below the minimum of the published spec.
+// Nothing is sent. The error text names the field and its minimum,
+// never its value.
+var ErrBelowMinimum = errors.New("installment: value is below the minimum")
+
 // ErrEmptyQRID is returned when a QR-code identifier argument is
 // empty. The API requires at least one character, and an empty
 // qr_id would otherwise come back as an opaque 400.
