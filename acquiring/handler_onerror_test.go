@@ -1,0 +1,154 @@
+package acquiring
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
+)
+
+// recordFailure is a handler whose deduper cannot record a processed
+// event, with an OnError that ends the way a test needs.
+type recordFailure struct {
+	h       *WebhookHandler
+	request func() *http.Request
+	claims  *sharedClaims // the store of DedupClaim; nil with DedupContext
+	runs    atomic.Int32  // of OnEvent
+	reports atomic.Int32  // of the failed record
+	waiting chan struct{} // a delivery waits for another
+	entered chan struct{} // OnError runs for the failed record
+	release chan struct{} // closed to let that OnError end
+}
+
+func newRecordFailure() *recordFailure {
+	return &recordFailure{
+		waiting: make(chan struct{}, 4),
+		entered: make(chan struct{}, 4),
+		release: make(chan struct{}),
+	}
+}
+
+var errRecord = errors.New("store down")
+
+// newRecordFailures returns one handler per way to record a key.
+// onRecordError is called in OnError with the failed record.
+func newRecordFailures(t *testing.T, onRecordError func(f *recordFailure)) map[string]*recordFailure {
+	t.Helper()
+	runs := map[string]*recordFailure{}
+	for name, set := range map[string]func(*WebhookHandlerOptions){
+		"DedupContext.Add": func(o *WebhookHandlerOptions) {
+			store := newCtxDeduper()
+			store.addErr = errRecord
+			o.DedupContext = store
+		},
+		"DedupClaim.Complete": func(o *WebhookHandlerOptions) {
+			store := newSharedClaims()
+			store.doneErr = errRecord
+			o.DedupClaim = store
+		},
+	} {
+		signer := monobanktest.NewAcquiringWebhookSigner(t)
+		body := testBody(t, signer)
+		f := newRecordFailure()
+		f.request = func() *http.Request { return signer.Request(t, http.MethodPost, "/webhook", body) }
+		opts := WebhookHandlerOptions{
+			Keys:    &switchProvider{key: keyOf(signer)},
+			OnEvent: func(context.Context, *InvoiceStatusResponse) error { f.runs.Add(1); return nil },
+			OnError: func(err error) {
+				assert.ErrorIs(t, err, errRecord)
+				f.reports.Add(1)
+				onRecordError(f)
+			},
+		}
+		set(&opts)
+		f.claims, _ = opts.DedupClaim.(*sharedClaims)
+		h, err := NewWebhookHandler(context.Background(), opts)
+		require.NoError(t, err)
+		h.inflight.OnWait = func(string) { f.waiting <- struct{}{} }
+		f.h = h
+		runs[name] = f
+	}
+
+	return runs
+}
+
+// serve delivers the event and recovers a panic the way net/http would,
+// reporting it as status -1.
+func (f *recordFailure) serve() <-chan int {
+	r := f.request()
+	done := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		defer func() {
+			if recover() != nil {
+				done <- -1
+			}
+		}()
+		f.h.ServeHTTP(w, r)
+		done <- w.Code
+	}()
+
+	return done
+}
+
+// The key of an event that was processed but not recorded is remembered
+// before OnError runs, so an OnError that panics does not lose it. Its
+// claim stays held in the store: other replicas do not get it.
+func TestWebhookHandler_onErrorPanicKeepsTheKey(t *testing.T) {
+	for name, f := range newRecordFailures(t, func(*recordFailure) { panic("OnError failed") }) {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, -1, recv(t, f.serve()), "the panic goes on")
+			assert.Equal(t, http.StatusOK, recv(t, f.serve()), "the repeat")
+			assert.Equal(t, int32(1), f.runs.Load(), "the repeat ran the callback")
+			assert.Equal(t, int32(1), f.reports.Load())
+			assert.Equal(t, 0, f.h.inflight.Len())
+			if f.claims != nil {
+				assert.Equal(t, 0, f.claims.releases, "the claim was released")
+				assert.Len(t, f.claims.state, 1)
+				for _, st := range f.claims.state {
+					assert.Equal(t, ClaimBusy, st)
+				}
+			}
+		})
+	}
+}
+
+// A repeat that arrives while OnError still runs waits for it, then is
+// acknowledged without the callback, however OnError ends.
+func TestWebhookHandler_repeatDuringOnError(t *testing.T) {
+	for end, want := range map[string]int{"returns": http.StatusOK, "panics": -1} {
+		for name, f := range newRecordFailures(t, func(f *recordFailure) {
+			f.entered <- struct{}{}
+			<-f.release
+			if want == -1 {
+				panic("OnError failed")
+			}
+		}) {
+			t.Run(name+", OnError "+end, func(t *testing.T) {
+				first := f.serve()
+				recv(t, f.entered)
+				repeat := f.serve()
+				recv(t, f.waiting)
+				select {
+				case code := <-repeat:
+					t.Errorf("the repeat was answered %d before OnError ended", code)
+				default:
+				}
+				close(f.release)
+
+				assert.Equal(t, want, recv(t, first))
+				assert.Equal(t, http.StatusOK, recv(t, repeat))
+				assert.Equal(t, int32(1), f.runs.Load(), "the repeat ran the callback")
+				assert.Equal(t, int32(1), f.reports.Load())
+				assert.Equal(t, 0, f.h.inflight.Len())
+			})
+		}
+	}
+}
