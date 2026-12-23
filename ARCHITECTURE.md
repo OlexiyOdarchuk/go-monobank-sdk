@@ -362,7 +362,8 @@ host because monobank SDKs drop a base URL's path). Every credential travels in 
 and is recognized in a fixed order: a relay key (`mrk_` + 10-character id + `_` + 43
 characters, parsed by position; stored as its SHA-256), the admin secret (kept as its
 SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank's
-client-info with it, at most once per 5 s for the whole relay, and caches the answer by the
+client-info with it, at most once per 5 s for the whole relay and without any
+`monobank.WithRateLimiter` from its `Options`, and caches the answer by the
 token's SHA-256; a token the bank accepted in the last 24 hours, remembered in memory by
 its SHA-256, at most 1024 of them, does not wait for the 5 s). Digests are compared in
 constant time. Failed credentials are counted
