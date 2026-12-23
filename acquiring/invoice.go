@@ -38,6 +38,14 @@ var ErrNilRequest = errors.New("acquiring: request body is nil")
 //     endpoints.
 var ErrInvalidAmount = errors.New("acquiring: invalid amount")
 
+// ErrInvalidPaymentType is returned before any request is sent, by
+// [Client.PaymentDirect] and [Client.WalletPayment], when PaymentType is
+// [PaymentVerification]. The spec lists only debit and hold for
+// paymentType on those endpoints. Any other value, including one this
+// SDK does not know, is sent as is, since the bank may add types. The
+// error wraps the field name and the refused value.
+var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
+
 // CreateInvoice creates a new invoice and returns its id and the URL
 // to show the client (Mono's checkout page). PaymentType selects the
 // scenario: PaymentDebit captures immediately, PaymentHold
@@ -302,6 +310,21 @@ func checkInvoiceAmount(t PaymentType, amount int64) error {
 	return nil
 }
 
+// checkDirectPaymentType returns [ErrInvalidPaymentType] for
+// [PaymentVerification], the one type the SDK knows that payment-direct
+// and wallet/payment do not take. It runs before the amount check: for
+// a verification request the amount may be fine, and [ErrInvalidAmount]
+// would point at the wrong field. Other values are left to the bank, as
+// in [checkInvoiceAmount].
+func checkDirectPaymentType(t PaymentType) error {
+	if t == PaymentVerification {
+		return fmt.Errorf("%w: PaymentType %q is for CreateInvoice only, use %q or %q",
+			ErrInvalidPaymentType, t, PaymentDebit, PaymentHold)
+	}
+
+	return nil
+}
+
 // requirePositiveAmount returns [ErrInvalidAmount] for an amount of zero
 // or less, so that a bug which computes such an amount stops before the
 // request is sent.
@@ -425,11 +448,16 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // be allowed to handle card data. If not, use [Client.CreateInvoice]
 // (where Mono collects the card data for you). A client in [ModeTest]
 // refuses a basket with split lines; see [ErrTestMode]. A zero or
-// negative Amount returns [ErrInvalidAmount] and nothing is sent.
+// negative Amount returns [ErrInvalidAmount] and nothing is sent, and so
+// does PaymentType [PaymentVerification], with [ErrInvalidPaymentType]:
+// the spec accepts debit and hold only.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := checkDirectPaymentType(in.PaymentType); err != nil {
+		return nil, err
 	}
 	if err := c.guardSplitLines("PaymentDirect", in.MerchantPaymInfo); err != nil {
 		return nil, err

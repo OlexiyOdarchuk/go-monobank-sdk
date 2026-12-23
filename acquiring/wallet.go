@@ -67,8 +67,9 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 // guides). InitiationKind ("merchant" or "client") is required by the
 // schema: "merchant" — a merchant-initiated charge the client does not
 // confirm (for example, recurring); "client" — the client pays with a
-// saved card on demand. PaymentType accepts debit (default) or hold. A
-// client in [ModeTest] refuses a basket with split lines; see
+// saved card on demand. PaymentType accepts debit (default) or hold;
+// [PaymentVerification] returns [ErrInvalidPaymentType] and nothing is
+// sent. A client in [ModeTest] refuses a basket with split lines; see
 // [ErrTestMode]. A zero or negative Amount returns [ErrInvalidAmount]
 // and nothing is sent.
 //
@@ -78,6 +79,9 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*WalletPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := checkDirectPaymentType(in.PaymentType); err != nil {
+		return nil, err
 	}
 	if err := c.guardSplitLines("WalletPayment", in.MerchantPaymInfo); err != nil {
 		return nil, err
