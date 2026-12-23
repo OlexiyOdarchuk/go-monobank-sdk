@@ -48,6 +48,31 @@ func TestFinalizeInvoice_negativeAmountNotSent(t *testing.T) {
 	assert.Nil(t, out)
 }
 
+func TestCreateInvoice_negativeAmountNotSent(t *testing.T) {
+	cli := failIfSent(t, "/api/merchant/invoice/create")
+
+	out, err := cli.CreateInvoice(context.Background(),
+		&acquiring.CreateInvoiceRequest{Amount: -1})
+	require.ErrorIs(t, err, acquiring.ErrInvalidAmount)
+	assert.Nil(t, out)
+}
+
+// A zero Amount is valid on invoice/create: the docs require it for card
+// verification, so it must still be sent rather than refused.
+func TestCreateInvoice_zeroAmountSentForVerification(t *testing.T) {
+	cli, body := captureBody(t, "/api/merchant/invoice/create",
+		`{"invoiceId":"i1","pageUrl":"https://pay/x"}`)
+
+	out, err := cli.CreateInvoice(context.Background(), &acquiring.CreateInvoiceRequest{
+		Amount:       0,
+		PaymentType:  acquiring.PaymentVerification,
+		SaveCardData: &acquiring.SaveCardData{SaveCard: true},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "i1", out.InvoiceID)
+	assert.JSONEq(t, `{"amount":0,"paymentType":"verification","saveCardData":{"saveCard":true}}`, *body)
+}
+
 // A zero Amount still leaves the field off the wire: for cancel the
 // docs define that as a full refund. The maintainer kept this (#103)
 // and added CancelInvoicePartial, which refuses zero; this pins

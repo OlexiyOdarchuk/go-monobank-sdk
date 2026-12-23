@@ -24,10 +24,21 @@
   `Relay.BankWebhookPointsHere` перевіряє, чи банк надсилає події на relay.
   Якщо невідомо, чи банк перемкнувся, стара адреса лишається ціллю, а виклик можна
   повторити. Збережена ціль, яку налаштування більше не дозволяють, завантажується на паузі
-  з повідомленням в `OnError`. `TargetStatus` має `ID` і `Owner`. Файл стану містить повні адреси цілей: зберігайте
-  його як секрет. Після `Shutdown` зміни ключів і цілей повертають
-  `webhook.ErrShuttingDown` (`503`), а файл стану більше не записується. З `Options.API` потрібне одне з `Owner`, `Accounts` чи `AnyAccount`,
-  інакше `New` повертає `ErrInvalidAccounts`. Приклад: `examples/relay-charity`.
+  з повідомленням в `OnError`. `TargetStatus` має `ID` і `Owner`. Файл стану містить
+  повні адреси цілей: зберігайте його як секрет. Після `Shutdown` зміни ключів і цілей повертають
+  `webhook.ErrShuttingDown` (`503`), а файл стану більше не записується. З `Options.API`
+  потрібне одне з `Owner`, `Accounts` чи `AnyAccount`, інакше `New` повертає `ErrInvalidAccounts`. Приклад: `examples/relay-charity`.
+- **`personal` (#249)** — `CreatePayment`, `PaymentStatus` і `CancelPayment`
+  для платежів з особистої картки, моделі платежу й частин списання (`PaymentLegs`).
+  `CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`; після
+  таймауту, 5xx або нечитабельної відповіді виклик можна повторити з тим самим
+  `ExternalID`. До надсилання перевіряються сума (`ErrInvalidPaymentAmount`), довжина
+  `ExternalID` (`ErrInvalidExternalID`), `CallbackURL` (`ErrInvalidCallback`,
+  `ErrInsecureCallback`) і порожній ідентифікатор платежу (`ErrEmptyID`).
+  **Несумісна зміна інтерфейсу** — власні реалізації й моки `personal.API` мають
+  додати всі три методи. У `monobanktest.Server` додано `WithPaymentCreate`,
+  `WithPaymentStatus` і `WithPaymentCancel`.
+
 - **`webhook/relay`: HTTP API relay, ключі та облікові дані (#182).** Нове поле
   `relay.Options.API` (`relay.APIOptions`) і `Relay.APIHandler()`: `GET /relay/v1/info`,
   `GET /relay/v1/whoami`, `GET`/`POST /relay/v1/keys`, `PATCH`/`DELETE /relay/v1/keys/<id>`;
@@ -132,6 +143,30 @@
 
 ### Changed
 
+- **Увага: `mcc.Code.Category` повертає іншу категорію для кодів 7210-7299, 7300-7399,
+  7500-7599, 7600-7699 і 8100-8199 (#261).** Раніше 7210-7299 (пральні, перукарні,
+  фотостудії, похоронні послуги) були `CategoryHotels`, а 7300-7399, 7500-7699 і
+  8100-8199 — `CategoryUnknown`, хоча публічні списки кодів Visa і Mastercard їх
+  містять. Тепер: 7210-7299 і 7600-7699 (ремонт) — `CategoryContracted`; 7300-7399
+  (послуги для бізнесу) і 8100-8199 (юридичні послуги, 8111) — `CategoryProfessional`;
+  7500-7599 (оренда транспорту, паркування, автосервіс) — `CategoryTransport`.
+  7000-7209 лишаються `CategoryHotels`, 7400-7499 і 7700-7799 — `CategoryUnknown`
+  (у публічних списках там порожньо), решта кодів без змін. Таблиця однакова з
+  monobank-rs: фільтр `webhook/relay` за категоріями (`Filter.Categories`) читає
+  її, тож обидва SDK мають давати одну категорію для кожного коду; це перевіряє
+  тест із таблицею від Rust-реалізації. Хто фільтрує чи звітує за категорією, бачить
+  новий результат: наприклад, фільтр `Hotels` більше не пропускає прання, а
+  `Unknown` — паркування. Щоб лишити старий результат для окремих кодів, задайте ці
+  коди в `Filter.MCC` замість `Categories`: поля фільтра поєднуються за «і», тож
+  `Categories: Hotels` разом з `MCC: 7210-7299` не пропустить жодної події, ні 7011,
+  ні 7210. Старі `Hotels` — це `MCC: []relay.MCCRange{{From: 3500, To: 3999}, {From: 7000, To: 7299}}`
+  без `Categories`; суміш на кшталт «Groceries плюс старі Hotels» потребує всіх кодів
+  діапазонами в `MCC` або другої цілі (`Target`) з окремим фільтром.
+- **Увага: `CreateInvoice` не надсилає відʼємну суму (#252).** Відʼємний
+  `CreateInvoiceRequest.Amount` тепер повертає `acquiring.ErrInvalidAmount` до
+  створення запиту, як інші виклики, що рухають гроші. Нуль лишається дозволеним:
+  документація вимагає `amount: 0` для перевірки картки (`PaymentVerification`
+  разом із `saveCardData.saveCard: true`), тож такий рахунок і далі надсилається.
 - **Увага: `acquiring` перевіряє суму до відправки в решті викликів, що рухають гроші
   (#171).** `PaymentDirect`, `SyncPayment`, `WalletPayment`, `SubscriptionCreate`,
   `POSTransactionCancel` і `POSTransactionCancelWithResponse` на суму 0 чи відʼємну
