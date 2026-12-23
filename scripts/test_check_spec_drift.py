@@ -199,14 +199,17 @@ class FetchLimitTest(unittest.TestCase):
         server.daemon_threads = True
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        self.addCleanup(server.shutdown)
         self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}/spec"
 
     def run_fetch_check(self, url: str, *, max_bytes: int, timeout: float) -> tuple[int, str]:
         out = io.StringIO()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        pins = pathlib.Path(tmp.name) / "spec-checksums.json"
         with (
-            mock.patch.object(drift, "CHECKSUMS", pathlib.Path(tempfile.gettempdir()) / "missing-spec-pins.json"),
+            mock.patch.object(drift, "CHECKSUMS", pins),
             mock.patch.object(drift, "SOURCES", {"test-source": (url, "raw")}),
             mock.patch.object(drift, "MAX_RESPONSE_BYTES", max_bytes),
             mock.patch.object(drift, "FETCH_TIMEOUT", timeout),
