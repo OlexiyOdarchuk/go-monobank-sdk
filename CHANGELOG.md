@@ -920,6 +920,10 @@
 
 ### Fixed
 
+- **`Client.Do` застосовує правила повторів POST і на рівні транспорту.** POST або PATCH
+  без `Idempotency-Key` (чи `X-Idempotency-Key`) і без `WithUnsafeRetries` транспорт
+  `net/http` теж не повторює. У такого запиту з тілом `GetBody` дорівнює `nil`, це може
+  помітити власний `RoundTripper`. Те саме правило діє в `installment`.
 - **`webhook/relay`: сторінка блокування від банку не відхиляє токен власника рахунку (#279).**
   `403` з HTML-сторінкою або іншим тілом, що не є JSON, на перевірку `relay.AccountCheck`
   означає, що банк недоступний: relay відповідає `503 BANK_UNAVAILABLE` з `Retry-After`,
