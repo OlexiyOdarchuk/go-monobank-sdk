@@ -18,6 +18,14 @@
   `ErrInvalidMonoPayKey`, `ErrInvalidMonoPayPayload`, `ErrInvalidMonoPayRequestID`.
   У логах і `fmt` підпис і замовлення приховано. На живому банку підпис не перевірено.
 
+- **`business.PreparePayment` перевіряє межі зі специфікації до надсилання (#299).**
+  Поле поза межами дає нову помилку `business.ErrInvalidPaymentRequest` з назвою поля,
+  запит не надсилається. У символах, не байтах: `destination` 6–420, `payCode` рівно 3,
+  `additionalInfo` 6–130 без розриву рядка, `externalReference` 3–256,
+  `ultimateDebit.name` 3–240; `amount` від 1 до 10000000000 мінімальних одиниць.
+  Незаповнені `payCode`, `additionalInfo`, `externalReference` та `ultimateDebit` не
+  перевіряються.
+
 - **`auth`: константи для решти прав зі специфікації corporate (#319).**
   `PermAccountList` (`S`), `PermFOPList` (`F`), `PermJar` (`j`), `PermAdult` (`A`) і
   `PermMonoID` (`d`) доповнюють `PermSt`, `PermPI` і `PermFOP`. Раніше ці літери
@@ -1577,6 +1585,11 @@
   `ParseWebhook`, `PollInvoice` і пакета та обидва README це уточнюють.
   `ParseWebhook` і `WebhookHandler` статус не фільтрують: події `expired`
   доходять до `OnEvent`, що тепер перевіряють тести. Поведінка не змінилася.
+- **`business`: причина відмови вебхука називає справжній тип поля й у тілі, вкладеному
+  глибше за 10 000 рівнів (#313).** `UnparsedWebhook.Reason` для поля неправильного типу
+  в такому тілі раніше мала `got a value of another kind`. Тепер вона називає `an array`,
+  `an object` або `a string`, як для будь-якого іншого тіла.
+
 - **Обидва README більше не кажуть, що `WithRateLimiter` викликає `Wait` один раз на запит
   (#274).** `Wait` викликається перед кожною спробою, включно з повтором після `429` чи
   5xx, і кожна спроба бере з лімітера один токен. Так було з v1.3.0, а godoc

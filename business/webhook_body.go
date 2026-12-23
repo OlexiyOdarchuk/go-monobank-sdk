@@ -216,18 +216,23 @@ func mismatchText(want webhookKind, v any, body []byte, path []string) string {
 	return "expected " + string(want) + ", got " + got
 }
 
-// skippedText names the type of a value eventjson checked but did not read.
-// Every key of path is in body once.
+// skippedText names the type of a value eventjson checked but did not read,
+// by the first byte of its text in body: [ is an array, { an object and
+// anything else a string. eventjson reads a body of any depth, so this walks
+// the bytes itself; encoding/json would fail on the parents of a body nested
+// deeper than 10 000 levels and name nothing. body has passed eventjson.Read.
+// A key that is repeated is the last one, as encoding/json takes it; that
+// and a key that is missing are not reached from readWebhookFields, which
+// refuses both before it names a type.
 func skippedText(body []byte, path []string) string {
-	raw := json.RawMessage(body)
+	raw := body
 	for _, key := range path {
-		var object map[string]json.RawMessage
-		if json.Unmarshal(raw, &object) != nil {
-			return "a value of another kind" // nested deeper than encoding/json reads
+		var ok bool
+		if raw, ok = lastMember(raw, key); !ok {
+			return "a value of another kind" // a parent that is not an object
 		}
-		raw = object[key]
 	}
-	switch raw = bytes.TrimLeft(raw, " \t\r\n"); {
+	switch raw = bytes.TrimLeft(raw, jsonSpace); {
 	case bytes.HasPrefix(raw, []byte("[")):
 		return "an array"
 	case bytes.HasPrefix(raw, []byte("{")):
@@ -235,6 +240,119 @@ func skippedText(body []byte, path []string) string {
 	default:
 		return "a string"
 	}
+}
+
+// jsonSpace is the white space of RFC 8259.
+const jsonSpace = " \t\r\n"
+
+// lastMember returns the text of the value of the last member named key in
+// the object that raw holds; nil when there is none. ok is false when raw is
+// not an object; null is an empty one, as encoding/json reads it. A member's
+// value is stepped over, not read, by a loop with no stack, so no depth makes
+// it fail. It trusts the grammar eventjson has checked and only keeps clear of
+// panics and endless loops on a text that breaks it.
+func lastMember(raw []byte, key string) (value []byte, ok bool) {
+	raw = bytes.Trim(raw, jsonSpace)
+	if string(raw) == "null" {
+		return nil, true
+	}
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil, false
+	}
+	i := skipSpace(raw, 1)
+	if i < len(raw) && raw[i] == '}' {
+		return nil, true
+	}
+	for {
+		if i >= len(raw) || raw[i] != '"' {
+			return nil, false
+		}
+		end := endOfString(raw, i)
+		if end < 0 {
+			return nil, false
+		}
+		var name string
+		if json.Unmarshal(raw[i:end], &name) != nil {
+			return nil, false
+		}
+		if i = skipSpace(raw, end); i >= len(raw) || raw[i] != ':' {
+			return nil, false
+		}
+		i = skipSpace(raw, i+1)
+		if end = endOfValue(raw, i); end < 0 {
+			return nil, false
+		}
+		if name == key {
+			value = raw[i:end]
+		}
+		if i = skipSpace(raw, end); i >= len(raw) {
+			return nil, false
+		}
+		switch raw[i] {
+		case ',':
+			i = skipSpace(raw, i+1)
+		case '}':
+			return value, true
+		default:
+			return nil, false
+		}
+	}
+}
+
+func skipSpace(b []byte, i int) int {
+	for i < len(b) && strings.IndexByte(jsonSpace, b[i]) >= 0 {
+		i++
+	}
+
+	return i
+}
+
+// endOfString returns the index after the string that starts at b[i], or -1
+// when it has no end.
+func endOfString(b []byte, i int) int {
+	for i++; i < len(b); i++ {
+		switch b[i] {
+		case '\\':
+			i++
+		case '"':
+			return i + 1
+		}
+	}
+
+	return -1
+}
+
+// endOfValue returns the index after the value that starts at b[i], or -1
+// when a string in it has no end. A number or a literal ends at white space,
+// a comma or a closing bracket; an object or an array, at the bracket that
+// closes it. A text that stops before that ends the value at its end.
+func endOfValue(b []byte, i int) int {
+	depth := 0
+	for ; i < len(b); i++ {
+		switch b[i] {
+		case '"':
+			end := endOfString(b, i)
+			if end < 0 {
+				return -1
+			}
+			i = end - 1
+		case '{', '[':
+			depth++
+		case '}', ']':
+			if depth == 0 {
+				return i
+			}
+			if depth--; depth == 0 {
+				return i + 1
+			}
+		case ',', ' ', '\t', '\r', '\n':
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+
+	return len(b)
 }
 
 // The seconds that are a time in monobank-rs: the years -9999 to 9999.

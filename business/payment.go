@@ -4,16 +4,36 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
+	"unicode/utf8"
 )
+
+// ErrInvalidPaymentRequest is returned by [Client.PreparePayment] when a
+// field is outside the limits of the published spec. Nothing is sent. The
+// error text names the field and its limit, never its value.
+var ErrInvalidPaymentRequest = errors.New("business: invalid payment request")
 
 // PreparePayment creates a payment draft and sends it into the
 // company's signing flow (via the business cabinet / mobile). The
 // returned [PaymentPrepared.ID] is the key for polling the state via
 // [Client.PaymentState]. idempotencyKey is required: use a new
 // UUID v4 per logical attempt — repeating with the same key is safe.
+//
+// The limits of the spec are checked first, and a field outside them is
+// [ErrInvalidPaymentRequest] with no request made. Lengths are in
+// characters, not bytes:
+//
+//   - Destination: 6 to 420
+//   - Amount: 1 to 10000000000 minor units
+//   - PayCode: exactly 3, when set
+//   - AdditionalInfo: 6 to 130 without a line break, when set
+//   - ExternalReference: 3 to 256, when set
+//   - UltimateDebit.Name: 3 to 240, when UltimateDebit is set
+//
 // https://corp-api.monobank.ua/docs/#operation/prepare-payment
 func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	in *PaymentRequest) (*PaymentPrepared, error) {
@@ -23,6 +43,9 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	}
 	if idempotencyKey == "" {
 		return nil, ErrIdempotencyKeyRequired
+	}
+	if err := checkPaymentRequest(in); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -40,6 +63,67 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 		return nil, err
 	}
 	return &out, nil
+}
+
+// Limits of the CreatePaymentRequest schema.
+const (
+	minPaymentAmount = 1
+	maxPaymentAmount = 10_000_000_000
+)
+
+// lineTerminators are the characters that "." does not match in an
+// ECMA 262 pattern, the dialect OpenAPI uses.
+const lineTerminators = "\n\r\u2028\u2029"
+
+// checkPaymentRequest checks in against the limits of the spec's
+// CreatePaymentRequest and UltimateDebitDto schemas. An empty field that
+// omitempty keeps out of the JSON is not checked: whether a payment
+// needs it depends on its kind, which the bank decides.
+func checkPaymentRequest(in *PaymentRequest) error {
+	if err := checkLength("destination", in.Destination, 6, 420); err != nil {
+		return err
+	}
+	if in.Amount < minPaymentAmount || in.Amount > maxPaymentAmount {
+		return fmt.Errorf("%w: amount must be %d to %d minor units",
+			ErrInvalidPaymentRequest, minPaymentAmount, int64(maxPaymentAmount))
+	}
+	if in.PayCode != "" {
+		if err := checkLength("payCode", in.PayCode, 3, 3); err != nil {
+			return err
+		}
+	}
+	if in.AdditionalInfo != "" {
+		if err := checkLength("additionalInfo", in.AdditionalInfo, 6, 130); err != nil {
+			return err
+		}
+		if strings.ContainsAny(in.AdditionalInfo, lineTerminators) {
+			return fmt.Errorf("%w: additionalInfo must not have a line break", ErrInvalidPaymentRequest)
+		}
+	}
+	if in.ExternalReference != "" {
+		if err := checkLength("externalReference", in.ExternalReference, 3, 256); err != nil {
+			return err
+		}
+	}
+	if in.UltimateDebit != nil {
+		return checkLength("ultimateDebit.name", in.UltimateDebit.Name, 3, 240)
+	}
+
+	return nil
+}
+
+// checkLength counts characters, as minLength and maxLength do: a
+// Cyrillic letter is one, though it is two bytes.
+func checkLength(field, value string, minLen, maxLen int) error {
+	n := utf8.RuneCountInString(value)
+	if n >= minLen && n <= maxLen {
+		return nil
+	}
+	if minLen == maxLen {
+		return fmt.Errorf("%w: %s must be exactly %d characters", ErrInvalidPaymentRequest, field, minLen)
+	}
+
+	return fmt.Errorf("%w: %s must be %d to %d characters", ErrInvalidPaymentRequest, field, minLen, maxLen)
 }
 
 // PaymentState returns the lifecycle state of a payment by its
