@@ -198,9 +198,14 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 
 // ParseWebhook decodes the body of an acquiring webhook into
 // [InvoiceStatusResponse] — the same shape that [Client.InvoiceStatus]
-// returns. Mono sends the full invoice state on every status change
-// except "expired" (which sends no webhook), and also when the status
-// of a card tokenized via SaveCardData changes.
+// returns. Mono sends the full invoice state on a status change, and
+// also when the status of a card tokenized via SaveCardData changes.
+// The exception is "expired": it is sent only for a hold that was not
+// finalized in time (a "processing" webhook comes first) and for an
+// unpaid invoice created with SaveCardData, up to 30 seconds late. For
+// any other unpaid invoice no webhook arrives, so poll the status. This
+// function does not filter by status: an "expired" body decodes like
+// any other.
 //
 // Delivery order is not guaranteed: a success webhook may arrive
 // before the processing one. The docs advise relying on modifiedDate —

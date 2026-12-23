@@ -1064,8 +1064,10 @@ h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
 })
 mux.Handle("/mono/webhook", h)
 
-// 2. Reconciliation: добити статус, якщо webhook загубився (єдиний спосіб
-//    побачити "expired", по якому webhook не приходить) + diff виписки.
+// 2. Reconciliation: добити статус, якщо webhook загубився. "expired"
+//    приходить webhook-ом лише для холду, який не фіналізували вчасно, і
+//    для неоплаченого інвойсу із SaveCardData; для інших неоплачених
+//    інвойсів статус треба опитувати. Плюс diff виписки.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
 }) // → термінальний стан або acquiring.ErrPollTimeout

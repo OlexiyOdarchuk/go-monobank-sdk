@@ -63,7 +63,8 @@
 //     skips redeliveries via [Deduper] or [ContextDeduper], and runs
 //     your callback.
 //   - [Client.PollInvoice] — poll to a terminal status when a webhook
-//     is missed (and the only way to observe "expired").
+//     is missed (and the way to see "expired" for most unpaid invoices,
+//     which get no webhook for it).
 //   - [ReconcileStatement] — diff a statement against local records.
 //   - [NewBasket] / [NewBasketItem] — build a validated basket order
 //     (required code, total = qty*sum).
