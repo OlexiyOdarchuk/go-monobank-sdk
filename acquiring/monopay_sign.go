@@ -35,7 +35,10 @@ var (
 	ErrInvalidMonoPayRequestID = errors.New("acquiring: invalid monopay request id")
 )
 
-var errEncryptedMonoPayKey = fmt.Errorf("%w: encrypted keys are not supported", ErrInvalidMonoPayKey)
+var (
+	errEncryptedMonoPayKey      = fmt.Errorf("%w: encrypted keys are not supported", ErrInvalidMonoPayKey)
+	errMonoPayPublicKeyMismatch = fmt.Errorf("%w: the embedded public key does not match the private key", ErrInvalidMonoPayKey)
+)
 
 // MonoPaySignedOrder is the result of [SignMonoPayOrder]. The fields and
 // their JSON names are parameters of window.MonoPay.init; the page adds
@@ -136,12 +139,13 @@ func SignMonoPayOrder(key *ecdsa.PrivateKey, requestID string, payload []byte) (
 // no harm.
 //
 // Both forms can carry the public key next to the private one, in the
-// publicKey field of the SEC 1 structure, which PKCS#8 also wraps. If it
-// is there, it has to be the public key of this private key, as an
-// uncompressed or compressed point; otherwise the key is refused, because
-// its signatures would not verify against that public key once it is
-// registered with the bank. A key without a public key is accepted. The
-// separate public key field of PKCS#8 version 2 (RFC 5958) is not read.
+// publicKey field of the SEC 1 structure, which PKCS#8 also wraps.
+// PKCS#8 version 2 (RFC 5958) has a publicKey field of its own as well.
+// Each of them that is there has to be the public key of this private
+// key, as an uncompressed or compressed point; otherwise the key is
+// refused, because its signatures would not verify against that public
+// key once it is registered with the bank. A key without a public key is
+// accepted.
 //
 // The error matches [ErrInvalidMonoPayKey].
 //
@@ -193,12 +197,15 @@ func ParseMonoPayPrivateKey(pemBytes []byte) (*ecdsa.PrivateKey, error) {
 	}
 }
 
-// monoPayPrivateKeyInfo is the PrivateKeyInfo of RFC 5208, section 5,
-// without the optional attributes.
-type monoPayPrivateKeyInfo struct {
+// monoPayOneAsymmetricKey is the OneAsymmetricKey of RFC 5958, section 2.
+// Without PublicKey it is the PrivateKeyInfo of RFC 5208. The optional
+// fields are raw for the reason given at [monoPayECPrivateKey].
+type monoPayOneAsymmetricKey struct {
 	Version    int
 	Algorithm  asn1.RawValue
 	PrivateKey []byte
+	Attributes asn1.RawValue `asn1:"optional,tag:0"`
+	PublicKey  asn1.RawValue `asn1:"optional,tag:1"`
 }
 
 // monoPayECPrivateKey is the ECPrivateKey of RFC 5915, section 3. The
@@ -211,42 +218,56 @@ type monoPayECPrivateKey struct {
 	PublicKey  asn1.RawValue `asn1:"optional,tag:1"`
 }
 
-// checkEmbeddedMonoPayPublicKey refuses a block whose public key is not
-// the one of key. crypto/x509 ignores that field and derives the public
-// key from the private one, so [checkMonoPayKey] cannot see the
+// checkEmbeddedMonoPayPublicKey refuses a block with a public key that is
+// not the one of key. crypto/x509 ignores those fields and derives the
+// public key from the private one, so [checkMonoPayKey] cannot see the
 // difference. block is the one key was read from.
 func checkEmbeddedMonoPayPublicKey(key *ecdsa.PrivateKey, block *pem.Block) error {
+	own, err := key.PublicKey.Bytes()
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidMonoPayKey, err)
+	}
+
 	der := block.Bytes
 	if block.Type == "PRIVATE KEY" {
-		var info monoPayPrivateKeyInfo
-		if _, err := asn1.Unmarshal(der, &info); err != nil {
+		var outer monoPayOneAsymmetricKey
+		if _, err := asn1.Unmarshal(der, &outer); err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalidMonoPayKey, err)
 		}
-		der = info.PrivateKey
+		// The version is not looked at, as in crypto/x509: a public key
+		// that is there is checked in any version.
+		if !absentOrOwnMonoPayPublicKey(outer.PublicKey, "tag:1", own) {
+			return errMonoPayPublicKeyMismatch
+		}
+		der = outer.PrivateKey
 	}
 	var ec monoPayECPrivateKey
 	if _, err := asn1.Unmarshal(der, &ec); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidMonoPayKey, err)
 	}
-	if len(ec.PublicKey.FullBytes) == 0 {
-		return nil
+	if !absentOrOwnMonoPayPublicKey(ec.PublicKey, "explicit,tag:1", own) {
+		return errMonoPayPublicKeyMismatch
 	}
 
-	own, err := key.PublicKey.Bytes()
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidMonoPayKey, err)
+	return nil
+}
+
+// absentOrOwnMonoPayPublicKey reports whether an optional BIT STRING
+// field, tagged as params say, is absent or holds the point own, which is
+// given uncompressed.
+func absentOrOwnMonoPayPublicKey(field asn1.RawValue, params string, own []byte) bool {
+	if len(field.FullBytes) == 0 {
+		return true
+	}
+	var public asn1.BitString
+	rest, err := asn1.UnmarshalWithParams(field.FullBytes, &public, params)
+	if err != nil || len(rest) != 0 || public.BitLength != 8*len(public.Bytes) {
+		return false
 	}
 	// SEC 1, section 2.3.3: 4, X, Y, or 2 plus the parity of Y, X.
 	compressed := append([]byte{2 | own[64]&1}, own[1:33]...)
 
-	var embedded asn1.BitString
-	rest, err := asn1.Unmarshal(ec.PublicKey.Bytes, &embedded)
-	if err != nil || len(rest) != 0 || embedded.BitLength != 8*len(embedded.Bytes) ||
-		!bytes.Equal(embedded.Bytes, own) && !bytes.Equal(embedded.Bytes, compressed) {
-		return fmt.Errorf("%w: the embedded public key does not match the private key", ErrInvalidMonoPayKey)
-	}
-
-	return nil
+	return bytes.Equal(public.Bytes, own) || bytes.Equal(public.Bytes, compressed)
 }
 
 // checkMonoPayKey refuses a key that cannot sign. crypto/ecdsa panics on
