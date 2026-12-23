@@ -193,7 +193,9 @@ type SalaryRecipient struct {
 	// Latin, Cyrillic (including ґ, є, і, ї), digits, space, ASCII
 	// punctuation and №. The full purpose including this text may not
 	// exceed 420 characters; text with forbidden characters or too long
-	// is flagged as an error for this recipient.
+	// is flagged as an error for this recipient. The SDK checks neither:
+	// the registry's own purpose is not known to it, and the spec reports
+	// both per recipient, not as a rejected request.
 	AdditionalPurpose string `json:"additionalPurpose,omitempty"`
 }
 
@@ -293,7 +295,8 @@ type SubmitSalaryRegistryBatchRequest struct {
 
 // MaxSalaryBatchRecipients is the most recipients one call to
 // [Client.SubmitSalaryRegistryBatch] accepts. A registry as a whole
-// holds up to 100 000.
+// holds up to 100 000, across all of its batches; the SDK keeps no state
+// between calls and does not count them.
 const MaxSalaryBatchRecipients = 1000
 
 // SalaryRegistryBatchAccepted is the response to POST
@@ -529,26 +532,38 @@ type PaymentState struct {
 
 // BatchAttribute is one attribute (line item) on an employee's payslip.
 type BatchAttribute struct {
-	AttributeName   string `json:"attributeName"`
-	Value           string `json:"value"`
+	// AttributeName is at least 1 character; a name that is empty is
+	// [ErrInvalidPaymentRequest], with no request made.
+	AttributeName string `json:"attributeName"`
+	Value         string `json:"value"`
+	// SortOrder is 0 or more; the lower the number, the higher the line. A
+	// negative value is [ErrInvalidPaymentRequest], with no request made.
 	SortOrder       int    `json:"sortOrder"`
 	AttributeSuffix string `json:"attributeSuffix,omitempty"`
 }
 
 // BatchEmployee is one employee in a payslip batch.
 type BatchEmployee struct {
-	Identification string          `json:"identification"`
-	Attributes     BatchAttributes `json:"attributes"`
+	// Identification is a tax id or a passport number, 1 to 50 characters
+	// (not bytes). A value outside that is [ErrInvalidPaymentRequest], with
+	// no request made.
+	Identification string `json:"identification"`
+	// Attributes holds at least 1 row; an employee without any is
+	// [ErrInvalidPaymentRequest], with no request made.
+	Attributes BatchAttributes `json:"attributes"`
 }
 
 // BatchPayslipRequest is the body of POST /ext/v1/payslips/batch.
-// Employees holds 1 to 1000 rows; see [Client.UploadPayslips].
+// Employees holds 1 to 1000 rows and Period is YYYY-MM; see
+// [Client.UploadPayslips] for the limits that are checked.
 type BatchPayslipRequest struct {
 	Period    string         `json:"period"` // YYYY-MM
 	Employees BatchEmployees `json:"employees"`
 }
 
 // DeletePayslipsRequest is the body of DELETE /ext/v1/payslips/batch.
+// Period is YYYY-MM and Identifications holds at least 1 entry; see
+// [Client.DeletePayslips].
 type DeletePayslipsRequest struct {
 	Period          string   `json:"period"` // YYYY-MM
 	Identifications []string `json:"identifications"`

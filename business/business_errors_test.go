@@ -114,12 +114,14 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("UploadPayslips", func(t *testing.T) {
-		_, err := newErrorClient(t).UploadPayslips(ctx,
-			&BatchPayslipRequest{Period: "2026-01", Employees: BatchEmployees{{Identification: "1"}}})
+		_, err := newErrorClient(t).UploadPayslips(ctx, &BatchPayslipRequest{Period: "2026-01", Employees: BatchEmployees{{
+			Identification: "1", Attributes: BatchAttributes{{AttributeName: "Базова зарплата", Value: "1"}},
+		}}})
 		assertAPIError(t, err)
 	})
 	t.Run("DeletePayslips", func(t *testing.T) {
-		err := newErrorClient(t).DeletePayslips(ctx, &DeletePayslipsRequest{Period: "2026-01"})
+		err := newErrorClient(t).DeletePayslips(ctx,
+			&DeletePayslipsRequest{Period: "2026-01", Identifications: []string{"1"}})
 		assertAPIError(t, err)
 	})
 	t.Run("ImportStatus", func(t *testing.T) {
