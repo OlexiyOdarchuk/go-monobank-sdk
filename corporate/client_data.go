@@ -13,10 +13,9 @@ import (
 )
 
 // ClientInfo returns the data of the client whose access was granted
-// via requestID. Per the spec, "if the client has not granted the
-// right to read their personal data, only the list of accounts is
-// returned" — so Accounts comes back regardless of [auth.PermPI],
-// which is what fills Name.
+// via requestID. Per the spec Name is the client's surname and first
+// name with [auth.PermPI] and a shortened name without it, so a
+// non-empty Name does not mean that the permission was granted.
 //
 // Per the spec the permissions also decide which fields come back:
 // account balance and creditLimit only with [auth.PermSt] or

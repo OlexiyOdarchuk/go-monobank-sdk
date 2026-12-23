@@ -9,9 +9,10 @@ import (
 
 // ContactsAll returns an iter.Seq2 iterator over every payroll
 // contact in the company. Pages are pulled lazily one by one via
-// [Client.Contacts] with step pageSize (0 → API default). If ctx is
-// canceled or one of the calls returns an error, the iterator yields
-// (Contact{}, err) and stops.
+// [Client.Contacts] with step pageSize (0 → API default). The spec
+// allows at most 500; unlike [Client.StatementAll], ContactsAll does not
+// lower a larger pageSize. If ctx is canceled or one of the calls
+// returns an error, the iterator yields (Contact{}, err) and stops.
 //
 //	for c, err := range cli.ContactsAll(ctx, 0) {
 //	    if err != nil { return err }
@@ -198,7 +199,8 @@ func checkOldestFirst(page StatementItems) error {
 // SearchContactsAll is the [Client.ContactsAll] counterpart for
 // full-text search: it lazily iterates over every contact that
 // matches query (INN, IBAN, document number, full name, PAN) via
-// [Client.SearchContacts].
+// [Client.SearchContacts]. The limits of query and pageSize described
+// there apply: neither is checked or changed.
 func (c *Client) SearchContactsAll(ctx context.Context, query string, pageSize int) iter.Seq2[Contact, error] {
 	return func(yield func(Contact, error) bool) {
 		offset := 0

@@ -168,6 +168,12 @@ type CreateContactRequest struct {
 // SalaryRecipient is one row in a salary registry. FullName is
 // required by [Client.CreateSalaryRegistry] and optional in
 // [Client.SubmitSalaryRegistryBatch].
+//
+// Identify the recipient either by INN or by the document fields, not by
+// both. Per the spec a batch recipient that has both is stored with an
+// error and is not paid, and [Client.SearchSalaryRegistryRecipients]
+// finds it neither by the INN nor by the document. The SDK does not check
+// this.
 type SalaryRecipient struct {
 	FullName       string       `json:"fullName,omitempty"`
 	INN            string       `json:"inn,omitempty"`
@@ -192,8 +198,10 @@ type SalaryRecipient struct {
 }
 
 // ErrCodeSalaryAdditionalPurposeNotSupported is the errorCode of the
-// 400 returned when a recipient carries AdditionalPurpose but the
-// registry type does not allow it. Compare it with
+// 400 that [Client.CreateSalaryRegistry] and
+// [Client.SubmitSalaryRegistryBatch] return when at least one recipient
+// carries AdditionalPurpose but the registry type does not allow it. Per
+// the spec a batch refused this way is not saved. Compare it with
 // [github.com/OlexiyOdarchuk/go-monobank-sdk/v2.APIError].ErrorCode.
 const ErrCodeSalaryAdditionalPurposeNotSupported = "SALARY_ADDITIONAL_PURPOSE_NOT_SUPPORTED"
 
@@ -358,9 +366,8 @@ func (s RegistryStatus) Failed() bool {
 type SalaryRegistryStatus struct {
 	Status    RegistryStatus `json:"status"`
 	UpdatedAt string         `json:"updatedAt"` // ISO-8601
-	// DeclineReason explains a declined registry. The spec ties it to
-	// "статус FAIL", a spelling its own status enum no longer lists;
-	// expect it with [RegistryFailed].
+	// DeclineReason explains a declined registry. Per the spec it is
+	// returned only with [RegistryFailed].
 	DeclineReason string `json:"declineReason,omitempty"`
 }
 
