@@ -590,16 +590,16 @@ For the `result_callback` address there is a ready `http.Handler`,
 over the raw body, parses the callback and passes it to `OnEvent` (an error →
 500, otherwise 200). Callbacks of one `order_id` run one at a time, and
 `OnEvent`'s `ctx` is not cancelled when the bank hangs up (bounded by
-`EventTimeout`, 30 s). Deduplication is on by default, in the
-memory of this process; for a store that lasts set `Dedup`, `DedupContext` or
-`DedupClaim`, as in acquiring, and `NoDedup` turns it off. The key is
-`order_id|state|order_sub_state` (`installment.DedupKey`). A repeated callback gets 200 without `OnEvent`; an
-`OnEvent` error releases the key and answers 500, because a key left recorded
-after a failure would answer the repeated callback 200 without handling it. A
+`EventTimeout`, 30 s). Deduplication is on by default, in the memory of this
+process; for a store that lasts set `Dedup`, `DedupContext` or `DedupClaim`, as
+in acquiring, and `NoDedup` turns it off. The key is
+`order_id|state|order_sub_state` (`installment.DedupKey`). A repeated callback
+gets 200 without `OnEvent`; an `OnEvent` error releases the key and answers
+500, because a key left recorded after a failure would answer the repeated callback 200 without handling it. A
 panic in `OnEvent` releases the key too, then propagates as a panic of the
 handler (`net/http` aborts the connection without an answer). Without a
-deduper that lasts, record that key in the same transaction as the work, or delete it when
-the work fails. The deduper is not a protection against a replayed request: the
+deduper that lasts, record that key in the same transaction as the work, or
+delete it when the work fails. The deduper is not a protection against a replayed request: the
 signature covers no time, and an in-memory deduper forgets its keys on restart
 and its oldest key once it holds more than its capacity (10,000 by default), so a
 repeated callback can run `OnEvent` again.

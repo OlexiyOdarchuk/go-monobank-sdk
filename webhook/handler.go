@@ -757,12 +757,12 @@ func (h *Handler) relayDetached(w http.ResponseWriter, r *http.Request, event *R
 }
 
 // deliver runs OnEvent for a verified event, consulting the deduper
-// around it. With a deduper, deliveries that share a transaction id
-// are serialized within this process: a duplicate that arrives while
+// around it. Unless NoDedup is set, deliveries that share a transaction
+// id are serialized within this process: a duplicate that arrives while
 // the first is still in OnEvent waits, then sees the id recorded and
-// acks without running OnEvent. If the first one's OnEvent failed,
-// the duplicate runs it; if only recording the id failed, the
-// duplicate still acks without running it (see unrecorded).
+// acks without running OnEvent. If the first one's OnEvent failed, the
+// duplicate runs it; if only recording the id failed, the duplicate
+// still acks without running it (see unrecorded).
 //
 // Waiting for the id runs on the request's context, so a delivery the
 // bank gave up on stops waiting. From the deduper's check on it runs on

@@ -462,10 +462,10 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // deliver runs OnEvent for a verified invoice state, consulting Dedup
-// around it. With a deduper, deliveries that share a dedup key are
-// serialized within this process: a duplicate that arrives while the
-// first is still in OnEvent waits, then sees the key recorded and acks
-// without running OnEvent. If the first one's OnEvent failed, the
+// around it. Unless NoDedup is set, deliveries that share a dedup key
+// are serialized within this process: a duplicate that arrives while
+// the first is still in OnEvent waits, then sees the key recorded and
+// acks without running OnEvent. If the first one's OnEvent failed, the
 // duplicate runs it; if only recording the key failed, the duplicate
 // still acks without running it (see unrecorded). Across processes,
 // only a [ClaimDeduper] keeps two deliveries from both running it.

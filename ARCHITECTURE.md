@@ -376,8 +376,8 @@ delivery by the invoice id and the SHA-256 of the verified body.
 process, so several replicas or a restart need a store of the caller's. `NoDedup` turns
 deduplication off; together with a deduper it is `ErrDedupConflict`.
 
-With a deduper, deliveries with the same dedup key are serialized within the process
-(`internal/keylock`): a repeat that arrives while the first is still in the caller's
+Unless `NoDedup` is set, deliveries with the same dedup key are serialized within the
+process (`internal/keylock`): a repeat that arrives while the first is still in the caller's
 function waits and then finds the event recorded. If its request ends while it waits,
 it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
@@ -428,8 +428,8 @@ implements, so `webhook` does not import `relay` and the signature is checked on
 sealed by a third method whose parameter type is in `internal/relayseal`, so nothing
 outside the module implements it; unsealing later breaks nobody, sealing later would. The
 handler calls `Forward` after the signature and the age check (`MaxEventAge`, 24 h with a
-relay), with a deduper after the id is claimed, and before the caller's function; an
-error from it releases the claim and is answered 500 (503 while stopping), so the bank
+relay), after the id is claimed (unless `NoDedup` is set) and before the caller's
+function; an error from it releases the claim and is answered 500 (503 while stopping), so the bank
 delivers the event again. A signed body `Parse` refuses is given to `Forward` too and then
 to `OnUnparsed`. `Forward` never waits for a target: it reads client-info (the
 account rule) until 3 s after the delivery arrived at most, checks its own record of
@@ -605,8 +605,8 @@ client-info and about an account-token check are collected and made after the lo
 owner's list and the per-token check lock are released, so a callback that is slow, or
 that uses the relay itself, does not hold up other events or checks. The per-event record
 lock is the exception, by design: a full queue and a failed `Record.Add` are reported
-under it, and only a repeat of the same event waits for it (a `webhook.Handler` with a
-deduper also holds a repeat until `Forward` returns).
+under it, and only a repeat of the same event waits for it (a `webhook.Handler`
+also holds a repeat until `Forward` returns, unless its `NoDedup` is set).
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
