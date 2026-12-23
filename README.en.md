@@ -873,7 +873,7 @@ Other useful sentinel errors:
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrInsecureWebHook, ErrInvalidWebHook}`
-- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
+- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrNilRequest}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 

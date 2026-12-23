@@ -24,7 +24,7 @@ func TestRegister_failedStatusIsError(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"FAILED"}`))
 	})
 
-	out, err := c.Register(context.Background(), &RegistrationRequest{Pubkey: []byte("PEM"), Name: "n"})
+	out, err := c.Register(context.Background(), validRegistration())
 	require.ErrorIs(t, err, ErrRegistrationFailed)
 	assert.Nil(t, out)
 }
@@ -80,12 +80,15 @@ func TestRegister_logoSizeLimit(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"Draft"}`))
 	})
 
-	out, err := c.Register(context.Background(), &RegistrationRequest{Logo: make([]byte, 200*1024)})
+	in := validRegistration()
+	in.Logo = make([]byte, 200*1024)
+	out, err := c.Register(context.Background(), in)
 	require.NoError(t, err)
 	assert.Equal(t, RegistrationDraft, out.Status)
 	assert.EqualValues(t, 1, requests.Load())
 
-	out, err = c.Register(context.Background(), &RegistrationRequest{Logo: make([]byte, 200*1024+1)})
+	in.Logo = make([]byte, 200*1024+1)
+	out, err = c.Register(context.Background(), in)
 	require.ErrorIs(t, err, ErrLogoTooLarge)
 	assert.Nil(t, out)
 	assert.EqualValues(t, 1, requests.Load(), "an oversized logo must not be sent")

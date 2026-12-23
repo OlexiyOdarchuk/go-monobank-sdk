@@ -62,7 +62,7 @@ func TestCorporate_errorPaths(t *testing.T) {
 		assertCorpAPIError(t, err)
 	})
 	t.Run("Register", func(t *testing.T) {
-		_, err := newErrorClient(t).Register(ctx, &RegistrationRequest{Pubkey: []byte("pem")})
+		_, err := newErrorClient(t).Register(ctx, validRegistration())
 		assertCorpAPIError(t, err)
 	})
 	t.Run("RegistrationStatus", func(t *testing.T) {
