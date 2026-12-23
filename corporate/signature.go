@@ -136,6 +136,9 @@ type SignatureCreateRequest struct {
 // SignatureCreateResponse is the response of /create. RequestID is
 // used for subsequent status polling / cancellation. Deeplink is the
 // link the signer opens in the Mono mobile app.
+//
+// In slog and fmt output RequestID is hidden and Deeplink keeps only
+// its scheme and host; the JSON is the wire format and is not masked.
 type SignatureCreateResponse struct {
 	RequestID string `json:"requestId"`
 	Deeplink  string `json:"deeplink"`
