@@ -281,7 +281,8 @@
 // from [Options.Targets] last until the process ends.
 //
 // A URL has to be https, on port 443 or above 1024, without user info,
-// not IngressURL, and its host must have only globally reachable
+// not IngressURL (however its path is spelled, with any query), and its
+// host must have only globally reachable
 // addresses, which is checked on every connection. With
 // [APIOptions.AllowPrivateTargets] the account and the admin may register
 // other addresses, a key may not. Before a target is saved it is sent a
@@ -291,7 +292,8 @@
 // A target registered over HTTP or adopted is removed, with a report to
 // [Options.OnError], at the first failed attempt more than
 // [APIOptions.FailureTTL] (24 hours) after it began to fail. One that gets
-// no events is not failing.
+// no events is not failing. Failures count anew once it has answered the
+// GET of a new registration, or is no longer paused.
 //
 // [Relay.AdoptExisting] puts the relay in front of a program that has the
 // account's webhook already, and keeps that program as a target. If the
@@ -304,7 +306,9 @@
 // Keys, and targets registered over HTTP or adopted, are kept in
 // [APIOptions.StateFile], replaced atomically and written with mode 0600,
 // or only in memory without one. It holds the targets' full URLs: keep it
-// as a secret. A change is used once the file has it. [New] makes a
+// as a secret. A change is used once the file has it. After Shutdown has
+// returned the file is not written, so the next process may use it. [New]
+// makes a
 // state file that others may read 0600, and fails when it cannot, for
 // example because another user owns the file. It also drops the keys that
 // have expired by the system clock: with a clock set far ahead at start,

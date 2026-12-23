@@ -2,6 +2,8 @@ package relay
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +25,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 const hookBody = `{"webHookUrl":"https://tickets.example/hook"}`
@@ -848,4 +851,419 @@ func FuzzTargetBody(f *testing.F) {
 			}
 		}
 	})
+}
+
+// failingTarget is a relay with a state file and one key whose target has
+// failed once, and is not tried again. status is what the target answers.
+func failingTarget(t *testing.T) (r *Relay, key string, status *outcome) {
+	t.Helper()
+	r, key, _, w := heldKeyTarget(t, 1)
+	w.letGo()
+	status = &outcome{kind: refused, reason: "HTTP 400"}
+	r.send = func(context.Context, *target, *forward) outcome { return *status }
+	require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "first", 1))))
+	synctest.Wait()
+	require.NotNil(t, savedTargets(t, r)[0].FailingSince)
+
+	return r, key, status
+}
+
+func savedTargets(t *testing.T, r *Relay) []storedTarget {
+	t.Helper()
+	_, targets, err := loadState(r.api.stateFile)
+	require.NoError(t, err)
+
+	return targets
+}
+
+// The attempt that Shutdown cancels is the first after more than
+// FailureTTL: the target stays.
+func TestAttemptCutByShutdownDoesNotRemoveTheTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, _ := failingTarget(t)
+		time.Sleep(25 * time.Hour)
+		r.send = func(ctx context.Context, _ *target, _ *forward) outcome {
+			<-ctx.Done()
+
+			return outcome{kind: retry, reason: "cancelled"}
+		}
+		require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "second", 1))))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		require.ErrorIs(t, r.Shutdown(ctx), context.DeadlineExceeded)
+		assert.Len(t, savedTargets(t, r), 1)
+		assert.Len(t, r.registrations(false), 1)
+	})
+}
+
+func TestFailuresCountAnewAfterRecovery(t *testing.T) {
+	for name, tt := range map[string]struct {
+		recover func(t *testing.T, r *Relay, key, path string)
+		kept    bool
+	}{
+		"validated again": {func(t *testing.T, r *Relay, key, _ string) {
+			require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, hookBody).Code)
+		}, true},
+		"unpaused": {func(t *testing.T, r *Relay, key, path string) {
+			require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPatch, path, key, `{"paused":true}`).Code)
+			require.NotNil(t, savedTargets(t, r)[0].FailingSince, "a pause changes nothing by itself")
+			require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPatch, path, key, `{"paused":false}`).Code)
+		}, true},
+		"unpaused without a pause": {func(t *testing.T, r *Relay, key, path string) {
+			require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPatch, path, key, `{"paused":false}`).Code)
+		}, false},
+		"recovery not saved": {func(t *testing.T, r *Relay, key, _ string) {
+			write := r.api.write
+			r.api.write = func(string, []byte) error { return errState }
+			require.Equal(t, http.StatusInternalServerError,
+				call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, hookBody).Code)
+			r.api.write = write
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, key, _ := failingTarget(t)
+				time.Sleep(25 * time.Hour)
+				tt.recover(t, r, key, pathTargets+"/"+r.Targets()[0].ID)
+				assert.Equal(t, savedTargets(t, r)[0], r.registrations(false)[0].stored())
+				assert.Equal(t, tt.kept, savedTargets(t, r)[0].FailingSince == nil)
+				require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "second", 1))))
+				synctest.Wait()
+				if !tt.kept {
+					assert.Empty(t, r.Targets())
+
+					return
+				}
+				require.Len(t, r.Targets(), 1, "one failure does not remove it")
+				assert.Equal(t, time.Now().Unix(), *savedTargets(t, r)[0].FailingSince)
+			})
+		})
+	}
+}
+
+// A success between the attempt that found the target failing for too long
+// and its removal keeps the target.
+func TestTargetThatRecoveredIsNotRemoved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, _ := failingTarget(t)
+		time.Sleep(25 * time.Hour)
+		tg := r.registrations(false)[0].target
+		tg.mu.Lock()
+		tg.noteHealth(true, time.Now())
+		tg.mu.Unlock()
+		r.removeFailing(tg)
+		assert.Len(t, r.Targets(), 1)
+	})
+}
+
+// changesOf are the changes of keys and targets that can be asked for.
+func changesOf(r *Relay, key, id, target string) map[string]func(t *testing.T) error {
+	h := r.APIHandler()
+	over := func(method, path, token, body string) func(t *testing.T) error {
+		return func(t *testing.T) error {
+			t.Helper()
+			rec := call(t, h, method, path, token, body)
+			if rec.Code == http.StatusServiceUnavailable {
+				assert.Equal(t, "SHUTTING_DOWN", errCode(t, rec))
+
+				return webhook.ErrShuttingDown
+			}
+			assert.Less(t, rec.Code, 300)
+
+			return nil
+		}
+	}
+
+	return map[string]func(t *testing.T) error{
+		"set webhook":   over(http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://two.example/"}`),
+		"clear webhook": over(http.MethodPost, pathWebhook, key, `{"webHookUrl":""}`),
+		"add target":    over(http.MethodPost, pathTargets, adminSecret, `{"url":"https://two.example/"}`),
+		"pause target":  over(http.MethodPatch, pathTargets+"/"+target, key, `{"paused":true}`),
+		"delete target": over(http.MethodDelete, pathTargets+"/"+target, key, ""),
+		"issue key":     over(http.MethodPost, "/relay/v1/keys", adminSecret, `{"name":"n"}`),
+		"update key":    over(http.MethodPatch, "/relay/v1/keys/"+id, adminSecret, `{"name":"n"}`),
+		"revoke key":    over(http.MethodDelete, "/relay/v1/keys/"+id, adminSecret, ""),
+		"IssueKey": func(t *testing.T) error {
+			_, err := r.IssueKey(t.Context(), KeyRequest{})
+
+			return err
+		},
+		"UpdateKey": func(t *testing.T) error {
+			_, err := r.UpdateKey(t.Context(), id, KeyUpdate{Name: ptr("n")})
+
+			return err
+		},
+		"RevokeKey": func(t *testing.T) error { return r.RevokeKey(t.Context(), id) },
+	}
+}
+
+// A change waits for its turn while Shutdown is called: the one being
+// saved is waited for, the other refused, and the file is not written once
+// Shutdown has returned.
+func TestChangesDuringShutdown(t *testing.T) {
+	names := changesOf(newAPIRelay(t, APIOptions{}), "", "", "")
+	for name := range names {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, key, id, w := heldKeyTarget(t, 2)
+				change := changesOf(r, key, id, r.Targets()[0].ID)[name]
+				var wg sync.WaitGroup
+				wg.Go(func() {
+					_, err := r.IssueKey(context.Background(), KeyRequest{Name: "being saved"})
+					assert.NoError(t, err)
+				})
+				<-w.started
+				var err error
+				wg.Go(func() { err = change(t) })
+				synctest.Wait()
+				stopped := make(chan int, 1)
+				wg.Go(func() {
+					// Its context ends before the write does.
+					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+					defer cancel()
+					_ = r.Shutdown(ctx)
+					stopped <- w.count
+				})
+				time.Sleep(time.Minute)
+				assert.Empty(t, stopped, "Shutdown waits for the write")
+				w.letGo()
+				wg.Wait()
+				require.ErrorIs(t, err, webhook.ErrShuttingDown)
+				assert.Equal(t, 1, w.count)
+				assert.Equal(t, 1, <-stopped)
+				held(t, r)
+				assert.Len(t, r.Targets(), 1, "the refused change left nothing")
+			})
+		})
+	}
+}
+
+func TestRegistrationValidatedDuringShutdownIsRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, key, _, w := heldKeyTarget(t, 2)
+		answered := make(chan struct{})
+		r.api.strictClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			<-answered
+
+			return answer(http.StatusOK, "", nil), nil
+		})}
+		var rec *httptest.ResponseRecorder
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			rec = call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, `{"webHookUrl":"https://slow.example/"}`)
+		})
+		synctest.Wait()
+		require.NoError(t, r.Shutdown(t.Context()))
+		close(answered)
+		wg.Wait()
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		assert.Equal(t, "SHUTTING_DOWN", errCode(t, rec))
+		assert.Zero(t, w.count, "the state file is as Shutdown left it")
+		assert.Len(t, r.Targets(), 1)
+		b := &adoptionBank{url: "https://old.example/"}
+		require.ErrorIs(t, r.AdoptExisting(t.Context(), b), webhook.ErrShuttingDown)
+		assert.Equal(t, "https://old.example/", b.url)
+		b.url = ""
+		require.ErrorIs(t, r.AdoptExisting(t.Context(), b), webhook.ErrShuttingDown)
+		assert.Empty(t, b.url, "the bank is not switched to a relay that is stopping")
+	})
+}
+
+// The bank's error repeats what it was sent and what it holds.
+func TestAdoptionErrorsLeaveOutTheBanksText(t *testing.T) {
+	const old, ingress = "https://tickets.example/s3cret-old", "https://relay.example/s3cret-ingress"
+	echo := `"errorDescription":"cannot replace ` + old + ` with ` + ingress + `"`
+	for name, tt := range map[string]struct {
+		read       bool // the bank refuses to read the webhook, not to set it
+		body, code string
+	}{
+		"set":                  {false, `{"errorCode":"BAD_URL",` + echo + `}`, "BAD_URL"},
+		"set, a URL as a code": {false, `{"errorCode":"` + old + `",` + echo + `}`, ""},
+		"set, a body of text":  {false, old + " " + ingress, ""},
+		"read":                 {true, `{"errorCode":"LIMIT",` + echo + `}`, "LIMIT"},
+		"read, a body of text": {true, old + " " + ingress, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Method == http.MethodGet && !tt.read {
+					_, _ = io.WriteString(w, `{"webHookUrl":"`+old+`"}`)
+
+					return
+				}
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer srv.Close()
+			r := newAPIRelay(t, APIOptions{IngressURL: ingress})
+			fakeTargets(t, r)
+			c := personal.New("token", monobank.WithBaseURL(srv.URL))
+			defer c.Close()
+			err := r.AdoptExisting(t.Context(), c)
+			var api *monobank.APIError
+			require.ErrorAs(t, err, &api)
+			assert.Equal(t, http.StatusBadRequest, api.StatusCode)
+			assert.Equal(t, tt.code, api.ErrorCode)
+			assert.Contains(t, err.Error(), "HTTP 400")
+			assert.Contains(t, err.Error(), tt.code)
+			for _, e := range []error{err, api, errors.Unwrap(err)} {
+				for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+					assert.NotContains(t, fmt.Sprintf(format, e), "s3cret")
+				}
+			}
+			assert.Empty(t, r.Targets())
+		})
+	}
+	unknown := &bankError{cause: errors.New("about " + old)}
+	assert.NotContains(t, unknown.Error(), "s3cret")
+	assert.False(t, errors.As(unknown, new(*monobank.APIError)))
+}
+
+func TestValidationRefusesLargeHeaders(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/large" {
+				w.Header().Set("X-Large", strings.Repeat("a", 128<<10))
+			}
+		}))
+		srv.EnableHTTP2 = h2
+		srv.StartTLS()
+		defer srv.Close()
+		r := newAPIRelay(t, APIOptions{AdminSecret: NewSecret(adminSecret), AllowPrivateTargets: true})
+		tr, ok := r.api.privilegedClient.Transport.(*http.Transport)
+		require.True(t, ok)
+		pool := x509.NewCertPool()
+		pool.AddCert(srv.Certificate())
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+		rec := call(t, r.APIHandler(), http.MethodPost, pathWebhook, adminSecret, `{"webHookUrl":"`+srv.URL+`/large"}`)
+		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+		assert.Equal(t, "TARGET_CHECK_FAILED", errCode(t, rec))
+		rec = call(t, r.APIHandler(), http.MethodPost, pathWebhook, adminSecret, `{"webHookUrl":"`+srv.URL+`/small"}`)
+		assert.Equal(t, http.StatusOK, rec.Code)
+	}
+}
+
+func TestIngressIsRefusedHoweverItIsSpelled(t *testing.T) {
+	const ingress = "https://relay.example/mono/hook"
+	for _, raw := range []string{
+		ingress, "https://RELAY.example/mono/hook", "https://relay.example:443/mono/hook", "https://relay.example./mono/hook",
+		ingress + "?", ingress + "?x=1", ingress + "/", ingress + "/?x=1", "https://relay.example/mono/%68ook",
+		"https://relay.example/m%6Fno/hook", "https://relay.example//mono/./hook", "https://relay.example/mono/x/../hook",
+		"https://relay.example/mono/x/%2e%2E/hook",
+	} {
+		assert.ErrorIs(t, checkTargetURL(raw, ingress, false), errAddressForbidden, raw)
+		assert.ErrorIs(t, checkTargetURL(ingress, raw, false), errAddressForbidden, "ingress %s", raw)
+	}
+	for _, raw := range []string{
+		"https://relay.example/", "https://relay.example/mono/hook2", "https://relay.example/mono/Hook",
+		"https://relay.example:8443/mono/hook", "https://other.example/mono/hook",
+	} {
+		assert.NoError(t, checkTargetURL(raw, ingress, false), raw)
+	}
+	assert.ErrorIs(t, checkTargetURL("https://relay.example", "https://relay.example/", false), errAddressForbidden)
+}
+
+// An event chosen for a target just before it was removed is not queued.
+func TestRemovedTargetTakesNoMoreEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, key, _, w := heldKeyTarget(t, 1)
+		w.letGo()
+		sent := 0
+		r.send = func(context.Context, *target, *forward) outcome {
+			sent++
+
+			return outcome{kind: delivered}
+		}
+		tg := r.registrations(false)[0].target
+		require.Equal(t, http.StatusOK,
+			call(t, r.APIHandler(), http.MethodPost, pathWebhook, key, `{"webHookUrl":""}`).Code)
+		assert.True(t, tg.removed)
+		tg.reopen() // a late change of the pause does not bring it back
+		body := []byte(stmt("jar", "x", 1))
+		r.enqueue(tg, &job{fwd: &forward{event: readEvent(body), body: body}})
+		synctest.Wait()
+		assert.Zero(t, sent)
+		assert.Empty(t, tg.waiting)
+	})
+}
+
+// An attempt in flight fails after the target was paused or removed: it is
+// not queued again, and not reported as a drop.
+func TestAttemptEndsAfterItsTargetChanged(t *testing.T) {
+	for name, change := range map[string]string{"pause": `{"paused":true}`, "remove": ""} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, key, _, w := heldKeyTarget(t, 1)
+				w.letGo()
+				answer := make(chan struct{})
+				r.send = func(context.Context, *target, *forward) outcome {
+					<-answer
+
+					return outcome{kind: retry, reason: "HTTP 500"}
+				}
+				tg := r.registrations(false)[0].target
+				require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("jar", "x", 1))))
+				synctest.Wait()
+				method := http.MethodPatch
+				if change == "" {
+					method = http.MethodDelete
+				}
+				require.Less(t, call(t, r.APIHandler(), method, pathTargets+"/"+tg.id, key, change).Code, 300)
+				close(answer)
+				synctest.Wait()
+				assert.Empty(t, tg.waiting)
+				assert.EqualValues(t, 1, tg.dropped)
+				assert.Zero(t, tg.inFlight)
+			})
+		})
+	}
+}
+
+// The admin cannot change a target whose key has expired, even before the
+// next change drops it.
+func TestTargetOfAnExpiredKeyCannotBeChanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, id, w := heldKeyTarget(t, 1)
+		w.letGo()
+		_, err := r.UpdateKey(t.Context(), id, KeyUpdate{ExpiresAt: ptr(time.Now().Add(time.Second))})
+		require.NoError(t, err)
+		target := r.Targets()[0].ID
+		time.Sleep(2 * time.Second)
+		rec := call(t, r.APIHandler(), http.MethodPatch, pathTargets+"/"+target, adminSecret, `{"paused":true}`)
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+	})
+}
+
+// A revocation being saved: its targets are neither listed nor changed.
+func TestTargetOfAKeyBeingRevokedCannotBeChanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, id, w := heldKeyTarget(t, 1)
+		target := r.Targets()[0].ID
+		var rec *httptest.ResponseRecorder
+		var wg sync.WaitGroup
+		// Holds the lock, so that the change comes before the revocation.
+		wg.Go(func() { _, _ = r.IssueKey(context.Background(), KeyRequest{}) })
+		<-w.started
+		wg.Go(func() {
+			rec = call(t, r.APIHandler(), http.MethodPatch, pathTargets+"/"+target, adminSecret, `{"paused":true}`)
+		})
+		synctest.Wait()
+		wg.Go(func() { assert.NoError(t, r.RevokeKey(context.Background(), id)) })
+		synctest.Wait()
+		w.letGo()
+		wg.Wait()
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+	})
+}
+
+// A key's target is refused by the form of its address already, whatever
+// AllowPrivateTargets says, and not only when it is dialed.
+func TestPrivateAddressOfAKeyIsRefusedBeforeDialing(t *testing.T) {
+	r := newAPIRelay(t, APIOptions{AdminSecret: NewSecret(adminSecret), AllowPrivateTargets: true})
+	gets := fakeTargets(t, r)
+	const body = `{"webHookUrl":"https://10.0.0.1/hook"}`
+	rec := call(t, r.APIHandler(), http.MethodPost, pathWebhook, issueForTarget(t, r, 1), body)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Equal(t, "TARGET_ADDRESS_FORBIDDEN", errCode(t, rec))
+	assert.Zero(t, gets.Load())
+	assert.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPost, pathWebhook, adminSecret, body).Code)
 }

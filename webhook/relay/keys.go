@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 // A relay key is "mrk_" + id + "_" + secret: the id is 10 characters of
@@ -390,7 +391,7 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 		return IssuedKey{}, err
 	}
 
-	if err := a.lockChanges(ctx); err != nil {
+	if err := a.startChange(ctx); err != nil {
 		return IssuedKey{}, err
 	}
 	defer a.unlockChanges()
@@ -460,8 +461,8 @@ func (r *Relay) Keys() ([]KeyInfo, error) {
 // saves the change in the state file. The key keeps working as before.
 // An expired key is gone, as a revoked one is: [ErrKeyNotFound].
 //
-// It fails with [ErrNoAPI], [ErrKeyNotFound], [ErrInvalidKeyRequest], or
-// the error of the state file, then leaving the key unchanged.
+// It fails with [ErrNoAPI], [ErrKeyNotFound], [ErrInvalidKeyRequest],
+// [webhook.ErrShuttingDown] once Shutdown was called, or the error of the state file, then leaving the key unchanged.
 func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo, error) {
 	a := r.api
 	if a == nil {
@@ -493,7 +494,7 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 		}
 	}
 
-	if err := a.lockChanges(ctx); err != nil {
+	if err := a.startChange(ctx); err != nil {
 		return KeyInfo{}, err
 	}
 	defer a.unlockChanges()
@@ -544,8 +545,8 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 // not ctx has ended, and the key's targets are removed with their queued
 // deliveries.
 //
-// It fails with [ErrNoAPI], [ErrKeyNotFound], or the error of the state
-// file; then the key works again, with its targets, as the file still has
+// It fails with [ErrNoAPI], [ErrKeyNotFound], [webhook.ErrShuttingDown]
+// once Shutdown was called, or the error of the state file; then the key works again, with its targets, as the file still has
 // it.
 func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	a := r.api
@@ -578,7 +579,11 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	unsaved := a.revoked[id] != nil // else another change's write saved it
 	a.mu.Unlock()
 	if unsaved {
-		if err := a.save(nil, a.targets); err != nil {
+		err := webhook.ErrShuttingDown
+		if !a.stopping() {
+			err = a.save(nil, a.targets)
+		}
+		if err != nil {
 			a.mu.Lock()
 			delete(a.revoked, id)
 			a.keys[id] = k

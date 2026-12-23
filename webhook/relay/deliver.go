@@ -271,8 +271,9 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	var report error
 	registered := r.api != nil && t.client != nil
 	// An attempt that Shutdown cancelled says nothing about the target.
-	healthChanged := (o.kind == delivered || r.ctx.Err() == nil) && t.noteHealth(o.kind == delivered, time.Now())
-	remove := registered && t.failingLongerThan(r.api.failureTTL, time.Now())
+	says := o.kind == delivered || r.ctx.Err() == nil
+	healthChanged := says && t.noteHealth(o.kind == delivered, time.Now())
+	remove := registered && says && t.failingLongerThan(r.api.failureTTL, time.Now())
 	switch {
 	case o.kind == delivered:
 		t.delivered++

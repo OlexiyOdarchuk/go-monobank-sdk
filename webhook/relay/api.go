@@ -19,6 +19,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 // ProtocolHeader is on every answer of the relay's HTTP API, with the
@@ -139,6 +140,7 @@ type api struct {
 	maxTargets     int
 	failureTTL     time.Duration
 	report         func(error)
+	stopping       func() bool // Relay.Stopping
 
 	// strictClient is for the targets of keys and adopted ones,
 	// privilegedClient for those of the account and the admin, which may
@@ -291,7 +293,7 @@ func (r *Relay) serveAPI(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if r.Stopping() {
-		writeError(w, &apiError{status: http.StatusServiceUnavailable, code: "SHUTTING_DOWN", text: "the relay is stopping"})
+		writeError(w, errShuttingDown)
 
 		return
 	}
@@ -515,6 +517,10 @@ func readKeyBody(w http.ResponseWriter, req *http.Request) (keyFields, *apiError
 	return f, nil
 }
 
+var errShuttingDown = &apiError{
+	status: http.StatusServiceUnavailable, code: "SHUTTING_DOWN", text: "the relay is stopping",
+}
+
 // bodyError is the answer to a body that could not be read.
 func bodyError(err error) *apiError {
 	var tooLarge *http.MaxBytesError
@@ -542,6 +548,8 @@ func fieldsError(err error) *apiError {
 // keyError is the answer to an error of a key method.
 func (r *Relay) keyError(err error) *apiError {
 	switch {
+	case errors.Is(err, webhook.ErrShuttingDown):
+		return errShuttingDown
 	case errors.Is(err, errBadFilter), errors.Is(err, ErrInvalidKeyRequest), errors.Is(err, errBadBody):
 		return fieldsError(err)
 	case errors.Is(err, ErrKeyNotFound):

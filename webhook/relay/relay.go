@@ -275,6 +275,7 @@ func New(opts Options) (*Relay, error) {
 
 			return nil, err
 		}
+		a.stopping = r.Stopping
 		r.api = a
 	}
 
@@ -521,6 +522,11 @@ func incomingHops(h http.Header) (int, bool) {
 // due after the deadline, or when ctx ends, then with ctx.Err(). Without
 // a deadline it waits for the retries too, up to 11 minutes.
 //
+// With [Options.API], changes of keys and targets are refused from now on
+// with [webhook.ErrShuttingDown], 503 over HTTP. Shutdown waits for one
+// that is being saved, even past ctx: once it returns, the state file is
+// not written again, so the next process may have it.
+//
 // Call it before http.Server.Shutdown, which does not wait for the
 // relay. A second call waits for the first to end (or for its own ctx),
 // then finds nothing left. A stopped relay does not start again.
@@ -568,6 +574,9 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 	r.cancel()
 	r.client.CloseIdleConnections()
 	if r.api != nil {
+		// Later ones are refused, so the state file is not written after
+		// this.
+		r.api.waitForChange()
 		if r.api.check != nil {
 			r.api.check.stop()
 		}

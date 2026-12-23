@@ -226,7 +226,7 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 			added = g
 			if u, err := url.Parse(raw); err == nil && sameURL(u, gs[i].target.url) {
 				old := gs[i]
-				before, added = &old, old.again(f)
+				before, added = &old, old.again(f, validated)
 			}
 			gs[i] = added
 
@@ -241,9 +241,11 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 
 // again is g registered once more with the same URL, and with f, nil when
 // none was sent: it keeps its queue and, without f, its filter. A webhook
-// adopted again gets every event again, as from the bank.
-func (g registration) again(f *Filter) registration {
+// adopted again gets every event again, as from the bank. With validated
+// it has just answered a GET, so failures count anew.
+func (g registration) again(f *Filter, validated bool) registration {
 	g.revision++
+	g.recovered = validated
 	if g.owner == ownerAdopted {
 		g.paused, g.filter = false, Filter{}
 	}
@@ -282,6 +284,7 @@ func (a *api) editTarget(ctx context.Context, c credential, id string, edit targ
 			g.filter = *edit.filter
 		}
 		if edit.paused != nil {
+			g.recovered = g.paused && !*edit.paused
 			g.paused = *edit.paused
 		}
 		g.revision++

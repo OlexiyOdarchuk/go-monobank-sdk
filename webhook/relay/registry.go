@@ -51,6 +51,10 @@ type registration struct {
 	// revision counts edits, so that undoing an adoption leaves a target
 	// edited meanwhile alone.
 	revision uint64
+	// recovered is set by a change after which failures count anew: the
+	// target answered a validation GET, or is no longer paused. Publishing
+	// the change clears it.
+	recovered bool
 }
 
 // LogValue implements [slog.LogValuer]: the target's host, never the rest
@@ -206,6 +210,13 @@ func (t *target) close(removed bool) {
 	t.signal() // the worker ends once nothing is in flight
 }
 
+// forgive forgets since when t has failed.
+func (t *target) forgive() {
+	t.mu.Lock()
+	t.failingSince = time.Time{}
+	t.mu.Unlock()
+}
+
 func (t *target) reopen() {
 	t.mu.Lock()
 	t.paused = false
@@ -229,10 +240,16 @@ func (a *api) forgetTargets(owner string) {
 // list, under a.mu, and returns it changed; the change is in memory only
 // once the state file has it, and an error leaves everything as it was.
 func (a *api) changeTargets(ctx context.Context, edit func([]registration) ([]registration, error)) error {
-	if err := a.lockChanges(ctx); err != nil {
+	if err := a.startChange(ctx); err != nil {
 		return err
 	}
 	defer a.unlockChanges()
+
+	return a.applyTargets(edit)
+}
+
+// applyTargets is changeTargets with a.changing held.
+func (a *api) applyTargets(edit func([]registration) ([]registration, error)) error {
 	a.mu.Lock()
 	a.dropExpired(time.Now())
 	next, err := edit(slices.Clone(a.targets))
@@ -268,7 +285,12 @@ func (a *api) publish(next []registration) {
 			g.target.close(true)
 		}
 	}
-	for _, g := range next {
+	for i := range next {
+		g := &next[i]
+		if g.recovered {
+			g.recovered = false
+			g.target.forgive()
+		}
 		switch {
 		case g.paused && !was[g.target]:
 			g.target.close(false)
@@ -282,8 +304,11 @@ func (a *api) publish(next []registration) {
 // removeFailing removes t if it has not had a success for FailureTTL.
 func (r *Relay) removeFailing(t *target) {
 	a := r.api
+	if err := a.lockChanges(r.ctx); err != nil {
+		return // Shutdown ran out of time
+	}
 	removed := false
-	err := a.changeTargets(r.ctx, func(gs []registration) ([]registration, error) {
+	err := a.applyTargets(func(gs []registration) ([]registration, error) {
 		return slices.DeleteFunc(gs, func(g registration) bool {
 			if g.target == t && t.failedFor(a.failureTTL, time.Now()) {
 				removed = true
@@ -292,11 +317,10 @@ func (r *Relay) removeFailing(t *target) {
 			return g.target == t && removed
 		}), nil
 	})
+	a.unlockChanges()
 	switch {
 	case err != nil:
-		if r.ctx.Err() == nil {
-			r.reportError(err)
-		}
+		r.reportError(err)
 	case removed:
 		r.reportError(fmt.Errorf("relay: the target at %s was removed: every delivery failed for %s", t.host, a.failureTTL))
 	}
@@ -353,10 +377,14 @@ func (g *registration) stored() storedTarget {
 	t := g.target
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	failingSince := t.failingSince
+	if g.recovered {
+		failingSince = time.Time{}
+	}
 
 	return storedTarget{
 		ID: t.id, URL: t.url, Filter: g.filter, Owner: g.owner, Slot: g.slot, Paused: g.paused,
-		CreatedAt: g.created.Unix(), LastSuccessAt: unixPtr(t.lastSuccess), FailingSince: unixPtr(t.failingSince),
+		CreatedAt: g.created.Unix(), LastSuccessAt: unixPtr(t.lastSuccess), FailingSince: unixPtr(failingSince),
 	}
 }
 

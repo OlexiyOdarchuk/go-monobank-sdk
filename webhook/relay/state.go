@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 // stateVersion is the version of the state file's format, which is
@@ -178,10 +180,13 @@ func (sk *stateKey) key() (*apiKey, error) {
 }
 
 // lockChanges waits until no other change of the keys or targets is in
-// progress, or until ctx ends. A change holds the lock until the state file has it:
-// changes cannot build on one that then fails, and the file always gets
-// them in order. Checks of a key do not take it, so a slow disk holds up
-// other changes only.
+// progress, or until ctx ends. A change holds the lock until the state
+// file has it: changes cannot build on one that then fails, and the file
+// always gets them in order. Checks of a key do not take it, so a slow
+// disk holds up other changes only.
+//
+// A change somebody asked for takes the lock with startChange; without it
+// is the relay's own work, which Shutdown waits for anyway.
 func (a *api) lockChanges(ctx context.Context) error {
 	select {
 	case a.changing <- struct{}{}:
@@ -189,6 +194,29 @@ func (a *api) lockChanges(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// startChange is lockChanges for a change asked for over HTTP or in Go. It
+// refuses with webhook.ErrShuttingDown once Shutdown was called: the state
+// file may be the next process's by then. Shutdown waits for a change that
+// has the lock already.
+func (a *api) startChange(ctx context.Context) error {
+	if err := a.lockChanges(ctx); err != nil {
+		return err
+	}
+	if a.stopping() {
+		a.unlockChanges()
+
+		return webhook.ErrShuttingDown
+	}
+
+	return nil
+}
+
+// waitForChange waits until the change in progress, if any, has ended.
+func (a *api) waitForChange() {
+	a.changing <- struct{}{}
+	<-a.changing
 }
 
 // unlockChanges ends the change and then reports its warnings: OnError
