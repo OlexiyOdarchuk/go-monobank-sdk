@@ -4,7 +4,7 @@
     "version": ""
   },
   "personal": {
-    "sha256": "de2087c1a3df0c0e04d65840ca38231b25ecc02822257df007dbc5afedd04cd7",
+    "sha256": "f68c15b724b601e22257d08c184515873c74006a6cc7d67c879fe77ebcc1ada7",
     "version": "v250818"
   },
   "acquiring": {
@@ -12,7 +12,7 @@
     "version": "v2410"
   },
   "corporate": {
-    "sha256": "c3e7e84fa8e2c02a7ad43efd42348fc12cade1cd69ed9c30ea6aa4c00c2451e6",
+    "sha256": "d63f48827fb6f252f064adaa05559cea9d36f02b920a84d821d2487ed16084a7",
     "version": "v261113"
   },
   "openbanking": {
