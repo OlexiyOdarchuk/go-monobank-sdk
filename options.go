@@ -301,17 +301,32 @@ func isInsecureBaseURL(uri string) bool {
 	return true
 }
 
-// WithRetry enables automatic retry for transient failures (5xx and
-// 429). Backoff is exponential with full jitter; Retry-After from the
-// response is honored when present.
+// WithRetry changes the automatic retry of transient failures (5xx and
+// 429), which is on without this option: 3 attempts in total, the first
+// one included, with a base delay of 500 ms and a maximum of 30 s. The
+// pause before a retry is what the response asks for in Retry-After, or
+// else a random time between a half and the whole of
+// baseDelay * 2^(retry-1), capped at maxDelay.
 //
-// attempts == 0 inherits the defaults (4 attempts, base 500ms,
-// max 30s). attempts <= 1 explicitly disables retry. Non-positive
-// baseDelay / maxDelay inherit the defaults.
+// WithRetry(1, 0, 0) turns retries off. Do that when something of your
+// own already repeats requests, such as the client of [WithHTTPClient] or
+// [WithHTTPDoer]: the attempts of the two layers multiply.
 //
-// Only transient failures (5xx, 429) are retried; 4xx errors come
-// back as [APIError] without a retry, because they are genuine
-// client-side errors.
+// attempts counts the first request too. 0 restores all three defaults,
+// whatever the delays; a negative number turns retries off, as 1 does. A
+// baseDelay or maxDelay that is not positive inherits the default.
+//
+// Not every request is retried. GET, HEAD, PUT, DELETE and OPTIONS are;
+// POST and PATCH only with an Idempotency-Key header or
+// [WithUnsafeRetries]; and a method whose godoc says its request is sent
+// once never is. A transport failure (a refused connection, a timeout) is
+// returned without a retry, and so is a 4xx other than 429, because it is
+// an answer and not an accident.
+//
+// Each attempt has its own timeout, takes its own token from
+// [WithRateLimiter] and runs the hooks again, so bound the whole call with
+// a context deadline. If the context ends during a pause, the error wraps
+// both the context's error and the [APIError] of the last answer.
 //
 // maxDelay caps every backoff sleep. When the server asks for a wait in
 // Retry-After (or corp-api's X-Rate-Limit-Retry-After-Seconds), that
@@ -403,7 +418,7 @@ func WithUnsafeRetries(enabled bool) Option {
 //
 // Mono has strict limits (for example, /personal/client-info is one
 // call per 60 s); without a limiter the SDK relies solely on
-// server-side 429 plus [WithRetry] backoff. A local limiter helps
+// server-side 429 plus the backoff of [WithRetry]. A local limiter helps
 // avoid getting 429-ed right away.
 //
 //	lim := monobank.NewLimiter(time.Minute, 1)
@@ -477,7 +492,9 @@ func publicAuth() *auth.Authorizer {
 // the public bank endpoints via the bank sub-package, but not for
 // personal, corporate, business or acquiring (which require real
 // authorization; they normally call New themselves, adding their own
-// [auth.Authorizer]).
+// [auth.Authorizer]). Transient failures of requests that are safe to
+// repeat are retried by default; [WithRetry] says how and how to turn that
+// off.
 //
 //	c := monobank.New(
 //	    monobank.WithHTTPClient(myHTTP),
@@ -494,6 +511,7 @@ func New(opts ...Option) Client {
 		http:    &http.Client{CheckRedirect: noRedirect, Timeout: defaultTimeout},
 		auth:    publicAuth(),
 		baseURL: base,
+		retry:   defaultRetry,
 	}
 	// First pass: discover allowInsecureBaseURL on a throwaway probe
 	// so the real apply can already see it when WithBaseURL fires.

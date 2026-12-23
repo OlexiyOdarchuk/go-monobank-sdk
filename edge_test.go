@@ -79,7 +79,6 @@ func TestWithAuth_nilIgnored(t *testing.T) {
 
 func TestWithRetry_zeroAttemptsInheritsDefaults(t *testing.T) {
 	c := New(WithRetry(0, 0, 0))
-	// defaultRetry has maxAttempts=4, baseDelay=500ms, maxDelay=30s.
 	assert.Equal(t, defaultRetry.maxAttempts, c.retry.maxAttempts)
 	assert.Equal(t, defaultRetry.baseDelay, c.retry.baseDelay)
 }

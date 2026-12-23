@@ -200,7 +200,7 @@ func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentS
 // [ConsentTerminatedByTPP] is the plausible one, so read it back with
 // [Client.ConsentStatus] if you need certainty.
 //
-// With retries on ([monobank.WithRetry]) the first attempt may revoke
+// With retries on, the default ([monobank.WithRetry]) the first attempt may revoke
 // the consent while a gateway answers 502, and the repeated attempt
 // then gets a 4xx for a consent that is already revoked. So when a
 // repeated attempt ends in a 4xx, RevokeConsent reads

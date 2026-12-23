@@ -658,8 +658,12 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   довше дає `ErrResponseTooLarge`. З тіла помилки `APIError.Body`
   читаються перші 64 КіБ. Порожнє тіло там, де очікується JSON, дає
   `ErrEmptyResponse` (204 і методи без тіла відповіді — без змін).
-- `WithRetry(attempts, base, max)` — експонентний бекоф з full jitter,
-  повага до `Retry-After`, ретраїться лише на 5xx/429.
+- Безпечні для повтору запити типово повторюються на 5xx/429: 3 спроби
+  разом із першою, експонентна пауза з jitter від 500 мс, щонайбільше 30 с,
+  з повагою до `Retry-After`. `WithRetry(attempts, base, max)` змінює ці
+  числа, `WithRetry(1, 0, 0)` вимикає повтори (наприклад, коли їх уже робить
+  ваш `*http.Client`). `installment` і `jar` мають власний клієнт і не
+  повторюють нічого.
 - `WithRateLimiter(RateLimiter)` — клієнтський throttle (див. розділ
   «Rate limits» нижче).
 - `WithStatementPacing(d)` — пауза між запитами діапазонних виписок
@@ -771,10 +775,11 @@ Mono обмежує більшість endpoint-ів — наприклад, `/p
 60 секунд». Підтримка monobank (грудень 2026) сказала, що ліміт виписки
 рахується на токен, а не на рахунок. Поза лімітом сервер повертає `429`;
 заголовок `Retry-After` для personal API не задокументований, але якщо
-він прийде, `WithRetry` його врахує. Пауза, довша за `maxDelay` (типово
+він прийде, повтор його врахує. Пауза, довша за `maxDelay` (типово
 30 с), не витримується: повтори припиняються, помилка повертається
 одразу, а пауза є в `APIError.RetryAfter`. Без заголовка пауза теж не
-довша за `maxDelay`, тож сам по собі retry 60 секунд не перечекає.
+довша за `maxDelay`, тож сам по собі retry 60 секунд не перечекає:
+типові дві повторні спроби йдуть протягом приблизно 1,5 с.
 corp-api шле `X-Rate-Limit-Retry-After-Seconds` — його враховано так
 само.
 
@@ -803,7 +808,6 @@ import (
 lim := monobank.NewLimiter(time.Minute, 1) // 1 запит / 60 с
 cli := personal.New(token,
     monobank.WithRateLimiter(lim),
-    monobank.WithRetry(3, 0, 0), // на випадок, якщо все одно прилетить 429
 )
 ```
 

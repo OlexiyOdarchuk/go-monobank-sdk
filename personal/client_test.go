@@ -23,7 +23,10 @@ func newTestClient(t *testing.T, h http.HandlerFunc) *Client {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	c := New("test-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+	// One attempt: the handlers count requests or answer 5xx for good, and
+	// the default retries would only add pauses.
+	c := New("test-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+		monobank.WithRetry(1, 0, 0))
 	// Keep the default pacing logic but never sleep for real.
 	c.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 

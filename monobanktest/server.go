@@ -101,6 +101,10 @@ func (s *Server) Close() {
 //	cli := personal.New(token, srv.Option())
 //	cli := business.New(token, srv.Option())
 //	cli := corporate.New(maker, srv.Option())
+//
+// The client keeps its default retries, so a route that always answers
+// 429 or 5xx gets three requests with pauses between them. To test such an
+// answer at once, also pass monobank.WithRetry(1, 0, 0).
 func (s *Server) Option() monobank.Option {
 	return optionGroup{
 		monobank.WithBaseURL(s.srv.URL),

@@ -22,7 +22,10 @@ func newTestClient(t *testing.T, h http.HandlerFunc) *Client {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return New("acq-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+	// One attempt: the handlers count requests or answer 5xx for good, and
+	// the default retries would only add pauses.
+	return New("acq-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+		monobank.WithRetry(1, 0, 0))
 }
 
 func TestTokenAuth_setsXTokenHeader(t *testing.T) {

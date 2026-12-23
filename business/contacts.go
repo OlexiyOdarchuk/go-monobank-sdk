@@ -262,7 +262,7 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 // canonical form is refused with [ErrInvalidRequest] before any request
 // is made, as in [Client.ContactByID].
 //
-// With retries on ([monobank.WithRetry]), a 5xx can come from a proxy
+// With retries on, the default ([monobank.WithRetry]), a 5xx can come from a proxy
 // after the bank has deleted the contact; the repeated attempt then
 // gets 404. DeleteContact returns nil for a 404 on a repeated attempt,
 // since the contact is gone either way, and the 404 error only when the
@@ -336,7 +336,7 @@ func (c *Client) doDelete(req *http.Request, expected ...int) error {
 // is made; the error names the position of the first such id, counting from 1,
 // and does not repeat it.
 //
-// With retries on ([monobank.WithRetry]), a 404 on a repeated attempt
+// With retries on, the default ([monobank.WithRetry]), a 404 on a repeated attempt
 // does not tell whether the earlier attempt deleted the contacts or one
 // of the ids does not exist, so it is returned wrapped in
 // [ErrOutcomeUnknown] as well as the 404 [monobank.APIError]: look the
