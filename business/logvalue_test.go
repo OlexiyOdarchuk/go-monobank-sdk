@@ -25,6 +25,10 @@ const (
 	purpose  = "зарплата за вересень"
 )
 
+// docSeries is not a substring of any other value here, so its presence in
+// a log line can only come from a series field.
+const docSeries = "ЮЯ"
+
 const receiptID = "rcpt-9f3a"
 
 func ptrTo[T any](v T) *T { return &v }
@@ -33,8 +37,9 @@ func ptrTo[T any](v T) *T { return &v }
 func foundRecipient() business.SalaryRegistryRecipient {
 	return business.SalaryRegistryRecipient{
 		ID: "r-1", FullName: ptrTo(fullName), INN: ptrTo(inn), DocumentNumber: ptrTo(docNum),
-		IBAN: ptrTo(iban), Amount: ptrTo(int64(1234500)), Status: "DONE", ReceiptID: ptrTo(receiptID),
-		Errors: business.SalaryRegistryRecipientErrors{{Description: purpose + " " + fullName}},
+		DocumentSeries: ptrTo(docSeries), IBAN: ptrTo(iban), Amount: ptrTo(int64(1234500)), Status: "DONE",
+		ReceiptID: ptrTo(receiptID),
+		Errors:    business.SalaryRegistryRecipientErrors{{Description: purpose + " " + fullName}},
 	}
 }
 
@@ -65,7 +70,7 @@ func TestBusinessDTOs_LogValueRedacts(t *testing.T) {
 	}
 	all := []string{fullName, inn, docNum, iban, pan, edrpou, purpose}
 	found := foundRecipient()
-	searchSecrets := []string{fullName, inn, docNum, iban, receiptID, "1234500", purpose}
+	searchSecrets := []string{fullName, inn, docNum, docSeries, iban, receiptID, "1234500", purpose}
 
 	for _, tc := range []struct {
 		name    string
@@ -89,8 +94,9 @@ func TestBusinessDTOs_LogValueRedacts(t *testing.T) {
 			Recipients: business.SalaryRecipients{recipient},
 		}, all},
 		{"SearchSalaryRegistryRecipientRequest", business.SearchSalaryRegistryRecipientRequest{
-			RegistryID: "reg-1", INN: inn, DocumentNumber: docNum,
-		}, []string{inn, docNum}},
+			RegistryID: "reg-1", INN: inn, DocumentType: business.OldPassport,
+			DocumentNumber: docNum, DocumentSeries: docSeries,
+		}, []string{inn, docNum, docSeries}},
 		{"SalaryRegistryRecipient", found, searchSecrets},
 		{"SalaryRegistryRecipients slice", business.SalaryRegistryRecipients{found}, searchSecrets},
 		{"SalaryRegistryRecipientErrors slice", found.Errors, []string{purpose, fullName}},
@@ -220,7 +226,7 @@ func TestSalaryRegistryRecipientSearch_FieldsLogMasked(t *testing.T) {
 	)
 	body := `{"registryId":"reg-1","registryReference":null,"registryState":"DONE","recipients":[
 		{"id":"r-1","fullName":"` + fullName + `","inn":"` + inn + `","documentType":"OLD_PASSPORT",
-		"documentNumber":"` + docNum + `","documentSeries":"АБ","iban":"` + iban + `","amount":` + amount + `,
+		"documentNumber":"` + docNum + `","documentSeries":"` + docSeries + `","iban":"` + iban + `","amount":` + amount + `,
 		"status":"DONE","receiptId":"` + receipt + `","errors":[]},
 		{"id":"r-2","fullName":null,"inn":null,"documentType":null,"documentNumber":null,"documentSeries":null,
 		"iban":null,"amount":null,"status":"FAILED","receiptId":null,
@@ -230,7 +236,7 @@ func TestSalaryRegistryRecipientSearch_FieldsLogMasked(t *testing.T) {
 	require.Len(t, out.Recipients, 2)
 	require.Len(t, out.Recipients[1].Errors, 1)
 
-	secrets := []string{fullName, inn, docNum, iban, receipt, amount, purpose}
+	secrets := []string{fullName, inn, docNum, docSeries, iban, receipt, amount, purpose}
 	for field, v := range map[string]any{
 		"response":         out,
 		"response pointer": &out,
