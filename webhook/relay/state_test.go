@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -161,17 +162,6 @@ func TestStateFileThatCannotBeReadIsRefused(t *testing.T) {
 	assert.NotContains(t, err.Error(), dir)
 }
 
-// waitForGen waits until the relay has recorded n changes.
-func waitForGen(t *testing.T, a *api, n uint64) {
-	t.Helper()
-	require.Eventually(t, func() bool {
-		a.mu.RLock()
-		defer a.mu.RUnlock()
-
-		return a.gen >= n
-	}, 5*time.Second, time.Millisecond)
-}
-
 func TestSlowStateFileDoesNotHoldUpKeyChecks(t *testing.T) {
 	r, err := stateRelay(t, filepath.Join(t.TempDir(), "relay.json"), nil)
 	require.NoError(t, err)
@@ -201,7 +191,6 @@ func TestSlowStateFileDoesNotHoldUpKeyChecks(t *testing.T) {
 		})
 	}
 	<-entered // one write waits on the disk
-	waitForGen(t, r.api, 6)
 
 	done := make(chan int, 1)
 	go func() {
@@ -230,44 +219,46 @@ func TestSlowStateFileDoesNotHoldUpKeyChecks(t *testing.T) {
 }
 
 func TestFailedWriteUndoesOnlyItsOwnChange(t *testing.T) {
-	r, err := stateRelay(t, filepath.Join(t.TempDir(), "relay.json"), nil)
-	require.NoError(t, err)
-	ctx := context.Background()
-	entered := make(chan struct{}, 4)
-	release := make(chan struct{})
-	writeFile := r.api.write
-	var calls int
-	r.api.write = func(path string, data []byte) error {
-		calls++ // writes are serialized by saveMu
-		if calls == 1 {
-			entered <- struct{}{}
-			<-release
+	synctest.Test(t, func(t *testing.T) {
+		r, err := stateRelay(t, filepath.Join(t.TempDir(), "relay.json"), nil)
+		require.NoError(t, err)
+		ctx := context.Background()
+		entered := make(chan struct{}, 4)
+		release := make(chan struct{})
+		writeFile := r.api.write
+		var calls int
+		r.api.write = func(path string, data []byte) error {
+			calls++ // writes are serialized by a.changing
+			if calls == 1 {
+				entered <- struct{}{}
+				<-release
 
-			return errState
+				return errState
+			}
+
+			return writeFile(path, data)
 		}
+		var first, second IssuedKey
+		var firstErr, secondErr error
+		var wg sync.WaitGroup
+		wg.Go(func() { first, firstErr = r.IssueKey(ctx, KeyRequest{Name: "first"}) })
+		<-entered
+		wg.Go(func() { second, secondErr = r.IssueKey(ctx, KeyRequest{Name: "second"}) })
+		synctest.Wait() // the second change waits for the first
+		close(release)
+		wg.Wait()
 
-		return writeFile(path, data)
-	}
-	var first, second IssuedKey
-	var firstErr, secondErr error
-	var wg sync.WaitGroup
-	wg.Go(func() { first, firstErr = r.IssueKey(ctx, KeyRequest{Name: "first"}) })
-	<-entered
-	wg.Go(func() { second, secondErr = r.IssueKey(ctx, KeyRequest{Name: "second"}) })
-	waitForGen(t, r.api, 2) // the second key is in memory, waiting to be saved
-	close(release)
-	wg.Wait()
-
-	require.ErrorIs(t, firstErr, errState)
-	assert.Empty(t, first.Key.Reveal())
-	require.NoError(t, secondErr)
-	keys, err := r.Keys()
-	require.NoError(t, err)
-	require.Len(t, keys, 1)
-	assert.Equal(t, second.Info.ID, keys[0].ID)
-	data, err := os.ReadFile(r.api.stateFile)
-	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(string(data), `"sha256"`), "the file holds the second key only")
+		require.ErrorIs(t, firstErr, errState)
+		assert.Empty(t, first.Key.Reveal())
+		require.NoError(t, secondErr)
+		keys, err := r.Keys()
+		require.NoError(t, err)
+		require.Len(t, keys, 1)
+		assert.Equal(t, second.Info.ID, keys[0].ID)
+		data, err := os.ReadFile(r.api.stateFile)
+		require.NoError(t, err)
+		assert.Equal(t, 1, strings.Count(string(data), `"sha256"`), "the file holds the second key only")
+	})
 }
 
 func TestLoadTidiesTheStateFile(t *testing.T) {

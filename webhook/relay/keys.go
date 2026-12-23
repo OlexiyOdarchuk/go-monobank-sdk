@@ -263,9 +263,6 @@ type apiKey struct {
 	// lastUsed is unix seconds, 0 for never. Atomic: it is set by
 	// requests that only read-hold api.mu.
 	lastUsed atomic.Int64
-	// version counts changes of meta, so a failed save undoes only its
-	// own change.
-	version uint64
 }
 
 // keyMeta is what KeyUpdate may change.
@@ -299,8 +296,9 @@ func (k *apiKey) expired(now time.Time) bool {
 
 // dropExpired forgets the keys that have expired: an expired key is as
 // good as revoked, so it cannot be changed back to life, and it does not
-// count toward MaxKeys. a.mu is held for writing. The state file loses
-// them at its next write.
+// count toward MaxKeys. The state file loses them at its next write.
+// a.changing is held, so a key whose expiry is just being changed is not
+// dropped, and a.mu for writing.
 func (a *api) dropExpired(now time.Time) {
 	for id, k := range a.keys {
 		if k.expired(now) {
@@ -391,16 +389,20 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 		return IssuedKey{}, err
 	}
 
-	a.mu.Lock()
-	a.dropExpired(now)
-	if len(a.keys) >= a.maxKeys {
-		a.mu.Unlock()
-
-		return IssuedKey{}, ErrTooManyKeys
+	if err := a.lockChanges(ctx); err != nil {
+		return IssuedKey{}, err
 	}
+	defer a.unlockChanges()
+	a.mu.Lock()
+	a.dropExpired(time.Now())
+	full := len(a.keys) >= a.maxKeys
 	id := newKeyID()
-	for a.keys[id] != nil {
+	for a.keys[id] != nil || a.revoked[id] != nil {
 		id = newKeyID()
+	}
+	a.mu.Unlock()
+	if full {
+		return IssuedKey{}, ErrTooManyKeys
 	}
 	key := newKey(id)
 	k := &apiKey{
@@ -414,17 +416,13 @@ func (r *Relay) IssueKey(ctx context.Context, req KeyRequest) (IssuedKey, error)
 			expiresAt:  expiresAt,
 		},
 	}
-	a.keys[id] = k
 	info := k.info()
-	gen := a.changed()
-	a.mu.Unlock()
-	if err := a.commit(gen, func() {
-		if a.keys[id] == k {
-			delete(a.keys, id)
-		}
-	}); err != nil {
+	if err := a.save(k); err != nil {
 		return IssuedKey{}, err
 	}
+	a.mu.Lock()
+	a.keys[id] = k
+	a.mu.Unlock()
 
 	return IssuedKey{Info: info, Key: NewSecret(key)}, nil
 }
@@ -494,6 +492,10 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 		}
 	}
 
+	if err := a.lockChanges(ctx); err != nil {
+		return KeyInfo{}, err
+	}
+	defer a.unlockChanges()
 	a.mu.Lock()
 	a.dropExpired(time.Now())
 	k := a.keys[id]
@@ -502,43 +504,39 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 
 		return KeyInfo{}, ErrKeyNotFound
 	}
-	before := k.meta
+	changed := &apiKey{id: k.id, digest: k.digest, createdAt: k.createdAt, meta: k.meta}
+	changed.lastUsed.Store(k.lastUsed.Load())
+	a.mu.Unlock()
 	if u.Name != nil {
-		k.meta.name = *u.Name
+		changed.meta.name = *u.Name
 	}
 	if u.Scope != nil {
-		k.meta.scope = cloneFilter(*u.Scope)
+		changed.meta.scope = cloneFilter(*u.Scope)
 	}
 	if u.MaxTargets != nil {
-		k.meta.maxTargets = *u.MaxTargets
+		changed.meta.maxTargets = *u.MaxTargets
 	}
 	if u.ExpiresAt != nil {
-		k.meta.expiresAt = expiresAt
+		changed.meta.expiresAt = expiresAt
 	}
-	k.version++
-	version := k.version
-	info := k.info()
-	gen := a.changed()
-	a.mu.Unlock()
-	if err := a.commit(gen, func() {
-		// Only if nothing changed the key since: a later change keeps its
-		// own outcome.
-		if a.keys[id] == k && k.version == version {
-			k.meta = before
-			k.version++
-		}
-	}); err != nil {
+	if err := a.save(changed); err != nil {
 		return KeyInfo{}, err
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// Also when the key was revoked meanwhile and is not in a.keys: if
+	// that cannot be saved, the key comes back as the file has it.
+	k.meta = changed.meta
 
-	return info, nil
+	return k.info(), nil
 }
 
 // RevokeKey removes the key with the given id: from then on it is
-// refused. The change is saved in the state file.
+// refused, at once, even while the state file is being written. The
+// change is then saved in the state file, whether or not ctx has ended.
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], or the error of the state
-// file, then keeping the key.
+// file; then the key works again, as the file still has it.
 func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	a := r.api
 	if a == nil {
@@ -548,20 +546,40 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 		return err
 	}
 	a.mu.Lock()
-	a.dropExpired(time.Now())
 	k := a.keys[id]
 	if k == nil {
 		a.mu.Unlock()
 
 		return ErrKeyNotFound
 	}
+	// An expired key is removed too, not left to dropExpired: a change of
+	// its expiry may be on its way to the file.
+	expired := k.expired(time.Now())
 	delete(a.keys, id)
-	gen := a.changed()
+	a.revoked[id] = k
 	a.mu.Unlock()
 
-	return a.commit(gen, func() {
-		if a.keys[id] == nil {
+	if err := a.lockChanges(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	defer a.unlockChanges()
+	a.mu.Lock()
+	a.dropExpired(time.Now())
+	unsaved := a.revoked[id] != nil // else another change's write saved it
+	a.mu.Unlock()
+	if unsaved {
+		if err := a.save(nil); err != nil {
+			a.mu.Lock()
+			delete(a.revoked, id)
 			a.keys[id] = k
+			a.mu.Unlock()
+
+			return err
 		}
-	})
+	}
+	if expired {
+		return ErrKeyNotFound
+	}
+
+	return nil
 }

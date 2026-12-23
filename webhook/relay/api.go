@@ -124,17 +124,21 @@ type api struct {
 
 	failures failureLimiter
 
-	// mu guards keys (other than their lastUsed) and gen.
+	// mu guards keys (other than their lastUsed) and revoked. It is held
+	// for memory only, never during a write of the state file.
 	mu   sync.RWMutex
 	keys map[string]*apiKey
-	// gen counts changes of keys.
-	gen uint64
+	// revoked are keys no longer in keys whose removal is not in the
+	// state file yet.
+	revoked map[string]*apiKey
 
-	// saveMu serializes writes of the state file; it is taken before mu,
-	// never while mu is held.
-	saveMu sync.Mutex
-	// savedGen is the generation in the state file; guarded by saveMu.
-	savedGen uint64
+	// changing is held for the whole of a change of the keys, the write
+	// of the state file included, so changes are made one at a time (see
+	// lockChanges). It is taken before mu, never while mu is held.
+	changing chan struct{}
+	// warnings are errors that did not undo a change, to report once
+	// changing is free; guarded by changing.
+	warnings []error
 	// write replaces the state file; a field so tests can slow it down.
 	write func(path string, data []byte) error
 }
@@ -153,8 +157,10 @@ func newAPI(o *APIOptions, owner *owner, report func(error)) (*api, error) {
 		allowPrivate: o.AllowPrivateTargets,
 		maxKeys:      o.MaxKeys,
 		report:       report,
+		revoked:      make(map[string]*apiKey),
+		changing:     make(chan struct{}, 1),
+		write:        writeFileAtomic,
 	}
-	a.write = func(path string, data []byte) error { return writeFileAtomic(path, data, report) }
 	if a.maxKeys < 0 {
 		return nil, fmt.Errorf("%w: MaxKeys is negative", ErrInvalidAPIOptions)
 	}

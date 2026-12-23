@@ -347,10 +347,11 @@ any other answer holds back checks of that token alone for the bank's `Retry-Aft
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
 filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,
-`Sync`, rename, directory sync). A change is made under the key lock and written under a
-separate save lock, from a snapshot taken there, so a slow disk does not hold up key
-checks and files are written in the order of their changes; a failed write undoes only
-its own change. An expired key is treated as revoked: dropped at the next change and at
+`Sync`, rename, directory sync). Changes of the keys are made one at a time, the write
+included, under a lock that key checks do not take, so a slow disk holds up only other
+changes. A new or changed key is put in memory once the file has it; a revocation is in
+memory at once and is undone if it cannot be saved. Errors that do not undo a change are
+reported after that lock is released, so `OnError` may change keys. An expired key is treated as revoked: dropped at the next change and at
 load. The rules for
 target addresses are in `address.go`; targets registered over HTTP use them: IPv4 outside
 the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:db8::/32`
