@@ -571,7 +571,7 @@ var whReason = func() *regexp.Regexp {
 			`counterEdrpou|counterIban|companyIban|counterName|reverse|status|ultimateDebit(\.(name|idCode))?)`
 		want = `(an object|a string|an integer|a number|a boolean)`
 		got  = `(null|a boolean|an integer|a number outside the 64-bit range|a number with a fraction or an exponent|` +
-			`a string|a string that is not valid Unicode|an array|an object|a value of another kind)`
+			`a string|a string that is not valid Unicode|an array|an object)`
 	)
 
 	return regexp.MustCompile(`^(the body is not JSON|the body holds bytes that are not UTF-8|` +
