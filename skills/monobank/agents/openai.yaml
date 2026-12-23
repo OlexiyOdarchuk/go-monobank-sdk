@@ -1,0 +1,4 @@
+interface:
+  display_name: "monobank for Go"
+  short_description: "Build and test monobank integrations in Go"
+  default_prompt: "Use $monobank to implement and test a Go integration with the monobank SDK."

@@ -3,6 +3,7 @@ package undoc_test
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -271,4 +272,41 @@ func TestMismatchBounded(t *testing.T) {
 	m, ok := r.Mismatch([]byte(`[{"amount":"x"}]`), reflect.TypeFor[[]statementItem]())
 	require.True(t, ok)
 	assert.Equal(t, "[].amount", m.Path().String())
+}
+
+// secondsRefusingNull stands for epoch.Seconds, whose own decoder fails on a
+// JSON null.
+type secondsRefusingNull int64
+
+func (s *secondsRefusingNull) UnmarshalJSON(b []byte) error {
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	*s = secondsRefusingNull(n)
+
+	return err
+}
+
+type withSeconds struct {
+	At     secondsRefusingNull `json:"at"`
+	Amount int64               `json:"amount"`
+}
+
+// A struct that holds such a field reads null as unset (the SDK's
+// UnmarshalJSON of the holder does), so null in it is not the mismatch.
+func TestMismatch_nullInALeafIsNotAMismatch(t *testing.T) {
+	r := registry()
+	r.Leaf(reflect.TypeFor[secondsRefusingNull](), undoc.Integer)
+	typ := reflect.TypeFor[withSeconds]()
+
+	_, ok := r.Mismatch([]byte(`{"at":null}`), typ)
+	assert.False(t, ok)
+
+	// The first broken field is found past it.
+	m, ok := r.Mismatch([]byte(`{"at":null,"amount":"x"}`), typ)
+	require.True(t, ok)
+	assert.Equal(t, "amount: expected an integer, got a string", m.Text())
+
+	// Another JSON type in the field is still the mismatch.
+	m, ok = r.Mismatch([]byte(`{"at":"1"}`), typ)
+	require.True(t, ok)
+	assert.Equal(t, "at: expected an integer, got a string", m.Text())
 }
