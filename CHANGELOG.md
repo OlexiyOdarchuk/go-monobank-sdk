@@ -94,6 +94,11 @@
 
 ### Changed
 
+- **Увага: `CreateInvoice` не надсилає відʼємну суму (#252).** Відʼємний
+  `CreateInvoiceRequest.Amount` тепер повертає `acquiring.ErrInvalidAmount` до
+  створення запиту, як інші виклики, що рухають гроші. Нуль лишається дозволеним:
+  документація вимагає `amount: 0` для перевірки картки (`PaymentVerification`
+  разом із `saveCardData.saveCard: true`), тож такий рахунок і далі надсилається.
 - **Увага: `acquiring` перевіряє суму до відправки в решті викликів, що рухають гроші
   (#171).** `PaymentDirect`, `SyncPayment`, `WalletPayment`, `SubscriptionCreate`,
   `POSTransactionCancel` і `POSTransactionCancelWithResponse` на суму 0 чи відʼємну
