@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -77,9 +78,15 @@ func (r RenameRequestView) Format(f fmt.State, verb rune) { redact.Format(f, ver
 // awaits a signature or review. If the bank is still preparing the
 // document, it recommends trying again in a second. On success the
 // bank documents renameRequest.status as "canceled".
+//
+// The request is sent once, without the client's automatic retries,
+// even with monobank.WithUnsafeRetries: if the bank canceled the
+// request and only the answer was lost, a retry could report a
+// cancellation that worked as a failure. After a timeout or a 5xx the
+// request may already be canceled.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename~1cancel/post
 func (c *Client) RenameCancel(ctx context.Context) (*ProviderInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/personal/corp/rename/cancel", http.NoBody)
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, "/personal/corp/rename/cancel", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
