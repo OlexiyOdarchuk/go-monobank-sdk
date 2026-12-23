@@ -21,7 +21,8 @@
   додає наявний вебхук банку як ціль і ставить relay на його місце,
   `Relay.BankWebhookPointsHere` перевіряє, чи банк надсилає події на relay.
   `TargetStatus` має `ID` і `Owner`. Файл стану містить повні адреси цілей: зберігайте
-  його як секрет. З `Options.API` потрібне одне з `Owner`, `Accounts` чи `AnyAccount`,
+  його як секрет. Після `Shutdown` зміни ключів і цілей повертають
+  `webhook.ErrShuttingDown` (`503`), а файл стану більше не записується. З `Options.API` потрібне одне з `Owner`, `Accounts` чи `AnyAccount`,
   інакше `New` повертає `ErrInvalidAccounts`. Приклад: `examples/relay-charity`.
 - **`webhook/relay`: HTTP API relay, ключі та облікові дані (#182).** Нове поле
   `relay.Options.API` (`relay.APIOptions`) і `Relay.APIHandler()`: `GET /relay/v1/info`,

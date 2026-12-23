@@ -383,7 +383,11 @@ each attempt, so a retry due after a change follows the change. Targets of keys 
 adopted ones share an HTTP client whose dialer refuses addresses that are not globally
 reachable; those of the account and the admin have their own, which
 `AllowPrivateTargets` relaxes. `AdoptExisting` runs one at a time and undoes the target
-it added when the bank refuses the new webhook, unless somebody edited it meanwhile.
+it added when the bank refuses the new webhook, unless somebody edited it meanwhile. Its
+errors have the bank's status and error code, never the bank's text, which may repeat a
+webhook's URL. Changes of keys and targets are refused once `Shutdown` was called, checked
+under the change lock, and `Shutdown` waits for the one that has the lock, so the state
+file is not written after it returns.
 
 An error from the caller's function is answered with 500, so monobank delivers the event
 again, but only a limited number of times:
