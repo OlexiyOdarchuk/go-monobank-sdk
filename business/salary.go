@@ -47,11 +47,10 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // duplicate.
 //
 // The amount of each recipient must be 1 to 10000000000 minor units, as
-// the spec says; this is checked first, and a recipient outside it is
-// [ErrInvalidPaymentRequest] with no request made. The error names the
-// recipient by its position in the list, counting from 1, never the
-// amount. The spec sets no limit on the number of recipients of this
-// version.
+// the spec says. A recipient outside it is [ErrInvalidPaymentRequest],
+// checked before any request is made. The error names the recipient by
+// its position in the list, counting from 1, never the amount. The spec
+// sets no limit on the number of recipients of this version.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-registries
 func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string,
 	in *CreateSalaryRegistryRequest) (*SalaryRegistryCreated, error) {
@@ -135,7 +134,7 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // [MaxSalaryBatchRecipients], is [ErrBatchSize]. After that, the amount
 // of each recipient must be 1 to 10000000000 minor units, as the spec
 // says; a recipient outside it is [ErrInvalidPaymentRequest]. Both are
-// checked first, with no request made. The second error names the
+// checked before any request is made. The second error names the
 // recipient by its position in the batch, counting from 1, never the
 // amount.
 // https://corp-api.monobank.ua/docs/#operation/submit-salary-registry-batch

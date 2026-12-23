@@ -23,8 +23,8 @@ const (
 // directory (a prior [Client.CreateContact] is required).
 //
 // A batch of fewer than 1 or more than 1000 employees, the spec's limits,
-// is [ErrInvalidPaymentRequest]. It is checked first, with no request
-// made, and the error does not say how many employees there were.
+// is [ErrInvalidPaymentRequest], checked before any request is made. The
+// error does not say how many employees there were.
 // https://corp-api.monobank.ua/docs/#operation/batchUploadPayslips
 func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*BatchPayslipResponse, error) {
 	if in == nil {

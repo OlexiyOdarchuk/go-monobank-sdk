@@ -192,6 +192,35 @@ func TestCreateSalaryRegistry_emptyRecipientsNotChecked(t *testing.T) {
 	assertSalarySent(t, op, business.SalaryRecipients{})
 }
 
+// The request is refused for the missing idempotency key before its amounts
+// are looked at, so the caller learns about the key first.
+func TestSalaryRegistry_keyIsCheckedBeforeAmounts(t *testing.T) {
+	recipients := business.SalaryRecipients{salaryRecipient(0)}
+	calls := map[string]func(c *business.Client) error{
+		"v1 CreateSalaryRegistry": func(c *business.Client) error {
+			_, err := c.CreateSalaryRegistry(t.Context(), "",
+				&business.CreateSalaryRegistryRequest{Recipients: recipients})
+
+			return err
+		},
+		"v2 SubmitSalaryRegistryBatch": func(c *business.Client) error {
+			_, err := c.SubmitSalaryRegistryBatch(t.Context(), "",
+				&business.SubmitSalaryRegistryBatchRequest{Recipients: recipients})
+
+			return err
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			c, rec := newRecorder(t)
+			err := call(c)
+			require.ErrorIs(t, err, business.ErrIdempotencyKeyRequired)
+			assert.NotErrorIs(t, err, business.ErrInvalidPaymentRequest)
+			assert.Empty(t, rec.sent())
+		})
+	}
+}
+
 // The v2 count rule is older than this check and keeps its own error, and it
 // is applied before the amounts.
 func TestSubmitSalaryRegistryBatch_countKeepsItsError(t *testing.T) {
