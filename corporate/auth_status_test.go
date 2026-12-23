@@ -82,13 +82,14 @@ func TestAuth_permissions(t *testing.T) {
 		perms []auth.Permission
 		want  string
 	}{
-		"repeat dropped":    {[]auth.Permission{auth.PermSt, auth.PermPI, auth.PermSt}, "sp"},
-		"letters in one":    {[]auth.Permission{"psf", auth.PermFOP}, "psf"},
-		"single":            {[]auth.Permission{auth.PermPI}, "p"},
-		"i alone":           {[]auth.Permission{"i"}, "i"},
-		"i repeated":        {[]auth.Permission{"i", "i"}, "i"},
-		"none, no header":   {nil, ""},
-		"unknown letter ok": {[]auth.Permission{"S", "F", "A"}, "SFA"},
+		"repeat dropped":        {[]auth.Permission{auth.PermSt, auth.PermPI, auth.PermSt}, "sp"},
+		"letters in one":        {[]auth.Permission{"psf", auth.PermFOP}, "psf"},
+		"single":                {[]auth.Permission{auth.PermPI}, "p"},
+		"i alone":               {[]auth.Permission{"i"}, "i"},
+		"i repeated":            {[]auth.Permission{"i", "i"}, "i"},
+		"none, no header":       {nil, ""},
+		"empty list, no header": {[]auth.Permission{}, ""},
+		"unknown letter ok":     {[]auth.Permission{"S", "F", "A"}, "SFA"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newSigningMaker(t)
