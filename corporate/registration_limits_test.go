@@ -233,9 +233,11 @@ func TestRegister_serverSideRulesAreNotChecked(t *testing.T) {
 	}
 }
 
-// Pubkey is not parsed: the spec has the bank answer 500 for a key that is not
-// a PEM secp256k1 key (corporate.json, line 1476), and the SDK leaves that to
-// the bank. Whatever bytes the caller gives are sent.
+// Pubkey is not parsed: the spec has the bank answer 400 when it cannot parse
+// the PEM block (the invalid-pubkey example, corporate.json lines 1320-1325),
+// and 500 when the key is not secp256k1 or its structure is damaged (line
+// 1476), and the SDK leaves both to the bank. Whatever bytes the caller gives
+// are sent.
 func TestRegister_pubkeyIsNotParsed(t *testing.T) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)

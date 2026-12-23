@@ -203,8 +203,9 @@ func checkLogoSize(size, limit int) error {
 // as 400 errors too, are left to the bank: the format of Email is not checked.
 //
 // Pubkey is not parsed either, and is sent as given. The spec says the bank
-// answers 500 for a key that is not a PEM secp256k1 public key, or whose
-// structure is damaged; that answer comes back as the usual API error.
+// answers 400 when it cannot parse the PEM block, and 500 when the key is not
+// secp256k1 or its structure is damaged; either comes back as the usual API
+// error.
 type RegistrationRequest struct {
 	Pubkey        []byte `json:"pubkey"`
 	Name          string `json:"name"`
