@@ -40,7 +40,8 @@ func TestSearchSalaryRegistryRecipients(t *testing.T) {
 	out, err := c.SearchSalaryRegistryRecipients(context.Background(), &in)
 	require.NoError(t, err)
 	require.Len(t, out.Recipients, 2)
-	assert.Equal(t, "REVERSED", out.Recipients[0].Status)
+	assert.Equal(t, RecipientPaymentReversed, out.Recipients[0].Status)
+	assert.Equal(t, RegistryStateDone, out.RegistryState)
 	require.NotNil(t, out.Recipients[0].Amount)
 	assert.Equal(t, int64(1100000), *out.Recipients[0].Amount)
 	assert.Nil(t, out.Recipients[1].Amount)
@@ -72,4 +73,59 @@ func TestSearchSalaryRegistryRecipientsErrors(t *testing.T) {
 	var apiErr *monobank.APIError
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, "RECIPIENT_NOT_FOUND", apiErr.ErrorCode)
+}
+
+// The wire strings come from the corp-api spec
+// (https://corp-api.monobank.ua/client-specification.yaml): the
+// registryState enum of SalaryRegistryRecipientSearchResponse and the
+// status enum of SalaryRegistryRecipient.
+func TestRecipientSearchEnumWireValues(t *testing.T) {
+	registry := []struct {
+		got  RegistryState
+		wire string
+	}{
+		{RegistryStateInProgress, "IN_PROGRESS"},
+		{RegistryStateDone, "DONE"},
+		{RegistryStateRejected, "REJECTED"},
+	}
+	for _, c := range registry {
+		assert.Equal(t, c.wire, string(c.got))
+	}
+	payment := []struct {
+		got  RecipientPaymentStatus
+		wire string
+	}{
+		{RecipientPaymentInProgress, "IN_PROGRESS"},
+		{RecipientPaymentDone, "DONE"},
+		{RecipientPaymentReversed, "REVERSED"},
+		{RecipientPaymentFailed, "FAILED"},
+	}
+	for _, c := range payment {
+		assert.Equal(t, c.wire, string(c.got))
+	}
+}
+
+func TestRecipientSearchEnumDecode(t *testing.T) {
+	var out SalaryRegistryRecipientSearchResponse
+	for wire, want := range map[string]RegistryState{
+		"IN_PROGRESS": RegistryStateInProgress,
+		"DONE":        RegistryStateDone,
+		"REJECTED":    RegistryStateRejected,
+		// A value the spec does not list yet must still decode.
+		"ON_HOLD": "ON_HOLD",
+	} {
+		require.NoError(t, json.Unmarshal([]byte(`{"registryState":"`+wire+`"}`), &out))
+		assert.Equal(t, want, out.RegistryState, wire)
+	}
+	var rec SalaryRegistryRecipient
+	for wire, want := range map[string]RecipientPaymentStatus{
+		"IN_PROGRESS": RecipientPaymentInProgress,
+		"DONE":        RecipientPaymentDone,
+		"REVERSED":    RecipientPaymentReversed,
+		"FAILED":      RecipientPaymentFailed,
+		"CANCELLED":   "CANCELLED",
+	} {
+		require.NoError(t, json.Unmarshal([]byte(`{"status":"`+wire+`"}`), &rec))
+		assert.Equal(t, want, rec.Status, wire)
+	}
 }

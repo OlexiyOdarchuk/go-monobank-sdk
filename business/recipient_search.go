@@ -23,18 +23,62 @@ type SearchSalaryRegistryRecipientRequest struct {
 	DocumentSeries    string       `json:"documentSeries,omitempty"`
 }
 
+// RegistryState is the state of a registry as the recipient search
+// reports it. It is a different set of values from [RegistryStatus],
+// which [Client.SalaryRegistryStatus] returns. Values the bank may add
+// later still decode.
+type RegistryState string
+
+// Possible RegistryState values, from the registryState enum of the
+// recipient search response in the corp-api spec
+// (https://corp-api.monobank.ua/client-specification.yaml).
+const (
+	// RegistryStateInProgress: the bank is processing the registry and
+	// payments are still being made.
+	RegistryStateInProgress RegistryState = "IN_PROGRESS"
+	// RegistryStateDone: processing is finished. Each payment is DONE,
+	// REVERSED or FAILED, and a DONE payment can still become REVERSED.
+	RegistryStateDone RegistryState = "DONE"
+	// RegistryStateRejected: the bank did not move the funds to the
+	// transit account, so no payment was made and every recipient is
+	// FAILED.
+	RegistryStateRejected RegistryState = "REJECTED"
+)
+
+// RecipientPaymentStatus is the state of one payment in a registry
+// ([SalaryRegistryRecipient.Status]). Values the bank may add later still
+// decode.
+type RecipientPaymentStatus string
+
+// Possible RecipientPaymentStatus values, from the status enum of
+// SalaryRegistryRecipient in the corp-api spec
+// (https://corp-api.monobank.ua/client-specification.yaml).
+const (
+	// RecipientPaymentInProgress: the payment is being processed.
+	RecipientPaymentInProgress RecipientPaymentStatus = "IN_PROGRESS"
+	// RecipientPaymentDone: the payment succeeded.
+	RecipientPaymentDone RecipientPaymentStatus = "DONE"
+	// RecipientPaymentReversed: the recipient's bank returned a payment
+	// that had succeeded.
+	RecipientPaymentReversed RecipientPaymentStatus = "REVERSED"
+	// RecipientPaymentFailed: the payment failed, or the row has
+	// validation errors (see [SalaryRegistryRecipient.Errors]).
+	RecipientPaymentFailed RecipientPaymentStatus = "FAILED"
+)
+
 // SalaryRegistryRecipientSearchResponse lists matching rows in registry
-// order. RegistryState can be IN_PROGRESS, DONE or REJECTED. It is
-// distinct from [RegistryStatus] returned by [Client.SalaryRegistryStatus].
+// order. RegistryState is distinct from [RegistryStatus] returned by
+// [Client.SalaryRegistryStatus].
 type SalaryRegistryRecipientSearchResponse struct {
 	RegistryID        string                   `json:"registryId"`
 	RegistryReference *string                  `json:"registryReference"`
-	RegistryState     string                   `json:"registryState"`
+	RegistryState     RegistryState            `json:"registryState"`
 	Recipients        SalaryRegistryRecipients `json:"recipients"`
 }
 
-// SalaryRegistryRecipient is one payment. Even after a registry is DONE,
-// an individual payment may change from DONE to REVERSED.
+// SalaryRegistryRecipient is one payment. Even after a registry is
+// [RegistryStateDone], an individual payment may change from
+// [RecipientPaymentDone] to [RecipientPaymentReversed].
 type SalaryRegistryRecipient struct {
 	ID             string        `json:"id"`
 	FullName       *string       `json:"fullName"`
@@ -44,9 +88,8 @@ type SalaryRegistryRecipient struct {
 	DocumentSeries *string       `json:"documentSeries"`
 	IBAN           *string       `json:"iban"`
 	// Amount is in minor units. A missing amount differs from zero.
-	Amount *int64 `json:"amount"`
-	// Status can be IN_PROGRESS, DONE, REVERSED or FAILED.
-	Status    string                        `json:"status"`
+	Amount    *int64                        `json:"amount"`
+	Status    RecipientPaymentStatus        `json:"status"`
 	ReceiptID *string                       `json:"receiptId"`
 	Errors    SalaryRegistryRecipientErrors `json:"errors"`
 }
@@ -87,7 +130,7 @@ func (r SearchSalaryRegistryRecipientRequest) Format(f fmt.State, verb rune) {
 
 // LogValue omits registry identifiers and all payment details.
 func (r SalaryRegistryRecipientSearchResponse) LogValue() slog.Value {
-	return slog.GroupValue(slog.String("registryState", r.RegistryState), slog.Int("count", len(r.Recipients)))
+	return slog.GroupValue(slog.String("registryState", string(r.RegistryState)), slog.Int("count", len(r.Recipients)))
 }
 
 // Format uses the masked view given to slog.
@@ -97,7 +140,7 @@ func (r SalaryRegistryRecipientSearchResponse) Format(f fmt.State, verb rune) {
 
 // LogValue omits personal data and validation messages.
 func (r SalaryRegistryRecipient) LogValue() slog.Value {
-	return slog.GroupValue(slog.String("status", r.Status), slog.Int("errors", len(r.Errors)))
+	return slog.GroupValue(slog.String("status", string(r.Status)), slog.Int("errors", len(r.Errors)))
 }
 
 // Format uses the masked view given to slog.
