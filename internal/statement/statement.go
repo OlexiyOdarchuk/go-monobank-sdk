@@ -12,6 +12,10 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 )
 
+// futureSlack is how far past the caller's clock the walk may start, so
+// that a clock running behind the bank's does not hide the newest rows.
+const futureSlack = int64(time.Hour / time.Second)
+
 // Range yields every transaction in [from, to], newest first: it walks
 // the windows from to backwards, and [bank.DrainWindow] gives the rows of
 // each one newest first. So when it stops early, every row newer than the
@@ -22,14 +26,24 @@ import (
 // and both are inclusive, so to equal to from covers that one second. A
 // to before from is [bank.ErrInvalidTimeRange], and nothing is fetched.
 //
+// now is the caller's clock. A to more than an hour past it is cut to
+// that hour: the walk starts at to, and the bank answers a window that
+// starts in the future with 400, while no row can be that new. A from
+// past that hour leaves nothing to ask for and is
+// [bank.ErrInvalidTimeRange] too.
+//
 // It returns cont=false when yield stopped the iteration, and the
 // first error of a fetch, wrapped with the window it failed in.
-func Range(ctx context.Context, from, to time.Time, fetch bank.StatementFetcher,
+func Range(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetcher,
 	yield func(bank.Transaction) bool) (cont bool, err error) {
 
 	lo, hi := from.Unix(), to.Unix()
 	if hi < lo {
 		return true, fmt.Errorf("%w: to (%d) is before from (%d)", bank.ErrInvalidTimeRange, hi, lo)
+	}
+	hi = min(hi, now.Unix()+futureSlack)
+	if hi < lo {
+		return true, fmt.Errorf("%w: from (%d) is in the future", bank.ErrInvalidTimeRange, lo)
 	}
 	width := int64(bank.MaxStatementWindow / time.Second)
 	for end := hi; ; {

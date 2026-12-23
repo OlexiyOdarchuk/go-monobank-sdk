@@ -182,6 +182,10 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // future), the error matches [bank.ErrInvalidTimeRange] and nothing is
 // fetched.
 //
+// A to more than an hour ahead of the clock is cut to that hour, because
+// the bank refuses a window that starts in the future; a from past it is
+// [bank.ErrInvalidTimeRange].
+//
 // The spec allows one statement call per 60 s, so consecutive requests
 // of one range call are spaced by [monobank.WithStatementPacing]
 // (default [monobank.DefaultStatementPacing]): a weekly range is 1
@@ -193,7 +197,14 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // together with the error, so a caller can keep them. Rows come newest
 // first, so only rows at the time of the last one or older are missing:
 // call again with the same from and with to set to the time of the last
-// row, and drop the duplicates by [bank.Transaction.ID].
+// row, and drop the duplicates by [bank.Transaction.ID]. Do it not earlier
+// than 60 s later: pacing works within one call, so a new one sends its
+// first request at once and can get 429.
+//
+// A 400 "Value field 'to' out of bounds" after some rows is not such a
+// failure: by the corporate spec (the personal one does not describe it)
+// the window ends before the account was opened. The beginning of the
+// account's history was reached, and calling again does not help.
 //
 // When one second holds [bank.StatementMaxRows] transactions or more,
 // a retry does not help: the rest of that second cannot be fetched, and
@@ -205,11 +216,12 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // starts. No request has from equal to to, which the bank answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
+	now := c.clock()
 	if to.IsZero() {
-		to = c.clock()
+		to = now
 	}
 	var all bank.Transactions
-	_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, accountID),
+	_, err := statement.Range(ctx, from, to, now, c.statementFetcher(ctx, accountID),
 		func(tx bank.Transaction) bool {
 			all = append(all, tx)
 

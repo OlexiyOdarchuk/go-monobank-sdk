@@ -31,11 +31,11 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID
 		// A local, so every range over the returned sequence reads the
 		// clock again; assigning to the captured to would keep the
 		// first range's now for good.
-		end := to
+		now, end := c.clock(), to
 		if end.IsZero() {
-			end = c.clock()
+			end = now
 		}
-		_, err := statement.Range(ctx, from, end, c.statementFetcher(ctx, requestID, accountID),
+		_, err := statement.Range(ctx, from, end, now, c.statementFetcher(ctx, requestID, accountID),
 			func(tx bank.Transaction) bool { return yield(tx, nil) })
 		if err != nil {
 			_ = yield(bank.Transaction{}, err)

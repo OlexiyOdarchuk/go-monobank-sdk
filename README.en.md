@@ -1222,13 +1222,13 @@ Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:
 
 - `personal.Client.TransactionsRangeIter` — lazy paging over a
   multi-window statement, newest transaction first; a zero `to` means
-  "until now", and a `to` before `from` is `bank.ErrInvalidTimeRange`. Windows with
-  more than 500 rows per response are drained transparently (Mono
-  returns the newest 500 rows with no offset cursor, in an order the
-  corporate spec says not to rely on; the SDK moves `to` to the oldest
-  second of the page by its `time` and drops repeats of that second by
-  id). When one second holds 500 rows or more, the rest cannot be
-  fetched, and the iterator returns `bank.ErrStatementOverflow`.
+  "until now", and a `to` before `from` is `bank.ErrInvalidTimeRange`.
+  Windows with more than 500 rows per response are drained transparently
+  (Mono returns the newest 500 rows with no offset cursor, in an order
+  the corporate spec says not to rely on; the SDK moves `to` to the
+  oldest second of the page by its `time` and drops repeats of that
+  second by id). When one second holds 500 rows or more, the rest cannot
+  be fetched, and the iterator returns `bank.ErrStatementOverflow`.
 - `corporate.Client.TransactionsRangeIter` — same for corp-API (no
   pacing: the corporate spec sets no statement rate limit).
 - `business.Client.ContactsAll` / `SearchContactsAll` — salary

@@ -129,16 +129,20 @@ func TestTransactionsRange_toBeforeFrom(t *testing.T) {
 	}
 }
 
-// A to after now is sent as it is: the bank decides what it means.
+// A to far ahead of the client's clock is cut to an hour after it.
 func TestTransactionsRange_toInTheFuture(t *testing.T) {
 	b := &statementBank{seconds: []int64{rangeT0 - 10, rangeT0}}
 	c := newTestClient(t, b.handle(t))
 	c.now = func() time.Time { return time.Unix(rangeT0, 0) }
 
-	got, err := c.TransactionsRange(context.Background(), "0", time.Unix(rangeT0-100, 0), time.Unix(rangeT0+3600, 0))
+	got, err := c.TransactionsRange(context.Background(), "0", time.Unix(rangeT0-100, 0), time.Unix(rangeT0+2*windowWidth, 0))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"1700000000", "1699999990"}, ids(got))
-	assert.Equal(t, []string{"/personal/statement/0/1699999900/1700003600"}, b.requests)
+	for _, err := range c.TransactionsRangeIter(context.Background(), "0", time.Unix(rangeT0-100, 0), time.Unix(rangeT0+2*windowWidth, 0)) {
+		require.NoError(t, err)
+	}
+	path := "/personal/statement/0/1699999900/1700003600"
+	assert.Equal(t, []string{path, path}, b.requests)
 }
 
 // C6: the iterator stored "now" into its captured to on the first

@@ -36,7 +36,8 @@ func (o pageOrder) String() string {
 // fakeBank serves a statement the way the corporate spec describes it:
 // [from, to] inclusive in whole seconds, at most 500 rows, the newest
 // ones kept ("повторіть запит, змінивши to на час (time) найстарішої"),
-// and a 400 for from >= to or a period over 31 days + 1 hour. Rows
+// and a 400 for from >= to, a period over 31 days + 1 hour, from not
+// before the current time or to before the account was opened. Rows
 // sharing a second are cut in a random order on every call.
 type fakeBank struct {
 	rows     bank.Transactions
@@ -44,7 +45,9 @@ type fakeBank struct {
 	rnd      *rand.Rand
 	requests [][2]int64
 	sorted   bool
-	full     int // pages returned with StatementMaxRows rows
+	now      int64 // the bank's clock; 0 means after every request
+	opened   int64 // when the account was opened; 0 means long ago
+	full     int   // pages returned with StatementMaxRows rows
 }
 
 // firstAt is the index of the first row of the oldest-first rows at
@@ -67,6 +70,13 @@ func (b *fakeBank) fetch(from, to time.Time) (bank.Transactions, error) {
 	}
 	if t-f > 2682000 {
 		return nil, fmt.Errorf("%w: Period must be no more than 31 days (%d..%d)", errBadRequest, f, t)
+	}
+
+	if b.now != 0 && f >= b.now {
+		return nil, fmt.Errorf("%w: Value 'from' must be before current time (%d)", errBadRequest, f)
+	}
+	if t < b.opened {
+		return nil, fmt.Errorf("%w: Value field 'to' out of bounds (%d)", errBadRequest, t)
 	}
 
 	if !b.sorted {
@@ -139,13 +149,20 @@ type row struct {
 	second int64
 }
 
-// rows drains the range and returns the rows as they were yielded. It
-// fails the test unless they came newest first, with no id twice.
+// rows is rowsAt with to for the clock.
 func rows(t *testing.T, fetch bank.StatementFetcher, from, to time.Time) ([]row, error) {
+	t.Helper()
+
+	return rowsAt(t, to, fetch, from, to)
+}
+
+// rowsAt drains the range and returns the rows as they were yielded. It
+// fails the test unless they came newest first, with no id twice.
+func rowsAt(t *testing.T, now time.Time, fetch bank.StatementFetcher, from, to time.Time) ([]row, error) {
 	t.Helper()
 	var out []row
 	seen := map[string]struct{}{}
-	cont, err := Range(context.Background(), from, to, fetch, func(tx bank.Transaction) bool {
+	cont, err := Range(context.Background(), from, to, now, fetch, func(tx bank.Transaction) bool {
 		if _, dup := seen[tx.ID]; dup {
 			t.Fatalf("row %s came twice", tx.ID)
 		}
@@ -245,6 +262,7 @@ func TestRange_toBeforeFrom(t *testing.T) {
 		b.add(t0, 1)
 		got, err := drain(t, b, time.Unix(t0, 0), to)
 		require.ErrorIs(t, err, bank.ErrInvalidTimeRange, to)
+		assert.ErrorContains(t, err, "is before from")
 		assert.Empty(t, got)
 		assert.Empty(t, b.requests)
 	}
@@ -370,13 +388,82 @@ func TestRange_resumeAfterFailure(t *testing.T) {
 	}
 }
 
+// Walking from to backwards, a to far ahead would put the first windows
+// in the future, which the bank answers with 400. The walk starts an hour
+// after now at most, and costs as much as one that ends now.
+func TestRange_toInTheFuture(t *testing.T) {
+	const day, now = int64(86400), t0
+	for name, tc := range map[string]struct{ to, start int64 }{
+		"now":               {now, now},
+		"now + 1 s":         {now + 1, now + 1},
+		"now + 1 h":         {now + 3600, now + 3600},
+		"now + 1 h and 1 s": {now + 3601, now + 3600},
+		"now + 20 days":     {now + 20*day, now + 3600},
+		"now + 40 days":     {now + 40*day, now + 3600},
+		"now + 100 years":   {now + 36500*day, now + 3600},
+	} {
+		for _, back := range []int64{10 * day, 40 * day} {
+			t.Run(fmt.Sprintf("%s, from %d days ago", name, back/day), func(t *testing.T) {
+				b := newFakeBank(1, shuffled)
+				b.now = now
+				b.add(now, 2)
+				b.add(now-day, 1)
+				b.add(now-5*day, 1)
+				b.add(now-35*day, 1)
+
+				got, err := rowsAt(t, time.Unix(now, 0), b.fetch, time.Unix(now-back, 0), time.Unix(tc.to, 0))
+				require.NoError(t, err)
+				assert.Equal(t, b.want(now-back, now), sortedIDs(got))
+				assert.Equal(t, tc.start, b.requests[0][1])
+				assert.Len(t, b.requests, int(back/(31*day))+1)
+			})
+		}
+	}
+}
+
+// A from in the future never loops: within the slack the bank answers,
+// past it there is nothing to ask for.
+func TestRange_fromInTheFuture(t *testing.T) {
+	now := t0
+	for _, tc := range []struct {
+		from, to int64
+		want     error
+		requests int
+	}{
+		{now + 1, now + 100*window, errBadRequest, 1},
+		{now + 3600, now + 100*window, errBadRequest, 1},
+		{now + 3601, now + 100*window, bank.ErrInvalidTimeRange, 0},
+		{now + window, now + 2*window, bank.ErrInvalidTimeRange, 0},
+		{now + 1, now, bank.ErrInvalidTimeRange, 0},
+	} {
+		b := newFakeBank(1, newestFirst)
+		b.now = now
+		got, err := rowsAt(t, time.Unix(now, 0), b.fetch, time.Unix(tc.from, 0), time.Unix(tc.to, 0))
+		require.ErrorIs(t, err, tc.want, "from now%+d", tc.from-now)
+		assert.Empty(t, got)
+		assert.Len(t, b.requests, tc.requests)
+	}
+}
+
+// A range that starts before the account was opened ends with the bank's
+// 400, after every row there is.
+func TestRange_beforeAccountOpened(t *testing.T) {
+	b := newFakeBank(1, newestFirst)
+	b.opened = t0 + 2*window
+	b.add(b.opened, 2)
+	b.add(t0+3*window, 1)
+	got, err := drain(t, b, time.Unix(t0, 0), time.Unix(t0+3*window, 0))
+	require.ErrorIs(t, err, errBadRequest)
+	assert.Equal(t, b.want(t0, t0+3*window), got)
+}
+
 // yield returning false ends the walk at the newest rows.
 func TestRange_stop(t *testing.T) {
 	b := newFakeBank(1, newestFirst)
 	b.add(t0, 1)
 	b.add(t0+3*window, 1)
 	var got []int64
-	cont, err := Range(context.Background(), time.Unix(t0, 0), time.Unix(t0+3*window, 0), b.fetch,
+	cont, err := Range(context.Background(), time.Unix(t0, 0), time.Unix(t0+3*window, 0), time.Unix(t0+3*window, 0), b.fetch,
 		func(tx bank.Transaction) bool {
 			got = append(got, tx.Time.Unix())
 
@@ -393,7 +480,7 @@ func TestRange_cancelled(t *testing.T) {
 	b := newFakeBank(1, newestFirst)
 	b.add(t0+3*window, 1)
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err := Range(ctx, time.Unix(t0, 0), time.Unix(t0+3*window, 0), b.fetch,
+	_, err := Range(ctx, time.Unix(t0, 0), time.Unix(t0+3*window, 0), time.Unix(t0+3*window, 0), b.fetch,
 		func(bank.Transaction) bool {
 			cancel()
 

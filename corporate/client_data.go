@@ -86,11 +86,20 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // if from is in the future), the error matches
 // [bank.ErrInvalidTimeRange] and nothing is fetched.
 //
+// A to more than an hour ahead of the clock is cut to that hour, because
+// the bank refuses a window that starts in the future; a from past it is
+// [bank.ErrInvalidTimeRange].
+//
 // On error the transactions fetched before the failure are returned
 // together with the error, so a caller can keep them. Rows come newest
 // first, so only rows at the time of the last one or older are missing:
 // call again with the same from and with to set to the time of the last
 // row, and drop the duplicates by [bank.Transaction.ID].
+//
+// A 400 "Value field 'to' out of bounds" after some rows is not such a
+// failure: by the spec the window ends before the account was opened. The
+// beginning of the account's history was reached, and calling again does
+// not help.
 //
 // When one second holds [bank.StatementMaxRows] transactions or more,
 // a retry does not help: the rest of that second cannot be fetched, and
@@ -105,11 +114,12 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // starts. No request has from equal to to, which the spec answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
+	now := c.clock()
 	if to.IsZero() {
-		to = c.clock()
+		to = now
 	}
 	var all bank.Transactions
-	_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, requestID, accountID),
+	_, err := statement.Range(ctx, from, to, now, c.statementFetcher(ctx, requestID, accountID),
 		func(tx bank.Transaction) bool {
 			all = append(all, tx)
 
