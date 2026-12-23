@@ -41,7 +41,8 @@ func Is(ctx context.Context) bool {
 }
 
 // DisableReplay makes net/http's transport put req on the wire at most
-// once. Call it on a marked request just before it is sent.
+// once. Call it just before the request is sent, on a marked request or
+// on a POST or PATCH that the retry rules do not allow to repeat.
 //
 // Below the root client's retry loop, http.Transport has a retry of its
 // own: when a reused keep-alive connection fails before the first byte

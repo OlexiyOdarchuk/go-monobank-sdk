@@ -364,7 +364,9 @@ func (c Client) StatementPacing() time.Duration {
 //
 // Transient failures (5xx, 429) are retried per [WithRetry]
 // (honoring Retry-After): GET, HEAD, PUT, DELETE and OPTIONS requests,
-// and POST and PATCH as [WithUnsafeRetries] describes. An SDK method
+// and POST and PATCH as [WithUnsafeRetries] describes. The transport
+// follows the same rule: a POST or PATCH with a body that may not be
+// retried reaches it with a nil GetBody. An SDK method
 // whose endpoint is not safe to repeat sends its request once and says
 // so in its godoc. Context cancellation exits immediately.
 //
@@ -478,6 +480,23 @@ func (c Client) shouldRetry(req *http.Request) bool {
 	}
 }
 
+// sendOnce reports whether the transport must not repeat req either:
+// req carries the mark of [noretry.With], or it is a POST or PATCH that
+// has no idempotency key and is sent without [WithUnsafeRetries]. Both
+// spellings of the key count, because net/http honors both.
+func (c Client) sendOnce(req *http.Request) bool {
+	if noretry.Is(req.Context()) {
+		return true
+	}
+	switch req.Method {
+	case http.MethodPost, http.MethodPatch:
+		return !c.unsafeRetries &&
+			req.Header.Get("Idempotency-Key") == "" && req.Header.Get("X-Idempotency-Key") == ""
+	default:
+		return false
+	}
+}
+
 // attempt sends req once. route is the request URL without the base
 // URL's path prefix.
 func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
@@ -504,9 +523,9 @@ func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatu
 			slog.String("url", withoutQuery(req.URL)))
 	}
 
-	// The mark stops this client's retries; the transport has its own,
-	// which resends a GET after a broken reused connection.
-	if noretry.Is(req.Context()) {
+	// net/http's transport has retries of its own below this client's.
+	// Checked here, after the hooks, because they may set the key.
+	if c.sendOnce(req) {
 		noretry.DisableReplay(req)
 	}
 
