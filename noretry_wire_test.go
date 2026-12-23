@@ -250,6 +250,7 @@ var replayCases = []struct {
 	{"POST with a body", http.MethodPost, "", `{"a":1}`, false, false},
 	{"POST with Idempotency-Key and a body", http.MethodPost, "Idempotency-Key", `{"a":1}`, true, false},
 	{"PUT with X-Idempotency-Key and a body", http.MethodPut, "X-Idempotency-Key", `{"a":1}`, true, false},
+	{"POST, no body", http.MethodPost, "", "", false, false},
 	{"POST with Idempotency-Key, no body", http.MethodPost, "Idempotency-Key", "", true, true},
 }
 
@@ -325,8 +326,8 @@ func TestClient_Do_unmarkedRequestReplayRules(t *testing.T) {
 
 // A caller's RoundTripper may add an idempotency header to the requests
 // it passes on, which makes net/http deem a body-less DELETE replayable.
-// The mark must hold then too: DisableReplay runs before the
-// RoundTripper, so it cannot look for the header.
+// The mark must hold for such a method then too: DisableReplay runs
+// before the RoundTripper, so it cannot look for the header.
 func TestClient_Do_markedRequestWithKeyAddingRoundTripper(t *testing.T) {
 	base := &http.Transport{}
 	keyed := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
@@ -349,6 +350,21 @@ func TestClient_Do_markedRequestWithKeyAddingRoundTripper(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Equal(t, int32(1), srv.target.Load())
+		})
+	}
+
+	// A body-less POST or PATCH keeps its framing and is not sealed on
+	// HTTP/1.1, so a key the caller's RoundTripper adds counts, as on any
+	// other request (see noretry.Guard).
+	for _, method := range []string{http.MethodPost, http.MethodPatch} {
+		t.Run("marked "+method, func(t *testing.T) {
+			err := srv.do(t, newClient(srv), func() *http.Request {
+				return replayRequest(t, method, "", "", true)
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, int32(2), srv.target.Load())
+			assert.Equal(t, []string{"plain", "plain"}, srv.shapes())
 		})
 	}
 

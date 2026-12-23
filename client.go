@@ -489,18 +489,12 @@ func (c Client) shouldRetry(req *http.Request) bool {
 	}
 }
 
-// keyless reports whether req is a POST or PATCH that has no idempotency
-// key and is sent without [WithUnsafeRetries], so that the transport
-// must not repeat it either. Both spellings of the key count, because
-// net/http honors both.
-func (c Client) keyless(req *http.Request) bool {
-	switch req.Method {
-	case http.MethodPost, http.MethodPatch:
-		return !c.unsafeRetries &&
-			req.Header.Get("Idempotency-Key") == "" && req.Header.Get("X-Idempotency-Key") == ""
-	default:
-		return false
-	}
+// keylessPost reports whether req is a POST or PATCH that has no
+// idempotency key. Both spellings of the key count, because net/http
+// honors both.
+func keylessPost(req *http.Request) bool {
+	return (req.Method == http.MethodPost || req.Method == http.MethodPatch) &&
+		req.Header.Get("Idempotency-Key") == "" && req.Header.Get("X-Idempotency-Key") == ""
 }
 
 // attempt sends req once. route is the request URL without the base
@@ -532,10 +526,13 @@ func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatu
 	// net/http's transport has retries of its own below this client's.
 	// Checked here, after the hooks, because they may set the key.
 	send := req
+	marked, keyless := noretry.Is(req.Context()), keylessPost(req)
 	switch hasBody := req.Body != nil && req.Body != http.NoBody; {
-	case noretry.Is(req.Context()), hasBody && c.keyless(req):
+	case !marked && (c.unsafeRetries || !keyless):
+		// The transport may repeat it.
+	case hasBody || !keyless:
 		noretry.DisableReplay(req)
-	case c.keyless(req):
+	default:
 		guarded, cancel := noretry.Guard(req)
 		// Deferred before the response body is closed, so it runs after.
 		defer cancel()
