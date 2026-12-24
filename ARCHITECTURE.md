@@ -211,7 +211,9 @@ wait between their own requests, because the bank allows one statement call a mi
   cost the caller the rest of the page. `openbanking.Date` itself, and with it the end of a
   consent, refuses a malformed value.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
-  sentinels such as `monobank.ErrNotFound` or read with `errors.As`.
+  sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
+  body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay);
+  `errText` is not copied to `ErrorDescription`, so `Error()` shows that body with both.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types.
 - A request that is refused before it is built returns a sentinel of the package that
@@ -264,10 +266,10 @@ refuses an empty, blank or null filter, and text that `encoding/json` would not 
 (the trimmed whitespace is that of JSON, no more), with `ErrInvalidWebHook` and a text
 that quotes neither. A wrong filter is the relay's to refuse (`400 BAD_FILTER`, `403
 OUT_OF_SCOPE`). `SetWebHook` for the address the relay already has keeps its filter,
-and `{}` is a filter that lets everything through again. The relay's `{"errCode", "errText"}` is not the personal API's
-`errorDescription`, so `monobank.APIError` keeps the code only in `Body` and in `Error()`,
-not in `ErrorCode`. The request is the one of `SetWebHook`, so its retry rules are too:
-a `POST` without an idempotency key is sent once.
+and `{}` is a filter that lets everything through again. The relay answers
+`{"errCode", "errText"}`: the code is in the `ErrorCode` of the `monobank.APIError`, the
+text only in `Body` and `Error()`. The request is the one of `SetWebHook`, so its retry
+rules are too: a `POST` without an idempotency key is sent once.
 
 `business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but
 stricter, as corp-api asks: both are required and https only, loopback included. It also

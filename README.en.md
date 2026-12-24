@@ -700,9 +700,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   a duplicate). Enable when you know your endpoint is idempotent or
   duplicates are acceptable.
 - `APIError` — typed error with method, URL, received/expected status,
-  parsed `ErrorDescription` and `ErrorCode` (sent by corp-api), and the
-  raw body. Implements `errors.Is` against the package sentinels (see
-  below).
+  parsed `ErrorDescription` and `ErrorCode` (sent by corp-api as `errorCode`,
+  by acquiring and a relay as `errCode`), and the raw body. Implements
+  `errors.Is` against the package sentinels (see below).
 - `WithRequestHook` / `WithResponseHook` — plug in metrics or tracing
   without replacing the transport. These options overwrite each other —
   to ADD a hook on top of an existing one (e.g. application hook +

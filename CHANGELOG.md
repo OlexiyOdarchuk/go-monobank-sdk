@@ -14,8 +14,8 @@
   `{"webHookUrl": uri, "filter": filter}` на `POST /personal/webhook`, у тій формі, яку
   читає `webhook/relay` (протокол `relay/1`, спільний з monobank-rs). Фільтр SDK не читає:
   його ви пишете самі або маршалите `relay.Filter`; хибний відхиляє relay (`400
-  BAD_FILTER`, `403 OUT_OF_SCOPE`), і відповідь приходить як `*monobank.APIError`, код — у
-  `Body` (relay відповідає `{"errCode", "errText"}`), а `ErrorCode` порожній. Адреса
+  BAD_FILTER`, `403 OUT_OF_SCOPE`), і відповідь приходить як `*monobank.APIError` з кодом
+  в `ErrorCode` (relay відповідає `{"errCode", "errText"}`; текст — у `Body`). Адреса
   перевіряється першою і так само, як у `SetWebHook`. Порожній, з самих пробілів чи `null`
   фільтр, а також текст, що не є JSON, дає `ErrInvalidWebHook`, запит не надсилається: для
   запиту без фільтра є `SetWebHook`. `SetWebHook` для тієї самої адреси лишає фільтр, який
@@ -378,6 +378,18 @@
   перевірте, що `KeyID` той самий, що зареєстрований у банку. Інші блоки PEM, як-от
   `EC PARAMETERS`, і далі пропускаються, атрибути PKCS#8 після ключа ігноруються, а ключі,
   записані `openssl`, працюють, як і раніше. Нових експортованих імен немає.
+
+- **`monobank.APIError.ErrorCode` читає й `errCode` (#429).** Код береться з `errorCode`, а
+  коли його немає чи він порожній — з `errCode`, яким відповідають acquiring і relay. Тож помилку
+  relay з `personal.Client` (`BAD_FILTER`, `OUT_OF_SCOPE`) можна розрізнити за `ErrorCode`, не
+  розбираючи `Body`. Число й тут лишається текстом, яким його записано, а `null`, об'єкт, масив і
+  булеве значення коду не дають. `errText` у `ErrorDescription` не копіюється, тож текст `Error()`
+  не змінився. Для помилок acquiring `ErrorCode` раніше був порожнім, тепер заповнений, тож
+  непорожній `ErrorCode` більше не означає, що помилка прийшла від corp-api; результат
+  `acquiring.AsAPIError` той самий. `monobanktest.ErrorWithCode` надсилає `errCode` разом з
+  `errorDescription`, тож через спільний клієнт теж дає `ErrorCode`: тест, що очікував порожнє
+  поле, треба оновити. Помилка `relay.AdoptExisting` тепер містить і код з `errCode`, якщо він
+  має вигляд коду, як і код з `errorCode`.
 
 - **Безпечні для повтору запити типово повторюються (#382).** Відповідь 429 або 5xx на
   `GET`, `HEAD`, `PUT`, `DELETE` чи `OPTIONS`, а також на `POST` і `PATCH` із заголовком
