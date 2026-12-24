@@ -402,8 +402,9 @@
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
   (`RegistrationRequest.Email`) — це тепер `***` цілком, а від `RegistrationRequest.Name`
   видно лише першу літеру. Імена в `installment`, `corporate` і `openbanking` друкуються як
-  перша літера й `***` (`О***`), раніше кількість зірочок показувала довжину. `installment.Client` показує від базової адреси тільки схему, хост
-  і порт, а `bank.ClientInfo` так само показує `webHookUrl`, зокрема без запиту й фрагмента.
+  перша літера й `***` (`О***`), раніше кількість зірочок показувала довжину.
+  `installment.Client` показує від базової адреси тільки схему, хост і порт, а
+  `bank.ClientInfo` так само показує `webHookUrl`, зокрема без запиту й фрагмента.
   Надто короткий або не-ASCII IBAN чи номер картки в `installment`, як і такий IBAN в
   `openbanking`, приховується цілком. Якщо ви шукаєте в логах за цими значеннями, записуйте
   власний ідентифікатор окремим полем. JSON не змінився.
