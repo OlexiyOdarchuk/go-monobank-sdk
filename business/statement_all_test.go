@@ -372,8 +372,8 @@ func TestStatementAll_pageSizeAboveMaximum(t *testing.T) {
 // rows in the window can come back with a full page of rows from the
 // second after it. Those rows are outside the window: no row and no
 // overflow for a second the caller did not ask about. It is a named test
-// so that it always runs: TestStatementAll_property runs only a third of
-// its cases with -race and may not draw this window at all.
+// because TestStatementAll_property does not draw this case: its cases
+// come from one fixed seed, and none of them has such a window.
 func TestStatementAll_emptyOneSecondWindowBeforeFullPage(t *testing.T) {
 	// A second more than a page holds is the same case: the page the bank
 	// returns is full either way.
