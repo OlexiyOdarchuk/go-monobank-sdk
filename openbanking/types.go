@@ -412,7 +412,8 @@ type Creditor struct {
 // CardTransactionDetails carries the card-specific attributes of a
 // statement entry.
 type CardTransactionDetails struct {
-	// TransactionDateTime is RFC 3339 with nanoseconds.
+	// TransactionDateTime is RFC 3339 with nanoseconds. One that does not
+	// parse is left zero.
 	TransactionDateTime time.Time `json:"transactionDateTime,omitzero"`
 	// TradeName is the merchant's trading name.
 	TradeName string `json:"tradeName,omitempty"`
@@ -421,9 +422,30 @@ type CardTransactionDetails struct {
 	MerchantCategoryCode string `json:"merchantCategoryCode,omitempty"`
 }
 
+// UnmarshalJSON implements json.Unmarshaler. TransactionDateTime is read
+// leniently: see [Transaction.UnmarshalJSON].
+func (d *CardTransactionDetails) UnmarshalJSON(data []byte) error {
+	type raw CardTransactionDetails
+	r := struct {
+		raw
+		// Shallower than the same-named field of raw, so encoding/json
+		// fills this one.
+		TransactionDateTime lenientTime `json:"transactionDateTime"`
+	}{raw(*d), lenientTime(d.TransactionDateTime)}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	*d = CardTransactionDetails(r.raw)
+	d.TransactionDateTime = time.Time(r.TransactionDateTime)
+
+	return nil
+}
+
 // Transaction is one statement entry.
 type Transaction struct {
-	TransactionID     string `json:"transactionId,omitempty"`
+	TransactionID string `json:"transactionId,omitempty"`
+	// BookingDate is zero when the bank sent none or one that does not
+	// parse.
 	BookingDate       Date   `json:"bookingDate,omitzero"`
 	TransactionAmount Amount `json:"transactionAmount"`
 	Creditor          *Party `json:"creditor,omitempty"`
@@ -436,6 +458,55 @@ type Transaction struct {
 	RemittanceInformationUnstructured []string `json:"remittanceInformationUnstructured,omitempty"`
 }
 
+// UnmarshalJSON implements json.Unmarshaler. A BookingDate that does not
+// parse is left zero: a page is decoded as a whole, so an error would cost
+// the caller every other row of it. The other fields are read as usual.
+func (t *Transaction) UnmarshalJSON(data []byte) error {
+	type raw Transaction
+	r := struct {
+		raw
+		// Shallower than the same-named field of raw, so encoding/json
+		// fills this one.
+		BookingDate lenientDate `json:"bookingDate"`
+	}{raw(*t), lenientDate(t.BookingDate)}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	*t = Transaction(r.raw)
+	t.BookingDate = Date(r.BookingDate)
+
+	return nil
+}
+
+// lenientDate is a [Date] of a statement row. Date itself refuses a
+// malformed value, which is right for the end of a consent.
+type lenientDate Date
+
+// UnmarshalJSON never fails: what is not a date leaves the zero value.
+func (d *lenientDate) UnmarshalJSON(data []byte) error {
+	var v Date
+	if json.Unmarshal(data, &v) != nil {
+		v = Date{}
+	}
+	*d = lenientDate(v)
+
+	return nil
+}
+
+// lenientTime is a time of a statement row, read as [lenientDate] is.
+type lenientTime time.Time
+
+// UnmarshalJSON never fails: what is not a time leaves the zero value.
+func (t *lenientTime) UnmarshalJSON(data []byte) error {
+	var v time.Time
+	if json.Unmarshal(data, &v) != nil {
+		v = time.Time{}
+	}
+	*t = lenientTime(v)
+
+	return nil
+}
+
 // AccountReportLinks paginates a statement.
 type AccountReportLinks struct {
 	// First links to the first page of the statement.
@@ -446,13 +517,17 @@ type AccountReportLinks struct {
 	Next *Href `json:"next,omitempty"`
 }
 
-// AccountReport is one page of a statement. The spec defines only
-// the booked list and _links, even though [TransactionsOptions]
-// accepts bookingStatus "pending" and "both"; it does not say where
-// pending entries would appear.
+// AccountReport is one page of a statement.
+// [TransactionsOptions.BookingStatus] asks for one of the lists or both.
 type AccountReport struct {
-	Booked TransactionList    `json:"booked,omitempty"`
-	Links  AccountReportLinks `json:"_links,omitzero"`
+	// Booked holds the settled entries.
+	Booked TransactionList `json:"booked,omitempty"`
+	// Pending holds the entries that are not settled yet. This is where
+	// the Berlin Group standard puts them. The bank's documentation does
+	// not name the list, although bookingStatus takes "pending" and
+	// "both", so an empty one does not prove that there are none.
+	Pending TransactionList    `json:"pending,omitempty"`
+	Links   AccountReportLinks `json:"_links,omitzero"`
 }
 
 // ClientMessage is one entry of the apiClientMessages array the bank

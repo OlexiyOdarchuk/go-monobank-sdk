@@ -182,6 +182,9 @@ wait between their own requests, because the bank allows one statement call a mi
   tagged it.
 - Values the bank may extend (statuses, types) are string types, so a new value from the
   bank is not a decoding error.
+- A date of an Open Banking statement row that does not parse is left empty, so it does not
+  cost the caller the rest of the page. `openbanking.Date` itself, and with it the end of a
+  consent, refuses a malformed value.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
