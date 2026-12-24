@@ -2,6 +2,7 @@ package useragent
 
 import (
 	"runtime/debug"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,4 +31,11 @@ func TestVersion(t *testing.T) {
 			assert.Equal(t, tc.want, version(tc.info))
 		})
 	}
+}
+
+// The tests are built from the SDK's own module, which is not a dependency
+// of itself. Default has the same version.
+func TestVersion_ofThisBuild(t *testing.T) {
+	assert.Equal(t, "(devel)", Version())
+	assert.True(t, strings.HasPrefix(Default(), "go-monobank-sdk/"+Version()+" ("), Default())
 }
