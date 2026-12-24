@@ -179,14 +179,21 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 }
 
 // TransactionsRange returns the statement for an arbitrary range,
-// slicing it into consecutive 31-day windows ([bank.MaxStatementWindow])
-// and concatenating the results window by window, oldest window first
-// (newest-first within each window).
+// newest transaction first. It slices the range into consecutive 31-day
+// windows ([bank.MaxStatementWindow]) and reads them from to backwards.
 //
 // A zero to means "until now". Both bounds are inclusive and counted in
 // whole Unix seconds, as the API counts them: fractions of a second are
 // dropped, and to equal to from returns the transactions of that
-// second. If to is before from, returns nil, nil (no error).
+// second. If to is before from (with a zero to, if from is in the
+// future), the error matches [bank.ErrInvalidTimeRange] and nothing is
+// fetched.
+//
+// A to more than an hour ahead of the clock is cut to that hour, because
+// the bank refuses a window that starts in the future; a from past it is
+// [bank.ErrInvalidTimeRange]. So if the clock is more than an hour behind,
+// rows newer than that hour are not returned, and there is no error, even
+// when to comes from elsewhere (a webhook, a database, the last row).
 //
 // The spec allows one statement call per 60 s, so consecutive requests
 // of one range call are spaced by [monobank.WithStatementPacing]
@@ -196,12 +203,17 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // the same window). The wait honors ctx.
 //
 // On error the transactions fetched before the failure are returned
-// together with the error, so a caller can keep them. Do not resume
-// from the last one: rows come newest first within a window, so a
-// window that failed part-way is missing its oldest rows. Retry from
-// the start of that window (a failed request's error names it, and
-// from itself always works) and drop the duplicates by
-// [bank.Transaction.ID].
+// together with the error, so a caller can keep them. Rows come newest
+// first, so only rows at the time of the last one or older are missing:
+// call again with the same from and with to set to the time of the last
+// row, and drop the duplicates by [bank.Transaction.ID]. Wait at least
+// 60 s first: pacing works within one call, so a new one sends its first
+// request at once and can get 429.
+//
+// A 400 "Value field 'to' out of bounds" after some rows is not such a
+// failure: by the corporate spec (the personal one does not describe it)
+// the window ends before the account was opened. The beginning of the
+// account's history was reached, and calling again does not help.
 //
 // When one second holds [bank.StatementMaxRows] transactions or more,
 // a retry does not help: the rest of that second cannot be fetched, and
@@ -209,15 +221,16 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // [bank.DrainWindow]).
 //
 // Consecutive windows do not overlap: the API window is inclusive on
-// both ends, so the next window starts a second after the previous one
-// ends. No request has from equal to to, which the bank answers with
+// both ends, so the next window ends a second before the previous one
+// starts. No request has from equal to to, which the bank answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
+	now := c.clock()
 	if to.IsZero() {
-		to = c.clock()
+		to = now
 	}
 	var all bank.Transactions
-	_, err := statement.Range(ctx, from, to, c.statementFetcher(ctx, accountID),
+	_, err := statement.Range(ctx, from, to, now, c.statementFetcher(ctx, accountID),
 		func(tx bank.Transaction) bool {
 			all = append(all, tx)
 

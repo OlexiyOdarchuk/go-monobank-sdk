@@ -12,10 +12,10 @@ import (
 // TransactionsRangeIter is the streaming variant of
 // [Client.TransactionsRange]. Instead of accumulating every
 // transaction in memory and returning them as a single slice, the
-// iterator yields one transaction at a time and only pulls the next
-// 31-day window when the current one is exhausted. Windows that hit
-// the 500-rows-per-response cap are drained transparently (see
-// [bank.DrainWindow]).
+// iterator yields one transaction at a time, newest first, and only
+// pulls the next 31-day window when the current one is exhausted.
+// Windows that hit the 500-rows-per-response cap are drained
+// transparently (see [bank.DrainWindow]).
 //
 //	for tx, err := range cli.TransactionsRangeIter(ctx, accID, from, to) {
 //	    if err != nil { return err }
@@ -30,7 +30,7 @@ import (
 // A zero to means "until now", read from the clock when each range
 // over the sequence starts and fixed for that range. Bounds are counted as in
 // [Client.TransactionsRange]; if to is before from, the iterator yields
-// nothing and stops without an error.
+// one error, which matches [bank.ErrInvalidTimeRange], and stops.
 func (c *Client) TransactionsRangeIter(ctx context.Context, accountID string,
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
@@ -38,11 +38,11 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, accountID string,
 		// A local, so every range over the returned sequence reads the
 		// clock again; assigning to the captured to would keep the
 		// first range's now for good.
-		end := to
+		now, end := c.clock(), to
 		if end.IsZero() {
-			end = c.clock()
+			end = now
 		}
-		_, err := statement.Range(ctx, from, end, c.statementFetcher(ctx, accountID),
+		_, err := statement.Range(ctx, from, end, now, c.statementFetcher(ctx, accountID),
 			func(tx bank.Transaction) bool { return yield(tx, nil) })
 		if err != nil {
 			_ = yield(bank.Transaction{}, err)

@@ -10,7 +10,8 @@ import (
 )
 
 // TransactionsRangeIter is the streaming variant of
-// [Client.TransactionsRange]. Same shape as the personal client, but
+// [Client.TransactionsRange], in the same order: newest transaction
+// first. Same shape as the personal client, but
 // requires requestID (the client must have approved access, see
 // [Client.Auth]).
 //
@@ -22,7 +23,7 @@ import (
 // A zero to means "until now", read from the clock when each range
 // over the sequence starts and fixed for that range. Bounds are counted as in
 // [Client.TransactionsRange]; if to is before from, the iterator yields
-// nothing and stops without an error.
+// one error, which matches [bank.ErrInvalidTimeRange], and stops.
 func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID string,
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
@@ -30,11 +31,11 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID
 		// A local, so every range over the returned sequence reads the
 		// clock again; assigning to the captured to would keep the
 		// first range's now for good.
-		end := to
+		now, end := c.clock(), to
 		if end.IsZero() {
-			end = c.clock()
+			end = now
 		}
-		_, err := statement.Range(ctx, from, end, c.statementFetcher(ctx, requestID, accountID),
+		_, err := statement.Range(ctx, from, end, now, c.statementFetcher(ctx, requestID, accountID),
 			func(tx bank.Transaction) bool { return yield(tx, nil) })
 		if err != nil {
 			_ = yield(bank.Transaction{}, err)

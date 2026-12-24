@@ -44,7 +44,7 @@ func TestTransactionsRangeIter_breakStopsEarly(t *testing.T) {
 	var hits atomic.Int32
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
-		_, _ = w.Write([]byte(`[{"id":"a","time":1700000001,"amount":1},{"id":"b","time":1700000002,"amount":2}]`))
+		_, _ = w.Write([]byte(`[{"id":"a","time":1707000001,"amount":1},{"id":"b","time":1707000002,"amount":2}]`))
 	})
 
 	from := time.Unix(1_700_000_000, 0)
@@ -59,14 +59,6 @@ func TestTransactionsRangeIter_breakStopsEarly(t *testing.T) {
 	}
 	assert.Equal(t, 1, n)
 	assert.Equal(t, int32(1), hits.Load(), "після break не має робити нові HTTP-виклики")
-}
-
-func TestTransactionsRangeIter_toNotAfterFrom(t *testing.T) {
-	c := New("x") // no request may be made
-	now := time.Now()
-	for _, err := range c.TransactionsRangeIter(context.Background(), "acc", now, now.Add(-time.Hour)) {
-		t.Fatal("expected zero yields, got", err)
-	}
 }
 
 func TestTransactionsRangeIter_zeroToMeansNow(t *testing.T) {

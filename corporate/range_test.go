@@ -15,7 +15,7 @@ import (
 
 // TestTransactionsRange_paginates31DayWindows mirrors the personal test:
 // a 70-day window must be split into 3 calls (⌈70/31⌉) and the results
-// concatenated in chronological order.
+// concatenated newest first.
 func TestTransactionsRange_paginates31DayWindows(t *testing.T) {
 	var hits atomic.Int32
 	var seenRequestIDs []string
@@ -41,34 +41,37 @@ func TestTransactionsRange_paginates31DayWindows(t *testing.T) {
 	assert.Equal(t, int32(3), hits.Load(), "expected 3 windows for 70-day range")
 	assert.Len(t, got, 3)
 
-	// Chronological order: each window's from < next window's from.
+	// Newest first across the windows, as within one.
 	for i := 1; i < len(got); i++ {
-		assert.Less(t, got[i-1].Time.Unix(), got[i].Time.Unix())
+		assert.Greater(t, got[i-1].Time.Unix(), got[i].Time.Unix())
 	}
 }
 
-// A zero to means "until now": the last window ends at the client's
+// A zero to means "until now": the first window ends at the client's
 // clock, and every request carries an explicit {to}.
 func TestTransactionsRange_zeroToMeansNow(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	var lastTo int64
+	var firstTo int64
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		segs := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		require.Len(t, segs, 5)
-		lastTo, _ = strconv.ParseInt(segs[4], 10, 64)
+		to, _ := strconv.ParseInt(segs[4], 10, 64)
+		if firstTo == 0 {
+			firstTo = to
+		}
 		_, _ = w.Write([]byte(`[]`))
 	})
 	c.now = func() time.Time { return now }
 
 	_, err := c.TransactionsRange(context.Background(), "rq", "acc", now.Add(-40*24*time.Hour), time.Time{})
 	require.NoError(t, err)
-	assert.Equal(t, now.Unix(), lastTo)
+	assert.Equal(t, now.Unix(), firstTo)
 
-	lastTo = 0
+	firstTo = 0
 	for _, err := range c.TransactionsRangeIter(context.Background(), "rq", "acc", now.Add(-time.Hour), time.Time{}) {
 		require.NoError(t, err)
 	}
-	assert.Equal(t, now.Unix(), lastTo)
+	assert.Equal(t, now.Unix(), firstTo)
 }
 
 // A failure in a later window keeps what earlier windows returned.
@@ -81,21 +84,13 @@ func TestTransactionsRange_partialOnError(t *testing.T) {
 
 			return
 		}
-		_, _ = w.Write([]byte(`[{"id":"a","time":1700000000,"amount":0}]`))
+		_, _ = w.Write([]byte(`[{"id":"a","time":1703000000,"amount":0}]`))
 	})
 	from := time.Unix(1_700_000_000, 0)
 	got, err := c.TransactionsRange(context.Background(), "rq", "acc", from, from.Add(40*24*time.Hour))
 	require.Error(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "a", got[0].ID)
-}
-
-func TestTransactionsRange_toBeforeFrom(t *testing.T) {
-	c, _ := New(stubMaker{})
-	now := time.Now()
-	out, err := c.TransactionsRange(context.Background(), "rq", "acc", now, now.Add(-time.Hour))
-	require.NoError(t, err)
-	assert.Nil(t, out)
 }
 
 // Auth must forward callbackURL via the X-Callback header.
