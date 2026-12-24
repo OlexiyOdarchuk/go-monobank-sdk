@@ -48,8 +48,7 @@ func Escape(s string) string {
 			b.WriteString(`\r`)
 		case r == '\t':
 			b.WriteString(`\t`)
-		case unicode.IsControl(r), r == '\u2028', r == '\u2029', isDefaultIgnorable(r),
-			'\ufff9' <= r && r <= '\ufffb':
+		case IsHidden(r):
 			b.WriteString(`\u{` + strconv.FormatInt(int64(r), 16) + `}`)
 		default:
 			b.WriteRune(r)
@@ -57,6 +56,22 @@ func Escape(s string) string {
 	}
 
 	return b.String()
+}
+
+// IsHidden reports whether r is one of the characters that [Escape] writes
+// out instead of drawing: control characters, the line and paragraph
+// separators, the Default_Ignorable_Code_Point characters and the
+// interlinear annotation characters U+FFF9 to U+FFFB. The backslash is not
+// one of them: Escape doubles it so that an escape differs from the same
+// characters in the text, which is not a matter of the character being
+// invisible.
+//
+// Other text of the SDK that must stay on one line and unambiguous (the name
+// of a field a relay quotes) escapes by this function, so that there is one
+// list of the characters.
+func IsHidden(r rune) bool {
+	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || isDefaultIgnorable(r) ||
+		'\ufff9' <= r && r <= '\ufffb' // not of the property, which leaves them out
 }
 
 // isDefaultIgnorable reports whether r is a Default_Ignorable_Code_Point
