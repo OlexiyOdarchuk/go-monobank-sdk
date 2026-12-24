@@ -60,6 +60,10 @@ var ErrInvalidWebHook = errors.New("personal: invalid webhook address")
 // text. The error text does not contain the address.
 var ErrInsecureWebHook = errors.New("personal: webhook address must be https for non-loopback hosts")
 
+// errEmptyAccountID is ErrEmptyID with the name of the argument, so that it
+// is told from the empty payment id of [Client.PaymentStatus].
+var errEmptyAccountID = fmt.Errorf("%w: accountID", ErrEmptyID)
+
 // Client is the Open API client with a personal token.
 type Client struct {
 	c monobank.Client
@@ -150,7 +154,8 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 
 // Transactions returns statement entries for account accountID
 // within [from, to] (inclusive). accountID is an account or jar id
-// from [bank.ClientInfo], or "0" for the default account. A zero to
+// from [bank.ClientInfo], or "0" for the default account; an empty one
+// returns [ErrEmptyID] and nothing is sent. A zero to
 // omits the {to} segment, which the spec defines as "until now". The
 // bank returns at most [bank.StatementMaxRows] transactions per call
 // over at most 31 days + 1 hour; monobank support (December 2026) said
@@ -163,6 +168,9 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 // [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
+	if accountID == "" {
+		return nil, errEmptyAccountID
+	}
 	uri := "/personal/statement/" + url.PathEscape(accountID) +
 		"/" + strconv.FormatInt(from.Unix(), 10)
 	if !to.IsZero() {
@@ -183,6 +191,8 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // TransactionsRange returns the statement for an arbitrary range,
 // newest transaction first. It slices the range into consecutive 31-day
 // windows ([bank.MaxStatementWindow]) and reads them from to backwards.
+//
+// An empty accountID returns [ErrEmptyID], before the range is looked at.
 //
 // A zero to means "until now". Both bounds are inclusive and counted in
 // whole Unix seconds, as the API counts them: fractions of a second are
@@ -227,6 +237,9 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // starts. No request has from equal to to, which the bank answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
+	if accountID == "" {
+		return nil, errEmptyAccountID
+	}
 	now := c.clock()
 	if to.IsZero() {
 		to = now
