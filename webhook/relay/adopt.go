@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -20,9 +19,16 @@ import (
 // [Relay.AdoptExisting]. *personal.Client implements it; it must use the
 // owner's token and talk to the bank itself, not to a relay.
 //
-// The ctx of SetWebHook tells the relay, through a *personal.Client that
-// gets it, that the call was not sent. An implementation that sends the
-// call by another path too must not pass this ctx to that client: if both
+// Pass the ctx of SetWebHook on to the *personal.Client that sends the
+// call. Through it the relay learns that the call was not sent, or that an
+// attempt before the last one may have taken effect.
+//
+// The relay does not see what an implementation sends by another path, or
+// without this ctx. One that does so must return a [*monobank.APIError]
+// with a 4xx status only when every attempt of its own was refused with a
+// 4xx (but 408 and 429). Otherwise it returns an error of its own, with no
+// APIError in the chain, and the relay takes the result as unknown. That
+// error must not wrap the one of the *personal.Client either: if both paths
 // end with one error value, such as [context.DeadlineExceeded] or a
 // sentinel of a shared rate limiter, the relay cannot tell them apart.
 type WebhookClient interface {
@@ -30,14 +36,15 @@ type WebhookClient interface {
 	SetWebHook(ctx context.Context, uri string) error
 }
 
-// refusedByBank reports whether err says that the bank did not change its
-// webhook. After anything else, 408, 429 and 5xx included, it may have,
-// unless the client did not send the call (see package notsent).
+// refusedByBank reports whether err is an answer that says that the bank
+// did not change its webhook. After anything else, 408, 429 and 5xx
+// included, it may have, unless the client did not send the call (see
+// package notsent). It speaks for the last attempt only: an earlier one is
+// the tracker's to tell.
 func refusedByBank(err error) bool {
 	api, ok := errors.AsType[*monobank.APIError](err)
 
-	return ok && api.StatusCode >= 400 && api.StatusCode < 500 &&
-		api.StatusCode != http.StatusRequestTimeout && api.StatusCode != http.StatusTooManyRequests
+	return ok && notsent.Refusal(api.StatusCode)
 }
 
 // bankError is an error of a call to the bank about its webhook, without
@@ -192,8 +199,13 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // with the same value, such as [context.Canceled],
 // [context.DeadlineExceeded] or another shared sentinel, look alike: see
 // [WebhookClient] for a client that sends in more ways than one.
-// With [monobank.WithUnsafeRetries] a 5xx followed by a 4xx on the retry
-// counts as refused, although the first attempt may have taken effect.
+//
+// A 4xx counts as a refusal only when every attempt of the call was
+// refused. With [monobank.WithUnsafeRetries] the client may send the call
+// more than once, and when an attempt before the 4xx ended in anything
+// else, such as a 5xx or a 429, that one may have taken effect: the result
+// is unknown. A [WebhookClient] of your own has to pass its ctx on for
+// this, and to follow the rule there for what it sends in another way.
 //
 // After any other error, such as a timeout or a 5xx, the bank may have the
 // new webhook already: the target stays, so that the old URL is not lost,
@@ -251,7 +263,7 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 		return nil
 	}
 	why, notSent := call.NotSent(err)
-	if !notSent && !refusedByBank(err) {
+	if refused := refusedByBank(err) && !call.Unsettled(); !notSent && !refused {
 		return fmt.Errorf("relay: set the bank's webhook: the result is unknown, call AdoptExisting again: %w",
 			&bankError{cause: err})
 	}
