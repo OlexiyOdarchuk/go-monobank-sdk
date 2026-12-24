@@ -37,8 +37,9 @@ var (
 	// ErrEmptyResponse indicates that a response with an expected status
 	// had no body where [Client.Do] was asked to decode JSON. A
 	// Content-Length: 0 body and an empty chunked one both give it. The
-	// calls of package business that return the id of what they made wrap
-	// it for a body without that id too.
+	// calls of package business that return the id of what they made, or
+	// the state of a payment or a salary registry, wrap it for a body
+	// without that field too.
 	ErrEmptyResponse = errors.New("monobank: empty response body")
 	// ErrResponseTooLarge indicates that a response body with an
 	// expected status was longer than the limit set by

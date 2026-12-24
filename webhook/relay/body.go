@@ -74,8 +74,8 @@ func unknownField(name string) error {
 
 // quoteName quotes the name of an unknown field for an error text. The
 // name is the sender's own text, so it is kept short, and it is written
-// as a JSON string, as monobank-rs does: %q has escapes JSON does not
-// have, such as \x01.
+// as a JSON string, as monobank-rs does in body errors (BAD_REQUEST): %q
+// has escapes JSON does not have, such as \x01.
 func quoteName(name string) string {
 	if r := []rune(name); len(r) > maxQuotedName {
 		name = string(r[:maxQuotedName])

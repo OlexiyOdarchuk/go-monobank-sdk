@@ -75,10 +75,12 @@ path the bank receives. Without the caller's own `*http.Client`, each attempt is
 by 60 s. A response body with an expected status is read up to 64 MiB
 (`WithMaxResponseSize`), an error body up to 64 KiB. Where `Client.Do` decodes JSON, an
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
-decode. A `business` answer without the `id` of what the call made is the same error, and an
-`installment` answer without the field the call is made for is `ErrIncompleteResponse`: the
-specs mark no field of these answers as required, but an empty id or a `false` nobody sent
-would look like a result.
+decode. A `business` answer without the `id` of what the call made, or without the state of
+the payment or salary registry it asks about, is the same error, and an `installment` answer
+without the field the call is made for is `ErrIncompleteResponse`: the specs mark no field of
+these answers as required, but an empty id, an empty state or a `false` nobody sent would
+look like a result. The details of an installment order are refused only when they have no
+known field at all, because an order not made through the API may lack `store_order_id`.
 
 ## Retries and rate limits
 
@@ -124,13 +126,16 @@ it goes through `noretry.Guard`, marked or not, which leaves the
 request on the wire as it is and stops a second HTTP/2 attempt through
 `net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
 caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
-clients of `jar` and `webhook/relay` are outside this rule.
+clients of `webhook/relay` and `jar` are outside this rule. In `jar` the one `POST`,
+`ByShortID`, is treated as a read, so it is a safe request and is repeated on purpose (see
+below).
 
-`jar` retries its one `GET`, `ByLongID`, by default, on 429 and 5xx, with the numbers and
-rules above: 3 attempts, 500 ms base, 30 s at most, a longer `Retry-After` ends the call at
-once, a pause that would reach the context's deadline is not begun, and an error that ends
-a wait wraps the reason and the last answer. `jar.WithRetry` has the meaning and arguments
-of `monobank.WithRetry`, and `WithRetry(1, 0, 0)` turns retries off. The loop is a private
+`jar` retries both of its lookups, `ByLongID` (a `GET`) and `ByShortID` (a `POST`), by
+default, on 429 and 5xx, with the numbers and rules above: 3 attempts, 500 ms base, 30 s at
+most, a longer `Retry-After` ends the call at once, a pause that would reach the context's
+deadline is not begun, and an error that ends a wait wraps the reason and the last answer.
+`jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`, and
+`WithRetry(1, 0, 0)` turns retries off. The loop is a private
 copy in `jar/retry.go`: the root's is unexported, and `jar` does not import the root
 package, so sharing it would take a new exported name or an import that undoes the point of
 a separate client. The two are kept alike by hand; they share only `internal/retrywait`.
@@ -139,10 +144,13 @@ The copy leaves out what `jar` has no use for: a limiter, corp-api's
 `RetryAfter`). The retry goes by the HTTP status only: a 200 with `errCode` `TMR` is an
 answer and is returned as it is, as are a 404 and a transport failure. Only a 200 needs its
 body whole: for another status a body that breaks off does not hide the status, so a 503 with
-one is still retried, as in the root client. `ByShortID` is a
-`POST` with no idempotency key and is sent once; `PayLink` sends nothing. What a caller
-gets after the last attempt has the shape it had without retries: the `*APIError`, with
-`ErrRateLimited` wrapped around it for a 429.
+one is still retried, as in the root client. `ByShortID` is a `POST` with no idempotency
+key. The bank does not document that endpoint, and as far as the SDK has seen it only looks
+a jar up, so the SDK treats it as a read and the rule that only keyed `POST`s retry does not
+apply to it: it goes through the same loop, with the request and its body reader built anew for each
+attempt, and it may be sent more than once. `PayLink` sends nothing. What a
+caller gets after the last attempt has the shape it had without retries: the `*APIError`,
+with `ErrRateLimited` wrapped around it for a 429.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
@@ -539,10 +547,11 @@ and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by th
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
-string, cut to 64 characters, as monobank-rs does. A path with a malformed percent escape
-gets no protocol answer: `net/http` refuses it before any handler runs (a plain-text 400
-over HTTP/1.1, a stream reset over HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API starts no goroutines; one timer callback is described
-under "Background work".
+string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). A path
+with a malformed percent escape gets no protocol answer: `net/http` refuses it before any
+handler runs (a plain-text 400 over HTTP/1.1, a stream reset over HTTP/2), while
+monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API starts no
+goroutines; one timer callback is described under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
 `AdoptExisting` are in one list with those from code, each with an owner: a key id,
