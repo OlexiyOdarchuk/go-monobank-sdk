@@ -69,7 +69,7 @@ func from(ctx context.Context) *Tracker {
 // why is shown to the user in place of the error's text where that may
 // hold a URL, so it must hold no value of the caller's.
 func Report(ctx context.Context, err error, why string) {
-	if t := from(ctx); t != nil && err != nil {
+	if t := from(ctx); t != nil {
 		t.last.Store(&report{err: err, why: why})
 	}
 }
