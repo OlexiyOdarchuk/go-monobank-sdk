@@ -169,9 +169,9 @@ func TestGuaranteeLetterPDF_signedPDFIsReturnedAsIs(t *testing.T) {
 }
 
 func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
-	recordsWithoutID := []string{
-		`{}`, `{"store_order_id":""}`, `{"store_order_id":null}`, `{"order_id":"o"}`,
-		`{"total_sum":2500,"maskedCard":"BODY-MARK","iban":"BODY-MARK"}`,
+	recordsWithoutFields := []string{
+		`{}`, `{"store_order_id":""}`, `{"store_order_id":null,"total_sum":null,"reverse_list":null}`,
+		`{"order_id":"BODY-MARK"}`, `{"message":"BODY-MARK","state":"SUCCESS"}`,
 	}
 	required := map[string][]string{
 		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`},
@@ -182,8 +182,8 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 		"CheckPaid":                {`{}`, `{"fully_paid":null}`, `{"bank_can_return_money_to_card":true}`},
 		"ValidateClient":           {`{}`, `{"found":null}`, `{"message":"ok"}`},
 		"ValidateClientLegacy":     {`{}`, `{"found":null}`, `{"client":{"first_name":"BODY-MARK"}}`},
-		"OrderInfo":                recordsWithoutID,
-		"OrderData":                recordsWithoutID,
+		"OrderInfo":                recordsWithoutFields,
+		"OrderData":                recordsWithoutFields,
 		"DailyReport": {
 			`{}`, `{"orders":null}`, `{"message":"BODY-MARK"}`, `{"orders":[{}]}`, `{"orders":[null]}`,
 			`{"orders":[{"order_id":""}]}`, `{"orders":[{"order_id":null}]}`,
@@ -228,16 +228,48 @@ func TestRecordIDOfAnotherTypeIsAnError(t *testing.T) {
 
 // The text says what is missing, and for a report in which operation,
 // counting from 1.
-func TestRecordWithoutIDErrorText(t *testing.T) {
+func TestRecordErrorText(t *testing.T) {
 	ctx := context.Background()
 	_, err := clientReturning(t, http.StatusOK, `{}`).OrderInfo(ctx, "o")
-	require.EqualError(t, err, "installment: incomplete response: no store_order_id")
+	require.EqualError(t, err, "installment: incomplete response: no order fields")
 	_, err = clientReturning(t, http.StatusOK, `{}`).OrderData(ctx, "o")
-	require.EqualError(t, err, "installment: incomplete response: no store_order_id")
+	require.EqualError(t, err, "installment: incomplete response: no order fields")
 	_, err = clientReturning(t, http.StatusOK, `{}`).DailyReport(ctx, "2026-05-13")
 	require.EqualError(t, err, "installment: incomplete response: no orders")
 	_, err = clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o"},{}]}`).DailyReport(ctx, "2026-05-13")
 	require.EqualError(t, err, "installment: incomplete response: operation 2: no order_id")
+}
+
+// The spec's OrderShortInfo has no required field, and its source has two
+// channels that a create request cannot send, so an order need not have a
+// store_order_id. Whatever the bank did send reaches the caller.
+func TestOrderDetailsWithAnyFieldAreAccepted(t *testing.T) {
+	ctx := context.Background()
+	for body, want := range map[string]installment.OrderShortInfo{
+		`{"total_sum":2499.99,"source":"MARKETPLACE","create_timestamp":"2024-01-16T16:49:51","reverse_list":[]}`: {
+			TotalSum: installment.NewMoney(2499, 99), Source: installment.SourceMarketplace,
+			CreateTimestamp: "2024-01-16T16:49:51", ReverseList: []installment.Reverse{},
+		},
+		`{"total_sum":0.01}`:                {TotalSum: installment.NewMoney(0, 1)},
+		`{"source":"CHECKOUT"}`:             {Source: installment.SourceCheckout},
+		`{"invoice_number":"INV-001234"}`:   {InvoiceNumber: "INV-001234"},
+		`{"invoice_date":"2024-01-23"}`:     {InvoiceDate: "2024-01-23"},
+		`{"point_id":"STORE-001"}`:          {PointID: "STORE-001"},
+		`{"store_order_id":"s"}`:            {StoreOrderID: "s"},
+		`{"create_timestamp":"2024-01-16"}`: {CreateTimestamp: "2024-01-16"},
+		`{"reverse_list":[{"sum":500}]}`:    {ReverseList: []installment.Reverse{{Sum: installment.NewMoney(500, 0)}}},
+		`{"maskedCard":"5375 41** **** 1"}`: {MaskedCard: "5375 41** **** 1"},
+		`{"iban":"UA12"}`:                   {IBAN: "UA12"},
+	} {
+		t.Run(body, func(t *testing.T) {
+			got, err := clientReturning(t, http.StatusOK, body).OrderData(ctx, "o")
+			require.NoError(t, err)
+			assert.Equal(t, want, *got)
+			got, err = clientReturning(t, http.StatusOK, body).OrderInfo(ctx, "o")
+			require.NoError(t, err)
+			assert.Equal(t, want, *got)
+		})
+	}
 }
 
 // An empty list is the report of a day without operations.
@@ -301,7 +333,8 @@ func TestFlagsOfTheResponseAreKept(t *testing.T) {
 // The spec marks no response field as required, the ones the SDK already
 // checks included, so its silence decides nothing: checked are the fields the
 // order flow cannot go on without, the flag a yes-or-no call is made for, and
-// the id that says which order a record is about.
+// the id of each operation of a report. Of an order's details, any one field is
+// enough.
 func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 	accepted := map[string]string{
 		"CreateOrder":              `{"order_id":"o"}`,
@@ -310,8 +343,8 @@ func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 		"ConfirmOrder":             `{"state":"SUCCESS"}`,
 		"RejectOrder":              `{"state":"FAIL"}`,
 		"ReturnOrder":              `{}`,
-		"OrderInfo":                `{"store_order_id":"s"}`,
-		"OrderData":                `{"store_order_id":"s"}`,
+		"OrderInfo":                `{"total_sum":2500}`,
+		"OrderData":                `{"total_sum":2500}`,
 		"CheckPaid":                `{"fully_paid":false}`,
 		"GuaranteeLetterData":      `{}`,
 		"GuaranteeLetterDataV2":    `{}`,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 )
 
 // CreateOrder creates an installment order. It returns order_id; the
@@ -163,8 +164,10 @@ func (c *Client) OrderInfo(ctx context.Context, orderID string) (*OrderShortInfo
 }
 
 // recordCall is the shared body of the two endpoints that answer with an
-// [OrderShortInfo]. store_order_id is the only identifier of the order in
-// it, and the spec requires one to create an order or a QR cart.
+// [OrderShortInfo]. The spec requires no field of it, and an order from a
+// channel that a create request cannot name ([SourceMarketplace],
+// [SourceCheckout]) may have no store_order_id, so only an answer without
+// any known field is refused.
 func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderShortInfo, error) {
 	if orderID == "" {
 		return nil, ErrEmptyOrderID
@@ -174,19 +177,19 @@ func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderSh
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.StoreOrderID == "" {
-		return nil, fmt.Errorf("%w: no store_order_id", ErrIncompleteResponse)
+	if reflect.ValueOf(out).IsZero() {
+		return nil, fmt.Errorf("%w: no order fields", ErrIncompleteResponse)
 	}
 
 	return &out, nil
 }
 
 // OrderData returns detailed information about an order, including
-// the return list and the masked card. A response without
-// store_order_id, the only field that says which order it is about, is
-// [ErrIncompleteResponse], here and in [Client.OrderInfo]. Any other
-// field may be missing and is then zero: a TotalSum of 0 can mean that
-// the response had none.
+// the return list and the masked card. A response in which every
+// field of OrderShortInfo is missing or zero is [ErrIncompleteResponse],
+// here and in [Client.OrderInfo]. Any one of them may be missing and is
+// then zero, StoreOrderID included: a TotalSum of 0 can mean that the
+// response had none.
 //
 // POST /api/order/data  (200 → OrderShortInfo)
 func (c *Client) OrderData(ctx context.Context, orderID string) (*OrderShortInfo, error) {

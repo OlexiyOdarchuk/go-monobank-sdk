@@ -1289,19 +1289,20 @@
 
 ### Fixed
 
-- **`business`, `installment`: відповідь без стану чи без ідентифікатора запису тепер помилка
+- **`business`, `installment`: відповідь без стану чи без даних запису тепер помилка
   (#407).** `business.PaymentState` і `PaymentStateByReference` без `state` та
   `SalaryRegistryStatus` без `status` (`{}`, `null`, порожнє значення) повертають помилку,
   що обгортає наявну `monobank.ErrEmptyResponse`; раніше був порожній стан без помилки, який
   під час опитування скидався на «ще не готово». Без `id` платежу, `updatedAt` чи
-  `declineReason` відповідь і далі приймається. `installment.OrderData` і `OrderInfo` без
-  `store_order_id` та `DailyReport` без списку `orders` (зокрема `null`) або з операцією без
-  `order_id` повертають `installment.ErrIncompleteResponse`; порожній список `orders`
-  лишається звітом за день без операцій. `SubmitSalaryRegistryBatch` і
-  `FinalizeSalaryRegistry` з `RegistryReference` із самих пробільних символів повертають
-  наявну `business.ErrEmptyRegistryReference`, запит не надсилається. Код і тестові
-  заглушки, що покладалися на відповідь `{}`, тепер отримають помилку. Нових експортованих
-  імен немає.
+  `declineReason` відповідь і далі приймається. `installment.OrderData` і `OrderInfo`, у
+  відповіді яких немає жодного відомого поля заявки (`{}`), та `DailyReport` без списку
+  `orders` (зокрема `null`) або з операцією без `order_id` повертають
+  `installment.ErrIncompleteResponse`; порожній список `orders` лишається звітом за день без
+  операцій. Заявка без `store_order_id`, але з іншими полями, приймається.
+  `SubmitSalaryRegistryBatch` і `FinalizeSalaryRegistry` з `RegistryReference` із самих
+  пробільних символів повертають наявну `business.ErrEmptyRegistryReference`, запит не
+  надсилається. Код і тестові заглушки, що покладалися на відповідь `{}`, тепер отримають
+  помилку. Нових експортованих імен немає.
 - **`business`, `installment`: відповідь без значення, заради якого зроблено виклик, тепер
   помилка (#399).** `business.PreparePayment`, `CreateSalaryRegistry` і
   `SubmitSalaryRegistryBatch` на `{}`, `null` чи порожній `id` повертають помилку

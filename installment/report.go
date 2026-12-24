@@ -11,7 +11,8 @@ import (
 // format. A response of up to 32 MiB is read; a longer one is
 // [ErrResponseTooLarge].
 //
-// A day without operations is an empty list. A response without the
+// A day without operations is expected as "orders":[] and is an empty
+// list; the SDK has not seen the bank's answer for such a day. A response without the
 // list, or with an operation that has no order_id, is
 // [ErrIncompleteResponse], and no operations are returned: a report cut
 // short would not add up. The error names the operation by its position,
