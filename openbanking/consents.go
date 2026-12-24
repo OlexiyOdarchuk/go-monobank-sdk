@@ -162,7 +162,7 @@ func (c *Client) CreateConsent(
 // Track the outcome with [Client.ConsentStatus] — the consent becomes
 // usable at [ConsentValid].
 func (c *Client) StartConsentAuthorisation(ctx context.Context, consentID string) (*StartAuthorisationResponse, error) {
-	if badPathSegment(consentID) {
+	if badID(consentID) {
 		return nil, ErrEmptyID
 	}
 	uri := consentsPath + "/" + url.PathEscape(consentID) + "/authorisations"
@@ -182,7 +182,7 @@ func (c *Client) StartConsentAuthorisation(ctx context.Context, consentID string
 // Consent reads back the full consent: the accounts and rights it
 // covers, its validity and its current status.
 func (c *Client) Consent(ctx context.Context, consentID string) (*Consent, error) {
-	if badPathSegment(consentID) {
+	if badID(consentID) {
 		return nil, ErrEmptyID
 	}
 	uri := consentsPath + "/" + url.PathEscape(consentID)
@@ -205,7 +205,7 @@ func (c *Client) Consent(ctx context.Context, consentID string) (*Consent, error
 // consent's frequencyPerDay, so poll with a backoff rather than in a
 // tight loop.
 func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentStatusResponse, error) {
-	if badPathSegment(consentID) {
+	if badID(consentID) {
 		return nil, ErrEmptyID
 	}
 	uri := consentsPath + "/" + url.PathEscape(consentID) + "/status"
@@ -240,7 +240,7 @@ func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentS
 // is. After any other error, a timeout or a 5xx included, the consent
 // may or may not have been revoked: read its status before acting.
 func (c *Client) RevokeConsent(ctx context.Context, consentID string) error {
-	if badPathSegment(consentID) {
+	if badID(consentID) {
 		return ErrEmptyID
 	}
 	uri := consentsPath + "/" + url.PathEscape(consentID)
