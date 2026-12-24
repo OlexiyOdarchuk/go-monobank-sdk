@@ -24,9 +24,9 @@ import (
 // to get the order_id.
 //
 // A request that breaks a limit of the published spec, or one of the SDK's
-// own rules named below, is refused and nothing is sent. The checks run in this order, and a request with
-// several faults gets the error of the first (a nil request is
-// [ErrNilRequest]):
+// own rules named below, is refused and nothing is sent. The checks run in
+// this order, and a request with several faults gets the error of the
+// first (a nil request is [ErrNilRequest]):
 //
 //   - StoreOrderID: 1 to 64 characters, not only whitespace,
 //     [ErrInvalidStoreOrderID];

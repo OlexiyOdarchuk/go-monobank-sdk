@@ -68,9 +68,11 @@ var ErrEmptyPhone = errors.New("installment: phone is empty")
 
 // ErrInvalidPhone is returned when a phone argument, or ClientPhone or
 // AdditionalParams.SellerPhone in [Client.CreateOrder], is not + and 1 to
-// 15 digits. The spec asks for the international format; 15 digits, the
-// maximum of such a number (ITU-T E.164), is the SDK's own rule. Nothing
-// is sent.
+// 15 digits. Nothing is sent. The spec asks for the international format
+// of ClientPhone and, for SellerPhone, gives only an example of that form.
+// Two rules are the SDK's own: SellerPhone has to have the same form, and
+// a phone has at most 15 digits, the maximum of an international number
+// (ITU-T E.164).
 var ErrInvalidPhone = errors.New("installment: phone must be + and 1 to 15 digits")
 
 // ErrBelowMinimum is returned by [Client.CreateOrder],
@@ -93,10 +95,10 @@ var ErrEmptyQRID = errors.New("installment: QR ID is empty")
 // sent, and the error text does not repeat the value.
 //
 // For an order it has 1 to 64 characters (not bytes), not only
-// whitespace, which is the SDK's own rule, and is free-form otherwise. For a QR cart it is a UUID written as 8-4-4-4-12
-// hexadecimal digits with hyphens, in either case, and not the nil UUID
-// (all zeros): generate a new one per cart and keep your own order
-// number next to it.
+// whitespace, which is the SDK's own rule, and is free-form otherwise.
+// For a QR cart it is a UUID written as 8-4-4-4-12 hexadecimal digits with
+// hyphens, in either case, and not the nil UUID (all zeros): generate a
+// new one per cart and keep your own order number next to it.
 var ErrInvalidStoreOrderID = errors.New("installment: invalid store_order_id")
 
 // ErrInvalidInvoice is returned by [Client.CreateOrder] when a field of

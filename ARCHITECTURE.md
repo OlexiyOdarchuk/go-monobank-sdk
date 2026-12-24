@@ -256,8 +256,8 @@ wait between their own requests, because the bank allows one statement call a mi
   of more than 15 digits (ITU-T E.164), in the client checks too; a `seller_phone` that is not
   of the form of `client_phone` (`ErrInvalidPhone`); a negative `nds` or `ext_initial_sum`
   of an order (`ErrBelowMinimum`). The other fields without a stated limit
-  (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks run in a fixed order, which the godoc states, and the first
-  fault gives the error.
+  (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
+  run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
   (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and
   `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more than 10

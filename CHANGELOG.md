@@ -401,13 +401,19 @@
   - `Invoice.PointID` не з самих пробільних символів (`ErrInvalidInvoice`): вкажіть точку або
     залиште поле порожнім, тоді воно не надсилається;
   - `ClientPhone` — `+` і від 1 до 15 цифр, найбільше для міжнародного номера (ITU-T E.164):
-    `ErrInvalidPhone`. Те саме правило мають `ValidateClient` і `ValidateClientLegacy`;
+    `ErrInvalidPhone`. Передайте номер у міжнародній формі, `+380501234567`;
   - `AdditionalParams.SellerPhone` — у тій самій формі (`+380501234568`, без пробілів і
     дужок) або порожній: `ErrInvalidPhone`;
   - `AdditionalParams.NDS` і `AdditionalParams.ExtInitialSum` не від'ємні: `ErrBelowMinimum`.
     Нуль надсилається; якщо суми немає, залиште `nil`.
 
   `AdditionalParams` перевіряється після товарів і до `FinancialCompanyMerchantInfo`.
+
+  `ValidateClient` і `ValidateClientLegacy` теж відхиляють номер, у якому понад 15 цифр
+  (`ErrInvalidPhone`): передайте номер у міжнародній формі, `+380501234567`.
+
+  Текст `ErrInvalidPhone` змінився, тепер він називає межу в 15 цифр: порівнюйте помилку через
+  `errors.Is`, а не за текстом.
 
 - **Увага: `webhook.NewHandler` відхиляє relay, у якого `MaxPullBytes` менше за `MaxBodyBytes` обробника (#461).**
   Повертається `relay.ErrInvalidAPIOptions`. Без явного `relay.APIOptions.MaxPullBytes`
