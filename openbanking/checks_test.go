@@ -85,6 +85,15 @@ func requireRefused(t *testing.T, err error, got *capture, field string) {
 	assert.Empty(t, got.Method, "nothing may be sent")
 }
 
+// requireRefusedAs is requireRefused with the whole text of the error, so
+// that nothing of the request can stand in it.
+func requireRefusedAs(t *testing.T, err error, got *capture, text string) {
+	t.Helper()
+	require.ErrorIs(t, err, ErrInvalidRequest)
+	require.EqualError(t, err, "openbanking: invalid request: "+text)
+	assert.Empty(t, got.Method, "nothing may be sent")
+}
+
 func createPayment(t *testing.T, in *CreatePaymentRequest, opts InitiationOptions) (*capture, error) {
 	t.Helper()
 	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"transactionStatus":"RCVD","paymentId":"p1"}`))

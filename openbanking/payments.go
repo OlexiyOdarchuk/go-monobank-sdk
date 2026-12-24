@@ -102,7 +102,7 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 // [InstantCreditTransfers]. opts.PSU.IPAddress is mandatory.
 //
 // Refused with [ErrInvalidRequest], nothing sent: the product first, then
-// the fields of the body in their order, the redirect address and the PSU.
+// the fields of the body in their order, the redirect address and the PSU:
 //   - a product other than those two;
 //   - an amount that does not match the spec's pattern
 //     -?[0-9]{1,14}(\.[0-9]{1,3})? as written (a fourth decimal is refused

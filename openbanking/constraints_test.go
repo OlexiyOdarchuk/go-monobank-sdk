@@ -87,7 +87,7 @@ func TestCreatePayment_ibans(t *testing.T) {
 			in := validPayment()
 			in.CreditorAccount = account
 			got, err := createPayment(t, in, testConsentOptions())
-			requireRefused(t, err, got, "creditorAccount.iban must be set")
+			requireRefusedAs(t, err, got, "creditorAccount.iban must be set")
 		})
 	}
 }
@@ -134,8 +134,6 @@ func TestCreateConsent_rights(t *testing.T) {
 				rights []AccessRight
 				field  string
 			}{
-				"nil":            {nil, field + " must have"},
-				"empty list":     {[]AccessRight{}, field + " must have"},
 				"empty value":    {[]AccessRight{""}, field + "[0]"},
 				"not listed":     {[]AccessRight{"owner"}, field + "[0]"},
 				"another case":   {[]AccessRight{"Balances"}, field + "[0]"},
@@ -148,6 +146,14 @@ func TestCreateConsent_rights(t *testing.T) {
 					of(&in.Access)[i].Rights = tc.rights
 					got, err := createConsent(t, in, testConsentOptions())
 					requireRefused(t, err, got, tc.field)
+				})
+			}
+			for name, rights := range map[string][]AccessRight{"nil": nil, "empty list": {}} {
+				t.Run(field+"/refused/"+name, func(t *testing.T) {
+					in := validConsent()
+					of(&in.Access)[i].Rights = rights
+					got, err := createConsent(t, in, testConsentOptions())
+					requireRefusedAs(t, err, got, field+" must have at least one element")
 				})
 			}
 			for name, rights := range map[string][]AccessRight{
@@ -219,8 +225,7 @@ func TestCreateConsent_frequencyPerDay(t *testing.T) {
 			in := validConsent()
 			in.FrequencyPerDay = n
 			got, err := createConsent(t, in, testConsentOptions())
-			requireRefused(t, err, got, "frequencyPerDay must be at least 1")
-			assert.NotContains(t, err.Error(), strconv.Itoa(n)+" ")
+			requireRefusedAs(t, err, got, "frequencyPerDay must be at least 1")
 		})
 	}
 }
@@ -258,7 +263,7 @@ func TestCreatePayment_blankText(t *testing.T) {
 			in := validPayment()
 			set(in, blank)
 			got, err := createPayment(t, in, testConsentOptions())
-			requireRefused(t, err, got, text)
+			requireRefusedAs(t, err, got, text)
 		}
 		// A character that is not whitespace makes a text, which is sent as
 		// given, with the whitespace around it.
@@ -707,7 +712,7 @@ func TestRequestTestCertificate_limits(t *testing.T) {
 				in := validCertificateRequest()
 				*f.of(in) = blank
 				got, err := request(t, in)
-				requireRefused(t, err, got, f.name+" must not be blank")
+				requireRefusedAs(t, err, got, f.name+" must not be blank")
 			}
 		})
 		if f.most == 0 {
