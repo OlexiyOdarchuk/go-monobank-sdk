@@ -80,6 +80,12 @@ func TestMaskedView(t *testing.T) {
 		}, Want: "{senderIban:UA***6001 receiver:" + receiverView + " destinationSet:true amount:4200 currency:980 " +
 			"externalReference:ext-1 ultimateDebitSet:true}"},
 		{V: payment, Want: paymentView},
+		{V: business.BatchAttribute{AttributeName: "Нараховано", Value: "MARKvalue", SortOrder: 2, AttributeSuffix: "MARK"},
+			Want: "{attributeName:Нараховано valueSet:true sortOrder:2}"},
+		{V: business.BatchEmployee{Identification: "MARKid", Attributes: business.BatchAttributes{{}, {}}},
+			Want: "{identification:*** attributes:2}"},
+		{V: business.FailedEmployee{Identification: "MARKid", Reason: business.ContactNotFound},
+			Want: "{identification:*** reason:CONTACT_NOT_FOUND}"},
 	})
 	// WebhookEvent is not a wire type, but its fields are exported.
 	masktest.Run(t, []masktest.Case{{
