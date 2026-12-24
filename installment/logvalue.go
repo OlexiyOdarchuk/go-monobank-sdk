@@ -88,7 +88,7 @@ func (o OrderShortInfo) LogValue() slog.Value {
 		slog.String("store_order_id", o.StoreOrderID),
 		slog.String("create_timestamp", o.CreateTimestamp),
 		slog.Int("reverse_list", len(o.ReverseList)),
-		slog.String("maskedCard", lastFour(o.MaskedCard)),
+		slog.String("maskedCard", redact.CardMask(o.MaskedCard)),
 		slog.String("iban", redact.IBAN(o.IBAN)),
 	)
 }
@@ -97,22 +97,9 @@ func (o OrderShortInfo) LogValue() slog.Value {
 // [OrderShortInfo.LogValue] gives slog.
 func (o OrderShortInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, o.LogValue()) }
 
-// lastFour keeps the last four characters of a card mask: the bank's
-// mask still shows the first six digits, which name the issuer. A value
-// too short to hide anything, or with a non-ASCII character, is hidden.
-func lastFour(m string) string {
-	if m == "" {
-		return ""
-	}
-	if len(m) <= 6 || !redact.ASCII(m) {
-		return "****"
-	}
-
-	return "****" + m[len(m)-4:]
-}
-
 // LogValue implements [slog.LogValuer]. Sign and Stamp are images and
-// are logged as their length.
+// are logged as their length: it says nothing about the customer, and it
+// shows an empty or a cut image.
 func (d OrderData) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Group("header",
