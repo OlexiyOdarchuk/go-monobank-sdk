@@ -19,9 +19,16 @@ import (
 // [Relay.AdoptExisting]. *personal.Client implements it; it must use the
 // owner's token and talk to the bank itself, not to a relay.
 //
-// The ctx of SetWebHook tells the relay, through a *personal.Client that
-// gets it, that the call was not sent. An implementation that sends the
-// call by another path too must not pass this ctx to that client: if both
+// Pass the ctx of SetWebHook on to the *personal.Client that sends the
+// call. Through it the relay learns that the call was not sent, or that an
+// attempt before the last one may have taken effect.
+//
+// The relay does not see what an implementation sends by another path, or
+// without this ctx. One that does so must return a [*monobank.APIError]
+// with a 4xx status only when every attempt of its own was refused with a
+// 4xx (but 408 and 429). Otherwise it returns an error of its own, with no
+// APIError in the chain, and the relay takes the result as unknown. That
+// error must not wrap the one of the *personal.Client either: if both paths
 // end with one error value, such as [context.DeadlineExceeded] or a
 // sentinel of a shared rate limiter, the relay cannot tell them apart.
 type WebhookClient interface {
@@ -197,8 +204,8 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // refused. With [monobank.WithUnsafeRetries] the client may send the call
 // more than once, and when an attempt before the 4xx ended in anything
 // else, such as a 5xx or a 429, that one may have taken effect: the result
-// is unknown. This too is known only of what a *personal.Client sent with
-// the ctx it was given.
+// is unknown. A [WebhookClient] of your own has to pass its ctx on for
+// this, and to follow the rule there for what it sends in another way.
 //
 // After any other error, such as a timeout or a 5xx, the bank may have the
 // new webhook already: the target stays, so that the old URL is not lost,
