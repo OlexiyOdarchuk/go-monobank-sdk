@@ -2,11 +2,11 @@ package business
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 // fakeStatementBank answers /ext/v1/statement/{account}/{from}/{to}
@@ -90,17 +92,51 @@ func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
 	if len(in) > limit {
 		in = in[:limit]
 	}
-	out := make([]map[string]any, len(in))
+	// Written by hand: a page of 500 rows through encoding/json and
+	// map[string]any took most of the property test's time under -race.
+	// The ids are plain ASCII, so a quoted string is valid JSON.
+	out := make([]byte, 0, 64*len(in)+2)
+	out = append(out, '[')
 	for i, row := range in {
-		out[i] = map[string]any{"id": row.id, "time": row.ts, "amount": -100, "currencyCode": "980"}
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = append(out, `{"id":`...)
+		out = strconv.AppendQuote(out, row.id)
+		out = append(out, `,"time":`...)
+		out = strconv.AppendInt(out, row.ts, 10)
+		out = append(out, `,"amount":-100,"currencyCode":"980"}`...)
 	}
-	_ = json.NewEncoder(w).Encode(out)
+	out = append(out, ']')
+	_, _ = w.Write(out)
 }
 
 func (b *fakeStatementBank) client(t *testing.T) *Client {
 	c, _ := newTestClient(t, b.handler)
 
 	return c
+}
+
+// inProcessClient is a client that reaches the bank's handler without
+// a socket. The property test makes hundreds of requests with pages of
+// up to 500 rows, and under -race the HTTP server and the connections
+// cost nearly as much as the decoding it is after.
+func (b *fakeStatementBank) inProcessClient() *Client {
+	hc := &http.Client{Transport: handlerTransport(b.handler)}
+
+	return New("test-token", monobank.WithBaseURL("https://bank.test"), monobank.WithHTTPClient(hc))
+}
+
+// handlerTransport answers each request by calling the handler.
+type handlerTransport http.HandlerFunc
+
+func (h handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	http.HandlerFunc(h).ServeHTTP(rec, r)
+	resp := rec.Result()
+	resp.Request = r
+
+	return resp, nil
 }
 
 func (b *fakeStatementBank) requests() [][3]int64 {
@@ -363,15 +399,29 @@ func TestStatementAll_zeroFrom(t *testing.T) {
 	assert.Empty(t, bank.requests())
 }
 
-// TestStatementAll_property runs 60 random statements against the fake
-// bank: bursts, seconds with more rows than any page, and every page
-// size. Each row of the window must come out exactly once, except rows
-// of a second with StatementMaxLimit rows or more, for which the
-// iterator must report an overflow. No request may have from >= to.
+// propertyCases is how many random statements the property test runs.
+// Pages near StatementMaxLimit hold about 500 rows each, and decoding
+// them under the race detector makes the full set the slowest test of
+// the package. The cases come from one seed in a fixed order, so a
+// smaller number runs the first of the same cases.
+func propertyCases() int {
+	if testing.Short() || raceEnabled {
+		return 20
+	}
+
+	return 60
+}
+
+// TestStatementAll_property runs random statements against the fake
+// bank (60, or the first 20 with -short or -race): bursts, seconds with
+// more rows than any page, and every page size. Each row of the window
+// must come out exactly once, except rows of a second with
+// StatementMaxLimit rows or more, for which the iterator must report an
+// overflow. No request may have from >= to.
 func TestStatementAll_property(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 11))
 	pageSizes := []int{0, 1, 2, 3, 10, 100, StatementMaxLimit}
-	for n := range 60 {
+	for n := range propertyCases() {
 		rows, last := randomStatement(rng)
 		from := t0 + int64(rng.IntN(5))
 		to := last - int64(rng.IntN(5))
@@ -379,7 +429,7 @@ func TestStatementAll_property(t *testing.T) {
 
 		bank := newFakeBank(t, rows)
 		bank.rng = rand.New(rand.NewPCG(uint64(n), 3))
-		c := bank.client(t)
+		c := bank.inProcessClient()
 
 		got := drain(c.StatementAll(context.Background(), "acc",
 			time.Unix(from, 0), time.Unix(to, 999_000_000), pageSize), false)
