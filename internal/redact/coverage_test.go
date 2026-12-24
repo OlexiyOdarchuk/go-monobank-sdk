@@ -123,7 +123,7 @@ func TestNoPromotedFormat(t *testing.T) {
 
 // containerPackages are the packages whose containers of masked types
 // have to mask themselves; see TestContainersOfMaskedTypes.
-var containerPackages = []string{"acquiring", "installment", "openbanking", "corporate", "business"}
+var containerPackages = []string{"bank", "acquiring", "installment", "openbanking", "corporate", "business"}
 
 // TestContainersOfMaskedTypes checks that a struct with a field of a
 // masked type masks itself too: slog does not consult the LogValue of a

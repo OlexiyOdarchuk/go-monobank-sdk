@@ -338,7 +338,7 @@ wait between their own requests, because the bank allows one statement call a mi
   struct with `LogValue` has `Format` and that none inherits one by embedding. slog does
   not consult the `LogValue` of a nested field, so a type that holds such data masks
   itself as a whole; for the API packages with nested types (`acquiring`, `installment`,
-  `openbanking`, `corporate`, `business`) the same test checks that a struct with a field
+  `openbanking`, `corporate`, `business`, `bank`) the same test checks that a struct with a field
   of a masked type has `LogValue` too. JSON is the wire format and is not masked, except for the types
   that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
   unexported fields, and for a verb that does not fit it dereferences a pointer to a

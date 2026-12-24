@@ -770,7 +770,7 @@ Types that hold a token, a key or personal data implement
 ```go
 slog.Info("auth", "creds", auth.NewPersonal(token))
 // → ... creds=auth.Personal{token:***}
-fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
+fmt.Printf("%+v\n", account) // {id:*** … iban:UA***6001 cardMasks:[****1234] …}
 ```
 
 What is covered:
@@ -790,11 +790,16 @@ What is covered:
 - **Personal and card data.** Types with `LogValue` in `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
   `jar` and `webhook`: an IBAN keeps its country code and last 4, a card
-  number its last 4, a name its first letter; tax and
-  company numbers, document numbers, `clientId`, CVV, expiry dates and
-  card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments), and in
-  `jar` also the jar's title, the owner's name and the images, is reduced
-  to whether it is set. `acquiring` masks requests, responses, basket
+  number its last 4, a name its first letter and `***` (its length does
+  not show); tax and company numbers, document numbers, `clientId`, the
+  ids of accounts and jars in `bank`, CVV, expiry dates and card tokens
+  become `***`; `sendId` and receipt ids are not shown; free text
+  (purposes, comments), the salary and `leClientID` in `business`, and in
+  `jar` also the jar's title, the owner's name and the images, are reduced
+  to whether they are set. An IBAN of up to 8 characters, a card mask of
+  up to 6, or a value with a non-ASCII character is hidden in full. The
+  counterparty's name in `bank.Transaction` and `business.WebhookPayment`,
+  and both IBANs in the latter, become `***`. `acquiring` masks requests, responses, basket
   lines, statement rows, the merchant, employees, submerchants and split
   receivers: names, IBANs and card masks (`maskedPan`) become `***` in
   full, the order's texts (`reference`, `destination`, `comment`,
