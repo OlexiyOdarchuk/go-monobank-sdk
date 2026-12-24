@@ -137,7 +137,9 @@ a separate client. The two are kept alike by hand; they share only `internal/ret
 The copy leaves out what `jar` has no use for: a limiter, corp-api's
 `X-Rate-Limit-Retry-After-Seconds`, and the wait in the error (`jar.APIError` has no
 `RetryAfter`). The retry goes by the HTTP status only: a 200 with `errCode` `TMR` is an
-answer and is returned as it is, as are a 404 and a transport failure. `ByShortID` is a
+answer and is returned as it is, as are a 404 and a transport failure. Only a 200 needs its
+body whole: for another status a body that breaks off does not hide the status, so a 503 with
+one is still retried, as in the root client. `ByShortID` is a
 `POST` with no idempotency key and is sent once; `PayLink` sends nothing. What a caller
 gets after the last attempt has the shape it had without retries: the `*APIError`, with
 `ErrRateLimited` wrapped around it for a 429.

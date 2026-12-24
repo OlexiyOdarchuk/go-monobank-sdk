@@ -29,8 +29,8 @@
 // # Retries
 //
 // [Client.ByLongID], a GET, repeats itself on a 429 or a 5xx answer:
-// 3 attempts in total, a pause of 500 ms or more between them, at most
-// 30 s, as the shared client of the SDK does. [WithRetry] changes the
+// 3 attempts in total, a pause that starts from a base of 500 ms, with
+// jitter, and grows, at most 30 s, as the shared client of the SDK does. [WithRetry] changes the
 // numbers, and WithRetry(1, 0, 0) turns retries off. [Client.ByShortID]
 // is a POST and is sent once; [PayLink] sends nothing. Each attempt has
 // its own timeout, so bound the whole call with a context deadline.
@@ -461,7 +461,11 @@ func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) 
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
-	if err != nil {
+	// Only a 200 needs its body whole. For any other status the status is
+	// the answer, so a body that breaks off must not hide it: a 429 or a
+	// 5xx is still retried and still reaches the caller as the bank's
+	// answer, as in the shared client.
+	if err != nil && resp.StatusCode == http.StatusOK {
 		return nil, fmt.Errorf("jar: read response body: %w", scrubURL(err, u, safeURL, longJarID))
 	}
 	if resp.StatusCode == http.StatusNotFound {

@@ -650,7 +650,7 @@ tighter rate limits — cache `LongJarID` and only call `ByLongID` for
 recurring updates.
 
 `ByLongID` repeats a 429 or 5xx answer by itself: 3 attempts including the
-first, a pause from 500 ms, at most 30 s, honoring `Retry-After`, like the
+first, a base pause of 500 ms, at most 30 s, honoring `Retry-After`, like the
 other clients of the SDK. Bound the call with a context deadline.
 `jar.WithRetry(attempts, base, max)` changes the numbers,
 `jar.WithRetry(1, 0, 0)` turns retries off. `ByShortID` is a `POST` and is

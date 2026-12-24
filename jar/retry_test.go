@@ -35,6 +35,8 @@ type scriptedBank struct {
 	calls []bankCall
 	// before runs at the start of every request, before it is answered.
 	before func()
+	// closed counts the response bodies the client has closed.
+	closed atomic.Int32
 }
 
 type bankStep struct {
@@ -42,6 +44,9 @@ type bankStep struct {
 	body       string
 	retryAfter string
 	err        error // a failure of the transport, instead of an answer
+	// bodyErr, if set, breaks the body after body: the read fails with it,
+	// as a connection that drops mid-answer does.
+	bodyErr error
 }
 
 type bankCall struct {
@@ -75,10 +80,28 @@ func (s *scriptedBank) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 	}
 
+	var rd io.Reader = strings.NewReader(body)
+	if step.bodyErr != nil {
+		rd = io.MultiReader(rd, errReader{step.bodyErr})
+	}
+
 	return &http.Response{
 		StatusCode: step.status, Header: h, ContentLength: -1,
-		Body: io.NopCloser(strings.NewReader(body)), Request: r,
+		Body: &countedBody{Reader: rd, closed: &s.closed}, Request: r,
 	}, nil
+}
+
+// countedBody counts its Close calls, to see that no attempt leaves its
+// body open.
+type countedBody struct {
+	io.Reader
+	closed *atomic.Int32
+}
+
+func (b *countedBody) Close() error {
+	b.closed.Add(1)
+
+	return nil
 }
 
 func (s *scriptedBank) pauses() []time.Duration {
@@ -243,6 +266,62 @@ func TestRetry_hugeRetryAfterReturnsAtOnce(t *testing.T) {
 				require.ErrorIs(t, err, jar.ErrRateLimited)
 				assert.Equal(t, 1, s.count())
 				assert.Zero(t, time.Since(start))
+			})
+		})
+	}
+}
+
+// A hint is cut to a day. It shows only with a maximum above a day: the
+// default one cuts the call off long before.
+func TestRetry_retryAfterCeilingIsADay(t *testing.T) {
+	future := func() string { return time.Now().Add(48 * time.Hour).UTC().Format(http.TimeFormat) }
+	for name, header := range map[string]func() string{
+		"seconds":                     func() string { return "172800" },
+		"more than an int can hold":   func() string { return "99999999999999999999" },
+		"with a plus sign":            func() string { return "+99999999999999999999" },
+		"with a plus sign and zeroes": func() string { return "+000099999999999999999999" },
+		"date":                        future,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &scriptedBank{steps: []bankStep{{status: 429, retryAfter: header()}, {status: 200}}}
+
+				_, err := lookUp(t.Context(), clientOver(t, s, jar.WithRetry(3, 0, 72*time.Hour)))
+
+				require.NoError(t, err)
+				assert.Equal(t, []time.Duration{24 * time.Hour}, s.pauses())
+			})
+		})
+	}
+}
+
+// The pause does not wrap around for a long run of attempts or a huge base:
+// it stays at the maximum, with its jitter, and never drops to the floor.
+func TestRetry_backoffDoesNotOverflow(t *testing.T) {
+	for name, tc := range map[string]struct {
+		attempts int
+		base     time.Duration
+	}{
+		"many attempts": {attempts: 80, base: time.Millisecond},
+		"huge base":     {attempts: 4, base: time.Duration(1 << 62)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &scriptedBank{steps: []bankStep{{status: 503}}}
+
+				_, err := lookUp(t.Context(), clientOver(t, s, jar.WithRetry(tc.attempts, tc.base, time.Second)))
+
+				require.Error(t, err)
+				assert.Equal(t, tc.attempts, s.count())
+				for i, p := range s.pauses() {
+					whole := time.Second
+					if tc.base < time.Second && i < 10 {
+						whole = tc.base << i
+					}
+					// No pause is shorter than 50 ms, so a small base starts there.
+					assert.GreaterOrEqual(t, p, max(whole/2, 50*time.Millisecond), "pause %d", i)
+					assert.LessOrEqual(t, p, max(whole, 50*time.Millisecond), "pause %d", i)
+				}
 			})
 		})
 	}
@@ -521,6 +600,82 @@ func TestRetry_byShortIDIsSentOnce(t *testing.T) {
 	})
 }
 
+// The answer's status is what decides, not whether its body arrived whole:
+// a 429 or 5xx whose body breaks off is still retried, and still the bank's
+// answer when the attempts run out. Only a 200 needs its body.
+func TestRetry_brokenBodyOfTransientStatus(t *testing.T) {
+	broken := io.ErrUnexpectedEOF
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		t.Run(strconv.Itoa(status)+" then 200", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &scriptedBank{steps: []bankStep{{status: status, body: `<html>`, bodyErr: broken}, {status: 200}}}
+
+				info, err := lookUp(t.Context(), clientOver(t, s))
+
+				require.NoError(t, err)
+				assert.Equal(t, "abc123", info.JarID)
+				assert.Equal(t, 2, s.count())
+			})
+		})
+		t.Run(strconv.Itoa(status)+" every time", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &scriptedBank{steps: []bankStep{{status: status, body: `<html>`, bodyErr: broken}}}
+
+				info, err := lookUp(t.Context(), clientOver(t, s))
+
+				assert.Nil(t, info)
+				assert.Equal(t, 3, s.count())
+				require.NotErrorIs(t, err, broken, "the status is the answer, not the read")
+				var apiErr *jar.APIError
+				require.ErrorAs(t, err, &apiErr)
+				assert.Equal(t, status, apiErr.StatusCode)
+				assert.Equal(t, `<html>`, string(apiErr.Body), "what arrived stays in Body")
+				assert.Equal(t, status == http.StatusTooManyRequests, errors.Is(err, jar.ErrRateLimited))
+			})
+		})
+	}
+}
+
+// A 200 whose body breaks off has no jar to return: it is a failed read,
+// and it is not retried, as before.
+func TestRetry_brokenBodyOf200IsAFailedRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"jarId"`, bodyErr: io.ErrUnexpectedEOF}, {status: 200}}}
+
+		info, err := lookUp(t.Context(), clientOver(t, s))
+
+		assert.Nil(t, info)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.ErrorContains(t, err, "jar: read response body")
+		assert.Equal(t, 1, s.count())
+	})
+}
+
+// Every attempt closes its response body, whatever the answer was.
+func TestRetry_everyBodyIsClosed(t *testing.T) {
+	for name, steps := range map[string][]bankStep{
+		"success":                   {{status: 200}},
+		"transient then success":    {{status: 503}, {status: 429}, {status: 200}},
+		"transient every time":      {{status: 503}},
+		"transient with long wait":  {{status: 429, retryAfter: "31"}},
+		"not found":                 {{status: 404}},
+		"other status":              {{status: 400}},
+		"200 that reports an error": {{status: 200, body: `{"errCode":"TMR"}`}},
+		"broken body":               {{status: 503, bodyErr: io.ErrUnexpectedEOF}, {status: 200, bodyErr: io.ErrUnexpectedEOF}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &scriptedBank{steps: steps}
+
+				_, _ = lookUp(t.Context(), clientOver(t, s))
+
+				require.Positive(t, s.count())
+				assert.EqualValues(t, s.count(), s.closed.Load(), "one Close per request")
+			})
+		})
+	}
+}
+
 func TestRetry_emptyIDSendsNothing(t *testing.T) {
 	s := &scriptedBank{steps: []bankStep{{status: 200}}}
 
@@ -574,6 +729,7 @@ func TestRetry_deadlineBeforeEndOfPause(t *testing.T) {
 				require.ErrorAs(t, err, &apiErr)
 				assert.Equal(t, 429, apiErr.StatusCode)
 				require.NoError(t, ctx.Err(), "returned before the deadline")
+				assert.EqualError(t, err, "context deadline exceeded while waiting to retry: jar: rate limited: jar: 429: later")
 			})
 		})
 	}
@@ -598,6 +754,7 @@ func TestRetry_cancelledDuringPause(t *testing.T) {
 		assert.Equal(t, 429, apiErr.StatusCode)
 		assert.Equal(t, 1, s.count())
 		assert.Equal(t, 5*time.Second, time.Since(start))
+		assert.EqualError(t, err, "context canceled while waiting to retry: jar: rate limited: jar: 429: later")
 	})
 }
 
