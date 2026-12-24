@@ -116,6 +116,11 @@ var (
 	// ErrInvalidPrivateKey indicates an invalid private-key length
 	// after stripping leading zeros (must be ≤ 32 bytes).
 	ErrInvalidPrivateKey = errors.New("invalid private key length")
+
+	// errEncryptedKey has no exported name: like the other forms that do
+	// not load, it is for the person who prepares the file.
+	errEncryptedKey = errors.New("the private key is encrypted; decrypt it first, " +
+		"for example with openssl ec -in key.pem -out plain.pem")
 )
 
 // CorpAuthMakerAPI is the factory of per-call corporate authorizers.
@@ -212,6 +217,7 @@ type algorithmIdentifier struct {
 const (
 	ecPrivateKeyBlockType    = "EC PRIVATE KEY"
 	pkcs8PrivateKeyBlockType = "PRIVATE KEY"
+	encryptedKeyBlockType    = "ENCRYPTED PRIVATE KEY"
 	ecPrivateKeyVersion      = 1
 
 	pkcs8PrivateKeyFields = 3 // of pkcs8PrivateKey
@@ -226,6 +232,11 @@ const (
 // as "EC PARAMETERS", are skipped. Text with more than one block of
 // these two kinds is refused, also when they hold the same key: keep
 // the key meant for the bank in a file of its own.
+//
+// An encrypted key ("ENCRYPTED PRIVATE KEY", or a block with the header
+// "Proc-Type: 4,ENCRYPTED") is not decrypted here: the error says that
+// it is encrypted. Decrypt it first, for example with
+// openssl ec -in key.pem -out plain.pem.
 //
 // The key is checked before use: the curve in the key, given as an OID
 // or as explicit parameters (openssl ec -param_enc explicit), must be
@@ -436,18 +447,29 @@ func decodePrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	if count > 1 {
 		return nil, fmt.Errorf("the PEM text has %d private-key blocks, want one", count)
 	}
+	encrypted := bytes.Contains(b, []byte("-----BEGIN "+encryptedKeyBlockType+"-----"))
 	for {
 		var block *pem.Block
 		block, b = pem.Decode(b)
 		if block == nil {
+			if count == 0 && encrypted {
+				return nil, fmt.Errorf("%w: %w", ErrNoPrivateKey, errEncryptedKey)
+			}
+
 			return nil, ErrNoPrivateKey
 		}
-		switch block.Type {
-		case ecPrivateKeyBlockType:
-			return parseECPrivateKey(block.Bytes)
-		case pkcs8PrivateKeyBlockType:
-			return parsePKCS8PrivateKey(block.Bytes)
+		if block.Type != ecPrivateKeyBlockType && block.Type != pkcs8PrivateKeyBlockType {
+			continue
 		}
+		// RFC 1421: the header of a key encrypted in the legacy form.
+		if strings.HasSuffix(block.Headers["Proc-Type"], "ENCRYPTED") {
+			return nil, errEncryptedKey
+		}
+		if block.Type == ecPrivateKeyBlockType {
+			return parseECPrivateKey(block.Bytes)
+		}
+
+		return parsePKCS8PrivateKey(block.Bytes)
 	}
 }
 
