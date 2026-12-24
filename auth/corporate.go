@@ -215,6 +215,7 @@ const (
 	ecPrivateKeyVersion      = 1
 
 	pkcs8PrivateKeyFields = 3 // of pkcs8PrivateKey
+	pkcs8AttributesTag    = 0 // [0] IMPLICIT SET OF Attribute, RFC 5958
 	pkcs8PublicKeyTag     = 1 // [1] IMPLICIT BIT STRING, RFC 5958
 )
 
@@ -230,9 +231,9 @@ const (
 // or as explicit parameters (openssl ec -param_enc explicit), must be
 // secp256k1, the scalar must be in [1, n), and a public key stored
 // with it, inside SEC1 or in the [1] of PKCS#8 (RFC 5958), an empty one
-// included, must match the one derived from the scalar. A key for
-// another curve would otherwise load and sign with a
-// different key than the one registered with the bank.
+// included, must be a BIT STRING without unused bits and match the one
+// derived from the scalar. A key for another curve would otherwise load
+// and sign with a different key than the one registered with the bank.
 //
 // A SEC1 key, on its own or inside PKCS#8, with elements besides the
 // version, the scalar, the curve and the public key, or with these out
@@ -242,8 +243,14 @@ const (
 // A PKCS#8 key is refused when its version is not 0 or 1, when its
 // AlgorithmIdentifier has elements besides the algorithm and the curve,
 // and when the private key is followed by an element that is not
-// context-specific. Attributes ([0]) and other context-specific elements
-// after the private key are ignored.
+// context-specific. The content of the attributes ([0]) and of unknown
+// context-specific elements after the private key is ignored, but both
+// must be constructed, and an unknown one must hold exactly one readable
+// element.
+//
+// To replace a key file that is refused for its form, export the key
+// again from the program that made it and check that KeyID is the one
+// registered with the bank.
 //
 // The error wraps [ErrDecodePrivateKey] and, where it applies,
 // [ErrNoPrivateKey], [ErrInvalidEC] or [ErrInvalidPrivateKey].
@@ -483,9 +490,9 @@ func parsePKCS8PrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 }
 
 // checkAfterPKCS8Key checks what follows the private key in the PKCS#8
-// SEQUENCE in der: only context-specific elements, and each public key
-// among them is pub. The version does not matter here: a stored public
-// key is checked with version 0 too.
+// SEQUENCE in der: only context-specific elements, each public key among
+// them is pub, and the others pass checkTaggedElement. The version does
+// not matter here: a stored public key is checked with version 0 too.
 func checkAfterPKCS8Key(der []byte, pub *ecdsa.PublicKey) error {
 	rest, err := afterElements(der, pkcs8PrivateKeyFields)
 	if err != nil {
@@ -500,6 +507,10 @@ func checkAfterPKCS8Key(der []byte, pub *ecdsa.PublicKey) error {
 			return errors.New("unexpected element after the private key in PKCS#8")
 		}
 		if element.Tag != pkcs8PublicKeyTag {
+			if err := checkTaggedElement(element); err != nil {
+				return err
+			}
+
 			continue
 		}
 		var stored asn1.BitString
@@ -510,6 +521,27 @@ func checkAfterPKCS8Key(der []byte, pub *ecdsa.PublicKey) error {
 		if err := checkStoredPublicKey(stored.Bytes, pub); err != nil {
 			return err
 		}
+	}
+
+	return nil
+}
+
+// checkTaggedElement checks the form of an element after the private key
+// in PKCS#8 that is not the public key: the attributes, or an extension
+// unknown to the SDK (RFC 5958 leaves room for them). Both must be
+// constructed. The type of an extension is unknown, so it is read as an
+// explicit tag around one element, like in the Rust SDK; the content of
+// the attributes is not read at all.
+func checkTaggedElement(element asn1.RawValue) error {
+	if !element.IsCompound {
+		return fmt.Errorf("primitive [%d] after the private key in PKCS#8", element.Tag)
+	}
+	if element.Tag == pkcs8AttributesTag {
+		return nil
+	}
+	var content asn1.RawValue
+	if rest, err := asn1.Unmarshal(element.Bytes, &content); err != nil || len(rest) > 0 {
+		return fmt.Errorf("unreadable [%d] after the private key in PKCS#8", element.Tag)
 	}
 
 	return nil
@@ -556,8 +588,9 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	}
 	var pub asn1.BitString
 	if len(privKey.PublicKey.FullBytes) > 0 {
-		if rest, err := asn1.Unmarshal(privKey.PublicKey.Bytes, &pub); err != nil || len(rest) > 0 {
-			return nil, fmt.Errorf("%w: stored public key is not a BIT STRING", ErrInvalidEC)
+		rest, err := asn1.Unmarshal(privKey.PublicKey.Bytes, &pub)
+		if err != nil || len(rest) > 0 || pub.BitLength%8 != 0 {
+			return nil, fmt.Errorf("%w: stored public key is not a BIT STRING of whole bytes", ErrInvalidEC)
 		}
 	}
 

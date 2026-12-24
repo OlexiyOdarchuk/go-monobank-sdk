@@ -702,11 +702,122 @@ func TestNewCorpAuthMaker_pkcs8OuterPublicKey(t *testing.T) {
 	}
 }
 
+// A public key is whole bytes, so the BIT STRING that holds it in SEC1 has
+// no unused bits, also when those bits are zero.
+func TestNewCorpAuthMaker_storedPublicKeyUnusedBits(t *testing.T) {
+	// The seven last bits of the point are zero, so the BIT STRING is valid
+	// with any count of unused bits from 1 to 7.
+	f, id := sec1Fields(t, false)
+	for f[3][len(f[3])-1]&0x7f != 0 {
+		f, id = sec1Fields(t, false)
+	}
+	point := pointOf(t, f[3])
+	stored := func(unused byte) []byte {
+		content := append([]byte{unused}, point...)
+
+		return tagged(t, 1, append([]byte{asn1.TagBitString, byte(len(content))}, content...))
+	}
+	require.Equal(t, f[3], stored(0))
+
+	for unused := range byte(9) { // 8 is no valid count
+		for name, der := range map[string][]byte{
+			"curve":    sequence(t, f[0], f[1], f[2], stored(unused)),
+			"no curve": sequence(t, f[0], f[1], stored(unused)),
+		} {
+			for format, in := range map[string][]byte{
+				"SEC1":   pemBlock(ecPrivateKeyBlockType, der),
+				"PKCS#8": pkcs8Block(t, der),
+			} {
+				t.Run(fmt.Sprintf("%s, %s, %d", format, name, unused), func(t *testing.T) {
+					if unused == 0 {
+						m, err := NewCorpAuthMaker(in)
+						require.NoError(t, err)
+						assert.Equal(t, id, m.KeyID)
+
+						return
+					}
+					err := requireRefused(t, in, "stored public key is not a BIT STRING of whole bytes", f[1])
+					require.ErrorIs(t, err, ErrInvalidEC)
+				})
+			}
+		}
+	}
+}
+
+// The attributes and the unknown elements after the private key in PKCS#8
+// are constructed, and an unknown one holds one readable element.
+func TestNewCorpAuthMaker_pkcs8TaggedElements(t *testing.T) {
+	f, id := sec1Fields(t, false)
+	der := sequence(t, f[:]...)
+	integer := mustMarshal(t, 1)
+	attributes := tagged(t, 0, sequence(t, mustMarshal(t, asn1.ObjectIdentifier{1, 2, 3})))
+	own := outerPublicKey(t, append([]byte{0}, pointOf(t, f[3])...)...)
+	primitive := func(tag int, content ...byte) []byte {
+		return mustMarshal(t, asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: tag, Bytes: content})
+	}
+	places := func(element []byte) map[string][][]byte {
+		return map[string][][]byte{
+			"alone":                {element},
+			"after the attributes": {attributes, element},
+			"after the public key": {own, element},
+			"before the last":      {own, element, tagged(t, 2, integer)},
+		}
+	}
+
+	for name, element := range map[string][]byte{
+		"[2] with a number":           tagged(t, 2, integer),
+		"[2] with a SEQUENCE":         tagged(t, 2, sequence(t, integer, integer)),
+		"[2] with a tagged element":   tagged(t, 2, primitive(0, 1)),
+		"[3]":                         tagged(t, 3, integer),
+		"[31], a tag of two bytes":    tagged(t, 31, integer),
+		"[0] with content not read":   tagged(t, 0, []byte{asn1.TagOctetString}),
+		"[0] with several attributes": tagged(t, 0, append(sequence(t, integer), sequence(t, integer)...)),
+	} {
+		for place, after := range places(element) {
+			t.Run("loads, "+name+", "+place, func(t *testing.T) {
+				m, err := NewCorpAuthMaker(pkcs8With(t, 1, pkcs8Algorithm(t), der, after...))
+				require.NoError(t, err)
+				assert.Equal(t, id, m.KeyID)
+			})
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		element []byte
+		reason  string
+	}{
+		"[0], primitive":                      {primitive(0, 1), "primitive [0]"},
+		"[0], primitive, empty":               {primitive(0), "primitive [0]"},
+		"[0], primitive, readable":            {primitive(0, integer...), "primitive [0]"},
+		"[2], primitive":                      {primitive(2, 1), "primitive [2]"},
+		"[2], primitive, empty":               {primitive(2), "primitive [2]"},
+		"[2], primitive, readable":            {primitive(2, integer...), "primitive [2]"},
+		"[31], primitive, readable":           {primitive(31, integer...), "primitive [31]"},
+		"[2], empty":                          {tagged(t, 2, nil), "unreadable [2]"},
+		"[2], a tag only":                     {tagged(t, 2, []byte{asn1.TagOctetString}), "unreadable [2]"},
+		"[2], shorter than its element says":  {tagged(t, 2, []byte{asn1.TagOctetString, 5, 1}), "unreadable [2]"},
+		"[2], a byte after its element":       {tagged(t, 2, append(bytes.Clone(integer), 0)), "unreadable [2]"},
+		"[2], two elements":                   {tagged(t, 2, append(bytes.Clone(integer), integer...)), "unreadable [2]"},
+		"[3], empty":                          {tagged(t, 3, nil), "unreadable [3]"},
+		"[31], shorter than its element says": {tagged(t, 31, []byte{asn1.TagOctetString, 5, 1}), "unreadable [31]"},
+	} {
+		for place, after := range places(tc.element) {
+			t.Run("refused, "+name+", "+place, func(t *testing.T) {
+				for _, version := range []int{0, 1} {
+					in := pkcs8With(t, version, pkcs8Algorithm(t), der, after...)
+					requireRefused(t, in, tc.reason+" after the private key in PKCS#8", f[1])
+				}
+			})
+		}
+	}
+}
+
 // Any input either fails with ErrDecodePrivateKey or gives a maker of a
 // SEC1 key that has only its own fields, in order, and whose stored
 // public key, when there is one, is the maker's. The PKCS#8 around it has
 // version 0 or 1, an AlgorithmIdentifier of two elements and only
-// context-specific elements after the key, a [1] being the maker's too.
+// context-specific elements after the key: a [1] is the maker's too, the
+// others are constructed, and those besides [0] hold one element.
 func FuzzNewCorpAuthMaker(f *testing.F) {
 	for _, in := range [][]byte{
 		secKey, secKeyPKCS8, secKeyNoPublic, secKeyCompressed, secKeyExplicit, secKeyExplicitPKCS8,
@@ -761,6 +872,7 @@ func FuzzNewCorpAuthMaker(f *testing.F) {
 				var pub asn1.BitString
 				_, err := asn1.Unmarshal(e.Bytes, &pub)
 				require.NoError(t, err)
+				require.Zero(t, pub.BitLength%8)
 				point, err := secp256k1.ParsePubKey(pub.Bytes)
 				require.NoError(t, err)
 				require.True(t, point.ToECDSA().Equal(&m.privateKey.PublicKey))
@@ -806,6 +918,10 @@ func pkcs8Seeds(f *testing.F) [][]byte {
 		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0}, point)),
 		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0xa0, null), wrap(0x81, []byte{0}, point)),
 		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0, 4}, point[:64])),
+		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0x80, null)),
+		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0xa2, null)),
+		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0x82, null)),
+		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0xa2, null, null)),
 	}
 }
 
@@ -833,6 +949,11 @@ func requireStrictPKCS8(t *testing.T, der []byte, pub *ecdsa.PublicKey) {
 	for _, e := range elements[3:] {
 		require.Equal(t, asn1.ClassContextSpecific, e.Class)
 		if e.Tag != 1 {
+			require.True(t, e.IsCompound)
+			if e.Tag != 0 {
+				require.Len(t, children(e.FullBytes), 1)
+			}
+
 			continue
 		}
 		require.NotEmpty(t, e.Bytes)
