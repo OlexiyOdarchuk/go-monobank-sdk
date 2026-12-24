@@ -308,17 +308,20 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 // first to learn of a mistake before the relay does. A filter the relay does
 // not accept is answered with 400 BAD_FILTER, and one outside the key's
 // scope with 403 OUT_OF_SCOPE. Both come back as a [*monobank.APIError]
-// with the status. The relay's body, {"errCode", "errText"}, is in
-// [monobank.APIError.Body] and in its text; [monobank.APIError.ErrorCode]
-// stays empty, because it reads "errorCode", which the bank's API uses.
+// with the status and the code in [monobank.APIError.ErrorCode]. The
+// relay's body, {"errCode", "errText"}, is in [monobank.APIError.Body] and
+// in the text of the error; [monobank.APIError.ErrorDescription] stays
+// empty, because it reads "errorDescription", which the bank's API uses.
 //
 //	filter, err := json.Marshal(relay.Filter{Direction: relay.Credit})
 //	if err != nil { return err }
 //	err = cli.SetWebHookWithFilter(ctx, "https://budget.example/mono/"+secret, filter)
 //	var apiErr *monobank.APIError
 //	if errors.As(err, &apiErr) {
-//	    var v struct{ ErrCode, ErrText string }
-//	    _ = json.Unmarshal(apiErr.Body, &v) // v.ErrCode: "BAD_FILTER" or "OUT_OF_SCOPE"
+//	    switch apiErr.ErrorCode {
+//	    case "BAD_FILTER": // the relay does not accept the filter
+//	    case "OUT_OF_SCOPE": // the key does not cover it
+//	    }
 //	}
 //
 // SetWebHook with the same address keeps the filter the relay already has,

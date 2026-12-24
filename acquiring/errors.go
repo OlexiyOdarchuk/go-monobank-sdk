@@ -76,11 +76,11 @@ const (
 
 // APIError is the typed view of an acquiring error response. The
 // base [monobank.Client] surfaces every non-2xx as
-// *[monobank.APIError] (it only parses the personal/corporate
-// `errorDescription` shape); acquiring instead ships
-// {"errCode": "...", "errText": "..."}. [AsAPIError] bridges the two:
-// it pulls the underlying *monobank.APIError out of an error chain
-// and parses its body into this richer type.
+// *[monobank.APIError], which has the `errCode` in its ErrorCode but not
+// the text: it reads the personal/corporate `errorDescription`, while
+// acquiring ships {"errCode": "...", "errText": "..."}. [AsAPIError]
+// bridges the two: it pulls the underlying *monobank.APIError out of an
+// error chain and parses its body into this richer type.
 //
 // APIError wraps the underlying transport error, so
 // errors.Is(err, monobank.ErrNotFound) and errors.As(err,
@@ -159,8 +159,9 @@ func isTypeMismatch(err error) bool {
 //	}
 //
 // When the underlying body has no parseable errCode (an empty body,
-// HTML, or the personal-style errorDescription), ok is still true —
-// Code/Text are simply empty and StatusCode carries the signal.
+// HTML, or the personal-style errorDescription), ok is still true: Code
+// is empty and StatusCode carries the signal. Text is then the
+// errorDescription if the body has one, otherwise empty.
 //
 // A field of an unexpected type does not cost the caller the other one:
 // a number errCode is kept as the text it was written with, and an
@@ -179,9 +180,8 @@ func AsAPIError(err error) (*APIError, bool) {
 		out.Code = ErrCode(body.ErrCode)
 		out.Text = body.ErrText
 	}
-	// The base parser may already have lifted errText into
-	// ErrorDescription for personal-shaped bodies; fall back to it so
-	// Text is populated either way.
+	// A body with errorDescription instead of errText: use it as the
+	// text.
 	if out.Text == "" {
 		out.Text = base.ErrorDescription
 	}

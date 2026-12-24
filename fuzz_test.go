@@ -19,6 +19,9 @@ func FuzzParseErrorBody(f *testing.F) {
 	f.Add([]byte(`{"errorDescription":"bad","errorCode":1e3}`))
 	f.Add([]byte(`{"errorDescription":"bad","errorCode":[1]}`))
 	f.Add([]byte(`{"errorDescription":"bad","errorCode":10`))
+	f.Add([]byte(`{"errCode":"BAD_FILTER","errText":"bad"}`))
+	f.Add([]byte(`{"errorCode":null,"errCode":1001}`))
+	f.Add([]byte(`{"errorCode":"A","errCode":"B"}`))
 
 	f.Fuzz(func(t *testing.T, body []byte) {
 		// Property: never panics on arbitrary input. Fields are always

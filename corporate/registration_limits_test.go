@@ -130,7 +130,7 @@ func validRegistration() *RegistrationRequest {
 		ContactPerson: "Роман Шевченко",
 		Phone:         "380671234567",
 		Email:         "etc@example.com",
-		Logo:          []byte{1},
+		Logo:          testPNG(),
 	}
 }
 
@@ -222,7 +222,6 @@ func TestRegister_serverSideRulesAreNotChecked(t *testing.T) {
 		"empty email":           func(in *RegistrationRequest) { in.Email = "" },
 		"email without at":      func(in *RegistrationRequest) { in.Email = "not-an-email" },
 		"no pubkey":             func(in *RegistrationRequest) { in.Pubkey = nil },
-		"no logo":               func(in *RegistrationRequest) { in.Logo = nil },
 		"contact person spaces": func(in *RegistrationRequest) { in.ContactPerson = "  " },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -320,7 +319,7 @@ func TestRegister_refusalsNeverCarryTheValue(t *testing.T) {
 	base := func() *RegistrationRequest {
 		return &RegistrationRequest{
 			Pubkey: []byte("PEM-маркер"), Name: "Назва-маркер", Description: "Сервіс-маркер",
-			ContactPerson: "Шевченко-маркер", Phone: "380671234567", Email: "marker@example.com", Logo: []byte{1},
+			ContactPerson: "Шевченко-маркер", Phone: "380671234567", Email: "marker@example.com", Logo: testPNG(),
 		}
 	}
 	cases := map[string]func(in *RegistrationRequest){
@@ -359,7 +358,7 @@ func TestRegister_refusalsNeverCarryTheValue(t *testing.T) {
 	}
 }
 
-// The existing checks keep their order: nil, then the logo size, then the
+// The existing checks keep their order: nil, then the logo, then the
 // fields in the order of the struct (name, description, contactPerson, phone).
 func TestRegister_orderOfChecks(t *testing.T) {
 	long := func(n int) string { return strings.Repeat("a", n) }
@@ -374,7 +373,7 @@ func TestRegister_orderOfChecks(t *testing.T) {
 	})
 	t.Run("logo before fields", func(t *testing.T) {
 		in := validRegistration()
-		in.Logo = make([]byte, MaxRegistrationLogoBytes+1)
+		in.Logo = logoOfSize(MaxRegistrationLogoBytes + 1)
 		in.Name = long(201)
 		in.Phone = "+1"
 		p := newRegistrationProbe(t)

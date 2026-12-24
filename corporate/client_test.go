@@ -82,7 +82,7 @@ func TestRegister(t *testing.T) {
 
 	out, err := c.Register(context.Background(), &RegistrationRequest{
 		Pubkey: []byte("PEM"), Name: "Acme", Description: "x",
-		ContactPerson: "P", Phone: "380671234567", Email: "e@x", Logo: []byte{1},
+		ContactPerson: "P", Phone: "380671234567", Email: "e@x", Logo: testPNG(),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, RegistrationDraft, out.Status)

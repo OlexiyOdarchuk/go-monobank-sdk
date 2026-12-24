@@ -81,13 +81,13 @@ func TestRegister_logoSizeLimit(t *testing.T) {
 	})
 
 	in := validRegistration()
-	in.Logo = make([]byte, 200*1024)
+	in.Logo = logoOfSize(200 * 1024)
 	out, err := c.Register(context.Background(), in)
 	require.NoError(t, err)
 	assert.Equal(t, RegistrationDraft, out.Status)
 	assert.EqualValues(t, 1, requests.Load())
 
-	in.Logo = make([]byte, 200*1024+1)
+	in.Logo = logoOfSize(200*1024 + 1)
 	out, err = c.Register(context.Background(), in)
 	require.ErrorIs(t, err, ErrLogoTooLarge)
 	assert.Nil(t, out)
