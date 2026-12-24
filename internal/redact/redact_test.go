@@ -71,6 +71,8 @@ func TestURL(t *testing.T) {
 		{"ivan:secret@host.example", "***"},
 		{"MARKuser:MARKpass@example.com", "***"},
 		{"localhost:8080/MARK", "***"},
+		// "//" further on does not count.
+		{"MARK:MARK@host/?next=https://MARK", "***"},
 		{"httpsx://MARK", "httpsx://***"},
 		// No origin to show.
 		{"https:///MARK", "***"},
