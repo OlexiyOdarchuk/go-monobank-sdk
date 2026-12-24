@@ -28,7 +28,8 @@ import (
 func TestRateLimit(t *testing.T) {
 	s := monobanktest.NewServer(t)
 	s.Handle("GET", "/personal/client-info", monobanktest.Error(429, "slow down"))
-	c := personal.New("fake", s.Option())
+	// One attempt: a 429 is retried by default.
+	c := personal.New("fake", s.Option(), monobank.WithRetry(1, 0, 0))
 	defer c.Close()
 	_, err := c.ClientInfo(t.Context())
 	var apiErr *monobank.APIError
@@ -38,7 +39,11 @@ func TestRateLimit(t *testing.T) {
 }
 ```
 
-Retries are opt-in via `monobank.WithRetry`. The default delay cap of 30 seconds
+Safe requests are retried by default on 429 and 5xx: 3 attempts in total, 500 ms base
+delay. The installment client does not retry. The jar client retries only `ByLongID`, with
+the same numbers and rules; `jar.WithRetry` is its option. `monobank.WithRetry` changes the
+numbers; attempts 1 turns retries off, so do that when another layer already retries.
+The default delay cap of 30 seconds
 can be shorter than a personal quota window. Budget for both waits and requests.
 POST and PATCH normally require an Idempotency-Key for retries. Some calls are
 explicitly sent only once. Avoid enabling unsafe retries for financial operations.

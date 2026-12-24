@@ -121,7 +121,9 @@ func TestRateLimitedErrorTextHasOnlyStatusCodeAndText(t *testing.T) {
 	}
 }
 
-// The jar client has no retries, and the sentinel adds none.
+// The retries go by the HTTP status, so a 200 that reports a limit in its
+// body is returned as it is: the sentinel does not make an answer one to
+// ask for again.
 func TestRateLimitedIsNotRetried(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -12,9 +12,11 @@
 // /personal/statement "не частіше ніж 1 раз у 60 секунд" each. It does
 // not say whether the statement limit counts per account or per token;
 // monobank support (December 2026) said it counts per token. The spec
-// documents no Retry-After header. [monobank.WithRetry] caps every
-// sleep at its maxDelay (30 s by default), so on its own it does not
-// wait out a 60-second limit — use [monobank.WithRateLimiter], or rely
+// documents no Retry-After header. A 429 is retried like any transient
+// failure, by default twice within about 1.5 s, and [monobank.WithRetry]
+// caps every sleep at its maxDelay (30 s by default), so on their own
+// retries do not wait out a 60-second limit — use
+// [monobank.WithRateLimiter], or rely
 // on the pacing [Client.TransactionsRange] applies between its own
 // requests ([monobank.WithStatementPacing]).
 //
@@ -91,6 +93,9 @@ func (c *Client) pause(ctx context.Context, d time.Duration) error {
 // statementFetcher returns the fetch closure the range helpers hand to
 // [bank.DrainWindow]. It spaces consecutive requests by the client's
 // [monobank.Client.StatementPacing]; the first request is not delayed.
+// The interval counts from the end of a call, not from its start: the
+// client may have retried it, and the bank's limit applies to the last
+// request it got.
 func (c *Client) statementFetcher(ctx context.Context, accountID string) bank.StatementFetcher {
 	every := c.c.StatementPacing()
 	var last time.Time
@@ -103,9 +108,10 @@ func (c *Client) statementFetcher(ctx context.Context, accountID string) bank.St
 				}
 			}
 		}
+		txs, err := c.Transactions(ctx, accountID, from, to)
 		last = c.clock()
 
-		return c.Transactions(ctx, accountID, from, to)
+		return txs, err
 	}
 }
 
@@ -278,9 +284,9 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 // [Client.SetWebHook] with an empty webHookUrl, which the spec defines as
 // switching off; the field is required even then.
 //
-// Repeating the call ends in the same state, but it is a POST, so
-// [monobank.WithRetry] repeats it only together with
-// [monobank.WithUnsafeRetries]; otherwise it is sent once.
+// Repeating the call ends in the same state, but it is a POST, so the
+// client retries it only with [monobank.WithUnsafeRetries]; otherwise it is
+// sent once.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
 func (c *Client) DeleteWebHook(ctx context.Context) error {
 	return c.postWebHook(ctx, "")

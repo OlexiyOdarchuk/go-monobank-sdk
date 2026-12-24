@@ -61,7 +61,8 @@ func salaryUUIDCalls() []salaryUUIDCall {
 		}},
 		{"SubmitSalaryRegistryBatch key", func(p *limitsProbe, v string) error {
 			_, err := p.c.SubmitSalaryRegistryBatch(context.Background(), v, &business.SubmitSalaryRegistryBatchRequest{
-				Recipients: business.SalaryRecipients{salaryRecipient(100)},
+				RegistryReference: "salary-2026-09-001", // required since #399
+				Recipients:        business.SalaryRecipients{salaryRecipient(100)},
 			})
 
 			return err

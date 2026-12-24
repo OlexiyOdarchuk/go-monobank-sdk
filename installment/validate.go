@@ -57,7 +57,8 @@ func checkProducts(products []Product) error {
 
 // ValidateClientLegacy is the deprecated client validation. It
 // returns the full information (full name, INN) when the client is
-// found.
+// found. A response without found is [ErrIncompleteResponse], not a
+// client who was not found.
 //
 // POST /api/client/validate  (200 → ValidateClientResponse)
 //
@@ -67,27 +68,43 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 	if err := validatePhone(phone); err != nil {
 		return nil, err
 	}
-	var out ValidateClientResponse
+	// A pointer tells a found that was not sent from false.
+	var out struct {
+		Found  *bool       `json:"found"`
+		Client *ClientInfo `json:"client"`
+	}
 	if err := c.doJSON(ctx, "/api/client/validate",
 		ValidateClientRequest{Phone: phone}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	if out.Found == nil {
+		return nil, fmt.Errorf("%w: no found", ErrIncompleteResponse)
+	}
+
+	return &ValidateClientResponse{Found: *out.Found, Client: out.Client}, nil
 }
 
 // ValidateClient checks whether the phone belongs to a monobank
 // client. It returns only the found flag, with no personal data
-// (unlike the deprecated version).
+// (unlike the deprecated version). A response without the flag is
+// [ErrIncompleteResponse], so false with a nil error means that the
+// bank said so.
 //
 // POST /api/v2/client/validate  (200 → ValidateClientSimpleResponse)
 func (c *Client) ValidateClient(ctx context.Context, phone string) (bool, error) {
 	if err := validatePhone(phone); err != nil {
 		return false, err
 	}
-	var out ValidateClientSimpleResponse
+	var out struct {
+		Found *bool `json:"found"`
+	}
 	if err := c.doJSON(ctx, "/api/v2/client/validate",
 		ValidateClientRequest{Phone: phone}, &out, http.StatusOK); err != nil {
 		return false, err
 	}
-	return out.Found, nil
+	if out.Found == nil {
+		return false, fmt.Errorf("%w: no found", ErrIncompleteResponse)
+	}
+
+	return *out.Found, nil
 }

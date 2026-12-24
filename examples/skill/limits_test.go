@@ -13,7 +13,8 @@ import (
 func TestRateLimit(t *testing.T) {
 	s := monobanktest.NewServer(t)
 	s.Handle("GET", "/personal/client-info", monobanktest.Error(429, "slow down"))
-	c := personal.New("fake", s.Option())
+	// One attempt: a 429 is retried by default.
+	c := personal.New("fake", s.Option(), monobank.WithRetry(1, 0, 0))
 	defer c.Close()
 	_, err := c.ClientInfo(t.Context())
 	var apiErr *monobank.APIError
