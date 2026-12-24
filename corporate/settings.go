@@ -137,9 +137,9 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 // [Client.SetWebHook] with an empty webHookUrl, which the spec defines as
 // removal.
 //
-// Repeating the call ends in the same state, but it is a POST, so
-// monobank.WithRetry repeats it only together with
-// monobank.WithUnsafeRetries; otherwise it is sent once.
+// Repeating the call ends in the same state, but it is a POST, so the
+// client retries it only with monobank.WithUnsafeRetries; otherwise it is
+// sent once.
 //
 // Like [Client.GetSettings], the call has no X-Request-Id.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1webhook/post

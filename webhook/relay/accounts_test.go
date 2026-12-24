@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,7 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
 // fakeInfo is a ClientInfoReader.
@@ -121,6 +125,22 @@ func TestUnreadableClientInfoRelaysNothingNew(t *testing.T) {
 	})
 }
 
+// A read that failed by the client's own, shorter timeout is not the 3 s
+// running out.
+func TestClientInfoTimeoutOfTheClientIsReportedAsItIs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
+			return nil, fmt.Errorf("client timeout: %w", context.DeadlineExceeded)
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		assert.False(t, relayed(t, r, l, stmt("card", "1", -1)))
+		assert.Contains(t, log.text(), "client timeout")
+		assert.NotContains(t, log.text(), "took too long")
+	})
+}
+
 func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
@@ -156,6 +176,40 @@ func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 		assert.Zero(t, l.count())
 	})
 }
+
+// The owner's client retries a 429 by itself, so what it returns when the
+// 3 s run out holds both the deadline and the bank's answer. The report
+// names the answer: that is what the program's owner can act on.
+func TestUnreadableClientInfoNamesTheAnswerNotTheDeadline(t *testing.T) {
+	for name, retryAfter := range map[string]string{"pause refused": "20", "waiting for the limiter": ""} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				info := personal.New("tok",
+					monobank.WithRateLimiter(monobank.NewLimiter(time.Minute, 1)),
+					monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+						rec := httptest.NewRecorder()
+						if retryAfter != "" {
+							rec.Header().Set("Retry-After", retryAfter)
+						}
+						rec.WriteHeader(http.StatusTooManyRequests)
+
+						return rec.Result(), nil
+					})))
+				l := &attemptLog{answer: answerWith(ok200)}
+				var log errs
+				r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+
+				assert.False(t, relayed(t, r, l, stmt("card", "1", -1)))
+				assert.Contains(t, log.text(), "HTTP 429")
+				assert.NotContains(t, log.text(), "took too long")
+			})
+		})
+	}
+}
+
+type doerFunc func(*http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestNewChecksTargetsAndAccounts(t *testing.T) {
 	for _, c := range []struct {

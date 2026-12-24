@@ -33,6 +33,7 @@ internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503    -
+internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 
@@ -81,10 +82,15 @@ would look like a result.
 
 ## Retries and rate limits
 
-Nothing is retried until the caller passes `monobank.WithRetry`. Then 429 and 5xx are
-retried with backoff and every backoff is capped. A `Retry-After` within the cap is
+A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in
+total, a backoff from 500 ms with jitter, at most 30 s per pause (`defaultRetry` in
+`retry.go`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
+the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate option for
+that. Transport failures are returned without a retry. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
-(`APIError.RetryAfter`). `POST` and
+(`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
+not begun either. That error, and the one of a context that ends or a rate limiter that
+fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
 second payment. The method alone does not decide it: a package marks the context of a
@@ -113,11 +119,13 @@ The rule for `POST` and `PATCH` holds below the client too: one that has no
 `Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
 by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
 cost; `installment`, which has no retries and no idempotency key, does this for each request
-it sends. Without a body it goes through `noretry.Guard`, marked or not, which leaves the
+it sends (all of them are `POST`, so the default above would not retry any). Without a body
+it goes through `noretry.Guard`, marked or not, which leaves the
 request on the wire as it is and stops a second HTTP/2 attempt through
 `net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
 caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
-clients of `jar` and `webhook/relay` are outside this rule.
+clients of `jar` and `webhook/relay` are outside this rule. `jar` has no retry option and
+does not retry: its callers get `ErrRateLimited` and wait.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
