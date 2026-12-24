@@ -784,12 +784,13 @@ What is covered:
   `installment` clients) do not show the token or key when printed
   either.
 - **Personal and card data.** Types with `LogValue` in `bank`,
-  `business`, `acquiring`, `openbanking`, `installment`, `corporate`
-  and `webhook`: an IBAN keeps its country code and last 4, a card
+  `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
+  `jar` and `webhook`: an IBAN keeps its country code and last 4, a card
   number its first 6 and last 4, a name its first letter; tax and
   company numbers, document numbers, `clientId`, CVV, expiry dates and
-  card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments) is reduced to whether it
-  is set. A webhook event (`webhook.Response`,
+  card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments), and in
+  `jar` also the jar's title, the owner's name and the images, is reduced
+  to whether it is set. A webhook event (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
@@ -805,6 +806,9 @@ What the mask does not do:
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
   and keys so that they do not show there either.
+- `fmt` handles `%p`, and `%w` with a value that is not an error, by
+  itself, without calling `Format`, so the mask does not apply. This is
+  the same for every type of the SDK.
 - Masking covers `fmt` and slog. Tools that read fields through
   reflection and bypass methods (dumpers such as `go-spew`, debuggers)
   see the values as they are.
