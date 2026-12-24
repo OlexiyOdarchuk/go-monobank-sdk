@@ -70,6 +70,7 @@ func clientAnswering(t *testing.T, body string) *Client {
 func TestResponseWithoutIDIsAnError(t *testing.T) {
 	bodies := []string{
 		`{}`, `null`, `{"id":""}`, `{"id":null}`, `{"state":"BODY-MARK"}`, `{"id":"","state":"BODY-MARK"}`,
+		`{"registryReference":"r","state":"API_LOADING"}`,
 	}
 	for _, call := range idCalls() {
 		for _, body := range bodies {

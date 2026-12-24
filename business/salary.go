@@ -61,7 +61,8 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 //
 // A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
 // as is one without a body: the registry may exist, but nothing here
-// names it. Repeat the call with the same key.
+// names it. Repeat the call with the same key, which cannot create a
+// second registry but may bring the same answer.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-registries
 func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string,
 	in *CreateSalaryRegistryRequest) (*SalaryRegistryCreated, error) {
@@ -172,8 +173,10 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // 1, never the amount.
 //
 // A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
-// as is one without a body: the batch may have been accepted. Repeat
-// the call with the same key.
+// as is one without a body: the batch may have been accepted. A repeat
+// with the same key is safe but may bring the same answer. The id is not
+// needed to go on: the next batches, [Client.FinalizeSalaryRegistry] and
+// [Client.SearchSalaryRegistryRecipients] work by RegistryReference.
 // https://corp-api.monobank.ua/docs/#operation/submit-salary-registry-batch
 func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey string,
 	in *SubmitSalaryRegistryBatchRequest) (*SalaryRegistryBatchAccepted, error) {

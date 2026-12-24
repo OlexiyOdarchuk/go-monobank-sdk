@@ -47,8 +47,9 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 //
 // A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
 // as is one without a body: the draft may exist, but nothing here names
-// it. Repeat the call with the same key, or look the payment up with
-// [Client.PaymentStateByReference] if you set ExternalReference.
+// it. A repeat with the same key is safe but may bring the same answer;
+// if you set ExternalReference, [Client.PaymentStateByReference] finds
+// the payment by it.
 //
 // The limits of the spec are checked first, and a value outside them is
 // [ErrInvalidRequest] with no request made. Lengths are in
