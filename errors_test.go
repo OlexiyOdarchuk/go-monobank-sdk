@@ -174,6 +174,23 @@ func TestParseErrorBody_codeLength(t *testing.T) {
 	assert.Equal(t, long, parseErrorBody([]byte(`{"errorDescription":"`+long+`"}`)).ErrorDescription)
 }
 
+// The godoc of [APIError.Body] promises the first 64 KiB.
+func TestAPIError_bodyLimit(t *testing.T) {
+	for _, tc := range []struct{ sent, kept int }{{65535, 65535}, {65536, 65536}, {65537, 65536}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(strings.Repeat("a", tc.sent)))
+		}))
+		c := New(WithBaseURL(srv.URL), WithHTTPClient(srv.Client()))
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+		err := c.Do(req, nil)
+		srv.Close()
+		var apiErr *APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Len(t, apiErr.Body, tc.kept)
+	}
+}
+
 // The rate limit goes by the status: the specs give the code TMR only
 // under 429, and the code at another status changes nothing.
 func TestAPIError_codeTMRAtOtherStatus(t *testing.T) {

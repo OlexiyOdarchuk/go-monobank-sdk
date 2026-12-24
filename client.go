@@ -120,16 +120,14 @@ type APIError struct {
 	//
 	// A code longer than 512 characters (not bytes) is cut to its first
 	// 512, as in monobank-rs; its form is not checked, so it may hold
-	// control characters. Error() does not use this field. If that ever
-	// changes, control characters have to be escaped there, as
-	// monobank-rs does.
+	// control characters. Error() does not use this field.
 	//
-	// Two differences from monobank-rs: the names of the fields match in
-	// any letter case (ERRCODE too), as encoding/json does, where
-	// monobank-rs reads only the exact names, and a number keeps its
-	// spelling (1e3), where monobank-rs normalizes it. Nor does the code
-	// decide what the error is: TMR, the code for too many requests, is
-	// [ErrTooManyRequests] only at status 429.
+	// Differences from monobank-rs: the names of the fields match in any
+	// letter case (ERRCODE too), as encoding/json does, where monobank-rs
+	// reads only the exact names; a number keeps its spelling (1e3),
+	// where monobank-rs normalizes it; and TMR, the code for too many
+	// requests, is [ErrTooManyRequests] only at status 429, where
+	// monobank-rs reads it as a rate limit at any status.
 	ErrorCode string
 	// Body is the response body, at most its first 64 KiB: a proxy or
 	// a captive portal in front of the API can answer with a page of
@@ -154,6 +152,8 @@ const maxErrorBodySize = 64 << 10
 const maxErrorCodeCharacters = 512
 
 func (e *APIError) Error() string {
+	// ErrorCode is left out. If it is ever added, its control characters
+	// have to be escaped here, as monobank-rs does.
 	detail := e.ErrorDescription
 	if detail == "" {
 		detail = truncate(e.Body, 256)
