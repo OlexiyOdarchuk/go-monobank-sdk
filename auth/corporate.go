@@ -215,13 +215,17 @@ const (
 // The key is checked before use: the curve in the key, given as an OID
 // or as explicit parameters (openssl ec -param_enc explicit), must be
 // secp256k1, the scalar must be in [1, n), and a public key stored
-// with it must match the one derived from the scalar. A key for
-// another curve would otherwise load and sign with a different key
-// than the one registered with the bank. A SEC1 key, on its own or
-// inside PKCS#8, with elements besides the version, the scalar, the
-// curve and the public key, or with these out of order, is refused;
-// attributes that follow the private key in PKCS#8 are ignored. The
-// error wraps [ErrDecodePrivateKey] and, where it applies,
+// with it, an empty one included, must match the one derived from the
+// scalar. A key for another curve would otherwise load and sign with a
+// different key than the one registered with the bank.
+//
+// A SEC1 key, on its own or inside PKCS#8, with elements besides the
+// version, the scalar, the curve and the public key, or with these out
+// of order, is refused, and so is a SEC1 or PKCS#8 key followed by other
+// bytes in its block; attributes that follow the private key in PKCS#8
+// are ignored.
+//
+// The error wraps [ErrDecodePrivateKey] and, where it applies,
 // [ErrNoPrivateKey], [ErrInvalidEC] or [ErrInvalidPrivateKey].
 func NewCorpAuthMaker(secKey []byte) (*CorpAuthMaker, error) {
 	privateKey, err := decodePrivateKey(secKey)
@@ -416,8 +420,12 @@ func decodePrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 // secp256k1.
 func parsePKCS8PrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	var key pkcs8PrivateKey
-	if _, err := asn1.Unmarshal(b, &key); err != nil {
+	rest, err := asn1.Unmarshal(b, &key)
+	if err != nil {
 		return nil, fmt.Errorf("parse PKCS#8 private key: %w", err)
+	}
+	if len(rest) > 0 {
+		return nil, errors.New("bytes after the PKCS#8 private key")
 	}
 	if !key.Algo.Algorithm.Equal(oidPublicKeyECDSA) {
 		return nil, fmt.Errorf("%w: PKCS#8 algorithm %v is not EC", ErrInvalidEC, key.Algo.Algorithm)
@@ -436,8 +444,12 @@ func parsePKCS8PrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 // an ecdsa.PrivateKey on secp256k1.
 func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	var privKey ecPrivateKey
-	if _, err := asn1.Unmarshal(b, &privKey); err != nil {
+	rest, err := asn1.Unmarshal(b, &privKey)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse EC private key: %w", err)
+	}
+	if len(rest) > 0 {
+		return nil, errors.New("bytes after the EC private key")
 	}
 	if hasLeftoverElements(b, &privKey) {
 		return nil, errors.New("EC private key has leftover elements")
@@ -480,7 +492,8 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	copy(padded[expected-len(raw):], raw)
 
 	priv := secp256k1.PrivKeyFromBytes(padded)
-	if len(pub.Bytes) > 0 {
+	// By the field, not its content: an empty public key is no match either.
+	if len(privKey.PublicKey.FullBytes) > 0 {
 		stored, err := secp256k1.ParsePubKey(pub.Bytes)
 		if err != nil {
 			return nil, fmt.Errorf("%w: stored public key: %w", ErrInvalidEC, err)

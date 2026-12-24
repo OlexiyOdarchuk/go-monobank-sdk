@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -389,4 +390,120 @@ func TestNewCorpAuthMaker_leftoverElements(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A public key field that holds no valid point of the scalar is refused,
+// an empty one too: the field is there, so it must match.
+func TestNewCorpAuthMaker_storedPublicKeyIsChecked(t *testing.T) {
+	f, _ := sec1Fields(t, false)
+	other, _ := sec1Fields(t, false)
+	for name, pub := range map[string][]byte{
+		"empty BIT STRING":                 tagged(t, 1, []byte{asn1.TagBitString, 1, 0}),
+		"one zero byte, point at infinity": tagged(t, 1, []byte{asn1.TagBitString, 2, 0, 0}),
+		"key of another scalar":            other[3],
+	} {
+		for _, der := range [][]byte{sequence(t, f[0], f[1], f[2], pub), sequence(t, f[0], f[1], pub)} {
+			for format, in := range map[string][]byte{
+				"SEC1":   pemBlock(ecPrivateKeyBlockType, der),
+				"PKCS#8": pkcs8Block(t, der),
+			} {
+				t.Run(format+", "+name, func(t *testing.T) {
+					m, err := NewCorpAuthMaker(in)
+					require.ErrorIs(t, err, ErrDecodePrivateKey)
+					require.ErrorIs(t, err, ErrInvalidEC)
+					assert.Nil(t, m)
+				})
+			}
+		}
+	}
+}
+
+// Nothing may follow the sequence of a key: neither SEC1, on its own and
+// in PKCS#8, nor PKCS#8 itself.
+func TestNewCorpAuthMaker_bytesAfterTheSequence(t *testing.T) {
+	f, _ := sec1Fields(t, false)
+	full, noPublic := sequence(t, f[:]...), sequence(t, f[:3]...)
+	pkcs8, _ := pem.Decode(pkcs8Block(t, full))
+	require.NotNil(t, pkcs8)
+	for name, tc := range map[string]struct{ der, after []byte }{
+		"one byte":   {full, []byte{0}},
+		"an element": {full, mustMarshal(t, []byte{1})},
+		"[1]":        {noPublic, f[3]},
+	} {
+		der := bytes.Join([][]byte{tc.der, tc.after}, nil)
+		for format, in := range map[string][]byte{
+			"SEC1":                  pemBlock(ecPrivateKeyBlockType, der),
+			"SEC1 in PKCS#8":        pkcs8Block(t, der),
+			"PKCS#8, after its end": pemBlock(pkcs8PrivateKeyBlockType, bytes.Join([][]byte{pkcs8.Bytes, tc.after}, nil)),
+		} {
+			t.Run(format+", "+name, func(t *testing.T) {
+				m, err := NewCorpAuthMaker(in)
+				require.ErrorIs(t, err, ErrDecodePrivateKey)
+				require.ErrorContains(t, err, "bytes after the")
+				assert.Nil(t, m)
+			})
+		}
+	}
+}
+
+// Any input either fails with ErrDecodePrivateKey or gives a maker of a
+// SEC1 key that has only its own fields, in order, and whose stored
+// public key, when there is one, is the maker's.
+func FuzzNewCorpAuthMaker(f *testing.F) {
+	for _, in := range [][]byte{
+		secKey, secKeyPKCS8, secKeyNoPublic, secKeyCompressed, secKeyExplicit, secKeyExplicitPKCS8,
+	} {
+		for block, rest := pem.Decode(in); block != nil; block, rest = pem.Decode(rest) {
+			f.Add(block.Bytes, block.Type == pkcs8PrivateKeyBlockType)
+		}
+	}
+	// The key of secKeyNoPublic with an empty stored public key.
+	block, _ := pem.Decode(secKeyNoPublic)
+	var seq asn1.RawValue
+	if _, err := asn1.Unmarshal(block.Bytes, &seq); err != nil {
+		f.Fatal(err)
+	}
+	body := append(bytes.Clone(seq.Bytes), 0xa1, 3, asn1.TagBitString, 1, 0)
+	f.Add(append([]byte{0x30, byte(len(body))}, body...), false)
+
+	f.Fuzz(func(t *testing.T, der []byte, pkcs8 bool) {
+		typ := ecPrivateKeyBlockType
+		if pkcs8 {
+			typ = pkcs8PrivateKeyBlockType
+		}
+		m, err := NewCorpAuthMaker(pemBlock(typ, der))
+		if err != nil {
+			require.ErrorIs(t, err, ErrDecodePrivateKey)
+			require.Nil(t, m)
+
+			return
+		}
+		if pkcs8 {
+			var k pkcs8PrivateKey
+			rest, err := asn1.Unmarshal(der, &k)
+			require.NoError(t, err)
+			require.Empty(t, rest)
+			der = k.PrivateKey
+		}
+		var seq asn1.RawValue
+		rest, err := asn1.Unmarshal(der, &seq)
+		require.NoError(t, err)
+		require.Empty(t, rest)
+		var tags []string
+		for rest = seq.Bytes; len(rest) > 0; {
+			var e asn1.RawValue
+			rest, err = asn1.Unmarshal(rest, &e)
+			require.NoError(t, err)
+			tags = append(tags, fmt.Sprintf("%d/%d", e.Class, e.Tag))
+			if e.Class == asn1.ClassContextSpecific && e.Tag == 1 {
+				var pub asn1.BitString
+				_, err := asn1.Unmarshal(e.Bytes, &pub)
+				require.NoError(t, err)
+				point, err := secp256k1.ParsePubKey(pub.Bytes)
+				require.NoError(t, err)
+				require.True(t, point.ToECDSA().Equal(&m.privateKey.PublicKey))
+			}
+		}
+		require.Contains(t, []string{"0/2 0/4", "0/2 0/4 2/0", "0/2 0/4 2/1", "0/2 0/4 2/0 2/1"}, strings.Join(tags, " "))
+	})
 }
