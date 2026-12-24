@@ -59,9 +59,9 @@ var ErrCallbackSignatureMismatch = errors.New("installment: callback signature m
 var ErrCallbackBadLength = errors.New("installment: callback signature has wrong length")
 
 // ErrEmptyOrderID is returned when an order ID argument, or OrderID in
-// [Client.ReturnOrder], is empty or only whitespace. That whitespace
-// counts as empty is the SDK's own rule: such an ID names no order.
-// Nothing is sent.
+// [Client.ReturnOrder] and in the guarantee letter calls, is empty or only
+// whitespace. That whitespace counts as empty is the SDK's own rule: such an
+// ID names no order. Nothing is sent.
 var ErrEmptyOrderID = errors.New("installment: order ID is empty")
 
 // ErrEmptyStoreReturnID is returned by [Client.ReturnOrder] when
@@ -117,8 +117,13 @@ var ErrInvalidStoreOrderID = errors.New("installment: invalid store_order_id")
 // Date is not a date in the form YYYY-MM-DD, Source is not
 // [SourceInternet] or [SourceStore], or PointID is longer than 50
 // characters (not bytes). A Number or a PointID of whitespace only is
-// refused too, the SDK's own rule. Nothing is sent. The error text names the
-// field, never its value.
+// refused too, the SDK's own rule.
+//
+// [Client.GuaranteeLetterPDF], [Client.GuaranteeLetterData] and
+// [Client.GuaranteeLetterDataV2] return it for an Invoice whose Number is
+// empty or only whitespace, and check nothing else of it.
+//
+// Nothing is sent. The error text names the field, never its value.
 var ErrInvalidInvoice = errors.New("installment: invalid invoice")
 
 // ErrInvalidPrograms is returned by [Client.CreateOrder] when

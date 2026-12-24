@@ -20,7 +20,7 @@ func TestClient_doesNotFollowRedirects(t *testing.T) {
 			return errOf(c.CreateOrder(context.Background(), minimumsOrder()))
 		},
 		"PDF": func(c *installment.Client) error {
-			return errOf(c.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{}))
+			return errOf(c.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "o"}))
 		},
 	}
 	for cname, withClient := range map[string]bool{"default client": false, "WithHTTPClient": true} {
