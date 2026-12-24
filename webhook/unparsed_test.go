@@ -150,42 +150,21 @@ func leakyBodies() []string {
 // end of the comment marker.
 var partialMarkers = []string{"98765", "45678", "7f3a"}
 
-// pointerAddress is a hexadecimal address as fmt prints a pointer, for
-// example "(*errors.errorString)(0xc000012345)" from %#v.
-var pointerAddress = regexp.MustCompile(`\b0x[0-9a-fA-F]+`)
-
-// hexOnly reports whether s is made of hexadecimal digits alone, so it
-// can be a piece of a pointer address.
-func hexOnly(s string) bool { return strings.Trim(s, "0123456789abcdefABCDEF") == "" }
-
 // leakedMarkers returns the markers found in text: whole, URL-escaped, or
 // (for partialMarkers) in part.
-//
-// A heap address changes from run to run, so a marker of hex digits alone
-// ("98765", "7f3a") can stand in one by chance, and it is not a value from
-// the body. Such a marker is searched with the addresses cut out. A marker
-// with any other character cannot be in an address and is searched in the
-// text as it is, so the cut never hides it.
 func leakedMarkers(text string) []string {
 	unescaped, err := url.QueryUnescape(text)
 	if err != nil {
 		unescaped = text
 	}
-	has := func(haystack, needle string) bool {
-		if hexOnly(needle) {
-			haystack = pointerAddress.ReplaceAllString(haystack, "0x")
-		}
-
-		return strings.Contains(haystack, needle)
-	}
 	var found []string
 	for _, m := range leakMarkers {
-		if has(text, m) || has(unescaped, m) || has(text, url.QueryEscape(m)) {
+		if strings.Contains(text, m) || strings.Contains(unescaped, m) || strings.Contains(text, url.QueryEscape(m)) {
 			found = append(found, m)
 		}
 	}
 	for _, m := range partialMarkers {
-		if has(unescaped, m) {
+		if strings.Contains(unescaped, m) {
 			found = append(found, m)
 		}
 	}
@@ -193,15 +172,40 @@ func leakedMarkers(text string) []string {
 	return found
 }
 
+// pointerAddress is the address of a typed pointer as %#v prints it inside
+// a value: "(*errors.errorString)(0xc000012345)". It starts at the ")(" that
+// ends the type, so a number written as 0x... anywhere else is not matched.
+var pointerAddress = regexp.MustCompile(`\)\(0x[0-9a-f]+\)`)
+
+// leakedMarkersInDump is leakedMarkers for the %#v output of an error, the
+// one output that prints pointer addresses. A heap address changes from run
+// to run, so a short marker made of hex digits ("98765", "7f3a") can stand
+// in one by chance, and it is not a value from the body. The addresses are
+// cut out once, before the search. No marker contains ")(0x", so the cut
+// never removes or joins part of a marker.
+func leakedMarkersInDump(dump string) []string {
+	return leakedMarkers(pointerAddress.ReplaceAllString(dump, ")(0x)"))
+}
+
 func assertNoMarker(t *testing.T, where, text string) {
 	t.Helper()
 	assert.Empty(t, leakedMarkers(text), "%s: %q", where, text)
 }
 
-// A pointer address in the output of %#v is hexadecimal, and a heap
-// address differs from run to run, so a marker made of hex digits can
+// assertNoMarkerInDump is assertNoMarker for a %#v output with addresses.
+func assertNoMarkerInDump(t *testing.T, where, dump string) {
+	t.Helper()
+	assert.Empty(t, leakedMarkersInDump(dump), "%s: %q", where, dump)
+}
+
+// hexOnly reports whether s is made of hexadecimal digits alone, so it can
+// be a piece of a pointer address.
+func hexOnly(s string) bool { return strings.Trim(s, "0123456789abcdefABCDEF") == "" }
+
+// A pointer address in the %#v output of an error is hexadecimal, and a
+// heap address differs from run to run, so a marker made of hex digits can
 // stand inside one by chance. That is not a value from the body.
-func TestLeakedMarkers_IgnoresAddresses(t *testing.T) {
+func TestLeakedMarkersInDump_IgnoresAddresses(t *testing.T) {
 	var hexMarkers []string
 	for _, m := range append(slices.Clone(leakMarkers), partialMarkers...) {
 		if hexOnly(m) {
@@ -214,39 +218,39 @@ func TestLeakedMarkers_IgnoresAddresses(t *testing.T) {
 			fmt.Sprintf("(*errors.errorString)(0xc0%s9)", m),
 			fmt.Sprintf("(*errors.errorString)(0x%s)", m),
 			fmt.Sprintf("&fmt.wrapError{msg:\"x\", err:(*json.UnmarshalTypeError)(0x5%s0)}", m),
+			fmt.Sprintf("&errors.joinError{errs:[]error{(*errors.errorString)(0x1%s), (*errors.errorString)(0x2%s)}}", m, m),
 		} {
-			assert.Empty(t, leakedMarkers(text), text)
+			assert.Empty(t, leakedMarkersInDump(text), text)
 		}
 	}
-	assert.Empty(t, leakedMarkers(`err:(*errors.errorString)(0xc00007f3a1b0)`), "an address with 7f3a in it")
+	assert.Empty(t, leakedMarkersInDump(`err:(*errors.errorString)(0xc00007f3a1b0)`), "an address with 7f3a in it")
 }
 
-// What the address rule leaves out must not hide a value: the same
-// markers outside an address, escaped, or next to one are still found.
+// The cut must not hide a value. The same markers outside an address,
+// escaped, next to one, or after a bare 0x are still found, by the search
+// of a dump as well as by the one that never cuts.
 func TestLeakedMarkers_FindsValues(t *testing.T) {
 	const address = "(*errors.errorString)(0xc000123456)"
 	all := append(slices.Clone(leakMarkers), partialMarkers...)
 	for _, m := range all {
 		for name, text := range map[string]string{
-			"alone":        m,
-			"in text":      "reason: " + m + " here",
-			"after addr":   address + " " + m,
-			"before addr":  m + " " + address,
-			"url escaped":  "reason=" + url.QueryEscape(m),
-			"after 0x":     "0x" + m,
-			"between addr": address + m + address,
+			"alone":         m,
+			"in text":       "reason: " + m + " here",
+			"after addr":    address + " " + m,
+			"before addr":   m + " " + address,
+			"between addr":  address + m + address,
+			"url escaped":   "reason=" + url.QueryEscape(m),
+			"after 0x":      "0x" + m,
+			"in parens":     "(0x" + m + ")",
+			"after addr 0x": address + "0x" + m,
+			"word, parens":  "word(0x" + m + ")",
 		} {
-			if hexOnly(m) && (name == "after 0x" || name == "between addr") {
-				// Indistinguishable from an address.
-				continue
-			}
 			assert.Contains(t, leakedMarkers(text), m, "%s: %q", name, text)
+			assert.Contains(t, leakedMarkersInDump(text), m, "%s, dump: %q", name, text)
 		}
 	}
-	// An address does not hide a marker that cannot be part of one, even
-	// when a hex digit run before it would read as part of the address.
-	assert.Contains(t, leakedMarkers("0xc000"+leakMarkers[0]), leakMarkers[0])
-	assert.Contains(t, leakedMarkers("0x"+leakMarkers[5]), leakMarkers[5])
+	// Only a dump is cut: the plain search finds a marker even in an address.
+	assert.Contains(t, leakedMarkers("(*errors.errorString)(0x987654321)"), "987654321")
 }
 
 func TestUnparsed_NoValueFromTheBody(t *testing.T) {
@@ -291,7 +295,7 @@ func TestUnparsed_NoValueFromTheBody(t *testing.T) {
 	require.NotEmpty(t, errs)
 	for _, err := range errs {
 		assertNoMarker(t, "OnError", err.Error())
-		assertNoMarker(t, "OnError %+v", fmt.Sprintf("%+v %#v", err, err))
+		assertNoMarkerInDump(t, "OnError %+v", fmt.Sprintf("%+v %#v", err, err))
 	}
 }
 
