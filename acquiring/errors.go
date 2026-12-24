@@ -159,8 +159,9 @@ func isTypeMismatch(err error) bool {
 //	}
 //
 // When the underlying body has no parseable errCode (an empty body,
-// HTML, or the personal-style errorDescription), ok is still true —
-// Code/Text are simply empty and StatusCode carries the signal.
+// HTML, or the personal-style errorDescription), ok is still true: Code
+// is empty and StatusCode carries the signal. Text is then the
+// errorDescription if the body has one, otherwise empty.
 //
 // A field of an unexpected type does not cost the caller the other one:
 // a number errCode is kept as the text it was written with, and an
@@ -179,9 +180,8 @@ func AsAPIError(err error) (*APIError, bool) {
 		out.Code = ErrCode(body.ErrCode)
 		out.Text = body.ErrText
 	}
-	// The base parser may already have lifted errText into
-	// ErrorDescription for personal-shaped bodies; fall back to it so
-	// Text is populated either way.
+	// A body with errorDescription instead of errText: use it as the
+	// text.
 	if out.Text == "" {
 		out.Text = base.ErrorDescription
 	}

@@ -264,3 +264,25 @@ func TestAsAPIError_sharedErrorCode(t *testing.T) {
 		}
 	}
 }
+
+// A body with errorDescription instead of errText gives it as the text, with
+// or without a code.
+func TestAsAPIError_descriptionAsText(t *testing.T) {
+	for body, code := range map[string]acquiring.ErrCode{
+		`{"errCode":"NOT_FOUND","errorDescription":"d"}`: acquiring.CodeNotFound,
+		`{"errorDescription":"d"}`:                       "",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(body))
+		}))
+		c := acquiring.New("token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+		_, err := c.MerchantDetails(context.Background())
+		_ = c.Close()
+		srv.Close()
+		e, ok := acquiring.AsAPIError(err)
+		require.True(t, ok)
+		assert.Equal(t, code, e.Code, body)
+		assert.Equal(t, "d", e.Text, body)
+	}
+}

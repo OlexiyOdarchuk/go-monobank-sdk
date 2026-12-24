@@ -375,9 +375,13 @@
   relay з `personal.Client` (`BAD_FILTER`, `OUT_OF_SCOPE`) можна розрізнити за `ErrorCode`, не
   розбираючи `Body`. Число й тут лишається текстом, яким його записано, а `null`, об'єкт, масив і
   булеве значення коду не дають. `errText` у `ErrorDescription` не копіюється, тож текст `Error()`
-  не змінився. Для помилок acquiring `ErrorCode` раніше був порожнім, тепер заповнений; результат
-  `acquiring.AsAPIError` той самий. Помилка `relay.AdoptExisting` тепер містить і код з `errCode`,
-  якщо він має вигляд коду, як і код з `errorCode`.
+  не змінився. Для помилок acquiring `ErrorCode` раніше був порожнім, тепер заповнений, тож
+  непорожній `ErrorCode` більше не означає, що помилка прийшла від corp-api; результат
+  `acquiring.AsAPIError` той самий. `monobanktest.ErrorWithCode` надсилає `errCode` разом з
+  `errorDescription`, тож через спільний клієнт теж дає `ErrorCode`: тест, що очікував порожнє
+  поле, треба оновити. Помилка `relay.AdoptExisting` тепер містить і код з `errCode`, якщо він
+  має вигляд коду, як і код з `errorCode`.
+
 - **Безпечні для повтору запити типово повторюються (#382).** Відповідь 429 або 5xx на
   `GET`, `HEAD`, `PUT`, `DELETE` чи `OPTIONS`, а також на `POST` і `PATCH` із заголовком
   `Idempotency-Key`, клієнт тепер повторює сам: 3 спроби разом із першою, базова пауза 500

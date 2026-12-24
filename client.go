@@ -112,7 +112,8 @@ type APIError struct {
 	// examples show strings; acquiring and a relay (package
 	// webhook/relay) send errCode. In either field a number is kept as
 	// the text it was written with, and an empty string or a value of any
-	// other type gives no code. Neither affects ErrorDescription.
+	// other type gives no code. Neither affects ErrorDescription. The
+	// value is kept exactly as sent and is not checked for form or length.
 	ErrorCode string
 	// Body is the response body, at most its first 64 KiB: a proxy or
 	// a captive portal in front of the API can answer with a page of

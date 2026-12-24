@@ -122,6 +122,9 @@ func TestParseErrorBody_errCode(t *testing.T) {
 		{"errorCode null", `{"errorCode":null,"errCode":"B"}`, "", "B"},
 		{"errorCode an object", `{"errorCode":{"id":1},"errCode":"B"}`, "", "B"},
 		{"errorCode cleared by its last value", `{"errorCode":"A","errCode":"B","errorCode":null}`, "", "B"},
+		{"errorCode blank", `{"errorCode":" ","errCode":"B"}`, "", " "},
+		{"name in upper case", `{"ERRCODE":"a"}`, "", "a"},
+		{"name in lower case", `{"errcode":"a"}`, "", "a"},
 		{"both of another type", `{"errorCode":[],"errCode":false,"errorDescription":"bad"}`, "bad", ""},
 	}
 	for _, tc := range tests {
