@@ -761,7 +761,7 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - **Секрети.** `auth.Personal`, `auth.CorpAuthMaker`,
   `business.TokenAuth`, `business.WebhookHandlerOptions` (підписні секрети),
   `business.TokenCredentials`, `business.TokenHandlerOptions`,
-  `acquiring.TokenAuth`, `*installment.Client`,
+  `acquiring.TokenAuth`, `installment.Client` (значення й вказівник),
   `openbanking.MTLSConfig`: у slog і в `fmt` з будь-яким дієсловом
   (`%v`, `%+v`, `%#v`, `%s`…). `json.Marshal` дає `{"Token":"***"}` для
   обох `TokenAuth`, маскує обидва поля `business.TokenCredentials`, а для
@@ -807,6 +807,10 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - `fmt` не викликає методів у неекспортованих полях. DTO в
   неекспортованому полі вашої структури друкується як є. Токени й
   ключі SDK зберігає так, що їх не видно й там.
+- Решта клієнтів (`personal`, `corporate`, `business`, `acquiring`,
+  `openbanking`, `bank`, `jar` і сам `monobank.Client`) не мають
+  `LogValue`: при друку токена й ключа не видно, а базова адреса може
+  друкуватися як є (`jar` — з будь-яким дієсловом, решта — з `%s` і `%q`).
 - `%p` і `%w` зі значенням, яке не є помилкою, `fmt` обробляє сам, без
   `Format`, тож маска не діє. Це стосується всіх типів SDK.
 - Маскування працює для `fmt` і slog. Інструменти, що читають поля

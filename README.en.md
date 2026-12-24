@@ -778,7 +778,7 @@ What is covered:
 - **Secrets.** `auth.Personal`, `auth.CorpAuthMaker`,
   `business.TokenAuth`, `business.WebhookHandlerOptions` (the signing
   secrets), `business.TokenCredentials`, `business.TokenHandlerOptions`,
-  `acquiring.TokenAuth`, `*installment.Client`,
+  `acquiring.TokenAuth`, `installment.Client` (a value and a pointer),
   `openbanking.MTLSConfig`: in slog and in `fmt` with any verb (`%v`,
   `%+v`, `%#v`, `%s`…). `json.Marshal` gives `{"Token":"***"}` for both
   `TokenAuth` types, masks both fields of `business.TokenCredentials` and
@@ -827,6 +827,10 @@ What the mask does not do:
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
   and keys so that they do not show there either.
+- The other clients (`personal`, `corporate`, `business`, `acquiring`,
+  `openbanking`, `bank`, `jar` and `monobank.Client` itself) have no
+  `LogValue`: printed, they do not show the token or key, but the base URL
+  may print as it is (`jar` with any verb, the others with `%s` and `%q`).
 - `fmt` handles `%p`, and `%w` with a value that is not an error, by
   itself, without calling `Format`, so the mask does not apply. This is
   the same for every type of the SDK.
