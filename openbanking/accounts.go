@@ -93,9 +93,10 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 // consent must grant [AccessTransactions] on that account.
 //
 // opts.BookingStatus is mandatory and is sent as given. Settled entries
-// come in Transactions.Booked, the others in Transactions.Pending. A date
-// of an entry that does not parse is left zero, and the page is still
-// returned.
+// come in Transactions.Booked. Pending ones are read from the list the
+// Berlin Group standard names, which the bank does not document: see
+// [AccountReport.Pending]. A date of an entry that does not parse is left
+// zero, and the page is still returned.
 //
 // Paging is cursor-based: when Transactions.Links.Next is set, pull its
 // pageId query parameter (see [NextPageID]) into opts.PageID and repeat

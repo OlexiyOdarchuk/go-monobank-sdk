@@ -522,9 +522,10 @@ type AccountReportLinks struct {
 type AccountReport struct {
 	// Booked holds the settled entries.
 	Booked TransactionList `json:"booked,omitempty"`
-	// Pending holds the entries that are not settled yet. The spec's
-	// schema lists only booked and _links, although bookingStatus takes
-	// "pending" and "both"; the name is that of the parameter's value.
+	// Pending holds the entries that are not settled yet. This is where
+	// the Berlin Group standard puts them. The bank's documentation does
+	// not name the list, although bookingStatus takes "pending" and
+	// "both", so an empty one does not prove that there are none.
 	Pending TransactionList    `json:"pending,omitempty"`
 	Links   AccountReportLinks `json:"_links,omitzero"`
 }

@@ -191,7 +191,9 @@ func TestTransaction_decodeIntoAFilledValue(t *testing.T) {
 // The type itself refuses a malformed date, so Consent.ValidTo does too: an
 // empty end of a consent would read as one that has none.
 func TestConsent_badValidToIsStillAnError(t *testing.T) {
-	cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"consentStatus":"valid","validTo":"31.12.2024"}`))
-	_, err := cli.Consent(t.Context(), "c1")
-	require.Error(t, err)
+	for _, bad := range []string{`"31.12.2024"`, `"2024-02-30"`, `20241231`} {
+		cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"consentStatus":"valid","validTo":`+bad+`}`))
+		_, err := cli.Consent(t.Context(), "c1")
+		assert.ErrorContains(t, err, "decode response", bad)
+	}
 }
