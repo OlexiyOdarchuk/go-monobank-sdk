@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -70,6 +71,7 @@ func validConsent() *CreateConsentRequest {
 	return &CreateConsentRequest{
 		Access:          AccountAccess{Cards: rights(), Payments: rights(), Savings: rights(), Loans: rights()},
 		ConsentType:     ConsentDetailed,
+		ValidTo:         NewDate(time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC)),
 		FrequencyPerDay: 4,
 	}
 }
@@ -319,6 +321,11 @@ func TestCheckRedirectURI_absolute(t *testing.T) {
 		"https://example.com/%41%4a%4A?a=%0a#%0A", "myapp:a%20b", "https://example.com/?a=%aF%Fa",
 		"https://example.com/%D0%BE%D0%BF%D0%BB%D0%B0%D1%82%D0%B0", "https://xn--80aa.example/",
 		"localhost:8080/cb", // localhost is read as the scheme
+		"https://[::1]:8080/x", "https://user@[2001:db8::1]/x", "https://[2001:db8::1]", "myapp://[::1]/x",
+		"https://user:p%40ss@example.com/x", "https://example.com/a@b@c", "https://example.com/?a=@@", "https://example.com#@@",
+		"https://example.com/!$&'()*+,;=:@-._~", "myapp:a@b@c", "myapp://a@b@c/", "myapp://a@b@[::1]/x", "myapp://e%2Ecom/",
+		"ws:done", "wss:///done", "ftp://a@b@c/", "wss://example.com/socket",
+		"javascript:alert(1)", "file:///tmp/done", "data:text/plain,done",
 	}
 	for _, uri := range accepted {
 		assert.NoError(t, checkRedirectURI(uri), "%q", uri)
@@ -341,9 +348,90 @@ func TestCheckRedirectURI_absolute(t *testing.T) {
 		"https://example.com:65536/cb", "https://example.com:99999", "https://[::1]:65536/cb",
 		"https://example.com:99999999999999999999/cb", "http://example.com:65536/cb", "myapp://host:65536/cb",
 		"https://example.com/%zz", "https://example.com:port/", "https://[::1/",
+		"https://%D0%BE.example/", "https://user@e%2Ecom:443/", "https://example.com:%34/", "my%41app:done",
 	}
 	for _, uri := range refused {
 		assert.ErrorIs(t, checkRedirectURI(uri), ErrInvalidRequest, "%q", uri)
+	}
+}
+
+// What the error says of each rule, in the order the rules are checked. The
+// Rust SDK checks them in the same order.
+const (
+	redirectASCII     = "must be ASCII: percent-encode other characters of the path and the query, and write the host in punycode"
+	redirectControl   = "must not have spaces or control characters"
+	redirectForbidden = "must not have a character RFC 3986 does not allow: \" < > ^ ` { | }"
+	redirectBrackets  = "must not have [ or ] except around an IPv6 address as the host"
+	redirectBackslash = "must not have a backslash"
+	redirectAbsolute  = "must be an absolute URI, with a valid host if it has one and a port up to 65535"
+	redirectEscape    = "must have two hex digits after every %"
+	redirectAt        = "must not have more than one @ before the path (http and https)"
+	redirectHost      = "must have // and a host after the scheme (http and https)"
+	redirectHostPct   = "must not have a percent escape in the host (http and https)"
+)
+
+func TestCheckRedirectURI_firstRule(t *testing.T) {
+	tests := map[string][]string{
+		redirectASCII: {
+			"https://e.com/é", "é", "https://e.com/\xff", "https://e.com/\u0080", " é", "\té<", "https://e.com/é|[\\%zz",
+		},
+		redirectControl: {
+			" ", "https://e.com/a b", "https://e.com/\x7f", "https://e.com/\x00", "https://e.com/ <", "a b[", "https://e.com/ \\",
+		},
+		redirectForbidden: {
+			`https://e.com/a"b`, "https://e.com/a<b", "https://e.com/a>b", "https://e.com/a^b", "https://e.com/a`b",
+			"https://e.com/a{b", "https://e.com/a|b", "https://e.com/a}b", "https://e.com/a|b{c}",
+			"https://e.com/?a=<", "https://e.com/#|", "https://a|b.com/", "https://a^b@e.com/", "myapp:a|b", "myapp://{x}", "ws:|",
+			"|", "https://e.com/|[", `https://e.com/|\`,
+		},
+		redirectBrackets: {
+			"https://e.com/a[1]", "https://e.com/?q=]", "https://e.com/#[", "https://[::1]]/x", "https://[[::1]/x", "https://[::1", "https://[::1/x]",
+			"https://e.com[::1]/", "https://e[::1]/", "https://[::1]/[x]", "https://[::1]/]", "https://a[b]@e.com/", "https://[::1]@e.com/",
+			"https://]::1[/", "https:[::1]", "https:/[::1]/", "[::1]", "//[::1]/x", "myapp:[x]", "myapp:/[::1]", "https://e.com/?//[::1]",
+			`https://e.com/[\`,
+		},
+		redirectBackslash: {
+			`\`, `https:\\e.com`, `https://e.com\@other.example/`, `myapp:a\b`, `https://e.com/\%zz`, `https://e.com:99999/\`,
+		},
+		redirectAbsolute: {
+			"done", "/done", "//e.com/x", "?a=1", "#a", ":", "://e.com", "1app:x", "e.com/%zz", "/%zz", "my%41app:done",
+			"https://e.com:65536/", "https://e.com:port/%zz", "https://e.com:%34/", "myapp://h:65536/", "https://a@b@c:65536/", "https://[x]/",
+			"https://[1.2.3.4]/", "https://[]/", "https://[::1]x/", "https://[::1]:65536/",
+		},
+		redirectEscape: {
+			"https://e.com/%zz", "https://e.com/%", "https://e.com/%4", "https://e.com/?%", "https://e.com/#%g1", "myapp:%zz", "myapp://h/%zz",
+			"https://%zz/", "https://a@b@c/%zz", "https:///%zz", "https:%zz", "https://e%2Ecom/%", "https://%zz@e.com/",
+		},
+		redirectAt: {
+			"https://a@b@c/", "http://a@b@e.com/done", "HTTPS://a@b@c", "https://a@@c/", "https://a@b@c@d?x", "https://a@b@/", "https://@@/", "https://a@b@e%2Ecom/",
+		},
+		redirectHost: {
+			"https://", "https:", "https:e.com", "https:/e.com", "https:///e.com", "http:///done", "HTTP:e.com", "https://:443/x", "https://user@/x",
+			"https://user@:443/x", "https://?a@b@c", "https:a@b@c", "https:%41",
+		},
+		redirectHostPct: {
+			"https://e%2Ecom/", "https://user@e%2Ecom:443/", "https://%D0%BE.example/", "https://e.com%2F/", "HTTP://%41",
+		},
+	}
+	for rule, uris := range tests {
+		for _, uri := range uris {
+			assert.EqualError(t, checkRedirectURI(uri), "openbanking: invalid request: TPP-Redirect-URI "+rule, "%q", uri)
+		}
+	}
+}
+
+// Each character RFC 3986 allows nowhere, at each place of an address, and
+// the brackets, which it allows only around the address of the host.
+func TestCheckRedirectURI_forbiddenEverywhere(t *testing.T) {
+	for _, c := range "\"<>^`{|}[]\\" {
+		for _, place := range [][2]string{
+			{"", "https://e.com/"}, {"ht", "tps://e.com/"}, {"https:", "//e.com/"}, {"https://u", "ser@e.com/"}, {"https://e", ".com/"},
+			{"https://e.com:4", "43/"}, {"https://e.com/a", "b"}, {"https://e.com/?a", "b"}, {"https://e.com/#a", "b"}, {"https://e.com/", ""},
+			{"myapp:a", "b"}, {"myapp://a", "b/"}, {"wss://e.com/a", ""}, {"", ""},
+		} {
+			uri := place[0] + string(c) + place[1]
+			assert.ErrorIs(t, checkRedirectURI(uri), ErrInvalidRequest, "%q", uri)
+		}
 	}
 }
 
@@ -540,6 +628,9 @@ var (
 	validEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 	webScheme   = regexp.MustCompile(`^(?i:https?):`)
 	webHost     = regexp.MustCompile(`^(?i:https?)://[^/?#]`)
+	bracketHost = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@]*@)*)\[[^][]*\]`)
+
+	webBadAuthority = regexp.MustCompile(`^(?i:https?)://(?:[^/?#@]*@[^/?#@]*@|(?:[^/?#@]*@)?[^/?#@]*%[^/?#@]*(?:[/?#]|$))`)
 )
 
 func FuzzCheckRedirectURI(f *testing.F) {
@@ -548,18 +639,23 @@ func FuzzCheckRedirectURI(f *testing.F) {
 		"https://example.com/#a\nb", "https://example.com/\x7f", "https://", "https:///x", "https:x",
 		"myapp:done", "com.example.app:/oauth2redirect", "https://example.com/?a=%zz", "myapp:%2",
 		"myapp://callback", "//example.com", "/done", "https://example.com/%zz", "https://[::1]:8443/",
+		"https://a@b@c/", "https://user@[2001:db8::1]/x", "https://e.com/a|b{c}", "https://e.com/a[1]", "https://e%2Ecom/", "wss:///x",
 	} {
 		f.Add(uri)
 	}
-	const refusal = "openbanking: invalid request: TPP-Redirect-URI must be an absolute URI (for http and https with a host, a port up to 65535), " +
-		"in ASCII, without spaces, control characters, backslashes and bad percent escapes; " +
-		"percent-encode other characters of the path and write the host in punycode"
+	refusals := map[string]bool{}
+	for _, rule := range []string{
+		redirectASCII, redirectControl, redirectForbidden, redirectBrackets, redirectBackslash,
+		redirectAbsolute, redirectEscape, redirectAt, redirectHost, redirectHostPct,
+	} {
+		refusals["openbanking: invalid request: TPP-Redirect-URI "+rule] = true
+	}
 
 	f.Fuzz(func(t *testing.T, uri string) {
 		err := checkRedirectURI(uri)
 		if err != nil {
-			// Property: the text is fixed, so it never holds the address.
-			if err.Error() != refusal {
+			// Property: the texts are fixed, so they never hold the address.
+			if !refusals[err.Error()] {
 				t.Fatalf("%q: %v", uri, err)
 			}
 			if uri == "" || plainHTTP.MatchString(uri) {
@@ -584,10 +680,20 @@ func FuzzCheckRedirectURI(f *testing.F) {
 		if webScheme.MatchString(uri) && !webHost.MatchString(uri) {
 			t.Fatalf("%q is accepted without a host", uri)
 		}
+		// Property: every byte is one RFC 3986 allows somewhere.
 		for i := range len(uri) {
-			if uri[i] <= ' ' || uri[i] >= 0x7f || uri[i] == '\\' {
+			if uri[i] <= ' ' || uri[i] >= 0x7f || strings.IndexByte("\"<>^`{|}\\", uri[i]) >= 0 {
 				t.Fatalf("%q is accepted with byte %#x", uri, uri[i])
 			}
+		}
+		// Property: brackets stand only around the host.
+		if strings.ContainsAny(bracketHost.ReplaceAllString(uri, "$1"), "[]") {
+			t.Fatalf("%q is accepted with a bracket outside the host", uri)
+		}
+		// Property: the authority of http and https has one @ at most and no
+		// percent escape in the host.
+		if webBadAuthority.MatchString(uri) {
+			t.Fatalf("%q is accepted with that authority", uri)
 		}
 	})
 }

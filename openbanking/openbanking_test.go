@@ -95,10 +95,10 @@ func TestContextWithRequestID_overridesGeneratedID(t *testing.T) {
 }
 
 func TestRequestIDAuth_customGenerator(t *testing.T) {
-	a := RequestIDAuth{NewRequestID: func() string { return "fixed" }}
+	a := RequestIDAuth{NewRequestID: func() string { return "99391c7e-ad88-49ec-a2ad-99ddcb1f7721" }}
 	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 	require.NoError(t, a.SetAuth(req))
-	assert.Equal(t, "fixed", req.Header.Get(HeaderRequestID))
+	assert.Equal(t, "99391c7e-ad88-49ec-a2ad-99ddcb1f7721", req.Header.Get(HeaderRequestID))
 
 	// A nil request is a no-op, and LogValue stays terse.
 	require.NoError(t, a.SetAuth(nil))
@@ -362,13 +362,13 @@ func TestCreatePayment(t *testing.T) {
 
 	in := &CreatePaymentRequest{
 		InstructedAmount: Amount{Currency: "UAH", Value: "100.02"},
-		CreditorAccount:  PaymentAccountReference{IBAN: "UA17", Currency: "UAH"},
+		CreditorAccount:  PaymentAccountReference{IBAN: "UA173220010000026002700000121", Currency: "UAH"},
 		Creditor: Creditor{
 			Name:           "ТОВ Ромашка",
 			CreditorID:     "12345678",
 			CreditorIDType: CreditorUSRC,
 		},
-		DebtorAccount:                     PaymentAccountReference{IBAN: "UA41", Currency: "UAH"},
+		DebtorAccount:                     PaymentAccountReference{IBAN: "UA413220010000026206347644036", Currency: "UAH"},
 		RemittanceInformationUnstructured: []string{"Оплата за послуги згідно рахунку 314415"},
 	}
 	out, err := cli.CreatePayment(context.Background(), CreditTransfers, in, testConsentOptions())

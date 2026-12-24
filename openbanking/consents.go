@@ -97,11 +97,21 @@ type ConsentStatusResponse struct {
 // PSU.ID/IDType for a natural person or sole proprietor, and through
 // PSU.CorporateID/CorporateIDType for a legal entity.
 //
-// Refused with [ErrInvalidRequest], nothing sent: an account currency
-// that is neither empty nor three capital letters, an
-// [InitiationOptions.TPPRedirectURI] that is not an absolute URI, and a
-// [PSU].IPAddress that is not IPv4. The other fields of the body are
-// left to the bank.
+// Refused with [ErrInvalidRequest], nothing sent:
+//   - an account currency that is neither empty nor three capital letters,
+//     and an IBAN that is not empty and does not match
+//     [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, so one with spaces too;
+//   - Rights that are nil or have a value other than the [AccessRight]
+//     constants;
+//   - a ConsentType other than [ConsentDetailed] and a ValidTo that is not
+//     set;
+//   - an [InitiationOptions.TPPRedirectURI] that is not an absolute URI, and
+//     a [PSU] with an address that is not IPv4 or an identifier that is not
+//     an IBAN.
+//
+// What the spec does not limit is left to the bank: an Access without
+// accounts, an account without an IBAN, an empty Rights that is not nil,
+// and FrequencyPerDay.
 func (c *Client) CreateConsent(
 	ctx context.Context, in *CreateConsentRequest, opts InitiationOptions,
 ) (*CreateConsentResponse, error) {
@@ -114,14 +124,10 @@ func (c *Client) CreateConsent(
 	if err := in.check(); err != nil {
 		return nil, err
 	}
-	if err := checkRedirectURI(opts.TPPRedirectURI); err != nil {
-		return nil, err
-	}
-	psuIP, err := psuIPv4(opts.PSU.IPAddress)
+	opts, err := opts.check()
 	if err != nil {
 		return nil, err
 	}
-	opts.PSU.IPAddress = psuIP
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)

@@ -75,7 +75,7 @@ func TestRequestIDAuth_stableAcrossRetries(t *testing.T) {
 			gen := func() string {
 				generated++
 
-				return "id-" + strconv.Itoa(generated)
+				return "99391c7e-ad88-49ec-a2ad-99ddcb1f772" + strconv.Itoa(generated)
 			}
 			cli := New(
 				monobank.WithBaseURL(srv.URL),
@@ -88,7 +88,7 @@ func TestRequestIDAuth_stableAcrossRetries(t *testing.T) {
 			defer func() { _ = cli.Close() }()
 
 			require.NoError(t, tc.call(context.Background(), cli))
-			assert.Equal(t, []string{"id-1", "id-1"}, ids)
+			assert.Equal(t, []string{"99391c7e-ad88-49ec-a2ad-99ddcb1f7721", "99391c7e-ad88-49ec-a2ad-99ddcb1f7721"}, ids)
 			assert.Equal(t, 1, generated)
 		})
 	}
