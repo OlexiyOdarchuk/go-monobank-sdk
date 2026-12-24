@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -236,14 +237,22 @@ type APIError struct {
 	TraceID    string
 }
 
-// Error implements error.
+// Error implements error. It holds the status, Message and TraceID.
+//
+// Message and TraceID are printed so that they stay on one line and
+// readable in logs: control characters, the line and paragraph separators
+// U+2028 and U+2029 and characters that are not drawn (zero-width ones,
+// bidirectional controls) are written as \n, \r, \t or \u{202e}, and a
+// backslash as \\; other text, Ukrainian included, is printed as it is.
+// Each is cut to its first 512 characters, with an ellipsis. The fields
+// are neither escaped nor cut to this limit.
 func (e *APIError) Error() string {
 	msg := fmt.Sprintf("installment: %d", e.StatusCode)
 	if e.Message != "" {
-		msg += ": " + e.Message
+		msg += ": " + banktext.Line(e.Message)
 	}
 	if e.TraceID != "" {
-		msg += " (trace=" + e.TraceID + ")"
+		msg += " (trace=" + banktext.Line(e.TraceID) + ")"
 	}
 
 	return msg

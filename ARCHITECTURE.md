@@ -220,10 +220,11 @@ wait between their own requests, because the bank allows one statement call a mi
   `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`;
   `errText` is not copied to `ErrorDescription`, so `Error()` shows that body with both.
   What the bank sent is escaped in the text of the error (`internal/banktext`, the set and
-  the form of monobank-rs), so that the text stays on one line and readable in logs; a
+  the form agreed with monobank-rs), so that the text stays on one line and readable in logs; a
   description is cut there to 512 characters and a body to 256 bytes. The fields are not
   escaped, and the text fields and `Body` are not cut to these limits. `acquiring.APIError`
-  and `jar.APIError` do the same with their code and text.
+  and `jar.APIError` do the same with their code and text, and `installment.APIError` with
+  its message and trace id, each cut in the text to 512 characters.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types. The codes of `acquiring` and `jar` have the same limit of
   512 characters. In both a rate limit (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
