@@ -246,15 +246,17 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrInvalidProductName`), the minimums of `count` and `sum` (`ErrBelowMinimum`) and the
   int32 of `count` (`ErrInvalidProductCount`). An order is checked against its schemas too:
   `store_order_id` is free-form with 1 to 64 characters (`ErrInvalidStoreOrderID`),
-  `client_phone` is `+` and digits, `total_sum` is at least 1 UAH, the invoice has a number,
+  `client_phone` is `+` and 1 to 15 digits, `total_sum` is at least 1 UAH, the invoice has a number,
   a real `YYYY-MM-DD` date, one of the two sources and a `point_id` of at most 50 characters
   (`ErrInvalidInvoice`), `available_programs` has one item with parts from 3 to 25
-  (`ErrInvalidPrograms`), and `edrpou_code` has only digits (`ErrInvalidEDRPOUCode`). Fields
-  without a stated limit (`seller_phone`, `nds`, `ext_initial_sum`, `result_callback`) are
-  left to the bank.
-  Refusing the nil UUID and text of whitespace only in the fields of a QR cart, and a product
-  name of whitespace only, is the SDK's own rule; the other texts of an order may be
-  whitespace only. The checks run in a fixed order, which the godoc states, and the first
+  (`ErrInvalidPrograms`), and `edrpou_code` has only digits (`ErrInvalidEDRPOUCode`).
+  Some rules are the SDK's own, for values that cannot be right, and the godoc says so:
+  refusing the nil UUID of a QR cart; text of whitespace only in the fields of a QR cart, a
+  product name, and the `store_order_id`, invoice number and `point_id` of an order; a phone
+  of more than 15 digits (ITU-T E.164), in the client checks too; a `seller_phone` that is not
+  of the form of `client_phone` (`ErrInvalidPhone`); a negative `nds` or `ext_initial_sum`
+  of an order (`ErrBelowMinimum`). The other fields without a stated limit
+  (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks run in a fixed order, which the godoc states, and the first
   fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
   (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and

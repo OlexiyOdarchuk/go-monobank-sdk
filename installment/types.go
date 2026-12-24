@@ -76,8 +76,8 @@ const (
 
 // CreateOrderRequest is the body of POST /api/order/create.
 //
-// [Client.CreateOrder] checks the limits that the spec states before it
-// sends the request; its godoc lists them.
+// [Client.CreateOrder] checks the limits that the spec states, and a few
+// of its own, before it sends the request; its godoc lists them.
 type CreateOrderRequest struct {
 	StoreOrderID                 string                        `json:"store_order_id"`
 	ClientPhone                  string                        `json:"client_phone"`
@@ -150,8 +150,11 @@ type CancelQRCartRequest struct {
 // omitted by encoding/json even with omitempty, which would send a
 // spurious "0.00" for VAT / initial-sum the caller never provided.
 type CreateAdditionalParams struct {
-	SellerPhone   string `json:"seller_phone,omitempty"`
-	NDS           *Money `json:"nds,omitempty"`
+	// SellerPhone is + and 1 to 15 digits, or empty.
+	SellerPhone string `json:"seller_phone,omitempty"`
+	// NDS is 0 or more.
+	NDS *Money `json:"nds,omitempty"`
+	// ExtInitialSum is 0 or more.
 	ExtInitialSum *Money `json:"ext_initial_sum,omitempty"`
 }
 

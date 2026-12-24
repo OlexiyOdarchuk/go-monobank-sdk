@@ -391,6 +391,24 @@
   `ErrInvalidPrograms`, `ErrInvalidProductCount`, `ErrInvalidEDRPOUCode`; інтерфейс `API` не
   змінився.
 
+- **Увага: `installment` відхиляє ще кілька значень замовлення, які не можуть бути правильними (#474).**
+  Специфікація їх не обмежує, це власні правила SDK. Запит не надсилається; помилка називає
+  поле, а не значення. Раніше такі запити йшли до банку. Нових експортованих імен немає. Що
+  перевіряє `CreateOrder` і як виправити відхилений виклик:
+  - `StoreOrderID` і `Invoice.Number` не складаються з самих пробільних символів
+    (`ErrInvalidStoreOrderID`, `ErrInvalidInvoice`): передайте справжній номер, свій для
+    кожного замовлення й рахунку;
+  - `Invoice.PointID` не з самих пробільних символів (`ErrInvalidInvoice`): вкажіть точку або
+    залиште поле порожнім, тоді воно не надсилається;
+  - `ClientPhone` — `+` і від 1 до 15 цифр, найбільше для міжнародного номера (ITU-T E.164):
+    `ErrInvalidPhone`. Те саме правило мають `ValidateClient` і `ValidateClientLegacy`;
+  - `AdditionalParams.SellerPhone` — у тій самій формі (`+380501234568`, без пробілів і
+    дужок) або порожній: `ErrInvalidPhone`;
+  - `AdditionalParams.NDS` і `AdditionalParams.ExtInitialSum` не від'ємні: `ErrBelowMinimum`.
+    Нуль надсилається; якщо суми немає, залиште `nil`.
+
+  `AdditionalParams` перевіряється після товарів і до `FinancialCompanyMerchantInfo`.
+
 - **Увага: `webhook.NewHandler` відхиляє relay, у якого `MaxPullBytes` менше за `MaxBodyBytes` обробника (#461).**
   Повертається `relay.ErrInvalidAPIOptions`. Без явного `relay.APIOptions.MaxPullBytes`
   межа становить 64 МіБ, тож обробник із `MaxBodyBytes` понад 64 МіБ і relay з `Options.API`,
