@@ -73,6 +73,12 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 // [ErrTestMode]. A zero or negative Amount returns [ErrInvalidAmount]
 // and nothing is sent.
 //
+// The limits that the spec states are checked after those three errors, and
+// the first fault gives the error, in this order: [ErrDestinationTooLong],
+// [ErrCommentTooLong], [ErrTooManyMetadata], [ErrInvalidDiscount], as for
+// [Client.CreateInvoice]. RedirectURL may be empty for "client" too: the
+// spec describes it only as the return address after 3DS.
+//
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
 // payment module for a CMS.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/post--api--merchant--wallet--payment
@@ -87,6 +93,9 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 		return nil, err
 	}
 	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
+		return nil, err
+	}
+	if err := checkOrderData(in.MerchantPaymInfo); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
