@@ -163,8 +163,10 @@ func Email(email string) string {
 // information is left out. Of any other scheme, such as an app's own, it
 // keeps the scheme only ("myapp://***"): what follows it is free-form,
 // so even the part in the place of a host can be a code or an
-// identifier. A URL that does not parse, has no scheme, or lacks the
-// host its scheme needs is [Mask]; an empty one stays empty.
+// identifier. Without "//" after the colon nothing is shown, because the
+// text before it can be a user name or a host ("user:password@host",
+// "localhost:8080"). A URL that does not parse, has no scheme, or lacks
+// the host its scheme needs is [Mask] too; an empty one stays empty.
 func URL(raw string) string {
 	if raw == "" {
 		return ""
@@ -176,6 +178,11 @@ func URL(raw string) string {
 	switch u.Scheme { // in lower case, as url.Parse returns it
 	case "http", "https", "ws", "wss", "ftp":
 	default:
+		// url.Parse lowers the case of the scheme, not its length.
+		if !strings.HasPrefix(raw[len(u.Scheme):], "://") {
+			return Mask
+		}
+
 		return u.Scheme + "://" + Mask
 	}
 	if u.Host == "" {

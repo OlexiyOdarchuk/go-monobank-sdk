@@ -808,7 +808,8 @@ What is covered:
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
-  one of an app's own scheme only the scheme (`myapp://***`). Links to a
+  one of an app's own scheme only the scheme (`myapp://***`), and without
+  `//` after the colon (`myapp:done`) it is `***`. Links to a
   payment, QR, 3-D Secure or receipt page in `acquiring` are treated the
   same way. Where the address itself is
   a secret, only whether it is set is shown.
