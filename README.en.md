@@ -388,11 +388,13 @@ in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 
 cli := business.New(os.Getenv("MONO_BUSINESS_TOKEN"))
-accs, _ := cli.Accounts(ctx)
+accs, err := cli.Accounts(ctx)
+if err != nil { return err }
 
 key, err := business.NewIdempotencyKey() // UUID v4
 if err != nil { return err }
-out, _ := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
+out, err := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
+if err != nil { return err }
 ```
 
 All mutating endpoints accept an `Idempotency-Key` — generate one with
@@ -512,7 +514,7 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 
 cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
-inv, _ := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
+inv, err := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
     Amount:   10000,           // minor units → 100.00 UAH
     Currency: currency.UAH,    // or just 980
     MerchantPaymInfo: &acquiring.MerchantPaymInfo{
@@ -526,14 +528,17 @@ inv, _ := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
                                                   // monobank support on request)
     WithAppURL:  true,                            // ← also ask for an in-app deep link
 })
+if err != nil { return err }
 // → hand inv.PageURL (web) or inv.AppURL (monobank app) to the customer; track
 //   status via webhook or InvoiceStatus. Redirect is an unreliable payment
 //   signal — treat webHookUrl as the source of truth.
 
 // Verify acquiring webhook (ECDSA-SHA256, ASN.1 DER).
 // /api/merchant/pubkey returns base64(PEM(SPKI)).
-keyResp, _ := cli.PubKey(ctx)
-pub, _ := keyResp.Public() // or acquiring.ParsePubKey([]byte(keyResp.Key))
+keyResp, err := cli.PubKey(ctx)
+if err != nil { return err }
+pub, err := keyResp.Public() // or acquiring.ParsePubKey([]byte(keyResp.Key))
+if err != nil { return err }
 if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil {
     http.Error(w, "bad signature", 400)
     return
@@ -542,10 +547,11 @@ if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil
 // Mono may deliver the same body more than once. Dedup persistently on
 // the invoiceId and the SHA-256 of the verified body (a redelivery
 // repeats the body byte for byte), and order states by modifiedDate.
-// acquiring.DedupKey(inv) is for code that has only the parsed state.
-inv, _ := acquiring.ParseWebhook(body)
+// acquiring.DedupKey(event) is for code that has only the parsed state.
+event, err := acquiring.ParseWebhook(body)
+if err != nil { return err }
 sum := sha256.Sum256(body) // crypto/sha256, encoding/hex
-dedupKey := inv.InvoiceID + "|" + hex.EncodeToString(sum[:])
+dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // VerifyWebhookFresh adds an age check on modifiedDate; better leave it
 // off: modifiedDate is when the invoice changed, not when it was sent.
 ```
@@ -575,7 +581,7 @@ cli, err := installment.New(
 )
 if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
 
-order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
+order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
     ClientPhone:  "+380501234561",                // ...1 = sandbox success
     TotalSum:     installment.NewMoney(2499, 99), // 2499.99 UAH (typed Money)
@@ -589,6 +595,7 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     },
     ResultCallback: "https://shop/api/chast/cb",
 })
+if err != nil { return err }
 // → poll cli.OrderState(ctx, order.OrderID) until WAITING_FOR_STORE_CONFIRM
 // → ship the goods → cli.ConfirmOrder(ctx, order.OrderID)
 ```
@@ -652,11 +659,13 @@ cli, err := jar.New()
 if err != nil { return err }
 
 // 1) If you know the longJarId (from the widget URL; a placeholder here) — straight to /bank/jar/{id}:
-info, _ := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+if err != nil { return err }
 fmt.Println(info.Title, info.Amount, "/", info.Goal)
 
 // 2) If you only have a short share link send.monobank.ua/<id>:
-short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
+short, err := cli.ByShortID(ctx, "clientIdFromShareLink")
+if err != nil { return err }
 // → cache short.LongJarID and use ByLongID for repeated polls
 ```
 
@@ -1049,9 +1058,11 @@ r, err := relay.New(relay.Options{
         {URL: "http://tickets:8080/hook", AllowInsecure: true}, // a charity event ticket for a donation
     },
 })
+if err != nil { return err }
 h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
+if err != nil { return err }
 // When stopping, before http.Server.Shutdown:
-err = r.Shutdown(ctxWithDeadline)
+if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
 ```
 
 - A target gets the bank's request unchanged: the body byte for byte,
@@ -1075,8 +1086,9 @@ err = r.Shutdown(ctxWithDeadline)
   (a record in memory and, optionally, in `Options.Record`).
   `X-Mono-Relay-Hops` keeps relays from looping (at most 4).
 - `Shutdown(ctx)` stops accepting (503, the bank retries later) and waits
-  for the queue until `ctx`'s deadline. It is the one place in the SDK
-  that starts goroutines of its own.
+  for the queue until `ctx`'s deadline. Other parts of the SDK start
+  goroutines too; the full list is in the "Background work" section of
+  [`ARCHITECTURE.md`](ARCHITECTURE.md#background-work).
 - Targets see the personal data of the events their filter lets through:
   tell whoever runs them.
 
@@ -1174,13 +1186,14 @@ production tasks:
 //    webhook.NewHandler): verify → parse → dedup → callback.
 //    Dedup by invoiceId and the body hash; the key auto-refreshes on a bad sig.
 //    The key is loaded on the first POST; h.Warm(ctx) loads it now.
-h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
+h, err := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys: cli, // *acquiring.Client (PubKeyProvider)
     // Dedup defaults to process memory; use a persistent one in prod
     OnEvent: func(ctx context.Context, inv *acquiring.InvoiceStatusResponse) error {
         return fulfil(ctx, inv) // error → 500 → Mono retries; nil → 200
     },
 })
+if err != nil { return err }
 mux.Handle("/mono/webhook", h)
 
 // 2. Reconciliation: finish the status when a webhook is missed. "expired"
@@ -1190,7 +1203,9 @@ mux.Handle("/mono/webhook", h)
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
 }) // → terminal state or acquiring.ErrPollTimeout
-stmt, _ := cli.Statement(ctx, from, time.Time{}, "")
+if err != nil { return err }
+stmt, err := cli.Statement(ctx, from, time.Time{}, "")
+if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Set LocalPayment.Refunded (a zero amount counts) to check refunds against cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
@@ -1201,6 +1216,7 @@ items, err := acquiring.NewBasket().
     AddItem("Coffee", "SKU-1", 2, money.UAH(45).Minor, acquiring.WithUnit("pcs")).
     AddItem("Tea", "SKU-2", 1, money.UAH(30).Minor).
     Build(money.UAH(120).Minor)
+if err != nil { return err }
 
 // 4. Typed API errors ({errCode, errText}) with predicates.
 if _, err := cli.InvoiceStatus(ctx, id); err != nil {
@@ -1260,12 +1276,14 @@ case acquiring.HealthActive:       // ok
 ```go
 m := money.New(12550, currency.UAH)        // 125.50 UAH
 k := money.UAH(125.50)                      // 12550 kopecks — no ×100 confusion
-p, _ := money.ParseMajor("0.10", currency.UAH) // 10 kopecks, integer math (no float error)
+p, err := money.ParseMajor("0.10", currency.UAH) // 10 kopecks, integer math (no float error)
+if err != nil { return err }
 fmt.Println(money.UAH(125.50).Major())     // 125.5 — back to major units
 trip, err := m.Mul(3)                      // → ErrOverflow on MaxInt64*N
 if err != nil { return err }
 sum, err := m.Add(other)                   // currency mismatch → error
                                            // overflow → ErrOverflow
+if err != nil { return err }
 fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 decimals
 ```
@@ -1342,7 +1360,8 @@ srv := monobanktest.NewServer(t)
 srv.WithClientInfo(&bank.ClientInfo{ID: "c1", Name: "Test"})
 cli := personal.New("token", srv.Option())
 
-info, _ := cli.ClientInfo(ctx) // returns whatever you wired above
+info, err := cli.ClientInfo(ctx) // returns whatever you wired above
+if err != nil { t.Fatal(err) }
 ```
 
 Builders cover the typical scenarios: client info, statements over a
@@ -1355,9 +1374,10 @@ generator — no need to hand-roll ECDSA keys:
 signer := monobanktest.NewAcquiringWebhookSigner(t)         // P-256 keypair
 srv := monobanktest.NewServer(t).WithAcquiringPubKey(signer) // serves /api/merchant/pubkey
 cli := acquiring.New("tok", srv.Option())
-h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
+h, err := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys: cli, OnEvent: onEvent,
 })
+if err != nil { t.Fatal(err) }
 
 body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
     InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess,

@@ -103,7 +103,10 @@ type limiterKeyType struct{}
 // "" (the shared default bucket).
 //
 //	ctx = monobank.WithLimiterKey(ctx, accountID)
-//	cli.Transactions(ctx, accountID, from, to)
+//	txs, err := cli.Transactions(ctx, accountID, from, to)
+//	if err != nil {
+//		return err
+//	}
 func WithLimiterKey(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, limiterKeyType{}, key)
 }

@@ -40,13 +40,22 @@ const pointCoordinateBytes = 32
 //
 // Handy for the initial registration:
 //
-//	maker, _ := auth.NewCorpAuthMaker(privPEM)
-//	pubPEM, _ := maker.PublicKeyPEM()
-//	cli.Register(ctx, &corporate.RegistrationRequest{
+//	maker, err := auth.NewCorpAuthMaker(privPEM)
+//	if err != nil {
+//		return err
+//	}
+//	pubPEM, err := maker.PublicKeyPEM()
+//	if err != nil {
+//		return err
+//	}
+//	_, err = cli.Register(ctx, &corporate.RegistrationRequest{
 //	    Pubkey: pubPEM,
 //	    Name:   "ТОВ \"Acme\"",
 //	    ...
 //	})
+//	if err != nil {
+//		return err
+//	}
 //
 // Implemented by hand because the standard library's
 // x509.MarshalPKIXPublicKey does not support secp256k1 (only
