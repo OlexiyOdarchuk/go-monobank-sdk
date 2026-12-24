@@ -810,7 +810,8 @@ What is covered:
   with a `LogValue` method in the godoc.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
   one of an app's own scheme only the scheme (`myapp://***`), and without
-  `//` after the colon (`myapp:done`) it is `***`. Of the links of
+  `//` after the colon (`myapp:done`), or with an invisible or control
+  character or invalid UTF-8 in the host, it is `***`. Of the links of
   `openbanking` (`_links`) only their presence is shown. Links to a
   payment, QR, 3-D Secure or receipt page in `acquiring` are treated the
   same way. Where the address itself is
@@ -827,6 +828,12 @@ What the mask does not do:
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
   and keys so that they do not show there either.
+- A pointer to a plain slice, a map or a struct of your own with a DTO
+  (`*[]installment.Product`) inside a struct, a slice or a map prints
+  unmasked with `%s` and `%q`: the verb does not fit a pointer, and `fmt`
+  does not call the methods of the elements. Use `%v`, or a named list type
+  of the SDK (`bank.Accounts`, `business.Contacts`,
+  `openbanking.AccountList`), which masks itself.
 - `fmt` handles `%p`, and `%w` with a value that is not an error, by
   itself, without calling `Format`, so the mask does not apply. This is
   the same for every type of the SDK.

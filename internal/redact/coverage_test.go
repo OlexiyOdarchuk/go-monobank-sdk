@@ -20,6 +20,7 @@ var maskedPackages = []string{
 
 type pkgTypes struct {
 	structs   map[string]*ast.StructType
+	lists     map[string]string // a named slice, array or map type and its element type
 	logValue  map[string]bool
 	formatter map[string]bool
 }
@@ -28,6 +29,7 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 	t.Helper()
 	p := pkgTypes{
 		structs:   map[string]*ast.StructType{},
+		lists:     map[string]string{},
 		logValue:  map[string]bool{},
 		formatter: map[string]bool{},
 	}
@@ -53,8 +55,13 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 					if !ok {
 						continue
 					}
-					if st, ok := ts.Type.(*ast.StructType); ok {
-						p.structs[ts.Name.Name] = st
+					switch typ := ts.Type.(type) {
+					case *ast.StructType:
+						p.structs[ts.Name.Name] = typ
+					case *ast.ArrayType:
+						p.lists[ts.Name.Name] = elemName(typ)
+					case *ast.MapType:
+						p.lists[ts.Name.Name] = elemName(typ.Value)
 					}
 				}
 			case *ast.FuncDecl:
@@ -86,17 +93,39 @@ func typeName(e ast.Expr) string {
 	return ""
 }
 
-// TestMaskedTypesFormat keeps fmt in step with slog: a struct that
-// masks itself for slog masks itself for fmt too. Slice types need no
-// method of their own, because fmt formats each element.
+// TestMaskedTypesFormat keeps fmt in step with slog: a type that masks
+// itself for slog masks itself for fmt too.
 func TestMaskedTypesFormat(t *testing.T) {
 	for _, pkg := range maskedPackages {
 		p := parsePackage(t, filepath.Join("..", "..", pkg))
 		for name := range p.logValue {
-			if _, isStruct := p.structs[name]; isStruct && !p.formatter[name] {
+			if !p.formatter[name] {
 				t.Errorf("%s.%s has LogValue but no Format", pkg, name)
 			}
 		}
+	}
+}
+
+// TestListsOfMaskedTypes checks that a named list of a masked type masks
+// itself: slog does not reach the LogValue of its elements, and fmt does
+// not reach their Format for %s and %q when the list is behind a pointer
+// in a struct, a slice or a map.
+func TestListsOfMaskedTypes(t *testing.T) {
+	found := 0
+	for _, pkg := range maskedPackages {
+		p := parsePackage(t, filepath.Join("..", "..", pkg))
+		for name, elem := range p.lists {
+			if !p.logValue[elem] {
+				continue
+			}
+			found++
+			if !p.logValue[name] || !p.formatter[name] {
+				t.Errorf("%s.%s is a list of the masked type %s and has no LogValue or no Format", pkg, name, elem)
+			}
+		}
+	}
+	if found == 0 {
+		t.Error("no list of a masked type found: the check reads nothing")
 	}
 }
 

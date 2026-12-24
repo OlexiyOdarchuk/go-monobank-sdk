@@ -18,7 +18,8 @@ const marker = "MARK"
 
 // Case is a value whose every hidden field carries a marker of its own
 // (MARK and the field's name), so that a failure names the field, and
-// the only text it may print as. V is a struct, not a pointer to one.
+// the only text it may print as. V is a struct or a named list, not a
+// pointer to one.
 type Case struct {
 	V    any
 	Want string

@@ -398,6 +398,9 @@ func (ms ManagedClients) LogValue() slog.Value {
 	return listValue(len(ms), func(i int) slog.Value { return ms[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ms ManagedClients) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ms) }
+
 // LogValue implements [slog.LogValuer]. A statement entry is the
 // densest personal data the SDK handles: Description and Comment are
 // free text that routinely names people and purposes, and the counter*
@@ -430,6 +433,9 @@ func (ts Transactions) LogValue() slog.Value {
 	return listValue(len(ts), func(i int) slog.Value { return ts[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ts Transactions) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ts) }
+
 // LogValue implements [slog.LogValuer]. A jar's title and description
 // are user-written and often carry a name or a medical purpose, so
 // they are reduced to their presence.
@@ -453,6 +459,9 @@ func (j Jar) Format(f fmt.State, verb rune) { redact.Format(f, verb, j.LogValue(
 func (js Jars) LogValue() slog.Value {
 	return listValue(len(js), func(i int) slog.Value { return js[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (js Jars) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, js) }
 
 // CardType is the visual / product type of a card tied to an account.
 type CardType string
@@ -524,6 +533,9 @@ func (as Accounts) ByID(id string) (*Account, bool) {
 func (as Accounts) LogValue() slog.Value {
 	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (as Accounts) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, as) }
 
 // ByIBAN returns the account with the given IBAN. ok=false when no
 // account matches.

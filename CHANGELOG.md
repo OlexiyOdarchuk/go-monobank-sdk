@@ -9,6 +9,15 @@
 
 ### Added
 
+- **Списки з персональними даними маскують себе у `fmt` самі (#505).** Метод `Format` отримали:
+  `bank.Accounts`, `bank.Jars`, `bank.ManagedClients`, `bank.Transactions`, `business.Accounts`,
+  `business.Contacts`, `business.SalaryRecipients`, `business.StatementItems`,
+  `business.BatchAttributes`, `business.BatchEmployees`, `business.FailedEmployees`,
+  `business.SalaryRegistryRecipients`, `business.SalaryRegistryRecipientErrors`,
+  `openbanking.AccountList`, `openbanking.TransactionList`, `personal.PaymentLegs` (`LogValue`
+  вони вже мали). Маска тепер діє з `%s` і `%q` й тоді, коли вказівник на список лежить у
+  структурі, зрізі чи map. JSON не змінився.
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -401,6 +410,14 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: списки з маскою друкуються однаково з кожним дієсловом `fmt` (#505).** Було: вказівник
+  на `bank.Accounts` та інші списки з розділу Added — `&[{…}]`, а `%#v` — `bank.Accounts{{…}}`;
+  стало: `[{…}]`. `%v` самого списку не змінився.
+
+- **Увага: адреса, у хості якої є керівний, невидимий символ чи символ зміни напрямку або
+  хибний UTF-8, друкується в логах, `fmt` і текстах помилок як `***` (#505).** Було: хост як є;
+  стало: `***`. Хости звичайними літерами, зокрема кирилицею, друкуються, як і раніше.
 
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,

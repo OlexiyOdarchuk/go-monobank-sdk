@@ -335,7 +335,10 @@ wait between their own requests, because the bank allows one statement call a mi
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
-  struct with `LogValue` has `Format` and that none inherits one by embedding. slog does
+  type with `LogValue` has `Format`, that no struct inherits one by embedding, and that a
+  named list of a masked type has both: its `Format` (`redact.FormatList`) prints
+  `[a b]`, because fmt does not reach the elements of a list behind a nested pointer for
+  `%s` and `%q`. slog does
   not consult the `LogValue` of a nested field, so a type that holds such data masks
   itself as a whole; for the API packages with nested types (`acquiring`, `installment`,
   `openbanking`, `corporate`, `business`) the same test checks that a struct with a field

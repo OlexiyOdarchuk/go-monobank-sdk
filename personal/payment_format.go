@@ -58,8 +58,7 @@ func (p PaymentLeg) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.Lo
 
 // LogValue implements [slog.LogValuer] for the slice: slog does not
 // reach through a slice to the element's LogValuer. The legs are a group
-// keyed by index, as in [bank.Accounts.LogValue]. fmt formats each
-// element by itself, so the slice needs no Format.
+// keyed by index, as in [bank.Accounts.LogValue].
 func (ls PaymentLegs) LogValue() slog.Value {
 	attrs := make([]slog.Attr, len(ls))
 	for i := range ls {
@@ -68,6 +67,9 @@ func (ls PaymentLegs) LogValue() slog.Value {
 
 	return slog.GroupValue(attrs...)
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ls PaymentLegs) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ls) }
 
 // LogValue omits personal and payment details from logs.
 func (p PaymentStatusReceiver) LogValue() slog.Value {
