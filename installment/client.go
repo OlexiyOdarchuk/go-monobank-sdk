@@ -245,7 +245,9 @@ type APIError struct {
 // bidirectional controls) are written as \n, \r, \t or \u{202e}, and a
 // backslash as \\; other text, Ukrainian included, is printed as it is.
 // Each is cut to its first 512 characters, with an ellipsis. The fields
-// are neither escaped nor cut to this limit.
+// are neither escaped nor cut to this limit. A message over 1024 bytes is
+// already shortened in the field, with its control characters replaced by
+// spaces.
 func (e *APIError) Error() string {
 	msg := fmt.Sprintf("installment: %d", e.StatusCode)
 	if e.Message != "" {

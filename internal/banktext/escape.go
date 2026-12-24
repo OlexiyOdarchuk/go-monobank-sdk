@@ -33,7 +33,8 @@ func Line(s string) string {
 // included, stays as it is.
 //
 // The set and the form are agreed with monobank-rs, so that both SDKs print
-// the same text.
+// the same text (the Rust SDK adds U+FFF9 to U+FFFB and the ellipsis of
+// [Line] in monobank-rs#362).
 func Escape(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
