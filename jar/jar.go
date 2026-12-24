@@ -26,6 +26,15 @@
 // on /bank/jar — for repeated requests, cache longJarId and use only
 // /bank/jar. A request over the limit fails with [ErrRateLimited].
 //
+// # Retries
+//
+// [Client.ByLongID], a GET, repeats itself on a 429 or a 5xx answer:
+// 3 attempts in total, a pause of 500 ms or more between them, at most
+// 30 s, as the shared client of the SDK does. [WithRetry] changes the
+// numbers, and WithRetry(1, 0, 0) turns retries off. [Client.ByShortID]
+// is a POST and is sent once; [PayLink] sends nothing. Each attempt has
+// its own timeout, so bound the whole call with a context deadline.
+//
 // # Selling through a jar
 //
 // A jar is for fundraising, such as a charity event where a donation
@@ -87,8 +96,10 @@ var ErrNotFound = errors.New("jar: not found")
 // with a 200 as well. The error also wraps the [*APIError], so the
 // status, code and text stay reachable with errors.As. A 200 with TMR
 // is an error even when its body carries jar fields: [Client.ByLongID]
-// and [Client.ByShortID] return no jar with it. The client does not
-// retry; wait before calling again.
+// and [Client.ByShortID] return no jar with it. [Client.ByLongID] has
+// already repeated a 429 by the time the error comes back (see
+// [WithRetry]); a 200 with TMR, and every answer of [Client.ByShortID],
+// is returned as it came. Wait before calling again.
 var ErrRateLimited = errors.New("jar: rate limited")
 
 // ErrEmptyJarID indicates that an empty longJarID was passed to
@@ -296,7 +307,8 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 type Option func(*Client)
 
 // WithHTTPClient installs a custom *http.Client (default is an
-// *http.Client with a 15-second timeout). A nil client is ignored, as
+// *http.Client with a 15-second timeout, which applies to each attempt of a
+// retried call). A nil client is ignored, as
 // in [monobank.WithHTTPClient]. The client keeps a copy of h with
 // CheckRedirect replaced, and leaves h unchanged: the jar endpoints do
 // not redirect, so the client does not follow redirects, and a 3xx
@@ -348,10 +360,12 @@ type Client struct {
 	apiBase              string
 	sendBase             string
 	allowInsecureBaseURL bool
+	retry                retryPolicy
 }
 
-// New returns a client with a 15-second default timeout that does not
-// follow redirects. It returns an error when [WithAPIBaseURL] /
+// New returns a client with a 15-second default timeout per attempt that
+// does not follow redirects, and that retries [Client.ByLongID] by default
+// (see [WithRetry]). It returns an error when [WithAPIBaseURL] /
 // [WithSendBaseURL] were given an http:// URL on a non-loopback host
 // (override with [WithInsecureBaseURL]).
 func New(opts ...Option) (*Client, error) {
@@ -359,6 +373,7 @@ func New(opts ...Option) (*Client, error) {
 		h:        &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
 		apiBase:  defaultAPIBaseURL,
 		sendBase: defaultSendBaseURL,
+		retry:    defaultRetry,
 	}
 	for _, o := range opts {
 		o(c)
@@ -398,6 +413,12 @@ func isInsecureBaseURL(u string) bool {
 // / extJarId) identifier. You can find this ID in the jar widget URL
 // or obtain it from [Client.ByShortID].
 //
+// A 429 or a 5xx answer is retried by default, up to 3 attempts in total
+// (see [WithRetry] for the numbers, and to turn that off). What comes back
+// after the last attempt is the error of the last answer. A 404, any other
+// status, a 200 that reports an error and a failure of the transport are
+// returned at once.
+//
 // A 200 answer with a non-empty errCode, or with an errCode that is
 // neither a string nor null, or without any of jarId, amount, goal,
 // title, ownerName and currency, is not returned as a jar: the error
@@ -410,6 +431,23 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 	if longJarID == "" {
 		return nil, ErrEmptyJarID
 	}
+	var info *Info
+	err := c.retry.run(ctx, func() (err error) {
+		info, err = c.byLongID(ctx, longJarID)
+
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return info, nil
+}
+
+// byLongID is one attempt of [Client.ByLongID]. It returns a
+// [*transientError] for the answers worth another attempt, and the
+// bank's answer as it is for the rest.
+func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) {
 	u := c.apiBase + "/bank/jar/" + url.PathEscape(longJarID)
 	safeURL := redact.URL(c.apiBase) + "/bank/jar/***"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
@@ -430,7 +468,12 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 		return nil, ErrNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, decodeAPIError(resp.StatusCode, body)
+		apiErr := decodeAPIError(resp.StatusCode, body)
+		if isTransientStatus(resp.StatusCode) {
+			return nil, &transientError{err: apiErr, retryAfter: parseRetryAfter(resp.Header)}
+		}
+
+		return nil, apiErr
 	}
 	if err := errCodeIn200(body); err != nil {
 		return nil, err
