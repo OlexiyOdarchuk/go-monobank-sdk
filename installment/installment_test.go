@@ -266,7 +266,7 @@ func TestReturnOrder_statusNotOK(t *testing.T) {
 			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(body))
 			})
-			resp, err := cli.ReturnOrder(context.Background(), &installment.ReturnRequest{OrderID: "o", Sum: installment.NewMoney(1, 0)})
+			resp, err := cli.ReturnOrder(context.Background(), &installment.ReturnRequest{OrderID: "o", StoreReturnID: "RET-1", Sum: installment.NewMoney(1, 0)})
 			require.NoError(t, err)
 			var want installment.ReturnResponse
 			require.NoError(t, json.Unmarshal([]byte(body), &want))

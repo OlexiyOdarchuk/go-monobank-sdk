@@ -366,6 +366,26 @@
 
 ### Changed
 
+- **Увага: `installment` і `openbanking` відхиляють порожні й пробільні ідентифікатори (#481).**
+  Запит не надсилається, помилка не повторює значення. Раніше такі запити йшли до банку.
+  Специфікація вимагає `store_return_id` щонайменше з одного символу й обов'язковий
+  `order_id`; що самі пробільні символи означають «порожньо», а `nds` не від'ємний, — власні
+  правила SDK. Що перевіряється і як виправити відхилений виклик:
+  - `OrderState`, `ConfirmOrder`, `RejectOrder`, `OrderInfo`, `OrderData` і `CheckPaid`
+    відхиляють `orderID` із самих пробільних символів так само, як порожній: `ErrEmptyOrderID`.
+    Передайте `order_id`, який повернув `CreateOrder`;
+  - `ReturnOrder` відхиляє порожній або з самих пробільних символів `OrderID`
+    (`ErrEmptyOrderID`) і такий самий `StoreReturnID`: нова помилка
+    `installment.ErrEmptyStoreReturnID`. Передайте власний номер повернення, свій для кожного
+    повернення;
+  - `ReturnOrder` відхиляє від'ємний `AdditionalParams.NDS`: `ErrBelowMinimum`, як у
+    `CreateOrder`. Нуль надсилається; якщо суми немає, залиште `nil`;
+  - `openbanking.Client.TestCertificateStatus` відхиляє CSR із самих пробільних символів так
+    само, як порожній: `openbanking.ErrEmptyID`. Передайте той самий CSR, що й у заявці.
+
+  Порядок перевірок `ReturnOrder`: `nil`, `OrderID`, `StoreReturnID`, `Sum`, `NDS`. Нове
+  експортоване ім'я одне: `installment.ErrEmptyStoreReturnID`.
+
 - **Увага: `Error()` помилок банку екранує невидимі й керівні символи (#472).** Стосується
   `monobank.APIError`, `acquiring.APIError` і `jar.APIError`: текст помилки лишається в одному
   рядку й читабельним у логах. Перенесення рядка, повернення каретки й табуляція пишуться як

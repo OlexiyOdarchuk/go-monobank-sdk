@@ -37,7 +37,7 @@ func callsWithResponseBody() []responseCall {
 		{"ConfirmOrder", ok, func(c *installment.Client) (any, error) { return c.ConfirmOrder(ctx, "o") }},
 		{"RejectOrder", ok, func(c *installment.Client) (any, error) { return c.RejectOrder(ctx, "o") }},
 		{"ReturnOrder", ok, func(c *installment.Client) (any, error) {
-			return c.ReturnOrder(ctx, &installment.ReturnRequest{OrderID: "o", Sum: installment.NewMoney(1, 0)})
+			return c.ReturnOrder(ctx, &installment.ReturnRequest{OrderID: "o", StoreReturnID: "RET-1", Sum: installment.NewMoney(1, 0)})
 		}},
 		{"OrderInfo", ok, func(c *installment.Client) (any, error) { return c.OrderInfo(ctx, "o") }},
 		{"OrderData", ok, func(c *installment.Client) (any, error) { return c.OrderData(ctx, "o") }},

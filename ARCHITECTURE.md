@@ -264,7 +264,12 @@ wait between their own requests, because the bank allows one statement call a mi
   product name, and the `store_order_id`, invoice number and `point_id` of an order; a phone
   of more than 15 digits (ITU-T E.164), in the client checks too; a `seller_phone` that is not
   of the form of `client_phone` (`ErrInvalidPhone`); a negative `nds` or `ext_initial_sum`
-  of an order (`ErrBelowMinimum`). The other fields without a stated limit
+  of an order (`ErrBelowMinimum`). `ReturnOrder` follows the same rules: `order_id` and
+  `store_return_id`, both required, are not empty or whitespace only (`ErrEmptyOrderID`,
+  `ErrEmptyStoreReturnID`), `sum` is at least 1 UAH and `nds` is not negative
+  (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
+  order id refuse a blank one with `ErrEmptyOrderID` too; that it is a UUID is left to the
+  bank. The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
@@ -297,7 +302,8 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. The checks run in the order of the
+  of a consent without an IBAN, a consent without accounts. `TestCertificateStatus` refuses a
+  blank CSR like an empty one (`openbanking.ErrEmptyID`). The checks run in the order of the
   body's fields, then the redirect address and the PSU. A PSU id without its type goes out
   with `IBAN`, the only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
