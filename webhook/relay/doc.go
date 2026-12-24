@@ -300,9 +300,15 @@
 //	cli := personal.New(key, monobank.WithBaseURL("https://api.relay.example"))
 //	err = cli.SetWebHookWithFilter(ctx, "https://budget.example/mono/<secret>", filter)
 //
-// A filter the relay does not accept is 400 BAD_FILTER, one outside the
-// key's scope 403 OUT_OF_SCOPE, and no target is added; the client returns
-// the relay's answer as a *monobank.APIError, the code in its Body.
+// [Filter.Validate] checks the rules of a filter before it is sent;
+// json.Marshal of a Filter does not. A filter the relay does not accept is
+// 400 BAD_FILTER, one outside the key's scope 403 OUT_OF_SCOPE, and no
+// target is added; the client returns the relay's answer as a
+// *monobank.APIError, the code in its Body (its ErrorCode stays empty). To
+// the same address, SetWebHook without a filter keeps the filter the relay has,
+// so a program that sets its webhook at each start does not widen it; to
+// receive every event again, send the zero filter {} with
+// SetWebHookWithFilter.
 //
 // A target gets the events that pass the rule of "Whose events", its
 // key's scope and its own filter. POST /relay/v1/targets with {"url",

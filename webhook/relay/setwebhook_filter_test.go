@@ -187,3 +187,35 @@ func TestSDKFilterRefusedByTheRelay(t *testing.T) {
 		})
 	}
 }
+
+// SetWebHook for the address that is registered keeps the filter the relay
+// has, so a program that sets its webhook at each start does not widen it.
+// To receive every event again the program sends the zero filter, {}.
+func TestSDKSameAddressKeepsTheFilterUntilAnEmptyOneIsSent(t *testing.T) {
+	r := adminRelay(t)
+	(&sink{}).install(t, r)
+	key := issueForTarget(t, r, 1)
+	srv := httptest.NewTLSServer(r.APIHandler())
+	defer srv.Close()
+	c := personal.New(key, monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+	defer c.Close()
+	const uri = "https://tickets.example/hook"
+	filterOf := func() Filter {
+		t.Helper()
+		rec := call(t, r.APIHandler(), http.MethodGet, pathTargets, key, "")
+		var list struct{ Targets []targetAnswer }
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
+		require.Len(t, list.Targets, 1)
+
+		return list.Targets[0].Filter
+	}
+
+	require.NoError(t, c.SetWebHookWithFilter(t.Context(), uri, json.RawMessage(`{"direction":"credit"}`)))
+	assert.Equal(t, Credit, filterOf().Direction)
+
+	require.NoError(t, c.SetWebHook(t.Context(), uri))
+	assert.Equal(t, Credit, filterOf().Direction, "SetWebHook keeps the filter of the same address")
+
+	require.NoError(t, c.SetWebHookWithFilter(t.Context(), uri, json.RawMessage(`{}`)))
+	assert.Equal(t, Filter{}, filterOf(), "{} lets every event of the scope through again")
+}

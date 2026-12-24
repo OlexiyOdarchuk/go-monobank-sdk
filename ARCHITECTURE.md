@@ -243,10 +243,12 @@ relay that takes targets over HTTP: `POST /personal/webhook` reads `{"webHookUrl
 it, so the method is for the base URL of a relay. The filter is a `json.RawMessage`, not
 a `relay.Filter`: the tests of `webhook/relay` import `personal`, which makes an import
 cycle the other way, and a caller marshals the `Filter` it has. The SDK does not read the
-filter. It checks the address first and as `SetWebHook` does, then refuses an empty,
-blank or null filter, and text that is not JSON, with `ErrInvalidWebHook` and a text that
-quotes neither. A wrong filter is the relay's to refuse (`400 BAD_FILTER`, `403
-OUT_OF_SCOPE`). The relay's `{"errCode", "errText"}` is not the personal API's
+filter and sends its bytes. It checks the address first and as `SetWebHook` does, then
+refuses an empty, blank or null filter, and text that `encoding/json` would not marshal
+(the trimmed whitespace is that of JSON, no more), with `ErrInvalidWebHook` and a text
+that quotes neither. A wrong filter is the relay's to refuse (`400 BAD_FILTER`, `403
+OUT_OF_SCOPE`). `SetWebHook` for the address the relay already has keeps its filter,
+and `{}` is a filter that lets everything through again. The relay's `{"errCode", "errText"}` is not the personal API's
 `errorDescription`, so `monobank.APIError` keeps the code only in `Body` and in `Error()`,
 not in `ErrorCode`. The request is the one of `SetWebHook`, so its retry rules are too:
 a `POST` without an idempotency key is sent once.

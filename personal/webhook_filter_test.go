@@ -61,6 +61,34 @@ func TestSetWebHookWithFilter_body(t *testing.T) {
 	}
 }
 
+// The member is the filter's own bytes: a number that a float64 cannot hold,
+// one that overflows it, and a key that repeats are sent as written, so the
+// relay, which refuses a repeated key, sees what the caller wrote. JSONEq
+// above compares decoded values and would not tell.
+func TestSetWebHookWithFilter_filterBytesUnchanged(t *testing.T) {
+	for _, filter := range []string{
+		`{"minAmount":9223372036854775807}`,
+		`{"minAmount":1e400}`,
+		`{"hold":true,"hold":false}`,
+		`{"minAmount":100,"direction":"credit","accounts":["a","b"]}`,
+		`{"mcc":[5411,[5811,5814]]}`,
+	} {
+		t.Run(filter, func(t *testing.T) {
+			var member string
+			c := newTestClient(t, func(_ http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				var members map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(body, &members))
+				member = string(members["filter"])
+			})
+			require.NoError(t, c.SetWebHookWithFilter(context.Background(), "https://example.com/hook",
+				json.RawMessage(filter)))
+			assert.Equal(t, filter, member)
+		})
+	}
+}
+
 // A request without a filter does not grow a "filter" member.
 func TestSetWebHook_hasNoFilterMember(t *testing.T) {
 	var bodies []string
@@ -124,7 +152,13 @@ func TestSetWebHookWithFilter_addressLikeSetWebHook(t *testing.T) {
 // The text of the error says which of the three it is, and holds neither
 // the address nor the filter.
 func TestSetWebHookWithFilter_refusedFilter(t *testing.T) {
-	const empty, null, notJSON = "the filter is empty", "the filter is null", "the filter is not valid JSON"
+	// None of them says that SetWebHook clears a filter: for the same
+	// address it keeps the one the relay has.
+	const (
+		empty   = "the filter is empty (SetWebHook sends no filter)"
+		null    = "the filter is null (SetWebHook sends no filter)"
+		notJSON = "the filter is not valid JSON"
+	)
 	for name, tc := range map[string]struct {
 		filter json.RawMessage
 		text   string
@@ -143,6 +177,16 @@ func TestSetWebHookWithFilter_refusedFilter(t *testing.T) {
 		"single quotes":      {json.RawMessage(`{'accounts':['s3cret']}`), notJSON},
 		"truncated null":     {json.RawMessage("nul"), notJSON},
 		"null and more text": {json.RawMessage("null s3cret"), notJSON},
+		// bytes.TrimSpace would strip these; JSON whitespace is only
+		// space, tab, newline and carriage return.
+		"no-break space before": {json.RawMessage("\u00a0{\"accounts\":[\"s3cret\"]}"), notJSON},
+		"no-break space only":   {json.RawMessage("\u00a0"), notJSON},
+		"next line before":      {json.RawMessage("\u0085{}"), notJSON},
+		"vertical tab after":    {json.RawMessage("{}\v"), notJSON},
+		"form feed before":      {json.RawMessage("\f{}"), notJSON},
+		"no-break space null":   {json.RawMessage("\u00a0null"), notJSON},
+		"vertical tab only":     {json.RawMessage("\v"), notJSON},
+		"form feed null":        {json.RawMessage("null\f"), notJSON},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
