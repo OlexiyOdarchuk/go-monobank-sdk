@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -111,7 +110,8 @@ func TestCreateInvoice_amountByPaymentType(t *testing.T) {
 
 				out, err := cli.CreateInvoice(context.Background(), in)
 				require.ErrorIs(t, err, acquiring.ErrInvalidAmount)
-				assert.Contains(t, err.Error(), strconv.FormatInt(tc.amount, 10))
+				// The text names the field; the amount is not in it (#454).
+				assert.Contains(t, err.Error(), "CreateInvoiceRequest.Amount")
 				assert.Nil(t, out)
 
 				return

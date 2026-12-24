@@ -249,7 +249,7 @@ wait between their own requests, because the bank allows one statement call a mi
   Berlin Group standard gives the list; the spec states only the first.
 - A request that is refused before it is built returns a sentinel of the package that
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
-  never the value (older errors of `acquiring` are an exception, see below). A statement call with an empty account id is `personal.ErrEmptyID` or
+  never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
   `corporate.ErrEmptyID`, and the text ends with `: accountID`; the range helpers refuse it
   before they look at the range. `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest`
@@ -297,9 +297,16 @@ wait between their own requests, because the bank allows one statement call a mi
   are counted in the shortest text that reads back as the same number, which is what
   `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
   no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
-  The errors of these checks never hold a value. The older ones of `acquiring` do:
-  `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused value, and the basket
-  errors the item's name and numbers.
+  The errors of these checks never hold a value, and neither do the older ones of
+  `acquiring`: `ErrInvalidAmount` names the request field (`CancelRequest.Amount`) and the rule,
+  `ErrInvalidPaymentType` the field and the two types it takes, `ErrInvalidPeriod` says that
+  `from` is before 1970 or after `to`, and a basket error names the field that is wrong and,
+  from `Basket.Add` and `AddItem`, the position of the line, counted from 0 as in
+  `BasketOrder[i]`; `BasketItem.Validate` on its own gives no position. What they leave
+  out is the name of the line, its numbers, the amounts and the dates. The errors of webhook
+  verification and polling are not refusals of a request and keep what the bank sent: the
+  `modifiedDate` of `ErrWebhookNoTimestamp` and `ErrWebhookStale` with the age, and the last
+  status of `ErrPollTimeout`.
 - `openbanking` checks what the spec states about a request before sending, plus a few rules of
   its own for values that cannot make a useful request, and returns
   `openbanking.ErrInvalidRequest`. In a payment: the amount pattern as written, with no

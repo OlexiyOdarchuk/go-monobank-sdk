@@ -128,7 +128,7 @@ func (c *Client) posTransactionCancel(
 	if in.RRN == "" {
 		return nil, ErrEmptyID
 	}
-	if err := requirePositiveAmount("a refund", in.Amount); err != nil {
+	if err := requirePositiveAmount("POSTransactionCancelRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
