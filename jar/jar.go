@@ -28,12 +28,14 @@
 //
 // # Retries
 //
-// [Client.ByLongID], a GET, repeats itself on a 429 or a 5xx answer:
-// 3 attempts in total, a pause that starts from a base of 500 ms, with
-// jitter, and grows, at most 30 s, as the shared client of the SDK does. [WithRetry] changes the
-// numbers, and WithRetry(1, 0, 0) turns retries off. [Client.ByShortID]
-// is a POST and is sent once; [PayLink] sends nothing. Each attempt has
-// its own timeout, so bound the whole call with a context deadline.
+// [Client.ByLongID], a GET, and [Client.ByShortID], a POST, repeat
+// themselves on a 429 or a 5xx answer: 3 attempts in total, a pause that
+// starts from a base of 500 ms, with jitter, and grows, at most 30 s, as
+// the shared client of the SDK does. [WithRetry] changes the numbers, and
+// WithRetry(1, 0, 0) turns retries off. The SDK treats the POST as a
+// read, so it may be sent more than once; [PayLink] sends nothing. Each
+// attempt has its own timeout, so bound the whole call with a context
+// deadline.
 //
 // # Selling through a jar
 //
@@ -96,10 +98,9 @@ var ErrNotFound = errors.New("jar: not found")
 // with a 200 as well. The error also wraps the [*APIError], so the
 // status, code and text stay reachable with errors.As. A 200 with TMR
 // is an error even when its body carries jar fields: [Client.ByLongID]
-// and [Client.ByShortID] return no jar with it. [Client.ByLongID] has
-// already repeated a 429 by the time the error comes back (see
-// [WithRetry]); a 200 with TMR, and every answer of [Client.ByShortID],
-// is returned as it came. Wait before calling again.
+// and [Client.ByShortID] return no jar with it. A 429 is retried first, as
+// [WithRetry] describes; a 200 with TMR is returned as it came. Wait before
+// calling again.
 var ErrRateLimited = errors.New("jar: rate limited")
 
 // ErrEmptyJarID indicates that an empty longJarID was passed to
@@ -364,10 +365,10 @@ type Client struct {
 }
 
 // New returns a client with a 15-second default timeout per attempt that
-// does not follow redirects, and that retries [Client.ByLongID] by default
-// (see [WithRetry]). It returns an error when [WithAPIBaseURL] /
-// [WithSendBaseURL] were given an http:// URL on a non-loopback host
-// (override with [WithInsecureBaseURL]).
+// does not follow redirects, and that retries [Client.ByLongID] and
+// [Client.ByShortID] by default (see [WithRetry]). It returns an error
+// when [WithAPIBaseURL] / [WithSendBaseURL] were given an http:// URL on
+// a non-loopback host (override with [WithInsecureBaseURL]).
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
 		h:        &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
@@ -513,6 +514,17 @@ type shortIDRequest struct {
 // Useful for a one-off lookup of longJarId from a short link. For
 // regular balance refreshes use [Client.ByLongID].
 //
+// The lookup is a POST. The bank does not document this endpoint. As far
+// as the SDK has seen it only looks a jar up, so the SDK treats it as safe
+// to repeat, and it may be sent more than once. A 429 or a 5xx answer is
+// retried by default, up to 3 attempts in total, exactly as in
+// [Client.ByLongID] (see [WithRetry] for the numbers, and to turn that
+// off). A 429 can cost up to two more requests to this host, which has
+// stricter limits; WithRetry(1, 0, 0) switches that off. What comes back
+// after the last attempt is the error of the last answer. A 404, any other
+// status, a 200 that reports an error and a failure of the transport are
+// returned at once.
+//
 // A 200 answer with a non-empty errCode, or with an errCode that is
 // neither a string nor null, or without any of extJarId, longJarId,
 // jarAmount and jarGoal, is not returned as a jar: the error wraps an
@@ -532,6 +544,24 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	if err != nil {
 		return nil, fmt.Errorf("jar: marshal: %w", err)
 	}
+	var info *SendInfo
+	err = c.retry.run(ctx, func() (err error) {
+		info, err = c.byShortID(ctx, body)
+
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return info, nil
+}
+
+// byShortID is one attempt of [Client.ByShortID]. It builds the request
+// and its body reader anew: a reader that an earlier attempt consumed
+// would send an empty body. It returns a [*transientError] for the answers
+// worth another attempt, and the bank's answer as it is for the rest.
+func (c *Client) byShortID(ctx context.Context, body []byte) (*SendInfo, error) {
 	u := c.sendBase + "/api/handler"
 	safeURL := redact.URL(c.sendBase) + "/api/handler"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
@@ -546,14 +576,21 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
-	if err != nil {
+	// As in byLongID: only a 200 needs its body whole, and for any other
+	// status a body that breaks off must not hide the status.
+	if err != nil && resp.StatusCode == http.StatusOK {
 		return nil, fmt.Errorf("jar: read response body: %w", scrubURL(err, u, safeURL))
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, decodeAPIError(resp.StatusCode, respBody)
+		apiErr := decodeAPIError(resp.StatusCode, respBody)
+		if isTransientStatus(resp.StatusCode) {
+			return nil, &transientError{err: apiErr, retryAfter: parseRetryAfter(resp.Header)}
+		}
+
+		return nil, apiErr
 	}
 	if err := errCodeIn200(respBody); err != nil {
 		return nil, err

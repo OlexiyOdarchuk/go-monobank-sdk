@@ -95,20 +95,21 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 		return nil, err
 	}
 	if out.ID == "" {
-		return nil, noIDError{}
+		return nil, noFieldError("id")
 	}
 
 	return &out, nil
 }
 
-// noIDError reports an accepted request whose answer has no id. It has its
-// own type because the text of [monobank.ErrEmptyResponse], which it
-// unwraps to, says that there was no body, and here there may be one.
-type noIDError struct{}
+// noFieldError reports a 200 whose body lacks the field it names, the one
+// the call is made for. It has its own type because the text of
+// [monobank.ErrEmptyResponse], which it unwraps to, says that there was no
+// body, and here there may be one.
+type noFieldError string
 
-func (noIDError) Error() string { return "business: the response has no id" }
+func (field noFieldError) Error() string { return "business: the response has no " + string(field) }
 
-func (noIDError) Unwrap() error { return monobank.ErrEmptyResponse }
+func (noFieldError) Unwrap() error { return monobank.ErrEmptyResponse }
 
 // Limits of the CreatePaymentRequest schema, and of the idempotency-key header
 // of the prepare operation (minLength 3, maxLength 256).
@@ -178,6 +179,11 @@ func checkLength(field, value string, minLen, maxLen int) error {
 // internal Mono id (DRAFT, DECLINED, or IN_STATEMENT — the final
 // state implies the result should be looked up in the statement via
 // [Client.Operation]).
+//
+// A 200 without a state is an error wrapping [monobank.ErrEmptyResponse],
+// as is one without a body, and says nothing about the payment. The spec
+// lists no state for "not known yet". An answer without the id is
+// accepted.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state
 func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -189,6 +195,10 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if out.State == "" {
+		return nil, noFieldError("state")
+	}
+
 	return &out, nil
 }
 
@@ -196,6 +206,9 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 // externalReference you added in [Client.PreparePayment]. Handy when
 // the network failed after PreparePayment and you do not know the id
 // but do know your reference.
+//
+// A 200 without a state is an error, as in [Client.PaymentState]. An
+// answer without the id is accepted, and PaymentState.ID is then empty.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state-by-external-reference
 func (c *Client) PaymentStateByReference(ctx context.Context, externalReference string) (*PaymentState, error) {
 	q := url.Values{}
@@ -210,5 +223,9 @@ func (c *Client) PaymentStateByReference(ctx context.Context, externalReference 
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if out.State == "" {
+		return nil, noFieldError("state")
+	}
+
 	return &out, nil
 }
