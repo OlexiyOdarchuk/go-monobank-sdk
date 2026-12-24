@@ -23,6 +23,7 @@ package notsent
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync/atomic"
 )
 
@@ -61,11 +62,12 @@ func from(ctx context.Context) *Tracker {
 	return t
 }
 
-// Report says that a call is about to return err and gave nothing to the
-// transport itself. It does not count if the transport was
-// reached with this context all the same, so a call may report without
-// keeping track of its earlier attempts. why is shown to the user in place of the error's text
-// where that may hold a URL, so it must hold no value of the caller's.
+// Report says that a call is about to return err. It counts as "not sent"
+// only if the transport was never reached with this context, so a call may
+// report every error it returns, without keeping track of its attempts.
+//
+// why is shown to the user in place of the error's text where that may
+// hold a URL, so it must hold no value of the caller's.
 func Report(ctx context.Context, err error, why string) {
 	if t := from(ctx); t != nil && err != nil {
 		t.last.Store(&report{err: err, why: why})
@@ -88,9 +90,27 @@ func Reached(ctx context.Context) {
 // of two calls, cannot be told apart.
 func (t *Tracker) NotSent(err error) (why string, ok bool) {
 	r := t.last.Load()
-	if r == nil || t.reached.Load() || !errors.Is(err, r.err) {
+	if r == nil || t.reached.Load() || !holds(err, r.err) {
 		return "", false
 	}
 
 	return r.why, true
+}
+
+// holds reports whether err is reported, or wraps it with nothing beside
+// it. [errors.Is] says yes too often here: it looks into a join, where the
+// other error may be of a request that was sent, and asks the Is methods,
+// which compare kinds of errors and not calls. It also panics on a value
+// whose type can be compared and whose contents cannot.
+func holds(err, reported error) bool {
+	if !reflect.ValueOf(reported).Comparable() {
+		return false
+	}
+	for ; err != nil; err = errors.Unwrap(err) {
+		if err == reported { //nolint:errorlint // identity is the point
+			return true
+		}
+	}
+
+	return false
 }

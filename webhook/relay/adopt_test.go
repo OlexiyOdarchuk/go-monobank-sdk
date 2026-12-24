@@ -396,6 +396,63 @@ func TestAdoptionReportBelongsToTheReturnedError(t *testing.T) {
 	}
 }
 
+// uncomparableError cannot be compared with ==: its type can, its value
+// panics.
+type uncomparableError struct{ detail any }
+
+func (uncomparableError) Error() string { return "limiter: spent" }
+
+// The errors of the SDK's call and of a request sent by another path are
+// told apart although errors.Is takes one for the other, or panics.
+func TestAdoptionReportIsMatchedByIdentity(t *testing.T) {
+	own := errors.New("own request: reset")
+	stop := make(chan struct{})
+	silent := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stop }))
+	defer silent.Close()
+	defer close(stop)
+	timedOut := func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, silent.URL, http.NoBody)
+		require.NoError(t, err)
+		resp, err := (&http.Client{Timeout: 50 * time.Millisecond}).Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+
+		return err
+	}
+	for name, tt := range map[string]struct {
+		limiter error
+		after   func(ctx context.Context, refusal error) error
+	}{
+		"joined": {errors.New("limiter: spent"), func(_ context.Context, refusal error) error {
+			return errors.Join(refusal, own)
+		}},
+		"two causes": {errors.New("limiter: spent"), func(_ context.Context, refusal error) error {
+			return fmt.Errorf("%w, then %w", refusal, own)
+		}},
+		"an Is method": {monobank.ErrTooManyRequests, func(context.Context, error) error {
+			return &monobank.APIError{StatusCode: http.StatusTooManyRequests}
+		}},
+		"a timeout of http.Client": {context.DeadlineExceeded, func(ctx context.Context, _ error) error {
+			return timedOut(ctx)
+		}},
+		"not comparable": {uncomparableError{[]int{1}}, func(_ context.Context, refusal error) error { return refusal }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := personal.New("token", monobank.WithBaseURL("https://bank.example"),
+				monobank.WithRateLimiter(limiterFunc(func(context.Context) error { return tt.limiter })))
+			defer c.Close()
+			r := newAPIRelay(t, APIOptions{StateFile: filepath.Join(t.TempDir(), "relay.json")})
+			fakeTargets(t, r)
+			err := r.AdoptExisting(t.Context(), &customBank{adoptionBank{url: adoptedURL},
+				func(ctx context.Context, uri string) error { return tt.after(ctx, c.SetWebHook(ctx, uri)) }})
+			assert.ErrorContains(t, err, "the result is unknown")
+			assert.Len(t, r.Targets(), 1)
+			held(t, r)
+		})
+	}
+}
+
 // One client reads the bank's webhook and sets it: that the read was sent
 // says nothing about the call that sets it.
 func TestAdoptionReadThatWasSentAndSetThatWasNot(t *testing.T) {

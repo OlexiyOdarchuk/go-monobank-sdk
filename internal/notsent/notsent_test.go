@@ -14,6 +14,23 @@ import (
 
 var errRefused = errors.New("refused by the client")
 
+// valueError has a comparable type; whether its value is depends on v.
+type valueError struct{ v any }
+
+func (valueError) Error() string { return "value" }
+
+// sliceError has a type that is not comparable.
+type sliceError []int
+
+func (sliceError) Error() string { return "slice" }
+
+// isAnything claims to be every error.
+type isAnything struct{ cause error }
+
+func (*isAnything) Error() string   { return "anything" }
+func (*isAnything) Is(error) bool   { return true }
+func (e *isAnything) Unwrap() error { return e.cause }
+
 func TestTracker(t *testing.T) {
 	report := func(ctx context.Context) { notsent.Report(ctx, errRefused, "refused") }
 	for name, tc := range map[string]struct {
@@ -83,19 +100,35 @@ func TestTracker_concurrent(t *testing.T) {
 // A report counts for the error it was made with, and what wraps that.
 func TestTracker_error(t *testing.T) {
 	other := errors.New("refused by the client") // the same text only
+	joined := errors.Join(errRefused, other)
 	for name, tc := range map[string]struct {
 		reported, returned error
 		want               bool
 	}{
-		"the same":             {errRefused, errRefused, true},
-		"wrapped":              {errRefused, fmt.Errorf("a: %w", errRefused), true},
-		"another":              {errRefused, other, false},
-		"text only":            {errRefused, fmt.Errorf("a: %v", errRefused), false}, //nolint:errorlint // on purpose
-		"what it wraps":        {fmt.Errorf("a: %w", errRefused), errRefused, false},
-		"none returned":        {errRefused, nil, false},
-		"none at all":          {nil, nil, false},
-		"none reported":        {nil, errRefused, false},
-		"the same end of time": {context.DeadlineExceeded, context.DeadlineExceeded, true},
+		"the same":                         {errRefused, errRefused, true},
+		"wrapped":                          {errRefused, fmt.Errorf("a: %w", errRefused), true},
+		"another":                          {errRefused, other, false},
+		"text only":                        {errRefused, fmt.Errorf("a: %v", errRefused), false}, //nolint:errorlint // on purpose
+		"wrapped twice":                    {errRefused, fmt.Errorf("a: %w", fmt.Errorf("b: %w", errRefused)), true},
+		"joined":                           {errRefused, errors.Join(errRefused, other), false},
+		"joined alone":                     {errRefused, errors.Join(errRefused), false},
+		"join itself reported":             {joined, fmt.Errorf("a: %w", joined), true},
+		"wrapped with another":             {errRefused, fmt.Errorf("%w: %w", errRefused, other), false},
+		"below a join":                     {errRefused, fmt.Errorf("a: %w", errors.Join(errRefused, other)), false},
+		"an Is method":                     {errRefused, &isAnything{}, false},
+		"below an Is method":               {errRefused, &isAnything{errRefused}, true},
+		"equal values":                     {valueError{1}, valueError{1}, true},
+		"other values":                     {valueError{1}, valueError{2}, false},
+		"a value that cannot be compared":  {valueError{[]int{1}}, valueError{[]int{1}}, false},
+		"only the returned one cannot be":  {valueError{1}, valueError{[]int{1}}, false},
+		"a type that cannot be compared":   {sliceError{1}, sliceError{1}, false},
+		"wrapped, a type that cannot be":   {sliceError{1}, fmt.Errorf("a: %w", sliceError{1}), false},
+		"past one that cannot be compared": {errRefused, fmt.Errorf("a: %w", valueError{[]int{1}}), false},
+		"what it wraps":                    {fmt.Errorf("a: %w", errRefused), errRefused, false},
+		"none returned":                    {errRefused, nil, false},
+		"none at all":                      {nil, nil, false},
+		"none reported":                    {nil, errRefused, false},
+		"the same end of time":             {context.DeadlineExceeded, context.DeadlineExceeded, true},
 	} {
 		ctx, tracker := notsent.Track(t.Context())
 		notsent.Report(ctx, tc.reported, "refused")

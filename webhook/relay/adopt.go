@@ -22,7 +22,9 @@ import (
 //
 // The ctx of SetWebHook tells the relay, through a *personal.Client that
 // gets it, that the call was not sent. An implementation that sends the
-// call by another path too must not pass this ctx to that client.
+// call by another path too must not pass this ctx to that client: if both
+// end with one error value, such as [context.DeadlineExceeded] or a
+// sentinel of a shared rate limiter, the relay cannot tell them apart.
 type WebhookClient interface {
 	ClientInfoReader
 	SetWebHook(ctx context.Context, uri string) error
@@ -184,9 +186,11 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // ended while it waited. The error then says that nothing was sent, and the
 // same call fails again until the cause is gone. Only a *personal.Client
 // can say so, also inside another [WebhookClient] that passes its ctx on
-// and returns the error, as it is or wrapped with %w. It is told by the
-// error's identity, so two calls inside one SetWebHook that both end with
-// [context.Canceled] or [context.DeadlineExceeded] look alike: see
+// and returns the error, as it is or wrapped with a single %w; joined or
+// wrapped together with another error, the result is unknown. It is told
+// by the error's identity, so two calls inside one SetWebHook that end
+// with the same value, such as [context.Canceled],
+// [context.DeadlineExceeded] or another shared sentinel, look alike: see
 // [WebhookClient] for a client that sends in more ways than one.
 // With [monobank.WithUnsafeRetries] a 5xx followed by a 4xx on the retry
 // counts as refused, although the first attempt may have taken effect.
