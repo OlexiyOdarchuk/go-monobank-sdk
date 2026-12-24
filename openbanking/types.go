@@ -563,7 +563,8 @@ type AccountReport struct {
 }
 
 // ClientMessage is one entry of the apiClientMessages array the bank
-// returns with 4xx/5xx responses.
+// returns with 4xx/5xx responses, or of the tppMessages array, the name
+// the Berlin Group standard gives it. See [Messages].
 type ClientMessage struct {
 	// Category is the severity, e.g. "ERROR".
 	Category string `json:"category"`
@@ -580,16 +581,6 @@ type ClientMessage struct {
 // asked for. [ClientMessage.Text] then carries both currencies.
 const CodeCurrencyMismatch = "CURRENCY_MISMATCH"
 
-// errorBody is the error envelope of this API. It is *not* the
-// {"errorDescription": ...} shape the rest of Mono uses, which is why
-// [monobank.APIError.ErrorDescription] stays empty here and
-// [Messages] parses the raw body instead. The entries stay raw so that
-// each is read on its own by [messageOf]: one that is not an object is
-// skipped, and no entry is a reason to refuse the list.
-type errorBody struct {
-	APIClientMessages []json.RawMessage `json:"apiClientMessages"`
-}
-
 // clientMessageWire is the JSON shape of one [ClientMessage], with the
 // code read by [lenient.Text]: a number stays as the text it was written
 // with.
@@ -599,7 +590,7 @@ type clientMessageWire struct {
 	Text     string       `json:"text"`
 }
 
-// messageOf reads one entry of apiClientMessages. ok is false for an
+// messageOf reads one entry of a list of messages. ok is false for an
 // entry that is not an object (a number, a string, null, a list): it
 // carries no message, so it is skipped rather than returned as an empty
 // one. A field of an unexpected type is left empty and the other fields
@@ -617,7 +608,24 @@ func messageOf(raw json.RawMessage) (m ClientMessage, ok bool) {
 	return ClientMessage{Category: wire.Category, Code: string(wire.Code), Text: wire.Text}, true
 }
 
-// Messages extracts the apiClientMessages of a failed call. It
+// messagesOf reads the entries of one list of an error body, each on its
+// own: one that is not an object is skipped, and no entry is a reason to
+// refuse the list. No list gives nil.
+func messagesOf(list []json.RawMessage) []ClientMessage {
+	if list == nil {
+		return nil
+	}
+	msgs := make([]ClientMessage, 0, len(list))
+	for _, raw := range list {
+		if m, ok := messageOf(raw); ok {
+			msgs = append(msgs, m)
+		}
+	}
+
+	return msgs
+}
+
+// Messages extracts the messages of a failed call from its body. It
 // returns nil when err is not a [monobank.APIError] or its body is
 // not the Open Banking error envelope, so it is safe to call on any
 // error:
@@ -626,12 +634,21 @@ func messageOf(raw json.RawMessage) (m ClientMessage, ok bool) {
 //		log.Println(msgs[0].Code, msgs[0].Text)
 //	}
 //
+// The envelope is not the {"errorDescription": ...} of the bank's other
+// APIs, so [monobank.APIError.ErrorDescription] stays empty here.
+//
+// The spec gives the bodies of 400, 401 and 500 one list,
+// apiClientMessages, and never mentions tppMessages, the name of the same
+// list in the Berlin Group standard. Messages reads both: it returns the
+// entries of apiClientMessages when at least one of them is an object, and
+// those of tppMessages otherwise. The two lists are not merged.
+//
 // A field of an unexpected type does not cost the caller the rest of the
 // list. A number in Code is kept as the text it was written with, and
 // Category, Text and a Code of any other type are left empty. An entry
-// that is not an object is skipped, so a list with no object in it gives
-// an empty list, not nil. A body that is not a complete JSON object, or
-// whose apiClientMessages is not a list, gives nil.
+// that is not an object is skipped, so when neither list has an object the
+// result is an empty list, not nil. A body that is not a complete JSON
+// object, or in which neither field is a list, gives nil.
 //
 // The typed [monobank.APIError] (status code, raw body) remains
 // reachable through errors.As, and the usual sentinels —
@@ -642,21 +659,26 @@ func Messages(err error) []ClientMessage {
 	if !errors.As(err, &apiErr) || len(apiErr.Body) == 0 {
 		return nil
 	}
-	var body errorBody
-	if jsonErr := json.Unmarshal(apiErr.Body, &body); jsonErr != nil {
-		return nil
+	// The body is decoded once per list, so that a field of another type
+	// spoils only its own list.
+	var api struct {
+		List []json.RawMessage `json:"apiClientMessages"`
 	}
-	if body.APIClientMessages == nil {
-		return nil
+	if json.Unmarshal(apiErr.Body, &api) != nil {
+		api.List = nil
 	}
-	msgs := make([]ClientMessage, 0, len(body.APIClientMessages))
-	for _, raw := range body.APIClientMessages {
-		if m, ok := messageOf(raw); ok {
-			msgs = append(msgs, m)
-		}
+	msgs := messagesOf(api.List)
+	if len(msgs) > 0 {
+		return msgs
+	}
+	var tpp struct {
+		List []json.RawMessage `json:"tppMessages"`
+	}
+	if json.Unmarshal(apiErr.Body, &tpp) != nil || tpp.List == nil {
+		return msgs
 	}
 
-	return msgs
+	return messagesOf(tpp.List)
 }
 
 // PSU describes the payment-service user the TPP acts for. The fields
