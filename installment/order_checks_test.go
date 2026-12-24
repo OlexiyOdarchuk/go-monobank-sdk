@@ -194,6 +194,13 @@ func TestProducts_countMaximum(t *testing.T) {
 					assert.Contains(t, err.Error(), ": "+prefix+".count")
 					assert.Empty(t, sent, "a refused request is not sent")
 				}
+				// Count is checked before Sum.
+				sum := products[i].Sum
+				products[i].Sum = installment.MoneyFromKopecks(0)
+				_, err := send(t, call)
+				require.ErrorIs(t, err, installment.ErrInvalidProductCount)
+				products[i].Sum = sum
+
 				products[i].Count = maximum
 				sent, err := send(t, call)
 				require.NoError(t, err)
