@@ -580,6 +580,15 @@ func TestNewCorpAuthMaker_encryptedKey(t *testing.T) {
 			"DEK-Info":  "AES-256-CBC,00112233445566778899AABBCCDDEEFF",
 		}})
 	}
+	procType := func(value string, der []byte) []byte {
+		return pem.EncodeToMemory(&pem.Block{
+			Type: ecPrivateKeyBlockType, Bytes: der, Headers: map[string]string{"Proc-Type": value},
+		})
+	}
+	const procLine, dekLine = "Proc-Type: 4,ENCRYPTED\n", "DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n"
+	swapped := bytes.Replace(legacy(ecPrivateKeyBlockType), []byte(procLine+dekLine), []byte(dekLine+procLine), 1)
+	require.Contains(t, string(swapped), dekLine+procLine)
+	f, _ := sec1Fields(t, false)
 	pkcs8 := pemBlock("ENCRYPTED PRIVATE KEY", content)
 	params := pemBlock("EC PARAMETERS", mustMarshal(t, oidSecp256k1))
 	public := pemBlock("PUBLIC KEY", []byte{1})
@@ -590,10 +599,14 @@ func TestNewCorpAuthMaker_encryptedKey(t *testing.T) {
 		// error keeps matching ErrNoPrivateKey.
 		noKey bool
 	}{
-		"legacy SEC1":                             {[][]byte{legacy(ecPrivateKeyBlockType)}, false},
-		"legacy SEC1 after the parameters":        {[][]byte{params, legacy(ecPrivateKeyBlockType)}, false},
-		"legacy SEC1 before a public key":         {[][]byte{legacy(ecPrivateKeyBlockType), public}, false},
-		"legacy header on PKCS#8":                 {[][]byte{legacy(pkcs8PrivateKeyBlockType)}, false},
+		"legacy SEC1":                               {[][]byte{legacy(ecPrivateKeyBlockType)}, false},
+		"legacy SEC1 after the parameters":          {[][]byte{params, legacy(ecPrivateKeyBlockType)}, false},
+		"legacy SEC1 before a public key":           {[][]byte{legacy(ecPrivateKeyBlockType), public}, false},
+		"legacy header on PKCS#8":                   {[][]byte{legacy(pkcs8PrivateKeyBlockType)}, false},
+		"legacy SEC1, DEK-Info first":               {[][]byte{swapped}, false},
+		"legacy SEC1 without DEK-Info":              {[][]byte{procType("4,ENCRYPTED", content)}, false},
+		"legacy SEC1, a space in Proc-Type":         {[][]byte{procType("4, ENCRYPTED", content)}, false},
+		"the header on a key that is not encrypted": {[][]byte{procType("4,ENCRYPTED", sequence(t, f[:]...))}, false},
 		"PKCS#8":                                  {[][]byte{pkcs8}, true},
 		"PKCS#8 after the parameters":             {[][]byte{params, pkcs8}, true},
 		"PKCS#8 before a public key":              {[][]byte{pkcs8, public}, true},
@@ -632,11 +645,15 @@ func TestNewCorpAuthMaker_notEncryptedKey(t *testing.T) {
 	}
 
 	for name, in := range map[string][]byte{
-		"no headers":        key,
-		"another header":    withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Comment": "ENCRYPTED"}),
-		"another Proc-Type": withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,MIC-ONLY"}),
-		"before encrypted":  bytes.Join([][]byte{key, encrypted}, nil),
-		"after encrypted":   bytes.Join([][]byte{encrypted, key}, nil),
+		"no headers":                               key,
+		"another header":                           withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Comment": "ENCRYPTED"}),
+		"Proc-Type MIC-ONLY":                       withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,MIC-ONLY"}),
+		"Proc-Type MIC-CLEAR":                      withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,MIC-CLEAR"}),
+		"Proc-Type that does not end in ENCRYPTED": withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,ENCRYPTED-X"}),
+		"DEK-Info without Proc-Type":               withHeaders(ecPrivateKeyBlockType, der, map[string]string{"DEK-Info": "AES-256-CBC,00112233445566778899AABBCCDDEEFF"}),
+		"an empty line where the headers were":     bytes.Replace(key, []byte("-----\n"), []byte("-----\n\n"), 1),
+		"before encrypted":                         bytes.Join([][]byte{key, encrypted}, nil),
+		"after encrypted":                          bytes.Join([][]byte{encrypted, key}, nil),
 		"another block's header": bytes.Join([][]byte{
 			withHeaders("RSA PRIVATE KEY", []byte{1}, map[string]string{"Proc-Type": "4,ENCRYPTED"}), key,
 		}, nil),
