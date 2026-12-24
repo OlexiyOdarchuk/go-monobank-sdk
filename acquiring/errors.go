@@ -220,8 +220,7 @@ var (
 // The status alone is enough: each documented status carries several
 // codes (a 404 may say NOT_FOUND or 1004), so matching a single code
 // would miss documented responses. The code side catches a documented
-// code on an unexpected status; [IsTooManyRequests] passes no codes, so
-// there only the status counts.
+// code on an unexpected status.
 func is(err error, status int, codes ...ErrCode) bool {
 	e, ok := AsAPIError(err)
 	if !ok {
@@ -260,15 +259,15 @@ func IsNotFound(err error) bool {
 	return is(err, http.StatusNotFound, notFoundCodes...)
 }
 
-// IsTooManyRequests reports whether err is a 429. Only the status
-// decides, as for [monobank.ErrTooManyRequests]: the docs give the code
-// TMR ([CodeTooManyRequests]) only under 429, and with another status it
-// is not a rate limit here, where monobank-rs reads it as one at any
-// status. [Code] returns it in either case. The caller should back off
-// and retry later (the SDK already retries transient statuses with
-// backoff, so seeing this means the budget is genuinely exhausted).
+// IsTooManyRequests reports whether err is a 429, or carries TMR with any
+// status. The docs give TMR only under 429; the bank also sends it with
+// other statuses on the jar endpoints, and the SDK treats the code as the
+// rate limit signal at any status, as monobank-rs does. The sentinel
+// [monobank.ErrTooManyRequests] goes by the status alone. The caller
+// should back off and retry later: the SDK already retries a 429 of a
+// request that is safe to repeat, but not TMR with a status such as 400.
 func IsTooManyRequests(err error) bool {
-	return is(err, http.StatusTooManyRequests)
+	return is(err, http.StatusTooManyRequests, CodeTooManyRequests)
 }
 
 // IsInternalError reports whether err is a 500, or carries

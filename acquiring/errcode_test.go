@@ -45,19 +45,34 @@ func TestAsAPIError_codeSpelling(t *testing.T) {
 	assert.Equal(t, acquiring.CodeBadRequest1001, acquiring.Code(apiErr(400, `{"errCode":1001}`)))
 }
 
-// The docs give TMR only under 429, so the status decides, and the
-// predicate agrees with the sentinel of the shared client.
-func TestIsTooManyRequests_byStatus(t *testing.T) {
+// The code TMR is the rate limit signal at any status, and a 429 is one
+// whatever its code. Only the exact code counts. The sentinel of the
+// shared client goes by the status alone.
+func TestIsTooManyRequests(t *testing.T) {
 	for _, status := range []int{200, 400, 403, 429, 500, 503} {
-		for _, body := range []string{`{"errCode":"TMR","errText":"Too many requests"}`, `{"errCode":"BAD_REQUEST"}`, ""} {
-			t.Run(fmt.Sprint(status, " ", body), func(t *testing.T) {
-				err := fmt.Errorf("call: %w", apiErr(status, body))
-				assert.Equal(t, status == 429, acquiring.IsTooManyRequests(err))
-				assert.Equal(t, errors.Is(err, monobank.ErrTooManyRequests), acquiring.IsTooManyRequests(err))
+		for _, tc := range []struct {
+			body string
+			tmr  bool
+		}{
+			{`{"errCode":"TMR","errText":"Too many requests"}`, true},
+			{`{"ERRCODE":"TMR"}`, true},
+			{`{"errCode":"tmr"}`, false},
+			{`{"errCode":"TMR "}`, false},
+			{`{"errCode":"BAD_REQUEST","errText":"TMR"}`, false},
+			{`{"errCode":429}`, false},
+			{`{"errCode":true}`, false},
+			{`{"errCode":["TMR"]}`, false},
+			{`{"errCode":""}`, false},
+			{`TMR`, false},
+			{``, false},
+		} {
+			t.Run(fmt.Sprint(status, " ", tc.body), func(t *testing.T) {
+				err := fmt.Errorf("call: %w", apiErr(status, tc.body))
+				assert.Equal(t, tc.tmr || status == 429, acquiring.IsTooManyRequests(err))
+				assert.Equal(t, status == 429, errors.Is(err, monobank.ErrTooManyRequests))
 			})
 		}
 	}
-	assert.Equal(t, acquiring.CodeTooManyRequests, acquiring.Code(apiErr(503, `{"errCode":"TMR"}`)), "the code is still there")
 	assert.False(t, acquiring.IsTooManyRequests(nil))
 	assert.False(t, acquiring.IsTooManyRequests(errors.New("TMR")))
 }

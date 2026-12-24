@@ -12,10 +12,10 @@ const errCodeRateLimited = "TMR"
 // isRateLimited reports whether e is a "too many requests" answer: any
 // 429, or errCode TMR with whatever status. The 429 alone also covers a
 // proxy in front of the endpoints, which sends no errCode. The code
-// counts at any status, unlike in the shared client and in acquiring:
-// their specs give it only under 429, while here it comes with a 200 too.
-// Anything else, such as an errorDescription with a 200, stays a plain
-// [*APIError].
+// counts at any status, as in acquiring.IsTooManyRequests, because here it
+// comes with a 200 too; monobank.ErrTooManyRequests goes by the status
+// alone. Anything else, such as an errorDescription with a 200, stays a
+// plain [*APIError].
 func isRateLimited(e *APIError) bool {
 	return e.StatusCode == http.StatusTooManyRequests || e.ErrCode == errCodeRateLimited
 }
