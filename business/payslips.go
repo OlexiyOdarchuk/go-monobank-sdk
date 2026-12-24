@@ -134,8 +134,8 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 // request is made. The spec sets no limit on the identifications
 // themselves, so they are not checked. The error never repeats a value.
 //
-// With retries on, the default ([monobank.WithRetry]), a 404 on a repeated attempt
-// is success: the payslips are not in the import either way. A 404 on
+// By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
+// repeated attempt is success: the payslips are not in the import either way. A 404 on
 // the first attempt is returned as an error.
 // https://corp-api.monobank.ua/docs/#operation/batchDeletePayslips
 func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) error {
@@ -195,8 +195,8 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
 //
-// With retries on, the default ([monobank.WithRetry]), a 404 on a repeated attempt
-// is success: an earlier attempt that got a 5xx deleted the import. A
+// By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
+// repeated attempt is success: an earlier attempt that got a 5xx deleted the import. A
 // 404 on the first attempt is returned as an error.
 // https://corp-api.monobank.ua/docs/#operation/deleteImport
 func (c *Client) DeleteImport(ctx context.Context, period string) error {

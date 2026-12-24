@@ -38,8 +38,8 @@ func TestTransactionsRange_pacingCountsFromLastAttempt(t *testing.T) {
 			return resp, nil
 		})))
 
-		from := time.Unix(1_700_000_000, 0)
-		_, err := c.TransactionsRange(t.Context(), "acc", from, from.Add(40*24*time.Hour))
+		to := time.Now()
+		_, err := c.TransactionsRange(t.Context(), "acc", to.Add(-40*24*time.Hour), to)
 
 		require.NoError(t, err)
 		require.Len(t, at, 3, "the first window twice, the second once")

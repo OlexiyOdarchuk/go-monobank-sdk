@@ -314,7 +314,8 @@ func isInsecureBaseURL(uri string) bool {
 //
 // attempts counts the first request too. 0 restores all three defaults,
 // whatever the delays; a negative number turns retries off, as 1 does. A
-// baseDelay or maxDelay that is not positive inherits the default.
+// baseDelay or maxDelay that is not positive keeps the value set by an
+// earlier WithRetry, else the default.
 //
 // Not every request is retried. GET, HEAD, PUT, DELETE and OPTIONS are;
 // POST and PATCH only with an Idempotency-Key header or
@@ -325,8 +326,16 @@ func isInsecureBaseURL(uri string) bool {
 //
 // Each attempt has its own timeout, takes its own token from
 // [WithRateLimiter] and runs the hooks again, so bound the whole call with
-// a context deadline. If the context ends during a pause, the error wraps
-// both the context's error and the [APIError] of the last answer.
+// a context deadline. Without one a call can take long while the bank keeps
+// failing: with the defaults, a Retry-After of 30 s on every answer means 3
+// requests and 60 s of pauses, and a limiter of one request a minute with a
+// permanent 503 about 2 minutes.
+//
+// A pause that would last until the context's deadline or longer is not
+// slept: the call returns at once, with an error that wraps both
+// [context.DeadlineExceeded] and the [APIError] of the last answer. If the
+// context ends, or the limiter fails, while the call waits to retry, the
+// error wraps that error and the APIError in the same way.
 //
 // maxDelay caps every backoff sleep. When the server asks for a wait in
 // Retry-After (or corp-api's X-Rate-Limit-Retry-After-Seconds), that

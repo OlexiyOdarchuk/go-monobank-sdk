@@ -473,16 +473,18 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	attemptFn := func() error {
 		if c.limiter != nil {
 			if err := c.limiter.Wait(req.Context()); err != nil {
-				return err
+				return &limiterError{err: err}
 			}
 		}
 
 		return c.attempt(req, route, v, expectedStatusCodes)
 	}
+	policy := c.retry
 	if !c.shouldRetry(req) {
-		return attemptFn()
+		policy = retryPolicy{} // one attempt
 	}
-	return c.retry.run(req.Context(), attemptFn)
+
+	return policy.run(req.Context(), attemptFn)
 }
 
 // shouldRetry reports whether req may be automatically retried on a

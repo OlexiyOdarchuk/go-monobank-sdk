@@ -2,8 +2,10 @@ package monobank
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -63,8 +65,8 @@ func (s *scripted) pauses() []time.Duration {
 }
 
 func TestDefaultRetry_succeedsAfterTransientStatus(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusServiceUnavailable} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusServiceUnavailable, 599} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				d := &scripted{steps: []scriptedStep{{status: status}, {status: 200}}}
 
@@ -204,18 +206,62 @@ func TestWithRetry_oneTurnsRetriesOff(t *testing.T) {
 	}
 }
 
-// With retries on by default, a caller with a short deadline would
-// otherwise see only the deadline where it used to see the bank's answer.
-func TestDefaultRetry_contextEndsDuringPause(t *testing.T) {
+// A pause the caller's deadline would cut short is not begun: the answer
+// would be the same, only later. The error still says what the bank
+// answered, not only that the time is up.
+func TestDefaultRetry_deadlineBeforeEndOfPause(t *testing.T) {
+	for name, tc := range map[string]struct {
+		retryAfter string // "" gives a backoff of 250 to 500 ms
+		deadline   time.Duration
+		calls      int
+		elapsed    time.Duration
+	}{
+		"shorter than Retry-After":     {retryAfter: "20", deadline: 5 * time.Second, calls: 1},
+		"shorter than the backoff":     {deadline: 200 * time.Millisecond, calls: 1},
+		"exactly at the pause's end":   {retryAfter: "20", deadline: 20 * time.Second, calls: 1},
+		"just after the pause's end":   {retryAfter: "20", deadline: 20*time.Second + 1, calls: 2, elapsed: 20 * time.Second},
+		"no deadline, the pause slept": {retryAfter: "20", calls: 2, elapsed: 20 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := &scripted{steps: []scriptedStep{{status: 429, retryAfter: tc.retryAfter}, {status: 200}}}
+				ctx := t.Context()
+				if tc.deadline > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.deadline)
+					defer cancel()
+				}
+				start := time.Now()
+
+				err := New(WithHTTPDoer(d)).Do(getReq(t).WithContext(ctx), nil)
+
+				assert.Equal(t, tc.elapsed, time.Since(start))
+				assert.Len(t, d.at, tc.calls)
+				if tc.calls == 2 {
+					require.NoError(t, err)
+					return
+				}
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorIs(t, err, ErrTooManyRequests)
+				var apiErr *APIError
+				require.ErrorAs(t, err, &apiErr)
+				require.NoError(t, ctx.Err(), "returned before the deadline")
+			})
+		})
+	}
+}
+
+func TestDefaultRetry_cancelledDuringPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := &scripted{steps: []scriptedStep{{status: 429, retryAfter: "20"}, {status: 200}}}
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
+		time.AfterFunc(5*time.Second, cancel)
 		start := time.Now()
 
 		err := New(WithHTTPDoer(d)).Do(getReq(t).WithContext(ctx), nil)
 
-		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, context.Canceled)
 		require.ErrorIs(t, err, ErrTooManyRequests)
 		var apiErr *APIError
 		require.ErrorAs(t, err, &apiErr)
@@ -223,4 +269,94 @@ func TestDefaultRetry_contextEndsDuringPause(t *testing.T) {
 		assert.Len(t, d.at, 1)
 		assert.Equal(t, 5*time.Second, time.Since(start))
 	})
+}
+
+// A retry waits for the rate limiter too, and a context that ends there
+// must not hide the answer that caused the retry.
+func TestDefaultRetry_limiterFailsBeforeRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &scripted{steps: []scriptedStep{{status: 429}, {status: 200}}}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		c := New(WithHTTPDoer(d), WithRateLimiter(NewLimiter(time.Minute, 1)))
+
+		err := c.Do(getReq(t).WithContext(ctx), nil)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, ErrTooManyRequests)
+		var apiErr *APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Len(t, d.at, 1)
+	})
+}
+
+type limiterFunc func() error
+
+func (f limiterFunc) Wait(context.Context) error { return f() }
+
+// A limiter's own failure ends the call: it is not an answer to retry.
+func TestDefaultRetry_limiterErrorEndsCall(t *testing.T) {
+	errDown := errors.New("limiter down")
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run("first attempt "+method, func(t *testing.T) {
+			d := &scripted{steps: []scriptedStep{{status: 200}}}
+			req, err := http.NewRequest(method, "/x", http.NoBody)
+			require.NoError(t, err)
+
+			err = New(WithHTTPDoer(d), WithRateLimiter(limiterFunc(func() error { return errDown }))).Do(req, nil)
+
+			assert.Same(t, errDown, err, "returned as it is")
+			assert.Empty(t, d.at)
+		})
+	}
+	t.Run("retry", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d := &scripted{steps: []scriptedStep{{status: 503}}}
+			waits := 0
+			lim := limiterFunc(func() error {
+				if waits++; waits > 1 {
+					return errDown
+				}
+				return nil
+			})
+
+			err := New(WithHTTPDoer(d), WithRateLimiter(lim)).Do(getReq(t), nil)
+
+			require.ErrorIs(t, err, errDown)
+			var apiErr *APIError
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, 503, apiErr.StatusCode)
+			assert.Equal(t, 2, waits)
+			assert.Len(t, d.at, 1)
+		})
+	})
+}
+
+// The bounds the godoc of WithRetry gives for a bank that never recovers.
+func TestDefaultRetry_longestWaits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		step     scriptedStep
+		from, to time.Duration
+	}{
+		"Retry-After of the maximum": {scriptedStep{status: 429, retryAfter: "30"}, time.Minute, time.Minute},
+		"one a minute limiter": {scriptedStep{status: 503},
+			2 * time.Minute, 2*time.Minute + time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := &scripted{steps: []scriptedStep{tc.step}}
+				opts := []Option{WithHTTPDoer(d)}
+				if tc.step.retryAfter == "" {
+					opts = append(opts, WithRateLimiter(NewLimiter(time.Minute, 1)))
+				}
+				start := time.Now()
+
+				require.Error(t, New(opts...).Do(getReq(t), nil))
+
+				assert.Len(t, d.at, 3)
+				assert.GreaterOrEqual(t, time.Since(start), tc.from)
+				assert.LessOrEqual(t, time.Since(start), tc.to)
+			})
+		})
+	}
 }

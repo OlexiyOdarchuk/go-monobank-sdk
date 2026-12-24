@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -66,8 +68,8 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //   - the last observed status and an error wrapping [ErrPollTimeout]
 //     and [context.DeadlineExceeded] when Timeout or the context
 //     deadline elapses first, whether between polls or during a
-//     request, or a golang.org/x/time/rate limiter refuses to wait past
-//     that deadline; the status is nil if no poll had answered yet;
+//     request, or a golang.org/x/time/rate limiter or the pause before a
+//     retry would last past that deadline; the status is nil if no poll had answered yet;
 //   - the last observed status and ctx.Err() if the context is
 //     cancelled;
 //   - nil and any non-transient API error from InvoiceStatus
@@ -118,7 +120,8 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 					return last, pollDone(ctx.Err(), last, err)
 				}
 				// And so is a deadline the rate limiter sees coming: it
-				// fails at once, while ctx is still live.
+				// fails at once, while ctx is still live. The client
+				// does the same with a retry pause that would outlast it.
 				if waitsPastDeadline(ctx, err) {
 					return last, pollDone(context.DeadlineExceeded, last, err)
 				}
@@ -133,18 +136,47 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 	}
 }
 
-// waitsPastDeadline reports whether err is *rate.Limiter from
-// golang.org/x/time refusing a wait that would end after ctx's
-// deadline. That error has no type and wraps nothing, so only its text
-// tells it apart from a limiter that failed for another reason.
+// waitsPastDeadline reports whether err says that a wait was refused
+// because it would end after ctx's deadline. Two things refuse one:
+//
+//   - the client, for the pause before a retry: its error wraps both
+//     [context.DeadlineExceeded] and the answer it was to retry. A request
+//     that merely timed out has no answer in it;
+//   - *rate.Limiter from golang.org/x/time, see [isLimiterRefusal].
 func waitsPastDeadline(ctx context.Context, err error) bool {
 	if _, ok := ctx.Deadline(); !ok {
 		return false
 	}
-	msg := err.Error()
+	var apiErr *monobank.APIError
+	if errors.Is(err, context.DeadlineExceeded) && errors.As(err, &apiErr) {
+		return true
+	}
 
-	return strings.HasPrefix(msg, "rate: Wait(n=") &&
-		strings.HasSuffix(msg, ") would exceed context deadline")
+	return isLimiterRefusal(err)
+}
+
+// isLimiterRefusal looks in the tree of err for the error with which
+// *rate.Limiter refuses a wait past the deadline. That error has no type
+// and wraps nothing, so only its text tells it apart from a limiter that
+// failed for another reason; and before a retry the client wraps it
+// together with the bank's last answer, so the text of err as a whole is
+// not enough.
+func isLimiterRefusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if strings.HasPrefix(msg, "rate: Wait(n=") && strings.HasSuffix(msg, ") would exceed context deadline") {
+		return true
+	}
+	switch e := err.(type) { //nolint:errorlint // walks the tree itself
+	case interface{ Unwrap() error }:
+		return isLimiterRefusal(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), isLimiterRefusal)
+	}
+
+	return false
 }
 
 // pollDone builds PollInvoice's error when ctxErr ends the polling. A

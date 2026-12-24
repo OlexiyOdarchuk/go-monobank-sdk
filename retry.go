@@ -59,10 +59,14 @@ var defaultRetry = retryPolicy{
 }
 
 // run executes fn until it succeeds, the policy's attempt budget is
-// exhausted, or fn returns a non-retryable error. When ctx ends during a
-// pause, run returns at once with the context's error and the failure it
-// was waiting to retry: without the latter, a caller with a deadline
-// shorter than the pause would not learn what the bank answered.
+// exhausted, or fn returns a non-retryable error.
+//
+// A retry that is given up while waiting for it (ctx ends during the
+// pause, the pause would last until the deadline of ctx or longer, the
+// rate limiter fails) returns the reason together with the failure it was
+// to retry: with the reason alone the caller would not learn what the
+// bank answered. A pause that cannot end before the deadline is not
+// begun, since waiting would only delay the same error.
 func (rp retryPolicy) run(ctx context.Context, fn func() error) error {
 	attempts := rp.maxAttempts
 	if attempts < 1 {
@@ -71,10 +75,15 @@ func (rp retryPolicy) run(ctx context.Context, fn func() error) error {
 
 	var lastErr error
 	for i := 0; i < attempts; i++ {
-		lastErr = fn()
-		if lastErr == nil {
+		err := fn()
+		if err == nil {
 			return nil
 		}
+		var limited *limiterError
+		if errors.As(err, &limited) {
+			return givenUp(limited.err, lastErr)
+		}
+		lastErr = err
 		if i == attempts-1 {
 			break
 		}
@@ -107,16 +116,37 @@ func (rp retryPolicy) run(ctx context.Context, fn func() error) error {
 			delay = rp.maxDelay
 		}
 
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
+			return givenUp(context.DeadlineExceeded, lastErr)
+		}
+
 		sleep := rp.sleep
 		if sleep == nil {
 			sleep = sleepCtx
 		}
 		if err := sleep(ctx, delay); err != nil {
-			return fmt.Errorf("%w while waiting to retry: %w", err, lastErr)
+			return givenUp(err, lastErr)
 		}
 	}
 	return lastErr
 }
+
+// givenUp is the error of a call that ends before its next attempt.
+// lastErr is the failure of the attempt before, nil if there was none.
+func givenUp(reason, lastErr error) error {
+	if lastErr == nil {
+		return reason
+	}
+
+	return fmt.Errorf("%w while waiting to retry: %w", reason, lastErr)
+}
+
+// limiterError marks a failure of the client's [RateLimiter], so that
+// [retryPolicy.run] can tell it from the outcome of an attempt. It never
+// leaves run.
+type limiterError struct{ err error }
+
+func (e *limiterError) Error() string { return e.err.Error() }
 
 // minBackoffFloor is the smallest delay backoff ever returns when
 // the policy is enabled (base > 0). Without a floor, full or equal
