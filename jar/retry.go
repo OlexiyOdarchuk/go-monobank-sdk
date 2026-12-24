@@ -71,11 +71,13 @@ const maxRetryAfter = 24 * time.Hour
 // baseDelay or maxDelay that is not positive keeps the value set by an
 // earlier WithRetry, else the default.
 //
-// Only [Client.ByLongID], a GET, is retried. [Client.ByShortID] is a POST
-// that the bank does not document as safe to repeat, and is sent once. An
-// answer other than a 429 or a 5xx is returned as it is, a 404 and a 200
-// that reports an error among them, and so is a failure of the transport
-// (a refused connection, a timeout).
+// [Client.ByLongID], a GET, and [Client.ByShortID], a POST, are both
+// retried. The bank does not document the endpoint of [Client.ByShortID].
+// As far as the SDK has seen it only looks a jar up, so the SDK treats it
+// as safe to repeat, and it may be sent more than once, with the same body
+// each time. An answer other than a 429 or a 5xx is returned as it is, a
+// 404 and a 200 that reports an error among them, and so is a failure of
+// the transport (a refused connection, a timeout).
 //
 // Each attempt has its own timeout (that of [WithHTTPClient], 15 s by
 // default), so bound the whole call with a context deadline. Without one,

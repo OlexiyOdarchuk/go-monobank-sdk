@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // ErrBatchSize is returned by [Client.SubmitSalaryRegistryBatch] when
@@ -17,7 +18,8 @@ var ErrBatchSize = errors.New("business: salary batch size out of range")
 
 // ErrEmptyRegistryReference is returned by
 // [Client.SubmitSalaryRegistryBatch] and [Client.FinalizeSalaryRegistry]
-// when registryReference is empty. No request was sent.
+// when registryReference is empty or only whitespace. No request was
+// sent.
 var ErrEmptyRegistryReference = errors.New("business: registry reference is required")
 
 // Limits of the amount of a registry recipient: schemas
@@ -95,7 +97,7 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 		return nil, err
 	}
 	if out.ID == "" {
-		return nil, noIDError{}
+		return nil, noFieldError("id")
 	}
 
 	return &out, nil
@@ -133,6 +135,10 @@ func (c *Client) SalaryRegistryTypes(ctx context.Context) ([]SalaryRegistryType,
 // returned). The SDK refuses anything else, an empty id included, with
 // [ErrInvalidRequest] before any request is made; the error names the
 // field, never the id.
+//
+// A 200 without a status is an error wrapping [monobank.ErrEmptyResponse],
+// as is one without a body, and says nothing about the registry: one that
+// is not ready has a status too. UpdatedAt and DeclineReason may be empty.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-registries-status
 func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRegistryStatus, error) {
 	if err := checkUUID("id", id); err != nil {
@@ -147,6 +153,10 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if out.Status == "" {
+		return nil, noFieldError("status")
+	}
+
 	return &out, nil
 }
 
@@ -166,11 +176,12 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // After the key, a batch without recipients, or with more than
 // [MaxSalaryBatchRecipients], is [ErrBatchSize]. After that, the amount
 // of each recipient must be 1 to 10000000000 minor units, as the spec
-// says; a recipient outside it is [ErrInvalidRequest]. Last, an empty
-// RegistryReference is [ErrEmptyRegistryReference]: the spec requires
-// one. All of them are checked before any request is made. The amount
-// error names the recipient by its position in the batch, counting from
-// 1, never the amount.
+// says; a recipient outside it is [ErrInvalidRequest]. Last, a
+// RegistryReference that is empty or only whitespace is
+// [ErrEmptyRegistryReference]: the spec requires one. Any other is sent
+// as given, with the whitespace around it. All of them are checked before
+// any request is made. The amount error names the recipient by its
+// position in the batch, counting from 1, never the amount.
 //
 // A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
 // as is one without a body: the batch may have been accepted. A repeat
@@ -197,7 +208,7 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if err := checkSalaryAmounts(in.Recipients); err != nil {
 		return nil, err
 	}
-	if in.RegistryReference == "" {
+	if strings.TrimSpace(in.RegistryReference) == "" {
 		return nil, ErrEmptyRegistryReference
 	}
 	body, err := json.Marshal(in)
@@ -216,7 +227,7 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 		return nil, err
 	}
 	if out.ID == "" {
-		return nil, noIDError{}
+		return nil, noFieldError("id")
 	}
 
 	return &out, nil
@@ -226,9 +237,13 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 // [Client.SubmitSalaryRegistryBatch]. It moves straight to
 // [RegistryAdded] when every batch is processed and otherwise stays in
 // [RegistryAPILoading] until they are.
+//
+// A registryReference that is empty or only whitespace is
+// [ErrEmptyRegistryReference], with no request made. Any other is sent
+// as given.
 // https://corp-api.monobank.ua/docs/#operation/finalize-salary-registry-batch
 func (c *Client) FinalizeSalaryRegistry(ctx context.Context, registryReference string) error {
-	if registryReference == "" {
+	if strings.TrimSpace(registryReference) == "" {
 		return ErrEmptyRegistryReference
 	}
 	body, err := json.Marshal(struct {
