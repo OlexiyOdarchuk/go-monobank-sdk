@@ -226,6 +226,14 @@ wait between their own requests, because the bank allows one statement call a mi
   cannot happen by accident. The spec gives the update's email and phone no format, so they
   are left to the bank. It does give the logo's format and proportions (PNG or JPEG, up to
   100 KB, square within 5 px); the SDK checks only the size.
+- `openbanking` checks four forms of the spec before sending and returns
+  `openbanking.ErrInvalidRequest`: the amount pattern as written, with no trimming of
+  zeros; `[A-Z]{3}` for the currency of the amount and, when set, of an account; an
+  absolute `TPP-Redirect-URI`; and `REDIRECT` or `DECOUPLED` as the SCA preference. ASCII
+  whitespace and control characters in the address are refused before it is parsed, because
+  `url.Parse` accepts some of them and the header carries the text as given. A payment poll
+  ends on `TransactionStatus.IsFinal` (`ACSC`, `ACCC`, `RJCT`, `CANC`), the same set as in
+  the Rust SDK; an authorisation poll ends on `SCAFinalised` or `SCAFailed`.
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every

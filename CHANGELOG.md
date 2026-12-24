@@ -9,6 +9,28 @@
 
 ### Added
 
+- **`openbanking`: форми запитів зі специфікації перевіряються до надсилання; `TransactionStatus.IsFinal` і `IsDebited` (#427).**
+  `CreatePayment`, `CreateConsent` і `StartPaymentAuthorisation` повертають нову помилку
+  `openbanking.ErrInvalidRequest`, і запит не надсилається; помилка називає поле, а не
+  значення. Що перевіряється і як виправити відхилений виклик:
+  - `InstructedAmount.Value` — шаблон `-?[0-9]{1,14}(\.[0-9]{1,3})?`: крапка, а не кома, без
+    пробілів і `+`, не більше трьох знаків після крапки (`"1.0000"` теж відхиляється: нулі
+    SDK не обрізає);
+  - валюта суми й рахунків — три великі латинські літери: `"UAH"`, а не `"uah"` чи `"980"`.
+    Валюту рахунку можна не вказувати, валюту суми — ні;
+  - `InitiationOptions.TPPRedirectURI` — абсолютний URI зі схемою, для `http` і `https` ще й
+    з хостом; пробіли й керівні символи ASCII треба закодувати (`%20`) або прибрати. Адреси
+    власної схеми застосунку (`myapp://callback`) підходять, порожня, як і раніше, не
+    надсилається;
+  - `AuthorisationOptions.SCAApproachPreference` — `SCARedirect`, `SCADecoupled` або порожнє.
+
+  Раніше такі значення SDK не перевіряв. `TransactionStatus.IsFinal()` каже, коли
+  припинити опитувати платіж (`ACSC`, `ACCC`, `RJCT`, `CANC`), `IsDebited()` — чи списано
+  кошти з рахунку платника (`ACSC`, `ACCC`); невідомий статус не дає ні того, ні того.
+  Опитування, що чекало саме `ACCC`, варто перевести на `IsFinal`. Нові експортовані імена:
+  `ErrInvalidRequest`, `TransactionStatus.IsFinal`, `TransactionStatus.IsDebited`.
+  Інтерфейс `API` не змінено.
+
 - **`personal.Client.SetWebHookWithFilter`: вебхук із фільтром для relay (#404).** Новий
   метод `SetWebHookWithFilter(ctx, uri, filter json.RawMessage) error` надсилає
   `{"webHookUrl": uri, "filter": filter}` на `POST /personal/webhook`, у тій формі, яку
