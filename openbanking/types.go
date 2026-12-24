@@ -437,8 +437,9 @@ type Party struct {
 // CreditorID must match the format the spec sets for CreditorIDType;
 // see the [CreditorIDType] constants (ЄДРПОУ for USRC, РНОКПП for
 // RNRCT, passport or ID card for PSPT, foreign passport for OT). The other
-// three types have no format there; [Client.CreatePayment] only refuses an
-// empty CreditorID for them. Name is at most 140 characters.
+// three types have no format there; [Client.CreatePayment] only refuses a
+// CreditorID that is empty or whitespace only for them. Name is at most 140
+// characters, and not blank either.
 type Creditor struct {
 	Name           string         `json:"name"`
 	CreditorID     string         `json:"creditorId"`
@@ -701,7 +702,8 @@ func Messages(err error) []ClientMessage {
 // ID and CorporateID are IBANs, the only type the spec has: one that does
 // not match [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, or a type other than
 // [PSUIDTypeIBAN], is [ErrInvalidRequest] too. All four may be empty; the
-// header is then left out.
+// header is then left out. An id without its type is sent with
+// [PSUIDTypeIBAN], so the type need not be set.
 type PSU struct {
 	ID              string
 	IDType          PSUIDType
