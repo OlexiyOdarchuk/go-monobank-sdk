@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -272,24 +273,18 @@ func (s *stuckRecord) Has(ctx context.Context, _ string) (bool, error) {
 
 func (*stuckRecord) Add(context.Context, string) error { return nil }
 
-// lockWaitHandler is a handler with NoDedup and a short EventTimeout over a
-// relay with record, the setup in which two deliveries of one event can be
-// inside Forward at once.
-func lockWaitHandler(t *testing.T, rc *receiver, record webhook.ContextDeduper, onError func(error)) *webhook.Handler {
+// lockWaitHandler is a handler over r with NoDedup and the given EventTimeout.
+// With the record of r held by a delivery, a second delivery of the same event
+// through it waits inside Forward until its own EventTimeout ends. Two
+// handlers over one relay give the two deliveries different timeouts.
+func lockWaitHandler(t *testing.T, r *Relay, eventTimeout time.Duration, onError func(error)) *webhook.Handler {
 	t.Helper()
-	r, err := New(Options{Targets: []Target{{URL: rc.srv.URL}}, AnyAccount: true, Record: record})
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = r.Shutdown(ctx)
-	})
 	h, err := webhook.NewHandler(context.Background(), webhook.Options{
 		Keys:         bankKeys{},
 		OnEvent:      func(context.Context, *webhook.Response) error { return nil },
 		Relay:        r,
 		NoDedup:      true,
-		EventTimeout: 200 * time.Millisecond,
+		EventTimeout: eventTimeout,
 		OnError:      onError,
 	})
 	require.NoError(t, err)
@@ -300,48 +295,81 @@ func lockWaitHandler(t *testing.T, rc *receiver, record webhook.ContextDeduper, 
 // When the context of a delivery ends while Forward waits for a concurrent
 // delivery of the same event, the bank gets 503, a temporary failure, with
 // the text and headers the 500 had. A store that ignores the context lets
-// the first delivery finish with 200; one that honours it fails the first
-// one too.
+// the first delivery finish with 200, and the event is queued once; one that
+// honours it fails the first one too, later, with its own context.
+//
+// The test runs on the fake clock of a bubble, and nothing in it waits for the
+// scheduler. The first delivery has the longer EventTimeout, so the second
+// one's wait is the first to end, at a time the clock fixes. The first stays
+// inside the store until its own context ends (a store that honours it) or
+// until the test releases it, which for a store that ignores the context is
+// done only after that context has ended.
 func TestWaitForTheSameEventEndingWithTheRequestIsAnsweredWith503(t *testing.T) {
+	const (
+		firstTimeout  = 2 * time.Second
+		secondTimeout = time.Second
+	)
 	for _, tc := range []struct {
 		name         string
 		honorContext bool
 		first        int
+		queued       int
+		firstEnds    time.Duration // when the first delivery is answered
 	}{
-		{"a store that ignores the context", false, http.StatusOK},
-		{"a store that honours the context", true, http.StatusServiceUnavailable},
+		{"a store that ignores the context", false, http.StatusOK, 1, secondTimeout + firstTimeout},
+		{"a store that honours the context", true, http.StatusServiceUnavailable, 0, firstTimeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rc := newReceiver(t)
-			record := newStuckRecord(tc.honorContext)
-			var reported errs
-			h := lockWaitHandler(t, rc, record, reported.add)
-			body := stmt("acc", "tx1", -1)
+			synctest.Test(t, func(t *testing.T) {
+				l := &attemptLog{answer: answerWith(ok200)}
+				record := newStuckRecord(tc.honorContext)
+				r := newRelay(t, Options{Record: record}, l)
+				t.Cleanup(func() { shutdownNow(t, r) })
+				var reportedFirst, reportedSecond errs
+				first := lockWaitHandler(t, r, firstTimeout, reportedFirst.add)
+				second := lockWaitHandler(t, r, secondTimeout, reportedSecond.add)
+				body := stmt("acc", "tx1", -1)
+				start := time.Now()
 
-			firstReq, secondReq := fromBank(t, body), fromBank(t, body)
-			first := httptest.NewRecorder()
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				h.ServeHTTP(first, firstReq)
-			}()
-			<-record.entered
-			second := httptest.NewRecorder()
-			h.ServeHTTP(second, secondReq)
-			close(record.release)
-			<-done
+				firstReq, secondReq := fromBank(t, body), fromBank(t, body)
+				firstResp, secondResp := httptest.NewRecorder(), httptest.NewRecorder()
+				firstAnswered := make(chan time.Duration)
+				go func() {
+					first.ServeHTTP(firstResp, firstReq)
+					firstAnswered <- time.Since(start)
+				}()
+				<-record.entered
+				second.ServeHTTP(secondResp, secondReq)
+				secondAnswered := time.Since(start)
 
-			assert.Equal(t, http.StatusServiceUnavailable, second.Code)
-			assert.Equal(t, "relay failed\n", second.Body.String())
-			assert.Equal(t, http.Header{
-				"Content-Type":           {"text/plain; charset=utf-8"},
-				"X-Content-Type-Options": {"nosniff"},
-			}, second.Header())
-			assert.Equal(t, tc.first, first.Code)
-			assert.Contains(t, reported.text(), "context deadline exceeded")
-			if tc.first == http.StatusOK {
-				eventually(t, func() bool { return rc.count() == 1 })
-			}
+				assert.Equal(t, secondTimeout, secondAnswered, "the wait ended with the second delivery's context")
+				assert.Equal(t, http.StatusServiceUnavailable, secondResp.Code)
+				assert.Equal(t, "relay failed\n", secondResp.Body.String())
+				assert.Equal(t, http.Header{
+					"Content-Type":           {"text/plain; charset=utf-8"},
+					"X-Content-Type-Options": {"nosniff"},
+				}, secondResp.Header())
+				assert.Contains(t, reportedSecond.text(),
+					"relay: wait for a concurrent delivery of the same event: context deadline exceeded")
+				assert.Zero(t, l.count(), "nothing is queued while the first delivery is in the store")
+
+				if !tc.honorContext {
+					// The first delivery's own context ends while it is in the
+					// store, which ignores it; only then is it released, so it
+					// must still finish with 200 and queue the event.
+					time.Sleep(firstTimeout)
+					close(record.release)
+				}
+				assert.Equal(t, tc.firstEnds, <-firstAnswered)
+				assert.Equal(t, tc.first, firstResp.Code)
+				synctest.Wait()
+				assert.Equal(t, tc.queued, l.count())
+				if tc.honorContext {
+					assert.Contains(t, reportedFirst.text(), "relay: record check: context deadline exceeded")
+				} else {
+					assert.Empty(t, reportedFirst.text())
+				}
+			})
 		})
 	}
 }
@@ -349,30 +377,37 @@ func TestWaitForTheSameEventEndingWithTheRequestIsAnsweredWith503(t *testing.T) 
 // A panic in the handler's OnError, called for the failed wait, does not reach
 // the bank: the answer stays 503.
 func TestWaitForTheSameEventWithAPanickingOnErrorIsStill503(t *testing.T) {
-	rc := newReceiver(t)
-	record := newStuckRecord(false)
-	var calls atomic.Int32
-	h := lockWaitHandler(t, rc, record, func(error) {
-		calls.Add(1)
-		panic("OnError failed")
+	synctest.Test(t, func(t *testing.T) {
+		l := &attemptLog{answer: answerWith(ok200)}
+		record := newStuckRecord(false)
+		r := newRelay(t, Options{Record: record}, l)
+		t.Cleanup(func() { shutdownNow(t, r) })
+		var calls atomic.Int32
+		// One handler for both deliveries: the store ignores the context, so
+		// the first one stays in it until the test releases it, whatever its
+		// own context does.
+		h := lockWaitHandler(t, r, time.Second, func(error) {
+			calls.Add(1)
+			panic("OnError failed")
+		})
+		body := stmt("acc", "tx1", -1)
+
+		firstReq, secondReq := fromBank(t, body), fromBank(t, body)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = serveBank(h, firstReq)
+		}()
+		<-record.entered
+		second := httptest.NewRecorder()
+		require.NotPanics(t, func() { h.ServeHTTP(second, secondReq) })
+		close(record.release)
+		<-done
+
+		assert.Equal(t, http.StatusServiceUnavailable, second.Code)
+		assert.Equal(t, "relay failed\n", second.Body.String())
+		assert.Equal(t, int32(1), calls.Load(), "OnError was called for the wait")
 	})
-	body := stmt("acc", "tx1", -1)
-
-	firstReq, secondReq := fromBank(t, body), fromBank(t, body)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = serveBank(h, firstReq)
-	}()
-	<-record.entered
-	second := httptest.NewRecorder()
-	require.NotPanics(t, func() { h.ServeHTTP(second, secondReq) })
-	close(record.release)
-	<-done
-
-	assert.Equal(t, http.StatusServiceUnavailable, second.Code)
-	assert.Equal(t, "relay failed\n", second.Body.String())
-	assert.Equal(t, int32(1), calls.Load(), "OnError was called for the wait")
 }
 
 // A signed event the SDK cannot parse: OnUnparsed fails once, the bank's
