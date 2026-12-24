@@ -36,6 +36,52 @@ func TestFormatPrintsLogValueForEveryVerb(t *testing.T) {
 	}
 }
 
+func TestURL(t *testing.T) {
+	for _, c := range []struct{ raw, want string }{
+		{"", ""},
+		// The schemes that name a server keep the host and the port.
+		{"https://example.com", "https://example.com"},
+		{"https://example.com/", "https://example.com"},
+		{"https://example.com/MARK", "https://example.com/***"},
+		{"https://example.com?a=MARK", "https://example.com/***"},
+		{"https://example.com#MARK", "https://example.com/***"},
+		{"https://MARK:MARK@example.com:8443/MARK?a=MARK#MARK", "https://example.com:8443/***"},
+		{"https://MARK:MARK@example.com", "https://example.com"},
+		{"http://[::1]:8080/MARK", "http://[::1]:8080/***"},
+		{"HTTPS://example.com/MARK", "https://example.com/***"},
+		{"http://example.com", "http://example.com"},
+		{"ftp://example.com/MARK", "ftp://example.com/***"},
+		{"ws://example.com/MARK", "ws://example.com/***"},
+		{"wss://example.com:444/MARK", "wss://example.com:444/***"},
+		// Any other scheme is all that is shown: what follows it is free-form.
+		{"myapp://MARK", "myapp://***"},
+		{"myapp://callback?code=MARK", "myapp://***"},
+		{"myapp://MARK:MARK@callback:80/MARK#MARK", "myapp://***"},
+		{"MYAPP://MARK", "myapp://***"},
+		{"myapp:MARK", "myapp://***"},
+		{"myapp:", "myapp://***"},
+		{"com.example.app:/oauth2redirect", "com.example.app://***"},
+		{"a+b.c-d1://MARK", "a+b.c-d1://***"},
+		{"file:///MARK", "file://***"},
+		{"mailto:MARK@example.com", "mailto://***"},
+		{"httpsx://MARK", "httpsx://***"},
+		// No origin to show.
+		{"https:///MARK", "***"},
+		{"https:MARK", "***"},
+		{"//MARK.example/MARK", "***"},
+		{"MARK", "***"},
+		{"/MARK", "***"},
+		{"https://example.com:MARK/", "***"},
+		{"https://example.com/%zzMARK", "***"},
+		{"myapp://MARK\n", "***"},
+		{"1app://MARK", "***"},
+	} {
+		if got := redact.URL(c.raw); got != c.want {
+			t.Errorf("URL(%q) = %q, want %q", c.raw, got, c.want)
+		}
+	}
+}
+
 func TestMasks(t *testing.T) {
 	cases := []struct {
 		name, got, want string

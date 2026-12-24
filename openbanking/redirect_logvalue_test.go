@@ -32,10 +32,11 @@ func TestInitiationOptionsShowOnlyRedirectOrigin(t *testing.T) {
 		{"user name", "https://MARKuser@shop.example/", "https://shop.example"},
 		{"IPv6 host", "http://[::1]:8080/MARKpath", "http://[::1]:8080/***"},
 		{"origin only", "https://shop.example", "https://shop.example"},
-		{"scheme of an app", "myapp://callback/MARKpath?state=MARKquery", "myapp://callback/***"},
-		// Without a host there is no origin to show.
-		{"no host", "com.example.app:/MARKpath?state=MARKquery", "***"},
-		{"opaque", "myapp:MARKpath", "***"},
+		// Of an app's own scheme only the scheme is shown.
+		{"scheme of an app", "myapp://MARKuser/MARKpath?state=MARKquery", "myapp://***"},
+		{"scheme of an app, no host", "com.example.app:/MARKpath?state=MARKquery", "com.example.app://***"},
+		{"scheme of an app, opaque", "myapp:MARKpath", "myapp://***"},
+		{"no host", "https:///MARKpath", "***"},
 		{"no scheme", "MARKpath?state=MARKquery", "***"},
 		{"bad port", "https://MARKuser:MARKpass@shop.example:port/MARKpath", "***"},
 		{"bad escape", "https://shop.example/MARKpath%zz?state=MARKquery", "***"},
@@ -62,7 +63,7 @@ func TestInitiationOptionsShowOnlyRedirectOrigin(t *testing.T) {
 					"v.tppRedirectURI=" + tc.want + "\n", "v.tppRedirectURI=\"" + tc.want + "\"\n",
 				}, buf.String()[bytes.Index(buf.Bytes(), []byte("v.tppRedirectURI=")):])
 
-				for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+				for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x"} {
 					assert.Contains(t, fmt.Sprintf(verb, v), "tppRedirectURI:"+tc.want+"}", verb)
 				}
 				for _, h := range []any{v, []any{v}, []openbanking.InitiationOptions{o}} {
@@ -81,7 +82,7 @@ func TestInitiationOptionsShowOnlyRedirectOrigin(t *testing.T) {
 func printedValue(v any) string {
 	var buf bytes.Buffer
 	for _, h := range []any{v, struct{ V any }{v}} {
-		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x"} {
 			fmt.Fprintf(&buf, verb+"\n", h)
 		}
 		slog.New(slog.NewTextHandler(&buf, noTime)).Info("x", "v", h)

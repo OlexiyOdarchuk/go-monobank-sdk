@@ -138,7 +138,8 @@ type SignatureCreateRequest struct {
 // link the signer opens in the Mono mobile app.
 //
 // In slog and fmt output RequestID is hidden and Deeplink keeps only
-// its scheme and host; the JSON is the wire format and is not masked.
+// its scheme and host (only the scheme, if it is not a web address); the
+// JSON is the wire format and is not masked.
 type SignatureCreateResponse struct {
 	RequestID string `json:"requestId"`
 	Deeplink  string `json:"deeplink"`

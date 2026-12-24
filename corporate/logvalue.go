@@ -106,7 +106,8 @@ func (r SignatureStatusResponse) LogValue() slog.Value {
 func (r SignatureStatusResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
 // LogValue implements [slog.LogValuer]. The request identifier is
-// hidden and the link keeps only its scheme and host.
+// hidden and the link keeps only its scheme and host (only the scheme,
+// if it is not a web address).
 func (r SignatureCreateResponse) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("requestId", redact.Secret(r.RequestID)),
