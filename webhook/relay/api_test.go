@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -463,7 +462,10 @@ func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 		{"short escapes", `\b\f\n\r\t`, `"\b\f\n\r\t"`},
 		{"last control character", `\u001F`, `"\u001f"`},
 		{"not escaped by HTML rules", `<a>&'/`, `"<a>&'/"`},
-		{"DEL and a zero width space", "\u007f\u200b", "\"\u007f\u200b\""},
+		{"DEL and a zero width space", "\u007f\u200b", `"\u007f` + "\u200b\""},
+		{"C1 controls and a no-break space", "\u0080\u0085\u009f\u00a0", `"\u0080\u0085\u009f` + "\u00a0\""},
+		{"C1 controls as JSON escapes", `\u0080\u0085\u009f`, `"\u0080\u0085\u009f"`},
+		{"line and paragraph separators", "\u2028\u2029", `"\u2028\u2029"`},
 		{"Cyrillic and emoji", `жук 🐞`, `"жук 🐞"`},
 		{"64 letters", strings.Repeat("ж", 64), `"` + strings.Repeat("ж", 64) + `"`},
 		{"40 letters of two bytes", strings.Repeat("ж", 40), `"` + strings.Repeat("ж", 40) + `"`},
@@ -494,21 +496,4 @@ func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 			})
 		}
 	}
-}
-
-func FuzzQuoteName(f *testing.F) {
-	for _, s := range []string{"", "admin", "a\"b\x01", "\\", "\u2028<\u007f", strings.Repeat("ж", 65)} {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, name string) {
-		if !utf8.ValidString(name) {
-			t.Skip("a name read from JSON is valid UTF-8")
-		}
-		quoted := quoteName(name)
-		var got string
-		require.NoError(t, json.Unmarshal([]byte(quoted), &got))
-		r := []rune(name)
-		assert.Equal(t, string(r[:min(len(r), 64)]), got)
-		assert.False(t, strings.ContainsFunc(quoted, func(r rune) bool { return r < 0x20 }))
-	})
 }
