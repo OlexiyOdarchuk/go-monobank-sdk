@@ -639,6 +639,12 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
 Обидва ендпоінти без авторизації, read-only. Ліміти на `send.monobank.ua`
 суворіші — кешуй `LongJarID` і ходи лише в `ByLongID` для регулярних оновлень.
 
+`ByLongID` сам повторює відповідь 429 або 5xx: 3 спроби разом із першою, базова
+пауза 500 мс, щонайбільше 30 с, з повагою до `Retry-After`, як і в решти клієнтів SDK.
+Обмежуйте виклик дедлайном контексту. `jar.WithRetry(attempts, base, max)` змінює
+числа, `jar.WithRetry(1, 0, 0)` вимикає повтори. `ByShortID` — `POST`, його
+надсилають один раз.
+
 > Банка — для зборів. Приймати на неї оплату за товари чи послуги — неофіційний
 > спосіб, а приймання платежів регулює НБУ. Так робити не варто, а якщо робите,
 > це на вашій совісті. Для продажів є [еквайринг](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring).
@@ -665,8 +671,8 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   разом із першою, експонентна пауза з jitter від 500 мс, щонайбільше 30 с,
   з повагою до `Retry-After`. `WithRetry(attempts, base, max)` змінює ці
   числа, `WithRetry(1, 0, 0)` вимикає повтори (наприклад, коли їх уже робить
-  ваш `*http.Client`). `installment` і `jar` мають власний клієнт і не
-  повторюють нічого.
+  ваш `*http.Client`). `installment` має власний клієнт і не повторює нічого;
+  `jar` повторює `ByLongID` сам, див. розділ про Jar.
 - `WithRateLimiter(RateLimiter)` — клієнтський throttle (див. розділ
   «Rate limits» нижче).
 - `WithStatementPacing(d)` — пауза між запитами діапазонних виписок

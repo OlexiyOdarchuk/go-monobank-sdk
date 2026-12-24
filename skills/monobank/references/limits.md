@@ -40,7 +40,8 @@ func TestRateLimit(t *testing.T) {
 ```
 
 Safe requests are retried by default on 429 and 5xx: 3 attempts in total, 500 ms base
-delay. The jar and installment clients do not retry. `monobank.WithRetry` changes the
+delay. The installment client does not retry. The jar client retries only `ByLongID`, with
+the same numbers and rules; `jar.WithRetry` is its option. `monobank.WithRetry` changes the
 numbers; attempts 1 turns retries off, so do that when another layer already retries.
 The default delay cap of 30 seconds
 can be shorter than a personal quota window. Budget for both waits and requests.
