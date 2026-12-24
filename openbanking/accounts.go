@@ -43,6 +43,11 @@ func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountLis
 	if opts.ConsentID == "" {
 		return nil, ErrMissingConsentID
 	}
+	psuIP, err := psuIPv4(opts.PSUIPAddress)
+	if err != nil {
+		return nil, err
+	}
+	opts.PSUIPAddress = psuIP
 	uri := accountsPath
 	if opts.WithBalance {
 		uri += "?withBalance=true"
@@ -74,6 +79,11 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 	if opts.ConsentID == "" {
 		return nil, ErrMissingConsentID
 	}
+	psuIP, err := psuIPv4(opts.PSUIPAddress)
+	if err != nil {
+		return nil, err
+	}
+	opts.PSUIPAddress = psuIP
 	uri := accountsPath + "/" + url.PathEscape(accountID) + "/balances"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
@@ -113,6 +123,11 @@ func (c *Client) Transactions(
 	if opts.BookingStatus == "" {
 		return nil, ErrMissingBookingStatus
 	}
+	psuIP, err := psuIPv4(opts.PSUIPAddress)
+	if err != nil {
+		return nil, err
+	}
+	opts.PSUIPAddress = psuIP
 
 	q := url.Values{}
 	q.Set("bookingStatus", string(opts.BookingStatus))

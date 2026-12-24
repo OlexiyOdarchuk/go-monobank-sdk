@@ -44,8 +44,9 @@
 //   - Payment initiation: [Client.CreatePayment] →
 //     [Client.StartPaymentAuthorisation] → the PSU confirms (by
 //     redirect, or in their own app when the approach is
-//     [SCADecoupled]) → poll [Client.PaymentStatus] to
-//     [StatusAcceptedCreditSettlementCompleted].
+//     [SCADecoupled]) → poll [Client.PaymentStatus] until
+//     [TransactionStatus.IsFinal]; [TransactionStatus.IsDebited] is
+//     success.
 //   - Housekeeping: [Client.RevokeConsent] when the customer
 //     unsubscribes, [Client.CancelPayment] while a payment is still
 //     cancellable.
@@ -150,11 +151,11 @@ const pathPrefix = "/ext"
 // or path segment with an opaque 400, and a wasted round-trip against
 // a consent's frequencyPerDay budget is worse than a local error.
 //
-// The checks cover headers, query parameters and path segments only.
-// Mandatory fields *inside* a request body are left to the bank, the
-// same way the other packages of this SDK treat them — an incomplete
-// [CreateConsentRequest] or [CreatePaymentRequest] goes out and comes
-// back as a 400 describing what was missing.
+// The checks cover headers, query parameters and path segments. Inside
+// a request body only the amount and the currencies are checked, with
+// [ErrInvalidRequest]; the other fields are left to the bank, so an
+// incomplete [CreateConsentRequest] goes out and comes back as a 400
+// describing what was missing.
 var (
 	// ErrEmptyID is returned when a path-parameter identifier
 	// (consentId, accountId, paymentId, authorisationId,

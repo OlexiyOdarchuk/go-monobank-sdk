@@ -9,6 +9,14 @@
 
 ### Added
 
+- **`openbanking`: `TransactionStatus.IsFinal`, `TransactionStatus.IsDebited` і `SCAStatus.IsFinal` (#427).**
+  `TransactionStatus.IsFinal()` каже, коли припинити опитувати платіж (`ACSC`, `ACCC`,
+  `RJCT`, `CANC`), `IsDebited()` — чи списано кошти з рахунку платника (`ACSC`, `ACCC`);
+  `SCAStatus.IsFinal()` так само каже, коли припинити опитувати авторизацію (`finalised`,
+  `failed`). Невідоме значення дає `false`. Опитування, що чекало саме `ACCC`, варто
+  перевести на `IsFinal`. Також нове ім'я `openbanking.ErrInvalidRequest`: помилка перевірок,
+  описаних у розділі Changed. Інтерфейс `API` не змінено.
+
 - **`installment` перевіряє QR-кошик і товари в `CreateOrder` та QR-кошику до надсилання
   (#440).**
   `CreateQRCartWithResponse` і `CreateQRCart` відхиляють `StoreOrderID`, що не є UUID із
@@ -360,9 +368,37 @@
   відхиляється: скоротіть текст до 280 символів, залиште до 10 записів у `Metadata`,
   округліть обчислену знижку, наприклад `math.Round(v*100)/100` для відсотка й
   `math.Round(v)` для суми в копійках, додайте
-  `SaveCardData: &acquiring.SaveCardData{SaveCard: true}` або `RedirectURL`. Лише описано в
-  godoc, без перевірки: `hold` працює тільки з `ccy` 980, QR-каса приймає тільки `debit`,
+  `SaveCardData: &acquiring.SaveCardData{SaveCard: true}` або `RedirectURL`. Якщо після
+  округлення знижка дорівнює 0, не додавайте її до запиту. Лише описано в godoc, без
+  перевірки: `hold` працює тільки з `ccy` 980, QR-каса приймає тільки `debit`,
   `withAppUrl` не підтримується з `qrId` і для верифікації.
+
+- **Увага: `openbanking` відхиляє запити, форма яких не відповідає специфікації (#427).**
+  `CreatePayment`, `CreateConsent`, `StartPaymentAuthorisation`, `Accounts`, `Balances` і
+  `Transactions` повертають нову помилку `openbanking.ErrInvalidRequest`, і запит не
+  надсилається; помилка називає поле, а не значення. Раніше SDK таких значень не перевіряв.
+  Що перевіряється і як виправити відхилений виклик:
+  - `InstructedAmount.Value` — шаблон `-?[0-9]{1,14}(\.[0-9]{1,3})?`: крапка, а не кома, без
+    пробілів і `+`, не більше трьох знаків після крапки (`"1.0000"` теж відхиляється: нулі
+    SDK не обрізає). Сума має бути більшою за нуль: `"0"`, `"0.00"` і `"-1"` відхиляються;
+  - валюта суми й рахунків — три великі латинські літери: `"UAH"`, а не `"uah"` чи `"980"`.
+    Валюту рахунку можна не вказувати, валюту суми — ні;
+  - `InitiationOptions.TPPRedirectURI` — абсолютний URI зі схемою, для `http` і `https` ще й
+    з `//` і хостом (`https:///x` відхиляється), порт не більший за 65535. Лише ASCII, без
+    пробілів, керівних символів і зворотної скісної риски: розділяйте частини знаком `/`,
+    такі символи й кирилицю в шляху кодуйте (`%20`, `%D0%BE`), а хост поза ASCII записуйте
+    в punycode (`xn--…`). Знак `%` має починати код із двох шістнадцяткових цифр. Адреси
+    власної схеми застосунку (`myapp://callback`, `myapp:done`,
+    `com.example.app:/oauth2redirect`) підходять, порожня, як і раніше, не надсилається;
+  - `PSU.IPAddress` і `AccountOptions.PSUIPAddress` — адреса IPv4 (`format: ipv4` у
+    специфікації). IPv4 у записі IPv6 (`::ffff:203.0.113.7`) надсилається як `203.0.113.7`,
+    будь-яка інша адреса IPv6 і текст, що не є адресою (з портом, пробілом, нулем на початку
+    октету), відхиляються. Для `CreateConsent` і `CreatePayment` порожнє поле дає
+    `ErrMissingPSUIPAddress`, тож потрібна справжня адреса IPv4 клієнта; не підставляйте
+    адресу власного сервера. Лише в `Accounts`, `Balances` і `Transactions` адреса
+    необов'язкова: якщо в клієнта IPv6, залиште поле порожнім. Чи приймає банк IPv6, ще не
+    з'ясовано;
+  - `AuthorisationOptions.SCAApproachPreference` — `SCARedirect`, `SCADecoupled` або порожнє.
 
 - **Увага: `corporate.Client.Register` і `UpdateCompany` відхиляють логотип, що не є PNG чи
   JPEG (#428).** За специфікацією логотип — PNG або JPEG. SDK дивиться на перші байти: сигнатура PNG
