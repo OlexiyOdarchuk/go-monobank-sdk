@@ -125,8 +125,9 @@ type Options struct {
 	// the keys at least webhook.Options.MaxEventAge (24 h).
 	//
 	// When Has fails, Forward returns the error and the handler answers
-	// 500, so the bank delivers the event again. When Add fails, the
-	// event is already queued; the error goes to OnError.
+	// 503, a temporary failure, so the bank delivers the event again.
+	// When Add fails, the event is already queued; the error goes to
+	// OnError.
 	//
 	// Has and Add are not one atomic step: within the process Forward
 	// serializes them per key, but two processes sharing the store could
@@ -403,7 +404,7 @@ func (r *Relay) Stopping() bool { return r.stopping.Load() }
 // one at the hop limit, one of an account whose events are not relayed,
 // and one queued before. It returns an error wrapping
 // [webhook.ErrShuttingDown] once Shutdown has been called, and the error
-// of Record.Has.
+// of Record.Has, which the handler answers 503, as a temporary failure.
 func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	if d == nil || (r.api == nil && len(r.targets) == 0) {
 		return nil
@@ -440,7 +441,9 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	if r.record != nil {
 		seen, err := r.record.Has(ctx, key)
 		if err != nil {
-			return fmt.Errorf("relay: record check: %w", err)
+			// A store that cannot answer now is a temporary failure: the
+			// handler answers 503, not 500.
+			return &relayseal.Temporary{Err: fmt.Errorf("relay: record check: %w", err)}
 		}
 		if seen {
 			return nil

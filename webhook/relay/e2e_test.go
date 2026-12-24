@@ -202,6 +202,44 @@ func TestRedeliveryAfterAFailedHandlerIsProcessedButNotRelayedAgain(t *testing.T
 	assert.Equal(t, 1, rc.count())
 }
 
+// A record store that is down is a temporary failure: the bank gets 503, not
+// 500, with OnEvent not called, and once the store is back the redelivery is
+// processed and relayed, once.
+func TestRecordDownIsAnsweredWith503AndTheRedeliveryIsRelayed(t *testing.T) {
+	rc := newReceiver(t)
+	record := &fakeRecord{hasErr: errors.New("store down")}
+	var reported errs
+	r, err := New(Options{Targets: []Target{{URL: rc.srv.URL}}, AnyAccount: true, Record: record, OnError: reported.add})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = r.Shutdown(ctx)
+	})
+	var calls atomic.Int32
+	h, err := webhook.NewHandler(context.Background(), webhook.Options{
+		Keys:    bankKeys{},
+		OnEvent: func(context.Context, *webhook.Response) error { calls.Add(1); return nil },
+		Relay:   r,
+	})
+	require.NoError(t, err)
+	body := stmt("acc", "tx1", -1)
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, fromBank(t, body))
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Equal(t, "relay failed\n", w.Body.String())
+	assert.Zero(t, calls.Load())
+
+	record.hasErr = nil
+	assert.Equal(t, http.StatusOK, serveBank(h, fromBank(t, body)))
+	assert.Equal(t, http.StatusOK, serveBank(h, fromBank(t, body)), "a duplicate")
+	assert.Equal(t, int32(1), calls.Load())
+	eventually(t, func() bool { return r.Targets()[0].Delivered == 1 })
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, 1, rc.count())
+}
+
 // A signed event the SDK cannot parse: OnUnparsed fails once, the bank's
 // retry runs it again, and the target gets the body once.
 func TestUnparsedRedeliveryIsProcessedButNotRelayedAgain(t *testing.T) {

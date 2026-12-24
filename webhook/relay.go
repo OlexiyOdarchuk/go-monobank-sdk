@@ -42,12 +42,14 @@ var (
 // once, before OnEvent, OnUnknownType, OnOtherAccount or OnUnparsed;
 // unless [Options.NoDedup] is set, after the event's id is claimed, so
 // a delivery already processed is not passed on. A nil error lets the
-// handler go on. An error wrapping [ErrShuttingDown] is answered 503
-// and any other error 500, without calling the caller's function and
-// with the id's claim released, so the bank delivers the event again. A
-// signed body that [Parse] refuses is given to Forward too, with a nil
-// Event, unless it is older than MaxEventAge; its id for the deduper is
-// the SHA-256 of the body (see [Options.OnUnparsed]).
+// handler go on. An error wrapping [ErrShuttingDown] is answered 503,
+// and so is one from the relay's record store when it cannot be asked
+// (a temporary failure); any other error is answered 500. In each case
+// the caller's function is not called and the id's claim is released,
+// so the bank delivers the event again. A signed body that [Parse]
+// refuses is given to Forward too, with a nil Event, unless it is older
+// than MaxEventAge; its id for the deduper is the SHA-256 of the body
+// (see [Options.OnUnparsed]).
 //
 // Forward runs inside the bank's 5 s and must not wait for the
 // targets. Its context is the one OnEvent gets ([Options.EventTimeout]).
@@ -176,12 +178,24 @@ func (h *Handler) relay(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	case errors.Is(err, ErrShuttingDown):
 		h.reportRelayError(fmt.Errorf("webhook: rejected delivery: %w", err))
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
+	case isTemporary(err):
+		// A store that cannot answer now: the bank's repeat can succeed.
+		h.reportRelayError(fmt.Errorf("webhook: relay: %w", err))
+		http.Error(w, "relay failed", http.StatusServiceUnavailable)
 	default:
 		h.reportRelayError(fmt.Errorf("webhook: relay: %w", err))
 		http.Error(w, "relay failed", http.StatusInternalServerError)
 	}
 
 	return false
+}
+
+// isTemporary reports whether the relay marked err as a failure that
+// passes by itself.
+func isTemporary(err error) bool {
+	_, ok := errors.AsType[*relayseal.Temporary](err)
+
+	return ok
 }
 
 // reportRelayError is reportError for the paths a relay adds: a panic in

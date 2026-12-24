@@ -695,9 +695,9 @@ func TestWebhookHandler_FailingStore(t *testing.T) {
 		runs          int32
 		reports       int
 	}{
-		{"Has fails", &whStore{hasErr: down}, nil, nil, 500, 500, 0, 2},
+		{"Has fails", &whStore{hasErr: down}, nil, nil, 503, 503, 0, 2},
 		{"Add fails", &whStore{addErr: down}, nil, nil, 200, 200, 1, 1},
-		{"Claim fails", nil, &whClaims{claimErr: down}, nil, 500, 500, 0, 2},
+		{"Claim fails", nil, &whClaims{claimErr: down}, nil, 503, 503, 0, 2},
 		{"unknown state", nil, &whClaims{answer: other}, nil, 500, 500, 0, 2},
 		{"busy", nil, &whClaims{answer: busy}, nil, 503, 503, 0, 2},
 		{"done", nil, &whClaims{answer: done}, nil, 200, 200, 0, 0},
@@ -722,6 +722,44 @@ func TestWebhookHandler_FailingStore(t *testing.T) {
 				assert.NotContains(t, err.Error(), "payment_123")
 			}
 		})
+	}
+}
+
+// A store that cannot answer now is a temporary failure: 503, with the body
+// and headers the 500 had, so the bank delivers the event again. A state that
+// no ClaimState names is a mistake of the deduper and stays 500.
+func TestWebhookHandler_StoreFailureAnswer(t *testing.T) {
+	down := errors.New("store is down")
+	const text = `{"error":"the event could not be checked for a repeat"}` + "\n"
+	tests := []struct {
+		name   string
+		set    func(*WebhookHandlerOptions)
+		status int
+		cause  error
+	}{
+		{"Has fails", func(o *WebhookHandlerOptions) { o.DedupContext = &whStore{hasErr: down} }, 503, down},
+		{"Claim fails", func(o *WebhookHandlerOptions) { o.DedupClaim = &whClaims{claimErr: down} }, 503, down},
+		{"unknown state", func(o *WebhookHandlerOptions) { o.DedupClaim = &whClaims{answer: ClaimState(42)} }, 500, nil},
+	}
+	for _, tt := range tests {
+		// The event is read, or it is a signed body the SDK cannot read:
+		// both go through the same check.
+		for body, kind := range map[string]string{whSpecEvent: "event", `{"payment":{"id":"pay"}}`: "unparsed"} {
+			t.Run(tt.name+"/"+kind, func(t *testing.T) {
+				run := newRun(t, tt.set)
+				rec := run.send(run.request(t, body))
+				assert.Equal(t, tt.status, rec.Code)
+				assert.Equal(t, text, rec.Body.String())
+				assert.Equal(t, http.Header{"Content-Type": {"application/json"}}, rec.Header())
+				assert.Zero(t, run.calls(), "a function ran")
+				errs := run.reported()
+				require.Len(t, errs, 1)
+				if tt.cause != nil {
+					assert.ErrorIs(t, errs[0], tt.cause)
+				}
+				assert.Contains(t, errs[0].Error(), "business: webhook dedup check")
+			})
+		}
 	}
 }
 
