@@ -234,12 +234,11 @@ func parseErrorBody(body []byte) errorBody {
 	}
 }
 
-// truncate returns at most the first n bytes of b, marking a cut with an
-// ellipsis. A character that the cut would split is left out whole.
 func truncate(b []byte, n int) string {
 	if len(b) <= n {
 		return string(b)
 	}
+	// A character that the cut would split is left out whole.
 	for i := n - 1; i >= 0 && i > n-utf8.UTFMax; i-- {
 		if !utf8.RuneStart(b[i]) {
 			continue
