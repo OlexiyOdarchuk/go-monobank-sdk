@@ -145,13 +145,14 @@ type WebhookHandlerOptions struct {
 	// DedupContext is the alternative to Dedup for stores whose calls take a
 	// context and can fail (Redis, SQL).
 	//
-	// When Has fails, the answer is 500 without running the function: a
-	// later delivery is better than handling a payment twice. When Add fails
-	// after the function succeeded, the answer is still 200, the error goes
-	// to OnError, and this handler remembers the key in memory (the last
-	// 1024 such keys). Other instances, and this one after a restart, only
-	// see the store. Add runs on a context that the request ending does not
-	// cancel, bounded by 2 s.
+	// When Has fails, the answer is 503 without running the function: a
+	// later delivery is better than handling a payment twice, and a store
+	// that cannot answer now is a temporary failure, so the bank delivers
+	// the event again. When Add fails after the function succeeded, the
+	// answer is still 200, the error goes to OnError, and this handler
+	// remembers the key in memory (the last 1024 such keys). Other
+	// instances, and this one after a restart, only see the store. Add runs
+	// on a context that the request ending does not cancel, bounded by 2 s.
 	DedupContext ContextDeduper
 
 	// DedupClaim is the alternative to Dedup and DedupContext for several
@@ -159,9 +160,10 @@ type WebhookHandlerOptions struct {
 	// atomic Claim (see [ClaimDeduper]).
 	//
 	// ClaimDone is answered 200 and ClaimBusy 503, both without running the
-	// function; a Claim that fails or returns an unknown state, 500. After
-	// ClaimAcquired, an error of the function releases the key and is
-	// answered 500; a panic releases it and goes on as a panic of the
+	// function; a Claim that fails, 503, as for Has; one that returns an
+	// unknown state, a mistake in the deduper that waiting does not mend,
+	// 500. After ClaimAcquired, an error of the function releases the key
+	// and is answered 500; a panic releases it and goes on as a panic of the
 	// handler; a success completes it. A Complete that fails is treated as a
 	// failed Add of DedupContext; until the lease ends other instances see
 	// the key as busy. A Release that fails is reported to OnError; the key
@@ -229,9 +231,10 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // A verified event is then given to OnEvent, or to OnUnparsed when the SDK
 // cannot read it, unless the deduper knows it: 200 when it was processed now
-// or before, 500 when the function or the deduper's check fails, 503 when it
-// is being processed elsewhere. An unusual Content-Type is only reported to
-// OnError.
+// or before, 500 when the function fails or the deduper returns an unknown
+// claim state, 503 when its check fails (a temporary failure) or when the
+// event is being processed elsewhere. An unusual Content-Type is only
+// reported to OnError.
 //
 // The bank delivers an event again, about every 5 minutes, after a timeout,
 // a connection error, a 3xx, 408, 429 or 5xx. Any other 4xx is final: the
@@ -614,9 +617,10 @@ func (rc *webhookReceiver) claim(ctx context.Context, key string) (acquired bool
 	const failed = "the event could not be checked for a repeat"
 	state, err := rc.dedup.Claim(ctx, key)
 	if err != nil {
-		// A later delivery is better than handling a payment twice.
+		// A later delivery is better than handling a payment twice. 503,
+		// because a store that cannot answer now is a temporary failure.
 		return false, &webhookProblem{
-			http.StatusInternalServerError, failed, fmt.Errorf("business: webhook dedup check: %w", err),
+			http.StatusServiceUnavailable, failed, fmt.Errorf("business: webhook dedup check: %w", err),
 		}
 	}
 	switch state {

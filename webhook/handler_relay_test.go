@@ -146,7 +146,8 @@ func TestHandler_RelayFailureIsNotAcknowledged(t *testing.T) {
 		err  error
 		code int
 	}{
-		{"record down", errors.New("store down"), http.StatusInternalServerError},
+		{"record down", &relayseal.Temporary{Err: errors.New("store down")}, http.StatusServiceUnavailable},
+		{"other error", errors.New("lock wait ended"), http.StatusInternalServerError},
 		{"stopping", fmt.Errorf("relay: %w", ErrShuttingDown), http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -335,6 +336,48 @@ func TestHandler_RelayPathsSurviveAPanickingOnError(t *testing.T) {
 		require.NotPanics(t, func() { h.ServeHTTP(w, freshPOST(t, tc.body)) }, tc.name)
 		assert.Equal(t, tc.want, w.Code, tc.name)
 		assert.Equal(t, 1, calls, tc.name)
+	}
+}
+
+// A relay whose record store is down fails Forward with an error the handler
+// answers 503, a temporary failure, with the body and headers the 500 had
+// (the same text, as for any other error of Forward). It does so wherever
+// the handler calls Forward.
+func TestHandler_RelayStoreFailureAnswer(t *testing.T) {
+	temporary := &relayseal.Temporary{Err: errors.New("store down")}
+	plain := errors.New("lock wait ended")
+	unknown := fmt.Sprintf(`{"type":"Other","data":{"time":%d}}`, time.Now().Unix())
+	for _, tc := range []struct {
+		name string
+		opts Options
+		body string
+	}{
+		{"after the id is claimed", Options{}, freshBody("acc", "tx1", time.Now())},
+		{"without a deduper", Options{NoDedup: true}, freshBody("acc", "tx1", time.Now())},
+		{"a body the parser refuses", Options{}, `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"x","time":` +
+			fmt.Sprint(time.Now().Unix()) + `,"amount":1.5}}}`},
+		{"an event of an unknown type", Options{}, unknown},
+	} {
+		for _, err := range []error{temporary, plain} {
+			t.Run(tc.name+"/"+err.Error(), func(t *testing.T) {
+				opts := tc.opts
+				opts.Relay = &fakeRelay{err: err}
+				opts.OnUnparsed = func(context.Context, *Unparsed) error { return nil }
+				h := newRelayHandler(t, opts)
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, freshPOST(t, tc.body))
+				want := http.StatusInternalServerError
+				if err == temporary {
+					want = http.StatusServiceUnavailable
+				}
+				assert.Equal(t, want, w.Code)
+				assert.Equal(t, "relay failed\n", w.Body.String())
+				assert.Equal(t, http.Header{
+					"Content-Type":           {"text/plain; charset=utf-8"},
+					"X-Content-Type-Options": {"nosniff"},
+				}, w.Header())
+			})
+		}
 	}
 }
 
