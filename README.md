@@ -387,11 +387,13 @@ func main() {
 import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 
 cli := business.New(os.Getenv("MONO_BUSINESS_TOKEN"))
-accs, _ := cli.Accounts(ctx)
+accs, err := cli.Accounts(ctx)
+if err != nil { return err }
 
 key, err := business.NewIdempotencyKey() // UUID v4
 if err != nil { return err }
-out, _ := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
+out, err := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
+if err != nil { return err }
 ```
 
 Усі мутаційні endpoint-и приймають `Idempotency-Key` — генеруйте його через
@@ -504,7 +506,7 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 
 cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
-inv, _ := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
+inv, err := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
     Amount:   10000,           // копійки → 100.00 грн
     Currency: currency.UAH,    // або просто 980
     MerchantPaymInfo: &acquiring.MerchantPaymInfo{
@@ -518,14 +520,17 @@ inv, _ := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
                                                   // підтримка monobank за запитом)
     WithAppURL:  true,                            // ← попросити ще й deep link у застосунок
 })
+if err != nil { return err }
 // → клієнту віддаєте inv.PageURL (веб) або inv.AppURL (застосунок monobank);
 //   статус — через webhook або InvoiceStatus. Редірект — ненадійний індикатор
 //   оплати; істину беріть з webHookUrl.
 
 // Верифікація acquiring webhook (ECDSA-SHA256, ASN.1 DER).
 // Поле `key` із /api/merchant/pubkey — це base64(PEM(SPKI)).
-keyResp, _ := cli.PubKey(ctx)
-pub, _ := keyResp.Public() // або acquiring.ParsePubKey([]byte(keyResp.Key))
+keyResp, err := cli.PubKey(ctx)
+if err != nil { return err }
+pub, err := keyResp.Public() // або acquiring.ParsePubKey([]byte(keyResp.Key))
+if err != nil { return err }
 if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil {
     http.Error(w, "bad signature", 400)
     return
@@ -533,11 +538,12 @@ if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil
 
 // Mono може доставити те саме тіло кілька разів. Дедуплікуйте persistent
 // за invoiceId і SHA-256 перевіреного тіла (повтор повторює тіло байт у
-// байт), а стани впорядковуйте за modifiedDate. acquiring.DedupKey(inv) —
+// байт), а стани впорядковуйте за modifiedDate. acquiring.DedupKey(event) —
 // для коду, що має лише розібраний стан.
-inv, _ := acquiring.ParseWebhook(body)
+event, err := acquiring.ParseWebhook(body)
+if err != nil { return err }
 sum := sha256.Sum256(body) // crypto/sha256, encoding/hex
-dedupKey := inv.InvoiceID + "|" + hex.EncodeToString(sum[:])
+dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // VerifyWebhookFresh додає перевірку віку modifiedDate; краще її не
 // вмикати: modifiedDate — час зміни інвойсу, а не надсилання вебхука.
 ```
@@ -567,7 +573,7 @@ cli, err := installment.New(
 )
 if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
 
-order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
+order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
     ClientPhone:  "+380501234561",                // ...1 = sandbox-успіх
     TotalSum:     installment.NewMoney(2499, 99), // 2499.99 UAH (типована Money)
@@ -581,6 +587,7 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     },
     ResultCallback: "https://shop/api/chast/cb",
 })
+if err != nil { return err }
 // → poll cli.OrderState(ctx, order.OrderID) до WAITING_FOR_STORE_CONFIRM
 // → видали товар → cli.ConfirmOrder(ctx, order.OrderID)
 ```
@@ -643,11 +650,13 @@ cli, err := jar.New()
 if err != nil { return err }
 
 // 1) Якщо знаєш longJarId (з URL віджета; тут умовний) — одразу /bank/jar/{id}:
-info, _ := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+if err != nil { return err }
 fmt.Println(info.Title, info.Amount, "/", info.Goal)
 
 // 2) Якщо є тільки коротке share-посилання send.monobank.ua/<id>:
-short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
+short, err := cli.ByShortID(ctx, "clientIdFromShareLink")
+if err != nil { return err }
 // → short.LongJarID можна закешувати й далі ходити в ByLongID
 ```
 
@@ -1028,9 +1037,11 @@ r, err := relay.New(relay.Options{
         {URL: "http://tickets:8080/hook", AllowInsecure: true}, // квиток на благодійний захід за донат
     },
 })
+if err != nil { return err }
 h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
+if err != nil { return err }
 // При зупинці, до http.Server.Shutdown:
-err = r.Shutdown(ctxWithDeadline)
+if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
 ```
 
 - Ціль отримує запит банку без змін: тіло байт у байт, `X-Sign` і
@@ -1053,8 +1064,9 @@ err = r.Shutdown(ctxWithDeadline)
   пам'яті й, за бажанням, у `Options.Record`). `X-Mono-Relay-Hops` не дає
   relay-ям зациклитися (не більше 4).
 - `Shutdown(ctx)` зупиняє приймання (503, банк повторить пізніше) і
-  чекає на чергу до дедлайну `ctx`. Це єдине місце в SDK, що запускає
-  власні горутини.
+  чекає на чергу до дедлайну `ctx`. Горутини запускають і інші частини
+  SDK; повний перелік у розділі «Background work» файлу
+  [`ARCHITECTURE.md`](ARCHITECTURE.md#background-work).
 - Цілі бачать персональні дані подій, які пропускає їхній фільтр: скажіть
   про це тим, хто їх запускає.
 
@@ -1150,13 +1162,14 @@ errors.Is(err, acquiring.ErrTestMode) // true, запит не надсилав�
 //    але для еквайрингу): верифікація → парсинг → dedup → колбек.
 //    Dedup за invoiceId і хешем тіла; ключ авторефрешиться при поганому підписі.
 //    Ключ завантажується на першому POST; h.Warm(ctx) — одразу.
-h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
+h, err := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys: cli, // *acquiring.Client (PubKeyProvider)
     // Dedup типово — у памʼяті процесу; у проді — persistent (Redis/SQL)
     OnEvent: func(ctx context.Context, inv *acquiring.InvoiceStatusResponse) error {
         return fulfil(ctx, inv) // помилка → 500 → Mono ретраїть; nil → 200
     },
 })
+if err != nil { return err }
 mux.Handle("/mono/webhook", h)
 
 // 2. Reconciliation: добити статус, якщо webhook загубився. "expired"
@@ -1166,7 +1179,9 @@ mux.Handle("/mono/webhook", h)
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
 }) // → термінальний стан або acquiring.ErrPollTimeout
-stmt, _ := cli.Statement(ctx, from, time.Time{}, "")
+if err != nil { return err }
+stmt, err := cli.Statement(ctx, from, time.Time{}, "")
+if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // LocalPayment.Refunded (може бути нульова сума) вмикає звірку повернень із cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
@@ -1177,6 +1192,7 @@ items, err := acquiring.NewBasket().
     AddItem("Кава", "SKU-1", 2, money.UAH(45).Minor, acquiring.WithUnit("шт.")).
     AddItem("Чай", "SKU-2", 1, money.UAH(30).Minor).
     Build(money.UAH(120).Minor)
+if err != nil { return err }
 
 // 4. Типізовані помилки API ({errCode, errText}) з предикатами.
 if _, err := cli.InvoiceStatus(ctx, id); err != nil {
@@ -1233,12 +1249,14 @@ case acquiring.HealthActive:       // ок
 ```go
 m := money.New(12550, currency.UAH)        // 125.50 грн
 k := money.UAH(125.50)                      // 12550 копійок — без плутанини *100
-p, _ := money.ParseMajor("0.10", currency.UAH) // 10 копійок, ціломатематично (без float-похибки)
+p, err := money.ParseMajor("0.10", currency.UAH) // 10 копійок, ціломатематично (без float-похибки)
+if err != nil { return err }
 fmt.Println(money.UAH(125.50).Major())     // 125.5 — назад у гривні
 trip, err := m.Mul(3)                      // → ErrOverflow при MaxInt64*N
 if err != nil { return err }
 sum, err := m.Add(other)                   // різні валюти → error
                                            // переповнення → ErrOverflow
+if err != nil { return err }
 fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 знаків після коми
 ```
@@ -1316,7 +1334,8 @@ srv := monobanktest.NewServer(t)
 srv.WithClientInfo(&bank.ClientInfo{ID: "c1", Name: "Тест"})
 cli := personal.New("token", srv.Option())
 
-info, _ := cli.ClientInfo(ctx) // повертає те, що зашили вище
+info, err := cli.ClientInfo(ctx) // повертає те, що зашили вище
+if err != nil { t.Fatal(err) }
 ```
 
 Білдери покривають типові сценарії: клієнт-інфо, виписки за період,
@@ -1329,9 +1348,10 @@ info, _ := cli.ClientInfo(ctx) // повертає те, що зашили ви�
 signer := monobanktest.NewAcquiringWebhookSigner(t)        // P-256 keypair
 srv := monobanktest.NewServer(t).WithAcquiringPubKey(signer) // віддає /api/merchant/pubkey
 cli := acquiring.New("tok", srv.Option())
-h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
+h, err := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys: cli, OnEvent: onEvent,
 })
+if err != nil { t.Fatal(err) }
 
 body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
     InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess,
