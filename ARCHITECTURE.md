@@ -216,7 +216,9 @@ wait between their own requests, because the bank allows one statement call a mi
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay);
   `errText` is not copied to `ErrorDescription`, so `Error()` shows that body with both.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
-  have their own `APIError` types.
+  have their own `APIError` types. `openbanking.Messages` returns the entries of the body's
+  `apiClientMessages` or, when none of them is an object, of `tppMessages`, the name the
+  Berlin Group standard gives the list; the spec states only the first.
 - A request that is refused before it is built returns a sentinel of the package that
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
   never the value (older errors of `acquiring` are an exception, see below). A statement call with an empty account id is `personal.ErrEmptyID` or
