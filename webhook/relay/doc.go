@@ -229,7 +229,8 @@
 // pair of surrogates above U+FFFF, as \udb40\udc01 for U+E0001): the
 // controls with DEL and the C1 controls, U+2028 and U+2029, and the
 // Default_Ignorable_Code_Point characters such as zero-width characters,
-// bidirectional controls, variation selectors and tag characters. It is the
+// bidirectional controls, variation selectors and tag characters, and the
+// interlinear annotation characters U+FFF9 to U+FFFB. It is the
 // set that the text of a bank error is escaped by, so the text is
 // unambiguous and on one line. A path with a malformed percent escape (such as /relay/v1/%zz)
 // does not reach the handler: [net/http.Server] refuses it itself, over

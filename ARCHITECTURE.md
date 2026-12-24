@@ -687,7 +687,7 @@ string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`)
 that `internal/banktext.IsHidden` names, which are also the ones the text of a bank error
 escapes (controls including DEL and the C1 controls, U+2028 and U+2029, and the
 Default_Ignorable_Code_Point characters: zero-width characters, bidirectional controls,
-variation selectors, tag characters and others), are written as JSON escapes too: `\uXXXX`,
+variation selectors, tag characters and others, and U+FFF9 to U+FFFB), are written as JSON escapes too: `\uXXXX`,
 lowercase hex, four digits, and a character above U+FFFF as a lowercase surrogate pair
 (U+E0001 is `\udb40\udc01`), so the text stays valid JSON, unambiguous and on one line. The set
 is the one function that the bank-error text uses and `quoteName` calls, so the two cannot

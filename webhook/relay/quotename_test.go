@@ -68,6 +68,8 @@ func TestQuoteName(t *testing.T) {
 		{"deprecated format controls", "\u206a\u206f", `"\u206a\u206f"`},
 		{"variation selector after a heart", "❤\ufe0f", `"❤\ufe0f"`},
 		{"specials block, first to last of the run", "\ufff0\ufff8", `"\ufff0\ufff8"`},
+		{"interlinear annotation characters", "a\ufff9b\ufffac\ufffb", `"a\ufff9b\ufffac\ufffb"`},
+		{"object replacement character after the annotation characters", "\ufffc", "\"\ufffc\""},
 		{"line and paragraph separators and a hidden character", "\u2028\u200b\u2029", `"\u2028\u200b\u2029"`},
 
 		{"Duployan format controls", "\U0001bca0\U0001bca3", `"\ud82f\udca0\ud82f\udca3"`},
@@ -215,9 +217,7 @@ func TestQuoteNameCutCountsCharacters(t *testing.T) {
 }
 
 // hiddenRanges is the set, as the issue lists it (it is Escaped::is_hidden of
-// monobank-rs), written here without banktext so that the two are compared. It
-// leaves out U+FFF9 to U+FFFB: banktext takes them in with the interlinear
-// annotation change, see TestQuoteNameInterlinearAnnotation.
+// monobank-rs), written here without banktext so that the two are compared.
 var hiddenRanges = []struct {
 	name   string
 	lo, hi rune
@@ -239,6 +239,7 @@ var hiddenRanges = []struct {
 	{"byte order mark", 0xfeff, 0xfeff},
 	{"halfwidth Hangul filler", 0xffa0, 0xffa0},
 	{"the specials block, before the annotation characters", 0xfff0, 0xfff8},
+	{"interlinear annotation characters", 0xfff9, 0xfffb},
 	{"Duployan format controls", 0x1bca0, 0x1bca3},
 	{"musical symbol format controls", 0x1d173, 0x1d17a},
 	{"tag characters and variation selectors supplement", 0xe0000, 0xe0fff},
@@ -285,8 +286,8 @@ func TestQuoteNameEscapesEachRangeOfTheSetAtItsEdges(t *testing.T) {
 				assert.Equal(t, `"a`+strings.Trim(want, `"`)+`b"`, quoteName("a"+string(r)+"b"), "U+%04X between letters", r)
 			}
 			for _, r := range []rune{h.lo - 1, h.hi + 1} {
-				if r < 0 || inHiddenRanges(r) || r == 0xfff9 {
-					continue // next to another range; U+FFF9 is the interlinear annotation, below
+				if r < 0 || inHiddenRanges(r) {
+					continue // next to another range
 				}
 				assert.Equal(t, `"`+string(r)+`"`, quoteName(string(r)), "U+%04X is outside the set", r)
 			}
@@ -305,19 +306,6 @@ func quoteNameByEncodingJSON(name string) string {
 	}
 
 	return strings.TrimSuffix(b.String(), "\n")
-}
-
-// U+FFF9 to U+FFFB (interlinear annotation) are not drawn either; banktext
-// escapes them from the change that adds them to monobank-rs and to the bank
-// error text. quoteName follows banktext, so this holds before and after it.
-func TestQuoteNameInterlinearAnnotation(t *testing.T) {
-	for r := rune(0xfff9); r <= 0xfffb; r++ {
-		want := `"` + string(r) + `"`
-		if banktext.IsHidden(r) {
-			want = `"` + jsonEscape(r) + `"`
-		}
-		assert.Equal(t, want, quoteName(string(r)), "U+%04X", r)
-	}
 }
 
 // Walks every Unicode scalar value (all but the surrogates). A name of one
@@ -348,15 +336,15 @@ func TestQuoteNameEveryScalarValue(t *testing.T) {
 		}
 	}
 	// A floor, so that a walk that escapes nothing cannot pass: the set has
-	// 4241 characters, 34 of which encoding/json escapes itself.
-	assert.GreaterOrEqual(t, escaped, 4241-34)
+	// 4244 characters, 34 of which encoding/json escapes itself.
+	assert.GreaterOrEqual(t, escaped, 4244-34)
 }
 
 // The independent list of the set agrees with banktext's, character by
-// character, except for the three characters the list leaves out.
+// character.
 func TestQuoteNameSetMatchesTheIssueList(t *testing.T) {
 	for r := rune(0); r <= utf8.MaxRune; r++ {
-		if !utf8.ValidRune(r) || (r >= 0xfff9 && r <= 0xfffb) {
+		if !utf8.ValidRune(r) {
 			continue
 		}
 		if inHiddenRanges(r) != banktext.IsHidden(r) {
