@@ -268,7 +268,8 @@ wait between their own requests, because the bank allows one statement call a mi
   The errors of these checks never hold a value. The older ones of `acquiring` do:
   `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused value, and the basket
   errors the item's name and numbers.
-- `openbanking` checks what the spec states about a request before sending and returns
+- `openbanking` checks what the spec states about a request before sending, plus a few rules of
+  its own for values that cannot make a useful request, and returns
   `openbanking.ErrInvalidRequest`. In a payment: the amount pattern as written, with no
   trimming of zeros, and an amount above zero, as the pattern is shared with balances; the
   creditor's name (1 to 140 characters), id type and the id's form for that type; at most one
@@ -281,9 +282,13 @@ wait between their own requests, because the bank allows one statement call a mi
   types, the SCA preference, `paymentProduct` and `bookingStatus`. The fields of a
   test-certificate application are set and within their lengths. The patterns are read as the
   whole value, lengths are in characters, and an enum is closed only for what is sent: an
-  unknown value in an answer still decodes. What the spec does not limit goes to the bank:
-  an account without an IBAN, a consent without accounts, an empty `rights` that is not nil,
-  text of whitespace only, `frequencyPerDay`.
+  unknown value in an answer still decodes. The SDK's own rules, called so in the godoc: a text
+  of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
+  `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
+  least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
+  of a consent without an IBAN, a consent without accounts. The checks run in the order of the
+  body's fields, then the redirect address and the PSU. A PSU id without its type goes out
+  with `IBAN`, the only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
   the rules look at the text and not at what `url.Parse` makes of it, in the order of the
   Rust SDK, and the error names the first one broken: ASCII; no whitespace or control

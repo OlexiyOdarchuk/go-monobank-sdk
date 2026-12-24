@@ -2,6 +2,8 @@ package openbanking
 
 import (
 	"context"
+	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -71,14 +73,23 @@ func TestCreatePayment_ibans(t *testing.T) {
 			})
 		}
 	}
-	// The spec does not require the IBAN of an account.
-	t.Run("left out", func(t *testing.T) {
+	// The spec requires the IBAN of neither account. Only the payer's may be
+	// left out.
+	t.Run("debtorAccount.iban/left out", func(t *testing.T) {
 		in := validPayment()
-		in.CreditorAccount.IBAN, in.DebtorAccount.IBAN = "", ""
+		in.DebtorAccount.IBAN = ""
 		got, err := createPayment(t, in, testConsentOptions())
 		require.NoError(t, err)
-		assert.NotContains(t, string(got.Body), `"iban"`)
+		assert.Equal(t, 1, strings.Count(string(got.Body), `"iban"`))
 	})
+	for name, account := range map[string]PaymentAccountReference{"empty": {}, "currency only": {Currency: "UAH"}} {
+		t.Run("creditorAccount.iban/refused/"+name, func(t *testing.T) {
+			in := validPayment()
+			in.CreditorAccount = account
+			got, err := createPayment(t, in, testConsentOptions())
+			requireRefusedAs(t, err, got, "creditorAccount.iban must be set")
+		})
+	}
 }
 
 // accessGroups is every list of accounts of a consent.
@@ -114,7 +125,7 @@ func TestCreateConsent_ibans(t *testing.T) {
 }
 
 // The spec's accessRightsCodes: accountDetails, balances, transactions. The
-// field is required and has no minimum of elements.
+// field is required; that it has an element is the SDK's own rule.
 func TestCreateConsent_rights(t *testing.T) {
 	for group, of := range accessGroups {
 		for i := range 2 {
@@ -123,7 +134,6 @@ func TestCreateConsent_rights(t *testing.T) {
 				rights []AccessRight
 				field  string
 			}{
-				"nil":            {nil, field},
 				"empty value":    {[]AccessRight{""}, field + "[0]"},
 				"not listed":     {[]AccessRight{"owner"}, field + "[0]"},
 				"another case":   {[]AccessRight{"Balances"}, field + "[0]"},
@@ -138,9 +148,17 @@ func TestCreateConsent_rights(t *testing.T) {
 					requireRefused(t, err, got, tc.field)
 				})
 			}
+			for name, rights := range map[string][]AccessRight{"nil": nil, "empty list": {}} {
+				t.Run(field+"/refused/"+name, func(t *testing.T) {
+					in := validConsent()
+					of(&in.Access)[i].Rights = rights
+					got, err := createConsent(t, in, testConsentOptions())
+					requireRefusedAs(t, err, got, field+" must have at least one element")
+				})
+			}
 			for name, rights := range map[string][]AccessRight{
 				"accountDetails": {"accountDetails"}, "balances": {"balances"}, "transactions": {"transactions"},
-				"all": {"accountDetails", "balances", "transactions"}, "empty list": {},
+				"all": {"accountDetails", "balances", "transactions"},
 			} {
 				t.Run(field+"/sent/"+name, func(t *testing.T) {
 					in := validConsent()
@@ -182,13 +200,123 @@ func TestCreateConsent_validTo(t *testing.T) {
 	})
 }
 
-// What the spec leaves open goes to the bank: no account at all, and a
-// frequencyPerDay without a minimum.
+// What the spec leaves open goes to the bank: no account at all.
 func TestCreateConsent_leftToTheBank(t *testing.T) {
 	in := validConsent()
-	in.Access, in.FrequencyPerDay = AccountAccess{}, 0
+	in.Access = AccountAccess{}
 	_, err := createConsent(t, in, testConsentOptions())
 	require.NoError(t, err)
+}
+
+// The spec gives the required integer no minimum; at least 1 is the SDK's
+// own rule.
+func TestCreateConsent_frequencyPerDay(t *testing.T) {
+	for _, n := range []int{1, 2, 4, 1000, math.MaxInt32} {
+		t.Run("sent/"+strconv.Itoa(n), func(t *testing.T) {
+			in := validConsent()
+			in.FrequencyPerDay = n
+			got, err := createConsent(t, in, testConsentOptions())
+			require.NoError(t, err)
+			assert.Contains(t, string(got.Body), `"frequencyPerDay":`+strconv.Itoa(n)+`}`)
+		})
+	}
+	for _, n := range []int{0, -1, -4, math.MinInt32} {
+		t.Run("refused/"+strconv.Itoa(n), func(t *testing.T) {
+			in := validConsent()
+			in.FrequencyPerDay = n
+			got, err := createConsent(t, in, testConsentOptions())
+			requireRefusedAs(t, err, got, "frequencyPerDay must be at least 1")
+		})
+	}
+}
+
+// whiteSpace is every character with the White_Space property of Unicode,
+// from PropList.txt.
+const whiteSpace = "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006" +
+	"\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+// blanks are texts that say no more than an empty one.
+func blanks() []string {
+	list := []string{"", "   ", whiteSpace, strings.Repeat(" ", 3000)}
+	for _, r := range whiteSpace {
+		list = append(list, string(r))
+	}
+
+	return list
+}
+
+// Text of whitespace only is refused like an empty one: the SDK's own rule.
+func TestCreatePayment_blankText(t *testing.T) {
+	fields := map[string]func(*CreatePaymentRequest, string){
+		"creditor.name must not be blank": func(in *CreatePaymentRequest, s string) { in.Creditor.Name = s },
+		"remittanceInformationUnstructured must not be blank": func(in *CreatePaymentRequest, s string) {
+			in.RemittanceInformationUnstructured = []string{s}
+		},
+	}
+	for _, kind := range []CreditorIDType{"UNKN", "TRAN", "NA"} {
+		fields["creditor.creditorId must not be blank for "+string(kind)] = func(in *CreatePaymentRequest, s string) {
+			in.Creditor.CreditorIDType, in.Creditor.CreditorID = kind, s
+		}
+	}
+	for text, set := range fields {
+		for _, blank := range blanks() {
+			in := validPayment()
+			set(in, blank)
+			got, err := createPayment(t, in, testConsentOptions())
+			requireRefusedAs(t, err, got, text)
+		}
+		// A character that is not whitespace makes a text, which is sent as
+		// given, with the whitespace around it.
+		for _, value := range []string{" x ", "\u00a0Ї", "0\t", "-", "\u200b"} {
+			in := validPayment()
+			set(in, value)
+			got, err := createPayment(t, in, testConsentOptions())
+			require.NoError(t, err, "%s: %q", text, value)
+			encoded, err := json.Marshal(value)
+			require.NoError(t, err)
+			assert.Contains(t, string(got.Body), string(encoded))
+		}
+	}
+}
+
+// PSU-ID and PSU-Corporate-ID go with their type, IBAN, also when only the
+// id is set. A type is not made up for an id that is not there.
+func TestInitiation_psuIDTypeIsSent(t *testing.T) {
+	const person, company = "UA413220010000026206347644036", "UA173220010000026002700000121"
+	calls := map[string]func(*testing.T, InitiationOptions) (*capture, error){
+		"CreatePayment": func(t *testing.T, opts InitiationOptions) (*capture, error) {
+			return createPayment(t, validPayment(), opts)
+		},
+		"CreateConsent": func(t *testing.T, opts InitiationOptions) (*capture, error) {
+			return createConsent(t, validConsent(), opts)
+		},
+	}
+	tests := map[string]struct {
+		psu                                      PSU
+		id, idType, corporateID, corporateIDType []string
+	}{
+		"person":             {PSU{ID: person}, []string{person}, []string{"IBAN"}, nil, nil},
+		"person with type":   {PSU{ID: person, IDType: "IBAN"}, []string{person}, []string{"IBAN"}, nil, nil},
+		"company":            {PSU{CorporateID: company}, nil, nil, []string{company}, []string{"IBAN"}},
+		"company with type":  {PSU{CorporateID: company, CorporateIDType: "IBAN"}, nil, nil, []string{company}, []string{"IBAN"}},
+		"both":               {PSU{ID: person, CorporateID: company}, []string{person}, []string{"IBAN"}, []string{company}, []string{"IBAN"}},
+		"none":               {PSU{}, nil, nil, nil, nil},
+		"type without an id": {PSU{IDType: "IBAN"}, nil, []string{"IBAN"}, nil, nil},
+	}
+	for name, call := range calls {
+		for test, tc := range tests {
+			t.Run(name+"/"+test, func(t *testing.T) {
+				opts := InitiationOptions{PSU: tc.psu}
+				opts.PSU.IPAddress = "8.8.8.8"
+				got, err := call(t, opts)
+				require.NoError(t, err)
+				assert.Equal(t, tc.id, got.Header.Values(HeaderPSUID))
+				assert.Equal(t, tc.idType, got.Header.Values(HeaderPSUIDType))
+				assert.Equal(t, tc.corporateID, got.Header.Values(HeaderPSUCorporateID))
+				assert.Equal(t, tc.corporateIDType, got.Header.Values(HeaderPSUCorporateIDType))
+			})
+		}
+	}
 }
 
 // The spec's max140Text: length is in characters, not in bytes.
@@ -579,11 +707,13 @@ func TestRequestTestCertificate_limits(t *testing.T) {
 		{"csrPem", 0, func(in *CertificateRequest) *string { return &in.CSRPEM }},
 	}
 	for _, f := range fields {
-		t.Run(f.name+"/empty", func(t *testing.T) {
-			in := validCertificateRequest()
-			*f.of(in) = ""
-			got, err := request(t, in)
-			requireRefused(t, err, got, f.name)
+		t.Run(f.name+"/blank", func(t *testing.T) {
+			for _, blank := range blanks() {
+				in := validCertificateRequest()
+				*f.of(in) = blank
+				got, err := request(t, in)
+				requireRefusedAs(t, err, got, f.name+" must not be blank")
+			}
 		})
 		if f.most == 0 {
 			t.Run(f.name+"/no limit", func(t *testing.T) {
@@ -636,6 +766,99 @@ func TestConstraints_order(t *testing.T) {
 	require.ErrorIs(t, err, ErrEmptyID)
 }
 
+// Each step mends the fault the step before reported, so the errors come in
+// the order the godoc of the method gives.
+func TestConstraints_fieldOrder(t *testing.T) {
+	type step struct {
+		field string // the fault that is reported
+		mend  func()
+	}
+	run := func(t *testing.T, steps []step, call func() (*capture, error)) {
+		t.Helper()
+		for _, s := range steps {
+			got, err := call()
+			requireRefused(t, err, got, ": "+s.field+" must")
+			s.mend()
+		}
+		_, err := call()
+		require.NoError(t, err)
+	}
+	opts := InitiationOptions{
+		PSU:            PSU{ID: "x", IDType: "x", CorporateID: "x", CorporateIDType: "x", IPAddress: "x"},
+		TPPRedirectURI: "x",
+	}
+	optionSteps := func(o *InitiationOptions) []step {
+		return []step{
+			{HeaderTPPRedirectURI, func() { o.TPPRedirectURI = "" }},
+			{HeaderPSUIPAddress, func() { o.PSU.IPAddress = "8.8.8.8" }},
+			{HeaderPSUID, func() { o.PSU.ID = "" }},
+			{HeaderPSUIDType, func() { o.PSU.IDType = "" }},
+			{HeaderPSUCorporateID, func() { o.PSU.CorporateID = "" }},
+			{HeaderPSUCorporateIDType, func() { o.PSU.CorporateIDType = "" }},
+		}
+	}
+
+	t.Run("CreatePayment", func(t *testing.T) {
+		opts := opts
+		in := &CreatePaymentRequest{
+			CreditorAccount:                   PaymentAccountReference{Currency: "x"},
+			DebtorAccount:                     PaymentAccountReference{IBAN: "x", Currency: "x"},
+			RemittanceInformationUnstructured: []string{" "},
+		}
+		run(t, append([]step{
+			{"instructedAmount.currency", func() { in.InstructedAmount.Currency = "UAH" }},
+			{"instructedAmount.amount", func() { in.InstructedAmount.Value = "1" }},
+			{"creditorAccount.iban", func() { in.CreditorAccount.IBAN = "UA173220010000026002700000121" }},
+			{"creditorAccount.currency", func() { in.CreditorAccount.Currency = "" }},
+			{"creditor.name", func() { in.Creditor.Name = "x" }},
+			{"creditor.creditorIdType", func() { in.Creditor.CreditorIDType = CreditorUnknown }},
+			{"creditor.creditorId", func() { in.Creditor.CreditorID = "x" }},
+			{"debtorAccount.iban", func() { in.DebtorAccount.IBAN = "" }},
+			{"debtorAccount.currency", func() { in.DebtorAccount.Currency = "" }},
+			{"remittanceInformationUnstructured", func() { in.RemittanceInformationUnstructured = nil }},
+		}, optionSteps(&opts)...), func() (*capture, error) { return createPayment(t, in, opts) })
+	})
+	t.Run("CreateConsent", func(t *testing.T) {
+		opts := opts
+		bad := func() []AccountAccessRights {
+			return []AccountAccessRights{{Account: Account{IBAN: "x", Currency: "x"}, Rights: []AccessRight{}}}
+		}
+		in := &CreateConsentRequest{Access: AccountAccess{Cards: bad(), Payments: bad(), Savings: bad(), Loans: bad()}}
+		var steps []step
+		for _, group := range []string{"cards", "payments", "savings", "loans"} {
+			entry, field := &accessGroups[group](&in.Access)[0], "access."+group+"[0]."
+			steps = append(steps,
+				step{field + "account.iban", func() { entry.Account.IBAN = "" }},
+				step{field + "account.currency", func() { entry.Account.Currency = "" }},
+				step{field + "rights", func() { entry.Rights = []AccessRight{AccessBalances} }},
+			)
+		}
+		steps = append(steps,
+			step{"consentType", func() { in.ConsentType = ConsentDetailed }},
+			step{"validTo", func() { in.ValidTo = validConsent().ValidTo }},
+			step{"frequencyPerDay", func() { in.FrequencyPerDay = 1 }},
+		)
+		run(t, append(steps, optionSteps(&opts)...), func() (*capture, error) { return createConsent(t, in, opts) })
+	})
+	t.Run("RequestTestCertificate", func(t *testing.T) {
+		in := &CertificateRequest{}
+		run(t, []step{
+			{"organization", func() { in.Organization = "x" }},
+			{"contactPerson", func() { in.ContactPerson = "x" }},
+			{"phone", func() { in.Phone = "x" }},
+			{"email", func() { in.Email = "x" }},
+			{"description", func() { in.Description = "x" }},
+			{"edrpou", func() { in.EDRPOU = "x" }},
+			{"csrPem", func() { in.CSRPEM = "x" }},
+		}, func() (*capture, error) {
+			cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"status":"pending"}`))
+			_, err := cli.RequestTestCertificate(context.Background(), in)
+
+			return got, err
+		})
+	})
+}
+
 // readForm is one form of the spec read by hand, one rune class at a time,
 // independent of the regular expressions of the SDK.
 func readForm(s string, classes ...string) bool {
@@ -663,6 +886,7 @@ func FuzzForms(f *testing.F) {
 	for _, list := range [][]string{goodIBANs, badIBANs, {
 		"", "21133352", "3096889974", "АВ874562", "AB874562", "FE123456", "004992266", "00000000", "0000000000",
 		"99391c7e-ad88-49ec-a2ad-99ddcb1f7721", "99391c7ead8849eca2ad99ddcb1f7721",
+		" ", whiteSpace, " x ", "\u200b", strings.Repeat("Ї", 140), strings.Repeat("Ї", 141), strings.Repeat("Ї", 421),
 	}} {
 		for _, s := range list {
 			f.Add(s)
@@ -677,6 +901,11 @@ func FuzzForms(f *testing.F) {
 		for n := 1; n <= 30 && !iban; n++ {
 			iban = readForm(s, slices.Concat(times(latin, 2), times(digits, 2), times(anyCase, n))...)
 		}
+		blank := true
+		for _, r := range s {
+			blank = blank && strings.ContainsRune(whiteSpace, r)
+		}
+		length := len([]rune(s))
 		notZeros := strings.Trim(s, "0") != ""
 		letters := func(class string) bool { return readForm(s, slices.Concat(times(class, 2), times(digits, 6))...) }
 		want := map[string]bool{
@@ -686,7 +915,10 @@ func FuzzForms(f *testing.F) {
 			"RNRCT": readForm(s, times(digits, 10)...) && notZeros,
 			"PSPT":  letters(ukrainian) || readForm(s, times(digits, 9)...),
 			"OT":    letters(latin),
-			"UNKN":  s != "",
+			"UNKN":  !blank,
+			"name":  !blank && length <= 140,
+			"line":  !blank && length <= 420,
+			"csr":   !blank,
 		}
 		for form, ok := range want {
 			var err error
@@ -695,6 +927,14 @@ func FuzzForms(f *testing.F) {
 				err = checkIBAN("f", s)
 			case "uuid":
 				err = checkRequestID(s)
+			case "name":
+				err = Creditor{Name: s, CreditorIDType: CreditorUnknown, CreditorID: "x"}.check()
+			case "line":
+				err = checkRemittance([]string{s})
+			case "csr":
+				in := validCertificateRequest()
+				in.CSRPEM = s
+				err = in.check()
 			default:
 				creditor := Creditor{Name: "n", CreditorIDType: CreditorIDType(form), CreditorID: s}
 				err = creditor.check()

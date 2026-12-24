@@ -21,7 +21,8 @@ type CreatePaymentRequest struct {
 	// match both accounts, otherwise the bank answers
 	// [CodeCurrencyMismatch].
 	InstructedAmount Amount `json:"instructedAmount"`
-	// CreditorAccount is the beneficiary's account.
+	// CreditorAccount is the beneficiary's account. Its IBAN is
+	// mandatory.
 	CreditorAccount PaymentAccountReference `json:"creditorAccount"`
 	// Creditor names and identifies the beneficiary.
 	Creditor Creditor `json:"creditor"`
@@ -31,7 +32,7 @@ type CreatePaymentRequest struct {
 	// RemittanceInformationUnstructured is the payment purpose. The
 	// spec allows exactly one element of at most 420 characters (the
 	// 140-character limit applies only to the same field on statement
-	// entries, [Transaction]).
+	// entries, [Transaction]). Leave the field unset to send no purpose.
 	RemittanceInformationUnstructured []string `json:"remittanceInformationUnstructured,omitempty"`
 }
 
@@ -100,7 +101,8 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 // product selects the rail: [CreditTransfers] or
 // [InstantCreditTransfers]. opts.PSU.IPAddress is mandatory.
 //
-// Refused with [ErrInvalidRequest], nothing sent:
+// Refused with [ErrInvalidRequest], nothing sent: the product first, then
+// the fields of the body in their order, the redirect address and the PSU:
 //   - a product other than those two;
 //   - an amount that does not match the spec's pattern
 //     -?[0-9]{1,14}(\.[0-9]{1,3})? as written (a fourth decimal is refused
@@ -108,19 +110,23 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 //     allows it;
 //   - a currency of the amount or of an account that is not three capital
 //     letters (an account's may be empty);
-//   - an IBAN of an account that is not empty and does not match
-//     [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, so one with spaces too;
-//   - a [Creditor] whose Name is empty or over 140 characters, whose
-//     CreditorIDType is not one of the constants, or whose CreditorID does
-//     not have the form of its type;
-//   - a RemittanceInformationUnstructured of more than one element or of
-//     over 420 characters;
+//   - an IBAN of an account that does not match
+//     [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, so one with spaces too; the one of
+//     DebtorAccount may be empty;
+//   - a [Creditor] whose Name is blank or over 140 characters, whose
+//     CreditorIDType is not one of the constants, or whose CreditorID is
+//     blank or does not have the form of its type;
+//   - a RemittanceInformationUnstructured of more than one element, or with
+//     one that is blank or over 420 characters;
 //   - an [InitiationOptions.TPPRedirectURI] that is not an absolute URI, and
 //     a [PSU] with an address that is not IPv4 or an identifier that is not
 //     an IBAN.
 //
-// Lengths are counted in characters, not bytes. An account without an IBAN,
-// which the spec allows, is left to the bank.
+// Lengths are counted in characters, not bytes. Blank is empty or
+// whitespace only. The spec does not refuse a blank text, nor a
+// CreditorAccount without an IBAN, which names nobody to pay: these are the
+// SDK's own rules. A DebtorAccount without an IBAN, which the spec allows
+// too, is left to the bank.
 func (c *Client) CreatePayment(
 	ctx context.Context, product PaymentProduct, in *CreatePaymentRequest, opts InitiationOptions,
 ) (*CreatePaymentResponse, error) {
