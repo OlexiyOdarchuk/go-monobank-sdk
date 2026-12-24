@@ -1,9 +1,17 @@
 package relay
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
 )
 
 // maxPullWait is the longest wait a pull may ask for, in seconds.
@@ -106,4 +114,218 @@ func unhex(c byte) (byte, bool) {
 	default:
 		return 0, false
 	}
+}
+
+const (
+	pathEvents = "/relay/v1/events/next"
+	// cursorHeader is the cursor of the event in the answer or, without
+	// one, the cursor for the next pull.
+	cursorHeader = "X-Mono-Relay-Cursor"
+	// pullGrace is how long after its wait a pull has to write its answer.
+	pullGrace = time.Second
+)
+
+var (
+	errOnlyKeysPull = &apiError{status: http.StatusForbidden, code: "FORBIDDEN", text: "only a relay key can pull events"}
+	errInProgress   = &apiError{
+		status: http.StatusConflict, code: "PULL_IN_PROGRESS",
+		text: "the key already has a pull waiting", retryAfter: time.Second,
+	}
+)
+
+// pull answers GET /relay/v1/events/next.
+func (r *Relay) pull(w http.ResponseWriter, req *http.Request, cred credential) {
+	if cred.kind != credKey {
+		writeError(w, errOnlyKeysPull)
+
+		return
+	}
+	q, aerr := readPullQuery(req.URL.RawQuery)
+	if aerr != nil {
+		writeError(w, aerr)
+
+		return
+	}
+	extendDeadlines(w, req, q.wait+pullGrace)
+	// The key's turn is over before the answer is written: the next pull
+	// may come as soon as the client has it, and a slow client does not
+	// keep the turn.
+	got, aerr := r.nextEvent(req.Context(), cred.key.ID, q)
+	if aerr != nil {
+		writeError(w, aerr)
+
+		return
+	}
+	h := w.Header()
+	h.Set(cursorHeader, got.cursor.String())
+	if got.kind == pullEmpty {
+		w.WriteHeader(http.StatusNoContent)
+
+		return
+	}
+	h.Set("Content-Type", "application/json")
+	h.Set("Content-Length", strconv.Itoa(len(got.fwd.body)))
+	h.Set("X-Sign", got.fwd.sign)
+	if got.fwd.keyID != "" {
+		h.Set("X-Key-Id", got.fwd.keyID)
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(got.fwd.body)
+}
+
+// nextEvent finds the next event of the key, waiting for one as long as q
+// asks. The result is a pullEvent or a pullEmpty.
+func (r *Relay) nextEvent(ctx context.Context, key string, q pullQuery) (pulled, *apiError) {
+	// Set before the first look, so that the wait counts from here.
+	end := time.NewTimer(q.wait)
+	defer end.Stop()
+	turn, aerr := r.beginPull(key)
+	if aerr != nil {
+		return pulled{}, aerr
+	}
+	defer turn.end()
+	for last := q.wait == 0; ; {
+		// The scope is read before the mailbox is locked: api.mu comes
+		// first.
+		scope, ok := r.api.liveScope(key)
+		if !ok {
+			return pulled{}, errForbidden
+		}
+		got, lost := turn.step(q.after, time.Now(), func(f *forward) bool { return scope.matches(&f.event) })
+		r.reportLosses(lost)
+		switch got.kind {
+		case pullEvent:
+			return got, nil
+		case pullAhead:
+			return pulled{}, badRequest("the cursor is ahead of the relay")
+		case pullGone:
+			return pulled{}, errForbidden
+		case pullStopped:
+			return pulled{}, errShuttingDown
+		case pullEmpty:
+			if last {
+				return got, nil
+			}
+		}
+		select {
+		case <-turn.wake():
+		case <-end.C:
+			last = true
+		case <-ctx.Done():
+			// The client has gone, or the server gives the request no more
+			// time: then this is the end of the wait.
+			last = true
+		}
+	}
+}
+
+// beginPull takes the key's turn. The key is looked up under the same hold
+// of api.mu as its mailbox is made: a revocation, which removes the
+// mailbox, comes before both or after both.
+func (r *Relay) beginPull(key string) (*pullTurn, *apiError) {
+	a := r.api
+	now := time.Now()
+	a.mu.RLock()
+	k := a.keys[key]
+	if k == nil || k.expired(now) {
+		a.mu.RUnlock()
+
+		return nil, errForbidden
+	}
+	turn, lost, err := a.mail.begin(key, now, newTargetID)
+	a.mu.RUnlock()
+	r.reportLosses(lost)
+	switch {
+	case errors.Is(err, errPullBusy):
+		return nil, errInProgress
+	case err != nil:
+		return nil, errShuttingDown
+	}
+
+	return turn, nil
+}
+
+// liveScope is the scope of the key as it is now; ok is false once the key
+// was revoked or has expired.
+func (a *api) liveScope(key string) (scope Filter, ok bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	k := a.keys[key]
+	if k == nil || k.expired(time.Now()) {
+		return Filter{}, false
+	}
+
+	return k.meta.scope, true
+}
+
+// pullKeys returns the keys whose mailbox gets e. a.mu is held.
+func (a *api) pullKeys(e *event, now time.Time) []string {
+	return slices.DeleteFunc(a.mail.keys(), func(id string) bool {
+		k := a.keys[id]
+
+		return k == nil || k.expired(now) || !k.meta.scope.matches(e)
+	})
+}
+
+// isPulled reports whether a mailbox gets e.
+func (r *Relay) isPulled(e *event) bool {
+	a := r.api
+	if a == nil {
+		return false
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+
+	return len(a.pullKeys(e, time.Now())) > 0
+}
+
+// pushMail puts f in the mailboxes that get it. r.gate is held.
+func (r *Relay) pushMail(f *forward, now time.Time) []mailLoss {
+	a := r.api
+	if a == nil {
+		return nil
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+
+	return a.mail.push(a.pullKeys(&f.event, now), f, now)
+}
+
+func (r *Relay) reportLosses(lost []mailLoss) {
+	for _, l := range lost {
+		r.reportError(l.err())
+	}
+}
+
+// extendDeadlines moves the deadlines that the server's ReadTimeout and
+// WriteTimeout set for req to at least d from now. The read deadline
+// counts too: net/http reads on during a request, to see the client leave,
+// and a timeout there ends the request's context. A deadline the server
+// does not set is left alone, because over HTTP/1.1 one set here would
+// apply where there was none.
+func extendDeadlines(w http.ResponseWriter, req *http.Request, d time.Duration) {
+	srv, _ := req.Context().Value(http.ServerContextKey).(*http.Server)
+	if srv == nil {
+		return
+	}
+	// A ResponseWriter that cannot do it keeps the server's deadlines.
+	c := http.NewResponseController(w)
+	now := time.Now()
+	if srv.ReadTimeout > 0 {
+		_ = c.SetReadDeadline(now.Add(max(srv.ReadTimeout, d)))
+	}
+	if srv.WriteTimeout > 0 {
+		_ = c.SetWriteDeadline(now.Add(max(srv.WriteTimeout, d)))
+	}
+}
+
+// CheckMaxBody returns an error when [APIOptions.MaxPullBytes] is less than
+// n, the largest body a webhook.Handler lets through. webhook.NewHandler
+// calls it; its first parameter keeps it for this module.
+func (r *Relay) CheckMaxBody(_ relayseal.Seal, n int64) error {
+	if r == nil || r.api == nil || n <= r.api.mail.maxBytes {
+		return nil
+	}
+
+	return fmt.Errorf("%w: MaxPullBytes is less than the MaxBodyBytes of the webhook.Handler", ErrInvalidAPIOptions)
 }

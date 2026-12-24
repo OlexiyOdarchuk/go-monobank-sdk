@@ -60,7 +60,7 @@ func TestInfoNeedsNoCredential(t *testing.T) {
 	h := adminRelay(t).APIHandler()
 	rec := call(t, h, http.MethodGet, "/relay/v1/info", "", "")
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"protocol":"relay/1"}`, rec.Body.String())
+	assert.JSONEq(t, `{"protocol":"relay/1","features":["pull"]}`, rec.Body.String())
 	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 }
 
@@ -107,6 +107,7 @@ func TestOtherMethodsAre405(t *testing.T) {
 		"/personal/webhook":         "POST",
 		"/personal/client-info":     "GET",
 		"/relay/v1/targets":         "GET, POST",
+		"/relay/v1/events/next":     "GET",
 		"/relay/v1/targets/abc":     "PATCH, DELETE",
 	} {
 		for _, method := range []string{

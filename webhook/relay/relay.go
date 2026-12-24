@@ -138,8 +138,8 @@ type Options struct {
 	Record webhook.ContextDeduper
 
 	// OnError is optional. It receives what the relay cannot answer the
-	// bank with: an event dropped for a target, deliveries lost at
-	// Shutdown, client-info that could not be read, a Record.Add that
+	// bank with: an event dropped for a target, events dropped before a
+	// relay key pulled them (with the key's id), deliveries lost at Shutdown, client-info that could not be read, a Record.Add that
 	// failed; and from the HTTP API, a state file that could not be
 	// written and a bank that could not check an account token. The
 	// errors name a target by its host only, and hold no credential,
@@ -156,7 +156,7 @@ type Options struct {
 	// account-token checks need: while it runs only the call that reported
 	// waits for it, and it may itself use the Relay, such as its HTTP API. The
 	// one exception is by design: a repeat of the same event waits, until its
-	// context ends. Forward reports a full queue and a failed Record.Add
+	// context ends. Forward reports what it dropped and a failed Record.Add
 	// before the event is done, and a webhook.Handler, unless its NoDedup is
 	// set, holds a repeat for as long as Forward runs, so for the owner's
 	// client-info too. So the hook must not pass the event it is called for to
@@ -397,12 +397,13 @@ func (*Relay) Sealed(relayseal.Seal) {}
 // then answers every POST 503.
 func (r *Relay) Stopping() bool { return r.stopping.Load() }
 
-// Forward queues a verified delivery for every target that wants it, once
-// per event. The handler calls it; see [webhook.Relay]. It returns at
+// Forward queues a verified delivery for every target that wants it, and
+// for every relay key that pulls and whose scope lets it through, once per
+// event. The handler calls it; see [webhook.Relay]. It returns at
 // once and never waits for a target; it may wait for client-info until
 // 3 s after d.Arrived, and for Record.
 //
-// It returns nil, without queuing anything, for an event no target wants,
+// It returns nil, without queuing anything, for an event nobody wants,
 // one at the hop limit, one of an account whose events are not relayed,
 // and one queued before. It returns an error wrapping
 // [webhook.ErrShuttingDown] once Shutdown has been called, the error of
@@ -419,7 +420,7 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	}
 	e := readEvent(d.Body)
 	wanted := r.wanted(&e, d.Event)
-	if len(wanted) == 0 {
+	if len(wanted) == 0 && !r.isPulled(&e) {
 		return nil
 	}
 	sign := d.Header.Get("X-Sign")
@@ -464,7 +465,7 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		keyID: d.Header.Get("X-Key-Id"),
 		hops:  hops + 1,
 	}
-	full, ok := r.enqueueAll(wanted, f)
+	full, lost, ok := r.enqueueAll(wanted, f)
 	if !ok {
 		// Nothing was queued, so nothing is recorded: the bank's
 		// redelivery is relayed by the next instance.
@@ -473,6 +474,7 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	for _, t := range full {
 		r.reportError(queueFullError(t))
 	}
+	r.reportLosses(lost)
 	r.memory.Add(key)
 	if r.record != nil {
 		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordAddTimeout)
@@ -503,18 +505,19 @@ func (r *Relay) wanted(e *event, parsed *webhook.Response) []*target {
 	return out
 }
 
-// enqueueAll queues f for every target in ts, unless the relay is
-// stopping; ok reports whether it did. full are the targets that lost
-// their oldest delivery to it, for the caller to report: OnError may block
+// enqueueAll queues f for every target in ts and puts it in the mailboxes
+// that want it now, unless the relay is stopping; ok reports whether it
+// did. full are the targets that lost their oldest delivery to it, and lost
+// what the mailboxes dropped, for the caller to report: OnError may block
 // or call Shutdown, which waits for the gate held here.
-func (r *Relay) enqueueAll(ts []*target, f *forward) (full []*target, ok bool) {
+func (r *Relay) enqueueAll(ts []*target, f *forward) (full []*target, lost []mailLoss, ok bool) {
 	// Held from the stop check to the last enqueue, with nothing that
 	// waits in between: Shutdown takes the write side to set stopping,
 	// so an event never lands in a queue nobody drains.
 	r.gate.RLock()
 	defer r.gate.RUnlock()
 	if r.Stopping() {
-		return nil, false
+		return nil, nil, false
 	}
 	now := time.Now()
 	for _, t := range ts {
@@ -523,7 +526,7 @@ func (r *Relay) enqueueAll(ts []*target, f *forward) (full []*target, ok bool) {
 		}
 	}
 
-	return full, true
+	return full, r.pushMail(f, now), true
 }
 
 // recordKey is the relay's record key of an event:
@@ -590,7 +593,8 @@ func incomingHops(h http.Header) (int, bool) {
 // returned. It reports what it dropped before it returns, so an OnError
 // that blocks there holds it up too.
 //
-// With [Options.API], changes of keys and targets are refused from now on
+// With [Options.API], the pulls that wait are answered 503 at once, and the
+// events waiting to be pulled are dropped and reported per key. Changes of keys and targets are refused from now on
 // with [webhook.ErrShuttingDown], 503 over HTTP. Shutdown waits for one
 // that is being saved, even past ctx: once it returns, the state file is
 // not written again, so the next process may have it.
@@ -620,6 +624,11 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 		}
 	}
 	defer func() { <-r.shutdownSem }()
+	// The pulls end first: they wait for events that no longer come.
+	var lostMail []mailLoss
+	if r.api != nil {
+		lostMail = r.api.mail.stop()
+	}
 	// Also those of an expired key: their workers have to end too.
 	for _, g := range r.registrations(false) {
 		g.target.signal()
@@ -664,6 +673,7 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 				lost, t.host))
 		}
 	}
+	r.reportLosses(lostMail)
 
 	return err
 }

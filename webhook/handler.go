@@ -11,6 +11,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
 )
 
 // DefaultMaxBodyBytes is the cap on webhook body size used when
@@ -299,7 +300,9 @@ type Options struct {
 	// 0 or a negative value falls back to [DefaultMaxBodyBytes]
 	// (1 MiB). Real Mono payloads are tens of KB, so the default
 	// limit is safe. When exceeded, the handler responds with 413
-	// Request Entity Too Large.
+	// Request Entity Too Large. A Relay with an HTTP API must be able to
+	// keep an event this large: [NewHandler] refuses one whose
+	// relay.APIOptions.MaxPullBytes (64 MiB unless set) is less.
 	MaxBodyBytes int64
 }
 
@@ -449,6 +452,11 @@ func NewHandler(_ context.Context, opts Options) (*Handler, error) {
 	maxBody := opts.MaxBodyBytes
 	if maxBody <= 0 {
 		maxBody = DefaultMaxBodyBytes
+	}
+	if c, ok := opts.Relay.(relayseal.BodyChecker); ok {
+		if err := c.CheckMaxBody(relayseal.Seal{}, maxBody); err != nil {
+			return nil, fmt.Errorf("webhook.Options.Relay: %w", err)
+		}
 	}
 	h := &Handler{
 		opts:         opts,

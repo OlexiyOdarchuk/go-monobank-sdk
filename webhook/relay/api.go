@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -117,6 +118,15 @@ type APIOptions struct {
 	// removes it. 0 means 24 hours. Targets from Options.Targets are never
 	// removed.
 	FailureTTL time.Duration
+
+	// MaxPullBytes bounds the bodies of the events that wait to be pulled
+	// (GET /relay/v1/events/next), over all keys; a body waiting for
+	// several keys counts once. 0 means 64 MiB. Past it the key whose
+	// events are largest in total loses its oldest ones. webhook.NewHandler
+	// refuses a relay with less than its own webhook.Options.MaxBodyBytes,
+	// because an event that size could never be pulled. The number of
+	// events is bounded too: 1024 per key.
+	MaxPullBytes int64
 }
 
 // LogValue implements [slog.LogValuer].
@@ -130,6 +140,7 @@ func (o APIOptions) LogValue() slog.Value {
 		slog.Int("maxKeys", o.MaxKeys),
 		slog.Int("maxTargets", o.MaxTargets),
 		slog.Duration("failureTTL", o.FailureTTL),
+		slog.Int64("maxPullBytes", o.MaxPullBytes),
 	}
 	if o.AccountCheck != nil {
 		attrs = append(attrs, slog.Any("accountCheck", *o.AccountCheck))
@@ -168,6 +179,10 @@ type api struct {
 	adopting chan struct{}
 
 	failures failureLimiter
+
+	// mail holds the events of the keys that pull. Its lock is taken after
+	// mu.
+	mail *mailboxes
 
 	// mu guards keys (other than their lastUsed), revoked and targets. It
 	// is held for memory only, never during a write of the state file; a
@@ -236,6 +251,10 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 	if a.failureTTL == 0 {
 		a.failureTTL = defaultFailureTTL
 	}
+	if o.MaxPullBytes < 0 {
+		return nil, fmt.Errorf("%w: MaxPullBytes is negative", ErrInvalidAPIOptions)
+	}
+	a.mail = newMailboxes(cmp.Or(o.MaxPullBytes, defaultMaxPullBytes))
 	if s := o.AdminSecret.Reveal(); s != "" {
 		if utf8.RuneCountInString(s) < minAdminSecret {
 			return nil, fmt.Errorf("%w: AdminSecret is shorter than %d characters", ErrInvalidAPIOptions, minAdminSecret)
@@ -292,12 +311,17 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 // be the ingress's host, with the webhook.Handler on its own path.
 //
 // It answers POST /personal/webhook and GET /personal/client-info, as the
-// bank does, and /relay/v1/info, /relay/v1/whoami, /relay/v1/keys and
-// /relay/v1/targets, and 404 for any /bank/* path, which a relay never serves: programs
+// bank does, and /relay/v1/info, /relay/v1/whoami, /relay/v1/keys,
+// /relay/v1/targets and /relay/v1/events/next, and 404 for any /bank/* path, which a relay never serves: programs
 // fetch the bank's key from the bank. Another method on one of its paths,
 // HEAD and OPTIONS too, is 405 METHOD_NOT_ALLOWED with Allow. Without [Options.API] every path is
 // 404. Once [Relay.Shutdown] is called, every answer except /bank/* is
 // 503 SHUTTING_DOWN.
+//
+// A pull waits up to 25 s. For that time the handler moves the deadlines
+// that the server's ReadTimeout and WriteTimeout set; behind middleware
+// whose ResponseWriter has no Unwrap method it cannot, and both have to be
+// 26 s or more, or unset. The same goes for a proxy in front of the API.
 //
 // The client address, which the limit on failed credentials counts by,
 // is the request's RemoteAddr, or from X-Forwarded-For when RemoteAddr is
@@ -327,7 +351,7 @@ func (r *Relay) serveAPI(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case path == pathWebhook:
 		allow = []string{http.MethodPost}
-	case path == "/relay/v1/info", path == "/relay/v1/whoami", path == pathClientInfo:
+	case path == "/relay/v1/info", path == "/relay/v1/whoami", path == pathClientInfo, path == pathEvents:
 		allow = []string{http.MethodGet}
 	case path == "/relay/v1/keys", path == pathTargets:
 		allow = []string{http.MethodGet, http.MethodPost}
@@ -345,7 +369,7 @@ func (r *Relay) serveAPI(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if path == "/relay/v1/info" {
-		writeJSON(w, http.StatusOK, map[string]string{"protocol": protocol})
+		writeJSON(w, http.StatusOK, map[string]any{"protocol": protocol, "features": []string{"pull"}})
 
 		return
 	}
@@ -363,6 +387,8 @@ func (r *Relay) serveAPI(w http.ResponseWriter, req *http.Request) {
 		r.setWebhook(w, req, cred)
 	case path == pathClientInfo:
 		r.clientInfo(w, cred)
+	case path == pathEvents:
+		r.pull(w, req, cred)
 	case path == pathTargets && req.Method == http.MethodGet:
 		r.listTargets(w, cred)
 	case path == pathTargets:
