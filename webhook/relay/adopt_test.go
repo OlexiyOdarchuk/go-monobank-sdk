@@ -149,6 +149,7 @@ func TestAdoptionThatWasNotSentIsUndone(t *testing.T) {
 				require.ErrorIs(t, err, tt.want)
 				assert.Contains(t, err.Error(), "nothing was sent: ")
 				assert.Contains(t, err.Error(), tt.text)
+				assert.NotContains(t, err.Error(), "the call failed")
 				assert.NotContains(t, err.Error(), "again")
 				assert.NotContains(t, err.Error(), "unknown")
 				assert.Equal(t, before, adoptedTargets(r))
@@ -301,13 +302,33 @@ func TestAdoptionThatWasNotSentWithoutAnOldWebhook(t *testing.T) {
 	assert.Empty(t, r.Targets())
 }
 
-// The read of the bank's webhook says so too.
-func TestBankWebhookReadThatWasNotSent(t *testing.T) {
-	r := newAPIRelay(t, APIOptions{})
-	c := personal.New("token", monobank.WithBaseURL("http://bank.example/s3cret"))
+// A client of the user's own reports nothing, so its errors say nothing
+// about what was sent, whatever they are.
+func TestAdoptionThroughAClientThatReportsNothing(t *testing.T) {
+	for _, cause := range []error{
+		errors.New("x"), personal.ErrInsecureWebHook, personal.ErrInvalidWebHook, monobank.ErrInsecureBaseURL,
+	} {
+		r := newAPIRelay(t, APIOptions{StateFile: filepath.Join(t.TempDir(), "relay.json")})
+		fakeTargets(t, r)
+		err := r.AdoptExisting(t.Context(), &adoptionBank{url: adoptedURL, err: cause})
+		require.ErrorIs(t, err, cause)
+		assert.Contains(t, err.Error(), "the result is unknown, call AdoptExisting again")
+		assert.NotContains(t, err.Error(), "nothing was sent")
+		assert.Len(t, r.Targets(), 1)
+		held(t, r)
+	}
+}
+
+// Each call has a tracker of its own: a refusal, or a call that was sent,
+// says nothing about the next one.
+func TestAdoptionTrackerIsPerCall(t *testing.T) {
+	r := newAPIRelay(t, APIOptions{IngressURL: "http://relay.example/hook"})
+	fakeTargets(t, r)
+	c := personal.New("token", monobank.WithBaseURL("https://bank.example"))
 	defer c.Close()
-	_, err := r.BankWebhookPointsHere(t.Context(), c)
-	require.ErrorIs(t, err, monobank.ErrInsecureBaseURL)
-	assert.Contains(t, err.Error(), "nothing was sent: the client refused the request")
-	assert.NotContains(t, err.Error(), "s3cret")
+	refused := &settingBank{adoptionBank{url: adoptedURL}, c}
+	unknown := &adoptionBank{url: adoptedURL, err: errors.New("x")}
+	assert.ErrorContains(t, r.AdoptExisting(t.Context(), refused), "nothing was sent")
+	assert.ErrorContains(t, r.AdoptExisting(t.Context(), unknown), "unknown")
+	assert.ErrorContains(t, r.AdoptExisting(t.Context(), refused), "nothing was sent")
 }

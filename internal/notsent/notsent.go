@@ -1,59 +1,82 @@
-// Package notsent marks the error of a call that ended before its request
-// was given to the transport, so that nothing of it can have reached the
+// Package notsent tells a caller that a call ended before its request was
+// given to the transport, so that nothing of it can have reached the
 // server.
 //
 // An error of a write leaves open whether the server acted on it. The
 // caller that has to know, as webhook/relay does when it changes the
 // bank's webhook, cannot tell from the error alone: a context that ended
 // in the client's rate limiter and one that ended while the answer was
-// awaited give the same error. The client knows which it was.
+// awaited give the same error. The client knows which it was. It says so
+// through the request's context, as package noretry does, and not by
+// wrapping the error: callers may compare that with ==.
 //
-// Set the mark only where the transport was certainly not called, in this
-// attempt or an earlier one. Every error after that, a failed DNS lookup
-// or a refused connection included, stays without it: an unmarked error
-// costs the caller one more call, a wrong mark a wrong answer. monobank-rs
-// draws the line in the same place.
+// Call [Report] only where this call certainly did not reach the
+// transport. Every error after that, a failed DNS lookup or a refused
+// connection included, stays unreported: that costs the caller one more
+// call, a wrong report gives it a wrong answer. monobank-rs draws the line
+// in the same place.
 package notsent
 
-import "errors"
+import (
+	"context"
+	"sync/atomic"
+)
 
-// marked is err with the text and the chain it had.
-type marked struct {
-	error
-	why  string
-	sent bool // set by Unmark: a mark further down the chain does not count
+// key is the context key of the tracker.
+type key struct{}
+
+// Tracker collects what the calls made with its context report. It is safe
+// for concurrent use.
+type Tracker struct {
+	reached atomic.Bool
+	why     atomic.Pointer[string] // nil until something is reported
 }
 
-func (m *marked) Unwrap() error { return m.error }
+// Track returns a copy of ctx with a new tracker. Use it for one call: the
+// transport reached by any call with the context counts for all of them.
+func Track(ctx context.Context) (context.Context, *Tracker) {
+	t := &Tracker{}
 
-// Mark returns err with the mark; nil stays nil. why is shown to the user
-// in place of the error's text where that may hold a URL, so it must hold
-// no value of the caller's.
-func Mark(err error, why string) error {
-	if err == nil {
+	return context.WithValue(ctx, key{}, t), t
+}
+
+// from returns the tracker of ctx, nil if there is none. A nil ctx is
+// allowed, because the checks that report come before anything uses it.
+func from(ctx context.Context) *Tracker {
+	if ctx == nil {
 		return nil
 	}
+	t, _ := ctx.Value(key{}).(*Tracker)
 
-	return &marked{error: err, why: why}
+	return t
 }
 
-// Unmark returns the error of a request that was sent. A mark in it is of
-// another request, one that a RoundTripper or a limiter of the caller's
-// made with a client of its own; it is hidden from [Reason].
-func Unmark(err error) error {
-	if _, ok := Reason(err); !ok {
-		return err
+// Report says that the call was refused and nothing of it was sent. why is
+// shown to the user in place of the error's text where that may hold a
+// URL, so it must hold no value of the caller's.
+func Report(ctx context.Context, why string) {
+	if t := from(ctx); t != nil {
+		t.why.Store(&why)
 	}
-
-	return &marked{error: err, sent: true}
 }
 
-// Reason reports whether err has the mark, and the why it was given.
-func Reason(err error) (why string, ok bool) {
-	m, ok := errors.AsType[*marked](err)
-	if !ok || m.sent {
-		return "", false
+// Reached says that the transport is about to be called. No report, before
+// or after it, counts any more.
+func Reached(ctx context.Context) {
+	if t := from(ctx); t != nil {
+		t.reached.Store(true)
+	}
+}
+
+// NotSent reports whether a refusal was reported and the transport was
+// never reached. Without a report nothing is known, so it is false.
+func (t *Tracker) NotSent() bool { return t.why.Load() != nil && !t.reached.Load() }
+
+// Why is the reason of the last report, "" unless [Tracker.NotSent].
+func (t *Tracker) Why() string {
+	if !t.NotSent() {
+		return ""
 	}
 
-	return m.why, true
+	return *t.why.Load()
 }

@@ -3,6 +3,7 @@ package monobank
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -422,17 +423,22 @@ func (c Client) StatementPacing() time.Duration {
 // *http.Request with a path-only URL: it is appended to the path of the
 // configured base URL (see [WithBaseURL]).
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
-	p := progress{stage: "the client refused the request"}
+	if req == nil {
+		return c.do(&progress{}, req, v, expectedStatusCodes)
+	}
+	p := progress{ctx: req.Context(), stage: "the client refused the request"}
 	err := c.do(&p, req, v, expectedStatusCodes)
-	if p.sent {
-		return notsent.Unmark(err)
+	if err != nil && !p.sent {
+		notsent.Report(p.ctx, p.stage)
 	}
 
-	return notsent.Mark(err, p.stage)
+	return err
 }
 
 // progress is how far a call of [Client.Do] got, over all its attempts.
 type progress struct {
+	// ctx is the caller's: a request hook may replace the request's.
+	ctx context.Context
 	// sent is set just before the transport is called and never cleared:
 	// a retry that fails earlier than that does not undo the first attempt.
 	sent bool
@@ -601,6 +607,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 
 	start := time.Now()
 	p.sent = true
+	notsent.Reached(p.ctx)
 	resp, rawErr := c.http.Do(send)
 	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)

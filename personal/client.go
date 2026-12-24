@@ -288,7 +288,7 @@ type webhookRequest struct {
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 	if err := checkWebHookURI(uri); err != nil {
-		return refusedWebHook(err)
+		return refusedWebHook(ctx, err)
 	}
 
 	return c.postWebHook(ctx, uri, nil)
@@ -342,18 +342,23 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 // [monobank.WithUnsafeRetries].
 func (c *Client) SetWebHookWithFilter(ctx context.Context, uri string, filter json.RawMessage) error {
 	if err := checkWebHookURI(uri); err != nil {
-		return refusedWebHook(err)
+		return refusedWebHook(ctx, err)
 	}
 	if err := checkWebHookFilter(filter); err != nil {
-		return refusedWebHook(err)
+		return refusedWebHook(ctx, err)
 	}
 
 	return c.postWebHook(ctx, uri, filter)
 }
 
-// refusedWebHook marks an error of the two checks below: nothing was sent.
-// Their texts hold neither the address nor the filter, so they can be shown.
-func refusedWebHook(err error) error { return notsent.Mark(err, err.Error()) }
+// refusedWebHook reports to the caller's tracker, if any, that an error of
+// the two checks below means that nothing was sent, and returns it as it
+// is. Their texts hold neither the address nor the filter.
+func refusedWebHook(ctx context.Context, err error) error {
+	notsent.Report(ctx, err.Error())
+
+	return err
+}
 
 // checkWebHookURI refuses an address that SetWebHook and SetWebHookWithFilter
 // do not send.

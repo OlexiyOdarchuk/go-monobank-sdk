@@ -31,7 +31,7 @@ internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
-internal/notsent       marks the error of a call the transport never got     -
+internal/notsent       tells a caller that the transport was never called    -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503    -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
@@ -610,8 +610,9 @@ again once it is allowed, and until then that is refused like a new registration
 `AdoptExisting` runs one at a time. It undoes the target it added only when the bank
 definitely refused the new webhook (a 4xx but 408 and 429) or the client did not send the
 call, and nobody edited the target meanwhile; after anything else the bank may have
-switched, so the target stays and the call can be repeated. "Not sent" is a mark on the
-error (`internal/notsent`), set where the client knows it: `Client.Do` when no attempt got
+switched, so the target stays and the call can be repeated. "Not sent" is reported to
+a tracker in the call's context (`internal/notsent`), so the errors stay as they are;
+without a report the result is unknown. Those who report: `Client.Do` when no attempt got
 as far as the transport (an option error, an invalid request, the authorizer, the rate
 limiter, also when the context ends in it), and the address and filter checks of
 `personal.SetWebHook` and `SetWebHookWithFilter`. The line is the call of the transport:

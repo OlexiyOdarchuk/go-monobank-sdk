@@ -45,7 +45,7 @@ func postHook(t *testing.T) *http.Request {
 }
 
 // Every return before the transport is called says that nothing was sent.
-func TestDo_marksWhatWasNotSent(t *testing.T) {
+func TestDo_reportsWhatWasNotSent(t *testing.T) {
 	boom := errors.New("boom")
 	ended, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -54,18 +54,18 @@ func TestDo_marksWhatWasNotSent(t *testing.T) {
 		opts []Option
 		edit func(c *Client, req *http.Request) *http.Request
 		want error
+		same bool // Do returns want itself
 		why  string
 	}{
 		"insecure base URL": {opts: []Option{WithBaseURL("http://bank.example")}, want: ErrInsecureBaseURL, why: refused},
 		"base URL that cannot be parsed": {
 			opts: []Option{WithBaseURL("https://bank.example/%zz")}, want: ErrInvalidURL, why: refused,
 		},
-		"no base URL": {want: ErrInvalidURL, why: refused, edit: func(c *Client, req *http.Request) *http.Request {
+		"no base URL": {want: ErrInvalidURL, same: true, why: refused, edit: func(c *Client, req *http.Request) *http.Request {
 			c.baseURL = nil
 
 			return req
 		}},
-		"no request": {want: ErrEmptyRequest, why: refused, edit: func(*Client, *http.Request) *http.Request { return nil }},
 		"absolute URL": {want: ErrInvalidURL, why: refused, edit: func(_ *Client, req *http.Request) *http.Request {
 			req.URL.Scheme, req.URL.Host = "https", "other.example"
 
@@ -87,9 +87,9 @@ func TestDo_marksWhatWasNotSent(t *testing.T) {
 			return req
 		}},
 		"authorizer": {opts: []Option{WithAuth(&failFrom{n: 1, err: boom})}, want: boom, why: refused},
-		"limiter":    {opts: []Option{WithRateLimiter(&failFrom{n: 1, err: boom})}, want: boom, why: limiter},
+		"limiter":    {opts: []Option{WithRateLimiter(&failFrom{n: 1, err: boom})}, want: boom, same: true, why: limiter},
 		"context that ended in the limiter": {
-			opts: []Option{WithRateLimiter(NewLimiter(time.Hour, 1))}, want: context.Canceled, why: limiter,
+			opts: []Option{WithRateLimiter(NewLimiter(time.Hour, 1))}, want: context.Canceled, same: true, why: limiter,
 			edit: func(_ *Client, req *http.Request) *http.Request { return req.WithContext(ended) },
 		},
 	} {
@@ -100,18 +100,29 @@ func TestDo_marksWhatWasNotSent(t *testing.T) {
 
 				return nil, errors.New("must not be called")
 			})))...)
-			req := postHook(t)
-			if tc.edit != nil {
-				req = tc.edit(&c, req)
+			// Do changes the request it is given, so each call has its own.
+			request := func() *http.Request {
+				req := postHook(t)
+				if tc.edit != nil {
+					req = tc.edit(&c, req)
+				}
+
+				return req
 			}
-			err := c.Do(req, nil)
+			plain := c.Do(request(), nil)
+			req := request()
+			ctx, tracker := notsent.Track(req.Context())
+			err := c.Do(req.WithContext(ctx), nil)
 			require.Error(t, err)
 			if tc.want != nil {
 				require.ErrorIs(t, err, tc.want)
 			}
-			why, ok := notsent.Reason(err)
-			assert.True(t, ok)
-			assert.Equal(t, tc.why, why)
+			if tc.same {
+				assert.True(t, err == tc.want, "the error itself, not one around it") //nolint:errorlint // identity is the point
+			}
+			assert.Equal(t, plain, err, "a tracker does not change the error")
+			assert.True(t, tracker.NotSent())
+			assert.Equal(t, tc.why, tracker.Why())
 			assert.Zero(t, calls)
 		})
 	}
@@ -119,7 +130,7 @@ func TestDo_marksWhatWasNotSent(t *testing.T) {
 
 // Once the transport was called, by the first attempt too, no error says
 // that nothing was sent, whatever it is.
-func TestDo_doesNotMarkOnceTheTransportWasCalled(t *testing.T) {
+func TestDo_reportsNothingOnceTheTransportWasCalled(t *testing.T) {
 	boom := errors.New("boom")
 	status := func(code int) doerFunc {
 		return func(*http.Request) (*http.Response, error) {
@@ -145,19 +156,42 @@ func TestDo_doesNotMarkOnceTheTransportWasCalled(t *testing.T) {
 		"body not decoded":  {doer: status(http.StatusOK), out: &struct{}{}},
 		"limiter, retry":    {doer: status(503), opts: append(retried, WithRateLimiter(&failFrom{n: 2, err: boom})), want: boom},
 		"authorizer, retry": {doer: status(503), opts: append(retried, WithAuth(&failFrom{n: 2, err: boom})), want: boom},
-		"mark of a call made by the transport": {doer: func(*http.Request) (*http.Response, error) {
-			return nil, refusing.Do(nil, nil)
+		"refusal of a call made by the transport": {doer: func(req *http.Request) (*http.Response, error) {
+			return nil, refusing.Do(req.Clone(req.Context()), nil)
 		}, want: ErrInsecureBaseURL},
+		"request hook that drops the context": {
+			doer: fails(boom), want: boom,
+			opts: []Option{WithRequestHook(func(req *http.Request) { *req = *req.WithContext(context.Background()) })},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := New(append(tc.opts, WithHTTPDoer(tc.doer))...)
-			err := c.Do(postHook(t), tc.out)
+			req := postHook(t)
+			ctx, tracker := notsent.Track(req.Context())
+			err := c.Do(req.WithContext(ctx), tc.out)
 			require.Error(t, err)
 			if tc.want != nil {
 				require.ErrorIs(t, err, tc.want)
 			}
-			_, ok := notsent.Reason(err)
-			assert.False(t, ok)
+			assert.False(t, tracker.NotSent())
 		})
 	}
+}
+
+// Without a request there is no context to report to; the error is as ever.
+func TestDo_noRequest(t *testing.T) {
+	c := New()
+	assert.True(t, c.Do(nil, nil) == ErrEmptyRequest) //nolint:errorlint // identity is the point
+	c = New(WithBaseURL("http://bank.example"))
+	assert.True(t, c.Do(nil, nil) == c.optErr) //nolint:errorlint // identity is the point
+}
+
+func TestDo_successReportsNothing(t *testing.T) {
+	c := New(WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})))
+	req := postHook(t)
+	ctx, tracker := notsent.Track(req.Context())
+	require.NoError(t, c.Do(req.WithContext(ctx), nil))
+	assert.False(t, tracker.NotSent())
 }
