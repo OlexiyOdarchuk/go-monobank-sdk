@@ -159,7 +159,8 @@ func (c *CorpAuthMaker) clock() time.Time {
 // ecPrivateKey is ECPrivateKey from SEC1. The curve and the public key
 // are raw: the curve may be a named-curve OID or explicit parameters
 // (openssl ec -param_enc explicit), and decoding a SEQUENCE into an
-// OID field would leave both fields empty without an error.
+// OID field would leave both fields empty without an error. Elements
+// that are none of these fields are found by hasLeftoverElements.
 type ecPrivateKey struct {
 	Version    int
 	PrivateKey []byte
@@ -216,9 +217,12 @@ const (
 // secp256k1, the scalar must be in [1, n), and a public key stored
 // with it must match the one derived from the scalar. A key for
 // another curve would otherwise load and sign with a different key
-// than the one registered with the bank. The error wraps
-// [ErrDecodePrivateKey] and, where it applies, [ErrNoPrivateKey],
-// [ErrInvalidEC] or [ErrInvalidPrivateKey].
+// than the one registered with the bank. A SEC1 key, on its own or
+// inside PKCS#8, with elements besides the version, the scalar, the
+// curve and the public key, or with these out of order, is refused;
+// attributes that follow the private key in PKCS#8 are ignored. The
+// error wraps [ErrDecodePrivateKey] and, where it applies,
+// [ErrNoPrivateKey], [ErrInvalidEC] or [ErrInvalidPrivateKey].
 func NewCorpAuthMaker(secKey []byte) (*CorpAuthMaker, error) {
 	privateKey, err := decodePrivateKey(secKey)
 	if err != nil {
@@ -435,6 +439,9 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	if _, err := asn1.Unmarshal(b, &privKey); err != nil {
 		return nil, fmt.Errorf("failed to parse EC private key: %w", err)
 	}
+	if hasLeftoverElements(b, &privKey) {
+		return nil, errors.New("EC private key has leftover elements")
+	}
 	if privKey.Version != ecPrivateKeyVersion {
 		return nil, fmt.Errorf("unknown EC private key version %d", privKey.Version)
 	}
@@ -484,6 +491,33 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	}
 
 	return priv.ToECDSA(), nil
+}
+
+// hasLeftoverElements reports whether the SEQUENCE in der, which decoded
+// into key, holds anything besides the fields of key. encoding/asn1 does
+// not say so: it leaves an optional field empty when the next element has
+// another tag, and ignores what is left at the end of the SEQUENCE.
+func hasLeftoverElements(der []byte, key *ecPrivateKey) bool {
+	known := 2 // the version and the scalar are not optional
+	if len(key.Params.FullBytes) > 0 {
+		known++
+	}
+	if len(key.PublicKey.FullBytes) > 0 {
+		known++
+	}
+	var seq, element asn1.RawValue
+	if _, err := asn1.Unmarshal(der, &seq); err != nil {
+		return true
+	}
+	rest := seq.Bytes
+	for range known {
+		var err error
+		if rest, err = asn1.Unmarshal(rest, &element); err != nil {
+			return true
+		}
+	}
+
+	return len(rest) > 0
 }
 
 // checkSecp256k1 accepts the DER of ECParameters that name secp256k1,
