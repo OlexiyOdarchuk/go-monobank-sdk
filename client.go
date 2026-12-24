@@ -285,8 +285,9 @@ type Client struct {
 	statementPacingSet bool
 	userAgent          string
 	// userAgentErr is set while the last value given to
-	// [WithUserAgentPrefix] or [WithUserAgent] cannot be sent; every [Client.Do] returns it. It is apart from optErr
-	// so that a later option can replace the value.
+	// [WithUserAgentPrefix] or [WithUserAgent] cannot be sent; every
+	// [Client.Do] returns it. It is apart from optErr so that a later
+	// option can replace the value.
 	userAgentErr error
 
 	// unsafeRetries allows retrying POST/PATCH without an

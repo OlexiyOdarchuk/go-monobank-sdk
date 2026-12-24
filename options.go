@@ -418,7 +418,7 @@ func WithUserAgentPrefix(app string) Option {
 // [ErrInvalidUserAgent] instead, before anything is sent and without the
 // value in the text, also for a request that has a User-Agent of its own.
 // Any other value is sent as given, a tab and Ukrainian letters inside it
-// too; only spaces and tabs around it are dropped, by net/http. Of several
+// too; over HTTP/1 net/http drops spaces and tabs around it. Of several
 // WithUserAgent and [WithUserAgentPrefix] the last one that is not ignored
 // counts.
 //

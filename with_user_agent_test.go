@@ -138,6 +138,8 @@ func TestWithUserAgent_refusedBeforeAnythingRuns(t *testing.T) {
 	req.Header.Set("User-Agent", "mine/1")
 	require.ErrorIs(t, c.Do(req, nil), ErrInvalidUserAgent)
 	assert.Empty(t, ran)
+	// The nil request is looked at after the options.
+	require.ErrorIs(t, c.Do(nil, nil), ErrInvalidUserAgent)
 
 	// An unusable base URL is still reported before it.
 	c = New(WithUserAgent("a\n"), WithBaseURL("http://bank.example"))
