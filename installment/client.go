@@ -206,7 +206,8 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // ([Client.ValidateClient], [Client.ValidateClientLegacy]), no
 // fully_paid ([Client.CheckPaid]), no field of the order at all
 // ([Client.OrderData], [Client.OrderInfo]), or no orders or an operation
-// without order_id ([Client.DailyReport]). The cause is wrapped too, so errors.Is also
+// without order_id ([Client.DailyReport]). A string of whitespace only
+// counts as missing. The cause is wrapped too, so errors.Is also
 // matches, for example, [ErrResponseTooLarge] or [ErrInvalidMoney].
 //
 // The status says the bank accepted the request, so this error does

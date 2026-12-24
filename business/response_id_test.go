@@ -71,6 +71,7 @@ func TestResponseWithoutIDIsAnError(t *testing.T) {
 	bodies := []string{
 		`{}`, `null`, `{"id":""}`, `{"id":null}`, `{"state":"BODY-MARK"}`, `{"id":"","state":"BODY-MARK"}`,
 		`{"registryReference":"r","state":"API_LOADING"}`,
+		`{"id":" "}`, `{"id":"\t\r\n"}`, "{\"id\":\"\u00a0\u3000\"}", `{"id":"  ","state":"BODY-MARK"}`,
 	}
 	for _, call := range idCalls() {
 		for _, body := range bodies {
@@ -108,6 +109,10 @@ func TestResponseWithOnlyAnIDIsAccepted(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, got)
 			assert.Equal(t, "id-1", id)
+			// The check does not change what is returned.
+			id, _, err = call.do(t, clientAnswering(t, `{"id":" id-1\t"}`))
+			require.NoError(t, err)
+			assert.Equal(t, " id-1\t", id)
 		})
 	}
 }

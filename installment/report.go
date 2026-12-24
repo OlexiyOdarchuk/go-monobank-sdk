@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // DailyReport returns the merchant's daily report of operations
@@ -33,7 +34,7 @@ func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, e
 		return nil, fmt.Errorf("%w: no orders", ErrIncompleteResponse)
 	}
 	for i := range out.Orders {
-		if out.Orders[i].OrderID == "" {
+		if strings.TrimSpace(out.Orders[i].OrderID) == "" {
 			return nil, fmt.Errorf("%w: operation %d: no order_id", ErrIncompleteResponse, i+1)
 		}
 	}

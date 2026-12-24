@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 )
 
 // CreateOrder creates an installment order. It returns order_id; the
@@ -75,7 +76,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	if err := c.doJSON(ctx, "/api/order/create", in, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
-	if out.OrderID == "" {
+	if strings.TrimSpace(out.OrderID) == "" {
 		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
 	}
 
@@ -105,7 +106,7 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.State == "" {
+	if strings.TrimSpace(string(out.State)) == "" {
 		return nil, fmt.Errorf("%w: no state", ErrIncompleteResponse)
 	}
 
@@ -217,16 +218,35 @@ func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderSh
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if reflect.ValueOf(out).IsZero() {
+	if !hasOrderField(&out) {
 		return nil, fmt.Errorf("%w: no order fields", ErrIncompleteResponse)
 	}
 
 	return &out, nil
 }
 
+// hasOrderField reports whether any field of info is set. A string of
+// whitespace only counts as missing.
+func hasOrderField(info *OrderShortInfo) bool {
+	fields := reflect.ValueOf(info).Elem()
+	for i := range fields.NumField() {
+		f := fields.Field(i)
+		if f.Kind() == reflect.String {
+			if strings.TrimSpace(f.String()) != "" {
+				return true
+			}
+		} else if !f.IsZero() {
+			return true
+		}
+	}
+
+	return false
+}
+
 // OrderData returns detailed information about an order, including
 // the return list and the masked card. A response in which every
-// field of OrderShortInfo is missing or zero is [ErrIncompleteResponse],
+// field of OrderShortInfo is missing, zero or whitespace only is
+// [ErrIncompleteResponse],
 // here and in [Client.OrderInfo]. Any one of them may be missing and is
 // then zero, StoreOrderID included: a TotalSum of 0 can mean that the
 // response had none.
