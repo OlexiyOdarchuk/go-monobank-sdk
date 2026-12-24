@@ -116,6 +116,7 @@ func TestQuoteNameCutCountsCharacters(t *testing.T) {
 			strings.Repeat("a", 62) + "\u2028\u0099\u0099",
 			`"` + strings.Repeat("a", 62) + `\u2028\u0099"`,
 		},
+		{"64 invalid bytes", strings.Repeat("\xff", 64), `"` + strings.Repeat(`\ufffd`, 64) + `"`},
 		{"64 invalid bytes and one more", strings.Repeat("\xff", 65), `"` + strings.Repeat("\ufffd", 64) + `"`},
 	} {
 		t.Run(tt.test, func(t *testing.T) {
