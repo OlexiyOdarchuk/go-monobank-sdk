@@ -82,6 +82,25 @@ func TestURL(t *testing.T) {
 		{"/MARK", "***"},
 		{"https://example.com:MARK/", "***"},
 		{"https://example.com/%zzMARK", "***"},
+		// A host that does not print as it reads: invalid UTF-8, or a
+		// character that is invisible or reorders the text around it.
+		{"https://a\u202eb.example/MARK", "***"},
+		{"https://a%E2%80%AEb.example/MARK", "***"},
+		{"https://\u2066a.example", "***"},
+		{"https://a\u2069.example", "***"},
+		{"https://a\u200f.example:8443/MARK", "***"},
+		{"https://a\u061c.example", "***"},
+		{"https://a\u200b.example", "***"},
+		{"https://a\u0085.example", "***"},
+		{"https://a\u2028.example", "***"},
+		{"https://a\xffb.example/MARK", "***"},
+		{"https://a%FFb.example/MARK", "***"},
+		{"ftp://a%C3.example/MARK", "***"},
+		// The rest of the address is hidden, so it does not matter there.
+		{"https://a.example/\u202eMARK", "https://a.example/***"},
+		{"https://%E2%80%AEMARK@a.example", "https://a.example"},
+		// A host in letters of any script prints as it is.
+		{"https://приклад.укр/MARK", "https://приклад.укр/***"},
 		{"myapp://MARK\n", "***"},
 		{"1app://MARK", "***"},
 	} {

@@ -99,6 +99,9 @@ func (as Accounts) LogValue() slog.Value {
 	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (as Accounts) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, as) }
+
 // LogValue implements [slog.LogValuer]. A payroll contact is a named
 // person with their tax number, identity document, account and card —
 // only the opaque ids survive.
@@ -127,6 +130,9 @@ type Contacts []Contact
 func (cs Contacts) LogValue() slog.Value {
 	return listValue(len(cs), func(i int) slog.Value { return cs[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (cs Contacts) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, cs) }
 
 // LogValue implements [slog.LogValuer].
 func (p ContactsPage) LogValue() slog.Value {
@@ -189,6 +195,9 @@ func (rs SalaryRecipients) LogValue() slog.Value {
 	return listValue(len(rs), func(i int) slog.Value { return rs[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (rs SalaryRecipients) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, rs) }
+
 // LogValue implements [slog.LogValuer]. A registry is a whole payroll
 // run, so only its shape is logged.
 func (r CreateSalaryRegistryRequest) LogValue() slog.Value {
@@ -250,6 +259,9 @@ type StatementItems []StatementItem
 func (ss StatementItems) LogValue() slog.Value {
 	return listValue(len(ss), func(i int) slog.Value { return ss[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ss StatementItems) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ss) }
 
 // LogValue implements [slog.LogValuer].
 func (u UltimateDebit) LogValue() slog.Value {
@@ -329,6 +341,9 @@ func (as BatchAttributes) LogValue() slog.Value {
 	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (as BatchAttributes) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, as) }
+
 // LogValue implements [slog.LogValuer]. Identification is the
 // employee's tax number.
 func (e BatchEmployee) LogValue() slog.Value {
@@ -349,6 +364,9 @@ type BatchEmployees []BatchEmployee
 func (es BatchEmployees) LogValue() slog.Value {
 	return listValue(len(es), func(i int) slog.Value { return es[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (es BatchEmployees) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, es) }
 
 // LogValue implements [slog.LogValuer].
 func (r BatchPayslipRequest) LogValue() slog.Value {
@@ -394,6 +412,9 @@ type FailedEmployees []FailedEmployee
 func (es FailedEmployees) LogValue() slog.Value {
 	return listValue(len(es), func(i int) slog.Value { return es[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (es FailedEmployees) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, es) }
 
 // LogValue implements [slog.LogValuer]. The per-batch and overall
 // counters are the useful part; the failed rows carry tax numbers, so

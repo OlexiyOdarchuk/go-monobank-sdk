@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -25,6 +26,20 @@ const Mask = "***"
 // It is meant to be the body of a Format method.
 func Format(f fmt.State, _ rune, v slog.Value) {
 	_, _ = io.WriteString(f, String(v))
+}
+
+// FormatList writes the masked views of a list's elements to f, as fmt
+// prints a slice: [a b]. It is meant to be the body of the Format method of
+// a named list type. The list needs one although every element has its own
+// Format: for a verb that does not fit a pointer, such as %s, fmt prints a
+// pointer to a slice inside a struct, a slice or a map without calling any
+// method of the elements.
+func FormatList[T slog.LogValuer](f fmt.State, _ rune, list []T) {
+	views := make([]slog.Value, len(list))
+	for i := range list {
+		views[i] = list[i].LogValue()
+	}
+	_, _ = io.WriteString(f, String(slog.AnyValue(views)))
 }
 
 // String renders v the way %+v renders a struct: a group as
@@ -155,7 +170,8 @@ func Email(email string) string { return Secret(email) }
 // identifier. Without "//" after the colon nothing is shown, because the
 // text before it can be a user name or a host ("user:password@host",
 // "localhost:8080"). A URL that does not parse, has no scheme, or lacks
-// the host its scheme needs is [Mask] too; an empty one stays empty.
+// the host its scheme needs is [Mask] too, and so is one whose host does
+// not print as it reads (see readable); an empty one stays empty.
 func URL(raw string) string {
 	if raw == "" {
 		return ""
@@ -174,7 +190,7 @@ func URL(raw string) string {
 
 		return u.Scheme + "://" + Mask
 	}
-	if u.Host == "" {
+	if u.Host == "" || !readable(u.Host) {
 		return Mask
 	}
 	out := u.Scheme + "://" + u.Host
@@ -183,6 +199,13 @@ func URL(raw string) string {
 	}
 
 	return out
+}
+
+// readable reports whether host prints as it reads: it is valid UTF-8 and
+// has no control or format character, such as a bidirectional control,
+// which reorders the text around it in a log.
+func readable(host string) bool {
+	return utf8.ValidString(host) && !strings.ContainsFunc(host, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 // Snippet returns at most n bytes of b as valid UTF-8 on one line,
