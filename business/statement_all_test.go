@@ -368,6 +368,38 @@ func TestStatementAll_pageSizeAboveMaximum(t *testing.T) {
 	}
 }
 
+// A window of one second is asked for as [lo, lo+1], so a second with no
+// rows in the window can come back with a full page of rows from the
+// second after it. Those rows are outside the window: no row and no
+// overflow for a second the caller did not ask about. It is a named test
+// so that it always runs: TestStatementAll_property runs only a third of
+// its cases with -race and may not draw this window at all.
+func TestStatementAll_emptyOneSecondWindowBeforeFullPage(t *testing.T) {
+	// A second more than a page holds is the same case: the page the bank
+	// returns is full either way.
+	for _, next := range []int{StatementMaxLimit, StatementMaxLimit + 1} {
+		// 0 and 10 reach the iterator's retry with the largest page; the
+		// largest page itself goes straight to the check.
+		for _, pageSize := range []int{0, 10, StatementMaxLimit} {
+			t.Run(fmt.Sprintf("next second %d rows, page %d", next, pageSize), func(t *testing.T) {
+				bank := newFakeBank(t, rowsAt("next", t0+1, next))
+				c := bank.inProcessClient()
+
+				got := drain(c.StatementAll(context.Background(), "acc",
+					time.Unix(t0, 0), time.Unix(t0, 0), pageSize), false)
+
+				assert.Empty(t, got.errs, "no overflow for a second outside the window")
+				assert.Empty(t, got.ids, "rows of the second after the window")
+				reqs := bank.requests()
+				require.NotEmpty(t, reqs, "the bank was asked")
+				for _, req := range reqs {
+					assert.Equal(t, [2]int64{t0, t0 + 1}, [2]int64{req[0], req[1]}, "a one-second window is asked as [lo, lo+1]")
+				}
+			})
+		}
+	}
+}
+
 func TestStatement_sameSecondBoundsRefused(t *testing.T) {
 	c, _ := newTestClient(t, func(http.ResponseWriter, *http.Request) {
 		t.Error("no request expected")
