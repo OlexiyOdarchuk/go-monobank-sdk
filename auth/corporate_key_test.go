@@ -548,6 +548,9 @@ func TestNewCorpAuthMaker_oneKeyAmongOtherBlocks(t *testing.T) {
 			"encrypted key":       {pemBlock("ENCRYPTED PRIVATE KEY", []byte{1}), key},
 			"text around":         {[]byte("PRIVATE KEY of the test\n"), key, []byte("EC PRIVATE KEY above\n")},
 			"no new line at last": {bytes.TrimSpace(key)},
+			// The label goes on, so it is not the marker of a private key.
+			"longer label, PKCS#8": {key, []byte("-----BEGIN PRIVATE KEY (old)-----\n")},
+			"longer label, SEC1":   {key, []byte("-----BEGIN EC PRIVATE KEY (old)-----\n")},
 		} {
 			in := bytes.Join(blocks, nil)
 			for eol, in := range map[string][]byte{"LF": in, "CRLF": bytes.ReplaceAll(in, []byte("\n"), []byte("\r\n"))} {
