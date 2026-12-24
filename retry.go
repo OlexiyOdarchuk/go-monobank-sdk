@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
 )
 
 // noRetryAfter is the sentinel value of parseRetryAfter meaning
@@ -19,8 +21,8 @@ const noRetryAfter = time.Duration(-1)
 
 // retryPolicy controls automatic retries on transient HTTP failures.
 //
-// A zero-value retryPolicy disables retry (the request is attempted once).
-// Configure it through [WithRetry] when constructing a Client.
+// [New] starts from defaultRetry; [WithRetry] changes it. The zero value
+// sends the request once.
 type retryPolicy struct {
 	maxAttempts int           // total attempts including the first; 0 or 1 means no retry
 	baseDelay   time.Duration // initial backoff
@@ -47,16 +49,26 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // the server's hint says.
 const minRetryPause = minBackoffFloor
 
-// defaultRetry is the recipe applied by [WithRetry] when no overrides given.
+// defaultRetry is the policy of a client built without [WithRetry], and
+// what WithRetry falls back to. Retries are on by default because a brief
+// 5xx or 429 on a read is the commonest failure, and a default that needs
+// opting in is easy to miss. The numbers are those of monobank-rs, so the
+// two SDKs load the bank alike; change them together.
 var defaultRetry = retryPolicy{
-	maxAttempts: 4,
+	maxAttempts: 3,
 	baseDelay:   500 * time.Millisecond,
 	maxDelay:    30 * time.Second,
 }
 
 // run executes fn until it succeeds, the policy's attempt budget is
-// exhausted, or fn returns a non-retryable error. Context cancellation
-// short-circuits the loop immediately.
+// exhausted, or fn returns a non-retryable error.
+//
+// A retry that is given up while waiting for it (ctx ends during the
+// pause, the pause would last until the deadline of ctx or longer, the
+// rate limiter fails) returns the reason together with the failure it was
+// to retry: with the reason alone the caller would not learn what the
+// bank answered. A pause that cannot end before the deadline is not
+// begun, since waiting would only delay the same error.
 func (rp retryPolicy) run(ctx context.Context, fn func() error) error {
 	attempts := rp.maxAttempts
 	if attempts < 1 {
@@ -65,10 +77,15 @@ func (rp retryPolicy) run(ctx context.Context, fn func() error) error {
 
 	var lastErr error
 	for i := 0; i < attempts; i++ {
-		lastErr = fn()
-		if lastErr == nil {
+		err := fn()
+		if err == nil {
 			return nil
 		}
+		var limited *limiterError
+		if errors.As(err, &limited) {
+			return givenUp(limited.err, lastErr)
+		}
+		lastErr = err
 		if i == attempts-1 {
 			break
 		}
@@ -101,16 +118,42 @@ func (rp retryPolicy) run(ctx context.Context, fn func() error) error {
 			delay = rp.maxDelay
 		}
 
+		// First, because a cancelled context may have a deadline too, and
+		// the caller has to see which of the two ended the call.
+		if err := ctx.Err(); err != nil {
+			return givenUp(err, lastErr)
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
+			return givenUp(retrywait.ErrPastDeadline, lastErr)
+		}
+
 		sleep := rp.sleep
 		if sleep == nil {
 			sleep = sleepCtx
 		}
 		if err := sleep(ctx, delay); err != nil {
-			return err
+			return givenUp(err, lastErr)
 		}
 	}
 	return lastErr
 }
+
+// givenUp is the error of a call that ends before its next attempt.
+// lastErr is the failure of the attempt before, nil if there was none.
+func givenUp(reason, lastErr error) error {
+	if lastErr == nil {
+		return reason
+	}
+
+	return fmt.Errorf("%w while waiting to retry: %w", reason, lastErr)
+}
+
+// limiterError marks a failure of the client's [RateLimiter], so that
+// [retryPolicy.run] can tell it from the outcome of an attempt. It never
+// leaves run.
+type limiterError struct{ err error }
+
+func (e *limiterError) Error() string { return e.err.Error() }
 
 // minBackoffFloor is the smallest delay backoff ever returns when
 // the policy is enabled (base > 0). Without a floor, full or equal

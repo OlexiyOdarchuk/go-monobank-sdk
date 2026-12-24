@@ -112,9 +112,10 @@ type APIError struct {
 	Body []byte
 	// RetryAfter is the wait the server asked for, in Retry-After or in
 	// corp-api's X-Rate-Limit-Retry-After-Seconds, or 0 if it gave none
-	// (or asked for none). With [WithRetry], a wait longer than the
-	// retry's maxDelay is not slept: the error is returned at once, and
-	// the caller decides whether to come back after RetryAfter.
+	// (or asked for none). A wait longer than the maxDelay of
+	// [WithRetry] (30 s by default) is not slept: the error is returned
+	// at once, and the caller decides whether to come back after
+	// RetryAfter.
 	RetryAfter time.Duration
 }
 
@@ -380,8 +381,9 @@ func (c Client) StatementPacing() time.Duration {
 // io.Writer mode the Writer has by then received the bytes up to the
 // limit.
 //
-// Transient failures (5xx, 429) are retried per [WithRetry]
-// (honoring Retry-After): GET, HEAD, PUT, DELETE and OPTIONS requests,
+// Transient failures (5xx, 429) are retried by default, up to 3 attempts
+// in total (honoring Retry-After; [WithRetry] changes the numbers or
+// turns retries off): GET, HEAD, PUT, DELETE and OPTIONS requests,
 // and POST and PATCH as [WithUnsafeRetries] describes. An SDK method
 // whose endpoint is not safe to repeat sends its request once and says
 // so in its godoc. Context cancellation exits immediately.
@@ -471,16 +473,18 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	attemptFn := func() error {
 		if c.limiter != nil {
 			if err := c.limiter.Wait(req.Context()); err != nil {
-				return err
+				return &limiterError{err: err}
 			}
 		}
 
 		return c.attempt(req, route, v, expectedStatusCodes)
 	}
+	policy := c.retry
 	if !c.shouldRetry(req) {
-		return attemptFn()
+		policy = retryPolicy{} // one attempt
 	}
-	return c.retry.run(req.Context(), attemptFn)
+
+	return policy.run(req.Context(), attemptFn)
 }
 
 // shouldRetry reports whether req may be automatically retried on a

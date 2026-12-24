@@ -673,8 +673,12 @@ recurring updates.
   keeps the first 64 KiB of an error body. An empty body where JSON is
   expected gives `ErrEmptyResponse` (204 and endpoints without a
   response body are unchanged).
-- `WithRetry(attempts, base, max)` — exponential backoff with full jitter,
-  honors `Retry-After`, retries only 5xx/429.
+- Requests that are safe to repeat are retried by default on 5xx/429: 3
+  attempts including the first, an exponential pause with jitter from
+  500 ms, at most 30 s, honoring `Retry-After`. `WithRetry(attempts, base,
+  max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
+  example, when your own `*http.Client` already retries). `installment` and
+  `jar` have their own client and retry nothing.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
   below).
 - `WithStatementPacing(d)` — pause between the requests of `personal`
@@ -787,11 +791,12 @@ Mono throttles most endpoints — for example, `/personal/client-info` and
 60 секунд" (at most once per 60 seconds). monobank support (December
 2026) said the statement limit counts per token, not per account. Past
 the limit the server returns `429`; a `Retry-After` header is not documented
-for the personal API, but if one arrives `WithRetry` honors it. A wait longer
+for the personal API, but if one arrives the retry honors it. A wait longer
 than `maxDelay` (30 s by default) is not slept: the retries stop, the
 error comes back at once, and the wait is in `APIError.RetryAfter`.
 Without the header each sleep is capped at `maxDelay` too, so a retry
-alone will not wait out 60 seconds. corp-api sends
+alone will not wait out 60 seconds: the two default retries come within
+about 1.5 s. corp-api sends
 `X-Rate-Limit-Retry-After-Seconds`; it is honored the same way.
 
 `personal.Client.TransactionsRange` / `TransactionsRangeIter` pause
@@ -819,7 +824,6 @@ import (
 lim := monobank.NewLimiter(time.Minute, 1) // 1 request / 60s
 cli := personal.New(token,
     monobank.WithRateLimiter(lim),
-    monobank.WithRetry(3, 0, 0), // in case 429 still slips through
 )
 ```
 
@@ -827,7 +831,9 @@ cli := personal.New(token,
 `5xx`, so each attempt takes one token from the limiter.
 `RateLimiter.Wait(ctx)` matches the signature of
 `*golang.org/x/time/rate.Limiter` — drop yours in if you need finer
-controls.
+controls. Retries wait for the limiter too: if the bank keeps answering
+503, a call with this example takes about 2 minutes, up to 3 if the token
+was just spent, so set a context deadline.
 
 The statement limit counts per token, so use one `Limiter` per token for
 all its statement calls, whatever the account. `KeyedLimiter` creates one
