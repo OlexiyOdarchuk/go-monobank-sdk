@@ -546,8 +546,12 @@ the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:
 and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
-documentation ("HTTP API"). The API starts no goroutines; one timer callback is described
-under "Background work".
+documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
+string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). A path
+with a malformed percent escape gets no protocol answer: `net/http` refuses it before any
+handler runs (a plain-text 400 over HTTP/1.1, a stream reset over HTTP/2), while
+monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API starts no
+goroutines; one timer callback is described under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
 `AdoptExisting` are in one list with those from code, each with an owner: a key id,
