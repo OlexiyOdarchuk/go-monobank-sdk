@@ -775,26 +775,27 @@ call: a second `Shutdown` whose own context ends while it waits for the first
 returns at once with that error.
 
 `OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, or a
-retry that overflows the full queue), `Forward` (a full queue, events a mailbox dropped, client-info that could
-not be read, a failed `Record.Add`), the goroutine serving a request to `APIHandler` (a
-failed key change or account-token check, events a mailbox dropped), the caller of `IssueKey`, `UpdateKey`,
-`RevokeKey` or `AdoptExisting` (a state file directory that could not be synced, the events of a key that is gone), the
-caller of `New` (a stored target the options no longer allow; the Relay is not returned
-yet), or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but
-a callback that blocks inside an `attempt` keeps that goroutine alive, so `Shutdown`
-keeps waiting for it even after its context has ended; a callback there that itself
-waits for `Shutdown` may never return. `Shutdown` makes its own reports while it holds
-the semaphore that a second call waits for: a callback that blocks there holds it up,
-and one that calls `Shutdown` again without a deadline never returns. A callback that
-runs in `Forward`, in a request to `APIHandler` or in one of those methods does not hold
-up `Shutdown`, and may still run after it has returned. Reports about the owner's
-client-info and about an account-token check are collected and made after the lock of the
-owner's list and the per-token check lock are released, so a callback that is slow, or
-that uses the relay itself, does not hold up other events or checks. The per-event record
-lock is the exception, by design: a full queue and a failed `Record.Add` are reported
-under it, and only a repeat of the same event waits for it (a `webhook.Handler`
-also holds a repeat until `Forward` returns, unless its `NoDedup` is set). That wait ends
-with the context of the delivery, and the handler answers it 503.
+retry that overflows the full queue), `Forward` (a full queue, events a mailbox dropped,
+client-info that could not be read, a failed `Record.Add`), the goroutine serving a
+request to `APIHandler` (a failed key change or account-token check, events a mailbox
+dropped), the caller of `IssueKey`, `UpdateKey`, `RevokeKey` or `AdoptExisting` (a state
+file directory that could not be synced, the events of a key that is gone), the caller of
+`New` (a stored target the options no longer allow; the Relay is not returned yet), or the
+caller of `Shutdown` (for what it dropped). A panic in it is recovered, but a callback
+that blocks inside an `attempt` keeps that goroutine alive, so `Shutdown` keeps waiting
+for it even after its context has ended; a callback there that itself waits for `Shutdown`
+may never return. `Shutdown` makes its own reports while it holds the semaphore that a
+second call waits for: a callback that blocks there holds it up, and one that calls
+`Shutdown` again without a deadline never returns. A callback that runs in `Forward`, in a
+request to `APIHandler` or in one of those methods does not hold up `Shutdown`, and may
+still run after it has returned. Reports about the owner's client-info and about an
+account-token check are collected and made after the lock of the owner's list and the
+per-token check lock are released, so a callback that is slow, or that uses the relay
+itself, does not hold up other events or checks. The per-event record lock is the
+exception, by design: a full queue and a failed `Record.Add` are reported under it, and
+only a repeat of the same event waits for it (a `webhook.Handler` also holds a repeat
+until `Forward` returns, unless its `NoDedup` is set). That wait ends with the context of
+the delivery, and the handler answers it 503.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
