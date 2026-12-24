@@ -41,7 +41,8 @@
   такі запити йшли до банку. Якщо виклик тепер відхиляється: для кожного кошика створюйте
   новий UUID, наприклад `uuid.NewString()` з `github.com/google/uuid`, а власний номер
   замовлення зберігайте поруч із ним у себе; передавайте адресу для callback, хоча б один
-  товар і назву до 500 символів. `StoreOrderID` у `CreateOrder` лишається довільним рядком.
+  товар і назву до 500 символів. `StoreOrderID` у `CreateOrder` лишається довільним рядком
+  (1–64 символи, див. #447 у розділі Changed).
 
 - **`personal.Client.SetWebHookWithFilter`: вебхук із фільтром для relay (#404).** Новий
   метод `SetWebHookWithFilter(ctx, uri, filter json.RawMessage) error` надсилає
@@ -364,6 +365,31 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: `installment.CreateOrder` перевіряє межі зі специфікації до надсилання (#447).**
+  Запит, що їх порушує, не надсилається; помилка називає поле, а не значення. Раніше такі
+  запити йшли до банку. Що перевіряється і як виправити відхилений виклик:
+  - `StoreOrderID` — від 1 до 64 символів (у символах, не байтах): `ErrInvalidStoreOrderID`.
+    Довший номер скоротіть або замініть власним коротким ідентифікатором;
+  - `ClientPhone` — `+` і цифри, без пробілів і дужок (`+380501234567`): `ErrEmptyPhone` або
+    `ErrInvalidPhone`, як у `ValidateClient`;
+  - `Invoice` — непорожній `Number`, справжня дата `Date` у формі `YYYY-MM-DD`, `Source`
+    `SourceInternet` або `SourceStore`, `PointID` до 50 символів (порожній не надсилається):
+    `ErrInvalidInvoice`. `SourceCheckout` і `SourceMarketplace` бувають лише у відповідях
+    банку, тож у запиті відхиляються;
+  - `AvailablePrograms` — рівно один елемент, у ньому хоча б одна кількість платежів, кожна
+    від 3 до 25: `ErrInvalidPrograms`. Кілька варіантів записуйте в одному елементі:
+    `[]Program{{AvailablePartsCount: []int{3, 6, 10}}}`;
+  - `FinancialCompanyMerchantInfo.EDRPOUCode` — лише цифри (порожній не надсилається):
+    `ErrInvalidEDRPOUCode`;
+  - `Count` товару — не більше за 2147483647: `ErrInvalidProductCount`. Цю межу мають і
+    `CreateQRCartWithResponse` та `CreateQRCart`.
+
+  Запит із кількома помилками отримує помилку першої перевірки, порядок є в godoc
+  `CreateOrder`: `StoreOrderID` і `ClientPhone` тепер перевіряються до `TotalSum`, а рахунок і
+  програми — між `TotalSum` і товарами. Нові експортовані імена: `ErrInvalidInvoice`,
+  `ErrInvalidPrograms`, `ErrInvalidProductCount`, `ErrInvalidEDRPOUCode`; інтерфейс `API` не
+  змінився.
 
 - **Увага: `webhook.NewHandler` відхиляє relay, у якого `MaxPullBytes` менше за `MaxBodyBytes` обробника (#461).**
   Повертається `relay.ErrInvalidAPIOptions`. Без явного `relay.APIOptions.MaxPullBytes`

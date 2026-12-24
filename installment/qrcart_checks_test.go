@@ -23,6 +23,7 @@ import (
 //	CancelQrCartRequest.qr_id       required, minLength 1
 //	CreateOrderRequest.products     required, minItems 1
 //	Product.name                    required, minLength 1, maxLength 500
+//	Product.count                   format int32
 //
 // A required text of whitespace only is refused like an empty one.
 

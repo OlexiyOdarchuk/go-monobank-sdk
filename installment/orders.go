@@ -23,27 +23,38 @@ import (
 // bank has done the work. Repeat the call with the same store_order_id
 // to get the order_id.
 //
-// A TotalSum below 1 UAH, or a product with a Count below 1 or a Sum
-// below 0.01 UAH, is [ErrBelowMinimum], and nothing is sent. The spec's
-// schema gives 2 UAH as the minimum of total_sum and its text 1 UAH, so
-// a TotalSum from 1 to 1.99 UAH is sent and the bank decides.
+// A request that breaks a limit of the published spec is refused and
+// nothing is sent. The checks run in this order, and a request with
+// several faults gets the error of the first (a nil request is
+// [ErrNilRequest]):
 //
-// No Products is [ErrEmptyProducts], and a product whose Name is empty,
-// only whitespace or longer than 500 characters is
-// [ErrInvalidProductName]; nothing is sent then either. Refusing a name
-// of whitespace only is the SDK's own rule. TotalSum is checked first,
-// then the products one by one, each by Name, Count and Sum, and a
-// request with several faults gets the error of the first.
+//   - StoreOrderID: 1 to 64 characters, [ErrInvalidStoreOrderID];
+//   - ClientPhone: + and digits, [ErrEmptyPhone] or [ErrInvalidPhone];
+//   - TotalSum: at least 1 UAH, [ErrBelowMinimum];
+//   - Invoice: a Number, a Date in the form YYYY-MM-DD, a Source of
+//     [SourceInternet] or [SourceStore], and a PointID of at most 50
+//     characters, in this order, [ErrInvalidInvoice];
+//   - AvailablePrograms: exactly one, with at least one number of parts,
+//     each from 3 to 25, [ErrInvalidPrograms];
+//   - Products: at least one, [ErrEmptyProducts]; then one by one, each
+//     by Name (1 to 500 characters, [ErrInvalidProductName]), Count (at
+//     least 1, [ErrBelowMinimum]; at most the largest int32,
+//     [ErrInvalidProductCount]) and Sum (at least 0.01 UAH,
+//     [ErrBelowMinimum]);
+//   - FinancialCompanyMerchantInfo.EDRPOUCode: only digits,
+//     [ErrInvalidEDRPOUCode].
+//
+// Lengths are in characters, not bytes. An empty optional field is left
+// out of the request and not checked. Refusing a product name of
+// whitespace only is the SDK's own rule. The spec's schema gives 2 UAH
+// as the minimum of total_sum and its text 1 UAH, so a TotalSum from 1
+// to 1.99 UAH is sent and the bank decides. The bank also decides on the
+// fields to which the spec gives no limit: ResultCallback,
+// AdditionalParams, StoreName and IBANAccount.
 //
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
-	if in == nil {
-		return nil, ErrNilRequest
-	}
-	if err := checkMinimumSum("total_sum", in.TotalSum, minOrderKopecks); err != nil {
-		return nil, err
-	}
-	if err := checkProducts(in.Products); err != nil {
+	if err := checkOrder(in); err != nil {
 		return nil, err
 	}
 	var out CreateOrderResponse

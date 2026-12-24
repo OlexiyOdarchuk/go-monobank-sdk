@@ -28,7 +28,11 @@ func minimumsOrder() *installment.CreateOrderRequest {
 		StoreOrderID: "ORD-1",
 		ClientPhone:  "+380501234561",
 		TotalSum:     installment.MoneyFromKopecks(250000),
-		Products:     minimumsProducts(),
+		Invoice: installment.CreateOrderInvoice{
+			Number: "INV-1", Date: "2026-05-13", Source: installment.SourceInternet,
+		},
+		AvailablePrograms: []installment.Program{{AvailablePartsCount: []int{3, 6}}},
+		Products:          minimumsProducts(),
 	}
 }
 

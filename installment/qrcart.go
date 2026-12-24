@@ -68,8 +68,9 @@ type QRCartIdentifierResponse struct {
 //   - no Products: [ErrEmptyProducts];
 //   - a product whose Name is empty, only whitespace or longer than 500
 //     characters: [ErrInvalidProductName];
-//   - a product with a Count below 1 or a Sum below 0.01 UAH:
-//     [ErrBelowMinimum].
+//   - a product with a Count below 1 ([ErrBelowMinimum]) or over the
+//     largest int32 ([ErrInvalidProductCount]), or a Sum below 0.01
+//     UAH ([ErrBelowMinimum]).
 //
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {

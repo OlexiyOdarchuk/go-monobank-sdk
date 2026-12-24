@@ -3,8 +3,10 @@ package installment
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -37,6 +39,14 @@ const (
 	maxNameCharacters = 500
 )
 
+// Other limits of CreateOrderRequest and the schemas it refers to.
+const (
+	maxStoreOrderIDCharacters = 64
+	maxPointIDCharacters      = 50
+	minParts                  = 3
+	maxParts                  = 25
+)
+
 // nilUUID has the form of a UUID but names no order.
 const nilUUID = "00000000-0000-0000-0000-000000000000"
 
@@ -63,6 +73,9 @@ func checkProducts(products []Product) error {
 		}
 		if products[i].Count < minProductCount {
 			return fmt.Errorf("%w: products[%d].count must be at least %d", ErrBelowMinimum, i, minProductCount)
+		}
+		if int64(products[i].Count) > math.MaxInt32 {
+			return fmt.Errorf("%w: products[%d].count must be at most %d", ErrInvalidProductCount, i, math.MaxInt32)
 		}
 		if err := checkMinimumSum(fmt.Sprintf("products[%d].sum", i), products[i].Sum, minProductKopecks); err != nil {
 			return err
@@ -103,12 +116,94 @@ func checkQRCart(in *CreateQRCartRequest) error {
 	case isBlank(in.QRID):
 		return ErrEmptyQRID
 	case !isUUID(in.StoreOrderID):
-		return ErrInvalidStoreOrderID
+		return fmt.Errorf("%w: store_order_id of a QR cart must be a UUID of 8-4-4-4-12 hexadecimal digits, not all zeros",
+			ErrInvalidStoreOrderID)
 	case isBlank(in.ResultCallback):
 		return ErrEmptyResultCallback
 	}
 
 	return checkProducts(in.Products)
+}
+
+// checkOrder holds the limits that the spec states for an order, in the
+// order of its fields. The godoc of [Client.CreateOrder] promises that
+// order.
+func checkOrder(in *CreateOrderRequest) error {
+	if in == nil {
+		return ErrNilRequest
+	}
+	if n := utf8.RuneCountInString(in.StoreOrderID); n == 0 || n > maxStoreOrderIDCharacters {
+		return fmt.Errorf("%w: store_order_id of an order must have 1 to %d characters",
+			ErrInvalidStoreOrderID, maxStoreOrderIDCharacters)
+	}
+	if err := validatePhone(in.ClientPhone); err != nil {
+		return fmt.Errorf("%w: client_phone", err)
+	}
+	if err := checkMinimumSum("total_sum", in.TotalSum, minOrderKopecks); err != nil {
+		return err
+	}
+	if err := checkInvoice(&in.Invoice); err != nil {
+		return err
+	}
+	if err := checkPrograms(in.AvailablePrograms); err != nil {
+		return err
+	}
+	if err := checkProducts(in.Products); err != nil {
+		return err
+	}
+	if info := in.FinancialCompanyMerchantInfo; info != nil && !onlyDigits(info.EDRPOUCode) {
+		return fmt.Errorf("%w: financial_company_merchant_info.edrpou_code must have only digits", ErrInvalidEDRPOUCode)
+	}
+
+	return nil
+}
+
+func checkInvoice(in *CreateOrderInvoice) error {
+	if in.Number == "" {
+		return fmt.Errorf("%w: invoice.number is empty", ErrInvalidInvoice)
+	}
+	// The error of time.Parse quotes the value, so it is not wrapped.
+	if _, err := time.Parse(time.DateOnly, in.Date); err != nil {
+		return fmt.Errorf("%w: invoice.date must be a date in the form YYYY-MM-DD", ErrInvalidInvoice)
+	}
+	if in.Source != SourceInternet && in.Source != SourceStore {
+		return fmt.Errorf("%w: invoice.source must be %s or %s", ErrInvalidInvoice, SourceInternet, SourceStore)
+	}
+	if utf8.RuneCountInString(in.PointID) > maxPointIDCharacters {
+		return fmt.Errorf("%w: invoice.point_id must have at most %d characters", ErrInvalidInvoice, maxPointIDCharacters)
+	}
+
+	return nil
+}
+
+func checkPrograms(programs []Program) error {
+	if len(programs) != 1 {
+		return fmt.Errorf("%w: available_programs must have exactly one item", ErrInvalidPrograms)
+	}
+	const field = "available_programs[0].available_parts_count"
+	counts := programs[0].AvailablePartsCount
+	if len(counts) == 0 {
+		return fmt.Errorf("%w: %s must have at least one item", ErrInvalidPrograms, field)
+	}
+	for i, parts := range counts {
+		if parts < minParts || parts > maxParts {
+			return fmt.Errorf("%w: %s[%d] must be from %d to %d", ErrInvalidPrograms, field, i, minParts, maxParts)
+		}
+	}
+
+	return nil
+}
+
+// onlyDigits reports whether s has only ASCII digits, which an empty
+// text does: the field is then left out of the request.
+func onlyDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+
+	return true
 }
 
 // ValidateClientLegacy is the deprecated client validation. It
