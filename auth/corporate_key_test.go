@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -10,7 +11,9 @@ import (
 	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"math/big"
+	"strings"
 	"testing"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -263,4 +266,244 @@ func explicitWith(t *testing.T, field string) []byte {
 	}
 
 	return pemBlock(ecPrivateKeyBlockType, mustMarshal(t, k))
+}
+
+// sec1Fields returns the elements of a SEC1 key made for the test, in
+// their order: version, scalar, [0] with the curve, [1] with the public
+// key. With explicit, the curve is given by its parameters.
+func sec1Fields(t *testing.T, explicit bool) (fields [4][]byte, keyID string) {
+	t.Helper()
+	k, err := secp256k1.GeneratePrivateKey()
+	require.NoError(t, err)
+	d := k.Key.Bytes()
+	point := k.PubKey().SerializeUncompressed()
+	curve := mustMarshal(t, oidSecp256k1)
+	if explicit {
+		params := secp256k1.Params()
+		curve = mustMarshal(t, specifiedECDomain{
+			Version:  1,
+			FieldID:  ecFieldID{FieldType: oidPrimeField, Prime: params.P},
+			Curve:    ecCurve{A: make([]byte, 32), B: append(make([]byte, 31), 7)},
+			Base:     secp256k1.NewPrivateKey(new(secp256k1.ModNScalar).SetInt(1)).PubKey().SerializeUncompressed(),
+			Order:    params.N,
+			Cofactor: big.NewInt(1),
+		})
+	}
+	id := sha1.Sum(point)
+
+	return [4][]byte{
+		mustMarshal(t, ecPrivateKeyVersion),
+		mustMarshal(t, d[:]),
+		tagged(t, 0, curve),
+		tagged(t, 1, mustMarshal(t, asn1.BitString{Bytes: point, BitLength: 8 * len(point)})),
+	}, hex.EncodeToString(id[:])
+}
+
+// tagged wraps DER in a constructed context-specific tag.
+func tagged(t *testing.T, tag int, der []byte) []byte {
+	t.Helper()
+
+	return mustMarshal(t, asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: tag, IsCompound: true, Bytes: der})
+}
+
+func sequence(t *testing.T, elements ...[]byte) []byte {
+	t.Helper()
+
+	return mustMarshal(t, asn1.RawValue{
+		Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: bytes.Join(elements, nil),
+	})
+}
+
+// pkcs8Block wraps a SEC1 key in PKCS#8, with after following the
+// private key.
+func pkcs8Block(t *testing.T, sec1 []byte, after ...[]byte) []byte {
+	t.Helper()
+	elements := [][]byte{
+		mustMarshal(t, 0),
+		sequence(t, mustMarshal(t, oidPublicKeyECDSA), mustMarshal(t, oidSecp256k1)),
+		mustMarshal(t, sec1),
+	}
+
+	return pemBlock(pkcs8PrivateKeyBlockType, sequence(t, append(elements, after...)...))
+}
+
+// Every combination of the optional SEC1 fields loads, on its own and in
+// PKCS#8.
+func TestNewCorpAuthMaker_optionalFields(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		f, id := sec1Fields(t, explicit)
+		for name, der := range map[string][]byte{
+			"curve and public key": sequence(t, f[:]...),
+			"curve":                sequence(t, f[:3]...),
+			"public key":           sequence(t, f[0], f[1], f[3]),
+			"neither":              sequence(t, f[:2]...),
+		} {
+			for format, in := range map[string][]byte{
+				"SEC1":   pemBlock(ecPrivateKeyBlockType, der),
+				"PKCS#8": pkcs8Block(t, der),
+				"PKCS#8 with attributes": pkcs8Block(t, der, tagged(t, 0, sequence(t,
+					mustMarshal(t, asn1.ObjectIdentifier{1, 2, 3})))),
+			} {
+				t.Run(fmt.Sprintf("%s, %s, explicit=%t", format, name, explicit), func(t *testing.T) {
+					m, err := NewCorpAuthMaker(in)
+					require.NoError(t, err)
+					assert.Equal(t, id, m.KeyID)
+				})
+			}
+		}
+	}
+}
+
+// A SEC1 key with an element that is not one of its fields, or is out of
+// its place, is refused, on its own and in PKCS#8.
+func TestNewCorpAuthMaker_leftoverElements(t *testing.T) {
+	unknown := mustMarshal(t, []byte{1})
+	for _, explicit := range []bool{false, true} {
+		f, _ := sec1Fields(t, explicit)
+		version, scalar, curve, pub := f[0], f[1], f[2], f[3]
+		for name, der := range map[string][]byte{
+			"second [0]":                          sequence(t, version, scalar, curve, curve, pub),
+			"second [0], no public key":           sequence(t, version, scalar, curve, curve),
+			"second [1]":                          sequence(t, version, scalar, curve, pub, pub),
+			"unknown before [0]":                  sequence(t, version, scalar, unknown, curve, pub),
+			"unknown before [1]":                  sequence(t, version, scalar, curve, unknown, pub),
+			"unknown before [1], no curve":        sequence(t, version, scalar, unknown, pub),
+			"unknown after [1]":                   sequence(t, version, scalar, curve, pub, unknown),
+			"unknown after [1], no curve":         sequence(t, version, scalar, pub, unknown),
+			"unknown after [0], no public key":    sequence(t, version, scalar, curve, unknown),
+			"unknown after the scalar":            sequence(t, version, scalar, unknown),
+			"unknown tag [2] after [1]":           sequence(t, version, scalar, curve, pub, tagged(t, 2, unknown)),
+			"two unknown after [1]":               sequence(t, version, scalar, curve, pub, unknown, unknown),
+			"[1] before [0]":                      sequence(t, version, scalar, pub, curve),
+			"a byte that is no element after [1]": sequence(t, version, scalar, curve, pub, []byte{0}),
+		} {
+			for format, in := range map[string][]byte{
+				"SEC1":   pemBlock(ecPrivateKeyBlockType, der),
+				"PKCS#8": pkcs8Block(t, der),
+			} {
+				t.Run(fmt.Sprintf("%s, %s, explicit=%t", format, name, explicit), func(t *testing.T) {
+					m, err := NewCorpAuthMaker(in)
+					require.ErrorIs(t, err, ErrDecodePrivateKey)
+					require.ErrorContains(t, err, "leftover elements")
+					assert.Nil(t, m)
+				})
+			}
+		}
+	}
+}
+
+// A public key field that holds no valid point of the scalar is refused,
+// an empty one too: the field is there, so it must match.
+func TestNewCorpAuthMaker_storedPublicKeyIsChecked(t *testing.T) {
+	f, _ := sec1Fields(t, false)
+	other, _ := sec1Fields(t, false)
+	for name, pub := range map[string][]byte{
+		"empty BIT STRING":                 tagged(t, 1, []byte{asn1.TagBitString, 1, 0}),
+		"one zero byte, point at infinity": tagged(t, 1, []byte{asn1.TagBitString, 2, 0, 0}),
+		"key of another scalar":            other[3],
+	} {
+		for _, der := range [][]byte{sequence(t, f[0], f[1], f[2], pub), sequence(t, f[0], f[1], pub)} {
+			for format, in := range map[string][]byte{
+				"SEC1":   pemBlock(ecPrivateKeyBlockType, der),
+				"PKCS#8": pkcs8Block(t, der),
+			} {
+				t.Run(format+", "+name, func(t *testing.T) {
+					m, err := NewCorpAuthMaker(in)
+					require.ErrorIs(t, err, ErrDecodePrivateKey)
+					require.ErrorIs(t, err, ErrInvalidEC)
+					assert.Nil(t, m)
+				})
+			}
+		}
+	}
+}
+
+// Nothing may follow the sequence of a key: neither SEC1, on its own and
+// in PKCS#8, nor PKCS#8 itself.
+func TestNewCorpAuthMaker_bytesAfterTheSequence(t *testing.T) {
+	f, _ := sec1Fields(t, false)
+	full, noPublic := sequence(t, f[:]...), sequence(t, f[:3]...)
+	pkcs8, _ := pem.Decode(pkcs8Block(t, full))
+	require.NotNil(t, pkcs8)
+	for name, tc := range map[string]struct{ der, after []byte }{
+		"one byte":   {full, []byte{0}},
+		"an element": {full, mustMarshal(t, []byte{1})},
+		"[1]":        {noPublic, f[3]},
+	} {
+		der := bytes.Join([][]byte{tc.der, tc.after}, nil)
+		for format, in := range map[string][]byte{
+			"SEC1":                  pemBlock(ecPrivateKeyBlockType, der),
+			"SEC1 in PKCS#8":        pkcs8Block(t, der),
+			"PKCS#8, after its end": pemBlock(pkcs8PrivateKeyBlockType, bytes.Join([][]byte{pkcs8.Bytes, tc.after}, nil)),
+		} {
+			t.Run(format+", "+name, func(t *testing.T) {
+				m, err := NewCorpAuthMaker(in)
+				require.ErrorIs(t, err, ErrDecodePrivateKey)
+				require.ErrorContains(t, err, "bytes after the")
+				assert.Nil(t, m)
+			})
+		}
+	}
+}
+
+// Any input either fails with ErrDecodePrivateKey or gives a maker of a
+// SEC1 key that has only its own fields, in order, and whose stored
+// public key, when there is one, is the maker's.
+func FuzzNewCorpAuthMaker(f *testing.F) {
+	for _, in := range [][]byte{
+		secKey, secKeyPKCS8, secKeyNoPublic, secKeyCompressed, secKeyExplicit, secKeyExplicitPKCS8,
+	} {
+		for block, rest := pem.Decode(in); block != nil; block, rest = pem.Decode(rest) {
+			f.Add(block.Bytes, block.Type == pkcs8PrivateKeyBlockType)
+		}
+	}
+	// The key of secKeyNoPublic with an empty stored public key.
+	block, _ := pem.Decode(secKeyNoPublic)
+	var seq asn1.RawValue
+	if _, err := asn1.Unmarshal(block.Bytes, &seq); err != nil {
+		f.Fatal(err)
+	}
+	body := append(bytes.Clone(seq.Bytes), 0xa1, 3, asn1.TagBitString, 1, 0)
+	f.Add(append([]byte{0x30, byte(len(body))}, body...), false)
+
+	f.Fuzz(func(t *testing.T, der []byte, pkcs8 bool) {
+		typ := ecPrivateKeyBlockType
+		if pkcs8 {
+			typ = pkcs8PrivateKeyBlockType
+		}
+		m, err := NewCorpAuthMaker(pemBlock(typ, der))
+		if err != nil {
+			require.ErrorIs(t, err, ErrDecodePrivateKey)
+			require.Nil(t, m)
+
+			return
+		}
+		if pkcs8 {
+			var k pkcs8PrivateKey
+			rest, err := asn1.Unmarshal(der, &k)
+			require.NoError(t, err)
+			require.Empty(t, rest)
+			der = k.PrivateKey
+		}
+		var seq asn1.RawValue
+		rest, err := asn1.Unmarshal(der, &seq)
+		require.NoError(t, err)
+		require.Empty(t, rest)
+		var tags []string
+		for rest = seq.Bytes; len(rest) > 0; {
+			var e asn1.RawValue
+			rest, err = asn1.Unmarshal(rest, &e)
+			require.NoError(t, err)
+			tags = append(tags, fmt.Sprintf("%d/%d", e.Class, e.Tag))
+			if e.Class == asn1.ClassContextSpecific && e.Tag == 1 {
+				var pub asn1.BitString
+				_, err := asn1.Unmarshal(e.Bytes, &pub)
+				require.NoError(t, err)
+				point, err := secp256k1.ParsePubKey(pub.Bytes)
+				require.NoError(t, err)
+				require.True(t, point.ToECDSA().Equal(&m.privateKey.PublicKey))
+			}
+		}
+		require.Contains(t, []string{"0/2 0/4", "0/2 0/4 2/0", "0/2 0/4 2/1", "0/2 0/4 2/0 2/1"}, strings.Join(tags, " "))
+	})
 }
