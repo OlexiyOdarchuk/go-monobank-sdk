@@ -18,11 +18,17 @@
 // lookup or a refused connection: that costs the caller one more call, a
 // wrong "not sent" gives it a wrong answer. monobank-rs draws the line in
 // the same place.
+//
+// The tracker also keeps what a 4xx cannot say of the attempts before it:
+// a call that is retried may take effect on one attempt and be refused on
+// the next. [Unsettled] marks such an attempt. It is a fact of the whole
+// call, so it is not tied to an error as a report is.
 package notsent
 
 import (
 	"context"
 	"errors"
+	"net/http"
 	"reflect"
 	"sync/atomic"
 )
@@ -33,8 +39,9 @@ type key struct{}
 // Tracker collects what the calls made with its context report. It is safe
 // for concurrent use.
 type Tracker struct {
-	reached atomic.Bool
-	last    atomic.Pointer[report] // nil until something is reported
+	reached   atomic.Bool
+	unsettled atomic.Bool
+	last      atomic.Pointer[report] // nil until something is reported
 }
 
 // report is one call that ended with err.
@@ -81,6 +88,27 @@ func Reached(ctx context.Context) {
 		t.reached.Store(true)
 	}
 }
+
+// Refusal reports whether an answer with status says that the server did
+// not do what was asked: a 4xx but 408 and 429. Those two are the ones a
+// client is expected to repeat, and the bank's spec does not say that the
+// request had no effect.
+func Refusal(status int) bool {
+	return status >= 400 && status < 500 &&
+		status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
+}
+
+// Unsettled says that an attempt to change something ended without a
+// [Refusal], so it may have taken effect. A later refusal does not undo it.
+func Unsettled(ctx context.Context) {
+	if t := from(ctx); t != nil {
+		t.unsettled.Store(true)
+	}
+}
+
+// Unsettled reports whether any attempt of the tracked call may have taken
+// effect. false says nothing of attempts that nobody told the tracker of.
+func (t *Tracker) Unsettled() bool { return t.unsettled.Load() }
 
 // NotSent reports whether err, which the tracked call returned, is or wraps
 // the error reported last, and the transport was never reached; why is the

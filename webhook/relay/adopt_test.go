@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -247,16 +248,7 @@ func TestAdoptionOnceTheTransportWasCalled(t *testing.T) {
 						require.ErrorIs(t, err, tt.want)
 					}
 					assert.NotContains(t, err.Error(), "nothing was sent")
-					if tt.refused {
-						assert.NotContains(t, err.Error(), "unknown")
-						assert.Equal(t, before, adoptedTargets(r))
-
-						return
-					}
-					assert.Contains(t, err.Error(), "the result is unknown, call AdoptExisting again")
-					after := adoptedTargets(r)
-					require.Len(t, after, 1)
-					assert.False(t, after[0].Paused, "adopted, whatever it was before")
+					checkAdoption(t, r, before, err, tt.refused)
 				})
 		})
 	}
@@ -478,4 +470,126 @@ func TestAdoptionReadThatWasSentAndSetThatWasNot(t *testing.T) {
 	held(t, r)
 	assert.EqualValues(t, 1, gets.Load())
 	assert.Zero(t, posts.Load())
+}
+
+// A 4xx is a refusal only when no earlier attempt of the same call may have
+// taken effect: the bank may have switched on that one.
+func TestAdoptionRefusedAfterAnEarlierAttempt(t *testing.T) {
+	const reset = 0 // the connection breaks once the request was read
+	for name, tt := range map[string]struct {
+		answers []int
+		opts    []monobank.Option // besides three attempts
+		sent    int
+		refused bool
+	}{
+		"400":                         {answers: []int{400}, sent: 1, refused: true},
+		"500, 400":                    {answers: []int{500, 400}, sent: 2},
+		"503, 403":                    {answers: []int{503, 403}, sent: 2},
+		"429, 400":                    {answers: []int{429, 400}, sent: 2},
+		"502, 429, 400":               {answers: []int{502, 429, 400}, sent: 3},
+		"429, 502, 400":               {answers: []int{429, 502, 400}, sent: 3},
+		"408 is not retried":          {answers: []int{408, 400}, sent: 1},
+		"a reset is not retried":      {answers: []int{reset, 400}, sent: 1},
+		"500, 400 without the option": {answers: []int{500, 400}, opts: []monobank.Option{monobank.WithUnsafeRetries(false)}, sent: 1},
+		"400 without the option":      {answers: []int{400}, opts: []monobank.Option{monobank.WithUnsafeRetries(false)}, sent: 1, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var sent atomic.Int32
+			opts := func(func()) []monobank.Option {
+				sent.Store(0)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					_, _ = io.Copy(io.Discard, req.Body)
+					status := tt.answers[int(sent.Add(1))-1]
+					if status == reset {
+						panic(http.ErrAbortHandler)
+					}
+					w.WriteHeader(status)
+				}))
+				t.Cleanup(srv.Close)
+
+				return append([]monobank.Option{
+					monobank.WithBaseURL(srv.URL), monobank.WithUnsafeRetries(true),
+					monobank.WithRetry(3, time.Millisecond, time.Millisecond),
+				}, tt.opts...)
+			}
+			adoptThrough(t, adoptedInto, "token", opts, func(t *testing.T, r *Relay, before []storedTarget, err error) {
+				t.Helper()
+				assert.EqualValues(t, tt.sent, sent.Load())
+				if last := tt.answers[tt.sent-1]; last != reset {
+					api, ok := errors.AsType[*monobank.APIError](err)
+					require.True(t, ok)
+					assert.Equal(t, last, api.StatusCode, "the last answer is still the one returned")
+				}
+				checkAdoption(t, r, before, err, tt.refused)
+			})
+		})
+	}
+}
+
+// checkAdoption checks that a failed adoption was undone, or that its target
+// stayed because the result is unknown.
+func checkAdoption(t *testing.T, r *Relay, before []storedTarget, err error, refused bool) {
+	t.Helper()
+	if refused {
+		assert.NotContains(t, err.Error(), "unknown")
+		assert.Equal(t, before, adoptedTargets(r))
+
+		return
+	}
+	assert.Contains(t, err.Error(), "the result is unknown, call AdoptExisting again")
+	after := adoptedTargets(r)
+	require.Len(t, after, 1)
+	assert.False(t, after[0].Paused, "adopted, whatever it was before")
+}
+
+// A client of the user's may repeat the call by itself; the attempts that
+// the SDK's client made with the relay's ctx count together.
+func TestAdoptionRefusedInAClientThatRepeats(t *testing.T) {
+	const reset = 0
+	for name, tt := range map[string]struct {
+		answers []int // of the POSTs
+		read    bool  // a read with the same ctx before them
+		refused bool
+	}{
+		"refused twice":              {answers: []int{400, 403}, refused: true},
+		"reset, then refused":        {answers: []int{reset, 400}},
+		"408, then refused":          {answers: []int{408, 400}},
+		"set, then refused":          {answers: []int{200, 400}},
+		"read, then refused":         {answers: []int{400}, read: true, refused: true},
+		"read, 500 and then refused": {answers: []int{500, 400}, read: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sent := 0
+			c := personal.New("token", monobank.WithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodGet {
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+				}
+				status := tt.answers[sent]
+				sent++
+				if status == reset {
+					return nil, errors.New("reset")
+				}
+
+				return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+			})))
+			defer c.Close()
+			r := newAPIRelay(t, APIOptions{StateFile: filepath.Join(t.TempDir(), "relay.json")})
+			fakeTargets(t, r)
+			err := r.AdoptExisting(t.Context(), &customBank{adoptionBank{url: adoptedURL}, func(ctx context.Context, uri string) error {
+				if tt.read {
+					_, err := c.ClientInfo(ctx)
+					assert.NoError(t, err)
+				}
+				var err error
+				for range tt.answers {
+					err = c.SetWebHook(ctx, uri)
+				}
+
+				return err
+			}})
+			require.Error(t, err)
+			assert.Equal(t, len(tt.answers), sent)
+			checkAdoption(t, r, nil, err, tt.refused)
+		})
+	}
 }
