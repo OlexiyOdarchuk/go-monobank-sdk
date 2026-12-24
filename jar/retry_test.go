@@ -352,6 +352,23 @@ func TestRetry_withRetryNumbers(t *testing.T) {
 			assert.Equal(t, []time.Duration{30 * time.Second}, s.pauses())
 		})
 	})
+	t.Run("zeros keep the default maximum", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := &scriptedBank{steps: []bankStep{{status: 429, retryAfter: "31"}, {status: 200}}}
+			_, err := lookUp(t.Context(), clientOver(t, s, jar.WithRetry(3, 0, 0)))
+			require.ErrorIs(t, err, jar.ErrRateLimited)
+			assert.Equal(t, 1, s.count())
+		})
+	})
+	t.Run("a later call keeps the maximum of an earlier one", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := &scriptedBank{steps: []bankStep{{status: 429, retryAfter: "11"}, {status: 200}}}
+			opts := []jar.Option{jar.WithRetry(5, 4*time.Second, 10*time.Second), jar.WithRetry(2, 0, 0)}
+			_, err := lookUp(t.Context(), clientOver(t, s, opts...))
+			require.ErrorIs(t, err, jar.ErrRateLimited)
+			assert.Equal(t, 1, s.count())
+		})
+	})
 	t.Run("a later call keeps the delays of an earlier one", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := &scriptedBank{steps: []bankStep{{status: 503}, {status: 200}}}
