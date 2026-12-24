@@ -42,6 +42,13 @@ func TestMessages_whichList(t *testing.T) {
 		{"tppMessages of another type", `{"apiClientMessages":[` + api + `],"tppMessages":5}`, []string{"API"}},
 		{"tppMessages an object", `{"apiClientMessages":[` + api + `],"tppMessages":` + tpp + `}`, []string{"API"}},
 
+		// The last value of a repeated field decides, as in the Rust SDK.
+		{"another type then a list", `{"apiClientMessages":5,"apiClientMessages":[` + api + `]}`, []string{"API"}},
+		{"another type then a list, and tppMessages", `{"apiClientMessages":5,"apiClientMessages":[` + api + `],"tppMessages":[` + tpp + `]}`, []string{"API"}},
+		{"a list then another type, and tppMessages", `{"apiClientMessages":[` + api + `],"apiClientMessages":5,"tppMessages":[` + tpp + `]}`, []string{"TPP"}},
+		{"tppMessages then another type", `{"tppMessages":[` + tpp + `],"tppMessages":5}`, nil},
+		{"another type then tppMessages", `{"tppMessages":5,"tppMessages":[` + tpp + `]}`, []string{"TPP"}},
+
 		{"no object in tppMessages", `{"tppMessages":[7,"x",null]}`, []string{}},
 		{"tppMessages empty", `{"tppMessages":[]}`, []string{}},
 		{"no object in either", `{"apiClientMessages":[7],"tppMessages":["x"]}`, []string{}},

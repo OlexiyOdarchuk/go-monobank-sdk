@@ -304,7 +304,7 @@ func TestMessages_notTheEnvelope(t *testing.T) {
 		{"list a number", `{"apiClientMessages":5}`},
 		{"list a boolean", `{"apiClientMessages":true}`},
 		{"list then a repeat of another type", `{"apiClientMessages":[{"code":"A"}],"apiClientMessages":5}`},
-		{"repeat of another type then a list", `{"apiClientMessages":5,"apiClientMessages":[{"code":"A"}]}`},
+		{"field name in another case", `{"APIClientMessages":[{"code":"A"}]}`},
 		{"html", `<html>error</html>`},
 		{"truncated in the list", `{"apiClientMessages":[{"code":"A","text":"a"}`},
 		{"truncated in an entry", `{"apiClientMessages":[{"code":"A","text":"a`},

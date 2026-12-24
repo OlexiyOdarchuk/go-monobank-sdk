@@ -610,9 +610,10 @@ func messageOf(raw json.RawMessage) (m ClientMessage, ok bool) {
 
 // messagesOf reads the entries of one list of an error body, each on its
 // own: one that is not an object is skipped, and no entry is a reason to
-// refuse the list. No list gives nil.
-func messagesOf(list []json.RawMessage) []ClientMessage {
-	if list == nil {
+// refuse the list. A field that is missing or not a list gives nil.
+func messagesOf(field json.RawMessage) []ClientMessage {
+	var list []json.RawMessage
+	if json.Unmarshal(field, &list) != nil || list == nil {
 		return nil
 	}
 	msgs := make([]ClientMessage, 0, len(list))
@@ -648,7 +649,9 @@ func messagesOf(list []json.RawMessage) []ClientMessage {
 // Category, Text and a Code of any other type are left empty. An entry
 // that is not an object is skipped, so when neither list has an object the
 // result is an empty list, not nil. A body that is not a complete JSON
-// object, or in which neither field is a list, gives nil.
+// object, or in which neither field is a list, gives nil. The names of the
+// two fields are matched exactly, and the last value of a repeated one
+// counts.
 //
 // The typed [monobank.APIError] (status code, raw body) remains
 // reachable through errors.As, and the usual sentinels —
@@ -659,26 +662,19 @@ func Messages(err error) []ClientMessage {
 	if !errors.As(err, &apiErr) || len(apiErr.Body) == 0 {
 		return nil
 	}
-	// The body is decoded once per list, so that a field of another type
-	// spoils only its own list.
-	var api struct {
-		List []json.RawMessage `json:"apiClientMessages"`
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(apiErr.Body, &fields) != nil {
+		return nil
 	}
-	if json.Unmarshal(apiErr.Body, &api) != nil {
-		api.List = nil
-	}
-	msgs := messagesOf(api.List)
+	msgs := messagesOf(fields["apiClientMessages"])
 	if len(msgs) > 0 {
 		return msgs
 	}
-	var tpp struct {
-		List []json.RawMessage `json:"tppMessages"`
-	}
-	if json.Unmarshal(apiErr.Body, &tpp) != nil || tpp.List == nil {
-		return msgs
+	if tpp := messagesOf(fields["tppMessages"]); tpp != nil {
+		return tpp
 	}
 
-	return messagesOf(tpp.List)
+	return msgs
 }
 
 // PSU describes the payment-service user the TPP acts for. The fields
