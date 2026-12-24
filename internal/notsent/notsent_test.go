@@ -145,3 +145,34 @@ func TestTracker_error(t *testing.T) {
 	_, ok = tracker.NotSent(errRefused)
 	assert.False(t, ok, "only the last report is kept")
 }
+
+func TestRefusal(t *testing.T) {
+	for status, want := range map[int]bool{
+		0: false, 200: false, 302: false, 399: false,
+		400: true, 401: true, 403: true, 404: true, 407: true, 409: true, 428: true, 430: true, 499: true,
+		408: false, 429: false,
+		500: false, 502: false, 503: false, 504: false,
+	} {
+		assert.Equal(t, want, notsent.Refusal(status), status)
+	}
+}
+
+func TestTracker_unsettled(t *testing.T) {
+	first, a := notsent.Track(t.Context())
+	second, b := notsent.Track(first)
+	assert.False(t, a.Unsettled())
+	notsent.Reached(second)
+	notsent.Report(second, errRefused, "refused")
+	assert.False(t, b.Unsettled(), "only an outcome counts")
+	derived, cancel := context.WithCancel(second)
+	defer cancel()
+	notsent.Unsettled(derived)
+	assert.True(t, b.Unsettled())
+	assert.False(t, a.Unsettled(), "the inner tracker has its own state")
+	notsent.Reached(second)
+	assert.True(t, b.Unsettled(), "a later attempt does not take it back")
+	assert.NotPanics(t, func() {
+		notsent.Unsettled(t.Context())
+		notsent.Unsettled(nil) //nolint:staticcheck // allowed, as for a report
+	})
+}

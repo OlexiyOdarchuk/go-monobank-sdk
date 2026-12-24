@@ -117,7 +117,8 @@
 // Forward, by a request to the HTTP API, or by IssueKey, UpdateKey,
 // RevokeKey or AdoptExisting. With [APIOptions.AccountCheck] there is one
 // timer per account token checked, whose callback drops the token's
-// client-info from memory after 60 s; Shutdown stops these too.
+// client-info from memory after 60 s; Shutdown stops these too. A pull
+// that waits does so on its request's goroutine; Shutdown answers it.
 //
 // Two other parts of the SDK start goroutines of their own, not related
 // to a relay: the key cache of the webhook handlers (each fetch is given
@@ -214,8 +215,8 @@
 // that share an address with someone else keep working.
 //
 // GET /relay/v1/info needs no credential. The endpoints for keys, and
-// POST /relay/v1/targets, are for the account and the admin; the others
-// take any credential. Any /bank/* path is 404: a relay never serves the
+// POST /relay/v1/targets, are for the account and the admin, and GET
+// /relay/v1/events/next for relay keys; the others take any credential. Any /bank/* path is 404: a relay never serves the
 // bank's key, which targets fetch from the bank. Bodies are JSON of at most 64 KiB, read
 // as strictly as filters (an unknown or repeated field is 400
 // BAD_REQUEST, a bad scope or filter 400 BAD_FILTER). A key's name is at most 256
@@ -232,7 +233,7 @@
 //
 //	POST   /personal/webhook       200  no body
 //	GET    /personal/client-info   200  as the bank's
-//	GET    /relay/v1/info          200  {"protocol": "relay/1"}
+//	GET    /relay/v1/info          200  {"protocol": "relay/1", "features": ["pull"]}
 //	GET    /relay/v1/whoami        200  {"kind", "id", "name", "scope", "maxTargets", "expiresAt"}
 //	GET    /relay/v1/targets       200  {"targets": [target, ...]}
 //	POST   /relay/v1/targets       200  the target
@@ -242,6 +243,8 @@
 //	POST   /relay/v1/keys          200  {"id", "key"}
 //	PATCH  /relay/v1/keys/<id>     200  the key
 //	DELETE /relay/v1/keys/<id>     204  no body
+//	GET    /relay/v1/events/next   200  an event as the bank sent it; 204 when there is none
+//	                                    (see "Pulling events")
 //
 // A key in them is {"id", "name", "scope", "maxTargets", "expiresAt",
 // "createdAt", "lastUsedAt"}, without its secret; times are unix seconds,
@@ -257,7 +260,8 @@
 //
 // Errors:
 //
-//	400  BAD_REQUEST               the body, a field of it or the target's URL is not accepted
+//	400  BAD_REQUEST               the body, a field of it, the target's URL or the query of a
+//	                               pull is not accepted
 //	400  BAD_FILTER                the scope or the filter is not a filter
 //	401  UNAUTHORIZED              no X-Token
 //	403  FORBIDDEN                 the credential is not accepted, or may not do this
@@ -265,6 +269,7 @@
 //	404  NOT_FOUND                 no such endpoint, key or target; any /bank/* path
 //	405  METHOD_NOT_ALLOWED        another method on a known path; Allow lists its methods
 //	409  KEY_FULL                  a key with more than one slot has them all taken
+//	409  PULL_IN_PROGRESS          the key already has a pull waiting; with Retry-After: 1
 //	409  TOO_MANY_KEYS             the relay holds APIOptions.MaxKeys keys
 //	409  TOO_MANY_TARGETS          the relay holds APIOptions.MaxTargets targets
 //	422  TARGET_CHECK_FAILED       the target did not answer the GET with 200 within 5 s
@@ -346,11 +351,61 @@
 //
 // [Relay.AdoptExisting] puts the relay in front of a program that has the
 // account's webhook already, and keeps that program as a target. When it
-// is unknown whether the bank switched, the target stays and the call can
-// be made again; when the bank refused, or the client sent nothing, the
-// target is undone. If the program sets its own URL at the bank again, the
-// relay gets no more events: give it a relay key and the relay's address,
-// and check [Relay.BankWebhookPointsHere] now and then.
+// is unknown whether the bank switched, also when it refused only a retry
+// of the call, the target stays and the call can be made again; when the
+// bank refused, or the client sent nothing, the target is undone. If the
+// program sets its own URL at the bank again, the relay gets no more
+// events: give it a relay key and the relay's address, and check
+// [Relay.BankWebhookPointsHere] now and then.
+//
+// # Pulling events
+//
+// A program that cannot accept connections, such as an app on a phone or a
+// device behind NAT, asks the relay for its events with a relay key of its
+// own:
+//
+//	GET /relay/v1/events/next?after=<cursor>&wait=<0..25>
+//
+// It gets one event per request, still signed by the bank: 200 with the
+// body byte for byte, the bank's X-Sign and X-Key-Id, and
+// X-Mono-Relay-Cursor. The program checks the signature as it would for a
+// webhook, with the key from https://api.monobank.ua. When no event comes
+// within wait seconds (0 without the parameter) the answer is 204, with the
+// cursor for the next request. A relay that can do this has "pull" in
+// "features" of GET /relay/v1/info.
+//
+//   - Asking with a cursor in after acknowledges the events up to it, and
+//     only that does: the same event is answered until then. So an event is
+//     delivered at least once. Keep the cursor once the event is processed,
+//     and skip repeats by the event's id. A request without after
+//     acknowledges nothing and gets the oldest event.
+//   - The relay keeps events for a key from its first request on: those that
+//     pass the rule of "Whose events" and the key's scope, which is asked
+//     again when the event is pulled. They are in memory only, at most 1024
+//     per key and [APIOptions.MaxPullBytes] (64 MiB) of bodies over all
+//     keys; past either the oldest go first. They are dropped with the key,
+//     after 24 h without a request, and at Shutdown. What is dropped is
+//     reported to [Options.OnError] with the key's id, the number of events
+//     and the reason.
+//   - The cursor is "<epoch>.<seq>": 16 characters that change when the
+//     relay starts to keep events for the key anew, such as after a restart,
+//     and the number of the event, from 1 without gaps. Another epoch than
+//     the one sent, a gap in the numbers, or a 204 whose cursor is above
+//     after means that events may have been dropped: read the statement
+//     once to catch up. A gap can also come from events the key's scope no
+//     longer lets through. After another epoch nothing is acknowledged, and
+//     the oldest event is answered.
+//   - One request per key at a time: another gets 409 PULL_IN_PROGRESS while
+//     one waits. When the client of a waiting request goes away, the next
+//     may come.
+//   - A waiting request ends with 403 FORBIDDEN at once when its key is
+//     revoked, and at the end of its wait at the latest when the key
+//     expires; with 503 SHUTTING_DOWN when Shutdown is called.
+//   - wait is one or two digits, 0 to 25. after and wait may appear once
+//     each and not be empty; other parameters are ignored. A cursor above the
+//     last number given out is 400 BAD_REQUEST.
+//   - The HTTP client needs a timeout above wait, and so do the server and
+//     the proxies in front of it: see [Relay.APIHandler].
 //
 // # State file
 //

@@ -89,6 +89,9 @@ type CertificateStatusResponse struct {
 // The endpoint is rate limited: HTTP 429 (errors.Is against
 // [monobank.ErrTooManyRequests]) means back off, not retry.
 //
+// A field that is empty or longer than its limit in [CertificateRequest],
+// counted in characters, is [ErrInvalidRequest], nothing sent.
+//
 // Per the spec the issued test certificate carries the PSD2 roles
 // PSP_AI and PSP_PI, is valid for two years, and works against
 // [BaseURLStage]. The spec also names a test account:
@@ -98,6 +101,9 @@ func (c *Client) RequestTestCertificate(
 ) (*CertificateRequestResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
+	}
+	if err := in.check(); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

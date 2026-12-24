@@ -17,6 +17,9 @@ func FuzzMessages(f *testing.F) {
 	f.Add([]byte(`{"apiClientMessages":{"code":"A"}}`))
 	f.Add([]byte(`{"apiClientMessages":[]}`))
 	f.Add([]byte(`{"apiClientMessages":[{"code":1001`))
+	f.Add([]byte(`{"tppMessages":[{"category":"ERROR","code":"FORMAT_ERROR"}]}`))
+	f.Add([]byte(`{"apiClientMessages":[7],"tppMessages":[null,{"code":5}]}`))
+	f.Add([]byte(`{"apiClientMessages":{},"tppMessages":[]}`))
 	f.Add([]byte(`<html>error</html>`))
 	f.Add([]byte(``))
 

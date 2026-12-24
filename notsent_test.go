@@ -227,3 +227,67 @@ func TestDo_refusalAfterACallThatWasSent(t *testing.T) {
 	_, ok := tracker.NotSent(err)
 	assert.False(t, ok)
 }
+
+// What each attempt says about the call as a whole, and that the error of
+// the last one stays as it is without a tracker.
+func TestDo_reportsAttemptsThatMayHaveTakenEffect(t *testing.T) {
+	boom := errors.New("boom")
+	const fails = 0
+	dropsContext := WithRequestHook(func(req *http.Request) { *req = *req.WithContext(context.Background()) })
+	for name, tc := range map[string]struct {
+		method   string // POST by default
+		statuses []int
+		opts     []Option
+		sent     int
+		want     bool
+	}{
+		"200":                     {statuses: []int{200}, sent: 1, want: true},
+		"302":                     {statuses: []int{302}, sent: 1, want: true},
+		"400":                     {statuses: []int{400}, sent: 1},
+		"408":                     {statuses: []int{408}, sent: 1, want: true},
+		"transport error":         {statuses: []int{fails}, sent: 1, want: true},
+		"500, 400":                {statuses: []int{500, 400}, sent: 2, want: true},
+		"429, 400":                {statuses: []int{429, 400}, sent: 2, want: true},
+		"500, 400, hook":          {statuses: []int{500, 400}, opts: []Option{dropsContext}, sent: 2, want: true},
+		"PATCH, 500, 400":         {method: http.MethodPatch, statuses: []int{500, 400}, sent: 2, want: true},
+		"PUT, 500, 400":           {method: http.MethodPut, statuses: []int{500, 400}, sent: 2, want: true},
+		"DELETE, 500, 400":        {method: http.MethodDelete, statuses: []int{500, 400}, sent: 2, want: true},
+		"GET, 500, 400":           {method: http.MethodGet, statuses: []int{500, 400}, sent: 2},
+		"HEAD, 200":               {method: http.MethodHead, statuses: []int{200}, sent: 1},
+		"OPTIONS, 200":            {method: http.MethodOptions, statuses: []int{200}, sent: 1},
+		"refused before the send": {opts: []Option{WithAuth(&failFrom{n: 1, err: &APIError{StatusCode: 500}})}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sent := 0
+			c := New(append([]Option{
+				WithUnsafeRetries(true), WithRetry(3, time.Millisecond, time.Millisecond),
+				WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+					status := tc.statuses[sent]
+					sent++
+					if status == fails {
+						return nil, boom
+					}
+
+					return &http.Response{StatusCode: status, Body: http.NoBody}, nil
+				})),
+			}, tc.opts...)...)
+			request := func() *http.Request {
+				req := postHook(t)
+				if tc.method != "" {
+					req.Method = tc.method
+				}
+
+				return req
+			}
+			plain := c.Do(request(), nil)
+			assert.Equal(t, tc.sent, sent)
+			sent = 0
+			req := request()
+			ctx, tracker := notsent.Track(req.Context())
+			err := c.Do(req.WithContext(ctx), nil)
+			assert.Equal(t, plain, err, "a tracker does not change the error")
+			assert.Equal(t, tc.sent, sent)
+			assert.Equal(t, tc.want, tracker.Unsettled())
+		})
+	}
+}

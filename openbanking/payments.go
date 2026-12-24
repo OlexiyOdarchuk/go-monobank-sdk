@@ -78,11 +78,15 @@ type AuthorisationStatusResponse struct {
 }
 
 // paymentPath builds /v2/payments/{product}/{paymentId} and validates
-// both segments. suffix is appended verbatim ("", "/status",
-// "/authorisations", …).
+// both segments: every method that takes a product refuses one the spec
+// does not list with [ErrInvalidRequest]. suffix is appended verbatim
+// ("", "/status", "/authorisations", …).
 func paymentPath(product PaymentProduct, paymentID, suffix string) (string, error) {
 	if badPathSegment(string(product)) || badPathSegment(paymentID) {
 		return "", ErrEmptyID
+	}
+	if err := checkPaymentProduct(product); err != nil {
+		return "", err
 	}
 
 	return paymentsPath + "/" + url.PathEscape(string(product)) +
@@ -96,14 +100,27 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 // product selects the rail: [CreditTransfers] or
 // [InstantCreditTransfers]. opts.PSU.IPAddress is mandatory.
 //
-// Refused with [ErrInvalidRequest], nothing sent: an amount that does
-// not match the spec's pattern -?[0-9]{1,14}(\.[0-9]{1,3})? as written
-// (a fourth decimal is refused even when it is 0), an amount of zero or
-// less, although the pattern allows it, a currency of the amount or of
-// an account that is not three capital letters (an account's may be
-// empty), an [InitiationOptions.TPPRedirectURI] that is not an absolute
-// URI, and a [PSU].IPAddress that is not IPv4. The other fields of the
-// body are left to the bank.
+// Refused with [ErrInvalidRequest], nothing sent:
+//   - a product other than those two;
+//   - an amount that does not match the spec's pattern
+//     -?[0-9]{1,14}(\.[0-9]{1,3})? as written (a fourth decimal is refused
+//     even when it is 0), or that is zero or less, although the pattern
+//     allows it;
+//   - a currency of the amount or of an account that is not three capital
+//     letters (an account's may be empty);
+//   - an IBAN of an account that is not empty and does not match
+//     [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, so one with spaces too;
+//   - a [Creditor] whose Name is empty or over 140 characters, whose
+//     CreditorIDType is not one of the constants, or whose CreditorID does
+//     not have the form of its type;
+//   - a RemittanceInformationUnstructured of more than one element or of
+//     over 420 characters;
+//   - an [InitiationOptions.TPPRedirectURI] that is not an absolute URI, and
+//     a [PSU] with an address that is not IPv4 or an identifier that is not
+//     an IBAN.
+//
+// Lengths are counted in characters, not bytes. An account without an IBAN,
+// which the spec allows, is left to the bank.
 func (c *Client) CreatePayment(
 	ctx context.Context, product PaymentProduct, in *CreatePaymentRequest, opts InitiationOptions,
 ) (*CreatePaymentResponse, error) {
@@ -116,17 +133,16 @@ func (c *Client) CreatePayment(
 	if opts.PSU.IPAddress == "" {
 		return nil, ErrMissingPSUIPAddress
 	}
+	if err := checkPaymentProduct(product); err != nil {
+		return nil, err
+	}
 	if err := in.check(); err != nil {
 		return nil, err
 	}
-	if err := checkRedirectURI(opts.TPPRedirectURI); err != nil {
-		return nil, err
-	}
-	psuIP, err := psuIPv4(opts.PSU.IPAddress)
+	opts, err := opts.check()
 	if err != nil {
 		return nil, err
 	}
-	opts.PSU.IPAddress = psuIP
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)

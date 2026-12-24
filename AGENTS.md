@@ -29,11 +29,11 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `openbanking/` | Open Banking (PSD2) over mTLS. |
 | `jar/` | Public jar lookups and `PayLink`, the link that opens a jar with an amount and a comment. Has its own HTTP client. |
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
-| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter, forwarding to targets set in code or registered over HTTP, and the HTTP API for keys and targets. |
+| `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter, forwarding to targets set in code or registered over HTTP, the HTTP API for keys and targets, and the mailboxes of keys that pull their events. |
 | `undocumented/` | Process-wide settings (`Configure`) and the `Report` type for undocumented API behaviour. No client or handler produces reports yet. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
-| `internal/` | Key cache (`keycache`), shared by the `webhook`, `acquiring` and `corporate` handlers. Per-key lock (`keylock`), used by those three, the `business` and `installment` handlers and `webhook/relay`. Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Mark for an error of a retry pause refused because of the context's deadline (`retrywait`). Access for `acquiring`'s own options to the root client (`acquiringopt`). Lenient reader of a webhook body for the relay, the age check and the payment and the token request of a corp-api webhook in `business` (`eventjson`); the type that seals `webhook.Relay` and the mark of an error of `Forward` that the handler answers 503 (`relayseal`). Tracker, in the context, of a call that never reached the transport (`notsent`). Reports of undocumented API behaviour, names and JSON types only (`undoc`). String field that stays readable when the bank sends another JSON type, for error bodies (`lenient`). HTTP/2 server for tests (`h2test`). |
+| `internal/` | Key cache (`keycache`), shared by the `webhook`, `acquiring` and `corporate` handlers. Per-key lock (`keylock`), used by those three, the `business` and `installment` handlers and `webhook/relay`. Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). Mark for an error of a retry pause refused because of the context's deadline (`retrywait`). Access for `acquiring`'s own options to the root client (`acquiringopt`). Lenient reader of a webhook body for the relay, the age check and the payment and the token request of a corp-api webhook in `business` (`eventjson`); the type that seals `webhook.Relay` and the mark of an error of `Forward` that the handler answers 503, and the check of `MaxBodyBytes` against the relay (`relayseal`). Tracker, in the context, of a call that never reached the transport, or that was refused only on a retry (`notsent`). Reports of undocumented API behaviour, names and JSON types only (`undoc`). String field that stays readable when the bank sends another JSON type, for error bodies (`lenient`). HTTP/2 server for tests (`h2test`). |
 | `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
 | `laravelmonobank/` | Package for Laravel Go (`go.laravel.com`). **A separate Go module**, Go 1.27, not in `go.work`; test it from its directory with `GOWORK=off`. |
 | `examples/` | Runnable programs, part of the root module. |
@@ -52,6 +52,8 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `webhook/relay.Relay.run` | Each `attempt` sends once and exits after recording the result, including any retry or drop. |
 | `webhook/relay.Relay.Shutdown` | A waiter closes the completion channel and exits when all workers and attempts finish. |
 | `webhook/relay.accountCheck.store` | Not a `go` statement: a `time.AfterFunc` callback drops the client-info kept for an account token after 60 s. `Shutdown` stops the timers and waits for a callback in progress. |
+
+A pull (`GET /relay/v1/events/next`) starts none: it waits on its request's goroutine.
 
 ## Before you write code
 

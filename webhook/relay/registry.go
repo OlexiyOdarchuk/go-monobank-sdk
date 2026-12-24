@@ -231,9 +231,12 @@ func (t *target) reopen() {
 	t.mu.Unlock()
 }
 
-// forgetTargets removes the targets of owner, a key that is gone.
-// a.changing is held, and a.mu for writing.
+// forgetTargets removes the targets and the mailbox of owner, a key that is
+// gone. a.changing is held, and a.mu for writing.
 func (a *api) forgetTargets(owner string) {
+	for _, l := range a.mail.forget(owner) {
+		a.warnings = append(a.warnings, l.err())
+	}
 	a.targets = slices.DeleteFunc(a.targets, func(g registration) bool {
 		if g.owner != owner {
 			return false

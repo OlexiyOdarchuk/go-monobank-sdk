@@ -128,7 +128,8 @@ func (d *Date) UnmarshalJSON(data []byte) error {
 }
 
 // PaymentProduct is the {paymentProduct} path segment of the payment
-// endpoints. It selects the rail the transfer travels on.
+// endpoints. It selects the rail the transfer travels on. A value other
+// than the two constants is [ErrInvalidRequest], nothing sent.
 type PaymentProduct string
 
 // Possible PaymentProduct values.
@@ -201,7 +202,8 @@ const (
 )
 
 // BookingStatus filters the statement by how settled its entries are.
-// It is a mandatory query parameter of [Client.Transactions].
+// It is a mandatory query parameter of [Client.Transactions], which takes
+// only these values.
 type BookingStatus string
 
 // Possible BookingStatus values.
@@ -434,7 +436,9 @@ type Party struct {
 //
 // CreditorID must match the format the spec sets for CreditorIDType;
 // see the [CreditorIDType] constants (ЄДРПОУ for USRC, РНОКПП for
-// RNRCT, passport or ID card for PSPT, foreign passport for OT).
+// RNRCT, passport or ID card for PSPT, foreign passport for OT). The other
+// three types have no format there; [Client.CreatePayment] only refuses an
+// empty CreditorID for them. Name is at most 140 characters.
 type Creditor struct {
 	Name           string         `json:"name"`
 	CreditorID     string         `json:"creditorId"`
@@ -563,7 +567,8 @@ type AccountReport struct {
 }
 
 // ClientMessage is one entry of the apiClientMessages array the bank
-// returns with 4xx/5xx responses.
+// returns with 4xx/5xx responses, or of the tppMessages array, the name
+// the Berlin Group standard gives it. See [Messages].
 type ClientMessage struct {
 	// Category is the severity, e.g. "ERROR".
 	Category string `json:"category"`
@@ -580,16 +585,6 @@ type ClientMessage struct {
 // asked for. [ClientMessage.Text] then carries both currencies.
 const CodeCurrencyMismatch = "CURRENCY_MISMATCH"
 
-// errorBody is the error envelope of this API. It is *not* the
-// {"errorDescription": ...} shape the rest of Mono uses, which is why
-// [monobank.APIError.ErrorDescription] stays empty here and
-// [Messages] parses the raw body instead. The entries stay raw so that
-// each is read on its own by [messageOf]: one that is not an object is
-// skipped, and no entry is a reason to refuse the list.
-type errorBody struct {
-	APIClientMessages []json.RawMessage `json:"apiClientMessages"`
-}
-
 // clientMessageWire is the JSON shape of one [ClientMessage], with the
 // code read by [lenient.Text]: a number stays as the text it was written
 // with.
@@ -599,7 +594,7 @@ type clientMessageWire struct {
 	Text     string       `json:"text"`
 }
 
-// messageOf reads one entry of apiClientMessages. ok is false for an
+// messageOf reads one entry of a list of messages. ok is false for an
 // entry that is not an object (a number, a string, null, a list): it
 // carries no message, so it is skipped rather than returned as an empty
 // one. A field of an unexpected type is left empty and the other fields
@@ -617,7 +612,25 @@ func messageOf(raw json.RawMessage) (m ClientMessage, ok bool) {
 	return ClientMessage{Category: wire.Category, Code: string(wire.Code), Text: wire.Text}, true
 }
 
-// Messages extracts the apiClientMessages of a failed call. It
+// messagesOf reads the entries of one list of an error body, each on its
+// own: one that is not an object is skipped, and no entry is a reason to
+// refuse the list. A field that is missing or not a list gives nil.
+func messagesOf(field json.RawMessage) []ClientMessage {
+	var list []json.RawMessage
+	if json.Unmarshal(field, &list) != nil || list == nil {
+		return nil
+	}
+	msgs := make([]ClientMessage, 0, len(list))
+	for _, raw := range list {
+		if m, ok := messageOf(raw); ok {
+			msgs = append(msgs, m)
+		}
+	}
+
+	return msgs
+}
+
+// Messages extracts the messages of a failed call from its body. It
 // returns nil when err is not a [monobank.APIError] or its body is
 // not the Open Banking error envelope, so it is safe to call on any
 // error:
@@ -626,12 +639,23 @@ func messageOf(raw json.RawMessage) (m ClientMessage, ok bool) {
 //		log.Println(msgs[0].Code, msgs[0].Text)
 //	}
 //
+// The envelope is not the {"errorDescription": ...} of the bank's other
+// APIs, so [monobank.APIError.ErrorDescription] stays empty here.
+//
+// The spec gives the bodies of 400, 401 and 500 one list,
+// apiClientMessages, and never mentions tppMessages, the name of the same
+// list in the Berlin Group standard. Messages reads both: it returns the
+// entries of apiClientMessages when at least one of them is an object, and
+// those of tppMessages otherwise. The two lists are not merged.
+//
 // A field of an unexpected type does not cost the caller the rest of the
 // list. A number in Code is kept as the text it was written with, and
 // Category, Text and a Code of any other type are left empty. An entry
-// that is not an object is skipped, so a list with no object in it gives
-// an empty list, not nil. A body that is not a complete JSON object, or
-// whose apiClientMessages is not a list, gives nil.
+// that is not an object is skipped, so when neither list has an object the
+// result is an empty list, not nil. A body that is not a complete JSON
+// object, or in which neither field is a list, gives nil. The names of the
+// two fields are matched exactly, and the last value of a repeated one
+// counts.
 //
 // The typed [monobank.APIError] (status code, raw body) remains
 // reachable through errors.As, and the usual sentinels —
@@ -642,18 +666,16 @@ func Messages(err error) []ClientMessage {
 	if !errors.As(err, &apiErr) || len(apiErr.Body) == 0 {
 		return nil
 	}
-	var body errorBody
-	if jsonErr := json.Unmarshal(apiErr.Body, &body); jsonErr != nil {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(apiErr.Body, &fields) != nil {
 		return nil
 	}
-	if body.APIClientMessages == nil {
-		return nil
+	msgs := messagesOf(fields["apiClientMessages"])
+	if len(msgs) > 0 {
+		return msgs
 	}
-	msgs := make([]ClientMessage, 0, len(body.APIClientMessages))
-	for _, raw := range body.APIClientMessages {
-		if m, ok := messageOf(raw); ok {
-			msgs = append(msgs, m)
-		}
+	if tpp := messagesOf(fields["tppMessages"]); tpp != nil {
+		return tpp
 	}
 
 	return msgs
@@ -675,6 +697,11 @@ func Messages(err error) []ClientMessage {
 // address, is [ErrInvalidRequest] with nothing sent. Whether the bank
 // takes IPv6 is an open question to it; the check stays as the spec says
 // until it is answered.
+//
+// ID and CorporateID are IBANs, the only type the spec has: one that does
+// not match [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, or a type other than
+// [PSUIDTypeIBAN], is [ErrInvalidRequest] too. All four may be empty; the
+// header is then left out.
 type PSU struct {
 	ID              string
 	IDType          PSUIDType
@@ -704,15 +731,19 @@ type InitiationOptions struct {
 	// REDIRECT authorisation. It is optional in the spec, but a
 	// REDIRECT flow without it strands the customer in the bank's UI.
 	//
-	// It has to be an absolute URI: a scheme, and for http and https a
-	// host; a port is at most 65535. A URI is ASCII (RFC 3986), so
-	// whitespace, control characters, a backslash and any non-ASCII
-	// character are refused anywhere in it: separate with "/",
-	// percent-encode such characters in the path and the query, and write
-	// a host that is not ASCII in punycode. A % has to start an escape. An
-	// address of an app's own scheme needs no host: "myapp:done" and
+	// It has to be an absolute URI and is sent as given, so the text is
+	// checked by RFC 3986. A URI is ASCII: percent-encode other characters
+	// in the path and the query, and write a host that is not ASCII in
+	// punycode. Refused anywhere in it are whitespace, control characters,
+	// a backslash and " < > ^ ` { | }, as well as [ and ], except around an
+	// IPv6 address as the host ("https://[2001:db8::1]/done"). A % has to
+	// start an escape of two hex digits, and a port is at most 65535.
+	// http and https need "//" and a host, without a percent escape in it
+	// and with at most one @ before the path. An address of an app's own
+	// scheme needs no host: "myapp:done" and
 	// "com.example.app:/oauth2redirect" are accepted. The error is
-	// [ErrInvalidRequest] and does not repeat the address.
+	// [ErrInvalidRequest]; it names the first broken rule and does not
+	// repeat the address.
 	//
 	// Use the application's own address, not one taken from user input:
 	// the SDK does not limit the scheme, as the spec does not, so

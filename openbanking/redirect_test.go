@@ -33,7 +33,7 @@ func TestClient_doesNotFollowRedirects(t *testing.T) {
 			srv, reached := redirectingServer(t)
 			c := New(append([]monobank.Option{monobank.WithBaseURL(srv.URL)}, cfg(srv)...)...)
 
-			_, err := c.CreateConsent(context.Background(), &CreateConsentRequest{},
+			_, err := c.CreateConsent(context.Background(), validConsent(),
 				InitiationOptions{PSU: PSU{ID: "UA000000000000000000000000000", IDType: "IBAN", IPAddress: "192.0.2.1"}})
 			var apiErr *monobank.APIError
 			require.ErrorAs(t, err, &apiErr)

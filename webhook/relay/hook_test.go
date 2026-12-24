@@ -258,7 +258,7 @@ func TestOnlyATargetThatTookTheEventIsFull(t *testing.T) {
 				tg.mu.Lock()
 				refuse(r, tg)
 				tg.mu.Unlock()
-				full, ok := r.enqueueAll(r.targets, &forward{})
+				full, _, ok := r.enqueueAll(r.targets, &forward{})
 				assert.Equal(t, name != "stopping", ok)
 				st := r.Targets()[0]
 				assert.Equal(t, maxQueued, st.Queued)
