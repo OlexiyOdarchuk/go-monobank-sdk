@@ -228,6 +228,14 @@ const (
 	SCAFailed SCAStatus = "failed"
 )
 
+// IsFinal reports whether the authentication is over and a poll of it
+// ends here: finalised or failed. started is not final, and neither is a
+// value the SDK does not know. It says how the authentication ended, not
+// what became of the payment: that is [TransactionStatus.IsFinal].
+func (s SCAStatus) IsFinal() bool {
+	return s == SCAFinalised || s == SCAFailed
+}
+
 // SCAApproach is how the PSU is taken through authentication.
 //
 // For payment authorisation the spec fixes it by the PSU's type and
@@ -257,15 +265,38 @@ const (
 	// StatusRejected (RJCT) — refused; the money never moved.
 	StatusRejected TransactionStatus = "RJCT"
 	// StatusAcceptedSettlementCompleted (ACSC) — debited from the
-	// payer.
+	// payer's account. It may be the last status reported: see
+	// [TransactionStatus.IsFinal].
 	StatusAcceptedSettlementCompleted TransactionStatus = "ACSC"
 	// StatusAcceptedCreditSettlementCompleted (ACCC) — credited to
-	// the beneficiary; the terminal success state.
+	// the beneficiary's account.
 	StatusAcceptedCreditSettlementCompleted TransactionStatus = "ACCC"
 	// StatusCancelled (CANC) — cancelled, e.g. via
 	// [Client.CancelPayment].
 	StatusCancelled TransactionStatus = "CANC"
 )
+
+// IsFinal reports whether a poll of the payment ends here: debited
+// (ACSC), credited (ACCC), rejected (RJCT) or cancelled (CANC). RCVD is
+// not final, and neither is a value the SDK does not know, since the bank
+// may add statuses.
+//
+// The spec (components/schemas/transactionStatus) describes the five
+// values and does not say which are final. ACSC is counted as final
+// although ACCC may follow it: ACSC is the payer's side of the transfer,
+// and the spec does not promise that ACCC is reported, so a loop that
+// waits for ACCC may not end. A caller that needs the credit confirmed
+// polls on past ACSC for [StatusAcceptedCreditSettlementCompleted], with
+// a time limit of its own.
+func (s TransactionStatus) IsFinal() bool {
+	return s.IsDebited() || s == StatusRejected || s == StatusCancelled
+}
+
+// IsDebited reports whether the money has left the payer's account: ACSC
+// or ACCC. A value the SDK does not know is not taken as debited.
+func (s TransactionStatus) IsDebited() bool {
+	return s == StatusAcceptedSettlementCompleted || s == StatusAcceptedCreditSettlementCompleted
+}
 
 // PSUIDType is the type of identifier carried in the PSU-ID /
 // PSU-Corporate-ID headers. The spec declares a single value.
@@ -321,7 +352,8 @@ type Href struct {
 type Amount struct {
 	// Currency is the ISO 4217 alpha-3 code, e.g. "UAH".
 	Currency string `json:"currency"`
-	Value    string `json:"amount"`
+	// Value is the number as text, e.g. "100.02".
+	Value string `json:"amount"`
 }
 
 // Account identifies an account inside a consent request.
@@ -630,15 +662,19 @@ func Messages(err error) []ClientMessage {
 // PSU describes the payment-service user the TPP acts for. The fields
 // become the Berlin Group PSU-* request headers.
 //
-// Which of them the bank needs depends on the customer: a natural
-// person or sole proprietor is identified by ID/IDType, a legal
-// entity by CorporateID/CorporateIDType. IPAddress is the address of
-// the PSU's own device and is mandatory when creating a consent or a
-// payment. The spec types PSU-IP-Address as format ipv4 everywhere,
-// so it gives no way to pass an IPv6 address; the SDK forwards the
-// value unchecked. The spec does not say what the bank does with it, but
-// forwarding your own server's address instead of the customer's
-// makes the field meaningless.
+// Which of them the bank needs depends on the customer: a natural person
+// or sole proprietor is identified by ID/IDType, a legal entity by
+// CorporateID/CorporateIDType. IPAddress is the address of the PSU's own
+// device and is mandatory when creating a consent or a payment;
+// forwarding your own server's address instead makes the field
+// meaningless.
+//
+// The spec types PSU-IP-Address as format: ipv4 everywhere, so the SDK
+// sends only IPv4: an IPv4-mapped IPv6 address (::ffff:203.0.113.7) goes
+// out as the IPv4 one, and any other IPv6 address, or text that is not an
+// address, is [ErrInvalidRequest] with nothing sent. Whether the bank
+// takes IPv6 is an open question to it; the check stays as the spec says
+// until it is answered.
 type PSU struct {
 	ID              string
 	IDType          PSUIDType
@@ -667,6 +703,22 @@ type InitiationOptions struct {
 	// TPPRedirectURI is where the bank returns the PSU after a
 	// REDIRECT authorisation. It is optional in the spec, but a
 	// REDIRECT flow without it strands the customer in the bank's UI.
+	//
+	// It has to be an absolute URI: a scheme, and for http and https a
+	// host; a port is at most 65535. A URI is ASCII (RFC 3986), so
+	// whitespace, control characters, a backslash and any non-ASCII
+	// character are refused anywhere in it: separate with "/",
+	// percent-encode such characters in the path and the query, and write
+	// a host that is not ASCII in punycode. A % has to start an escape. An
+	// address of an app's own scheme needs no host: "myapp:done" and
+	// "com.example.app:/oauth2redirect" are accepted. The error is
+	// [ErrInvalidRequest] and does not repeat the address.
+	//
+	// Use the application's own address, not one taken from user input:
+	// the SDK does not limit the scheme, as the spec does not, so
+	// "javascript:", "file:" and "data:" are accepted too. Write the
+	// scheme out: "localhost:8080/cb" is read as an address of the scheme
+	// "localhost" and accepted, where "http://localhost:8080/cb" is meant.
 	TPPRedirectURI string
 }
 
@@ -680,6 +732,8 @@ type AccountOptions struct {
 	// PSUIPAddress is optional here and should be set only when the
 	// call is driven by a PSU sitting in front of the TPP's UI
 	// (as opposed to a background refresh).
+	// It has to be IPv4, as in [PSU]. Without an address the request
+	// looks like a background refresh.
 	PSUIPAddress string
 }
 
@@ -721,7 +775,8 @@ type TransactionsOptions struct {
 type AuthorisationOptions struct {
 	// SCAApproachPreference is a hint, not an instruction: the bank
 	// overrides it with the approach that fits the customer type (see
-	// [SCAApproach]). Leave it empty to accept the default.
+	// [SCAApproach]). Leave it empty to accept the default. A value the
+	// spec does not list is [ErrInvalidRequest].
 	SCAApproachPreference SCAApproach
 }
 

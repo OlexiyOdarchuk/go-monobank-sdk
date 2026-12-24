@@ -242,6 +242,17 @@ wait between their own requests, because the bank allows one statement call a mi
   `store_order_id` of an order is free-form and goes to the bank as it is.
   Refusing the nil UUID and text of whitespace only is the SDK's own rule. The checks run in
   a fixed order, which the godoc states, and the first fault gives the error.
+- `openbanking` checks five forms of the spec before sending and returns
+  `openbanking.ErrInvalidRequest`: the amount pattern as written, with no trimming of
+  zeros, and an amount above zero, as the pattern is shared with balances; `[A-Z]{3}` for
+  the currency of the amount and, when set, of an account; an absolute `TPP-Redirect-URI`
+  with a port of at most 65535; an IPv4 `PSU-IP-Address`, with an IPv4-mapped IPv6 one
+  sent as IPv4; and `REDIRECT` or `DECOUPLED` as the SCA preference. Whitespace, control
+  characters, a backslash and anything outside ASCII are refused in the text of the
+  address before it is parsed, because `url.Parse` accepts them in some places and the
+  header carries the text as given. A payment poll ends on `TransactionStatus.IsFinal`
+  (`ACSC`, `ACCC`, `RJCT`, `CANC`), the same set as in the Rust SDK; an authorisation poll
+  ends on `SCAStatus.IsFinal` (`finalised`, `failed`).
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every

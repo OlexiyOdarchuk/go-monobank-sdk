@@ -95,6 +95,15 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 //
 // product selects the rail: [CreditTransfers] or
 // [InstantCreditTransfers]. opts.PSU.IPAddress is mandatory.
+//
+// Refused with [ErrInvalidRequest], nothing sent: an amount that does
+// not match the spec's pattern -?[0-9]{1,14}(\.[0-9]{1,3})? as written
+// (a fourth decimal is refused even when it is 0), an amount of zero or
+// less, although the pattern allows it, a currency of the amount or of
+// an account that is not three capital letters (an account's may be
+// empty), an [InitiationOptions.TPPRedirectURI] that is not an absolute
+// URI, and a [PSU].IPAddress that is not IPv4. The other fields of the
+// body are left to the bank.
 func (c *Client) CreatePayment(
 	ctx context.Context, product PaymentProduct, in *CreatePaymentRequest, opts InitiationOptions,
 ) (*CreatePaymentResponse, error) {
@@ -107,6 +116,17 @@ func (c *Client) CreatePayment(
 	if opts.PSU.IPAddress == "" {
 		return nil, ErrMissingPSUIPAddress
 	}
+	if err := in.check(); err != nil {
+		return nil, err
+	}
+	if err := checkRedirectURI(opts.TPPRedirectURI); err != nil {
+		return nil, err
+	}
+	psuIP, err := psuIPv4(opts.PSU.IPAddress)
+	if err != nil {
+		return nil, err
+	}
+	opts.PSU.IPAddress = psuIP
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
@@ -147,9 +167,10 @@ func (c *Client) Payment(ctx context.Context, product PaymentProduct, paymentID 
 }
 
 // PaymentStatus reads only the transaction status. Use it for
-// polling after an authorisation: the terminal success state is
-// [StatusAcceptedCreditSettlementCompleted], and
-// [StatusRejected] / [StatusCancelled] are terminal failures.
+// polling after an authorisation, until [TransactionStatus.IsFinal]:
+// [TransactionStatus.IsDebited] then tells a payment that was made from
+// one that was rejected or cancelled. A poll of
+// [Client.PaymentAuthorisationStatus] ends on [SCAStatus.IsFinal].
 func (c *Client) PaymentStatus(
 	ctx context.Context, product PaymentProduct, paymentID string,
 ) (*PaymentStatusResponse, error) {
@@ -218,12 +239,17 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 // in their own banking app, and the TPP polls
 // [Client.PaymentAuthorisationStatus] (or [Client.PaymentStatus])
 // instead. opts.SCAApproachPreference is only a hint; the bank picks
-// the approach from the customer type.
+// the approach from the customer type. A preference other than
+// [SCARedirect], [SCADecoupled] or empty is [ErrInvalidRequest], nothing
+// sent.
 func (c *Client) StartPaymentAuthorisation(
 	ctx context.Context, product PaymentProduct, paymentID string, opts AuthorisationOptions,
 ) (*StartAuthorisationResponse, error) {
 	uri, err := paymentPath(product, paymentID, "/authorisations")
 	if err != nil {
+		return nil, err
+	}
+	if err := checkSCAPreference(opts.SCAApproachPreference); err != nil {
 		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, http.NoBody)
@@ -265,7 +291,10 @@ func (c *Client) PaymentAuthorisations(
 
 // PaymentAuthorisationStatus reads the SCA status of one
 // authorisation. It is the polling endpoint of the [SCADecoupled]
-// flow, where there is no redirect to bring the PSU back.
+// flow, where there is no redirect to bring the PSU back. Poll until
+// [SCAStatus.IsFinal], which says how the authentication ended, not
+// whether the payment was made. For that poll [Client.PaymentStatus]
+// until [TransactionStatus.IsFinal].
 func (c *Client) PaymentAuthorisationStatus(
 	ctx context.Context, product PaymentProduct, paymentID, authorisationID string,
 ) (*AuthorisationStatusResponse, error) {

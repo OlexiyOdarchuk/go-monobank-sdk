@@ -25,3 +25,7 @@ coverage.txt
 .direnv/
 result
 result-*
+
+# Python bytecode of scripts/
+__pycache__/
+*.pyc

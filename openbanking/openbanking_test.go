@@ -393,7 +393,7 @@ func TestCreatePayment_instantProduct(t *testing.T) {
 	cli, got := newTestClient(t, jsonHandler(http.StatusCreated, `{"transactionStatus":"RCVD","paymentId":"p1"}`))
 
 	_, err := cli.CreatePayment(context.Background(), InstantCreditTransfers,
-		&CreatePaymentRequest{}, testConsentOptions())
+		validPayment(), testConsentOptions())
 	require.NoError(t, err)
 	assert.Equal(t, "/ext/v2/payments/instant-credit-transfers", got.Path)
 }
