@@ -89,8 +89,8 @@ var ErrInvalidPhone = errors.New("installment: phone must be + and 1 to 15 digit
 // [Client.CreateQRCart] when an amount or an item count is below the
 // minimum of the published spec. For NDS and ExtInitialSum of an order and
 // NDS of a return, to which the spec gives no minimum, it is 0, the SDK's
-// own rule. Nothing is sent. The error text names the field and its minimum, never its
-// value.
+// own rule. Nothing is sent. The error text names the field and its
+// minimum, never its value.
 var ErrBelowMinimum = errors.New("installment: value is below the minimum")
 
 // ErrEmptyQRID is returned when a QR-code identifier argument is
