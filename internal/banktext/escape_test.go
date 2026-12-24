@@ -99,6 +99,70 @@ func TestEscape_everyCharacter(t *testing.T) {
 	assert.Equal(t, 65+2+1+4174+3, n)
 }
 
+// IsHidden is the set that Escape writes out, without the backslash: that one
+// Escape doubles for another reason, and monobank-rs keeps it out of its
+// is_hidden too. The relay quotes a field name with the same set, so this is
+// where the two are tied: IsHidden against the set stated through the unicode
+// package (hidden), and against what Escape does to the character.
+func TestIsHidden_everyCharacter(t *testing.T) {
+	n := 0
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !utf8.ValidRune(r) {
+			continue
+		}
+		want := hidden(r) && r != '\\'
+		if got := banktext.IsHidden(r); got != want {
+			t.Fatalf("%U: IsHidden is %v, want %v", r, got, want)
+		}
+		if escaped := banktext.Escape(string(r)) != string(r); escaped != (want || r == '\\') {
+			t.Fatalf("%U: Escape changes it: %v, but IsHidden is %v", r, escaped, want)
+		}
+		if want {
+			n++
+		}
+	}
+	// The count of TestEscape_everyCharacter without the backslash.
+	assert.Equal(t, 65+2+4174+3, n)
+}
+
+func TestIsHidden_edges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		r      rune
+		hidden bool
+	}{
+		{"NUL", 0x00, true},
+		{"last C0", 0x1f, true},
+		{"space", 0x20, false},
+		{"tilde", 0x7e, false},
+		{"DEL", 0x7f, true},
+		{"first C1", 0x80, true},
+		{"last C1", 0x9f, true},
+		{"no-break space", 0xa0, false},
+		{"soft hyphen", 0xad, true},
+		{"last of the specials run before the annotation", 0xfff8, true},
+		{"the first interlinear annotation character", 0xfff9, true},
+		{"the last interlinear annotation character", 0xfffb, true},
+		{"the object replacement character", 0xfffc, false},
+		{"the line separator", 0x2028, true},
+		{"the paragraph separator", 0x2029, true},
+		{"before the bidirectional embeddings", 0x2027, false},
+		{"the first bidirectional embedding", 0x202a, true},
+		{"after the bidirectional controls", 0x202f, false},
+		{"a backslash is not hidden, it is doubled", '\\', false},
+		{"letter", 'ї', false},
+		{"emoji", 0x1f41e, false},
+		{"the first tag character", 0xe0000, true},
+		{"the last of the plane 14 block", 0xe0fff, true},
+		{"after the plane 14 block", 0xe1000, false},
+		{"the largest rune", unicode.MaxRune, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.hidden, banktext.IsHidden(tc.r))
+		})
+	}
+}
+
 func TestLine(t *testing.T) {
 	for _, tc := range []struct{ name, s, want string }{
 		{"empty", "", ""},
