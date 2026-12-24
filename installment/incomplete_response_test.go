@@ -169,6 +169,10 @@ func TestGuaranteeLetterPDF_signedPDFIsReturnedAsIs(t *testing.T) {
 }
 
 func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
+	recordsWithoutID := []string{
+		`{}`, `{"store_order_id":""}`, `{"store_order_id":null}`, `{"order_id":"o"}`,
+		`{"total_sum":2500,"maskedCard":"BODY-MARK","iban":"BODY-MARK"}`,
+	}
 	required := map[string][]string{
 		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`},
 		"CreateQRCartWithResponse": {`{}`, `{"id":""}`, `{"id":null}`, `{"order_id":"o"}`},
@@ -178,6 +182,14 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 		"CheckPaid":                {`{}`, `{"fully_paid":null}`, `{"bank_can_return_money_to_card":true}`},
 		"ValidateClient":           {`{}`, `{"found":null}`, `{"message":"ok"}`},
 		"ValidateClientLegacy":     {`{}`, `{"found":null}`, `{"client":{"first_name":"BODY-MARK"}}`},
+		"OrderInfo":                recordsWithoutID,
+		"OrderData":                recordsWithoutID,
+		"DailyReport": {
+			`{}`, `{"orders":null}`, `{"message":"BODY-MARK"}`, `{"orders":[{}]}`, `{"orders":[null]}`,
+			`{"orders":[{"order_id":""}]}`, `{"orders":[{"order_id":null}]}`,
+			`{"orders":[{"invoice_number":"BODY-MARK","total_sum":100.5}]}`,
+			`{"orders":[{"order_id":"o"},{"odb_contract_number":"BODY-MARK"}]}`,
+		},
 	}
 	for _, c := range callsWithResponseBody() {
 		for _, body := range required[c.name] {
@@ -189,6 +201,51 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestRecordIDOfAnotherTypeIsAnError(t *testing.T) {
+	bodies := map[string][]string{
+		"OrderInfo": {`{"store_order_id":987654321}`, `{"store_order_id":["BODY-MARK"]}`, `["BODY-MARK"]`},
+		"OrderData": {`{"store_order_id":987654321}`, `{"store_order_id":["BODY-MARK"]}`, `["BODY-MARK"]`},
+		"DailyReport": {
+			`{"orders":"BODY-MARK"}`, `{"orders":{}}`, `{"orders":987654321}`, `{"orders":["BODY-MARK"]}`,
+			`{"orders":[{"order_id":987654321}]}`, `[]`,
+		},
+	}
+	for _, c := range callsWithResponseBody() {
+		for _, body := range bodies[c.name] {
+			t.Run(c.name+"/"+body, func(t *testing.T) {
+				got, err := c.call(clientReturning(t, c.status, body))
+				require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+				require.ErrorContains(t, err, "decode response")
+				assert.Empty(t, got)
+				assert.NotContains(t, err.Error(), "BODY-MARK")
+				assert.NotContains(t, err.Error(), "987654321")
+			})
+		}
+	}
+}
+
+// The text says what is missing, and for a report in which operation,
+// counting from 1.
+func TestRecordWithoutIDErrorText(t *testing.T) {
+	ctx := context.Background()
+	_, err := clientReturning(t, http.StatusOK, `{}`).OrderInfo(ctx, "o")
+	require.EqualError(t, err, "installment: incomplete response: no store_order_id")
+	_, err = clientReturning(t, http.StatusOK, `{}`).OrderData(ctx, "o")
+	require.EqualError(t, err, "installment: incomplete response: no store_order_id")
+	_, err = clientReturning(t, http.StatusOK, `{}`).DailyReport(ctx, "2026-05-13")
+	require.EqualError(t, err, "installment: incomplete response: no orders")
+	_, err = clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o"},{}]}`).DailyReport(ctx, "2026-05-13")
+	require.EqualError(t, err, "installment: incomplete response: operation 2: no order_id")
+}
+
+// An empty list is the report of a day without operations.
+func TestDailyReport_dayWithoutOperations(t *testing.T) {
+	orders, err := clientReturning(t, http.StatusOK, `{"orders":[]}`).DailyReport(context.Background(), "2026-05-13")
+	require.NoError(t, err)
+	assert.NotNil(t, orders)
+	assert.Empty(t, orders)
 }
 
 func TestResponseFlagOfAnotherTypeIsAnError(t *testing.T) {
@@ -243,7 +300,8 @@ func TestFlagsOfTheResponseAreKept(t *testing.T) {
 
 // The spec marks no response field as required, the ones the SDK already
 // checks included, so its silence decides nothing: checked are the fields the
-// order flow cannot go on without, and the flag a yes-or-no call is made for.
+// order flow cannot go on without, the flag a yes-or-no call is made for, and
+// the id that says which order a record is about.
 func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 	accepted := map[string]string{
 		"CreateOrder":              `{"order_id":"o"}`,
@@ -252,14 +310,14 @@ func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 		"ConfirmOrder":             `{"state":"SUCCESS"}`,
 		"RejectOrder":              `{"state":"FAIL"}`,
 		"ReturnOrder":              `{}`,
-		"OrderInfo":                `{}`,
-		"OrderData":                `{}`,
+		"OrderInfo":                `{"store_order_id":"s"}`,
+		"OrderData":                `{"store_order_id":"s"}`,
 		"CheckPaid":                `{"fully_paid":false}`,
 		"GuaranteeLetterData":      `{}`,
 		"GuaranteeLetterDataV2":    `{}`,
 		"ValidateClientLegacy":     `{"found":false}`,
 		"ValidateClient":           `{"found":false}`,
-		"DailyReport":              `{"orders":[]}`,
+		"DailyReport":              `{"orders":[{"order_id":"o"}]}`,
 	}
 	for _, c := range callsWithResponseBody() {
 		body, ok := accepted[c.name]

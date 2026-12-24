@@ -113,9 +113,11 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // does not decode, or has no order_id ([Client.CreateOrder]), no id
 // ([Client.CreateQRCartWithResponse]), no state ([Client.OrderState],
 // [Client.ConfirmOrder], [Client.RejectOrder]), no found
-// ([Client.ValidateClient], [Client.ValidateClientLegacy]) or no
-// fully_paid ([Client.CheckPaid]). The cause is wrapped too, so errors.Is
-// also matches, for example, [ErrResponseTooLarge] or [ErrInvalidMoney].
+// ([Client.ValidateClient], [Client.ValidateClientLegacy]), no
+// fully_paid ([Client.CheckPaid]), no store_order_id ([Client.OrderData],
+// [Client.OrderInfo]), or no orders or an operation without order_id
+// ([Client.DailyReport]). The cause is wrapped too, so errors.Is also
+// matches, for example, [ErrResponseTooLarge] or [ErrInvalidMoney].
 //
 // The status says the bank accepted the request, so this error does
 // not mean that nothing happened. Its absence does not mean that
