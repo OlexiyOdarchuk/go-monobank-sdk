@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 )
 
 // CreateOrder creates an installment order. It returns order_id; the
@@ -159,31 +160,40 @@ func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnRes
 //
 // Deprecated: use [Client.OrderData].
 func (c *Client) OrderInfo(ctx context.Context, orderID string) (*OrderShortInfo, error) {
+	return c.recordCall(ctx, "/api/order/info", orderID)
+}
+
+// recordCall is the shared body of the two endpoints that answer with an
+// [OrderShortInfo]. The spec requires no field of it, and an order from a
+// channel that a create request cannot name ([SourceMarketplace],
+// [SourceCheckout]) may have no store_order_id, so only an answer without
+// any known field is refused.
+func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderShortInfo, error) {
 	if orderID == "" {
 		return nil, ErrEmptyOrderID
 	}
 	var out OrderShortInfo
-	if err := c.doJSON(ctx, "/api/order/info",
+	if err := c.doJSON(ctx, path,
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if reflect.ValueOf(out).IsZero() {
+		return nil, fmt.Errorf("%w: no order fields", ErrIncompleteResponse)
+	}
+
 	return &out, nil
 }
 
 // OrderData returns detailed information about an order, including
-// the return list and the masked card.
+// the return list and the masked card. A response in which every
+// field of OrderShortInfo is missing or zero is [ErrIncompleteResponse],
+// here and in [Client.OrderInfo]. Any one of them may be missing and is
+// then zero, StoreOrderID included: a TotalSum of 0 can mean that the
+// response had none.
 //
 // POST /api/order/data  (200 → OrderShortInfo)
 func (c *Client) OrderData(ctx context.Context, orderID string) (*OrderShortInfo, error) {
-	if orderID == "" {
-		return nil, ErrEmptyOrderID
-	}
-	var out OrderShortInfo
-	if err := c.doJSON(ctx, "/api/order/data",
-		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return c.recordCall(ctx, "/api/order/data", orderID)
 }
 
 // CheckPaid reports whether the client has fully paid the order and
