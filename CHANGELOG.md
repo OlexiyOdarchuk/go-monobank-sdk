@@ -9,6 +9,20 @@
 
 ### Added
 
+- **`installment` перевіряє QR-кошик і товари за специфікацією до надсилання (#440).**
+  `CreateQRCartWithResponse` і `CreateQRCart` відхиляють `StoreOrderID`, що не є UUID із
+  дефісами (8-4-4-4-12 шістнадцяткових цифр у будь-якому регістрі; нульовий UUID теж
+  відхиляється), порожній або з самих пробілів `ResultCallback` і такий самий `QRID`
+  (раніше лише порожній рядок; `CancelQRCart` так само). Ці два методи й `CreateOrder`
+  відхиляють запит без товарів і товар, назва якого порожня, з самих пробілів або довша за
+  500 символів (у символах, не байтах). Запит не надсилається, помилка не повторює значення.
+  Нові експортовані імена: `ErrInvalidStoreOrderID`, `ErrEmptyResultCallback`,
+  `ErrEmptyProducts`, `ErrInvalidProductName`; для `QRID` лишається `ErrEmptyQRID`. Раніше
+  такі запити йшли до банку. Якщо виклик тепер відхиляється: для кожного кошика створюйте
+  новий UUID, наприклад `uuid.NewString()` з `github.com/google/uuid`, а власний номер
+  замовлення зберігайте поруч із ним у себе; передавайте адресу для callback, хоча б один
+  товар і назву до 500 символів. `StoreOrderID` у `CreateOrder` лишається довільним рядком.
+
 - **`personal.Client.SetWebHookWithFilter`: вебхук із фільтром для relay (#404).** Новий
   метод `SetWebHookWithFilter(ctx, uri, filter json.RawMessage) error` надсилає
   `{"webHookUrl": uri, "filter": filter}` на `POST /personal/webhook`, у тій формі, яку

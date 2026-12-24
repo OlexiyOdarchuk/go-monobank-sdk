@@ -231,7 +231,14 @@ wait between their own requests, because the bank allows one statement call a mi
   check the size (`corporate.ErrLogoTooLarge`) and then the type by the first bytes, which
   are the same in every PNG and every JPEG (`corporate.ErrLogoWrongType`, with a text that
   holds nothing of the logo). `Register` refuses an empty logo with the same error, as the
-  field is required; the proportions are left to the bank.
+  field is required; the proportions are left to the bank. A QR cart of `installment` is
+  checked against what its schema states: `store_order_id` is a UUID in the hyphenated form,
+  in either case and not nil (`ErrInvalidStoreOrderID`), and `qr_id` and `result_callback`
+  are not blank (`ErrEmptyQRID`, `ErrEmptyResultCallback`). The limits of `products` are the
+  same in the schema of an order, so `CreateOrder` shares them: at least one product
+  (`ErrEmptyProducts`), a name of 1 to 500 characters that is not blank
+  (`ErrInvalidProductName`), and the minimums of `count` and `sum` (`ErrBelowMinimum`). The
+  `store_order_id` of an order is free-form and goes to the bank as it is.
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
