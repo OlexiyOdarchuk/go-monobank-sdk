@@ -99,7 +99,12 @@ func TestCreateInvoice_amountByPaymentType(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			in := &acquiring.CreateInvoiceRequest{Amount: tc.amount, PaymentType: tc.paymentType}
+			// A verification needs a saved card, and the other types allow
+			// one, so that only the amount decides here.
+			in := &acquiring.CreateInvoiceRequest{
+				Amount: tc.amount, PaymentType: tc.paymentType,
+				SaveCardData: &acquiring.SaveCardData{SaveCard: true},
+			}
 
 			if !tc.sent {
 				cli := failIfSent(t, "/api/merchant/invoice/create")
@@ -129,19 +134,6 @@ func TestCreateInvoice_amountByPaymentType(t *testing.T) {
 			assert.Equal(t, string(tc.paymentType), sent.PaymentType)
 		})
 	}
-}
-
-// The SDK does not check SaveCardData for verification: the bank does,
-// and what it requires there is not the SDK's to decide.
-func TestCreateInvoice_verificationWithoutSaveCardDataSent(t *testing.T) {
-	cli, body := captureBody(t, "/api/merchant/invoice/create",
-		`{"invoiceId":"i1","pageUrl":"https://pay/x"}`)
-
-	_, err := cli.CreateInvoice(context.Background(), &acquiring.CreateInvoiceRequest{
-		PaymentType: acquiring.PaymentVerification,
-	})
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"amount":0,"paymentType":"verification"}`, *body)
 }
 
 // A zero Amount is valid on invoice/create: the docs require it for card

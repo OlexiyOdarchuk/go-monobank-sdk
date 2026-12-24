@@ -57,6 +57,7 @@ func TestPaymentDirect(t *testing.T) {
 		},
 		PaymentType:    PaymentDebit,
 		InitiationKind: InitClient,
+		RedirectURL:    "https://shop.example.com/result",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "i-99", out.InvoiceID)

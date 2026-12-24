@@ -114,10 +114,13 @@ type Adjustment struct {
 	Mode AdjustmentMode `json:"mode"`
 	// Value is read by Mode. For [AdjustmentValue] it is a whole number
 	// of kopiykas (300 is 3 UAH). For [AdjustmentPercent] it is a
-	// percentage with up to two decimals (10 or 10.5): the spec says
-	// extra digits are dropped, and the resulting amount is rounded to
-	// the nearest kopiyka. Keep to these forms: the SDK sends the
-	// number as given.
+	// percentage with up to two decimals (10 or 10.5), and the bank
+	// rounds the resulting amount to the nearest kopiyka. The least value
+	// is 0.01. Any other value is refused with [ErrInvalidDiscount] when
+	// the request is sent; round a computed one first, since 0.1+0.2 is
+	// 0.30000000000000004. The spec says the bank drops extra digits of a
+	// percentage; the SDK refuses them, so that a discount does not change
+	// without you knowing.
 	Value float64 `json:"value"`
 	// Tax is the list of tax rates used for fiscalization. The docs are
 	// ambiguous here: the spec gives discounts[].tax the type array and
@@ -176,10 +179,12 @@ type CancelItem struct {
 type MerchantPaymInfo struct {
 	Reference string `json:"reference,omitempty"`
 	// Destination is the payment purpose. The spec limits it to 280
-	// characters (maxLength).
+	// characters (maxLength); a longer one is refused with
+	// [ErrDestinationTooLong].
 	Destination string `json:"destination,omitempty"`
 	// Comment is the service information field. The spec limits it to
-	// 280 characters (maxLength).
+	// 280 characters (maxLength); a longer one is refused with
+	// [ErrCommentTooLong].
 	Comment        string       `json:"comment,omitempty"`
 	CustomerEmails []string     `json:"customerEmails,omitempty"`
 	Discounts      []Adjustment `json:"discounts,omitempty"`
@@ -189,8 +194,8 @@ type MerchantPaymInfo struct {
 	// the invoice status response has no metadata field. The docs type
 	// it only as "object" and say nothing about value types; this SDK
 	// models it as string→string, so send numbers and booleans in their
-	// string form. The spec sets maxItems to 10 on it, so send at most
-	// 10 entries.
+	// string form. The spec sets maxItems to 10 on it; more than 10
+	// entries are refused with [ErrTooManyMetadata].
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
@@ -199,10 +204,12 @@ type MerchantPaymInfo struct {
 //   - debit: capture immediately.
 //   - hold: authorize now, capture later via [Client.FinalizeInvoice].
 //     The hold lasts 9 days and is cancelled if not finalized by then.
-//     Invoice create documents hold as working only with ccy 980.
+//     Invoice create documents hold as working only with ccy 980, and
+//     the docs say a QR cash desk takes only debit. The SDK checks
+//     neither.
 //   - verification (invoice create only): checks the card without
-//     moving funds. Amount must be 0 and SaveCardData.SaveCard must be
-//     true.
+//     moving funds. Amount must be 0 ([ErrInvalidAmount]) and
+//     SaveCardData.SaveCard must be true ([ErrSaveCardRequired]).
 //
 // /payment-direct and /wallet/payment accept only debit and hold:
 // [Client.PaymentDirect] and [Client.WalletPayment] refuse verification
@@ -263,10 +270,14 @@ type CreateInvoiceRequest struct {
 	// Validity is the invoice lifetime in seconds; the default is 24
 	// hours. The maximum is 30 days: the spec says a longer value is
 	// cut to 30 days, not refused.
-	Validity        int64         `json:"validity,omitempty"`
-	PaymentType     PaymentType   `json:"paymentType,omitempty"`
-	QrID            string        `json:"qrId,omitempty"`
-	Code            string        `json:"code,omitempty"`
+	Validity    int64       `json:"validity,omitempty"`
+	PaymentType PaymentType `json:"paymentType,omitempty"`
+	// QrID puts the amount on a QR cash desk. The docs say such a desk
+	// takes only [PaymentDebit]; the SDK does not check that.
+	QrID string `json:"qrId,omitempty"`
+	Code string `json:"code,omitempty"`
+	// SaveCardData with SaveCard true is required for
+	// [PaymentVerification]; see [ErrSaveCardRequired].
 	SaveCardData    *SaveCardData `json:"saveCardData,omitempty"`
 	AgentFeePercent float64       `json:"agentFeePercent,omitempty"`
 	// TipsEmployeeID is described only in the older ReDoc spec
@@ -282,7 +293,8 @@ type CreateInvoiceRequest struct {
 	DisplayType DisplayType `json:"displayType,omitempty"`
 	// WithAppURL asks the API to also return AppURL — a universal link
 	// that opens the payment inside the monobank app. The docs say it
-	// is not supported for QR payments or verification payments.
+	// is not supported for QR payments or verification payments; the SDK
+	// does not check that.
 	WithAppURL bool `json:"withAppUrl,omitempty"`
 }
 
@@ -645,8 +657,8 @@ type PaymentDirectRequest struct {
 	PaymentType  PaymentType   `json:"paymentType,omitempty"`
 	SaveCardData *SaveCardData `json:"saveCardData,omitempty"`
 	// RedirectURL is where the client is sent after the payment. The
-	// docs make it required when InitiationKind is client; the SDK does
-	// not check that.
+	// docs make it required when InitiationKind is client; without it the
+	// SDK refuses such a payment with [ErrEmptyRedirectURL].
 	RedirectURL    string         `json:"redirectUrl,omitempty"`
 	InitiationKind InitiationKind `json:"initiationKind,omitempty"`
 }

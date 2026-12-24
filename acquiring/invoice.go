@@ -58,7 +58,22 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 // any amount other than zero for [PaymentVerification]. Each of these
 // returns [ErrInvalidAmount] and nothing is sent. A PaymentType this
 // SDK does not know is checked only for a negative Amount, since the
-// bank may add types. SaveCardData is not checked here.
+// bank may add types.
+//
+// The limits that the spec states are checked too, and the first fault
+// gives the error, after ErrInvalidAmount and ErrTestMode, in this order:
+//
+//   - [ErrSaveCardRequired]: a PaymentVerification without
+//     SaveCardData.SaveCard set to true;
+//   - [ErrDestinationTooLong] and [ErrCommentTooLong]: over 280 characters;
+//   - [ErrTooManyMetadata]: over 10 entries;
+//   - [ErrInvalidDiscount]: a Value that the spec does not allow, first in
+//     MerchantPaymInfo.Discounts, then in the basket lines.
+//
+// Three rules of the docs are not checked, since the bank may relax them:
+// PaymentHold works only with Currency 980 (UAH), a QR cash desk (QrID)
+// takes only PaymentDebit, and WithAppURL is not supported with QrID or
+// for PaymentVerification.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
@@ -68,6 +83,12 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 		return nil, err
 	}
 	if err := c.guardSplitLines("CreateInvoice", in.MerchantPaymInfo); err != nil {
+		return nil, err
+	}
+	if err := checkVerification(in.PaymentType, in.SaveCardData); err != nil {
+		return nil, err
+	}
+	if err := checkOrderData(in.MerchantPaymInfo); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
@@ -467,6 +488,12 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // negative Amount returns [ErrInvalidAmount] and nothing is sent.
 // PaymentType [PaymentVerification] returns [ErrInvalidPaymentType], also
 // without sending: the spec accepts debit and hold only.
+//
+// The limits that the spec states are checked after those three errors, and
+// the first fault gives the error, in this order: [ErrDestinationTooLong],
+// [ErrCommentTooLong], [ErrTooManyMetadata], [ErrInvalidDiscount], as for
+// [Client.CreateInvoice], and then [ErrEmptyRedirectURL], for
+// InitiationKind [InitClient] without a RedirectURL.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
 	if in == nil {
@@ -479,6 +506,12 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 		return nil, err
 	}
 	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
+		return nil, err
+	}
+	if err := checkOrderData(in.MerchantPaymInfo); err != nil {
+		return nil, err
+	}
+	if err := checkRedirectURL(in.InitiationKind, in.RedirectURL); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)

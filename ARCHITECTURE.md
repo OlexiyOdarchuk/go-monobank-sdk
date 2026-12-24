@@ -219,7 +219,7 @@ wait between their own requests, because the bank allows one statement call a mi
   have their own `APIError` types.
 - A request that is refused before it is built returns a sentinel of the package that
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
-  never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
+  never the value (older errors of `acquiring` are an exception, see below). A statement call with an empty account id is `personal.ErrEmptyID` or
   `corporate.ErrEmptyID`, and the text ends with `: accountID`; the range helpers refuse it
   before they look at the range. `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest`
@@ -242,6 +242,18 @@ wait between their own requests, because the bank allows one statement call a mi
   `store_order_id` of an order is free-form and goes to the bank as it is.
   Refusing the nil UUID and text of whitespace only is the SDK's own rule. The checks run in
   a fixed order, which the godoc states, and the first fault gives the error.
+  `acquiring` does the same with the limits its spec states, after its older checks
+  (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and
+  `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more than 10
+  `Metadata` entries, and a discount `Value` that is under 0.01, has more than two decimals
+  or, for `VALUE`, is not whole; a verification invoice has to save the card, and a
+  payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
+  are counted in the shortest text that reads back as the same number, which is what
+  `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
+  no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
+  The errors of these checks never hold a value. The older ones of `acquiring` do:
+  `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused value, and the basket
+  errors the item's name and numbers.
 - `openbanking` checks five forms of the spec before sending and returns
   `openbanking.ErrInvalidRequest`: the amount pattern as written, with no trimming of
   zeros, and an amount above zero, as the pattern is shared with balances; `[A-Z]{3}` for
