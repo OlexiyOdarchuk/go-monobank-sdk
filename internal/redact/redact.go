@@ -113,13 +113,19 @@ func IBAN(iban string) string {
 
 // PAN keeps the last four digits of a card number. PCI DSS allows the
 // first six too, but they only name the issuer, and the SDK's other card
-// masks show the last four.
+// masks show the last four. A value with a non-ASCII character is no
+// card number and is hidden, so a character is never cut in half.
 func PAN(pan string) string {
 	if pan == "" {
 		return ""
 	}
 	if len(pan) < 13 {
 		return Mask
+	}
+	for i := range len(pan) {
+		if pan[i] >= utf8.RuneSelf {
+			return Mask
+		}
 	}
 
 	return Mask + pan[len(pan)-4:]

@@ -810,7 +810,10 @@ What the mask does not do:
 
 - `json.Marshal` of a DTO is not masked: JSON is the wire format. So
   `slog.NewJSONHandler` masks a value passed to slog directly, but not a
-  DTO nested in a struct of your own. Pass the DTO itself to slog.
+  DTO in a struct of your own, a slice or a map, such as the slice a
+  client method returns (`Statement`, `Wallet` in `acquiring`). Pass the
+  DTO itself to slog, and log the elements one by one or only their
+  number.
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
   and keys so that they do not show there either.

@@ -146,8 +146,8 @@ func (r CreateInvoiceRequest) LogValue() slog.Value {
 // [CreateInvoiceRequest.LogValue] gives slog.
 func (r CreateInvoiceRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
-// LogValue implements [slog.LogValuer]. The links open the payment,
-// so they keep their origin only.
+// LogValue implements [slog.LogValuer]. The links carry payment
+// ids, so they keep their origin only.
 func (r CreateInvoiceResponse) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("invoiceId", r.InvoiceID),

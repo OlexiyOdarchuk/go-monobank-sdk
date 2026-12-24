@@ -96,6 +96,8 @@ func TestMasks(t *testing.T) {
 		{"iban short", redact.IBAN("UA12"), "***"},
 		{"pan", redact.PAN("4111111111111111"), "***1111"},
 		{"pan empty", redact.PAN(""), ""},
+		{"pan not ascii", redact.PAN("4242424242424€42"), "***"},
+		{"pan not ascii at the start", redact.PAN("€4242424242424242"), "***"},
 		{"pan 12", redact.PAN("411111111111"), "***"},
 		{"pan 13", redact.PAN("4111111111111"), "***1111"},
 		{"pan short", redact.PAN("411111"), "***"},

@@ -188,6 +188,15 @@ func maskCases() []maskCase {
 			Amount: 4200, Currency: currency.UAH, MerchantPaymInfo: &acquiring.SyncMerchantPaymInfo{Reference: "MARKreference"},
 			ApplePay: &acquiring.ApplePayPayload{Token: "MARK111111111111", EciIndicator: "05"},
 		}, "{amount:4200 ccy:UAH merchantPaymInfoSet:true applePay:{token:*** exp: eciIndicator:05 cryptogram:}}"},
+		{acquiring.SyncPaymentRequest{
+			Amount: 4200, Currency: currency.UAH,
+			CardData: &acquiring.SyncCardData{PAN: "4111111111111111", Type: acquiring.FPAN, Exp: "MARKexp", EciIndicator: "05"},
+		}, "{amount:4200 ccy:UAH merchantPaymInfoSet:false cardData:{pan:***1111 type:FPAN exp:*** cvv: eciIndicator:05 " +
+			"cavv: tavv: dsTranId: tReqID: mit: sst:0 tid:}}"},
+		{acquiring.SyncPaymentRequest{
+			Amount: 4200, Currency: currency.UAH,
+			GooglePay: &acquiring.GooglePayPayload{Token: "MARK111111111111", EciIndicator: "05"},
+		}, "{amount:4200 ccy:UAH merchantPaymInfoSet:false googlePay:{token:*** exp: eciIndicator:05 cryptogram:}}"},
 		{acquiring.WalletPaymentRequest{
 			CardToken: "MARKtoken", Amount: 4200, Currency: currency.UAH, RedirectURL: "https://ok.example/MARKredirect",
 			WebHookURL: markURL + "hook", InitiationKind: acquiring.InitMerchant, MerchantPaymInfo: &order,
@@ -306,7 +315,8 @@ func TestNestedMaskedView(t *testing.T) {
 }
 
 // A zero value shows no mask and no flag, so a missing field differs
-// from a hidden one. A nil pointer prints without a panic.
+// from a hidden one. fmt prints a nil pointer as <nil>;
+// slog recovers the panic of a value method called on it.
 func TestMaskedViewOfZeroAndNil(t *testing.T) {
 	for _, tc := range maskCases() {
 		zero := reflect.Zero(reflect.TypeOf(tc.v)).Interface()
