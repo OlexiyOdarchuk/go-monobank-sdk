@@ -50,16 +50,29 @@ type bankStep struct {
 }
 
 type bankCall struct {
-	method string
-	url    string
-	accept string
-	at     time.Time
+	method      string
+	url         string
+	accept      string
+	contentType string
+	// body is what the request carried when it reached the transport. A
+	// request that reused a body already read would show an empty one.
+	body string
+	at   time.Time
 }
 
 func (s *scriptedBank) RoundTrip(r *http.Request) (*http.Response, error) {
+	// Read and close the request body as a real transport does.
+	var sent []byte
+	if r.Body != nil {
+		sent, _ = io.ReadAll(r.Body)
+		_ = r.Body.Close()
+	}
 	s.mu.Lock()
 	step := s.steps[min(len(s.calls), len(s.steps)-1)]
-	s.calls = append(s.calls, bankCall{r.Method, r.URL.String(), r.Header.Get("Accept"), time.Now()})
+	s.calls = append(s.calls, bankCall{
+		method: r.Method, url: r.URL.String(), accept: r.Header.Get("Accept"),
+		contentType: r.Header.Get("Content-Type"), body: string(sent), at: time.Now(),
+	})
 	before := s.before
 	s.mu.Unlock()
 	if before != nil {
@@ -583,23 +596,6 @@ func TestRetry_transportFailureIsNotRetried(t *testing.T) {
 	})
 }
 
-// Only the GET of the package retries. ByShortID is a POST that the bank
-// does not document, and is sent once.
-func TestRetry_byShortIDIsSentOnce(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{status: 503}, {status: 200}}}
-		c := clientOver(t, s, jar.WithRetry(5, 0, 0))
-
-		_, err := c.ByShortID(t.Context(), "shortXY")
-
-		var apiErr *jar.APIError
-		require.ErrorAs(t, err, &apiErr)
-		assert.Equal(t, 503, apiErr.StatusCode)
-		require.Equal(t, 1, s.count())
-		assert.Equal(t, http.MethodPost, s.calls[0].method)
-	})
-}
-
 // The answer's status is what decides, not whether its body arrived whole:
 // a 429 or 5xx whose body breaks off is still retried, and still the bank's
 // answer when the attempts run out. Only a 200 needs its body.
@@ -809,6 +805,72 @@ func TestRetry_contextEndedDuringAttempt(t *testing.T) {
 					require.ErrorAs(t, err, &apiErr)
 					assert.Equal(t, 503, apiErr.StatusCode)
 					assert.Equal(t, 1, s.count())
+				})
+			})
+		}
+	}
+}
+
+// hangingBank is a transport that never answers: a request waits until its
+// context ends, as one does on a connection that has gone quiet.
+type hangingBank struct{ calls atomic.Int32 }
+
+func (h *hangingBank) RoundTrip(r *http.Request) (*http.Response, error) {
+	h.calls.Add(1)
+	<-r.Context().Done()
+
+	return nil, r.Context().Err()
+}
+
+// The request carries the caller's context, so a context that ends while
+// the request is in flight ends the call at once, with its own error and
+// without another attempt. The client's own timeout is 15 s, far past the
+// 2 s of the context, so a request that ignored the context would show in
+// the time taken.
+func TestRetry_contextEndsWhileRequestIsInFlight(t *testing.T) {
+	calls := map[string]func(context.Context, *jar.Client) error{
+		"ByLongID": func(ctx context.Context, c *jar.Client) error {
+			_, err := c.ByLongID(ctx, "abc123")
+
+			return err
+		},
+		"ByShortID": func(ctx context.Context, c *jar.Client) error {
+			_, err := c.ByShortID(ctx, "shortXY")
+
+			return err
+		},
+	}
+	for callName, call := range calls {
+		for name, tc := range map[string]struct {
+			cancel bool
+			want   error
+			not    error
+		}{
+			"cancelled": {cancel: true, want: context.Canceled, not: context.DeadlineExceeded},
+			"timed out": {want: context.DeadlineExceeded, not: context.Canceled},
+		} {
+			t.Run(callName+", "+name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					h := &hangingBank{}
+					c, err := jar.New(jar.WithHTTPClient(&http.Client{Transport: h, Timeout: 15 * time.Second}))
+					require.NoError(t, err)
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					if tc.cancel {
+						time.AfterFunc(2*time.Second, cancel)
+					} else {
+						var stop context.CancelFunc
+						ctx, stop = context.WithTimeout(ctx, 2*time.Second)
+						defer stop()
+					}
+					start := time.Now()
+
+					err = call(ctx, c)
+
+					require.ErrorIs(t, err, tc.want)
+					require.NotErrorIs(t, err, tc.not)
+					assert.EqualValues(t, 1, h.calls.Load())
+					assert.Equal(t, 2*time.Second, time.Since(start))
 				})
 			})
 		}

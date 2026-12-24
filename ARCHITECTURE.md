@@ -126,13 +126,16 @@ it goes through `noretry.Guard`, marked or not, which leaves the
 request on the wire as it is and stops a second HTTP/2 attempt through
 `net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
 caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
-clients of `jar` and `webhook/relay` are outside this rule.
+clients of `webhook/relay` and `jar` are outside this rule. In `jar` the one `POST`,
+`ByShortID`, is treated as a read, so it is a safe request and is repeated on purpose (see
+below).
 
-`jar` retries its one `GET`, `ByLongID`, by default, on 429 and 5xx, with the numbers and
-rules above: 3 attempts, 500 ms base, 30 s at most, a longer `Retry-After` ends the call at
-once, a pause that would reach the context's deadline is not begun, and an error that ends
-a wait wraps the reason and the last answer. `jar.WithRetry` has the meaning and arguments
-of `monobank.WithRetry`, and `WithRetry(1, 0, 0)` turns retries off. The loop is a private
+`jar` retries both of its lookups, `ByLongID` (a `GET`) and `ByShortID` (a `POST`), by
+default, on 429 and 5xx, with the numbers and rules above: 3 attempts, 500 ms base, 30 s at
+most, a longer `Retry-After` ends the call at once, a pause that would reach the context's
+deadline is not begun, and an error that ends a wait wraps the reason and the last answer.
+`jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`, and
+`WithRetry(1, 0, 0)` turns retries off. The loop is a private
 copy in `jar/retry.go`: the root's is unexported, and `jar` does not import the root
 package, so sharing it would take a new exported name or an import that undoes the point of
 a separate client. The two are kept alike by hand; they share only `internal/retrywait`.
@@ -141,10 +144,13 @@ The copy leaves out what `jar` has no use for: a limiter, corp-api's
 `RetryAfter`). The retry goes by the HTTP status only: a 200 with `errCode` `TMR` is an
 answer and is returned as it is, as are a 404 and a transport failure. Only a 200 needs its
 body whole: for another status a body that breaks off does not hide the status, so a 503 with
-one is still retried, as in the root client. `ByShortID` is a
-`POST` with no idempotency key and is sent once; `PayLink` sends nothing. What a caller
-gets after the last attempt has the shape it had without retries: the `*APIError`, with
-`ErrRateLimited` wrapped around it for a 429.
+one is still retried, as in the root client. `ByShortID` is a `POST` with no idempotency
+key. The bank does not document that endpoint, and as far as the SDK has seen it only looks
+a jar up, so the SDK treats it as a read and the rule that only keyed `POST`s retry does not
+apply to it: it goes through the same loop, with the request and its body reader built anew for each
+attempt, and it may be sent more than once. `PayLink` sends nothing. What a
+caller gets after the last attempt has the shape it had without retries: the `*APIError`,
+with `ErrRateLimited` wrapped around it for a 429.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
