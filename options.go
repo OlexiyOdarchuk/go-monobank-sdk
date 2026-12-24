@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
@@ -376,22 +377,36 @@ func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 //	    monobank.WithUserAgent("acme-receipts/2.1.0 "+monobank.UserAgent()),
 //	)
 //
-// An empty string is ignored (the SDK default is kept). No other value is
-// checked here: with one of spaces only the header is sent empty, and with
-// a line break or another ASCII control character but a tab net/http
-// refuses every request, so each call returns its error.
+// A value that is empty or only whitespace is ignored: the header stays as
+// it was, by default [UserAgent]. A value with a line break or another ASCII
+// control character but a tab, "\n" alone included, cannot be sent. [New]
+// returns no error, so every call of the client returns
+// [ErrInvalidUserAgent] instead, before anything is sent and without the
+// value in the text, also for a request that has a User-Agent of its own.
+// Any other value is sent as given, a tab and Ukrainian letters inside it
+// too. Of several WithUserAgent the last one that is not ignored counts.
+//
+// The bank sees and may keep the value, so it must not hold a token, another
+// secret or personal data.
 //
 // It applies to the clients built on [Client]. Those of the jar and
 // installment packages have their own option, WithUserAgentPrefix, which
 // puts the application's part in front of [UserAgent] and checks it in New.
 func WithUserAgent(ua string) Option {
 	return func(c *Client) {
-		if ua == "" {
-			return
+		switch {
+		// Before the blank check, which would take "\n" for an empty value.
+		case strings.ContainsFunc(ua, notInHeader):
+			c.userAgentErr = fmt.Errorf("%w: it has a line break or an ASCII control character other than a tab",
+				ErrInvalidUserAgent)
+		case strings.TrimSpace(ua) != "":
+			c.userAgent, c.userAgentErr = ua, nil
 		}
-		c.userAgent = ua
 	}
 }
+
+// notInHeader reports whether net/http refuses a header value with r in it.
+func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 
 // WithUnsafeRetries enables automatic retries for POST/PATCH without
 // an Idempotency-Key header. By default such methods are not retried,

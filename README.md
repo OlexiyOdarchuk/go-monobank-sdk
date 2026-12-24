@@ -716,7 +716,9 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   SDK-частину і додати свій префікс. У `jar` та `installment` власні опції:
   `jar.WithUserAgentPrefix("acme/1.2.3")` і `installment.WithUserAgentPrefix("acme/1.2.3")`
   додають частину застосунку перед SDK-частиною. Не вказуй там секретів чи персональних
-  даних: значення бачить банк.
+  даних: значення бачить банк. Порожнє значення чи з самих пробілів `WithUserAgent` ігнорує, а з
+  переносом рядка чи іншим керівним символом ASCII, крім табуляції, кожен виклик повертає
+  `monobank.ErrInvalidUserAgent`, нічого не надсилаючи.
 - `Client.Close() error` — реалізує `io.Closer`; зупиняє sweeper
   фоновим `KeyedLimiter`. Безпечно викликати на клієнті без лімітера.
 
@@ -909,7 +911,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 Інші локальні sentinel-помилки, які варто знати:
 
-- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
+- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`

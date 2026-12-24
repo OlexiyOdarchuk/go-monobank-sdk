@@ -64,8 +64,11 @@ Every request to the bank carries the SDK's `User-Agent`,
 `go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from
 other clients. The value has one source, `internal/useragent`: the shared client sets it in
 `Client.Do`, `installment` and `jar` in each request they build. `monobank.WithUserAgent`
-replaces the whole value and ignores an empty one, and a `User-Agent` already on the request
-wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application's part in
+replaces the whole value and ignores an empty or blank one, and a `User-Agent` already on the
+request wins. `monobank.New` returns no error, so a value `net/http` would refuse (a line break,
+an ASCII control character but a tab) is kept as an error that `Client.Do` returns first
+(`monobank.ErrInvalidUserAgent`, without the value): the call is reported as not sent (see
+`internal/notsent`). `WithUserAgentPrefix` of `installment` and `jar` only puts the application's part in
 front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
 or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
 Those two take no request from the caller, so there the `Transport` of the caller's

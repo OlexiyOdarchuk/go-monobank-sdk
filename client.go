@@ -50,6 +50,11 @@ var (
 	// expected status was longer than the limit set by
 	// [WithMaxResponseSize].
 	ErrResponseTooLarge = errors.New("monobank: response body too large")
+	// ErrInvalidUserAgent is returned by every call of a client whose
+	// [WithUserAgent] was given a value that a header cannot carry: one with
+	// a line break or an ASCII control character other than a tab. Nothing
+	// is sent, and the error text does not repeat the value.
+	ErrInvalidUserAgent = errors.New("monobank: invalid User-Agent")
 )
 
 // Sentinel errors for the common HTTP statuses. [APIError.Is]
@@ -277,6 +282,10 @@ type Client struct {
 	statementPacing    time.Duration
 	statementPacingSet bool
 	userAgent          string
+	// userAgentErr is set while the last value given to [WithUserAgent]
+	// cannot be sent; every [Client.Do] returns it. It is apart from optErr
+	// so that a later option can replace the value.
+	userAgentErr error
 
 	// unsafeRetries allows retrying POST/PATCH without an
 	// Idempotency-Key. Default is false: methods that are not provably
@@ -492,6 +501,9 @@ type progress struct {
 func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
 	if c.optErr != nil {
 		return c.optErr
+	}
+	if c.userAgentErr != nil {
+		return c.userAgentErr
 	}
 	if req == nil {
 		return ErrEmptyRequest

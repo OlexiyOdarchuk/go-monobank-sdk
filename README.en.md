@@ -733,7 +733,10 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   their own: `jar.WithUserAgentPrefix("acme/1.2.3")` and
   `installment.WithUserAgentPrefix("acme/1.2.3")` put your
   application's part in front of the SDK part. Keep secrets and
-  personal data out of it: the bank sees the value.
+  personal data out of it: the bank sees the value. `WithUserAgent`
+  ignores an empty or whitespace-only value; with a line break or
+  another ASCII control character but a tab in it, every call returns
+  `monobank.ErrInvalidUserAgent` and sends nothing.
 - `Client.Close() error` — implements `io.Closer`; stops the
   background sweeper of a `KeyedLimiter`. Safe to call on a client
   without a limiter.
@@ -927,7 +930,7 @@ security telemetry can tell "malformed" from "forgery attempt".
 
 Other useful sentinel errors:
 
-- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
+- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
