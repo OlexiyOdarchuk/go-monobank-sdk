@@ -220,12 +220,16 @@ wait between their own requests, because the bank allows one statement call a mi
   `corporate.ErrEmptyID`, and the text ends with `: accountID`; the range helpers refuse it
   before they look at the range. `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest`
-  and `ErrLogoTooLarge`; an empty `Logo` is omitted from the body, so it does not count as a
+  and the two logo errors; an empty `Logo` is omitted from the body, so it does not count as a
   field. `Permissions` is the full desired set and by the spec removed permissions stop at
   once, so an empty value would remove every permission; the SDK refuses it so that this
   cannot happen by accident. The spec gives the update's email and phone no format, so they
-  are left to the bank. It does give the logo's format and proportions (PNG or JPEG, up to
-  100 KB, square within 5 px); the SDK checks only the size.
+  are left to the bank. It does give the logo's type, size and proportions (PNG or JPEG, up
+  to 200 KB in `Register` and 100 KB in `UpdateCompany`, square within 5 px). Both calls
+  check the size (`corporate.ErrLogoTooLarge`) and then the type by the first bytes, which
+  are the same in every PNG and every JPEG (`corporate.ErrLogoWrongType`, with a text that
+  holds nothing of the logo). `Register` refuses an empty logo with the same error, as the
+  field is required; the proportions are left to the bank.
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every

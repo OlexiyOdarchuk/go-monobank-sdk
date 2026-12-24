@@ -89,9 +89,9 @@ var ErrRegistrationFailed = errors.New("corporate: registration not saved: an ap
 // (width and height differ by at most 5 px). It does not say whether
 // KB is 1000 or 1024 bytes, or whether the base64 text counts; the SDK
 // takes the more permissive reading, so that it does not refuse a logo
-// the bank would accept. Only the size is checked here: format and
-// proportions are left to the bank. (The limit for changing the logo
-// later is [MaxUpdateLogoBytes].)
+// the bank would accept. The SDK checks the size and the type (see
+// [ErrLogoWrongType]); the proportions are left to the bank. (The limit
+// for changing the logo later is [MaxUpdateLogoBytes].)
 const MaxRegistrationLogoBytes = 200 << 10
 
 // MaxUpdateLogoBytes is the largest [UpdateCompanyRequest].Logo the SDK
@@ -99,7 +99,8 @@ const MaxRegistrationLogoBytes = 200 << 10
 // PNG or a JPEG of up to 100 KB that is square (width and height
 // differ by at most 5 px) and, as for [MaxRegistrationLogoBytes], does
 // not say whether KB is 1000 or 1024 bytes; the SDK takes the more
-// permissive reading. Only the size is checked here.
+// permissive reading. The SDK checks the size and the type (see
+// [ErrLogoWrongType]); the proportions are left to the bank.
 const MaxUpdateLogoBytes = 100 << 10
 
 // ErrLogoTooLarge is returned from [Client.Register] when
@@ -107,6 +108,14 @@ const MaxUpdateLogoBytes = 100 << 10
 // [Client.UpdateCompany] when UpdateCompanyRequest.Logo exceeds
 // [MaxUpdateLogoBytes]. Nothing is sent in either case.
 var ErrLogoTooLarge = errors.New("corporate: logo exceeds the size limit")
+
+// ErrLogoWrongType is returned from [Client.Register] and
+// [Client.UpdateCompany] when Logo does not start with the bytes that open
+// every PNG or JPEG file, the two formats the spec takes. Nothing is sent. The
+// usual cause is a base64 text or a data: URL in place of the bytes of the
+// image file: the SDK encodes the bytes itself. An empty logo is refused by
+// Register, where the logo is required, but in an update it means "not set".
+var ErrLogoWrongType = errors.New("corporate: logo is not a PNG or JPEG image")
 
 // ErrInvalidRegistration is returned from [Client.Register] when a field of
 // the request is outside the limits of the published spec: name, description
@@ -177,14 +186,35 @@ func checkLogoSize(size, limit int) error {
 	return nil
 }
 
+// The bytes that open every PNG file (its signature) and every JPEG file (the
+// SOI marker and the first byte of the marker after it).
+const (
+	pngSignature = "\x89PNG\r\n\x1a\n"
+	jpegStart    = "\xff\xd8\xff"
+)
+
+// checkLogoType returns [ErrLogoWrongType] when logo does not start as a PNG or
+// a JPEG. The rest of the image is not read: whether it is whole and square is
+// for the bank to say.
+func checkLogoType(logo []byte) error {
+	if bytes.HasPrefix(logo, []byte(pngSignature)) || bytes.HasPrefix(logo, []byte(jpegStart)) {
+		return nil
+	}
+
+	return ErrLogoWrongType
+}
+
 // RegistrationRequest is the body of POST /personal/auth/registration:
 // the initial application for corporate-API approval. All fields are
 // required.
 //
 // Pubkey is a PEM-encoded secp256k1 public key (encoding/json
 // automatically base64-encodes []byte for the wire format). Logo is
-// the raw bytes of the company logo image, also base64-encoded: a
-// square PNG or JPEG, at most [MaxRegistrationLogoBytes].
+// the raw bytes of the company logo image, as in the image file, also
+// base64-encoded by encoding/json: a square PNG or JPEG, at most
+// [MaxRegistrationLogoBytes]. [Client.Register] checks the size
+// ([ErrLogoTooLarge]) and the first bytes ([ErrLogoWrongType]); that the
+// image is square is left to the bank.
 //
 // The spec also sets these limits, and per the spec the bank answers 400 to
 // a request outside them. [Client.Register] checks the first four below
@@ -256,8 +286,9 @@ type RegistrationStatusResponse struct {
 // [ErrRegistrationFailed] for it, never a response.
 //
 // A nil request is [ErrNilRequest], a logo over [MaxRegistrationLogoBytes] is
-// [ErrLogoTooLarge], and then a name, description, contactPerson or phone
-// outside the limits listed at [RegistrationRequest] is
+// [ErrLogoTooLarge], an empty logo or one that does not start as a PNG or a
+// JPEG is [ErrLogoWrongType], and then a name, description, contactPerson or
+// phone outside the limits listed at [RegistrationRequest] is
 // [ErrInvalidRegistration], in that order; in each case nothing is sent.
 // The key and the email are not checked, see [RegistrationRequest].
 //
@@ -272,6 +303,9 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 		return nil, ErrNilRequest
 	}
 	if err := checkLogoSize(len(in.Logo), MaxRegistrationLogoBytes); err != nil {
+		return nil, err
+	}
+	if err := checkLogoType(in.Logo); err != nil {
 		return nil, err
 	}
 	if err := checkRegistrationRequest(in); err != nil {

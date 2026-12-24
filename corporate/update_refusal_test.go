@@ -40,7 +40,7 @@ func TestUpdateCompany_refused(t *testing.T) {
 		"blank permissions":             {UpdateCompanyRequest{Permissions: &blank}, perms},
 		"empty permissions, email":      {UpdateCompanyRequest{Permissions: &empty, Email: &email}, perms},
 		"empty permissions, removeLogo": {UpdateCompanyRequest{Permissions: &empty, RemoveLogo: true}, perms},
-		"empty permissions, logo":       {UpdateCompanyRequest{Permissions: &empty, Logo: []byte("png")}, perms},
+		"empty permissions, logo":       {UpdateCompanyRequest{Permissions: &empty, Logo: testPNG()}, perms},
 		"blank permissions, set email":  {UpdateCompanyRequest{Permissions: &blank, Email: &set}, perms},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -54,7 +54,8 @@ func TestUpdateCompany_refused(t *testing.T) {
 	}
 }
 
-// The order of the checks: nil, then the logo size, then the rest, as in
+// The order of the checks: nil, then the logo (its size, then its
+// type, see TestLogoType_orderOfChecks), then the rest, as in
 // Register.
 func TestUpdateCompany_refusalOrder(t *testing.T) {
 	c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
@@ -67,7 +68,7 @@ func TestUpdateCompany_refusalOrder(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrInvalidCompanyUpdate)
 
 	_, err = c.UpdateCompany(context.Background(), &UpdateCompanyRequest{
-		Logo: make([]byte, MaxUpdateLogoBytes+1), Permissions: &empty,
+		Logo: logoOfSize(MaxUpdateLogoBytes + 1), Permissions: &empty,
 	})
 	require.ErrorIs(t, err, ErrLogoTooLarge)
 	assert.NotErrorIs(t, err, ErrInvalidCompanyUpdate)
@@ -100,7 +101,7 @@ func TestUpdateCompany_everyFieldCombination(t *testing.T) {
 			in.Phone, want["phone"] = &phone, phone
 		}
 		if mask&4 != 0 {
-			in.Logo, want["logo"] = []byte("png"), "cG5n"
+			in.Logo, want["logo"] = testPNG(), testPNGBase64
 		}
 		if mask&8 != 0 {
 			in.RemoveLogo, want["removeLogo"] = true, true
