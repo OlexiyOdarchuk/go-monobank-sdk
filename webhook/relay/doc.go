@@ -224,10 +224,12 @@
 // the year 9999. Every answer of the handler carries [ProtocolHeader]; an
 // error is the bank's {"errCode", "errText"}. The errText for an unknown
 // field of a body or a filter quotes the field's name as a JSON string,
-// cut to 64 characters. A path with a malformed percent escape (such as
-// /relay/v1/%zz) does not reach the handler: [net/http.Server] refuses it
-// itself, over HTTP/1.1 with 400 in plain text without [ProtocolHeader],
-// over HTTP/2 by resetting the stream.
+// cut to 64 characters, with DEL and the C1 controls (U+0080 to U+009F)
+// written as \u007f, \u0080 ... \u009f too, so the text is unambiguous and on
+// one line. A path with a malformed percent escape (such as /relay/v1/%zz)
+// does not reach the handler: [net/http.Server] refuses it itself, over
+// HTTP/1.1 with 400 in plain text without [ProtocolHeader], over HTTP/2 by
+// resetting the stream.
 //
 // Successful answers:
 //

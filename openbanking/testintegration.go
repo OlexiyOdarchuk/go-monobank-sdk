@@ -132,8 +132,11 @@ func (c *Client) RequestTestCertificate(
 // by the very CSR that was submitted, so keep that string around;
 // there is no application id. An unknown CSR comes back as HTTP 404
 // (errors.Is against [monobank.ErrNotFound]).
+//
+// A CSR that is empty or only whitespace is [ErrEmptyID], nothing sent.
+// That whitespace counts as empty is the SDK's own rule.
 func (c *Client) TestCertificateStatus(ctx context.Context, csrPEM string) (*CertificateStatusResponse, error) {
-	if csrPEM == "" {
+	if isBlank(csrPEM) {
 		return nil, ErrEmptyID
 	}
 	body, err := json.Marshal(struct {

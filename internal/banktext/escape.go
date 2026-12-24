@@ -22,16 +22,19 @@ func Line(s string) string {
 
 // Escape returns s as valid UTF-8 on one line, with every character that
 // is not drawn as itself written out: control characters, the line and
-// paragraph separators, and the characters Unicode lists as
+// paragraph separators, the characters Unicode lists as
 // Default_Ignorable_Code_Point (zero-width characters, bidirectional
-// controls, variation selectors and others). They become \n, \r, \t or
+// controls, variation selectors and others), and the interlinear
+// annotation characters U+FFF9 to U+FFFB, which that property leaves out
+// although they are not drawn either. They become \n, \r, \t or
 // the code point in hexadecimal, as in \u{202e}. A backslash becomes \\,
 // so that an escape differs from the same characters in s. A byte that is
 // not UTF-8 becomes U+FFFD. Everything else, letters of any alphabet
 // included, stays as it is.
 //
-// The set and the form are those of monobank-rs, so that both SDKs print
-// the same text.
+// The set and the form are agreed with monobank-rs, so that both SDKs print
+// the same text (the Rust SDK adds U+FFF9 to U+FFFB and the ellipsis of
+// [Line] in monobank-rs#362).
 func Escape(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -45,7 +48,8 @@ func Escape(s string) string {
 			b.WriteString(`\r`)
 		case r == '\t':
 			b.WriteString(`\t`)
-		case unicode.IsControl(r), r == '\u2028', r == '\u2029', isDefaultIgnorable(r):
+		case unicode.IsControl(r), r == '\u2028', r == '\u2029', isDefaultIgnorable(r),
+			'\ufff9' <= r && r <= '\ufffb':
 			b.WriteString(`\u{` + strconv.FormatInt(int64(r), 16) + `}`)
 		default:
 			b.WriteRune(r)

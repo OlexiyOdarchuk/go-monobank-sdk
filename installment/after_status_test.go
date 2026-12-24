@@ -78,7 +78,7 @@ func TestFailureAfterExpectedStatusIsIncompleteResponse(t *testing.T) {
 		{
 			name: "ReturnOrder",
 			call: func(c *installment.Client) error {
-				return errOf(c.ReturnOrder(ctx, &installment.ReturnRequest{OrderID: "o", Sum: installment.NewMoney(1, 0)}))
+				return errOf(c.ReturnOrder(ctx, &installment.ReturnRequest{OrderID: "o", StoreReturnID: "RET-1", Sum: installment.NewMoney(1, 0)}))
 			},
 			truncated: `{"status":"O`,
 			wrongType: `{"status":5}`,
