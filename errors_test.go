@@ -2,9 +2,13 @@ package monobank
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -134,6 +138,85 @@ func TestParseErrorBody_errCode(t *testing.T) {
 			assert.Equal(t, tc.wantCode, got.ErrorCode, "code")
 		})
 	}
+}
+
+// The code is cut to its first 512 characters, as in monobank-rs. The
+// limit counts characters, not bytes, and never splits one.
+func TestParseErrorBody_codeLength(t *testing.T) {
+	quoted := func(s string) string { return `"` + s + `"` }
+	tests := []struct {
+		name, value, want string
+	}{
+		{"511", quoted(strings.Repeat("a", 511)), strings.Repeat("a", 511)},
+		{"512", quoted(strings.Repeat("a", 512)), strings.Repeat("a", 512)},
+		{"513", quoted(strings.Repeat("a", 512) + "b"), strings.Repeat("a", 512)},
+		{"512 of two bytes", quoted(strings.Repeat("ї", 512)), strings.Repeat("ї", 512)},
+		{"513 of two bytes", quoted(strings.Repeat("ї", 513)), strings.Repeat("ї", 512)},
+		{"513 of four bytes", quoted(strings.Repeat("🐈", 513)), strings.Repeat("🐈", 512)},
+		{"last one of four bytes", quoted(strings.Repeat("a", 511) + "🐈b"), strings.Repeat("a", 511) + "🐈"},
+		{"escapes are one character each", quoted(strings.Repeat(`\u0457`, 513)), strings.Repeat("ї", 512)},
+		{"surrogate pairs are one character each", quoted(strings.Repeat(`\ud83d\udc08`, 513)), strings.Repeat("🐈", 512)},
+		{"number of 512 digits", strings.Repeat("7", 512), strings.Repeat("7", 512)},
+		{"number of 513 digits", strings.Repeat("7", 513), strings.Repeat("7", 512)},
+		{"tens of KiB", quoted(strings.Repeat("a", 60<<10)), strings.Repeat("a", 512)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, field := range []string{"errorCode", "errCode"} {
+				got := parseErrorBody([]byte(`{"` + field + `":` + tc.value + `,"errorDescription":"bad"}`))
+				assert.Equal(t, tc.want, got.ErrorCode, field)
+				assert.Equal(t, "bad", got.ErrorDescription, field)
+			}
+		})
+	}
+	// The limit is for the code alone.
+	long := strings.Repeat("a", 513)
+	assert.Equal(t, long, parseErrorBody([]byte(`{"errorDescription":"`+long+`"}`)).ErrorDescription)
+}
+
+// The rate limit goes by the status: the specs give the code TMR only
+// under 429, and the code at another status changes nothing.
+func TestAPIError_codeTMRAtOtherStatus(t *testing.T) {
+	for _, field := range []string{"errorCode", "errCode"} {
+		for _, status := range []int{
+			http.StatusAccepted, http.StatusBadRequest, http.StatusForbidden, http.StatusTooManyRequests,
+			http.StatusInternalServerError, http.StatusServiceUnavailable,
+		} {
+			t.Run(fmt.Sprint(field, " ", status), func(t *testing.T) {
+				calls := 0
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					calls++
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(`{"` + field + `":"TMR","errText":"Too many requests"}`))
+				}))
+				defer srv.Close()
+
+				c := New(WithBaseURL(srv.URL), WithHTTPClient(srv.Client()), WithRetry(2, time.Millisecond, time.Millisecond))
+				req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+				err := c.Do(req, nil)
+				var apiErr *APIError
+				require.ErrorAs(t, err, &apiErr)
+				assert.Equal(t, "TMR", apiErr.ErrorCode)
+				assert.Equal(t, status == http.StatusTooManyRequests, errors.Is(err, ErrTooManyRequests))
+				wantCalls := 1
+				if status == http.StatusTooManyRequests || status >= 500 {
+					wantCalls = 2
+				}
+				assert.Equal(t, wantCalls, calls, "retries go by the status")
+			})
+		}
+	}
+}
+
+// Error() does not read ErrorCode. If it ever does, control characters
+// of the code have to be escaped there, as monobank-rs does.
+func TestAPIError_ErrorLeavesOutTheCode(t *testing.T) {
+	with := &APIError{Method: "GET", URL: "https://example.com/x", StatusCode: 400, ErrorDescription: "bad", ErrorCode: "zq\nzq"}
+	without := *with
+	without.ErrorCode = ""
+	assert.Equal(t, without.Error(), with.Error())
+	with.ErrorDescription, without.ErrorDescription = "", ""
+	assert.Equal(t, without.Error(), with.Error())
 }
 
 // The code of a relay's answer is in the field, and the text of the error is

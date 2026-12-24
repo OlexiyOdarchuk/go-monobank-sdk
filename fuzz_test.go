@@ -3,7 +3,9 @@ package monobank
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func FuzzParseErrorBody(f *testing.F) {
@@ -22,6 +24,8 @@ func FuzzParseErrorBody(f *testing.F) {
 	f.Add([]byte(`{"errCode":"BAD_FILTER","errText":"bad"}`))
 	f.Add([]byte(`{"errorCode":null,"errCode":1001}`))
 	f.Add([]byte(`{"errorCode":"A","errCode":"B"}`))
+	f.Add([]byte(`{"errCode":"` + strings.Repeat("🐈", 513) + `"}`))
+	f.Add([]byte(`{"errorCode":` + strings.Repeat("7", 513) + `}`))
 
 	f.Fuzz(func(t *testing.T, body []byte) {
 		// Property: never panics on arbitrary input. Fields are always
@@ -31,6 +35,9 @@ func FuzzParseErrorBody(f *testing.F) {
 		got := parseErrorBody(body)
 		if !json.Valid(body) && (got.ErrorDescription != "" || got.ErrorCode != "") {
 			t.Fatalf("fields from a body that is not JSON: %+v", got)
+		}
+		if n := utf8.RuneCountInString(got.ErrorCode); n > 512 || !utf8.ValidString(got.ErrorCode) {
+			t.Fatalf("code of %d characters, valid UTF-8: %t", n, utf8.ValidString(got.ErrorCode))
 		}
 	})
 }

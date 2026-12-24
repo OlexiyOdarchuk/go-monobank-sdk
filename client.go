@@ -65,7 +65,9 @@ var (
 	ErrForbidden = errors.New("monobank: forbidden (403)")
 	// ErrNotFound is HTTP 404: endpoint or entity does not exist.
 	ErrNotFound = errors.New("monobank: not found (404)")
-	// ErrTooManyRequests is HTTP 429: rate limit exceeded.
+	// ErrTooManyRequests is HTTP 429: rate limit exceeded. Only the
+	// status decides: the specs give the code TMR only under 429, and an
+	// [APIError] with ErrorCode TMR and another status does not match.
 	ErrTooManyRequests = errors.New("monobank: too many requests (429)")
 )
 
@@ -114,8 +116,20 @@ type APIError struct {
 	// examples show strings; acquiring and a relay (package
 	// webhook/relay) send errCode. In either field a number is kept as
 	// the text it was written with, and an empty string or a value of any
-	// other type gives no code. Neither affects ErrorDescription. The
-	// value is kept exactly as sent and is not checked for form or length.
+	// other type gives no code. Neither affects ErrorDescription.
+	//
+	// A code longer than 512 characters (not bytes) is cut to its first
+	// 512, as in monobank-rs; its form is not checked, so it may hold
+	// control characters. Error() does not use this field. If that ever
+	// changes, control characters have to be escaped there, as
+	// monobank-rs does.
+	//
+	// Two differences from monobank-rs: the names of the fields match in
+	// any letter case (ERRCODE too), as encoding/json does, where
+	// monobank-rs reads only the exact names, and a number keeps its
+	// spelling (1e3), where monobank-rs normalizes it. Nor does the code
+	// decide what the error is: TMR, the code for too many requests, is
+	// [ErrTooManyRequests] only at status 429.
 	ErrorCode string
 	// Body is the response body, at most its first 64 KiB: a proxy or
 	// a captive portal in front of the API can answer with a page of
@@ -134,6 +148,10 @@ type APIError struct {
 // error bodies are a few hundred bytes; the rest of a longer one is not
 // read.
 const maxErrorBodySize = 64 << 10
+
+// maxErrorCodeCharacters bounds [APIError.ErrorCode], which goes into
+// logs and comparisons. It is the limit of monobank-rs.
+const maxErrorCodeCharacters = 512
 
 func (e *APIError) Error() string {
 	detail := e.ErrorDescription
@@ -172,7 +190,8 @@ type errorBody struct {
 }
 
 // parseErrorBody extracts errorDescription and the code, errorCode or
-// else errCode, from a JSON body. Both are "" if the body is not a complete
+// else errCode, from a JSON body, and cuts the code to
+// [maxErrorCodeCharacters]. Both are "" if the body is not a complete
 // JSON object or a field is missing. A field of an unexpected type is ""
 // and does not affect the others: the codes are read by [lenient.Text], and
 // for the description encoding/json decodes the rest of the object after a
@@ -200,8 +219,21 @@ func parseErrorBody(body []byte) errorBody {
 
 	return errorBody{
 		ErrorDescription: wire.ErrorDescription,
-		ErrorCode:        string(cmp.Or(wire.ErrorCode, wire.ErrCode)),
+		ErrorCode:        firstCharacters(string(cmp.Or(wire.ErrorCode, wire.ErrCode)), maxErrorCodeCharacters),
 	}
+}
+
+// firstCharacters returns the first n characters of s, or s if it has no
+// more than that.
+func firstCharacters(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+
+	return s
 }
 
 func truncate(b []byte, n int) string {

@@ -213,7 +213,9 @@ wait between their own requests, because the bank allows one statement call a mi
   consent, refuses a malformed value.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
-  body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay);
+  body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),
+  cut to 512 characters as in monobank-rs; the sentinels go by the status alone, so a code
+  `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`;
   `errText` is not copied to `ErrorDescription`, so `Error()` shows that body with both.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types.
