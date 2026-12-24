@@ -26,6 +26,7 @@ webhook                personal webhooks                                     ban
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
 undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
+internal/banktext      escapes and cuts the bank's text for the errors      -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
@@ -218,6 +219,11 @@ wait between their own requests, because the bank allows one statement call a mi
   cut to 512 characters as in monobank-rs; the sentinels go by the status alone, so a code
   `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`;
   `errText` is not copied to `ErrorDescription`, so `Error()` shows that body with both.
+  What the bank sent is escaped in the text of the error (`internal/banktext`, the set and
+  the form of monobank-rs), so that the text stays on one line and readable in logs; a
+  description is cut there to 512 characters and a body to 256 bytes. The fields are not
+  escaped, and the text fields and `Body` are not cut to these limits. `acquiring.APIError`
+  and `jar.APIError` do the same with their code and text.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types. `openbanking.Messages` returns the entries of the body's
   `apiClientMessages` or, when none of them is an object, of `tppMessages`, the name the

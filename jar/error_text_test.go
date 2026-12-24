@@ -2,6 +2,7 @@ package jar_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -32,6 +33,54 @@ func TestAPIErrorTextWithoutBody(t *testing.T) {
 	for _, c := range cases {
 		assert.Equal(t, c.want, c.err.Error())
 	}
+}
+
+// What the bank sent is escaped in the text and kept as it is in the
+// fields.
+func TestAPIErrorTextEscapes(t *testing.T) {
+	for _, tc := range []struct{ name, sent, want string }{
+		{"Ukrainian", "Банку не знайдено — п’ять", "Банку не знайдено — п’ять"},
+		{"line break", "a\nb", `a\nb`},
+		{"carriage return", "a\rb", `a\rb`},
+		{"tab", "a\tb", `a\tb`},
+		{"NUL", "a\x00b", `a\u{0}b`},
+		{"DEL", "a\x7fb", `a\u{7f}b`},
+		{"line separator", "a\u2028b", `a\u{2028}b`},
+		{"paragraph separator", "a\u2029b", `a\u{2029}b`},
+		{"zero-width space", "a\u200bb", `a\u{200b}b`},
+		{"bidirectional override", "a\u202eb", `a\u{202e}b`},
+		{"backslash", `a\nb`, `a\\nb`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, field := range []string{"errText", "errorDescription"} {
+				body, err := json.Marshal(map[string]string{"errCode": tc.sent, field: tc.sent})
+				require.NoError(t, err)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write(body)
+				}))
+				c, err := jar.New(jar.WithAPIBaseURL(srv.URL))
+				require.NoError(t, err)
+				_, err = c.ByLongID(t.Context(), longJarID)
+				srv.Close()
+
+				assert.EqualError(t, err, "jar: 400 "+tc.want+": "+tc.want, field)
+				var apiErr *jar.APIError
+				require.ErrorAs(t, err, &apiErr)
+				assert.Equal(t, tc.sent, apiErr.ErrCode)
+				assert.Equal(t, tc.sent, apiErr.ErrText+apiErr.ErrorDescription)
+				assert.Equal(t, body, apiErr.Body)
+			}
+		})
+	}
+}
+
+func TestAPIErrorTextCut(t *testing.T) {
+	whole, long := strings.Repeat("ї", 512), strings.Repeat("ї", 511)+"\n!"
+	cut := strings.Repeat("ї", 511) + `\n…`
+	assert.Equal(t, "jar: 400: "+whole, (&jar.APIError{StatusCode: 400, ErrText: whole}).Error())
+	assert.Equal(t, "jar: 400: "+cut, (&jar.APIError{StatusCode: 400, ErrText: long}).Error())
+	assert.Equal(t, "jar: 400: "+cut, (&jar.APIError{StatusCode: 400, ErrorDescription: long}).Error())
 }
 
 const longJarID = "5fZbC1qYUsJk2dVr8WqTgN7aX3hMpLe"
