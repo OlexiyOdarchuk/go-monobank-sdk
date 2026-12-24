@@ -100,9 +100,8 @@ func TestFormDecode(t *testing.T) {
 		s := string([]byte{'%', byte(i >> 8), byte(i)})
 		want, err := url.QueryUnescape(s)
 		got, ok := formDecode(s)
-		require.Equal(t, err == nil && utf8.ValidString(want), ok, "%q", s)
-		if ok {
-			require.Equal(t, want, got, "%q", s)
+		if wantOK := err == nil && utf8.ValidString(want); ok != wantOK || (ok && got != want) {
+			t.Fatalf("%q: %q, %v; want %q, %v", s, got, ok, want, wantOK)
 		}
 	}
 }

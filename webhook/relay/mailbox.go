@@ -304,7 +304,7 @@ func (p *pullTurn) end() {
 	p.m.mu.Unlock()
 }
 
-// wake is signalled when step may find something else than before.
+// wake gets a signal when step may find something else than before.
 func (p *pullTurn) wake() <-chan struct{} { return p.box.wake }
 
 // step acknowledges the events up to after and looks for the next one.

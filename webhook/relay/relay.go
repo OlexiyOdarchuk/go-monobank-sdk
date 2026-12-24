@@ -139,7 +139,8 @@ type Options struct {
 
 	// OnError is optional. It receives what the relay cannot answer the
 	// bank with: an event dropped for a target, events dropped before a
-	// relay key pulled them (with the key's id), deliveries lost at Shutdown, client-info that could not be read, a Record.Add that
+	// relay key pulled them (with the key's id), deliveries lost at
+	// Shutdown, client-info that could not be read, a Record.Add that
 	// failed; and from the HTTP API, a state file that could not be
 	// written and a bank that could not check an account token. The
 	// errors name a target by its host only, and hold no credential,
@@ -594,10 +595,11 @@ func incomingHops(h http.Header) (int, bool) {
 // that blocks there holds it up too.
 //
 // With [Options.API], the pulls that wait are answered 503 at once, and the
-// events waiting to be pulled are dropped and reported per key. Changes of keys and targets are refused from now on
-// with [webhook.ErrShuttingDown], 503 over HTTP. Shutdown waits for one
-// that is being saved, even past ctx: once it returns, the state file is
-// not written again, so the next process may have it.
+// events waiting to be pulled are dropped and reported per key. Changes of
+// keys and targets are refused from now on with [webhook.ErrShuttingDown],
+// 503 over HTTP. Shutdown waits for one that is being saved, even past ctx:
+// once it returns, the state file is not written again, so the next process
+// may have it.
 //
 // Call it before http.Server.Shutdown, which does not wait for the
 // relay. A second call waits for the first to end (or for its own ctx),

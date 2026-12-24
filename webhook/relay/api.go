@@ -312,7 +312,8 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 //
 // It answers POST /personal/webhook and GET /personal/client-info, as the
 // bank does, and /relay/v1/info, /relay/v1/whoami, /relay/v1/keys,
-// /relay/v1/targets and /relay/v1/events/next, and 404 for any /bank/* path, which a relay never serves: programs
+// /relay/v1/targets and /relay/v1/events/next, and 404 for any /bank/*
+// path, which a relay never serves: programs
 // fetch the bank's key from the bank. Another method on one of its paths,
 // HEAD and OPTIONS too, is 405 METHOD_NOT_ALLOWED with Allow. Without [Options.API] every path is
 // 404. Once [Relay.Shutdown] is called, every answer except /bank/* is
