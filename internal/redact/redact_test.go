@@ -53,17 +53,26 @@ func TestURL(t *testing.T) {
 		{"ftp://example.com/MARK", "ftp://example.com/***"},
 		{"ws://example.com/MARK", "ws://example.com/***"},
 		{"wss://example.com:444/MARK", "wss://example.com:444/***"},
-		// Any other scheme is all that is shown: what follows it is free-form.
+		// Any other scheme is all that is shown, and only before "//": what
+		// follows it is free-form, and without "//" the text before the colon
+		// can be a user name or a host.
 		{"myapp://MARK", "myapp://***"},
 		{"myapp://callback?code=MARK", "myapp://***"},
 		{"myapp://MARK:MARK@callback:80/MARK#MARK", "myapp://***"},
 		{"MYAPP://MARK", "myapp://***"},
-		{"myapp:MARK", "myapp://***"},
-		{"myapp:", "myapp://***"},
-		{"com.example.app:/oauth2redirect", "com.example.app://***"},
+		{"myapp:MARK", "***"},
+		{"myapp:", "***"},
+		{"myapp:done", "***"},
+		{"com.example.app:/MARK", "***"},
 		{"a+b.c-d1://MARK", "a+b.c-d1://***"},
 		{"file:///MARK", "file://***"},
-		{"mailto:MARK@example.com", "mailto://***"},
+		{"mailto:MARK@example.com", "***"},
+		{"mailto:ivan@e.example", "***"},
+		{"ivan:secret@host.example", "***"},
+		{"MARKuser:MARKpass@example.com", "***"},
+		{"localhost:8080/MARK", "***"},
+		// "//" further on does not count.
+		{"MARK:MARK@host/?next=https://MARK", "***"},
 		{"httpsx://MARK", "httpsx://***"},
 		// No origin to show.
 		{"https:///MARK", "***"},
