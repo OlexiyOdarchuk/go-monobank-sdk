@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -440,5 +441,73 @@ func FuzzKeyBody(f *testing.F) {
 		if fields.maxTargets != nil && (*fields.maxTargets < 1 || *fields.maxTargets > maxKeyTargets) {
 			t.Fatalf("maxTargets %d was read", *fields.maxTargets)
 		}
+	})
+}
+
+// The errText quotes an unknown field's name as a JSON string
+// (RFC 8259, section 7), cut to 64 characters.
+func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
+	r := adminRelay(t)
+	h := r.APIHandler()
+	issued, err := r.IssueKey(context.Background(), KeyRequest{Name: "bot"})
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		test, name string // name as it is in the request's JSON
+		want       string
+	}{
+		{"plain", `Admin`, `"Admin"`},
+		{"empty", ``, `""`},
+		{"quote and control character", `a\"b\u0001`, `"a\"b\u0001"`},
+		{"backslash", `a\\b`, `"a\\b"`},
+		{"short escapes", `\b\f\n\r\t`, `"\b\f\n\r\t"`},
+		{"last control character", `\u001F`, `"\u001f"`},
+		{"not escaped by HTML rules", `<a>&'/`, `"<a>&'/"`},
+		{"DEL and a zero width space", "\u007f\u200b", "\"\u007f\u200b\""},
+		{"Cyrillic and emoji", `жук 🐞`, `"жук 🐞"`},
+		{"64 letters", strings.Repeat("ж", 64), `"` + strings.Repeat("ж", 64) + `"`},
+		{"40 letters of two bytes", strings.Repeat("ж", 40), `"` + strings.Repeat("ж", 40) + `"`},
+		{"65 characters", strings.Repeat("ж", 64) + "x", `"` + strings.Repeat("ж", 64) + `"`},
+		{"cut before escaping", strings.Repeat(`\u0001`, 65), `"` + strings.Repeat(`\u0001`, 64) + `"`},
+	} {
+		member := `{"` + tt.name + `":1}`
+		for _, req := range []struct{ method, path, body, code string }{
+			{http.MethodPost, "/relay/v1/keys", member, "BAD_REQUEST"},
+			{http.MethodPatch, "/relay/v1/keys/" + issued.Info.ID, member, "BAD_REQUEST"},
+			{http.MethodPost, "/relay/v1/keys", `{"scope":` + member + `}`, "BAD_FILTER"},
+			{http.MethodPost, pathWebhook, member, "BAD_REQUEST"},
+			{http.MethodPost, pathTargets, member, "BAD_REQUEST"},
+			{http.MethodPost, pathTargets, `{"filter":` + member + `}`, "BAD_FILTER"},
+		} {
+			t.Run(tt.test+" "+req.method+" "+req.path+" "+req.code, func(t *testing.T) {
+				rec := call(t, h, req.method, req.path, adminSecret, req.body)
+				assert.Equal(t, http.StatusBadRequest, rec.Code)
+				assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+				assert.Equal(t, req.code, errCode(t, rec))
+				var e struct{ ErrText string }
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &e))
+				prefix := "relay: bad request body: "
+				if req.code == "BAD_FILTER" {
+					prefix = "relay: bad filter: "
+				}
+				assert.Equal(t, prefix+"unknown field "+tt.want, e.ErrText)
+			})
+		}
+	}
+}
+
+func FuzzQuoteName(f *testing.F) {
+	for _, s := range []string{"", "admin", "a\"b\x01", "\\", "\u2028<\u007f", strings.Repeat("ж", 65)} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		if !utf8.ValidString(name) {
+			t.Skip("a name read from JSON is valid UTF-8")
+		}
+		quoted := quoteName(name)
+		var got string
+		require.NoError(t, json.Unmarshal([]byte(quoted), &got))
+		r := []rune(name)
+		assert.Equal(t, string(r[:min(len(r), 64)]), got)
+		assert.False(t, strings.ContainsFunc(quoted, func(r rune) bool { return r < 0x20 }))
 	})
 }

@@ -295,12 +295,7 @@ func (f *Filter) readField(name string, v any) error {
 		}
 		f.Hold = &b
 	default:
-		// The name is the sender's own text: quote it and keep it short.
-		r := []rune(name)
-		if len(r) > 64 {
-			r = r[:64]
-		}
-		return fmt.Errorf("%w: unknown field %q", errBadFilter, string(r))
+		return fmt.Errorf("%w: unknown field %s", errBadFilter, quoteName(name))
 	}
 
 	return nil

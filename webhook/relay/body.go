@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -62,15 +63,29 @@ func readBodyObject(data []byte) ([]rawMember, error) {
 	return members, nil
 }
 
-// unknownField is the error of a member the endpoint does not take. The
-// name is the sender's own text: quoted and kept short.
-func unknownField(name string) error {
-	r := []rune(name)
-	if len(r) > 64 {
-		r = r[:64]
-	}
+// maxQuotedName is how much of an unknown field's name an error quotes,
+// in characters.
+const maxQuotedName = 64
 
-	return fmt.Errorf("%w: unknown field %q", errBadBody, string(r))
+// unknownField is the error of a member the endpoint does not take.
+func unknownField(name string) error {
+	return fmt.Errorf("%w: unknown field %s", errBadBody, quoteName(name))
+}
+
+// quoteName quotes the name of an unknown field for an error text. The
+// name is the sender's own text, so it is kept short, and it is written
+// as a JSON string, as monobank-rs does: %q has escapes JSON does not
+// have, such as \x01.
+func quoteName(name string) string {
+	if r := []rune(name); len(r) > maxQuotedName {
+		name = string(r[:maxQuotedName])
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // "<" in a name stays "<"
+	_ = enc.Encode(name)     // a string always encodes, and a Builder takes every write
+
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // keyFields are the members of a key request: POST and PATCH
