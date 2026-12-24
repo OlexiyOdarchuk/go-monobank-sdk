@@ -448,10 +448,16 @@ func FuzzKeyBody(f *testing.F) {
 // (RFC 8259, section 7), cut to 64 characters, with DEL and the C1 controls
 // written as \u escapes too.
 func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
-	r := adminRelay(t)
+	r, err := New(Options{
+		Accounts: []string{"jar"}, Targets: []Target{{URL: "https://static.example/"}},
+		API: &APIOptions{IngressURL: "https://relay.example/mono/hook", AdminSecret: NewSecret(adminSecret)},
+	})
+	require.NoError(t, err)
 	h := r.APIHandler()
 	issued, err := r.IssueKey(context.Background(), KeyRequest{Name: "bot"})
 	require.NoError(t, err)
+	require.Len(t, r.Targets(), 1)
+	patchTarget := pathTargets + "/" + r.Targets()[0].ID
 	for _, tt := range []struct {
 		test, name string // name as it is in the request's JSON
 		want       string
@@ -481,6 +487,8 @@ func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 			{http.MethodPost, pathWebhook, member, "BAD_REQUEST"},
 			{http.MethodPost, pathTargets, member, "BAD_REQUEST"},
 			{http.MethodPost, pathTargets, `{"filter":` + member + `}`, "BAD_FILTER"},
+			{http.MethodPatch, patchTarget, member, "BAD_REQUEST"},
+			{http.MethodPatch, patchTarget, `{"filter":` + member + `}`, "BAD_FILTER"},
 		} {
 			t.Run(tt.test+" "+req.method+" "+req.path+" "+req.code, func(t *testing.T) {
 				rec := call(t, h, req.method, req.path, adminSecret, req.body)
