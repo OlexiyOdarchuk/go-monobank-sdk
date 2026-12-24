@@ -39,7 +39,7 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, accountID string,
 
 	return func(yield func(bank.Transaction, error) bool) {
 		if accountID == "" {
-			_ = yield(bank.Transaction{}, ErrEmptyID)
+			_ = yield(bank.Transaction{}, errEmptyAccountID)
 
 			return
 		}

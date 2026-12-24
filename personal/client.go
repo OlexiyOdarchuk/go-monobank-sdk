@@ -58,6 +58,10 @@ var ErrInvalidWebHook = errors.New("personal: invalid webhook address")
 // the address.
 var ErrInsecureWebHook = errors.New("personal: webhook address must be https for non-loopback hosts")
 
+// errEmptyAccountID is ErrEmptyID with the name of the argument, so that it
+// is told from the empty payment id of [Client.PaymentStatus].
+var errEmptyAccountID = fmt.Errorf("%w: accountID", ErrEmptyID)
+
 // Client is the Open API client with a personal token.
 type Client struct {
 	c monobank.Client
@@ -163,7 +167,7 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if accountID == "" {
-		return nil, ErrEmptyID
+		return nil, errEmptyAccountID
 	}
 	uri := "/personal/statement/" + url.PathEscape(accountID) +
 		"/" + strconv.FormatInt(from.Unix(), 10)
@@ -232,7 +236,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if accountID == "" {
-		return nil, ErrEmptyID
+		return nil, errEmptyAccountID
 	}
 	now := c.clock()
 	if to.IsZero() {

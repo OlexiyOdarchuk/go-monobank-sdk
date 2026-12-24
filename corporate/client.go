@@ -77,6 +77,7 @@ package corporate
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -93,8 +94,13 @@ var ErrNilRequest = errors.New("corporate: request body is nil")
 
 // ErrEmptyID is returned by [Client.Transactions], [Client.TransactionsRange]
 // and [Client.TransactionsRangeIter] when the account id is empty. No request
-// is sent.
+// is sent. The error text names the argument: "corporate: empty identifier:
+// accountID".
 var ErrEmptyID = errors.New("corporate: empty identifier")
+
+// errEmptyAccountID is ErrEmptyID with the name of the argument, because the
+// calls that take an account id take a request id too.
+var errEmptyAccountID = fmt.Errorf("%w: accountID", ErrEmptyID)
 
 // Client is the corporate Open API client.
 type Client struct {

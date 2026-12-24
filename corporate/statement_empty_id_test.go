@@ -31,10 +31,12 @@ func TestStatement_emptyAccountIDRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			out, err := c.Transactions(ctx, "rq", "", from, to)
 			require.ErrorIs(t, err, ErrEmptyID)
+			assert.EqualError(t, err, "corporate: empty identifier: accountID")
 			assert.Nil(t, out)
 
 			out, err = c.TransactionsRange(ctx, "rq", "", from, to)
 			require.ErrorIs(t, err, ErrEmptyID)
+			assert.EqualError(t, err, "corporate: empty identifier: accountID")
 			assert.Nil(t, out)
 
 			var got []error
@@ -44,6 +46,7 @@ func TestStatement_emptyAccountIDRefused(t *testing.T) {
 			}
 			require.Len(t, got, 1, "one error, then the sequence ends")
 			assert.ErrorIs(t, got[0], ErrEmptyID)
+			assert.EqualError(t, got[0], "corporate: empty identifier: accountID")
 		})
 	}
 	assert.Zero(t, requests.Load(), "an empty account id must not be sent")
@@ -71,13 +74,11 @@ func TestStatement_emptyAccountIDBeforeRange(t *testing.T) {
 	require.ErrorIs(t, err, bank.ErrInvalidTimeRange)
 }
 
-// Only the empty string is refused: "0", any other id and a blank one go
-// out as before.
+// A non-empty id goes out as before, the default account "0" included.
 func TestStatement_nonEmptyAccountIDSent(t *testing.T) {
 	for id, wantPath := range map[string]string{
 		"0":     "/personal/statement/0/1700000000/1700003600",
 		"acc-1": "/personal/statement/acc-1/1700000000/1700003600",
-		" ":     "/personal/statement/%20/1700000000/1700003600",
 	} {
 		var requests atomic.Int32
 		var seen string

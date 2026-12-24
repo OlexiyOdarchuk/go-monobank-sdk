@@ -60,7 +60,7 @@ func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.Client
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if accountID == "" {
-		return nil, ErrEmptyID
+		return nil, errEmptyAccountID
 	}
 	uri := "/personal/statement/" + url.PathEscape(accountID) +
 		"/" + strconv.FormatInt(from.Unix(), 10)
@@ -83,6 +83,7 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // arbitrary range and returns the newest transaction first. It slices
 // the range into consecutive [bank.MaxStatementWindow] windows and reads
 // them from to backwards.
+//
 // An empty accountID returns [ErrEmptyID], before the range is looked at.
 //
 // A zero to means "until now", as in [Client.Transactions]. Both bounds
@@ -123,7 +124,7 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if accountID == "" {
-		return nil, ErrEmptyID
+		return nil, errEmptyAccountID
 	}
 	now := c.clock()
 	if to.IsZero() {

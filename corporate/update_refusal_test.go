@@ -14,8 +14,14 @@ import (
 
 // #401: an update that changes nothing, and an empty permission set, are
 // refused before a request is signed or sent. The spec sends permissions as
-// the full desired set, one character per permission.
+// the full desired set, one character per permission, and removed ones stop
+// at once, so an empty value would remove every permission.
 func TestUpdateCompany_refused(t *testing.T) {
+	const (
+		nothing = "corporate: invalid company update: nothing to change, set at least one field"
+		perms   = "corporate: invalid company update: Permissions is empty or blank, " +
+			"which would remove every permission; leave it nil to keep them"
+	)
 	var requests atomic.Int32
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -27,21 +33,21 @@ func TestUpdateCompany_refused(t *testing.T) {
 		in   UpdateCompanyRequest
 		text string
 	}{
-		"nothing set":                   {UpdateCompanyRequest{}, "nothing to change"},
-		"empty logo slice":              {UpdateCompanyRequest{Logo: []byte{}}, "nothing to change"},
-		"false removeLogo":              {UpdateCompanyRequest{RemoveLogo: false}, "nothing to change"},
-		"empty permissions":             {UpdateCompanyRequest{Permissions: &empty}, "Permissions"},
-		"blank permissions":             {UpdateCompanyRequest{Permissions: &blank}, "Permissions"},
-		"empty permissions, email":      {UpdateCompanyRequest{Permissions: &empty, Email: &email}, "Permissions"},
-		"empty permissions, removeLogo": {UpdateCompanyRequest{Permissions: &empty, RemoveLogo: true}, "Permissions"},
-		"empty permissions, logo":       {UpdateCompanyRequest{Permissions: &empty, Logo: []byte("png")}, "Permissions"},
-		"blank permissions, set email":  {UpdateCompanyRequest{Permissions: &blank, Email: &set}, "Permissions"},
+		"nothing set":                   {UpdateCompanyRequest{}, nothing},
+		"empty logo slice":              {UpdateCompanyRequest{Logo: []byte{}}, nothing},
+		"false removeLogo":              {UpdateCompanyRequest{RemoveLogo: false}, nothing},
+		"empty permissions":             {UpdateCompanyRequest{Permissions: &empty}, perms},
+		"blank permissions":             {UpdateCompanyRequest{Permissions: &blank}, perms},
+		"empty permissions, email":      {UpdateCompanyRequest{Permissions: &empty, Email: &email}, perms},
+		"empty permissions, removeLogo": {UpdateCompanyRequest{Permissions: &empty, RemoveLogo: true}, perms},
+		"empty permissions, logo":       {UpdateCompanyRequest{Permissions: &empty, Logo: []byte("png")}, perms},
+		"blank permissions, set email":  {UpdateCompanyRequest{Permissions: &blank, Email: &set}, perms},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := requests.Load()
 			out, err := c.UpdateCompany(context.Background(), &tc.in)
 			require.ErrorIs(t, err, ErrInvalidCompanyUpdate)
-			assert.ErrorContains(t, err, tc.text)
+			assert.EqualError(t, err, tc.text) // the text holds no value
 			assert.Nil(t, out)
 			assert.Equal(t, before, requests.Load(), "a refused update must not be sent")
 		})
