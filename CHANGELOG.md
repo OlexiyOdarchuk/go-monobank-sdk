@@ -402,6 +402,13 @@
 
 ### Changed
 
+- **Увага: `installment.Client`, надрукований або записаний у slog як значення (`*cli`), тепер
+  маскується, як і вказівник (#504).** Було: поля структури, зокрема базова адреса як є (ключ
+  магазину не показувався й раніше); стало:
+  `{storeID:… secret:*** baseURL:https://u2.monobank.com.ua}`, від адреси лише схема, хост і
+  порт. `LogValue`, `String`, `GoString` і `Format` мають тепер отримувач-значення; набір методів
+  `*installment.Client` не змінився, `installment.Client` отримав ці чотири методи.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email

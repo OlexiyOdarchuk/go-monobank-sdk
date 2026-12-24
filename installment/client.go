@@ -424,7 +424,11 @@ func isInsecureBaseURL(u string) bool {
 // Without it, `slog.Info("cli", "installment", cli)` would dump the
 // raw byte slice of the secret as the field value. The base URL keeps
 // only its scheme, host and port: it can carry user information.
-func (c *Client) LogValue() slog.Value {
+//
+// This method and the three below have value receivers, so that a copied
+// Client is masked like a pointer to one. The Client has no lock or other
+// state that must not be copied; if it gets one, go vet reports them.
+func (c Client) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("storeID", c.storeID),
 		slog.String("secret", "***"),
@@ -434,13 +438,13 @@ func (c *Client) LogValue() slog.Value {
 
 // String returns the store id and the origin of the base URL, with the
 // secret masked.
-func (c *Client) String() string { return redact.String(c.LogValue()) }
+func (c Client) String() string { return redact.String(c.LogValue()) }
 
 // GoString returns the same masked form as [Client.String].
-func (c *Client) GoString() string { return c.String() }
+func (c Client) GoString() string { return c.String() }
 
 // Format prints the masked form of [Client.String] for every verb.
-func (c *Client) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
+func (c Client) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
 // key returns the HMAC key: the secret of a Client built by [New], or
 // [randomKey] for any other Client, including a nil one.
