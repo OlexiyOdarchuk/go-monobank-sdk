@@ -257,15 +257,38 @@ const (
 	// StatusRejected (RJCT) — refused; the money never moved.
 	StatusRejected TransactionStatus = "RJCT"
 	// StatusAcceptedSettlementCompleted (ACSC) — debited from the
-	// payer.
+	// payer's account. It may be the last status reported: see
+	// [TransactionStatus.IsFinal].
 	StatusAcceptedSettlementCompleted TransactionStatus = "ACSC"
 	// StatusAcceptedCreditSettlementCompleted (ACCC) — credited to
-	// the beneficiary; the terminal success state.
+	// the beneficiary's account.
 	StatusAcceptedCreditSettlementCompleted TransactionStatus = "ACCC"
 	// StatusCancelled (CANC) — cancelled, e.g. via
 	// [Client.CancelPayment].
 	StatusCancelled TransactionStatus = "CANC"
 )
+
+// IsFinal reports whether a poll of the payment ends here: debited
+// (ACSC), credited (ACCC), rejected (RJCT) or cancelled (CANC). RCVD is
+// not final, and neither is a value the SDK does not know, since the bank
+// may add statuses.
+//
+// The spec (components/schemas/transactionStatus) describes the five
+// values and does not say which are final. ACSC is counted as final
+// although ACCC may follow it: ACSC is the payer's side of the transfer,
+// and the spec does not promise that ACCC is reported, so a loop that
+// waits for ACCC may not end. A caller that needs the credit confirmed
+// polls on past ACSC for [StatusAcceptedCreditSettlementCompleted], with
+// a time limit of its own.
+func (s TransactionStatus) IsFinal() bool {
+	return s.IsDebited() || s == StatusRejected || s == StatusCancelled
+}
+
+// IsDebited reports whether the money has left the payer's account: ACSC
+// or ACCC. A value the SDK does not know is not taken as debited.
+func (s TransactionStatus) IsDebited() bool {
+	return s == StatusAcceptedSettlementCompleted || s == StatusAcceptedCreditSettlementCompleted
+}
 
 // PSUIDType is the type of identifier carried in the PSU-ID /
 // PSU-Corporate-ID headers. The spec declares a single value.
@@ -321,7 +344,8 @@ type Href struct {
 type Amount struct {
 	// Currency is the ISO 4217 alpha-3 code, e.g. "UAH".
 	Currency string `json:"currency"`
-	Value    string `json:"amount"`
+	// Value is the number as text, e.g. "100.02".
+	Value string `json:"amount"`
 }
 
 // Account identifies an account inside a consent request.
@@ -667,6 +691,11 @@ type InitiationOptions struct {
 	// TPPRedirectURI is where the bank returns the PSU after a
 	// REDIRECT authorisation. It is optional in the spec, but a
 	// REDIRECT flow without it strands the customer in the bank's UI.
+	//
+	// It has to be an absolute URI: a scheme, and for http and https a
+	// host. ASCII whitespace and control characters are refused anywhere
+	// in it; percent-encode them. The error is [ErrInvalidRequest] and
+	// does not repeat the address.
 	TPPRedirectURI string
 }
 
@@ -721,7 +750,8 @@ type TransactionsOptions struct {
 type AuthorisationOptions struct {
 	// SCAApproachPreference is a hint, not an instruction: the bank
 	// overrides it with the approach that fits the customer type (see
-	// [SCAApproach]). Leave it empty to accept the default.
+	// [SCAApproach]). Leave it empty to accept the default. A value the
+	// spec does not list is [ErrInvalidRequest].
 	SCAApproachPreference SCAApproach
 }
 
