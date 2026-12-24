@@ -332,13 +332,14 @@ func (r BalancesResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb
 // LogValue implements [slog.LogValuer]. Transactions is nil on a page
 // with no entries, so the count is read defensively.
 func (r TransactionsResponse) LogValue() slog.Value {
-	booked := 0
+	booked, pending := 0, 0
 	if r.Transactions != nil {
-		booked = len(r.Transactions.Booked)
+		booked, pending = len(r.Transactions.Booked), len(r.Transactions.Pending)
 	}
 	return slog.GroupValue(
 		slog.Attr{Key: "account", Value: r.Account.LogValue()},
 		slog.Int("booked", booked),
+		slog.Int("pending", pending),
 	)
 }
 
@@ -348,7 +349,7 @@ func (r TransactionsResponse) Format(f fmt.State, verb rune) { redact.Format(f, 
 
 // LogValue implements [slog.LogValuer].
 func (r AccountReport) LogValue() slog.Value {
-	return slog.GroupValue(slog.Int("booked", len(r.Booked)))
+	return slog.GroupValue(slog.Int("booked", len(r.Booked)), slog.Int("pending", len(r.Pending)))
 }
 
 // Format prints, for every verb, the masked view that
