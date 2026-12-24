@@ -32,7 +32,10 @@ func newTestClient(t *testing.T, h http.HandlerFunc) *Client {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	c, err := New(stubMaker{}, monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+	// One attempt: the handlers count requests or answer 5xx for good, and
+	// the default retries would only add pauses.
+	c, err := New(stubMaker{}, monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+		monobank.WithRetry(1, 0, 0))
 	require.NoError(t, err)
 	return c
 }

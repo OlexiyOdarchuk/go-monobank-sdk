@@ -54,7 +54,7 @@ func TestByLongID_tmrError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, errNew := jar.New(jar.WithAPIBaseURL(srv.URL))
+	c, errNew := jar.New(jar.WithAPIBaseURL(srv.URL), jar.WithRetry(1, 0, 0))
 	require.NoError(t, errNew)
 	_, err := c.ByLongID(context.Background(), "x")
 	var apiErr *jar.APIError
@@ -198,7 +198,7 @@ func TestByLongID_errorDescriptionFormat(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, errNew := jar.New(jar.WithAPIBaseURL(srv.URL))
+	c, errNew := jar.New(jar.WithAPIBaseURL(srv.URL), jar.WithRetry(1, 0, 0))
 	require.NoError(t, errNew)
 	_, err := c.ByLongID(context.Background(), "x")
 	var apiErr *jar.APIError
@@ -215,7 +215,7 @@ func TestByLongID_nonJSONError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, errNew := jar.New(jar.WithAPIBaseURL(srv.URL))
+	c, errNew := jar.New(jar.WithAPIBaseURL(srv.URL), jar.WithRetry(1, 0, 0))
 	require.NoError(t, errNew)
 	_, err := c.ByLongID(context.Background(), "x")
 	var apiErr *jar.APIError

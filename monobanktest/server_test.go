@@ -118,7 +118,7 @@ func TestServer_unexpectedPath_failsTest(t *testing.T) {
 	// помилку через captured.Errorf.
 	srv.Handle(http.MethodGet, "/a", monobanktest.JSON(`{}`))
 
-	c := monobank.New(srv.Option())
+	c := monobank.New(srv.Option(), monobank.WithRetry(1, 0, 0))
 	req, _ := http.NewRequest(http.MethodGet, "/b", http.NoBody)
 	_ = c.Do(req, nil)
 

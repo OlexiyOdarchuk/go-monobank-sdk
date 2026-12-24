@@ -188,7 +188,7 @@ func TestAPIError_NonJSONBodyLeavesDescriptionEmpty(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(WithBaseURL(srv.URL), WithHTTPClient(srv.Client()))
+	c := New(WithBaseURL(srv.URL), WithHTTPClient(srv.Client()), WithRetry(1, 0, 0))
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "/x", http.NoBody)
 	var apiErr *APIError
 	require.ErrorAs(t, c.Do(req, nil), &apiErr)

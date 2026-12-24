@@ -79,7 +79,6 @@ func TestWithAuth_nilIgnored(t *testing.T) {
 
 func TestWithRetry_zeroAttemptsInheritsDefaults(t *testing.T) {
 	c := New(WithRetry(0, 0, 0))
-	// defaultRetry has maxAttempts=4, baseDelay=500ms, maxDelay=30s.
 	assert.Equal(t, defaultRetry.maxAttempts, c.retry.maxAttempts)
 	assert.Equal(t, defaultRetry.baseDelay, c.retry.baseDelay)
 }
@@ -97,6 +96,12 @@ func TestWithRetry_inheritsZeroSubFields(t *testing.T) {
 	assert.Equal(t, 5, c.retry.maxAttempts)
 	assert.Equal(t, defaultRetry.baseDelay, c.retry.baseDelay)
 	assert.Equal(t, defaultRetry.maxDelay, c.retry.maxDelay)
+
+	// Without delays of its own the option keeps those of an earlier one.
+	c = New(WithRetry(7, time.Minute, time.Hour), WithRetry(3, 0, 0))
+	assert.Equal(t, 3, c.retry.maxAttempts)
+	assert.Equal(t, time.Minute, c.retry.baseDelay)
+	assert.Equal(t, time.Hour, c.retry.maxDelay)
 }
 
 // --- Do edge cases ---

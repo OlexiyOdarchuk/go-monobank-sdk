@@ -33,6 +33,7 @@ internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503    -
+internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 
@@ -53,7 +54,7 @@ TLS handshake, and the authorizer only adds headers.
 
 `installment` and `jar` do not use it. Each is a small client on `net/http` with its own
 options and error type, so `monobank.Option`s (retries, hooks, tracing) do not apply to
-them.
+them. `jar` has a retry option of its own, `jar.WithRetry` (see "Retries and rate limits").
 
 Clients are configured with functional options. The options of `acquiring` that are not
 about HTTP (`WithMode`, `WithSplitOnTestToken`) are `monobank.Option`s too, because that is
@@ -74,14 +75,22 @@ path the bank receives. Without the caller's own `*http.Client`, each attempt is
 by 60 s. A response body with an expected status is read up to 64 MiB
 (`WithMaxResponseSize`), an error body up to 64 KiB. Where `Client.Do` decodes JSON, an
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
-decode.
+decode. A `business` answer without the `id` of what the call made is the same error, and an
+`installment` answer without the field the call is made for is `ErrIncompleteResponse`: the
+specs mark no field of these answers as required, but an empty id or a `false` nobody sent
+would look like a result.
 
 ## Retries and rate limits
 
-Nothing is retried until the caller passes `monobank.WithRetry`. Then 429 and 5xx are
-retried with backoff and every backoff is capped. A `Retry-After` within the cap is
+A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in
+total, a backoff from 500 ms with jitter, at most 30 s per pause (`defaultRetry` in
+`retry.go`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
+the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate option for
+that. Transport failures are returned without a retry. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
-(`APIError.RetryAfter`). `POST` and
+(`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
+not begun either. That error, and the one of a context that ends or a rate limiter that
+fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
 second payment. The method alone does not decide it: a package marks the context of a
@@ -110,11 +119,30 @@ The rule for `POST` and `PATCH` holds below the client too: one that has no
 `Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
 by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
 cost; `installment`, which has no retries and no idempotency key, does this for each request
-it sends. Without a body it goes through `noretry.Guard`, marked or not, which leaves the
+it sends (all of them are `POST`, so the default above would not retry any). Without a body
+it goes through `noretry.Guard`, marked or not, which leaves the
 request on the wire as it is and stops a second HTTP/2 attempt through
 `net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
 caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
 clients of `jar` and `webhook/relay` are outside this rule.
+
+`jar` retries its one `GET`, `ByLongID`, by default, on 429 and 5xx, with the numbers and
+rules above: 3 attempts, 500 ms base, 30 s at most, a longer `Retry-After` ends the call at
+once, a pause that would reach the context's deadline is not begun, and an error that ends
+a wait wraps the reason and the last answer. `jar.WithRetry` has the meaning and arguments
+of `monobank.WithRetry`, and `WithRetry(1, 0, 0)` turns retries off. The loop is a private
+copy in `jar/retry.go`: the root's is unexported, and `jar` does not import the root
+package, so sharing it would take a new exported name or an import that undoes the point of
+a separate client. The two are kept alike by hand; they share only `internal/retrywait`.
+The copy leaves out what `jar` has no use for: a limiter, corp-api's
+`X-Rate-Limit-Retry-After-Seconds`, and the wait in the error (`jar.APIError` has no
+`RetryAfter`). The retry goes by the HTTP status only: a 200 with `errCode` `TMR` is an
+answer and is returned as it is, as are a 404 and a transport failure. Only a 200 needs its
+body whole: for another status a body that breaks off does not hide the status, so a 503 with
+one is still retried, as in the root client. `ByShortID` is a
+`POST` with no idempotency key and is sent once; `PayLink` sends nothing. What a caller
+gets after the last attempt has the shape it had without retries: the `*APIError`, with
+`ErrRateLimited` wrapped around it for a 429.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
@@ -171,6 +199,9 @@ wait between their own requests, because the bank allows one statement call a mi
   tagged it.
 - Values the bank may extend (statuses, types) are string types, so a new value from the
   bank is not a decoding error.
+- A date of an Open Banking statement row that does not parse is left empty, so it does not
+  cost the caller the rest of the page. `openbanking.Date` itself, and with it the end of a
+  consent, refuses a malformed value.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`

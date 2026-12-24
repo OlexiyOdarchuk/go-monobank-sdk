@@ -187,17 +187,31 @@ func (c *Client) OrderData(ctx context.Context, orderID string) (*OrderShortInfo
 }
 
 // CheckPaid reports whether the client has fully paid the order and
-// whether the bank can refund the money to the card on a return.
+// whether the bank can refund the money to the card on a return. A
+// response without fully_paid is [ErrIncompleteResponse], so false there
+// means that the bank said so. BankCanReturnMoneyToCard is an addition
+// to that answer: it is false also when the response leaves it out.
 //
 // POST /api/order/check/paid  (200 → CheckInstallmentsResponse)
 func (c *Client) CheckPaid(ctx context.Context, orderID string) (*CheckInstallmentsResponse, error) {
 	if orderID == "" {
 		return nil, ErrEmptyOrderID
 	}
-	var out CheckInstallmentsResponse
+	// A pointer tells a fully_paid that was not sent from false.
+	var out struct {
+		FullyPaid                *bool `json:"fully_paid"`
+		BankCanReturnMoneyToCard bool  `json:"bank_can_return_money_to_card"`
+	}
 	if err := c.doJSON(ctx, "/api/order/check/paid",
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	if out.FullyPaid == nil {
+		return nil, fmt.Errorf("%w: no fully_paid", ErrIncompleteResponse)
+	}
+
+	return &CheckInstallmentsResponse{
+		FullyPaid:                *out.FullyPaid,
+		BankCanReturnMoneyToCard: out.BankCanReturnMoneyToCard,
+	}, nil
 }

@@ -21,7 +21,9 @@ const (
 )
 
 // clientAnswering returns a client whose two endpoints answer status
-// with body.
+// with body. It makes one attempt: these tests are about how an answer is
+// read, and a 429 or a 5xx would otherwise be asked for again after a real
+// pause (retries have their own tests in retry_test.go).
 func clientAnswering(t *testing.T, status int, body string) *jar.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -29,7 +31,7 @@ func clientAnswering(t *testing.T, status int, body string) *jar.Client {
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
-	c, err := jar.New(jar.WithAPIBaseURL(srv.URL), jar.WithSendBaseURL(srv.URL))
+	c, err := jar.New(jar.WithAPIBaseURL(srv.URL), jar.WithSendBaseURL(srv.URL), jar.WithRetry(1, 0, 0))
 	require.NoError(t, err)
 
 	return c

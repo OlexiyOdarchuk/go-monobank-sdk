@@ -303,6 +303,7 @@ type SalaryRegistryCreated struct {
 type SubmitSalaryRegistryBatchRequest struct {
 	// RegistryReference is chosen by the caller and must be unique
 	// within the company; it ties consecutive batches to one registry.
+	// An empty one is [ErrEmptyRegistryReference], with no request made.
 	RegistryReference  string `json:"registryReference"`
 	RegistryName       string `json:"registryName,omitempty"`
 	SenderIBAN         string `json:"senderIban"`
