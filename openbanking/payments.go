@@ -83,7 +83,7 @@ type AuthorisationStatusResponse struct {
 // does not list with [ErrInvalidRequest]. suffix is appended verbatim
 // ("", "/status", "/authorisations", …).
 func paymentPath(product PaymentProduct, paymentID, suffix string) (string, error) {
-	if badPathSegment(string(product)) || badPathSegment(paymentID) {
+	if badPathSegment(string(product)) || badID(paymentID) {
 		return "", ErrEmptyID
 	}
 	if err := checkPaymentProduct(product); err != nil {
@@ -320,7 +320,7 @@ func (c *Client) PaymentAuthorisations(
 func (c *Client) PaymentAuthorisationStatus(
 	ctx context.Context, product PaymentProduct, paymentID, authorisationID string,
 ) (*AuthorisationStatusResponse, error) {
-	if badPathSegment(authorisationID) {
+	if badID(authorisationID) {
 		return nil, ErrEmptyID
 	}
 	uri, err := paymentPath(product, paymentID, "/authorisations/"+url.PathEscape(authorisationID))

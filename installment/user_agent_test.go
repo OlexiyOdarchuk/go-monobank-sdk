@@ -48,6 +48,8 @@ func userAgents(t *testing.T, opts ...installment.Option) map[string]string {
 			switch v, ok := valid[in]; {
 			case ok:
 				args = append(args, reflect.ValueOf(v))
+			case m.Name == "DailyReport":
+				args = append(args, reflect.ValueOf("2024-01-15"))
 			case in.Kind() == reflect.String:
 				args = append(args, reflect.ValueOf("+380501234567")) // a phone, and good as an id
 			default:

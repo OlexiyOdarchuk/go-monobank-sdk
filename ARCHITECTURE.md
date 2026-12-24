@@ -69,7 +69,7 @@ wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application
 front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
 or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
 Those two take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>` to its
+`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to its
 targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
 for a request built without a path to the header.
 
@@ -284,7 +284,8 @@ wait between their own requests, because the bank allows one statement call a mi
   `ErrEmptyStoreReturnID`), `sum` is at least 1 UAH and `nds` is not negative
   (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
   order id refuse a blank one with `ErrEmptyOrderID` too; that it is a UUID is left to the
-  bank. The other fields without a stated limit
+  bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is not a real
+  `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
@@ -317,8 +318,8 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. `TestCertificateStatus` refuses a
-  blank CSR like an empty one (`openbanking.ErrEmptyID`). The checks run in the order of the
+  of a consent without an IBAN, a consent without accounts. An id in a path and the CSR of
+  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the
   body's fields, then the redirect address and the PSU. A PSU id without its type goes out
   with `IBAN`, the only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so

@@ -70,8 +70,15 @@ var ErrEmptyOrderID = errors.New("installment: order ID is empty")
 // Nothing is sent.
 var ErrEmptyStoreReturnID = errors.New("installment: store return ID is empty")
 
-// ErrEmptyDate is returned when a date argument is empty / zero.
+// ErrEmptyDate is returned by [Client.DailyReport] when the date is empty
+// or only whitespace. That whitespace counts as empty is the SDK's own
+// rule. Nothing is sent.
 var ErrEmptyDate = errors.New("installment: date is empty")
+
+// ErrInvalidDate is returned by [Client.DailyReport] when the date is set
+// but is not a real date in the form YYYY-MM-DD, which the published spec
+// asks for. Nothing is sent, and the error text does not repeat the value.
+var ErrInvalidDate = errors.New("installment: date must be a real date in the form YYYY-MM-DD")
 
 // ErrEmptyPhone is returned when a phone argument, or ClientPhone in
 // [Client.CreateOrder], is empty.

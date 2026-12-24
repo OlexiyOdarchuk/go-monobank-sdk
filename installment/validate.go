@@ -188,6 +188,18 @@ func checkReturn(in *ReturnRequest) error {
 	return nil
 }
 
+// checkReportDate drops the error of time.Parse, which quotes the value.
+func checkReportDate(date string) error {
+	if isBlank(date) {
+		return ErrEmptyDate
+	}
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return ErrInvalidDate
+	}
+
+	return nil
+}
+
 func checkInvoice(in *CreateOrderInvoice) error {
 	if isBlank(in.Number) {
 		return fmt.Errorf("%w: invoice.number is empty or only whitespace", ErrInvalidInvoice)
