@@ -31,6 +31,7 @@ internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
+internal/notsent       marks the error of a call the transport never got     -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503    -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
@@ -601,9 +602,15 @@ at start: paused for everybody, reported by id and owner, while the file keeps t
 its owner set, so options that allow it again bring it back; so does registering its URL
 again once it is allowed, and until then that is refused like a new registration.
 `AdoptExisting` runs one at a time. It undoes the target it added only when the bank
-definitely refused the new webhook (a 4xx but 408 and 429) and nobody edited the target
-meanwhile; after anything else the bank may have switched, so the target stays and the call
-can be repeated. An adoption that is given up leaves a target to delete by id, or it gets
+definitely refused the new webhook (a 4xx but 408 and 429) or the client did not send the
+call, and nobody edited the target meanwhile; after anything else the bank may have
+switched, so the target stays and the call can be repeated. "Not sent" is a mark on the
+error (`internal/notsent`), set where the client knows it: `Client.Do` when no attempt got
+as far as the transport (an option error, an invalid request, the authorizer, the rate
+limiter, also when the context ends in it), and the address and filter checks of
+`personal.SetWebHook` and `SetWebHookWithFilter`. The line is the call of the transport:
+every error after it stays unknown, a failed DNS lookup or a refused connection included,
+as in monobank-rs. An adoption that is given up leaves a target to delete by id, or it gets
 events once the bank sends them to the relay. Set a `StateFile` when adopting: without one
 a restart loses the old URL. Its errors have the bank's status and error code, never the
 bank's text, which may repeat a webhook's URL. Changes of keys and targets are refused once

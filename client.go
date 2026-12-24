@@ -17,6 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -408,6 +409,25 @@ func (c Client) StatementPacing() time.Duration {
 // *http.Request with a path-only URL: it is appended to the path of the
 // configured base URL (see [WithBaseURL]).
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
+	p := progress{stage: "the client refused the request"}
+	err := c.do(&p, req, v, expectedStatusCodes)
+	if p.sent {
+		return notsent.Unmark(err)
+	}
+
+	return notsent.Mark(err, p.stage)
+}
+
+// progress is how far a call of [Client.Do] got, over all its attempts.
+type progress struct {
+	// sent is set just before the transport is called and never cleared:
+	// a retry that fails earlier than that does not undo the first attempt.
+	sent bool
+	// stage is why the call failed if it did so before sent was set.
+	stage string
+}
+
+func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
 	if c.optErr != nil {
 		return c.optErr
 	}
@@ -476,11 +496,13 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	attemptFn := func() error {
 		if c.limiter != nil {
 			if err := c.limiter.Wait(req.Context()); err != nil {
+				p.stage = "the client's rate limiter failed"
+
 				return &limiterError{err: err}
 			}
 		}
 
-		return c.attempt(req, route, v, expectedStatusCodes)
+		return c.attempt(p, req, route, v, expectedStatusCodes)
 	}
 	policy := c.retry
 	if !c.shouldRetry(req) {
@@ -524,7 +546,7 @@ func keylessPost(req *http.Request) bool {
 
 // attempt sends req once. route is the request URL without the base
 // URL's path prefix.
-func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
+func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
 	// Reset the body before each attempt — http.Transport fully
 	// consumes Body during the previous Do.
 	if req.GetBody != nil {
@@ -565,6 +587,7 @@ func (c *Client) attempt(req *http.Request, route *url.URL, v any, expectedStatu
 	}
 
 	start := time.Now()
+	p.sent = true
 	resp, rawErr := c.http.Do(send)
 	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)

@@ -42,6 +42,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
@@ -287,7 +288,7 @@ type webhookRequest struct {
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 	if err := checkWebHookURI(uri); err != nil {
-		return err
+		return refusedWebHook(err)
 	}
 
 	return c.postWebHook(ctx, uri, nil)
@@ -338,14 +339,18 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 // [monobank.WithUnsafeRetries].
 func (c *Client) SetWebHookWithFilter(ctx context.Context, uri string, filter json.RawMessage) error {
 	if err := checkWebHookURI(uri); err != nil {
-		return err
+		return refusedWebHook(err)
 	}
 	if err := checkWebHookFilter(filter); err != nil {
-		return err
+		return refusedWebHook(err)
 	}
 
 	return c.postWebHook(ctx, uri, filter)
 }
+
+// refusedWebHook marks an error of the two checks below: nothing was sent.
+// Their texts hold neither the address nor the filter, so they can be shown.
+func refusedWebHook(err error) error { return notsent.Mark(err, err.Error()) }
 
 // checkWebHookURI refuses an address that SetWebHook and SetWebHookWithFilter
 // do not send.

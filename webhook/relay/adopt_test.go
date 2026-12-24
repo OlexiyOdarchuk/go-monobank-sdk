@@ -1,0 +1,309 @@
+package relay
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
+)
+
+const (
+	adoptedURL  = "https://tickets.example/s3cret-old"
+	adoptedInto = "https://relay.example/s3cret-ingress"
+)
+
+// settingBank has the webhook url, and sets one through a real client.
+type settingBank struct {
+	adoptionBank
+	client *personal.Client
+}
+
+func (b *settingBank) SetWebHook(ctx context.Context, uri string) error {
+	return b.client.SetWebHook(ctx, uri)
+}
+
+type limiterFunc func(context.Context) error
+
+func (f limiterFunc) Wait(ctx context.Context) error { return f(ctx) }
+
+// adoptThrough runs AdoptExisting with a client of opts, on a relay without
+// the old webhook and on one that has it already with settings of its own.
+func adoptThrough(t *testing.T, ingress, token string, opts func(cancel func()) []monobank.Option,
+	check func(t *testing.T, r *Relay, before []storedTarget, err error),
+) {
+	t.Helper()
+	for _, known := range []bool{false, true} {
+		t.Run(fmt.Sprintf("relay had the target: %v", known), func(t *testing.T) {
+			r := newAPIRelay(t, APIOptions{
+				IngressURL: ingress, AdminSecret: NewSecret(adminSecret),
+				StateFile: filepath.Join(t.TempDir(), "relay.json"),
+			})
+			fakeTargets(t, r)
+			if known {
+				require.NoError(t, r.AdoptExisting(t.Context(), &adoptionBank{url: adoptedURL}))
+				require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPatch, pathTargets+"/"+r.Targets()[0].ID,
+					adminSecret, `{"paused":true,"filter":{"direction":"debit"}}`).Code)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c := personal.New(token, opts(cancel)...)
+			defer c.Close()
+			before := adoptedTargets(r)
+			err := r.AdoptExisting(ctx, &settingBank{adoptionBank{url: adoptedURL}, c})
+			require.Error(t, err)
+			for e := err; e != nil; e = errors.Unwrap(e) {
+				for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+					assert.NotContains(t, fmt.Sprintf(format, e), "s3cret")
+				}
+			}
+			held(t, r)
+			check(t, r, before, err)
+		})
+	}
+}
+
+func adoptedTargets(r *Relay) []storedTarget {
+	var out []storedTarget
+	for _, g := range r.registrations(false) {
+		out = append(out, g.stored())
+	}
+
+	return out
+}
+
+// The client refuses the call itself: the bank has the webhook it had.
+func TestAdoptionThatWasNotSentIsUndone(t *testing.T) {
+	broken := errors.New("limiter of s3cret")
+	limiter := func(f limiterFunc) func(func()) []monobank.Option {
+		return func(func()) []monobank.Option { return []monobank.Option{monobank.WithRateLimiter(f)} }
+	}
+	base := func(uri string) func(func()) []monobank.Option {
+		return func(func()) []monobank.Option { return []monobank.Option{monobank.WithBaseURL(uri)} }
+	}
+	for name, tt := range map[string]struct {
+		ingress, token string
+		opts           func(cancel func()) []monobank.Option
+		want           error
+		text           string
+	}{
+		"http ingress": {
+			ingress: "http://relay.example/s3cret-ingress", opts: base("https://bank.example"),
+			want: personal.ErrInsecureWebHook, text: "webhook address must be https",
+		},
+		"insecure base URL": {
+			opts: base("http://bank.example/s3cret"), want: monobank.ErrInsecureBaseURL, text: "the client refused the request",
+		},
+		"base URL that cannot be parsed": {
+			opts: base("https://bank.example/s3cret%zz"), want: monobank.ErrInvalidURL, text: "the client refused the request",
+		},
+		"no token": {token: "-", opts: base("https://bank.example"), want: auth.ErrEmptyToken, text: "the client refused the request"},
+		"limiter failed": {
+			opts: limiter(func(context.Context) error { return broken }), want: broken, text: "the client's rate limiter failed",
+		},
+		"limiter refused to wait": {
+			opts: limiter(func(context.Context) error { return context.DeadlineExceeded }),
+			want: context.DeadlineExceeded, text: "the client's rate limiter failed: context deadline exceeded",
+		},
+		"context ended in the limiter": {
+			opts: func(cancel func()) []monobank.Option {
+				return limiter(func(ctx context.Context) error {
+					cancel()
+					<-ctx.Done()
+
+					return ctx.Err()
+				})(nil)
+			},
+			want: context.Canceled, text: "the client's rate limiter failed: context canceled",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ingress, token := tt.ingress, "token"
+			if ingress == "" {
+				ingress = adoptedInto
+			}
+			if tt.token == "-" {
+				token = ""
+			}
+			opts := func(cancel func()) []monobank.Option {
+				return append(tt.opts(cancel), monobank.WithRoundTripper(roundTripFunc(func(*http.Request) (*http.Response, error) {
+					t.Error("the transport was called")
+
+					return nil, errors.New("called")
+				})))
+			}
+			adoptThrough(t, ingress, token, opts, func(t *testing.T, r *Relay, before []storedTarget, err error) {
+				t.Helper()
+				require.ErrorIs(t, err, tt.want)
+				assert.Contains(t, err.Error(), "nothing was sent: ")
+				assert.Contains(t, err.Error(), tt.text)
+				assert.NotContains(t, err.Error(), "again")
+				assert.NotContains(t, err.Error(), "unknown")
+				assert.Equal(t, before, adoptedTargets(r))
+			})
+		})
+	}
+}
+
+// Once the transport was called, only a 4xx says that the bank kept its
+// webhook.
+func TestAdoptionOnceTheTransportWasCalled(t *testing.T) {
+	answers := func(status int) func(*testing.T, func()) []monobank.Option {
+		return func(t *testing.T, _ func()) []monobank.Option {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, adoptedURL)
+			}))
+			t.Cleanup(srv.Close)
+
+			return []monobank.Option{monobank.WithBaseURL(srv.URL)}
+		}
+	}
+	transport := func(f func(cancel func(), req *http.Request) error) func(*testing.T, func()) []monobank.Option {
+		return func(_ *testing.T, cancel func()) []monobank.Option {
+			return []monobank.Option{monobank.WithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return nil, f(cancel, req)
+			}))}
+		}
+	}
+	// silent reads the whole request and never answers.
+	silent := func(t *testing.T, read func()) string {
+		stop := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+			_, _ = io.Copy(io.Discard, req.Body)
+			read()
+			<-stop
+		}))
+		t.Cleanup(srv.Close)
+		t.Cleanup(func() { close(stop) })
+
+		return srv.URL
+	}
+	for name, tt := range map[string]struct {
+		opts    func(t *testing.T, cancel func()) []monobank.Option
+		want    error
+		refused bool
+	}{
+		"400": {opts: answers(http.StatusBadRequest), refused: true},
+		"403": {opts: answers(http.StatusForbidden), want: monobank.ErrForbidden, refused: true},
+		"429": {opts: answers(http.StatusTooManyRequests), want: monobank.ErrTooManyRequests},
+		"500": {opts: answers(http.StatusInternalServerError)},
+		"timeout after the request was written": {opts: func(t *testing.T, _ func()) []monobank.Option {
+			return []monobank.Option{
+				monobank.WithBaseURL(silent(t, func() {})), monobank.WithHTTPClient(&http.Client{Timeout: 200 * time.Millisecond}),
+			}
+		}, want: context.DeadlineExceeded},
+		"context ended after the request was written": {opts: func(t *testing.T, cancel func()) []monobank.Option {
+			return []monobank.Option{monobank.WithBaseURL(silent(t, cancel))}
+		}, want: context.Canceled},
+		"context ended in the transport": {opts: transport(func(cancel func(), req *http.Request) error {
+			cancel()
+
+			return req.Context().Err()
+		}), want: context.Canceled},
+		"connection refused": {opts: func(*testing.T, func()) []monobank.Option {
+			srv := httptest.NewServer(http.NotFoundHandler())
+			srv.Close()
+
+			return []monobank.Option{monobank.WithBaseURL(srv.URL)}
+		}},
+		"DNS": {opts: transport(func(func(), *http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "bank.example", IsNotFound: true}}
+		})},
+		"limiter failed before a retry": {opts: func(t *testing.T, _ func()) []monobank.Option {
+			calls := 0
+
+			return append(answers(http.StatusServiceUnavailable)(t, nil), monobank.WithUnsafeRetries(true),
+				monobank.WithRetry(2, time.Millisecond, time.Millisecond),
+				monobank.WithRateLimiter(limiterFunc(func(context.Context) error {
+					if calls++; calls > 1 {
+						return errState
+					}
+
+					return nil
+				})))
+		}, want: errState},
+	} {
+		t.Run(name, func(t *testing.T) {
+			adoptThrough(t, adoptedInto, "token",
+				func(cancel func()) []monobank.Option { return tt.opts(t, cancel) },
+				func(t *testing.T, r *Relay, before []storedTarget, err error) {
+					t.Helper()
+					if tt.want != nil {
+						require.ErrorIs(t, err, tt.want)
+					}
+					assert.NotContains(t, err.Error(), "nothing was sent")
+					if tt.refused {
+						assert.NotContains(t, err.Error(), "unknown")
+						assert.Equal(t, before, adoptedTargets(r))
+
+						return
+					}
+					assert.Contains(t, err.Error(), "the result is unknown, call AdoptExisting again")
+					after := adoptedTargets(r)
+					require.Len(t, after, 1)
+					assert.False(t, after[0].Paused, "adopted, whatever it was before")
+				})
+		})
+	}
+}
+
+// The target could not be removed again: both errors are there.
+func TestAdoptionThatWasNotSentReportsAFailedUndo(t *testing.T) {
+	r := newAPIRelay(t, APIOptions{
+		IngressURL: "http://relay.example/s3cret-ingress", StateFile: filepath.Join(t.TempDir(), "relay.json"),
+	})
+	fakeTargets(t, r)
+	c := personal.New("token", monobank.WithBaseURL("https://bank.example"))
+	defer c.Close()
+	b := &settingBank{adoptionBank{url: adoptedURL}, c}
+	write, writes := r.api.write, 0
+	r.api.write = func(path string, data []byte) error {
+		if writes++; writes > 1 {
+			return errState
+		}
+
+		return write(path, data)
+	}
+	err := r.AdoptExisting(t.Context(), b)
+	require.ErrorIs(t, err, personal.ErrInsecureWebHook)
+	require.ErrorIs(t, err, errState)
+	assert.Contains(t, err.Error(), "nothing was sent")
+	assert.NotContains(t, err.Error(), "s3cret")
+	assert.Len(t, r.Targets(), 1)
+	held(t, r)
+}
+
+// Without a webhook at the bank there is no target to undo.
+func TestAdoptionThatWasNotSentWithoutAnOldWebhook(t *testing.T) {
+	r := newAPIRelay(t, APIOptions{IngressURL: "http://relay.example/s3cret-ingress"})
+	c := personal.New("token", monobank.WithBaseURL("https://bank.example"))
+	defer c.Close()
+	err := r.AdoptExisting(t.Context(), &settingBank{adoptionBank{}, c})
+	require.ErrorIs(t, err, personal.ErrInsecureWebHook)
+	assert.Contains(t, err.Error(), "nothing was sent")
+	assert.Empty(t, r.Targets())
+}
+
+// The read of the bank's webhook says so too.
+func TestBankWebhookReadThatWasNotSent(t *testing.T) {
+	r := newAPIRelay(t, APIOptions{})
+	c := personal.New("token", monobank.WithBaseURL("http://bank.example/s3cret"))
+	defer c.Close()
+	_, err := r.BankWebhookPointsHere(t.Context(), c)
+	require.ErrorIs(t, err, monobank.ErrInsecureBaseURL)
+	assert.Contains(t, err.Error(), "nothing was sent: the client refused the request")
+	assert.NotContains(t, err.Error(), "s3cret")
+}
