@@ -5,11 +5,22 @@
 // only this module can implement Relay. Unsealing it later breaks nobody;
 // sealing it later would.
 //
+// BodyChecker is what webhook.NewHandler asks of a relay that keeps events.
+//
 // Temporary marks an error of Relay.Forward that the handler answers 503.
 package relayseal
 
 // Seal is the parameter of webhook.Relay's Sealed method.
 type Seal struct{}
+
+// BodyChecker is a relay whose options depend on the largest body the
+// webhook handler lets through. It is apart from webhook.Relay, whose
+// public description does not need it.
+type BodyChecker interface {
+	// CheckMaxBody returns an error when the relay cannot keep an event
+	// of n bytes.
+	CheckMaxBody(_ Seal, n int64) error
+}
 
 // Temporary wraps an error of Forward that a later try can mend, such as a
 // failing store of relay.Options.Record or the end of the context while

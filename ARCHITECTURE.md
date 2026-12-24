@@ -33,7 +33,8 @@ internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
 internal/notsent       whether a call was sent, and refused each time        -
 internal/redact        masking rules; masked text for fmt and error chains   -
-internal/relayseal     seals webhook.Relay; marks a Forward error for 503    -
+internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
+                       checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
@@ -682,6 +683,60 @@ Changes of keys and targets are refused once `Shutdown` was called, checked unde
 lock, and `Shutdown` waits for the one that has the lock, so the state file is not written
 after it returns.
 
+Pull mode (`GET /relay/v1/events/next`, a feature of `relay/1` that `GET /relay/v1/info`
+names in `"features":["pull"]`) lets a program that cannot accept connections ask for its
+events with its own relay key. The wire is the same as in monobank-rs; the package
+documentation has it under "Pulling events".
+
+- **Who owns what.** The HTTP API (`api`) owns one `mailboxes` value (`mailbox.go`): a map
+  from key id to mailbox, the byte count of all of them and how many mailboxes hold each
+  body. It is in memory only, never in the state file, so a restart gives every mailbox a
+  new epoch. A mailbox is made by its key's first pull and goes with its key, after 24 h
+  without a pull, or at `Shutdown`. The value has one lock and no goroutine or timer;
+  the time and the source of epochs are arguments, so all of its rules run without a
+  server. `pull.go` reads the query, waits and writes the answer. Both queues and mailboxes
+  hold the same `*forward`: an event is copied once.
+- **Lock order.** `Relay.gate`, then `api.mu`, then the lock of the mailboxes, which is
+  the innermost: nothing is called under it but the filter of a key's scope. A pull begins
+  with `api.mu` held for reading, from the check that the key is still there to the
+  mailbox it makes, and a key's mailbox is removed with `api.mu` held for writing, so no
+  mailbox outlives its key. While a pull waits it holds no lock, only its key's turn (a
+  flag of the mailbox: a second pull is `409`).
+- **How an event gets there.** `Forward` goes on when a target or a mailbox wants the
+  event, and the account rule, the hop limit and the record of relayed events then apply
+  to both. `enqueueAll` puts it in the mailboxes under the same hold of `gate` as the
+  queues of the targets, so an event is either taken before `Shutdown` or refused with 503.
+  Which mailboxes want it (the key is held, has not expired, and its scope lets the event
+  through) is asked again there, because the wait for client-info or the record may have
+  taken seconds. A push signals the mailbox's channel, which has room for one signal, so
+  one that comes between a look at the mailbox and the wait is not lost.
+- **How a wait ends.** The pull waits on the goroutine of its request, for the signal, a
+  timer or the request's context, and after each looks again: first at the key, then at
+  the mailbox. An event is `200`. A revocation removes the mailbox once the state file has
+  it and signals the pull: `403`. Expiry signals nobody: events for an expired key are not
+  put in its mailbox, and the pull finds the key expired when its wait ends, or earlier
+  when a change of keys or targets drops the expired keys. `Shutdown` stops the mailboxes
+  right after it has set the stop flag and signals every pull: `503`. So
+  `http.Server.Shutdown`, called after it, does not wait for the pulls.
+- **A slow or vanished client.** An answer does not remove its event; only a later cursor
+  does. A client that goes away ends its request's context, and the turn is free again; if
+  the server does not notice, the turn is free at the end of the wait, at most 25 s. For
+  the wait plus one second the pull moves the deadlines that the server's `WriteTimeout`
+  and `ReadTimeout` set, not shorter than these timeouts; a deadline set by middleware is
+  replaced. A client that stops asking costs at most 1024 events and its share of
+  `MaxPullBytes`, for at most 24 h.
+- **What is dropped** (past 1024 events, past `MaxPullBytes`, an event the key's scope no
+  longer lets through, a mailbox removed with events in it) goes to `OnError` with the key
+  id, the count and a fixed reason, after every lock is released. A pull reports once its
+  turn is over and its answer is sent, so a slow `OnError` does not hold up the next pull
+  of the key or this answer. A removal with a key is
+  reported like the other warnings of a change, once the change lock is free.
+
+`webhook.NewHandler` refuses a relay whose `MaxPullBytes` is less than the handler's
+`MaxBodyBytes`. Only the handler knows its own limit, so it asks the relay
+(`Relay.CheckMaxBody`, whose parameter type in `internal/relayseal` keeps it for this
+module), and the error is the relay's `ErrInvalidAPIOptions`.
+
 An error from the caller's function is answered with 500, so monobank delivers the event
 again:
 
@@ -730,6 +785,9 @@ The SDK starts goroutines in three packages, at six `go` statements.
   `time.AfterFunc` for the client-info it keeps for an account token (only for
   `GET /personal/client-info`). The callback drops it from memory after 60 s.
   `Relay.Shutdown` stops the timers and waits for a callback in progress.
+- A pull (`GET /relay/v1/events/next`) starts no goroutine: it waits on the one that
+  serves its request, at most 25 s. `Relay.Shutdown` ends the wait but does not wait for
+  the answer to be written; `http.Server.Shutdown` does.
 
 Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
 relay work. The relay sets its stop flag under a lock that `Forward` holds for
@@ -743,27 +801,30 @@ unsent jobs as dropped. When `Shutdown` returns, no goroutine of the relay is le
 call: a second `Shutdown` whose own context ends while it waits for the first
 returns at once with that error.
 
-`OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, or a
-retry that overflows the full queue), `Forward` (a full queue, client-info that could
-not be read, a failed `Record.Add`), the goroutine serving a request to `APIHandler` (a
-failed key change or account-token check), the caller of `IssueKey`, `UpdateKey`,
-`RevokeKey` or `AdoptExisting` (a state file directory that could not be synced), the
+`OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, a retry
+that overflows the full queue, or, when it saves the target's health or removes a failing
+target, what that change has to report: a state file directory that could not be synced,
+the mailbox events of a key that is gone), `Forward` (a full queue, events a mailbox
+dropped, client-info that could not be read, a failed `Record.Add`), the goroutine serving
+a request to `APIHandler` (a failed key change or account-token check, events a mailbox
+dropped), the caller of `IssueKey`, `UpdateKey`, `RevokeKey` or `AdoptExisting` (a state
+file directory that could not be synced, the mailbox events of a key that is gone), the
 caller of `New` (a stored target the options no longer allow; the Relay is not returned
-yet), or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but
-a callback that blocks inside an `attempt` keeps that goroutine alive, so `Shutdown`
-keeps waiting for it even after its context has ended; a callback there that itself
-waits for `Shutdown` may never return. `Shutdown` makes its own reports while it holds
-the semaphore that a second call waits for: a callback that blocks there holds it up,
-and one that calls `Shutdown` again without a deadline never returns. A callback that
-runs in `Forward`, in a request to `APIHandler` or in one of those methods does not hold
-up `Shutdown`, and may still run after it has returned. Reports about the owner's
-client-info and about an account-token check are collected and made after the lock of the
-owner's list and the per-token check lock are released, so a callback that is slow, or
-that uses the relay itself, does not hold up other events or checks. The per-event record
-lock is the exception, by design: a full queue and a failed `Record.Add` are reported
-under it, and only a repeat of the same event waits for it (a `webhook.Handler`
-also holds a repeat until `Forward` returns, unless its `NoDedup` is set). That wait ends
-with the context of the delivery, and the handler answers it 503.
+yet), or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but a
+callback that blocks inside an `attempt` keeps that goroutine alive, so `Shutdown` keeps
+waiting for it even after its context has ended; a callback there that itself waits for
+`Shutdown` may never return. `Shutdown` makes its own reports while it holds the semaphore
+that a second call waits for: a callback that blocks there holds it up, and one that calls
+`Shutdown` again without a deadline never returns. A callback that runs in `Forward`, in a
+request to `APIHandler` or in one of those methods does not hold up `Shutdown`, and may
+still run after it has returned. Reports about the owner's client-info and about an
+account-token check are collected and made after the lock of the owner's list and the
+per-token check lock are released, so a callback that is slow, or that uses the relay
+itself, does not hold up other events or checks. The per-event record lock is the
+exception, by design: a full queue and a failed `Record.Add` are reported under it, and
+only a repeat of the same event waits for it (a `webhook.Handler` also holds a repeat
+until `Forward` returns, unless its `NoDedup` is set). That wait ends with the context of
+the delivery, and the handler answers it 503.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`

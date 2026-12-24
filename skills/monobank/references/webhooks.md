@@ -83,6 +83,24 @@ func TestInvoiceDelivery(t *testing.T) {
 }
 ```
 
+One personal webhook can serve several programs through the package `webhook/relay`: its
+`New` builds the relay for the `Relay` field of `webhook.Options`. With `APIOptions` the
+relay has an HTTP API (`APIHandler`), where programs register their webhooks with a relay
+key from `IssueKey`. A program that cannot accept connections pulls its events with its own
+relay key instead: `GET /relay/v1/events/next?after=<cursor>&wait=<0..25>`, the key in
+`X-Token`.
+
+- `200` is one event as the bank sent it. Verify `X-Sign` over the raw body with the bank's
+  key from `bank.New`, as for a webhook. `204` means nothing came within `wait` seconds.
+- Send the `X-Mono-Relay-Cursor` of the last processed event as `after`: that acknowledges it.
+  Store the cursor only after processing and skip repeats by the event's id.
+- The cursor is `<epoch>.<number>`. Another epoch, a gap in the numbers, or a `204` whose
+  cursor is above `after` means events may have been dropped: read the statement once.
+- One request per key at a time: on `409 PULL_IN_PROGRESS` wait for `Retry-After`. Give the
+  HTTP client a timeout longer than `wait`.
+- The relay keeps the events in memory, at most 1024 per key and `MaxPullBytes` over all
+  keys, and drops them after 24 hours without a request. Drops go to its `OnError`.
+
 Business (corp-api) payment webhooks need two addresses. `business.NewTokenHandler` serves
 the token endpoint: it checks the login and the token secret the bank sends and issues an
 access token for 10 minutes. `business.NewWebhookHandler` receives the events; set its
