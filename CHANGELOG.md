@@ -9,9 +9,13 @@
 
 ### Added
 
-- **`monobank.ErrInvalidUserAgent` (#501).** Нове експортоване ім'я: помилка викликів клієнта,
-  якому `WithUserAgent` дав значення, що його не можна надіслати. Докладніше — у розділі
-  Changed.
+- **`monobank.WithUserAgentPrefix` (#501).** Опція спільного клієнта, що додає частину
+  застосунку перед `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`, за тими самими правилами,
+  що й у `jar` та `installment`. Порожнє значення або значення з переносом рядка чи керівним
+  символом відхиляється: `New` не повертає помилки, тож кожен виклик повертає
+  `ErrInvalidUserAgent`, нічого не надсилаючи. `WithUserAgent`, як і раніше, замінює заголовок
+  цілком. Нові експортовані імена: `monobank.WithUserAgentPrefix`,
+  `monobank.ErrInvalidUserAgent`.
 
 - **`jar` і `installment`: опція `WithUserAgentPrefix` (#485).** Додає частину застосунку перед
   `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`. Нові експортовані імена:

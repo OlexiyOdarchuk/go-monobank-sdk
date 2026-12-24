@@ -709,16 +709,18 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   Для повноцінного middleware-chain — `WithRoundTripper(http.RoundTripper)`:
   чистий слот під OpenTelemetry / Datadog / circuit-breaker, що зберігає
   таймаут і Cookie-jar вбудованого `*http.Client`.
-- `WithUserAgent(string)` — перевизначає дефолтний User-Agent
-  (`go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`). Mono використовує його
-  у support-кейсах для розрізнення твого сервісу серед інших юзерів
-  SDK. Експортовано `monobank.UserAgent()` — якщо хочеш зберегти
-  SDK-частину і додати свій префікс. У `jar` та `installment` власні опції:
-  `jar.WithUserAgentPrefix("acme/1.2.3")` і `installment.WithUserAgentPrefix("acme/1.2.3")`
-  додають частину застосунку перед SDK-частиною. Не вказуй там секретів чи персональних
-  даних: значення бачить банк. Порожнє значення чи з самих пробілів `WithUserAgent` ігнорує, а з
-  переносом рядка чи іншим керівним символом ASCII, крім табуляції, кожен виклик повертає
-  `monobank.ErrInvalidUserAgent`, нічого не надсилаючи.
+- `WithUserAgentPrefix(string)` — додає частину застосунку перед SDK-частиною `User-Agent`:
+  `monobank.WithUserAgentPrefix("acme/1.2.3")` дає
+  `acme/1.2.3 go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`. Mono використовує його у
+  support-кейсах для розрізнення твого сервісу серед інших юзерів SDK. Такі самі опції мають
+  `jar` та `installment`. Порожнє значення або значення з переносом рядка чи керівним символом
+  відхиляється: кожен виклик повертає `monobank.ErrInvalidUserAgent`, нічого не надсилаючи (у
+  `jar` та `installment` помилку повертає `New`). Не вказуй там секретів чи персональних даних:
+  значення бачить банк.
+- `WithUserAgent(string)` — замінює `User-Agent` цілком; SDK-частину для власного значення дає
+  `monobank.UserAgent()`. Порожнє значення чи з самих пробілів ігнорується, а з переносом рядка
+  чи іншим керівним символом ASCII, крім табуляції, кожен виклик повертає
+  `monobank.ErrInvalidUserAgent`.
 - `Client.Close() error` — реалізує `io.Closer`; зупиняє sweeper
   фоновим `KeyedLimiter`. Безпечно викликати на клієнті без лімітера.
 

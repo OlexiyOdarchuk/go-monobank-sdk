@@ -11,6 +11,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
 const defaultBaseURL = "https://api.monobank.ua"
@@ -369,13 +370,42 @@ func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 	}
 }
 
-// WithUserAgent overrides the User-Agent the SDK sets on every
-// request (default is [UserAgent]). Helpful so Mono support can tell
-// your service apart from other SDK users:
+// WithUserAgentPrefix puts the application's own part in front of the
+// User-Agent of every request, so that monobank support can tell its
+// requests from those of other users of the SDK. By default the header is
+// [UserAgent]; with "acme-receipts/2.1.0" it is
+// "acme-receipts/2.1.0 go-monobank-sdk/vX.Y.Z (linux; go1.26.2)", and the
+// SDK's part always stays. The jar and installment packages have the same
+// option for their clients.
 //
-//	cli := personal.New(token,
-//	    monobank.WithUserAgent("acme-receipts/2.1.0 "+monobank.UserAgent()),
-//	)
+//	cli := personal.New(token, monobank.WithUserAgentPrefix("acme-receipts/2.1.0"))
+//
+// Give the application's name and version. The bank sees and may keep the
+// value, so it must not hold a token, another secret or personal data.
+// Spaces around it are dropped. A part that is empty or only whitespace, or
+// has a line break or a control character, is refused: [New] returns no
+// error, so every call of the client returns [ErrInvalidUserAgent], before
+// anything is sent and without the value in the text.
+//
+// A User-Agent that a request given to [Client.Do] already has wins. To
+// replace the whole header use [WithUserAgent]; of the two options the last
+// one counts.
+func WithUserAgentPrefix(app string) Option {
+	return func(c *Client) {
+		ua, err := useragent.With(app)
+		if err != nil {
+			c.userAgentErr = fmt.Errorf("%w: %w", ErrInvalidUserAgent, err)
+
+			return
+		}
+		c.userAgent, c.userAgentErr = ua, nil
+	}
+}
+
+// WithUserAgent replaces the whole User-Agent the SDK sets on every
+// request (default is [UserAgent]). To name your application prefer
+// [WithUserAgentPrefix], which keeps the SDK's part: with WithUserAgent it
+// stays only if the value has it.
 //
 // A value that is empty or only whitespace is ignored: the header stays as
 // it was, by default [UserAgent]. A value with a line break or another ASCII
@@ -385,14 +415,14 @@ func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 // value in the text, also for a request that has a User-Agent of its own.
 // Any other value is sent as given, a tab and Ukrainian letters inside it
 // too; only spaces and tabs around it are dropped, by net/http. Of several
-// WithUserAgent the last one that is not ignored counts.
+// WithUserAgent and [WithUserAgentPrefix] the last one that is not ignored
+// counts.
 //
 // The bank sees and may keep the value, so it must not hold a token, another
 // secret or personal data.
 //
-// It applies to the clients built on [Client]. Those of the jar and
-// installment packages have their own option, WithUserAgentPrefix, which
-// puts the application's part in front of [UserAgent] and checks it in New.
+// It applies to the clients built on [Client]. The jar and installment
+// packages have only WithUserAgentPrefix.
 func WithUserAgent(ua string) Option {
 	return func(c *Client) {
 		switch {

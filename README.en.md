@@ -725,18 +725,21 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   For a full middleware chain use `WithRoundTripper(http.RoundTripper)`:
   a clean slot for OpenTelemetry / Datadog / circuit-breaker that
   preserves the inner `*http.Client`'s timeout and cookie jar.
-- `WithUserAgent(string)` — overrides the default User-Agent
-  (`go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`). Mono uses it in
-  support to disambiguate your service from other SDK users.
-  Exported `monobank.UserAgent()` lets you keep the SDK part and
-  prepend your own prefix. `jar` and `installment` have options of
-  their own: `jar.WithUserAgentPrefix("acme/1.2.3")` and
-  `installment.WithUserAgentPrefix("acme/1.2.3")` put your
-  application's part in front of the SDK part. Keep secrets and
-  personal data out of it: the bank sees the value. `WithUserAgent`
-  ignores an empty or whitespace-only value; with a line break or
-  another ASCII control character but a tab in it, every call returns
-  `monobank.ErrInvalidUserAgent` and sends nothing.
+- `WithUserAgentPrefix(string)` — puts your application's part in front
+  of the SDK part of the User-Agent:
+  `monobank.WithUserAgentPrefix("acme/1.2.3")` gives
+  `acme/1.2.3 go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`. Mono uses it in
+  support to disambiguate your service from other SDK users. `jar` and
+  `installment` have the same option. An empty value, or one with a line
+  break or a control character, is refused: every call returns
+  `monobank.ErrInvalidUserAgent` and sends nothing (in `jar` and
+  `installment`, `New` returns the error). Keep secrets and personal data
+  out of it: the bank sees the value.
+- `WithUserAgent(string)` — replaces the whole User-Agent;
+  `monobank.UserAgent()` gives the SDK part for a value of your own. An
+  empty or whitespace-only value is ignored; with a line break or another
+  ASCII control character but a tab in it, every call returns
+  `monobank.ErrInvalidUserAgent`.
 - `Client.Close() error` — implements `io.Closer`; stops the
   background sweeper of a `KeyedLimiter`. Safe to call on a client
   without a limiter.

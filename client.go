@@ -51,6 +51,8 @@ var (
 	// [WithMaxResponseSize].
 	ErrResponseTooLarge = errors.New("monobank: response body too large")
 	// ErrInvalidUserAgent is returned by every call of a client whose
+	// [WithUserAgentPrefix] was given a part that is empty or only
+	// whitespace, or has a line break or a control character, or whose
 	// [WithUserAgent] was given a value that a header cannot carry: one with
 	// a line break or an ASCII control character other than a tab. Nothing
 	// is sent, and the error text does not repeat the value.
@@ -282,8 +284,8 @@ type Client struct {
 	statementPacing    time.Duration
 	statementPacingSet bool
 	userAgent          string
-	// userAgentErr is set while the last value given to [WithUserAgent]
-	// cannot be sent; every [Client.Do] returns it. It is apart from optErr
+	// userAgentErr is set while the last value given to
+	// [WithUserAgentPrefix] or [WithUserAgent] cannot be sent; every [Client.Do] returns it. It is apart from optErr
 	// so that a later option can replace the value.
 	userAgentErr error
 
