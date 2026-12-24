@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,7 +24,7 @@ func TestSignerLogValueMasksCompanyLikeName(t *testing.T) {
 		} `json:"v"`
 	}
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), buf.String())
-	assert.Equal(t, "Т"+strings.Repeat("*", 10), rec.V.Company)
+	assert.Equal(t, "Т***", rec.V.Company)
 
 	assert.NotContains(t, printedAll(s), "Приклад")
 }

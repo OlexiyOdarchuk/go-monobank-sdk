@@ -121,28 +121,58 @@ func TestNoPromotedFormat(t *testing.T) {
 	}
 }
 
-// TestContainersOfMaskedTypes checks that a struct of the acquiring
-// package with a field of a masked type masks itself too: slog does not
-// consult the LogValue of a field, so its JSON handler would print the
-// field by its JSON.
+// containerPackages are the packages whose containers of masked types
+// have to mask themselves; see TestContainersOfMaskedTypes.
+var containerPackages = []string{"acquiring", "installment", "openbanking", "corporate", "business"}
+
+// TestContainersOfMaskedTypes checks that a struct with a field of a
+// masked type masks itself too: slog does not consult the LogValue of a
+// field, so its JSON handler would print the field by its JSON. A masked
+// type without exported fields, such as a client, has no JSON to print.
 func TestContainersOfMaskedTypes(t *testing.T) {
-	const pkg = "acquiring"
-	p := parsePackage(t, filepath.Join("..", "..", pkg))
-	for name, st := range p.structs {
-		for _, f := range st.Fields.List {
-			typ := f.Type
-			for {
-				if a, ok := typ.(*ast.ArrayType); ok {
-					typ = a.Elt
-				} else if s, ok := typ.(*ast.StarExpr); ok {
-					typ = s.X
-				} else {
-					break
+	for _, pkg := range containerPackages {
+		p := parsePackage(t, filepath.Join("..", "..", pkg))
+		for name, st := range p.structs {
+			for _, f := range st.Fields.List {
+				elem := elemName(f.Type)
+				if p.logValue[elem] && !p.logValue[name] && !isOpaque(p.structs[elem]) {
+					t.Errorf("%s.%s has a field of the masked type %s and no LogValue", pkg, name, elem)
 				}
-			}
-			if elem := typeName(typ); p.logValue[elem] && !p.logValue[name] {
-				t.Errorf("%s.%s has a field of the masked type %s and no LogValue", pkg, name, elem)
 			}
 		}
 	}
+}
+
+// elemName returns the name of the package's own type that e is made of,
+// through any slices, arrays and pointers.
+func elemName(e ast.Expr) string {
+	for {
+		switch x := e.(type) {
+		case *ast.ArrayType:
+			e = x.Elt
+		case *ast.StarExpr:
+			e = x.X
+		default:
+			return typeName(e)
+		}
+	}
+}
+
+// isOpaque reports whether st is a struct without exported fields.
+func isOpaque(st *ast.StructType) bool {
+	if st == nil {
+		return false
+	}
+	for _, f := range st.Fields.List {
+		if len(f.Names) == 0 {
+			return false
+		}
+		for _, n := range f.Names {
+			if n.IsExported() {
+				return false
+			}
+		}
+	}
+
+	return true
 }

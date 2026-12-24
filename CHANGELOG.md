@@ -9,6 +9,20 @@
 
 ### Added
 
+- **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
+  в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
+  `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
+  `installment.Bank`, `openbanking.ConsentLinks`, `openbanking.AuthorisationLinks`,
+  `openbanking.PaymentLinks`, `openbanking.AccountReportLinks`,
+  `openbanking.CreateConsentResponse`, `openbanking.CreatePaymentResponse`,
+  `openbanking.CardTransactionDetails`, `openbanking.CertificateStatusResponse`,
+  `corporate.AuthOptions`. У `slog` та з кожним дієсловом `fmt`, що форматує значення, видно
+  id, суми, статуси й дати; від назв товарів, магазину й торгової точки, сертифіката, причини
+  відмови та посилань `openbanking` лишається ознака, що їх задано (`name_set:true`), від
+  списків товарів і `SendIDs` — кількість, від `ResultCallback` — схема й хост, ЄДРПОУ — `***`,
+  IBAN — країна й останні 4 символи, `BankExecutive` — перша літера. Якщо ви показували такі
+  значення через `%v`, беріть потрібні поля напряму. JSON не змінився.
+
 - **`monobank.WithUserAgentPrefix` (#501).** Опція спільного клієнта, що додає частину
   застосунку перед `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`, за тими самими правилами,
   що й у `jar` та `installment`. Порожнє значення або значення з переносом рядка чи керівним
@@ -395,6 +409,18 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
+  `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
+  `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
+  (`RegistrationRequest.Email`) — це тепер `***` цілком, а від `RegistrationRequest.Name`
+  видно лише першу літеру. Імена в `installment`, `corporate` і `openbanking` друкуються як
+  перша літера й `***` (`О***`), раніше кількість зірочок показувала довжину.
+  `installment.Client` показує від базової адреси тільки схему, хост і порт, а
+  `bank.ClientInfo` так само показує `webHookUrl`, зокрема без запиту й фрагмента.
+  Надто короткий або не-ASCII IBAN чи номер картки в `installment`, як і такий IBAN в
+  `openbanking`, приховується цілком. Якщо ви шукаєте в логах за цими значеннями, записуйте
+  власний ідентифікатор окремим полем. JSON не змінився.
 
 - **Увага: адреса без `//` після двокрапки друкується в логах і `fmt` як `***` (#464).** Для
   схем, відмінних від `http`, `https`, `ws`, `wss` і `ftp`, маска показує схему, лише якщо за
