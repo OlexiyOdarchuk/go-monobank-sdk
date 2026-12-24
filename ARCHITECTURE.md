@@ -658,6 +658,57 @@ bank's text, which may repeat a webhook's URL. Changes of keys and targets are r
 `Shutdown` was called, checked under the change lock, and `Shutdown` waits for the one that
 has the lock, so the state file is not written after it returns.
 
+Pull mode (`GET /relay/v1/events/next`, a feature of `relay/1` that `GET /relay/v1/info`
+names in `"features":["pull"]`) lets a program that cannot accept connections ask for its
+events with its own relay key. The wire is the same as in monobank-rs; the package
+documentation has it under "Pulling events".
+
+- **Who owns what.** The HTTP API (`api`) owns one `mailboxes` value (`mailbox.go`): a map
+  from key id to mailbox, the byte count of all of them and how many mailboxes hold each
+  body. It is in memory only, never in the state file, so a restart gives every mailbox a
+  new epoch. A mailbox is made by its key's first pull and goes with its key, after 24 h
+  without a pull, or at `Shutdown`. The value has one lock and no goroutine or timer;
+  the time and the source of epochs are arguments, so all of its rules run without a
+  server. `pull.go` reads the query, waits and writes the answer. Both queues and mailboxes
+  hold the same `*forward`: an event is copied once.
+- **Lock order.** `Relay.gate`, then `api.mu`, then the lock of the mailboxes, which is
+  the innermost: nothing is called under it but the filter of a key's scope. A pull begins
+  with `api.mu` held for reading, from the check that the key is still there to the
+  mailbox it makes, and a key's mailbox is removed with `api.mu` held for writing, so no
+  mailbox outlives its key. While a pull waits it holds no lock, only its key's turn (a
+  flag of the mailbox: a second pull is `409`).
+- **How an event gets there.** `Forward` goes on when a target or a mailbox wants the
+  event, and the account rule, the hop limit and the record of relayed events then apply
+  to both. `enqueueAll` puts it in the mailboxes under the same hold of `gate` as the
+  queues of the targets, so an event is either taken before `Shutdown` or refused with 503.
+  Which mailboxes want it (the key is held, has not expired, and its scope lets the event
+  through) is asked again there, because the wait for client-info or the record may have
+  taken seconds. A push signals the mailbox's channel, which has room for one signal, so
+  one that comes between a look at the mailbox and the wait is not lost.
+- **How a wait ends.** The pull waits on the goroutine of its request, for the signal, a
+  timer or the request's context, and after each looks again: first at the key, then at
+  the mailbox. An event is `200`. A revocation removes the mailbox once the state file has
+  it and signals the pull: `403`. Expiry signals nobody: events for an expired key are not
+  put in its mailbox, and the pull finds the key expired when its wait ends, or earlier
+  when a change of keys or targets drops the expired keys. `Shutdown` stops the mailboxes
+  right after it has set the stop flag and signals every pull: `503`. So
+  `http.Server.Shutdown`, called after it, does not wait for the pulls.
+- **A slow or vanished client.** An answer does not remove its event; only a later cursor
+  does. A client that goes away ends its request's context, and the turn is free again; if
+  the server does not notice, the turn is free at the end of the wait, at most 25 s. For
+  the wait plus one second the pull moves the deadlines that the server's `WriteTimeout`
+  and `ReadTimeout` set, and never makes them shorter. A client that stops asking costs at
+  most 1024 events and its share of `MaxPullBytes`, for at most 24 h.
+- **What is dropped** (past 1024 events, past `MaxPullBytes`, an event the key's scope no
+  longer lets through, a mailbox removed with events in it) goes to `OnError` with the key
+  id, the count and a fixed reason, after every lock is released. A removal with a key is
+  reported like the other warnings of a change, once the change lock is free.
+
+`webhook.NewHandler` refuses a relay whose `MaxPullBytes` is less than the handler's
+`MaxBodyBytes`. Only the handler knows its own limit, so it asks the relay
+(`Relay.CheckMaxBody`, whose parameter type in `internal/relayseal` keeps it for this
+module), and the error is the relay's `ErrInvalidAPIOptions`.
+
 An error from the caller's function is answered with 500, so monobank delivers the event
 again:
 
