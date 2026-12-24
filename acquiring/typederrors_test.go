@@ -221,3 +221,68 @@ func TestAsAPIError_numberCodeThroughClient(t *testing.T) {
 	assert.True(t, acquiring.IsBadRequest(doErr))
 	assert.Equal(t, "acquiring: HTTP 400 1001: bad", e.Error())
 }
+
+// The shared client reads errCode into its own ErrorCode. AsAPIError reads the
+// body itself, so its result does not depend on that field, and the text of the
+// shared error is still the body.
+func TestAsAPIError_sharedErrorCode(t *testing.T) {
+	const body = `{"errCode":"NOT_FOUND","errText":"invalid 'invoiceId'"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	c := acquiring.New("token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+	defer c.Close()
+	_, err := c.MerchantDetails(context.Background())
+	var base *monobank.APIError
+	require.ErrorAs(t, err, &base)
+	assert.Equal(t, "NOT_FOUND", base.ErrorCode)
+	assert.Empty(t, base.ErrorDescription)
+	assert.Contains(t, base.Error(), body)
+	e, ok := acquiring.AsAPIError(err)
+	require.True(t, ok)
+	assert.Equal(t, acquiring.CodeNotFound, e.Code)
+	assert.Equal(t, "invalid 'invoiceId'", e.Text)
+	assert.EqualError(t, e, "acquiring: HTTP 404 NOT_FOUND: invalid 'invoiceId'")
+
+	for _, tc := range []struct{ body, code, text string }{
+		{`{"errCode":"NOT_FOUND","errText":"t"}`, "NOT_FOUND", "t"},
+		{`{"errText":"t"}`, "", "t"},
+		{`{"errorCode":"OTHER"}`, "", ""},
+		{`<html>`, "", ""},
+	} {
+		for _, shared := range []string{"", "NOT_FOUND", "OTHER"} {
+			in := apiErr(http.StatusConflict, tc.body)
+			in.ErrorCode = shared
+			e, ok := acquiring.AsAPIError(in)
+			require.True(t, ok)
+			assert.Equal(t, acquiring.ErrCode(tc.code), e.Code, "%s with ErrorCode %q", tc.body, shared)
+			assert.Equal(t, tc.text, e.Text)
+			assert.Equal(t, tc.code == "NOT_FOUND", acquiring.IsNotFound(in))
+		}
+	}
+}
+
+// A body with errorDescription instead of errText gives it as the text, with
+// or without a code.
+func TestAsAPIError_descriptionAsText(t *testing.T) {
+	for body, code := range map[string]acquiring.ErrCode{
+		`{"errCode":"NOT_FOUND","errorDescription":"d"}`: acquiring.CodeNotFound,
+		`{"errorDescription":"d"}`:                       "",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(body))
+		}))
+		c := acquiring.New("token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+		_, err := c.MerchantDetails(context.Background())
+		_ = c.Close()
+		srv.Close()
+		e, ok := acquiring.AsAPIError(err)
+		require.True(t, ok)
+		assert.Equal(t, code, e.Code, body)
+		assert.Equal(t, "d", e.Text, body)
+	}
+}

@@ -684,8 +684,8 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   балансера може створити дублікат операції). Вмикайте, якщо точно
   знаєте, що ваш endpoint ідемпотентний і дублі прийнятні.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
-  статусом, розпарсеними `ErrorDescription` і `ErrorCode` (його шле
-  corp-api) та сирим body. Реалізує
+  статусом, розпарсеними `ErrorDescription` і `ErrorCode` (його шлють
+  corp-api як `errorCode`, acquiring і relay як `errCode`) та сирим body. Реалізує
   `errors.Is` проти sentinel-помилок (див. нижче).
 - `WithRequestHook` / `WithResponseHook` — підключіть власні метрики чи
   трейсинг без замін транспорту. Перезаписують один одного — щоб
@@ -882,7 +882,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
-- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
+- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 

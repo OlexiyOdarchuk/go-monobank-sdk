@@ -308,7 +308,7 @@
 // json.Marshal of a Filter does not. A filter the relay does not accept is
 // 400 BAD_FILTER, one outside the key's scope 403 OUT_OF_SCOPE, and no
 // target is added; the client returns the relay's answer as a
-// *monobank.APIError, the code in its Body (its ErrorCode stays empty). To
+// *monobank.APIError with the code in its ErrorCode. To
 // the same address, SetWebHook without a filter keeps the filter the relay has,
 // so a program that sets its webhook at each start does not widen it; to
 // receive every event again, send the zero filter {} with

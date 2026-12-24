@@ -19,16 +19,16 @@ func TestUpdateCompany(t *testing.T) {
 		in   UpdateCompanyRequest
 		body string
 	}{
-		{UpdateCompanyRequest{Phone: &phone, Email: &email, Logo: []byte("png"), Permissions: &permissions},
-			`{"phone":"12345678","email":"test@example.org","logo":"cG5n","permissions":"spj"}`},
+		{UpdateCompanyRequest{Phone: &phone, Email: &email, Logo: testPNG(), Permissions: &permissions},
+			`{"phone":"12345678","email":"test@example.org","logo":"iVBORw0KGgo=","permissions":"spj"}`},
 		{UpdateCompanyRequest{RemoveLogo: true}, `{"removeLogo":true}`},
 		{UpdateCompanyRequest{Email: &empty}, `{"email":""}`},
 		{UpdateCompanyRequest{Phone: &empty}, `{"phone":""}`},
 		{UpdateCompanyRequest{Permissions: &permissions}, `{"permissions":"spj"}`},
-		{UpdateCompanyRequest{Logo: []byte("png")}, `{"logo":"cG5n"}`},
+		{UpdateCompanyRequest{Logo: testPNG()}, `{"logo":"iVBORw0KGgo="}`},
 		{UpdateCompanyRequest{Email: &email}, `{"email":"test@example.org"}`},
 		{UpdateCompanyRequest{Phone: &phone}, `{"phone":"12345678"}`},
-		{UpdateCompanyRequest{Logo: []byte("png"), RemoveLogo: true}, `{"logo":"cG5n","removeLogo":true}`},
+		{UpdateCompanyRequest{Logo: testPNG(), RemoveLogo: true}, `{"logo":"iVBORw0KGgo=","removeLogo":true}`},
 	} {
 		m := newSigningMaker(t)
 		h, seen := verifyingServer(m, func(r *http.Request) string {
@@ -71,7 +71,7 @@ func TestUpdateCompany_logoSizeLimit(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	})
 
-	out, err := c.UpdateCompany(context.Background(), &UpdateCompanyRequest{Logo: make([]byte, 100*1024)})
+	out, err := c.UpdateCompany(context.Background(), &UpdateCompanyRequest{Logo: logoOfSize(100 * 1024)})
 	require.NoError(t, err)
 	assert.NotNil(t, out)
 	assert.EqualValues(t, 1, requests.Load())
@@ -79,8 +79,8 @@ func TestUpdateCompany_logoSizeLimit(t *testing.T) {
 	// The check comes before the request is built, so it also covers a
 	// logo sent together with RemoveLogo.
 	for _, in := range []UpdateCompanyRequest{
-		{Logo: make([]byte, 100*1024+1)},
-		{Logo: make([]byte, 200*1024), RemoveLogo: true},
+		{Logo: logoOfSize(100*1024 + 1)},
+		{Logo: logoOfSize(200 * 1024), RemoveLogo: true},
 	} {
 		out, err = c.UpdateCompany(context.Background(), &in)
 		require.ErrorIs(t, err, ErrLogoTooLarge)

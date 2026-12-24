@@ -218,7 +218,7 @@ func TestSetWebHookWithFilter_addressBeforeFilter(t *testing.T) {
 
 // A relay refuses a filter it does not accept with the bank's error
 // shape ({"errCode", "errText"}). The call returns a *monobank.APIError
-// with the status, and the code is in the body it keeps.
+// with the status and the code; the body it keeps has both members.
 func TestSetWebHookWithFilter_relayRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		status int
@@ -240,6 +240,8 @@ func TestSetWebHookWithFilter_relayRefusals(t *testing.T) {
 			require.ErrorAs(t, err, &api)
 			assert.Equal(t, tc.status, api.StatusCode)
 			assert.Equal(t, http.MethodPost, api.Method)
+			assert.Equal(t, tc.code, api.ErrorCode)
+			assert.Empty(t, api.ErrorDescription, "errText is not copied")
 			var body struct{ ErrCode, ErrText string }
 			require.NoError(t, json.Unmarshal(api.Body, &body))
 			assert.Equal(t, tc.code, body.ErrCode)

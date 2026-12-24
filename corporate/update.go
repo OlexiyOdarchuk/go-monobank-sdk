@@ -28,9 +28,10 @@ type UpdateCompanyRequest struct {
 	Phone *string `json:"phone,omitempty"`
 	// Logo holds raw PNG or JPEG bytes, at most [MaxUpdateLogoBytes];
 	// a larger one makes [Client.UpdateCompany] return
-	// [ErrLogoTooLarge] without sending anything. The spec also asks for
-	// a PNG or JPEG whose width and height differ by at most five
-	// pixels; the SDK checks only the size.
+	// [ErrLogoTooLarge] without sending anything. One that does not start
+	// as a PNG or a JPEG is refused the same way with [ErrLogoWrongType].
+	// The spec also asks for a width and height that differ by at most
+	// five pixels; the SDK leaves that to the bank.
 	Logo []byte `json:"logo,omitempty"`
 	// RemoveLogo restores the default logo. Logo takes precedence.
 	RemoveLogo bool `json:"removeLogo,omitempty"`
@@ -59,6 +60,8 @@ func (r UpdateCompanyRequest) Format(f fmt.State, verb rune) {
 // Nothing is sent, and the error is returned, in this order:
 //   - a nil request is [ErrNilRequest];
 //   - a logo over [MaxUpdateLogoBytes] is [ErrLogoTooLarge];
+//   - a logo that is not empty and does not start as a PNG or a JPEG is
+//     [ErrLogoWrongType];
 //   - an update that sets no field (a nil Email, Phone and Permissions, an
 //     empty Logo and RemoveLogo false), and a Permissions that is empty or
 //     blank, match [ErrInvalidCompanyUpdate]; the text names the field.
@@ -72,11 +75,11 @@ func (r UpdateCompanyRequest) Format(f fmt.State, verb rune) {
 // Permissions nil to keep the permissions as they are.
 //
 // The spec gives the update's Email and Phone no format. It asks for a
-// PNG or JPEG logo whose width and height differ by at most five pixels,
-// but the SDK checks only the size (see [MaxUpdateLogoBytes]). The bank
-// answers 400 for an invalid phone, email, logo or permissions, an email
-// already used by another application, a company that is not approved,
-// or a disabled key. An explicit empty Email or Phone is sent as it is.
+// logo whose width and height differ by at most five pixels; the SDK does
+// not check that. The bank answers 400 for an invalid phone, email, logo
+// or permissions, an email already used by another application, a company
+// that is not approved, or a disabled key. An explicit empty Email or
+// Phone is sent as it is.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1update/post
 func (c *Client) UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*ProviderInfo, error) {
 	if in == nil {
@@ -84,6 +87,11 @@ func (c *Client) UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*
 	}
 	if err := checkLogoSize(len(in.Logo), MaxUpdateLogoBytes); err != nil {
 		return nil, err
+	}
+	if len(in.Logo) > 0 {
+		if err := checkLogoType(in.Logo); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkCompanyUpdate(in); err != nil {
 		return nil, err
