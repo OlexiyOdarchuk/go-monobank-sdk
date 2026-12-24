@@ -103,7 +103,7 @@ func TestBackoff_NoOverflow(t *testing.T) {
 	assert.GreaterOrEqual(t, got2, time.Duration(0))
 }
 
-func TestRetryPolicy_disabledByDefault(t *testing.T) {
+func TestRetryPolicy_zeroValueSendsOnce(t *testing.T) {
 	var calls atomic.Int32
 	err := retryPolicy{}.run(context.Background(), func() error {
 		calls.Add(1)
