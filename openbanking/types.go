@@ -9,6 +9,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 )
 
@@ -483,44 +484,12 @@ type errorBody struct {
 }
 
 // clientMessageWire is the JSON shape of one [ClientMessage], with the
-// code read by [messageCodeText].
+// code read by [lenient.Text]: a number stays as the text it was written
+// with.
 type clientMessageWire struct {
-	Category string          `json:"category"`
-	Code     messageCodeText `json:"code"`
-	Text     string          `json:"text"`
-}
-
-// messageCodeText reads the code of an error entry as text, whatever its
-// JSON type. An entry is not worth refusing for a code of another type: a
-// decoding error would also cost the caller the text beside it.
-//
-// It is a private copy of the root package's errorCodeText: sharing it
-// would need an exported name, and the public API gains none.
-type messageCodeText string
-
-// UnmarshalJSON keeps a string as it is and a number as the text it was
-// written with. null, an object, an array and a boolean are no code, so
-// they leave the value empty. It never fails, so the other fields of the
-// entry are still read; encoding/json calls it for each occurrence of a
-// repeated key and each call replaces the value, so the last occurrence
-// decides. That holds for null too, which leaves a plain string field as
-// it was but empties this one.
-func (c *messageCodeText) UnmarshalJSON(data []byte) error {
-	*c = ""
-	if len(data) == 0 {
-		return nil
-	}
-	switch b := data[0]; {
-	case b == '"':
-		var s string
-		if json.Unmarshal(data, &s) == nil {
-			*c = messageCodeText(s)
-		}
-	case b == '-' || (b >= '0' && b <= '9'):
-		*c = messageCodeText(data)
-	}
-
-	return nil
+	Category string       `json:"category"`
+	Code     lenient.Text `json:"code"`
+	Text     string       `json:"text"`
 }
 
 // messageOf reads one entry of apiClientMessages. ok is false for an
@@ -553,8 +522,9 @@ func messageOf(raw json.RawMessage) (m ClientMessage, ok bool) {
 // A field of an unexpected type does not cost the caller the rest of the
 // list. A number in Code is kept as the text it was written with, and
 // Category, Text and a Code of any other type are left empty. An entry
-// that is not an object is skipped. A body that is not a complete JSON
-// object, or whose apiClientMessages is not a list, gives nil.
+// that is not an object is skipped, so a list with no object in it gives
+// an empty list, not nil. A body that is not a complete JSON object, or
+// whose apiClientMessages is not a list, gives nil.
 //
 // The typed [monobank.APIError] (status code, raw body) remains
 // reachable through errors.As, and the usual sentinels —

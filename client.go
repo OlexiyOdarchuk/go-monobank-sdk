@@ -15,6 +15,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -157,41 +158,10 @@ type errorBody struct {
 	ErrorCode        string
 }
 
-// errorCodeText reads the errorCode of an error body as text, whatever
-// its JSON type. The APIs document a string, or no such field at all,
-// and an error body is not worth refusing for a code of another type: a
-// decoding error would also cost the caller the description beside it.
-type errorCodeText string
-
-// UnmarshalJSON keeps a string as it is and a number as the text it was
-// written with. null, an object, an array and a boolean are no code, so
-// they leave the value empty. It never fails, so the other fields of the
-// body are still read; encoding/json calls it for each occurrence of a
-// repeated key and each call replaces the value, so the last occurrence
-// decides. That holds for null too, which leaves a plain string field as
-// it was but empties this one.
-func (c *errorCodeText) UnmarshalJSON(data []byte) error {
-	*c = ""
-	if len(data) == 0 {
-		return nil
-	}
-	switch b := data[0]; {
-	case b == '"':
-		var s string
-		if json.Unmarshal(data, &s) == nil {
-			*c = errorCodeText(s)
-		}
-	case b == '-' || (b >= '0' && b <= '9'):
-		*c = errorCodeText(data)
-	}
-
-	return nil
-}
-
 // parseErrorBody extracts errorDescription and errorCode from a JSON
 // body. Both are "" if the body is not a complete JSON object or a
 // field is missing. A field of an unexpected type is "" and does not
-// affect the other: errorCode is read by [errorCodeText], and for the
+// affect the other: errorCode is read by [lenient.Text], and for the
 // description encoding/json decodes the rest of the object after a type
 // mismatch, so that error is not a reason to drop the result.
 func parseErrorBody(body []byte) errorBody {
@@ -199,8 +169,8 @@ func parseErrorBody(body []byte) errorBody {
 		return errorBody{}
 	}
 	var wire struct {
-		ErrorDescription string        `json:"errorDescription"`
-		ErrorCode        errorCodeText `json:"errorCode"`
+		ErrorDescription string       `json:"errorDescription"`
+		ErrorCode        lenient.Text `json:"errorCode"`
 	}
 	if err := json.Unmarshal(body, &wire); err != nil {
 		// A body that is not valid JSON is rejected before anything is

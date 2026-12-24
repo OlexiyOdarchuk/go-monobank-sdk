@@ -189,6 +189,8 @@ func TestMessages_codeTypes(t *testing.T) {
 		{"string", `{"category":"ERROR","code":"BAD_REQUEST","text":"bad"}`, "BAD_REQUEST", "bad"},
 		{"string of digits", `{"category":"ERROR","code":"1001","text":"bad"}`, "1001", "bad"},
 		{"empty string", `{"category":"ERROR","code":"","text":"bad"}`, "", "bad"},
+		{"string with an escaped digit", `{"category":"ERROR","code":"\u0031001","text":"bad"}`, "1001", "bad"},
+		{"text with an escaped quote", `{"category":"ERROR","code":"X","text":"a\"b"}`, "X", `a"b`},
 		{"integer", `{"category":"ERROR","code":1001,"text":"bad"}`, "1001", "bad"},
 		{"negative integer", `{"category":"ERROR","code":-5,"text":"bad"}`, "-5", "bad"},
 		{"zero", `{"category":"ERROR","code":0,"text":"bad"}`, "0", "bad"},
@@ -237,14 +239,6 @@ func TestMessages_codeTypes(t *testing.T) {
 	}
 }
 
-// encoding/json never hands over an empty value, so this pins only that
-// the decoder itself does not depend on it.
-func TestMessageCodeText_emptyInput(t *testing.T) {
-	c := messageCodeText("old")
-	require.NoError(t, c.UnmarshalJSON(nil))
-	assert.Empty(t, string(c))
-}
-
 // The category is a plain string like the text: of another type it is
 // empty and the rest of the entry stays.
 func TestMessages_categoryOfAnotherType(t *testing.T) {
@@ -284,6 +278,7 @@ func TestMessages_listWithAWrongEntryKeepsTheRest(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			msgs := Messages(&monobank.APIError{Body: []byte(`{"apiClientMessages":` + tc.list + `}`)})
+			assert.NotNil(t, msgs, "a list in the envelope is never nil, even when no entry is an object")
 			var codes, texts []string
 			for _, m := range msgs {
 				codes = append(codes, m.Code)
@@ -308,7 +303,8 @@ func TestMessages_notTheEnvelope(t *testing.T) {
 		{"list a string", `{"apiClientMessages":"x"}`},
 		{"list a number", `{"apiClientMessages":5}`},
 		{"list a boolean", `{"apiClientMessages":true}`},
-		{"list repeated with another type", `{"apiClientMessages":[{"code":"A"}],"apiClientMessages":5}`},
+		{"list then a repeat of another type", `{"apiClientMessages":[{"code":"A"}],"apiClientMessages":5}`},
+		{"repeat of another type then a list", `{"apiClientMessages":5,"apiClientMessages":[{"code":"A"}]}`},
 		{"html", `<html>error</html>`},
 		{"truncated in the list", `{"apiClientMessages":[{"code":"A","text":"a"}`},
 		{"truncated in an entry", `{"apiClientMessages":[{"code":"A","text":"a`},

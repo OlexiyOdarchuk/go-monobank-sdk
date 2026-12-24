@@ -85,6 +85,8 @@ func TestAsAPIError_fieldTypes(t *testing.T) {
 		{"strings", `{"errCode":"NOT_FOUND","errText":"bad"}`, acquiring.CodeNotFound, "bad"},
 		{"string of digits", `{"errCode":"1001","errText":"bad"}`, "1001", "bad"},
 		{"empty string", `{"errCode":"","errText":"bad"}`, "", "bad"},
+		{"string with an escaped digit", `{"errCode":"\u0031001","errText":"bad"}`, "1001", "bad"},
+		{"text with an escaped quote", `{"errCode":"X","errText":"a\"b"}`, "X", `a"b`},
 		{"integer", `{"errCode":1001,"errText":"bad"}`, "1001", "bad"},
 		{"negative integer", `{"errCode":-5,"errText":"bad"}`, "-5", "bad"},
 		{"zero", `{"errCode":0,"errText":"bad"}`, "0", "bad"},
@@ -182,6 +184,18 @@ func TestAsAPIError_textFallsBackToBase(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, acquiring.CodeBadRequest1001, e.Code)
 	assert.Equal(t, "from the base", e.Text)
+}
+
+// A documented code on an unexpected status matches the Is* predicates
+// whether the bank wrote it as a string or as a number.
+func TestPredicates_numberCodeOnAnotherStatus(t *testing.T) {
+	assert.True(t, acquiring.IsNotFound(apiErr(500, `{"errCode":"1004","errText":"x"}`)))
+	assert.True(t, acquiring.IsNotFound(apiErr(500, `{"errCode":1004,"errText":"x"}`)))
+	assert.True(t, acquiring.IsBadRequest(apiErr(500, `{"errCode":1001}`)))
+
+	assert.False(t, acquiring.IsNotFound(apiErr(500, `{"errCode":1005}`)))
+	assert.False(t, acquiring.IsNotFound(apiErr(500, `{"errCode":[1004]}`)))
+	assert.False(t, acquiring.IsBadRequest(apiErr(500, `{"errCode":1004}`)))
 }
 
 // What the caller gets through a real call: a number code is the

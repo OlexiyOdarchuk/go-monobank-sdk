@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
 
 // ErrCode is the machine-readable error identifier the acquiring API
@@ -127,44 +128,11 @@ func (e *APIError) Unwrap() error {
 	return e.base
 }
 
-// errCodeBody is the acquiring error shape.
+// errCodeBody is the acquiring error shape. The spec types errCode as a
+// string; [lenient.Text] keeps the body readable when it is not.
 type errCodeBody struct {
-	ErrCode errCodeText `json:"errCode"`
-	ErrText string      `json:"errText"`
-}
-
-// errCodeText reads the errCode of an error body as text, whatever its
-// JSON type. The spec types it as a string everywhere, and an error body
-// is not worth refusing for a code of another type: a decoding error
-// would also cost the caller the errText beside it.
-//
-// It is a private copy of the root package's errorCodeText: sharing it
-// would need an exported name, and the public API gains none.
-type errCodeText string
-
-// UnmarshalJSON keeps a string as it is and a number as the text it was
-// written with. null, an object, an array and a boolean are no code, so
-// they leave the value empty. It never fails, so the other fields of the
-// body are still read; encoding/json calls it for each occurrence of a
-// repeated key and each call replaces the value, so the last occurrence
-// decides. That holds for null too, which leaves a plain string field as
-// it was but empties this one.
-func (c *errCodeText) UnmarshalJSON(data []byte) error {
-	*c = ""
-	if len(data) == 0 {
-		return nil
-	}
-	switch b := data[0]; {
-	case b == '"':
-		var s string
-		if json.Unmarshal(data, &s) == nil {
-			*c = errCodeText(s)
-		}
-	case b == '-' || (b >= '0' && b <= '9'):
-		*c = errCodeText(data)
-	}
-
-	return nil
+	ErrCode lenient.Text `json:"errCode"`
+	ErrText string       `json:"errText"`
 }
 
 // isTypeMismatch reports whether err from encoding/json is a field of an

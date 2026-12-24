@@ -181,11 +181,3 @@ func TestAcquiring_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 }
-
-// encoding/json never hands over an empty value, so this pins only that
-// the decoder itself does not depend on it.
-func TestErrCodeText_emptyInput(t *testing.T) {
-	c := errCodeText("old")
-	require.NoError(t, c.UnmarshalJSON(nil))
-	assert.Empty(t, string(c))
-}

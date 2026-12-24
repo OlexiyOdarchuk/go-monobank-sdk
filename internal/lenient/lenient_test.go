@@ -1,0 +1,97 @@
+package lenient
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// holder is how the parsers use Text: as one field among others, which
+// must still be read whatever this one holds.
+type holder struct {
+	V     Text   `json:"v"`
+	Other string `json:"other"`
+}
+
+func TestText_jsonTypes(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"string", `{"v":"INVALID_IBAN","other":"x"}`, "INVALID_IBAN"},
+		{"string of digits", `{"v":"1001","other":"x"}`, "1001"},
+		{"empty string", `{"v":"","other":"x"}`, ""},
+		{"string with an escaped digit", `{"v":"\u0031001","other":"x"}`, "1001"},
+		{"string with an escaped quote", `{"v":"a\"b","other":"x"}`, `a"b`},
+		{"string with an escaped newline", `{"v":"a\nb","other":"x"}`, "a\nb"},
+		{"string with an escaped backslash", `{"v":"a\\b","other":"x"}`, `a\b`},
+		{"string with a surrogate pair", `{"v":"\ud83d\ude00","other":"x"}`, "\U0001F600"},
+		{"string that is not ASCII", `{"v":"Помилка","other":"x"}`, "Помилка"},
+		{"integer", `{"v":1001,"other":"x"}`, "1001"},
+		{"negative integer", `{"v":-5,"other":"x"}`, "-5"},
+		{"zero", `{"v":0,"other":"x"}`, "0"},
+		{"negative zero", `{"v":-0,"other":"x"}`, "-0"},
+		{"integer starting with 9", `{"v":9,"other":"x"}`, "9"},
+		{"float", `{"v":1001.5,"other":"x"}`, "1001.5"},
+		{"float with a zero fraction", `{"v":1001.0,"other":"x"}`, "1001.0"},
+		{"exponent", `{"v":1e3,"other":"x"}`, "1e3"},
+		{"exponent with a sign", `{"v":1E+3,"other":"x"}`, "1E+3"},
+		{"number with spaces around it", "{\"v\": 1001 ,\"other\":\"x\"}", "1001"},
+		{"number after the other field", `{"other":"x","v":1001}`, "1001"},
+		{"null", `{"v":null,"other":"x"}`, ""},
+		{"object", `{"v":{"id":1},"other":"x"}`, ""},
+		{"empty object", `{"v":{},"other":"x"}`, ""},
+		{"array", `{"v":[1,2],"other":"x"}`, ""},
+		{"empty array", `{"v":[],"other":"x"}`, ""},
+		{"true", `{"v":true,"other":"x"}`, ""},
+		{"false", `{"v":false,"other":"x"}`, ""},
+		{"object before the other field", `{"v":{"id":1},"other":"x"}`, ""},
+		{"later value of another type clears it", `{"v":"A","v":[1],"other":"x"}`, ""},
+		{"later string replaces it", `{"v":[1],"v":"A","other":"x"}`, "A"},
+		{"null after a string clears it", `{"v":"A","v":null,"other":"x"}`, ""},
+		{"string after null sets it", `{"v":null,"v":"A","other":"x"}`, "A"},
+		{"later number replaces a string", `{"v":"A","v":7,"other":"x"}`, "7"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got holder
+			require.NoError(t, json.Unmarshal([]byte(tc.body), &got), "a value of any type is not an error")
+			assert.Equal(t, tc.want, string(got.V))
+			assert.Equal(t, "x", got.Other, "the other field is read whatever V held")
+		})
+	}
+}
+
+// As an element of a list, one value of another type does not cost the
+// others.
+func TestText_inAList(t *testing.T) {
+	var got []Text
+	require.NoError(t, json.Unmarshal([]byte(`["a",1,null,{},"\u0062",[1],true,-2.5]`), &got))
+	assert.Equal(t, []Text{"a", "1", "", "", "b", "", "", "-2.5"}, got)
+}
+
+// encoding/json never hands over an empty value, so this pins only that
+// the decoder itself does not depend on it. It also replaces a value
+// left from an earlier call.
+func TestText_emptyInput(t *testing.T) {
+	c := Text("old")
+	require.NoError(t, c.UnmarshalJSON(nil))
+	assert.Empty(t, string(c))
+
+	c = Text("old")
+	require.NoError(t, c.UnmarshalJSON([]byte{}))
+	assert.Empty(t, string(c))
+}
+
+// A fragment that is not valid JSON is not a reason to fail either: the
+// decoder reads what it can and leaves the rest to the caller's own
+// syntax check.
+func TestText_neverFails(t *testing.T) {
+	for _, data := range []string{`"abc`, `"\u00"`, `-`, `1x`, `{`, `[`, `tru`, ` `, `x`} {
+		c := Text("old")
+		require.NoError(t, c.UnmarshalJSON([]byte(data)), data)
+	}
+}
