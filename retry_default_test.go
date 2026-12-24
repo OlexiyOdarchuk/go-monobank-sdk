@@ -271,6 +271,46 @@ func TestDefaultRetry_cancelledDuringPause(t *testing.T) {
 	})
 }
 
+// A context that ended during the attempt is reported as it ended: a
+// cancelled call is not one that ran out of time, however long the pause
+// would have been.
+func TestDefaultRetry_contextEndedDuringAttempt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cancel bool
+		want   error
+		not    error
+	}{
+		"cancelled": {cancel: true, want: context.Canceled, not: context.DeadlineExceeded},
+		"timed out": {want: context.DeadlineExceeded, not: context.Canceled},
+	} {
+		for _, retryAfter := range []string{"2", "20"} {
+			t.Run(name+", Retry-After "+retryAfter, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					d := &scripted{steps: []scriptedStep{{status: 503, retryAfter: retryAfter}}}
+					ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+					defer cancel()
+					hook := func(*http.Response, error) {
+						if tc.cancel {
+							cancel()
+							return
+						}
+						time.Sleep(11 * time.Second)
+					}
+
+					err := New(WithHTTPDoer(d), WithResponseHook(hook)).Do(getReq(t).WithContext(ctx), nil)
+
+					require.ErrorIs(t, err, tc.want)
+					require.NotErrorIs(t, err, tc.not)
+					var apiErr *APIError
+					require.ErrorAs(t, err, &apiErr)
+					assert.Equal(t, 503, apiErr.StatusCode)
+					assert.Len(t, d.at, 1)
+				})
+			})
+		}
+	}
+}
+
 // A retry waits for the rate limiter too, and a context that ends there
 // must not hide the answer that caused the retry.
 func TestDefaultRetry_limiterFailsBeforeRetry(t *testing.T) {

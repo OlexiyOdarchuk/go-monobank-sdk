@@ -116,6 +116,11 @@ func (rp retryPolicy) run(ctx context.Context, fn func() error) error {
 			delay = rp.maxDelay
 		}
 
+		// First, because a cancelled context may have a deadline too, and
+		// the caller has to see which of the two ended the call.
+		if err := ctx.Err(); err != nil {
+			return givenUp(err, lastErr)
+		}
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
 			return givenUp(context.DeadlineExceeded, lastErr)
 		}
