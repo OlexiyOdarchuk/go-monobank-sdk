@@ -409,6 +409,12 @@
   обов'язкове; в `UpdateCompany` він, як і раніше, означає «не задано». Тип перевіряється після
   розміру (`ErrLogoTooLarge`) і до решти полів. Пропорції перевіряє банк. Нове експортоване ім'я:
   `ErrLogoWrongType`.
+- **`auth.NewCorpAuthMaker` каже, що приватний ключ зашифровано (#434).** Для блоку
+  `ENCRYPTED PRIVATE KEY` і для ключа із заголовком `Proc-Type: 4,ENCRYPTED` текст помилки
+  тепер називає причину й команду для розшифрування: `openssl ec -in key.pem -out plain.pem`.
+  Раніше це були «failed to find private key block» і помилка розбору ASN.1. Зашифровані ключі не
+  завантажувалися й раніше; помилка так само відповідає `ErrDecodePrivateKey`, а для блоку
+  `ENCRYPTED PRIVATE KEY` ще й `ErrNoPrivateKey`. Нових експортованих імен немає.
 - **`auth.NewCorpAuthMaker` суворіше читає файл ключа (#413).** Ключ SEC1
   (`EC PRIVATE KEY`, сам чи всередині PKCS#8) може містити лише версію, приватне значення,
   криву й публічний ключ, у цьому порядку. Функція повертає `ErrDecodePrivateKey` для ключа
