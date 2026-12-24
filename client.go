@@ -17,6 +17,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
@@ -147,9 +148,9 @@ type APIError struct {
 // read.
 const maxErrorBodySize = 64 << 10
 
-// maxErrorCodeCharacters bounds [APIError.ErrorCode], which goes into
-// logs and comparisons. It is the limit of monobank-rs.
-const maxErrorCodeCharacters = 512
+// maxErrorCodeCharacters bounds [APIError.ErrorCode]; acquiring and jar
+// have the same limit.
+const maxErrorCodeCharacters = banktext.MaxCodeCharacters
 
 func (e *APIError) Error() string {
 	// ErrorCode is left out. If it is ever added, its control characters
@@ -219,21 +220,8 @@ func parseErrorBody(body []byte) errorBody {
 
 	return errorBody{
 		ErrorDescription: wire.ErrorDescription,
-		ErrorCode:        firstCharacters(string(cmp.Or(wire.ErrorCode, wire.ErrCode)), maxErrorCodeCharacters),
+		ErrorCode:        banktext.First(string(cmp.Or(wire.ErrorCode, wire.ErrCode)), maxErrorCodeCharacters),
 	}
-}
-
-// firstCharacters returns the first n characters of s, or s if it has no
-// more than that.
-func firstCharacters(s string, n int) string {
-	for i := range s {
-		if n == 0 {
-			return s[:i]
-		}
-		n--
-	}
-
-	return s
 }
 
 func truncate(b []byte, n int) string {

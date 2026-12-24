@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
 
@@ -20,8 +21,8 @@ type ErrCode string
 // Documented acquiring error codes, grouped by the HTTP status the
 // docs list them under (every endpoint page of
 // monobank.ua/api-docs/acquiring carries the same table). The list is
-// intentionally open — an unknown code is preserved verbatim in
-// [APIError.Code] rather than being dropped.
+// intentionally open — an unknown code is kept in [APIError.Code]
+// (up to its length limit) rather than being dropped.
 const (
 	// 400 — the request is invalid.
 	CodeBadRequest ErrCode = "BAD_REQUEST"
@@ -93,6 +94,11 @@ type APIError struct {
 	// one (for example a bare gateway 502 with an HTML body). A number
 	// is kept as the text it was written with; a value of any other
 	// type leaves Code empty and does not affect Text.
+	//
+	// As in [monobank.APIError.ErrorCode], a code longer than 512
+	// characters (not bytes) is cut to its first 512, and the name of the
+	// field matches in any letter case (ERRCODE too). A number keeps its
+	// spelling (1e3), where monobank-rs normalizes it.
 	Code ErrCode
 	// Text is the parsed `errText` (human-readable, possibly
 	// localized). Empty when absent or not a string, and that does not
@@ -177,7 +183,7 @@ func AsAPIError(err error) (*APIError, bool) {
 	out := &APIError{StatusCode: base.StatusCode, base: base}
 	var body errCodeBody
 	if err := json.Unmarshal(base.Body, &body); err == nil || isTypeMismatch(err) {
-		out.Code = ErrCode(body.ErrCode)
+		out.Code = ErrCode(banktext.Code(string(body.ErrCode)))
 		out.Text = body.ErrText
 	}
 	// A body with errorDescription instead of errText: use it as the
@@ -214,7 +220,8 @@ var (
 // The status alone is enough: each documented status carries several
 // codes (a 404 may say NOT_FOUND or 1004), so matching a single code
 // would miss documented responses. The code side catches a documented
-// code on an unexpected status.
+// code on an unexpected status; [IsTooManyRequests] passes no codes, so
+// there only the status counts.
 func is(err error, status int, codes ...ErrCode) bool {
 	e, ok := AsAPIError(err)
 	if !ok {
@@ -253,12 +260,15 @@ func IsNotFound(err error) bool {
 	return is(err, http.StatusNotFound, notFoundCodes...)
 }
 
-// IsTooManyRequests reports whether err is a 429 / TMR. The caller
-// should back off and retry later (the SDK already retries transient
-// statuses with backoff, so seeing this means the budget is
-// genuinely exhausted).
+// IsTooManyRequests reports whether err is a 429. Only the status
+// decides, as for [monobank.ErrTooManyRequests]: the docs give the code
+// TMR ([CodeTooManyRequests]) only under 429, and with another status it
+// is not a rate limit here, where monobank-rs reads it as one at any
+// status. [Code] returns it in either case. The caller should back off
+// and retry later (the SDK already retries transient statuses with
+// backoff, so seeing this means the budget is genuinely exhausted).
 func IsTooManyRequests(err error) bool {
-	return is(err, http.StatusTooManyRequests, CodeTooManyRequests)
+	return is(err, http.StatusTooManyRequests)
 }
 
 // IsInternalError reports whether err is a 500, or carries

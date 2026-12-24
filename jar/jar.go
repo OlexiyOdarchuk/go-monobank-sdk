@@ -80,6 +80,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -147,7 +148,11 @@ type APIError struct {
 	StatusCode int
 	// ErrCode is the errCode field. It is empty when the body has none
 	// or when it is not a string (a number, say); the raw value is then
-	// only in Body.
+	// only in Body. The name of the field matches in any letter case
+	// (ERRCODE too), and a code longer than 512 characters (not bytes) is
+	// cut to its first 512, as in monobank.APIError. The code TMR is
+	// [ErrRateLimited] at any status, a 200 included, because the bank
+	// has been seen to send it with one.
 	ErrCode string `json:"errCode"`
 	ErrText string `json:"errText"`
 	// ErrorDescription is the errorDescription field, the error format
@@ -707,6 +712,7 @@ func parseAPIError(status int, body []byte) *APIError {
 	if _, notString := probeErrCode(body); notString {
 		e.ErrCode = ""
 	}
+	e.ErrCode = banktext.Code(e.ErrCode)
 	e.StatusCode = status
 	e.Body = body
 
