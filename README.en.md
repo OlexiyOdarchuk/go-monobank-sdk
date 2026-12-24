@@ -786,23 +786,34 @@ What is covered:
 - **Personal and card data.** Types with `LogValue` in `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
   `jar` and `webhook`: an IBAN keeps its country code and last 4, a card
-  number its first 6 and last 4, a name its first letter; tax and
+  number its last 4, a name its first letter; tax and
   company numbers, document numbers, `clientId`, CVV, expiry dates and
   card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments), and in
   `jar` also the jar's title, the owner's name and the images, is reduced
-  to whether it is set. A webhook event (`webhook.Response`,
+  to whether it is set. `acquiring` masks requests, responses, basket
+  lines, statement rows, the merchant, employees, submerchants and split
+  receivers: names, IBANs and card masks (`maskedPan`) become `***` in
+  full, the order's texts (`reference`, `destination`, `comment`,
+  `extRef`), the names of goods and files are reduced to whether they are
+  set, emails and `metadata` to their number; payment ids, amounts,
+  statuses and currencies stay readable. A webhook event (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
-  one of an app's own scheme only the scheme (`myapp://***`). Where the address itself is
+  one of an app's own scheme only the scheme (`myapp://***`). Links to a
+  payment, QR, 3-D Secure or receipt page in `acquiring` are treated the
+  same way. Where the address itself is
   a secret, only whether it is set is shown.
 
 What the mask does not do:
 
 - `json.Marshal` of a DTO is not masked: JSON is the wire format. So
   `slog.NewJSONHandler` masks a value passed to slog directly, but not a
-  DTO nested in a struct of your own. Pass the DTO itself to slog.
+  DTO in a struct of your own, a slice or a map, such as the slice a
+  client method returns (`Statement`, `Wallet` in `acquiring`). Pass the
+  DTO itself to slog, and log the elements one by one or only their
+  number.
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
   and keys so that they do not show there either.

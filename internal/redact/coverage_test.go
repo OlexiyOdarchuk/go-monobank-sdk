@@ -120,3 +120,29 @@ func TestNoPromotedFormat(t *testing.T) {
 		}
 	}
 }
+
+// TestContainersOfMaskedTypes checks that a struct of the acquiring
+// package with a field of a masked type masks itself too: slog does not
+// consult the LogValue of a field, so its JSON handler would print the
+// field by its JSON.
+func TestContainersOfMaskedTypes(t *testing.T) {
+	const pkg = "acquiring"
+	p := parsePackage(t, filepath.Join("..", "..", pkg))
+	for name, st := range p.structs {
+		for _, f := range st.Fields.List {
+			typ := f.Type
+			for {
+				if a, ok := typ.(*ast.ArrayType); ok {
+					typ = a.Elt
+				} else if s, ok := typ.(*ast.StarExpr); ok {
+					typ = s.X
+				} else {
+					break
+				}
+			}
+			if elem := typeName(typ); p.logValue[elem] && !p.logValue[name] {
+				t.Errorf("%s.%s has a field of the masked type %s and no LogValue", pkg, name, elem)
+			}
+		}
+	}
+}
