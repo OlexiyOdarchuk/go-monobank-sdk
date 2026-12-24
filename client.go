@@ -428,21 +428,21 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	}
 	p := progress{ctx: req.Context(), stage: "the client refused the request"}
 	err := c.do(&p, req, v, expectedStatusCodes)
-	if err != nil && !p.sent {
-		notsent.Report(p.ctx, p.stage)
+	if err != nil {
+		// Counts only if no attempt reached the transport, see attempt.
+		notsent.Report(p.ctx, err, p.stage)
 	}
 
 	return err
 }
 
-// progress is how far a call of [Client.Do] got, over all its attempts.
+// progress is what [Client.Do] has to say about a call to the tracker of
+// package notsent, if its caller set one.
 type progress struct {
-	// ctx is the caller's: a request hook may replace the request's.
+	// ctx is the caller's: a request hook or an authorizer may replace the
+	// request's.
 	ctx context.Context
-	// sent is set just before the transport is called and never cleared:
-	// a retry that fails earlier than that does not undo the first attempt.
-	sent bool
-	// stage is why the call failed if it did so before sent was set.
+	// stage is why the call failed if it did so before the transport.
 	stage string
 }
 
@@ -606,7 +606,6 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	}
 
 	start := time.Now()
-	p.sent = true
 	notsent.Reached(p.ctx)
 	resp, rawErr := c.http.Do(send)
 	rawErr = noretry.GuardError(send, rawErr)

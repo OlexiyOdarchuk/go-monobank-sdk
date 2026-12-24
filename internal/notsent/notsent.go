@@ -10,15 +10,19 @@
 // through the request's context, as package noretry does, and not by
 // wrapping the error: callers may compare that with ==.
 //
-// Call [Report] only where this call certainly did not reach the
-// transport. Every error after that, a failed DNS lookup or a refused
-// connection included, stays unreported: that costs the caller one more
-// call, a wrong report gives it a wrong answer. monobank-rs draws the line
-// in the same place.
+// A report belongs to the error it was made with. The tracked call may
+// return another one, from a request that a client of the user's made by
+// itself, and the report says nothing about that.
+//
+// No report counts once the transport was called, not even for a failed DNS
+// lookup or a refused connection: that costs the caller one more call, a
+// wrong "not sent" gives it a wrong answer. monobank-rs draws the line in
+// the same place.
 package notsent
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 )
 
@@ -29,7 +33,13 @@ type key struct{}
 // for concurrent use.
 type Tracker struct {
 	reached atomic.Bool
-	why     atomic.Pointer[string] // nil until something is reported
+	last    atomic.Pointer[report] // nil until something is reported
+}
+
+// report is one call that ended with err.
+type report struct {
+	err error
+	why string
 }
 
 // Track returns a copy of ctx with a new tracker. Use it for one call: the
@@ -51,12 +61,14 @@ func from(ctx context.Context) *Tracker {
 	return t
 }
 
-// Report says that the call was refused and nothing of it was sent. why is
-// shown to the user in place of the error's text where that may hold a
-// URL, so it must hold no value of the caller's.
-func Report(ctx context.Context, why string) {
-	if t := from(ctx); t != nil {
-		t.why.Store(&why)
+// Report says that a call is about to return err and gave nothing to the
+// transport itself. It does not count if the transport was
+// reached with this context all the same, so a call may report without
+// keeping track of its earlier attempts. why is shown to the user in place of the error's text
+// where that may hold a URL, so it must hold no value of the caller's.
+func Report(ctx context.Context, err error, why string) {
+	if t := from(ctx); t != nil && err != nil {
+		t.last.Store(&report{err: err, why: why})
 	}
 }
 
@@ -68,15 +80,17 @@ func Reached(ctx context.Context) {
 	}
 }
 
-// NotSent reports whether a refusal was reported and the transport was
-// never reached. Without a report nothing is known, so it is false.
-func (t *Tracker) NotSent() bool { return t.why.Load() != nil && !t.reached.Load() }
-
-// Why is the reason of the last report, "" unless [Tracker.NotSent].
-func (t *Tracker) Why() string {
-	if !t.NotSent() {
-		return ""
+// NotSent reports whether err, which the tracked call returned, is or wraps
+// the error reported last, and the transport was never reached; why is the
+// reason given with it. Without a report nothing is known, so ok is false.
+//
+// Two errors that are the same value, such as [context.DeadlineExceeded]
+// of two calls, cannot be told apart.
+func (t *Tracker) NotSent(err error) (why string, ok bool) {
+	r := t.last.Load()
+	if r == nil || t.reached.Load() || !errors.Is(err, r.err) {
+		return "", false
 	}
 
-	return *t.why.Load()
+	return r.why, true
 }

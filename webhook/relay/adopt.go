@@ -19,6 +19,10 @@ import (
 // WebhookClient reads and sets the account's webhook at the bank, for
 // [Relay.AdoptExisting]. *personal.Client implements it; it must use the
 // owner's token and talk to the bank itself, not to a relay.
+//
+// The ctx of SetWebHook tells the relay, through a *personal.Client that
+// gets it, that the call was not sent. An implementation that sends the
+// call by another path too must not pass this ctx to that client.
 type WebhookClient interface {
 	ClientInfoReader
 	SetWebHook(ctx context.Context, uri string) error
@@ -178,9 +182,12 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // itself, such as an http IngressURL (personal.ErrInsecureWebHook) or an
 // invalid option, nor a call that its rate limiter fails, also because ctx
 // ended while it waited. The error then says that nothing was sent, and the
-// same call fails again until the cause is gone. Only the SDK's own client
-// can say so: an error of another [WebhookClient], one that does not hand
-// its ctx on to a *personal.Client, is one of the two other kinds.
+// same call fails again until the cause is gone. Only a *personal.Client
+// can say so, also inside another [WebhookClient] that passes its ctx on
+// and returns the error, as it is or wrapped with %w. It is told by the
+// error's identity, so two calls inside one SetWebHook that both end with
+// [context.Canceled] or [context.DeadlineExceeded] look alike: see
+// [WebhookClient] for a client that sends in more ways than one.
 // With [monobank.WithUnsafeRetries] a 5xx followed by a 4xx on the retry
 // counts as refused, although the first attempt may have taken effect.
 //
@@ -239,11 +246,12 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 	if err == nil {
 		return nil
 	}
-	if !call.NotSent() && !refusedByBank(err) {
+	why, notSent := call.NotSent(err)
+	if !notSent && !refusedByBank(err) {
 		return fmt.Errorf("relay: set the bank's webhook: the result is unknown, call AdoptExisting again: %w",
 			&bankError{cause: err})
 	}
-	err = fmt.Errorf("relay: set the bank's webhook: %w", &bankError{cause: err, notSent: call.Why()})
+	err = fmt.Errorf("relay: set the bank's webhook: %w", &bankError{cause: err, notSent: why})
 	if old == "" {
 		return err
 	}

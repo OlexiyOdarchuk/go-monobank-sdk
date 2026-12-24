@@ -2,6 +2,8 @@ package notsent_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -10,8 +12,10 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 )
 
+var errRefused = errors.New("refused by the client")
+
 func TestTracker(t *testing.T) {
-	report := func(ctx context.Context) { notsent.Report(ctx, "refused") }
+	report := func(ctx context.Context) { notsent.Report(ctx, errRefused, "refused") }
 	for name, tc := range map[string]struct {
 		steps []func(context.Context)
 		want  bool
@@ -32,11 +36,12 @@ func TestTracker(t *testing.T) {
 			for _, step := range tc.steps {
 				step(derived)
 			}
-			assert.Equal(t, tc.want, tracker.NotSent())
+			why, ok := tracker.NotSent(errRefused)
+			assert.Equal(t, tc.want, ok)
 			if tc.want {
-				assert.Equal(t, "refused", tracker.Why())
+				assert.Equal(t, "refused", why)
 			} else {
-				assert.Empty(t, tracker.Why())
+				assert.Empty(t, why)
 			}
 		})
 	}
@@ -46,15 +51,17 @@ func TestTracker_perCall(t *testing.T) {
 	first, a := notsent.Track(t.Context())
 	second, b := notsent.Track(first)
 	notsent.Reached(first)
-	notsent.Report(second, "refused")
-	assert.False(t, a.NotSent())
-	assert.True(t, b.NotSent(), "the inner tracker has its own state")
+	notsent.Report(second, errRefused, "refused")
+	_, ok := a.NotSent(errRefused)
+	assert.False(t, ok)
+	_, ok = b.NotSent(errRefused)
+	assert.True(t, ok, "the inner tracker has its own state")
 }
 
 func TestWithoutTracker(t *testing.T) {
 	assert.NotPanics(t, func() {
 		for _, ctx := range []context.Context{t.Context(), nil} {
-			notsent.Report(ctx, "refused")
+			notsent.Report(ctx, errRefused, "refused")
 			notsent.Reached(ctx)
 		}
 	})
@@ -64,10 +71,44 @@ func TestTracker_concurrent(t *testing.T) {
 	ctx, tracker := notsent.Track(t.Context())
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Go(func() { notsent.Report(ctx, "refused") })
+		wg.Go(func() { notsent.Report(ctx, errRefused, "refused") })
 		wg.Go(func() { notsent.Reached(ctx) })
-		wg.Go(func() { _, _ = tracker.NotSent(), tracker.Why() })
+		wg.Go(func() { _, _ = tracker.NotSent(errRefused) })
 	}
 	wg.Wait()
-	assert.False(t, tracker.NotSent())
+	_, ok := tracker.NotSent(errRefused)
+	assert.False(t, ok)
+}
+
+// A report counts for the error it was made with, and what wraps that.
+func TestTracker_error(t *testing.T) {
+	other := errors.New("refused by the client") // the same text only
+	for name, tc := range map[string]struct {
+		reported, returned error
+		want               bool
+	}{
+		"the same":             {errRefused, errRefused, true},
+		"wrapped":              {errRefused, fmt.Errorf("a: %w", errRefused), true},
+		"another":              {errRefused, other, false},
+		"text only":            {errRefused, fmt.Errorf("a: %v", errRefused), false}, //nolint:errorlint // on purpose
+		"what it wraps":        {fmt.Errorf("a: %w", errRefused), errRefused, false},
+		"none returned":        {errRefused, nil, false},
+		"none at all":          {nil, nil, false},
+		"none reported":        {nil, errRefused, false},
+		"the same end of time": {context.DeadlineExceeded, context.DeadlineExceeded, true},
+	} {
+		ctx, tracker := notsent.Track(t.Context())
+		notsent.Report(ctx, tc.reported, "refused")
+		_, ok := tracker.NotSent(tc.returned)
+		assert.Equal(t, tc.want, ok, name)
+	}
+
+	ctx, tracker := notsent.Track(t.Context())
+	notsent.Report(ctx, errRefused, "first")
+	notsent.Report(ctx, other, "second")
+	why, ok := tracker.NotSent(other)
+	assert.True(t, ok)
+	assert.Equal(t, "second", why)
+	_, ok = tracker.NotSent(errRefused)
+	assert.False(t, ok, "only the last report is kept")
 }

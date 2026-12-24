@@ -620,8 +620,9 @@ again once it is allowed, and until then that is refused like a new registration
 definitely refused the new webhook (a 4xx but 408 and 429) or the client did not send the
 call, and nobody edited the target meanwhile; after anything else the bank may have
 switched, so the target stays and the call can be repeated. "Not sent" is reported to
-a tracker in the call's context (`internal/notsent`), so the errors stay as they are;
-without a report the result is unknown. Those who report: `Client.Do` when no attempt got
+a tracker in the call's context (`internal/notsent`) together with the error, so the errors
+stay as they are; it counts only for a returned error that is or wraps the reported one.
+Without such a report the result is unknown. Those who report: `Client.Do` when no attempt got
 as far as the transport (an option error, an invalid request, the authorizer, the rate
 limiter, also when the context ends in it), and the address and filter checks of
 `personal.SetWebHook` and `SetWebHookWithFilter`. The line is the call of the transport:

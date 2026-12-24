@@ -31,8 +31,14 @@ func (f *failFrom) next() error {
 	return nil
 }
 
-func (f *failFrom) Wait(context.Context) error   { return f.next() }
-func (f *failFrom) SetAuth(*http.Request) error  { return f.next() }
+func (f *failFrom) Wait(context.Context) error  { return f.next() }
+func (f *failFrom) SetAuth(*http.Request) error { return f.next() }
+
+// authFunc is an authorizer.
+type authFunc func(*http.Request) error
+
+func (f authFunc) SetAuth(req *http.Request) error { return f(req) }
+
 func (f *failFrom) Read([]byte) (int, error)     { return 0, f.err }
 func (f *failFrom) body() (io.ReadCloser, error) { return nil, f.err }
 
@@ -87,7 +93,12 @@ func TestDo_reportsWhatWasNotSent(t *testing.T) {
 			return req
 		}},
 		"authorizer": {opts: []Option{WithAuth(&failFrom{n: 1, err: boom})}, want: boom, why: refused},
-		"limiter":    {opts: []Option{WithRateLimiter(&failFrom{n: 1, err: boom})}, want: boom, same: true, why: limiter},
+		"authorizer that drops the context": {opts: []Option{WithAuth(authFunc(func(req *http.Request) error {
+			*req = *req.WithContext(context.Background())
+
+			return boom
+		}))}, want: boom, why: refused},
+		"limiter": {opts: []Option{WithRateLimiter(&failFrom{n: 1, err: boom})}, want: boom, same: true, why: limiter},
 		"context that ended in the limiter": {
 			opts: []Option{WithRateLimiter(NewLimiter(time.Hour, 1))}, want: context.Canceled, same: true, why: limiter,
 			edit: func(_ *Client, req *http.Request) *http.Request { return req.WithContext(ended) },
@@ -121,8 +132,9 @@ func TestDo_reportsWhatWasNotSent(t *testing.T) {
 				assert.True(t, err == tc.want, "the error itself, not one around it") //nolint:errorlint // identity is the point
 			}
 			assert.Equal(t, plain, err, "a tracker does not change the error")
-			assert.True(t, tracker.NotSent())
-			assert.Equal(t, tc.why, tracker.Why())
+			why, ok := tracker.NotSent(err)
+			assert.True(t, ok)
+			assert.Equal(t, tc.why, why)
 			assert.Zero(t, calls)
 		})
 	}
@@ -173,7 +185,8 @@ func TestDo_reportsNothingOnceTheTransportWasCalled(t *testing.T) {
 			if tc.want != nil {
 				require.ErrorIs(t, err, tc.want)
 			}
-			assert.False(t, tracker.NotSent())
+			_, ok := tracker.NotSent(err)
+			assert.False(t, ok)
 		})
 	}
 }
@@ -192,8 +205,10 @@ func TestDo_successReportsNothing(t *testing.T) {
 	})))
 	req := postHook(t)
 	ctx, tracker := notsent.Track(req.Context())
-	require.NoError(t, c.Do(req.WithContext(ctx), nil))
-	assert.False(t, tracker.NotSent())
+	err := c.Do(req.WithContext(ctx), nil)
+	require.NoError(t, err)
+	_, ok := tracker.NotSent(err)
+	assert.False(t, ok)
 }
 
 // A client of the caller's may call Do twice for one operation. The first
@@ -207,6 +222,8 @@ func TestDo_refusalAfterACallThatWasSent(t *testing.T) {
 	)
 	require.Error(t, sends.Do(postHook(t).WithContext(ctx), nil))
 	refuses := New(WithBaseURL("http://bank.example"))
-	require.ErrorIs(t, refuses.Do(postHook(t).WithContext(ctx), nil), ErrInsecureBaseURL)
-	assert.False(t, tracker.NotSent())
+	err := refuses.Do(postHook(t).WithContext(ctx), nil)
+	require.ErrorIs(t, err, ErrInsecureBaseURL)
+	_, ok := tracker.NotSent(err)
+	assert.False(t, ok)
 }

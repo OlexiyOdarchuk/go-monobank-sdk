@@ -355,7 +355,7 @@ func (c *Client) SetWebHookWithFilter(ctx context.Context, uri string, filter js
 // the two checks below means that nothing was sent, and returns it as it
 // is. Their texts hold neither the address nor the filter.
 func refusedWebHook(ctx context.Context, err error) error {
-	notsent.Report(ctx, err.Error())
+	notsent.Report(ctx, err, err.Error())
 
 	return err
 }

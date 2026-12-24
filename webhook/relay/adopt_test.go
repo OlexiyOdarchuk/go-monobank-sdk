@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -331,4 +332,93 @@ func TestAdoptionTrackerIsPerCall(t *testing.T) {
 	assert.ErrorContains(t, r.AdoptExisting(t.Context(), refused), "nothing was sent")
 	assert.ErrorContains(t, r.AdoptExisting(t.Context(), unknown), "unknown")
 	assert.ErrorContains(t, r.AdoptExisting(t.Context(), refused), "nothing was sent")
+}
+
+// customBank sets the webhook in a way of its own.
+type customBank struct {
+	adoptionBank
+	set func(ctx context.Context, uri string) error
+}
+
+func (b *customBank) SetWebHook(ctx context.Context, uri string) error { return b.set(ctx, uri) }
+
+// A client may use the SDK's one next to a request it sends by itself. What
+// the SDK's client says of its own call counts only for the error of that
+// call.
+func TestAdoptionReportBelongsToTheReturnedError(t *testing.T) {
+	errSpent, errTimeout := errors.New("limiter: spent"), errors.New("own request: timeout")
+	limited := personal.New("token", monobank.WithBaseURL("https://bank.example"),
+		monobank.WithRateLimiter(limiterFunc(func(context.Context) error { return errSpent })))
+	defer limited.Close()
+	for name, tt := range map[string]struct {
+		set     func(ctx context.Context, uri string) error
+		want    error
+		notSent bool
+	}{
+		"sent by itself, then the check is refused": {set: func(ctx context.Context, _ string) error {
+			_, err := limited.ClientInfo(ctx)
+			assert.ErrorIs(t, err, errSpent)
+
+			return errTimeout
+		}, want: errTimeout},
+		"refused, then sent by itself": {set: func(ctx context.Context, uri string) error {
+			assert.ErrorIs(t, limited.SetWebHook(ctx, uri), errSpent)
+
+			return errTimeout
+		}, want: errTimeout},
+		"the cause is hidden": {set: func(ctx context.Context, uri string) error {
+			return fmt.Errorf("set: %v", limited.SetWebHook(ctx, uri)) //nolint:errorlint // hides it on purpose
+		}},
+		"the refusal is returned": {set: limited.SetWebHook, want: errSpent, notSent: true},
+		"the refusal is wrapped": {set: func(ctx context.Context, uri string) error {
+			return fmt.Errorf("set: %w", limited.SetWebHook(ctx, uri))
+		}, want: errSpent, notSent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newAPIRelay(t, APIOptions{StateFile: filepath.Join(t.TempDir(), "relay.json")})
+			fakeTargets(t, r)
+			err := r.AdoptExisting(t.Context(), &customBank{adoptionBank{url: adoptedURL}, tt.set})
+			require.Error(t, err)
+			if tt.want != nil {
+				require.ErrorIs(t, err, tt.want)
+			}
+			held(t, r)
+			if tt.notSent {
+				assert.ErrorContains(t, err, "nothing was sent: the client's rate limiter failed")
+				assert.Empty(t, r.Targets())
+
+				return
+			}
+			assert.ErrorContains(t, err, "the result is unknown")
+			assert.NotContains(t, err.Error(), "nothing was sent")
+			assert.Len(t, r.Targets(), 1)
+		})
+	}
+}
+
+// One client reads the bank's webhook and sets it: that the read was sent
+// says nothing about the call that sets it.
+func TestAdoptionReadThatWasSentAndSetThatWasNot(t *testing.T) {
+	var gets, posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodGet {
+			posts.Add(1)
+		}
+		gets.Add(1)
+		_, _ = io.WriteString(w, `{"webHookUrl":"`+adoptedURL+`"}`)
+	}))
+	defer srv.Close()
+	r := newAPIRelay(t, APIOptions{
+		IngressURL: "http://relay.example/s3cret-ingress", StateFile: filepath.Join(t.TempDir(), "relay.json"),
+	})
+	fakeTargets(t, r)
+	c := personal.New("token", monobank.WithBaseURL(srv.URL))
+	defer c.Close()
+	err := r.AdoptExisting(t.Context(), c)
+	require.ErrorIs(t, err, personal.ErrInsecureWebHook)
+	assert.ErrorContains(t, err, "nothing was sent")
+	assert.Empty(t, r.Targets())
+	held(t, r)
+	assert.EqualValues(t, 1, gets.Load())
+	assert.Zero(t, posts.Load())
 }

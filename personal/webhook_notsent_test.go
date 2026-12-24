@@ -26,11 +26,15 @@ func TestSetWebHook_refusalSaysNothingWasSent(t *testing.T) {
 		want   error
 		same   bool // want itself is returned
 	}{
-		"http":           {uri: "http://hook.example/s3cret", want: ErrInsecureWebHook, same: true},
-		"no host":        {uri: "https:///s3cret", want: ErrInvalidWebHook},
-		"empty":          {uri: " ", want: ErrInvalidWebHook},
-		"empty filter":   {uri: good, filter: json.RawMessage(" "), want: ErrInvalidWebHook},
-		"invalid filter": {uri: good, filter: json.RawMessage(`{"s3cret`), want: ErrInvalidWebHook},
+		"http":    {uri: "http://hook.example/s3cret", want: ErrInsecureWebHook, same: true},
+		"no host": {uri: "https:///s3cret", want: ErrInvalidWebHook},
+		"empty":   {uri: " ", want: ErrInvalidWebHook},
+		"http, filter": {
+			uri: "http://hook.example/s3cret", filter: json.RawMessage("{}"), want: ErrInsecureWebHook, same: true,
+		},
+		"no host, filter": {uri: "https:///s3cret", filter: json.RawMessage("{}"), want: ErrInvalidWebHook},
+		"empty filter":    {uri: good, filter: json.RawMessage(" "), want: ErrInvalidWebHook},
+		"invalid filter":  {uri: good, filter: json.RawMessage(`{"s3cret`), want: ErrInvalidWebHook},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var err error
@@ -44,12 +48,15 @@ func TestSetWebHook_refusalSaysNothingWasSent(t *testing.T) {
 			if tc.same {
 				assert.True(t, err == tc.want) //nolint:errorlint // identity is the point
 			}
-			require.True(t, tracker.NotSent())
-			assert.Equal(t, err.Error(), tracker.Why())
-			assert.NotContains(t, tracker.Why(), "s3cret")
+			why, ok := tracker.NotSent(err)
+			require.True(t, ok)
+			assert.Equal(t, err.Error(), why)
+			assert.NotContains(t, why, "s3cret")
 		})
 	}
 	ctx, tracker := notsent.Track(t.Context())
-	require.Error(t, c.SetWebHook(ctx, good))
-	assert.False(t, tracker.NotSent(), "the bank answered")
+	err := c.SetWebHook(ctx, good)
+	require.Error(t, err)
+	_, ok := tracker.NotSent(err)
+	assert.False(t, ok, "the bank answered")
 }
