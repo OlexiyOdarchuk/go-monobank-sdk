@@ -195,3 +195,18 @@ func TestDo_successReportsNothing(t *testing.T) {
 	require.NoError(t, c.Do(req.WithContext(ctx), nil))
 	assert.False(t, tracker.NotSent())
 }
+
+// A client of the caller's may call Do twice for one operation. The first
+// call was sent, also when a hook took its context away, so a refusal of
+// the second one does not say that nothing was.
+func TestDo_refusalAfterACallThatWasSent(t *testing.T) {
+	ctx, tracker := notsent.Track(t.Context())
+	sends := New(
+		WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("reset") })),
+		WithRequestHook(func(req *http.Request) { *req = *req.WithContext(context.Background()) }),
+	)
+	require.Error(t, sends.Do(postHook(t).WithContext(ctx), nil))
+	refuses := New(WithBaseURL("http://bank.example"))
+	require.ErrorIs(t, refuses.Do(postHook(t).WithContext(ctx), nil), ErrInsecureBaseURL)
+	assert.False(t, tracker.NotSent())
+}
