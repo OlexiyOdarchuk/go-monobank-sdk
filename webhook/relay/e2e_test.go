@@ -301,7 +301,9 @@ func lockWaitHandler(t *testing.T, r *Relay, eventTimeout time.Duration, onError
 // The test runs on the fake clock of a bubble, and nothing in it waits for the
 // scheduler. The first delivery has the longer EventTimeout, so the second
 // one's wait is the first to end, at a time the clock fixes. The first stays
-// inside the store until the test releases it, or until its own context ends.
+// inside the store until its own context ends (a store that honours it) or
+// until the test releases it, which for a store that ignores the context is
+// done only after that context has ended.
 func TestWaitForTheSameEventEndingWithTheRequestIsAnsweredWith503(t *testing.T) {
 	const (
 		firstTimeout  = 2 * time.Second
@@ -314,7 +316,7 @@ func TestWaitForTheSameEventEndingWithTheRequestIsAnsweredWith503(t *testing.T) 
 		queued       int
 		firstEnds    time.Duration // when the first delivery is answered
 	}{
-		{"a store that ignores the context", false, http.StatusOK, 1, secondTimeout},
+		{"a store that ignores the context", false, http.StatusOK, 1, secondTimeout + firstTimeout},
 		{"a store that honours the context", true, http.StatusServiceUnavailable, 0, firstTimeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -352,6 +354,10 @@ func TestWaitForTheSameEventEndingWithTheRequestIsAnsweredWith503(t *testing.T) 
 				assert.Zero(t, l.count(), "nothing is queued while the first delivery is in the store")
 
 				if !tc.honorContext {
+					// The first delivery's own context ends while it is in the
+					// store, which ignores it; only then is it released, so it
+					// must still finish with 200 and queue the event.
+					time.Sleep(firstTimeout)
 					close(record.release)
 				}
 				assert.Equal(t, tc.firstEnds, <-firstAnswered)
