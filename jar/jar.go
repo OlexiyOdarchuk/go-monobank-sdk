@@ -82,6 +82,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -118,6 +119,11 @@ var ErrEmptyJarID = errors.New("jar: empty longJarID")
 // ErrEmptyClientID indicates that an empty clientID was passed to
 // [Client.ByShortID].
 var ErrEmptyClientID = errors.New("jar: empty clientID")
+
+// ErrInvalidUserAgent is returned by [New] when the application part given
+// to [WithUserAgentPrefix] is empty or only whitespace, or has a line break
+// or a control character. The error text does not repeat the value.
+var ErrInvalidUserAgent = errors.New("jar: invalid User-Agent")
 
 // ErrInsecureBaseURL indicates [WithAPIBaseURL] / [WithSendBaseURL]
 // received an http:// URL on a non-loopback host. Jar endpoints are
@@ -378,6 +384,24 @@ func WithInsecureBaseURL(allow bool) Option {
 	return func(c *Client) { c.allowInsecureBaseURL = allow }
 }
 
+// WithUserAgentPrefix puts the application's own part in front of the
+// User-Agent of every request, so that monobank support can tell its
+// requests from those of other users of the SDK. By default the header is
+// [monobank.UserAgent]; with "acme-receipts/2.1.0" it is
+// "acme-receipts/2.1.0 go-monobank-sdk/vX.Y.Z (linux; go1.26.2)", and the
+// SDK's part always stays.
+//
+// Give the application's name and version. The bank sees and may keep the
+// value, so it must not hold a token, another secret or personal data.
+// [New] refuses a part that is empty or only whitespace, or has a line
+// break or a control character, with [ErrInvalidUserAgent].
+//
+// To replace the header, set it in the Transport of the client given to
+// [WithHTTPClient]: it has the last word.
+func WithUserAgentPrefix(app string) Option {
+	return func(c *Client) { c.userAgent, c.userAgentErr = useragent.With(app) }
+}
+
 // Client is the read-only client for the two public jar endpoints.
 // Build one via [New]. No authorization — both endpoints are public.
 type Client struct {
@@ -386,19 +410,25 @@ type Client struct {
 	sendBase             string
 	allowInsecureBaseURL bool
 	retry                retryPolicy
+	// userAgent is the header of every request. userAgentErr is why the
+	// last WithUserAgentPrefix was refused, for New to return.
+	userAgent    string
+	userAgentErr error
 }
 
 // New returns a client with a 15-second default timeout per attempt that
 // does not follow redirects, and that retries [Client.ByLongID] and
 // [Client.ByShortID] by default (see [WithRetry]). It returns an error
 // when [WithAPIBaseURL] / [WithSendBaseURL] were given an http:// URL on
-// a non-loopback host (override with [WithInsecureBaseURL]).
+// a non-loopback host (override with [WithInsecureBaseURL]), or when
+// [WithUserAgentPrefix] was given a value that cannot be sent.
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
-		h:        &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
-		apiBase:  defaultAPIBaseURL,
-		sendBase: defaultSendBaseURL,
-		retry:    defaultRetry,
+		h:         &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
+		apiBase:   defaultAPIBaseURL,
+		sendBase:  defaultSendBaseURL,
+		retry:     defaultRetry,
+		userAgent: useragent.Default(),
 	}
 	for _, o := range opts {
 		o(c)
@@ -410,6 +440,9 @@ func New(opts ...Option) (*Client, error) {
 		if isInsecureBaseURL(c.sendBase) {
 			return nil, fmt.Errorf("%w: sendBase=%q", ErrInsecureBaseURL, redact.URL(c.sendBase))
 		}
+	}
+	if c.userAgentErr != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)
 	}
 	return c, nil
 }
@@ -480,6 +513,7 @@ func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) 
 		return nil, fmt.Errorf("jar: build request: %w", scrubURL(err, u, safeURL, longJarID))
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.userAgent)
 	resp, err := c.h.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("jar: do request: %w", scrubURL(err, u, safeURL, longJarID))
@@ -593,6 +627,7 @@ func (c *Client) byShortID(ctx context.Context, body []byte) (*SendInfo, error) 
 		return nil, fmt.Errorf("jar: build request: %w", scrubURL(err, u, safeURL))
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.h.Do(req)
 	if err != nil {

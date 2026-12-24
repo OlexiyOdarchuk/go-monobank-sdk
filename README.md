@@ -713,7 +713,10 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   (`go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`). Mono використовує його
   у support-кейсах для розрізнення твого сервісу серед інших юзерів
   SDK. Експортовано `monobank.UserAgent()` — якщо хочеш зберегти
-  SDK-частину і додати свій префікс.
+  SDK-частину і додати свій префікс. У `jar` та `installment` власні опції:
+  `jar.WithUserAgentPrefix("acme/1.2.3")` і `installment.WithUserAgentPrefix("acme/1.2.3")`
+  додають частину застосунку перед SDK-частиною. Не вказуй там секретів чи персональних
+  даних: значення бачить банк.
 - `Client.Close() error` — реалізує `io.Closer`; зупиняє sweeper
   фоновим `KeyedLimiter`. Безпечно викликати на клієнті без лімітера.
 
@@ -778,12 +781,17 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
   спліту: імена, IBAN і маски карток (`maskedPan`) → `***` цілком, тексти
   замовлення (`reference`, `destination`, `comment`, `extRef`), назви
   товарів і файли → ознака наявності, email і `metadata` → кількість; id
-  платежів, суми, статуси й валюти видно. Подія вебхука (`webhook.Response`,
+  платежів, суми, статуси й валюти видно. `installment`, `openbanking` і
+  `corporate` маскують і запити, і відповіді: телефони та email
+  приховано цілком, назви товарів, магазину й торгової точки → ознака наявності,
+  списки товарів і `sendIds` → кількість. Подія вебхука (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) і відповіді на кшталт
   `bank.ClientInfo` маскуються цілком. Повний перелік — типи з методом
   `LogValue` у godoc.
 - **Адреси.** У тих самих типах від URL лишаються схема, хост і порт,
-  від адреси власної схеми застосунку — лише схема (`myapp://***`). Так само
+  від адреси власної схеми застосунку — лише схема (`myapp://***`), а без
+  `//` після двокрапки (`myapp:done`) — `***`. Посилання `openbanking`
+  (`_links`) показуються лише ознакою наявності. Так само, як адреси,
   показуються посилання `acquiring` на сторінки оплати, QR, 3-D Secure і
   чека. Де адреса сама є
   секретом, видно тільки, що її задано.
@@ -909,12 +917,12 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
 ### `bank` — публічні endpoint-и

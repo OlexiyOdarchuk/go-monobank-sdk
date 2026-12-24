@@ -76,6 +76,12 @@ func unknownField(name string) error {
 // name is the sender's own text, so it is kept short, and it is written
 // as a JSON string, as monobank-rs does in body errors (BAD_REQUEST): %q
 // has escapes JSON does not have, such as \x01.
+//
+// encoding/json escapes the characters below U+0020, U+2028 and U+2029 but
+// leaves DEL and the C1 controls (U+0080 to U+009F, NEL among them) as they
+// are. They are valid in a JSON string, but a terminal or a log viewer may
+// act on them, so they are written as \u007f, \u0080 ... \u009f too (lowercase
+// hex, four digits): the text stays unambiguous and on one line.
 func quoteName(name string) string {
 	if r := []rune(name); len(r) > maxQuotedName {
 		name = string(r[:maxQuotedName])
@@ -84,8 +90,29 @@ func quoteName(name string) string {
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false) // "<" in a name stays "<"
 	_ = enc.Encode(name)     // a string always encodes, and a Builder takes every write
+	quoted := strings.TrimSuffix(b.String(), "\n")
+	if !strings.ContainsFunc(quoted, isDELOrC1) {
+		return quoted
+	}
+	// What the encoder wrote is valid UTF-8 and holds no backslash
+	// sequence that makes such a character, so each one found is the
+	// name's own.
+	var out strings.Builder
+	for _, r := range quoted {
+		if isDELOrC1(r) {
+			fmt.Fprintf(&out, `\u%04x`, r)
+		} else {
+			out.WriteRune(r)
+		}
+	}
 
-	return strings.TrimSuffix(b.String(), "\n")
+	return out.String()
+}
+
+// isDELOrC1 reports whether r is DEL (U+007F) or a C1 control (U+0080 to
+// U+009F).
+func isDELOrC1(r rune) bool {
+	return r == 0x7f || (r >= 0x80 && r <= 0x9f)
 }
 
 // keyFields are the members of a key request: POST and PATCH

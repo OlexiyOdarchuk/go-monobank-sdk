@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
-	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -42,30 +41,15 @@ func listValue(n int, at func(i int) slog.Value) slog.Value {
 	return slog.GroupValue(attrs...)
 }
 
-// maskName keeps the first character and stars out the rest, leaving
-// the length visible without naming the person.
-func maskName(name string) string {
-	if name == "" {
-		return ""
-	}
-	r := []rune(name)
-	if len(r) <= 1 {
-		return "*"
-	}
-	return string(r[0]) + strings.Repeat("*", len(r)-1)
-}
+// maskName keeps the first character and hides the rest, the length
+// included.
+func maskName(name string) string { return redact.Name(name) }
 
 // redactIBAN keeps the country prefix and the last four digits —
 // enough to tell two accounts apart in a log, not enough to pay into
 // one.
 func redactIBAN(iban string) string {
-	if iban == "" {
-		return ""
-	}
-	if len(iban) <= 6 {
-		return "***"
-	}
-	return iban[:2] + "***" + iban[len(iban)-4:]
+	return redact.IBAN(iban)
 }
 
 // redactID drops a taxpayer id (РНОКПП) or company code (ЄДРПОУ)
@@ -300,8 +284,8 @@ func (c Consent) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogVa
 // the scheme, host and port, and of an address of an app's own scheme
 // only the scheme ("myapp://***"): the rest is the application's own and
 // may tie the log line to one customer's session. "/***" after the host
-// stands for a path, query or fragment; an address that does not parse
-// is "***".
+// stands for a path, query or fragment; an address that does not parse,
+// or of an app's own scheme without "//" ("myapp:done"), is "***".
 func (o InitiationOptions) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Attr{Key: "psu", Value: o.PSU.LogValue()},

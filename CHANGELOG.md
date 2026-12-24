@@ -9,6 +9,25 @@
 
 ### Added
 
+- **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
+  в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
+  `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
+  `installment.Bank`, `openbanking.ConsentLinks`, `openbanking.AuthorisationLinks`,
+  `openbanking.PaymentLinks`, `openbanking.AccountReportLinks`,
+  `openbanking.CreateConsentResponse`, `openbanking.CreatePaymentResponse`,
+  `openbanking.CardTransactionDetails`, `openbanking.CertificateStatusResponse`,
+  `corporate.AuthOptions`. У `slog` та з кожним дієсловом `fmt`, що форматує значення, видно
+  id, суми, статуси й дати; від назв товарів, магазину й торгової точки, сертифіката, причини
+  відмови та посилань `openbanking` лишається ознака, що їх задано (`name_set:true`), від
+  списків товарів і `SendIDs` — кількість, від `ResultCallback` — схема й хост, ЄДРПОУ — `***`,
+  IBAN — країна й останні 4 символи, `BankExecutive` — перша літера. Якщо ви показували такі
+  значення через `%v`, беріть потрібні поля напряму. JSON не змінився.
+
+- **`jar` і `installment`: опція `WithUserAgentPrefix` (#485).** Додає частину застосунку перед
+  `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`. Нові експортовані імена:
+  `jar.WithUserAgentPrefix`, `jar.ErrInvalidUserAgent`, `installment.WithUserAgentPrefix`,
+  `installment.ErrInvalidUserAgent`. Докладніше — у розділі Changed.
+
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
   `CancelItem`, `Basket`, `CreateInvoiceRequest`, `CreateInvoiceResponse`, `PaymentInfo`,
@@ -383,6 +402,35 @@
 
 ### Changed
 
+- **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
+  `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
+  `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
+  (`RegistrationRequest.Email`) — це тепер `***` цілком, а від `RegistrationRequest.Name`
+  видно лише першу літеру. Імена в `installment`, `corporate` і `openbanking` друкуються як
+  перша літера й `***` (`О***`), раніше кількість зірочок показувала довжину.
+  `installment.Client` показує від базової адреси тільки схему, хост і порт, а
+  `bank.ClientInfo` так само показує `webHookUrl`, зокрема без запиту й фрагмента.
+  Надто короткий або не-ASCII IBAN чи номер картки в `installment`, як і такий IBAN в
+  `openbanking`, приховується цілком. Якщо ви шукаєте в логах за цими значеннями, записуйте
+  власний ідентифікатор окремим полем. JSON не змінився.
+
+- **Увага: адреса без `//` після двокрапки друкується в логах і `fmt` як `***` (#464).** Для
+  схем, відмінних від `http`, `https`, `ws`, `wss` і `ftp`, маска показує схему, лише якщо за
+  двокрапкою йде `//`: `myapp://callback` — це, як і раніше, `myapp://***`, а `myapp:done`,
+  `mailto:…` і `localhost:8080` — тепер `***`, раніше `myapp://***`, `mailto://***` і
+  `localhost://***`. Правило спільне для полів з адресами в усіх типах із маскою й для
+  текстів помилок і збігається з monobank-rs. Адреси `http` і `https` друкуються, як і
+  раніше: схема, хост і порт. JSON не змінився.
+
+- **Увага: `webhook/relay`: назва невідомого поля в тексті помилки екранує також DEL і керівні
+  символи C1 (#492).** В `errText` відповідей `400 BAD_REQUEST` і `400 BAD_FILTER`, а також у
+  помилці `relay.Filter.UnmarshalJSON` символ DEL (U+007F) і керівні символи U+0080–U+009F
+  (разом із NEL, U+0085) тепер записано як `\u007f`, `\u0080` … `\u009f` (малі шістнадцяткові
+  цифри, чотири знаки), а не як є; текст лишається однозначним і в одному рядку. Коди помилок,
+  решта тексту, `<` і обрізання назви до 64 символів не змінилися. Якщо ви порівнюєте текст
+  помилки з рядком, у якому є такий символ, оновіть порівняння або порівнюйте `errCode`. Нових
+  експортованих імен немає.
+
 - **Увага: `acquiring`: наявна маска в логах і `fmt` стала суворішою (#463).** `CardData` і
   `SyncCardData` показують лише останні 4 цифри номера картки, `ApplePayPayload` і
   `GooglePayPayload` приховують `Token` цілком, `WalletCard` і `InvoiceStatusResponse` —
@@ -405,6 +453,15 @@
   байтів більше не розрізає символ. Поля (`ErrorDescription`, `ErrorCode`, `Body`, `Code`,
   `Text`, `ErrCode`, `ErrText`), `errors.Is` і `errors.As` не змінилися: якщо код порівнює чи
   розбирає текст `Error()`, переведіть його на поля.
+
+- **Увага: `installment.APIError.Error()` екранує невидимі й керівні символи (#484).** Тепер
+  так само, як у `monobank`, `acquiring` і `jar` (#472): `Message` і `TraceID` лишаються в
+  одному рядку, перенесення рядка пишеться як `\n`, невидимі символи — як `\u{202e}`, зворотна
+  скісна риска — як `\\`. Кожне з них, довше за 512 символів, у тексті обрізається з «…».
+  Звичайний текст, українською також, не змінюється. В усіх чотирьох пакетах тепер
+  екрануються ще й символи міжрядкових приміток U+FFF9, U+FFFA і U+FFFB. Поля (`Message`,
+  `TraceID`, `Body` інших пакетів), `errors.Is` і `errors.As` не змінилися: якщо код порівнює
+  чи розбирає текст `Error()`, переведіть його на поля.
 
 - **Увага: `installment.CreateOrder` перевіряє межі зі специфікації до надсилання (#447).**
   Запит, що їх порушує, не надсилається; помилка називає поле, а не значення. Раніше такі
@@ -454,6 +511,26 @@
 
   Текст `ErrInvalidPhone` змінився, тепер він називає межу в 15 цифр: порівнюйте помилку через
   `errors.Is`, а не за текстом.
+
+- **Увага: `installment` і `openbanking` відхиляють порожні й пробільні ідентифікатори (#481).**
+  Запит не надсилається, помилка не повторює значення. Раніше такі запити йшли до банку.
+  Специфікація вимагає `store_return_id` щонайменше з одного символу й обов'язковий
+  `order_id`; що самі пробільні символи означають «порожньо», а `nds` не від'ємний, — власні
+  правила SDK. Що перевіряється і як виправити відхилений виклик:
+  - `OrderState`, `ConfirmOrder`, `RejectOrder`, `OrderInfo`, `OrderData` і `CheckPaid`
+    відхиляють `orderID` із самих пробільних символів так само, як порожній: `ErrEmptyOrderID`.
+    Передайте `order_id`, який повернув `CreateOrder`;
+  - `ReturnOrder` відхиляє порожній або з самих пробільних символів `OrderID`
+    (`ErrEmptyOrderID`) і такий самий `StoreReturnID`: нова помилка
+    `installment.ErrEmptyStoreReturnID`. Передайте власний номер повернення, свій для кожного
+    повернення;
+  - `ReturnOrder` відхиляє від'ємний `AdditionalParams.NDS`: `ErrBelowMinimum`, як у
+    `CreateOrder`. Нуль надсилається; якщо суми немає, залиште `nil`;
+  - `openbanking.Client.TestCertificateStatus` відхиляє CSR із самих пробільних символів так
+    само, як порожній: `openbanking.ErrEmptyID`. Передайте той самий CSR, що й у заявці.
+
+  Порядок перевірок `ReturnOrder`: `nil`, `OrderID`, `StoreReturnID`, `Sum`, `NDS`. Нове
+  експортоване ім'я одне: `installment.ErrEmptyStoreReturnID`.
 
 - **Увага: `webhook.NewHandler` відхиляє relay, у якого `MaxPullBytes` менше за `MaxBodyBytes` обробника (#461).**
   Повертається `relay.ErrInvalidAPIOptions`. Без явного `relay.APIOptions.MaxPullBytes`
@@ -684,6 +761,16 @@
   контексту чи лімітера під час очікування повтору, містить і причину, і останню відповідь
   банку. `installment` має власний клієнт і, як і раніше, нічого не повторює; `jar` — див.
   #395. Нових експортованих імен немає.
+
+- **`jar` і `installment` надсилають `User-Agent` SDK у кожному запиті (#485).** Раніше йшов
+  типовий для Go `Go-http-client/1.1`; тепер — `go-monobank-sdk/<версія> (<ОС>; <версія Go>)`,
+  як у решти клієнтів (`monobank.UserAgent()`), тож підтримка банку впізнає запити SDK. Нова
+  опція `WithUserAgentPrefix("acme/1.2.3")` в обох пакетах додає попереду частину застосунку:
+  `acme/1.2.3 go-monobank-sdk/…`. Порожнє значення, перенесення рядка чи керівний символ `New`
+  відхиляє новою помилкою `ErrInvalidUserAgent`, яка значення не повторює. Не передавайте там
+  секретів і персональних даних. **Увага:** заголовок, який ставить `Transport` вашого
+  `http.Client`, і далі має перевагу, але якщо він ставить його лише тоді, коли заголовка
+  немає, тепер піде значення SDK: перейдіть на `WithUserAgentPrefix` або ставте його завжди.
 
 - **`jar`: `ByLongID` типово повторює відповіді 429 і 5xx (#395).** Раніше пакет `jar` не
   повторював нічого. Тепер `ByLongID`, єдиний `GET` пакета, на відповідь 429 або 5xx

@@ -45,6 +45,11 @@ type Config struct {
 	// JSON types only, no values) in the background. It is accepted
 	// now, but sending arrives later: for now the SDK only logs the
 	// warn. Off by default.
+	//
+	// Reports go to the SDK's maintainers, not to the bank. The sender,
+	// when it exists, identifies itself with the SDK's own User-Agent
+	// ([monobank.UserAgent]) and never with the application's part set on
+	// a client.
 	Autoreport bool
 	// OnReport, when set, is to receive every report, for applications
 	// that collect reports themselves. It is accepted now, but it is
