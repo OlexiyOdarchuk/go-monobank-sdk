@@ -9,6 +9,11 @@
 
 ### Added
 
+- **`jar` і `installment`: опція `WithUserAgentPrefix` (#485).** Додає частину застосунку перед
+  `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`. Нові експортовані імена:
+  `jar.WithUserAgentPrefix`, `jar.ErrInvalidUserAgent`, `installment.WithUserAgentPrefix`,
+  `installment.ErrInvalidUserAgent`. Докладніше — у розділі Changed.
+
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
   `CancelItem`, `Basket`, `CreateInvoiceRequest`, `CreateInvoiceResponse`, `PaymentInfo`,
@@ -694,8 +699,6 @@
   секретів і персональних даних. **Увага:** заголовок, який ставить `Transport` вашого
   `http.Client`, і далі має перевагу, але якщо він ставить його лише тоді, коли заголовка
   немає, тепер піде значення SDK: перейдіть на `WithUserAgentPrefix` або ставте його завжди.
-  Нові експортовані імена: `jar.WithUserAgentPrefix`, `jar.ErrInvalidUserAgent`,
-  `installment.WithUserAgentPrefix`, `installment.ErrInvalidUserAgent`.
 
 - **`jar`: `ByLongID` типово повторює відповіді 429 і 5xx (#395).** Раніше пакет `jar` не
   повторював нічого. Тепер `ByLongID`, єдиний `GET` пакета, на відповідь 429 або 5xx

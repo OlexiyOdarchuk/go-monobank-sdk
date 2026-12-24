@@ -13,26 +13,36 @@ import (
 	"unicode"
 )
 
-// develVersion is used when debug.ReadBuildInfo cannot resolve the real
-// version (for example, tests or a replaced module).
+const modulePath = "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+
+// develVersion is used when the build does not have the SDK as a
+// dependency: in the SDK's own tests and examples, or without build info.
 const develVersion = "(devel)"
 
 // Default returns "go-monobank-sdk/vX.Y.Z (linux; go1.26.2)". The version
 // is looked up once: debug.ReadBuildInfo walks the linker tables and is
 // not free.
 var Default = sync.OnceValue(func() string {
-	v := develVersion
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, dep := range info.Deps {
-			if dep.Path == "github.com/OlexiyOdarchuk/go-monobank-sdk/v2" {
-				v = dep.Version
-				break
-			}
+	info, _ := debug.ReadBuildInfo() // nil without build info
+
+	return fmt.Sprintf("go-monobank-sdk/%s (%s; %s)", version(info), runtime.GOOS, runtime.Version())
+})
+
+// version returns the SDK's version in the build that info describes, or
+// [develVersion]. For a module changed by a replace directive it is the
+// version that go.mod requires, not that of the replacement.
+func version(info *debug.BuildInfo) string {
+	if info == nil {
+		return develVersion
+	}
+	for _, dep := range info.Deps {
+		if dep.Path == modulePath {
+			return dep.Version
 		}
 	}
 
-	return fmt.Sprintf("go-monobank-sdk/%s (%s; %s)", v, runtime.GOOS, runtime.Version())
-})
+	return develVersion
+}
 
 var (
 	errEmpty   = errors.New("the application part is empty")

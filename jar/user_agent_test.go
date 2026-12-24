@@ -77,4 +77,8 @@ func TestWithUserAgentPrefix_refused(t *testing.T) {
 		assert.Nil(t, c)
 		assert.NotContains(t, err.Error(), "MARK")
 	}
+	_, err := jar.New(jar.WithUserAgentPrefix(""))
+	require.EqualError(t, err, "jar: invalid User-Agent: the application part is empty")
+	_, err = jar.New(jar.WithUserAgentPrefix("a\n"))
+	require.EqualError(t, err, "jar: invalid User-Agent: the application part has a line break or a control character")
 }

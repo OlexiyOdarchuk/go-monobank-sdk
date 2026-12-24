@@ -376,7 +376,14 @@ func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 //	    monobank.WithUserAgent("acme-receipts/2.1.0 "+monobank.UserAgent()),
 //	)
 //
-// An empty string is ignored (the SDK default is kept).
+// An empty string is ignored (the SDK default is kept). No other value is
+// checked here: with one of spaces only the header is sent empty, and with
+// a line break or another ASCII control character but a tab net/http
+// refuses every request, so each call returns its error.
+//
+// It applies to the clients built on [Client]. Those of the jar and
+// installment packages have their own option, WithUserAgentPrefix, which
+// puts the application's part in front of [UserAgent] and checks it in New.
 func WithUserAgent(ua string) Option {
 	return func(c *Client) {
 		if ua == "" {

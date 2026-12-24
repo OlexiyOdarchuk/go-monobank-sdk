@@ -117,6 +117,10 @@ func TestWithUserAgentPrefix_refused(t *testing.T) {
 		assert.Nil(t, c)
 		assert.NotContains(t, err.Error(), "MARK")
 	}
+	_, err := installment.New(testStoreID, testSecret, installment.WithUserAgentPrefix(""))
+	require.EqualError(t, err, "installment: invalid User-Agent: the application part is empty")
+	_, err = installment.New(testStoreID, testSecret, installment.WithUserAgentPrefix("a\n"))
+	require.EqualError(t, err, "installment: invalid User-Agent: the application part has a line break or a control character")
 }
 
 func TestUserAgentIsNotPrinted(t *testing.T) {

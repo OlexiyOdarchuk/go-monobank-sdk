@@ -29,7 +29,16 @@ var notSent = []string{"monobanktest"}
 //
 // It reads the syntax only, so it does not prove that the header is sent:
 // the tests of each client do that. It is here for a new request that
-// takes neither path.
+// takes neither path. Its limits:
+//   - a client is told by the name of its field (h, http or client) or as
+//     DefaultClient; Get and the like on a client under another name are
+//     not seen;
+//   - a function that builds a request without the header passes if it also
+//     sets the header of another one, or calls a function of its package
+//     that sets one, methods being told apart by name only;
+//   - the header has to be named by the literal "User-Agent": a constant is
+//     not followed, so such a site fails;
+//   - a vendor directory in the working tree is read like the SDK's code.
 func TestEveryRequestHasUserAgent(t *testing.T) {
 	packages := map[string][]*ast.File{}
 	fset := token.NewFileSet()
@@ -96,10 +105,17 @@ func requestSites(fset *token.FileSet, files []*ast.File) (found int, bad []stri
 					if isHTTP(n.Type, pkg, "Request") {
 						fn.sites = append(fn.sites, n.Pos())
 					}
+				case *ast.ValueSpec:
+					if isHTTP(n.Type, pkg, "Request") {
+						fn.sites = append(fn.sites, n.Pos())
+					}
 				case *ast.CallExpr:
 					switch f := n.Fun.(type) {
 					case *ast.Ident:
 						fn.calls = append(fn.calls, f.Name)
+						if f.Name == "new" && len(n.Args) == 1 && isHTTP(n.Args[0], pkg, "Request") {
+							fn.sites = append(fn.sites, n.Pos())
+						}
 					case *ast.SelectorExpr:
 						fn.calls = append(fn.calls, f.Sel.Name)
 						if f.Sel.Name == "Do" && len(n.Args) > 1 {
@@ -110,7 +126,7 @@ func requestSites(fset *token.FileSet, files []*ast.File) (found int, bad []stri
 						fn.sites = append(fn.sites, n.Pos())
 					}
 					// These send a request nobody can set a header on.
-					if isHTTP(n.Fun, pkg, "Get", "Head", "Post", "PostForm") {
+					if sends := []string{"Get", "Head", "Post", "PostForm"}; isHTTP(n.Fun, pkg, sends...) || onClient(n.Fun, sends) {
 						found++
 						bad = append(bad, fset.Position(n.Pos()).String())
 					}
@@ -169,6 +185,20 @@ func isHTTP(e ast.Expr, pkg string, names ...string) bool {
 	return ok && x.Name == pkg && slices.Contains(names, sel.Sel.Name)
 }
 
+// onClient reports whether e is one of the methods names on something that
+// is an *http.Client by its name: a field h, http or client, as the
+// packages of the SDK call it, or DefaultClient. A plain variable h does
+// not count: it is an http.Header in several places.
+func onClient(e ast.Expr, names []string) bool {
+	method, ok := e.(*ast.SelectorExpr)
+	if !ok || !slices.Contains(names, method.Sel.Name) {
+		return false
+	}
+	client, ok := method.X.(*ast.SelectorExpr)
+
+	return ok && slices.Contains([]string{"h", "http", "client", "DefaultClient"}, client.Sel.Name)
+}
+
 // The check itself: each source is the body of one file.
 func TestRequestSites(t *testing.T) {
 	const build = `req, _ := http.NewRequest("GET", u, nil); `
@@ -189,13 +219,26 @@ func TestRequestSites(t *testing.T) {
 		{"literal", `func f() { c.Do(&http.Request{}) }`, 1, 1},
 		{"Get", `func f() { http.Get(u) }`, 1, 1},
 		{"Post beside the shared client", `func f() { c.Do(req, nil, 200); http.Post(u, "", nil) }`, 1, 1},
+		{"Get on a field h", `func f() { c.h.Get(u) }`, 1, 1},
+		{"Head on a field http", `func f() { c.http.Head(u) }`, 1, 1},
+		{"Post on a field client", `func f() { c.client.Post(u, "", nil) }`, 1, 1},
+		{"PostForm on DefaultClient", `func f() { http.DefaultClient.PostForm(u, nil) }`, 1, 1},
+		{"Get on a field beside the shared client", `func f() { c.Do(req, nil, 200); c.h.Get(u) }`, 1, 1},
+		{"Get of a header", `func f() { h.Get("Accept"); r.Header.Get("Accept") }`, 0, 0},
+		{"new", `func f() { r := new(http.Request); c.Do(r) }`, 1, 1},
+		{"new with the header", `func f() { r := new(http.Request); r.Header.Set("User-Agent", ua); c.Do(r) }`, 1, 0},
+		{"new of another type", `func f() { new(http.Client) }`, 0, 0},
+		{"variable", `func f() { var r http.Request; c.Do(&r) }`, 1, 1},
+		{"variable of a pointer", `func f() { var r *http.Request; c.Do(r) }`, 0, 0},
+		{"header named by a constant", `const ua = "User-Agent"; func f() { ` + build + `req.Header.Set(ua, v) }`, 1, 1},
 		{"in a variable", `var f = func() { ` + build + `c.Do(req) }`, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, form := range []string{"package p\nimport \"net/http\"\n%s", "package p\nimport web \"net/http\"\n%s"} {
 				src := fmt.Sprintf(form, tc.src)
 				if strings.Contains(form, "web ") {
-					src = strings.ReplaceAll(src, "http.", "web.")
+					// The package, not a field of that name.
+					src = strings.NewReplacer(".http.", ".http.", "http.", "web.").Replace(src)
 				}
 				fset := token.NewFileSet()
 				file, err := parser.ParseFile(fset, "p.go", src, 0)
