@@ -445,8 +445,10 @@ func FuzzKeyBody(f *testing.F) {
 }
 
 // The errText quotes an unknown field's name as a JSON string
-// (RFC 8259, section 7), cut to 64 characters, with DEL and the C1 controls
-// written as \u escapes too.
+// (RFC 8259, section 7), cut to 64 characters, with the characters that are
+// not drawn as themselves (the set of banktext.IsHidden: DEL, the C1
+// controls, zero-width and bidirectional controls and others) written as
+// \u escapes too.
 func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 	r, err := New(Options{
 		Accounts: []string{"jar"}, Targets: []Target{{URL: "https://static.example/"}},
@@ -469,8 +471,12 @@ func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 		{"short escapes", `\b\f\n\r\t`, `"\b\f\n\r\t"`},
 		{"last control character", `\u001F`, `"\u001f"`},
 		{"not escaped by HTML rules", `<a>&'/`, `"<a>&'/"`},
-		{"DEL and a zero width space", "\u007f\u200b", `"\u007f` + "\u200b\""},
+		{"DEL and a zero width space", "\u007f\u200b", `"\u007f\u200b"`},
 		{"C1 controls and a no-break space", "\u0080\u0085\u009f\u00a0", `"\u0080\u0085\u009f` + "\u00a0\""},
+		{"zero width, bidirectional and byte order marks", "a\u200b\u202e\ufeffb", `"a\u200b\u202e\ufeffb"`},
+		{"the same as JSON escapes in the request", `a\u200b\u202e\ufeffb`, `"a\u200b\u202e\ufeffb"`},
+		{"a tag character as a surrogate pair of the request", `a\udb40\udc01b`, `"a\udb40\udc01b"`},
+		{"a tag character as it is", "a\U000e0001b", `"a\udb40\udc01b"`},
 		{"C1 controls as JSON escapes", `\u0080\u0085\u009f`, `"\u0080\u0085\u009f"`},
 		{"line and paragraph separators", "\u2028\u2029", `"\u2028\u2029"`},
 		{"Cyrillic and emoji", `жук 🐞`, `"жук 🐞"`},
@@ -478,6 +484,7 @@ func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 		{"40 letters of two bytes", strings.Repeat("ж", 40), `"` + strings.Repeat("ж", 40) + `"`},
 		{"65 characters", strings.Repeat("ж", 64) + "x", `"` + strings.Repeat("ж", 64) + `"`},
 		{"cut before escaping", strings.Repeat(`\u0001`, 65), `"` + strings.Repeat(`\u0001`, 64) + `"`},
+		{"cut before escaping hidden characters", strings.Repeat("\u200b", 65), `"` + strings.Repeat(`\u200b`, 64) + `"`},
 	} {
 		member := `{"` + tt.name + `":1}`
 		for _, req := range []struct{ method, path, body, code string }{

@@ -8,6 +8,9 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf16"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 )
 
 // rawMember is one member of a request body's top-level object: the key
@@ -77,11 +80,15 @@ func unknownField(name string) error {
 // as a JSON string, as monobank-rs does in body errors (BAD_REQUEST): %q
 // has escapes JSON does not have, such as \x01.
 //
-// encoding/json escapes the characters below U+0020, U+2028 and U+2029 but
-// leaves DEL and the C1 controls (U+0080 to U+009F, NEL among them) as they
-// are. They are valid in a JSON string, but a terminal or a log viewer may
-// act on them, so they are written as \u007f, \u0080 ... \u009f too (lowercase
-// hex, four digits): the text stays unambiguous and on one line.
+// encoding/json escapes the characters below U+0020, U+2028 and U+2029, and
+// leaves the rest as they are. The characters that are not drawn as
+// themselves, such as DEL, the C1 controls, zero-width characters and
+// bidirectional controls, are valid in a JSON string, but they change how
+// the text reads or where a line ends. Every one that banktext.IsHidden
+// names, the set that the text of a bank error is escaped by, is therefore
+// written as a JSON escape too: \uXXXX, lowercase hex, four digits, and a
+// character above U+FFFF as a surrogate pair (U+E0001 is \udb40\udc01).
+// The text stays valid JSON, unambiguous and on one line.
 func quoteName(name string) string {
 	if r := []rune(name); len(r) > maxQuotedName {
 		name = string(r[:maxQuotedName])
@@ -91,28 +98,26 @@ func quoteName(name string) string {
 	enc.SetEscapeHTML(false) // "<" in a name stays "<"
 	_ = enc.Encode(name)     // a string always encodes, and a Builder takes every write
 	quoted := strings.TrimSuffix(b.String(), "\n")
-	if !strings.ContainsFunc(quoted, isDELOrC1) {
-		return quoted
-	}
-	// What the encoder wrote is valid UTF-8 and holds no backslash
-	// sequence that makes such a character, so each one found is the
-	// name's own.
+
+	// What the encoder wrote is valid UTF-8, and every backslash sequence
+	// in it is ASCII, so a character of the set found in it is the name's
+	// own, still raw.
 	var out strings.Builder
 	for _, r := range quoted {
-		if isDELOrC1(r) {
-			fmt.Fprintf(&out, `\u%04x`, r)
-		} else {
+		if !banktext.IsHidden(r) {
 			out.WriteRune(r)
+
+			continue
+		}
+		if r > 0xffff {
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&out, `\u%04x\u%04x`, hi, lo)
+		} else {
+			fmt.Fprintf(&out, `\u%04x`, r)
 		}
 	}
 
 	return out.String()
-}
-
-// isDELOrC1 reports whether r is DEL (U+007F) or a C1 control (U+0080 to
-// U+009F).
-func isDELOrC1(r rune) bool {
-	return r == 0x7f || (r >= 0x80 && r <= 0x9f)
 }
 
 // keyFields are the members of a key request: POST and PATCH
