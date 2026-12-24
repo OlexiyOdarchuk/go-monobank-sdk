@@ -894,7 +894,7 @@ Other useful sentinel errors:
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrEmptyProducts, ErrInvalidProductName, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL}`
-- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
+- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidPayLink}`

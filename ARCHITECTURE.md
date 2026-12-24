@@ -241,6 +241,15 @@ wait between their own requests, because the bank allows one statement call a mi
   `store_order_id` of an order is free-form and goes to the bank as it is.
   Refusing the nil UUID and text of whitespace only is the SDK's own rule. The checks run in
   a fixed order, which the godoc states, and the first fault gives the error.
+  `acquiring` does the same with the limits its spec states, after its older checks
+  (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and
+  `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more than 10
+  `Metadata` entries, and a discount `Value` that is under 0.01, has more than two decimals
+  or, for `VALUE`, is not whole; a verification invoice has to save the card, and a
+  payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
+  are counted in the shortest text that reads back as the same number, which is what
+  `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
+  no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every

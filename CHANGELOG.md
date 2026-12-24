@@ -346,6 +346,24 @@
 
 ### Changed
 
+- **Увага: `acquiring` перевіряє межі зі специфікації до надсилання (#425).**
+  `CreateInvoice`, `PaymentDirect` і `WalletPayment` відхиляють `MerchantPaymInfo`, у якому
+  `Destination` або `Comment` довші за 280 символів (у символах, не байтах:
+  `ErrDestinationTooLong`, `ErrCommentTooLong`), `Metadata` має понад 10 записів
+  (`ErrTooManyMetadata`) або `Value` знижки чи надбавки (на весь кошик або на позицію)
+  менше за 0.01, має понад два знаки після крапки чи для `AdjustmentValue` не є цілим
+  числом копійок (`ErrInvalidDiscount`). `CreateInvoice` з `PaymentVerification` потребує
+  `SaveCardData.SaveCard: true` (`ErrSaveCardRequired`), а `PaymentDirect` з `InitClient` —
+  непорожнього `RedirectURL` (`ErrEmptyRedirectURL`). Запит не надсилається, текст помилки
+  називає поле, а не значення. Шість названих помилок — нові експортовані імена; інтерфейс
+  `acquiring.API` не змінився. Раніше такі запити йшли до банку. Якщо виклик тепер
+  відхиляється: скоротіть текст до 280 символів, залиште до 10 записів у `Metadata`,
+  округліть обчислену знижку, наприклад `math.Round(v*100)/100` для відсотка й
+  `math.Round(v)` для суми в копійках, додайте
+  `SaveCardData: &acquiring.SaveCardData{SaveCard: true}` або `RedirectURL`. Лише описано в
+  godoc, без перевірки: `hold` працює тільки з `ccy` 980, QR-каса приймає тільки `debit`,
+  `withAppUrl` не підтримується з `qrId` і для верифікації.
+
 - **Увага: `corporate.Client.Register` і `UpdateCompany` відхиляють логотип, що не є PNG чи
   JPEG (#428).** За специфікацією логотип — PNG або JPEG. SDK дивиться на перші байти: сигнатура PNG
   або початок JPEG; інакше запит не надсилається, а метод повертає нову помилку
@@ -593,8 +611,8 @@
   сума, крім 0, для `PaymentVerification` тепер повертають `acquiring.ErrInvalidAmount`
   до створення запиту: банк відхиляє нуль для debit і hold та ненульову суму для
   verification. Відʼємну суму SDK не надсилає для жодного типу. Рахунок
-  `PaymentVerification` із сумою 0 надсилається, як і раніше; `SaveCardData` SDK не
-  перевіряє. Значення `PaymentType`, якого SDK не знає, як і раніше, перевіряється лише
+  `PaymentVerification` із сумою 0 надсилається, як і раніше, якщо він зберігає картку
+  (`SaveCardData`, #425). Значення `PaymentType`, якого SDK не знає, як і раніше, перевіряється лише
   на відʼємну суму, бо банк може додати нові типи. Хто створював рахунок для debit чи
   hold із сумою 0 або для verification із ненульовою сумою, замість відповіді банку
   тепер отримує `ErrInvalidAmount`.
