@@ -3,6 +3,7 @@ package relay_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -99,7 +100,13 @@ func ExampleNew() {
 		log.Fatal(err)
 	}
 	srv := &http.Server{Addr: ":8443", Handler: h, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = srv.ListenAndServe() }()
+	go func() {
+		// ListenAndServe always returns an error; after Shutdown it is
+		// ErrServerClosed, which is not a failure.
+		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	}()
 
 	// When the program stops: the relay first (the bank gets 503 and
 	// delivers again later), then the server.
@@ -108,5 +115,7 @@ func ExampleNew() {
 	if err := r.Shutdown(stop); err != nil {
 		log.Print(err)
 	}
-	_ = srv.Shutdown(stop)
+	if err := srv.Shutdown(stop); err != nil {
+		log.Print(err)
+	}
 }

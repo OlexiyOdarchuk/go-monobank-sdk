@@ -52,8 +52,9 @@ type TokenRequest struct {
 }
 
 // LogValue implements [slog.LogValuer]. The request identifier is
-// hidden and the link keeps only its scheme and host. The JSON is the
-// wire format and is not masked.
+// hidden and the link keeps only its scheme and host (only the scheme,
+// if it is not a web address). The JSON is the wire format and is not
+// masked.
 func (t TokenRequest) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("requestId", redact.Secret(t.RequestID)),

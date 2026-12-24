@@ -296,11 +296,16 @@ func (c Consent) LogValue() slog.Value {
 // [Consent.LogValue] gives slog.
 func (c Consent) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
-// LogValue implements [slog.LogValuer].
+// LogValue implements [slog.LogValuer]. Of TPPRedirectURI it shows only
+// the scheme, host and port, and of an address of an app's own scheme
+// only the scheme ("myapp://***"): the rest is the application's own and
+// may tie the log line to one customer's session. "/***" after the host
+// stands for a path, query or fragment; an address that does not parse
+// is "***".
 func (o InitiationOptions) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Attr{Key: "psu", Value: o.PSU.LogValue()},
-		slog.String("tppRedirectURI", o.TPPRedirectURI),
+		slog.String("tppRedirectURI", redact.URL(o.TPPRedirectURI)),
 	)
 }
 

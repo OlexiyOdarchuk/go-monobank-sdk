@@ -346,6 +346,8 @@ package main
 
 import (
     "context"
+    "fmt"
+    "log"
     "os"
 
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
@@ -353,14 +355,27 @@ import (
 )
 
 func main() {
-    privPEM, _ := os.ReadFile("mono-corp.key")
-    maker, _ := auth.NewCorpAuthMaker(privPEM)
-    cli, _ := corporate.New(maker)
+    privPEM, err := os.ReadFile("mono-corp.key")
+    if err != nil {
+        log.Fatal(err)
+    }
+    maker, err := auth.NewCorpAuthMaker(privPEM)
+    if err != nil {
+        log.Fatal(err)
+    }
+    cli, err := corporate.New(maker)
+    if err != nil {
+        log.Fatal(err)
+    }
 
     ctx := context.Background()
-    tok, _ := cli.Auth(ctx, "https://yourapp/cb", auth.PermSt, auth.PermPI)
+    tok, err := cli.Auth(ctx, "https://yourapp/cb", auth.PermSt, auth.PermPI)
+    if err != nil {
+        log.Fatal(err)
+    }
     // → redirect the user to tok.AcceptURL,
     //   then poll cli.CheckAuth(ctx, tok.RequestID).
+    fmt.Println("Show the customer this link:", tok.AcceptURL)
 }
 ```
 
@@ -769,15 +784,19 @@ What is covered:
   `installment` clients) do not show the token or key when printed
   either.
 - **Personal and card data.** Types with `LogValue` in `bank`,
-  `business`, `acquiring`, `openbanking`, `installment`, `corporate`
-  and `webhook`: an IBAN keeps its country code and last 4, a card
+  `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
+  `jar` and `webhook`: an IBAN keeps its country code and last 4, a card
   number its first 6 and last 4, a name its first letter; tax and
   company numbers, document numbers, `clientId`, CVV, expiry dates and
-  card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments) is reduced to whether it
-  is set. A webhook event (`webhook.Response`,
+  card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments), and in
+  `jar` also the jar's title, the owner's name and the images, is reduced
+  to whether it is set. A webhook event (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
+- **Addresses.** In the same types a URL keeps its scheme, host and port,
+  one of an app's own scheme only the scheme (`myapp://***`). Where the address itself is
+  a secret, only whether it is set is shown.
 
 What the mask does not do:
 
@@ -787,6 +806,9 @@ What the mask does not do:
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
   and keys so that they do not show there either.
+- `fmt` handles `%p`, and `%w` with a value that is not an error, by
+  itself, without calling `Format`, so the mask does not apply. This is
+  the same for every type of the SDK.
 - Masking covers `fmt` and slog. Tools that read fields through
   reflection and bypass methods (dumpers such as `go-spew`, debuggers)
   see the values as they are.

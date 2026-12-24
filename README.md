@@ -345,6 +345,8 @@ package main
 
 import (
     "context"
+    "fmt"
+    "log"
     "os"
 
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
@@ -352,14 +354,27 @@ import (
 )
 
 func main() {
-    privPEM, _ := os.ReadFile("mono-corp.key")
-    maker, _ := auth.NewCorpAuthMaker(privPEM)
-    cli, _ := corporate.New(maker)
+    privPEM, err := os.ReadFile("mono-corp.key")
+    if err != nil {
+        log.Fatal(err)
+    }
+    maker, err := auth.NewCorpAuthMaker(privPEM)
+    if err != nil {
+        log.Fatal(err)
+    }
+    cli, err := corporate.New(maker)
+    if err != nil {
+        log.Fatal(err)
+    }
 
     ctx := context.Background()
-    tok, _ := cli.Auth(ctx, "https://yourapp/cb", auth.PermSt, auth.PermPI)
+    tok, err := cli.Auth(ctx, "https://yourapp/cb", auth.PermSt, auth.PermPI)
+    if err != nil {
+        log.Fatal(err)
+    }
     // → редіректнути користувача на tok.AcceptURL,
     //    потім поллити cli.CheckAuth(ctx, tok.RequestID).
+    fmt.Println("Покажіть клієнту це посилання:", tok.AcceptURL)
 }
 ```
 
@@ -753,14 +768,18 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
   `installment`) при друку теж не показують токен чи ключ.
 - **Персональні й карткові дані.** Типи з `LogValue` у `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
-  `webhook`: IBAN → країна й останні 4, номер картки → перші 6 і
+  `jar`, `webhook`: IBAN → країна й останні 4, номер картки → перші 6 і
   останні 4, імʼя → перша літера, РНОКПП/ЄДРПОУ, номери документів,
   `clientId`, CVV, термін дії й токени карток → `***`, `sendId` і id
-  квитанцій не показуються, вільний текст (призначення, коментарі) →
-  лише ознака наявності. Подія вебхука (`webhook.Response`,
+  квитанцій не показуються, вільний текст (призначення, коментарі), а в
+  `jar` і назва банки, імʼя власника та зображення → лише ознака
+  наявності. Подія вебхука (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) і відповіді на кшталт
   `bank.ClientInfo` маскуються цілком. Повний перелік — типи з методом
   `LogValue` у godoc.
+- **Адреси.** У тих самих типах від URL лишаються схема, хост і порт,
+  від адреси власної схеми застосунку — лише схема (`myapp://***`). Де адреса сама є
+  секретом, видно тільки, що її задано.
 
 Чого маска не робить:
 
@@ -771,6 +790,8 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - `fmt` не викликає методів у неекспортованих полях. DTO в
   неекспортованому полі вашої структури друкується як є. Токени й
   ключі SDK зберігає так, що їх не видно й там.
+- `%p` і `%w` зі значенням, яке не є помилкою, `fmt` обробляє сам, без
+  `Format`, тож маска не діє. Це стосується всіх типів SDK.
 - Маскування працює для `fmt` і slog. Інструменти, що читають поля
   через reflection в обхід методів (дампери на кшталт `go-spew`,
   налагоджувачі), бачать значення як є.

@@ -44,7 +44,7 @@ func ExampleNewHandler() {
 	}
 
 	http.Handle("/webhook/"+secret, h)
-	_ = http.ListenAndServe(":8080", nil)
+	log.Fatal(http.ListenAndServe(":8080", nil))
 }
 
 func ExampleVerify() {
