@@ -45,11 +45,11 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // UUID v4 per logical attempt — repeating with the same key is safe.
 // An empty key is [ErrIdempotencyKeyRequired].
 //
-// A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
-// as is one without a body: the draft may exist, but nothing here names
-// it. A repeat with the same key is safe but may bring the same answer;
-// if you set ExternalReference, [Client.PaymentStateByReference] finds
-// the payment by it.
+// A 200 without an id, or with one of whitespace only, is an error
+// wrapping [monobank.ErrEmptyResponse], as is one without a body: the
+// draft may exist, but nothing here names it. A repeat with the same key
+// is safe but may bring the same answer; if you set ExternalReference,
+// [Client.PaymentStateByReference] finds the payment by it.
 //
 // The limits of the spec are checked first, and a value outside them is
 // [ErrInvalidRequest] with no request made. Lengths are in
@@ -94,7 +94,7 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.ID == "" {
+	if strings.TrimSpace(out.ID) == "" {
 		return nil, noFieldError("id")
 	}
 
@@ -102,7 +102,7 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 }
 
 // noFieldError reports a 200 whose body lacks the field it names, the one
-// the call is made for. It has its own type because the text of
+// the call is made for, or has only whitespace in it. It has its own type because the text of
 // [monobank.ErrEmptyResponse], which it unwraps to, says that there was no
 // body, and here there may be one.
 type noFieldError string
@@ -180,10 +180,10 @@ func checkLength(field, value string, minLen, maxLen int) error {
 // state implies the result should be looked up in the statement via
 // [Client.Operation]).
 //
-// A 200 without a state is an error wrapping [monobank.ErrEmptyResponse],
-// as is one without a body, and says nothing about the payment. The spec
-// lists no state for "not known yet". An answer without the id is
-// accepted.
+// A 200 without a state, or with one of whitespace only, is an error
+// wrapping [monobank.ErrEmptyResponse], as is one without a body, and says
+// nothing about the payment. The spec lists no state for "not known yet".
+// An answer without the id is accepted.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state
 func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -195,7 +195,7 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.State == "" {
+	if strings.TrimSpace(string(out.State)) == "" {
 		return nil, noFieldError("state")
 	}
 
@@ -223,7 +223,7 @@ func (c *Client) PaymentStateByReference(ctx context.Context, externalReference 
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.State == "" {
+	if strings.TrimSpace(string(out.State)) == "" {
 		return nil, noFieldError("state")
 	}
 

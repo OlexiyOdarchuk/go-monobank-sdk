@@ -172,13 +172,14 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 	recordsWithoutFields := []string{
 		`{}`, `{"store_order_id":""}`, `{"store_order_id":null,"total_sum":null,"reverse_list":null}`,
 		`{"order_id":"BODY-MARK"}`, `{"message":"BODY-MARK","state":"SUCCESS"}`,
+		`{"store_order_id":" "}`, `{"store_order_id":"\t\r\n","iban":" ","source":"  ","total_sum":0}`,
 	}
 	required := map[string][]string{
-		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`},
-		"CreateQRCartWithResponse": {`{}`, `{"id":""}`, `{"id":null}`, `{"order_id":"o"}`},
-		"OrderState":               {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":""}`, `{"order_sub_state":"DONE"}`},
-		"ConfirmOrder":             {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":null}`},
-		"RejectOrder":              {`{}`, `{"order_id":"o"}`, `{"message":"ok"}`},
+		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`, `{"order_id":" "}`},
+		"CreateQRCartWithResponse": {`{}`, `{"id":""}`, `{"id":null}`, `{"order_id":"o"}`, `{"id":"\t "}`},
+		"OrderState":               {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":""}`, `{"order_sub_state":"DONE"}`, `{"state":"\t"}`},
+		"ConfirmOrder":             {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":null}`, `{"state":" "}`},
+		"RejectOrder":              {`{}`, `{"order_id":"o"}`, `{"message":"ok"}`, "{\"state\":\"\u00a0\"}"},
 		"CheckPaid":                {`{}`, `{"fully_paid":null}`, `{"bank_can_return_money_to_card":true}`},
 		"ValidateClient":           {`{}`, `{"found":null}`, `{"message":"ok"}`},
 		"ValidateClientLegacy":     {`{}`, `{"found":null}`, `{"client":{"first_name":"BODY-MARK"}}`},
@@ -189,6 +190,7 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 			`{"orders":[{"order_id":""}]}`, `{"orders":[{"order_id":null}]}`,
 			`{"orders":[{"invoice_number":"BODY-MARK","total_sum":100.5}]}`,
 			`{"orders":[{"order_id":"o"},{"odb_contract_number":"BODY-MARK"}]}`,
+			`{"orders":[{"order_id":" "}]}`, `{"orders":[{"order_id":"o"},{"order_id":"\t","invoice_number":"BODY-MARK"}]}`,
 		},
 	}
 	for _, c := range callsWithResponseBody() {
@@ -260,6 +262,7 @@ func TestOrderDetailsWithAnyFieldAreAccepted(t *testing.T) {
 		`{"reverse_list":[{"sum":500}]}`:    {ReverseList: []installment.Reverse{{Sum: installment.NewMoney(500, 0)}}},
 		`{"maskedCard":"5375 41** **** 1"}`: {MaskedCard: "5375 41** **** 1"},
 		`{"iban":"UA12"}`:                   {IBAN: "UA12"},
+		`{"store_order_id":" s "}`:          {StoreOrderID: " s "},
 	} {
 		t.Run(body, func(t *testing.T) {
 			got, err := clientReturning(t, http.StatusOK, body).OrderData(ctx, "o")
@@ -270,6 +273,27 @@ func TestOrderDetailsWithAnyFieldAreAccepted(t *testing.T) {
 			assert.Equal(t, want, *got)
 		})
 	}
+}
+
+// Whitespace is trimmed only to decide: the value reaches the caller as
+// the bank sent it.
+func TestResponseValuesKeepTheirSpaces(t *testing.T) {
+	ctx := context.Background()
+	order, err := clientReturning(t, http.StatusCreated, `{"order_id":" o "}`).
+		CreateOrder(ctx, minimumsOrder())
+	require.NoError(t, err)
+	assert.Equal(t, " o ", order.OrderID)
+	cart, err := clientReturning(t, http.StatusCreated, `{"id":" o "}`).
+		CreateQRCartWithResponse(ctx, validCart())
+	require.NoError(t, err)
+	assert.Equal(t, " o ", cart.ID)
+	state, err := clientReturning(t, http.StatusOK, `{"state":" SUCCESS "}`).OrderState(ctx, "o")
+	require.NoError(t, err)
+	assert.Equal(t, installment.OrderState(" SUCCESS "), state.State)
+	orders, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":" o "}]}`).DailyReport(ctx, "2026-05-13")
+	require.NoError(t, err)
+	require.Len(t, orders, 1)
+	assert.Equal(t, " o ", orders[0].OrderID)
 }
 
 // An empty list is the report of a day without operations.

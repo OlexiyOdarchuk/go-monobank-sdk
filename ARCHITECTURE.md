@@ -97,7 +97,7 @@ decode. A `business` answer without the `id` of what the call made, or without t
 the payment or salary registry it asks about, is the same error, and an `installment` answer
 without the field the call is made for is `ErrIncompleteResponse`: the specs mark no field of
 these answers as required, but an empty id, an empty state or a `false` nobody sent would
-look like a result. The details of an installment order are refused only when they have no
+look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 
 ## Retries and rate limits

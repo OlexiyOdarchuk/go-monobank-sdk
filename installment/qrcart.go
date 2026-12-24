@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // QRCartIdentifierResponse is the 201 body of POST /api/v1/qr/cart.
@@ -81,7 +82,7 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 	if err := c.doJSON(ctx, "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
-	if out.ID == "" {
+	if strings.TrimSpace(out.ID) == "" {
 		return nil, fmt.Errorf("%w: no id", ErrIncompleteResponse)
 	}
 
