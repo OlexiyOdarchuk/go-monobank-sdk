@@ -563,6 +563,17 @@ func keylessPost(req *http.Request) bool {
 		req.Header.Get("Idempotency-Key") == "" && req.Header.Get("X-Idempotency-Key") == ""
 }
 
+// readOnly reports whether a request with method asks for no change, so
+// that its outcome leaves nothing open.
+func readOnly(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	default:
+		return false
+	}
+}
+
 // attempt sends req once. route is the request URL without the base
 // URL's path prefix.
 func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
@@ -608,6 +619,11 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	start := time.Now()
 	notsent.Reached(p.ctx)
 	resp, rawErr := c.http.Do(send)
+	// Here, where the outcome of each attempt is known: the retry loop
+	// returns only the last one.
+	if !readOnly(req.Method) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
+		notsent.Unsettled(p.ctx)
+	}
 	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)
 	err := redactError(rawErr, req.URL)
