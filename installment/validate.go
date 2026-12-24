@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 )
 
 // validatePhone enforces the minimum shape Mono accepts: a leading
@@ -32,7 +34,11 @@ const (
 	minReturnKopecks  = 100
 	minProductCount   = 1
 	minProductKopecks = 1
+	maxNameCharacters = 500
 )
+
+// nilUUID has the form of a UUID but names no order.
+const nilUUID = "00000000-0000-0000-0000-000000000000"
 
 func checkMinimumSum(field string, sum Money, minKopecks int64) error {
 	if sum.Kopecks < minKopecks {
@@ -42,8 +48,19 @@ func checkMinimumSum(field string, sum Money, minKopecks int64) error {
 	return nil
 }
 
+func isBlank(s string) bool { return strings.TrimSpace(s) == "" }
+
+// checkProducts holds the limits of the Product schema and of the list
+// itself, which the spec states alike for an order and for a QR cart.
 func checkProducts(products []Product) error {
+	if len(products) == 0 {
+		return ErrEmptyProducts
+	}
 	for i := range products {
+		if name := products[i].Name; isBlank(name) || utf8.RuneCountInString(name) > maxNameCharacters {
+			return fmt.Errorf("%w: products[%d].name must have 1 to %d characters, not only whitespace",
+				ErrInvalidProductName, i, maxNameCharacters)
+		}
 		if products[i].Count < minProductCount {
 			return fmt.Errorf("%w: products[%d].count must be at least %d", ErrBelowMinimum, i, minProductCount)
 		}
@@ -53,6 +70,45 @@ func checkProducts(products []Product) error {
 	}
 
 	return nil
+}
+
+// isUUID reports whether s is 8-4-4-4-12 hexadecimal digits, in either
+// case, and not the nil UUID. Other spellings of a UUID (braces, a
+// urn:uuid: prefix, no hyphens) are not what format uuid means.
+func isUUID(s string) bool {
+	if len(s) != len(nilUUID) || s == nilUUID {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+func checkQRCart(in *CreateQRCartRequest) error {
+	switch {
+	case in == nil:
+		return ErrNilRequest
+	case isBlank(in.QRID):
+		return ErrEmptyQRID
+	case !isUUID(in.StoreOrderID):
+		return ErrInvalidStoreOrderID
+	case isBlank(in.ResultCallback):
+		return ErrEmptyResultCallback
+	}
+
+	return checkProducts(in.Products)
 }
 
 // ValidateClientLegacy is the deprecated client validation. It

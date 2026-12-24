@@ -53,18 +53,27 @@ type QRCartIdentifierResponse struct {
 // new cart with a new store_order_id. A client who scanned the code
 // before the cancellation can still complete that purchase.
 //
-// A product with a Count below 1 or a Sum below 0.01 UAH, the minimums
-// in the spec, is [ErrBelowMinimum], and nothing is sent.
+// The following is refused before sending; the nil UUID and
+// whitespace-only text are the SDK's own rule, the rest is what the
+// spec states. The checks run in this order, the products one by one,
+// and a request with several faults gets the error of the first:
+//
+//   - a QRID that is empty or only whitespace: [ErrEmptyQRID];
+//   - a StoreOrderID that is not a UUID written as 8-4-4-4-12
+//     hexadecimal digits with hyphens, in either case, or is the nil
+//     UUID: [ErrInvalidStoreOrderID];
+//   - a ResultCallback that is empty or only whitespace:
+//     [ErrEmptyResultCallback]. The spec gives it no format, so whether
+//     it is a URL is not checked;
+//   - no Products: [ErrEmptyProducts];
+//   - a product whose Name is empty, only whitespace or longer than 500
+//     characters: [ErrInvalidProductName];
+//   - a product with a Count below 1 or a Sum below 0.01 UAH:
+//     [ErrBelowMinimum].
 //
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {
-	if in == nil {
-		return nil, ErrNilRequest
-	}
-	if in.QRID == "" {
-		return nil, ErrEmptyQRID
-	}
-	if err := checkProducts(in.Products); err != nil {
+	if err := checkQRCart(in); err != nil {
 		return nil, err
 	}
 	var out QRCartIdentifierResponse
@@ -83,15 +92,10 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 //
 // Deprecated: use [Client.CreateQRCartWithResponse] — the returned id
 // is the order_id needed for [Client.OrderState] and for matching
-// callbacks, and this method throws it away.
+// callbacks, and this method throws it away. It refuses the same
+// requests before sending.
 func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) error {
-	if in == nil {
-		return ErrNilRequest
-	}
-	if in.QRID == "" {
-		return ErrEmptyQRID
-	}
-	if err := checkProducts(in.Products); err != nil {
+	if err := checkQRCart(in); err != nil {
 		return err
 	}
 	// The body is not decoded, so a 201 the SDK cannot parse still
@@ -107,13 +111,14 @@ func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) erro
 // [Client.ReturnOrder].
 //
 // Errors: 400 (the qr_id does not belong to this store), 401
-// (invalid signature).
+// (invalid signature). A qrID that is empty or only whitespace is
+// [ErrEmptyQRID], and nothing is sent.
 //
 // https://monobank.ua/api-docs/chast/servisy/qr-koshyk/post--api--v1--qr--cart--cancel
 //
 // POST /api/v1/qr/cart/cancel  (200, no body)
 func (c *Client) CancelQRCart(ctx context.Context, qrID string) error {
-	if qrID == "" {
+	if isBlank(qrID) {
 		return ErrEmptyQRID
 	}
 	return c.doJSON(ctx, "/api/v1/qr/cart/cancel",

@@ -113,7 +113,8 @@ func TestProductMinimums(t *testing.T) {
 	products := minimumsProducts()
 	order := minimumsOrder()
 	order.Products = products
-	cart := &installment.CreateQRCartRequest{QRID: "qr-1", StoreOrderID: "s", Products: products}
+	cart := validCart()
+	cart.Products = products
 	methods := []struct {
 		name string
 		in   any

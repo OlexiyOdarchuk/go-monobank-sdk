@@ -28,10 +28,10 @@ func callsWithResponseBody() []responseCall {
 
 	return []responseCall{
 		{"CreateOrder", created, func(c *installment.Client) (any, error) {
-			return c.CreateOrder(ctx, &installment.CreateOrderRequest{TotalSum: installment.NewMoney(2, 0)})
+			return c.CreateOrder(ctx, minimumsOrder())
 		}},
 		{"CreateQRCartWithResponse", created, func(c *installment.Client) (any, error) {
-			return c.CreateQRCartWithResponse(ctx, &installment.CreateQRCartRequest{QRID: "qr-1"})
+			return c.CreateQRCartWithResponse(ctx, validCart())
 		}},
 		{"OrderState", ok, func(c *installment.Client) (any, error) { return c.OrderState(ctx, "o") }},
 		{"ConfirmOrder", ok, func(c *installment.Client) (any, error) { return c.ConfirmOrder(ctx, "o") }},
