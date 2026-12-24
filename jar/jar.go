@@ -307,9 +307,9 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 type Option func(*Client)
 
 // WithHTTPClient installs a custom *http.Client (default is an
-// *http.Client with a 15-second timeout, which applies to each attempt of a
-// retried call). A nil client is ignored, as
-// in [monobank.WithHTTPClient]. The client keeps a copy of h with
+// *http.Client with a 15-second timeout, which applies to each attempt
+// of a retried call). A nil client is ignored, as in
+// [monobank.WithHTTPClient]. The client keeps a copy of h with
 // CheckRedirect replaced, and leaves h unchanged: the jar endpoints do
 // not redirect, so the client does not follow redirects, and a 3xx
 // answer is returned as an [*APIError].
