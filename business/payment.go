@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 // ErrInvalidRequest is returned before any request is made when a field is
@@ -42,6 +44,11 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // [Client.PaymentState]. idempotencyKey is required: use a new
 // UUID v4 per logical attempt — repeating with the same key is safe.
 // An empty key is [ErrIdempotencyKeyRequired].
+//
+// A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
+// as is one without a body: the draft may exist, but nothing here names
+// it. Repeat the call with the same key, or look the payment up with
+// [Client.PaymentStateByReference] if you set ExternalReference.
 //
 // The limits of the spec are checked first, and a value outside them is
 // [ErrInvalidRequest] with no request made. Lengths are in
@@ -86,8 +93,21 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if out.ID == "" {
+		return nil, noIDError{}
+	}
+
 	return &out, nil
 }
+
+// noIDError reports an accepted request whose answer has no id. It has its
+// own type because the text of [monobank.ErrEmptyResponse], which it
+// unwraps to, says that there was no body, and here there may be one.
+type noIDError struct{}
+
+func (noIDError) Error() string { return "business: the response has no id" }
+
+func (noIDError) Unwrap() error { return monobank.ErrEmptyResponse }
 
 // Limits of the CreatePaymentRequest schema, and of the idempotency-key header
 // of the prepare operation (minLength 3, maxLength 256).

@@ -16,7 +16,8 @@ import (
 var ErrBatchSize = errors.New("business: salary batch size out of range")
 
 // ErrEmptyRegistryReference is returned by
-// [Client.FinalizeSalaryRegistry] when registryReference is empty.
+// [Client.SubmitSalaryRegistryBatch] and [Client.FinalizeSalaryRegistry]
+// when registryReference is empty. No request was sent.
 var ErrEmptyRegistryReference = errors.New("business: registry reference is required")
 
 // Limits of the amount of a registry recipient: schemas
@@ -57,6 +58,10 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // recipient by its position in the list, counting from 1, never the
 // amount. The spec sets no limit on the number of recipients of this
 // version.
+//
+// A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
+// as is one without a body: the registry may exist, but nothing here
+// names it. Repeat the call with the same key.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-registries
 func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string,
 	in *CreateSalaryRegistryRequest) (*SalaryRegistryCreated, error) {
@@ -88,6 +93,10 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if out.ID == "" {
+		return nil, noIDError{}
+	}
+
 	return &out, nil
 }
 
@@ -156,10 +165,15 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // After the key, a batch without recipients, or with more than
 // [MaxSalaryBatchRecipients], is [ErrBatchSize]. After that, the amount
 // of each recipient must be 1 to 10000000000 minor units, as the spec
-// says; a recipient outside it is [ErrInvalidRequest]. All of them are
-// checked before any request is made. The amount error names the
-// recipient by its position in the batch, counting from 1, never the
-// amount.
+// says; a recipient outside it is [ErrInvalidRequest]. Last, an empty
+// RegistryReference is [ErrEmptyRegistryReference]: the spec requires
+// one. All of them are checked before any request is made. The amount
+// error names the recipient by its position in the batch, counting from
+// 1, never the amount.
+//
+// A 200 without an id is an error wrapping [monobank.ErrEmptyResponse],
+// as is one without a body: the batch may have been accepted. Repeat
+// the call with the same key.
 // https://corp-api.monobank.ua/docs/#operation/submit-salary-registry-batch
 func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey string,
 	in *SubmitSalaryRegistryBatchRequest) (*SalaryRegistryBatchAccepted, error) {
@@ -180,6 +194,9 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if err := checkSalaryAmounts(in.Recipients); err != nil {
 		return nil, err
 	}
+	if in.RegistryReference == "" {
+		return nil, ErrEmptyRegistryReference
+	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
@@ -195,6 +212,10 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if out.ID == "" {
+		return nil, noIDError{}
+	}
+
 	return &out, nil
 }
 

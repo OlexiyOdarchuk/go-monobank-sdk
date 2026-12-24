@@ -106,7 +106,7 @@ func TestBusiness_errorPaths(t *testing.T) {
 	})
 	t.Run("SubmitSalaryRegistryBatch", func(t *testing.T) {
 		_, err := newErrorClient(t).SubmitSalaryRegistryBatch(ctx, idKey,
-			&SubmitSalaryRegistryBatchRequest{Recipients: SalaryRecipients{{Amount: 1}}})
+			&SubmitSalaryRegistryBatchRequest{RegistryReference: "ref-1", Recipients: SalaryRecipients{{Amount: 1}}})
 		assertAPIError(t, err)
 	})
 	t.Run("FinalizeSalaryRegistry", func(t *testing.T) {
