@@ -364,7 +364,8 @@
     `ErrInvalidPhone`, як у `ValidateClient`;
   - `Invoice` — непорожній `Number`, справжня дата `Date` у формі `YYYY-MM-DD`, `Source`
     `SourceInternet` або `SourceStore`, `PointID` до 50 символів (порожній не надсилається):
-    `ErrInvalidInvoice`;
+    `ErrInvalidInvoice`. `SourceCheckout` і `SourceMarketplace` бувають лише у відповідях
+    банку, тож у запиті відхиляються;
   - `AvailablePrograms` — рівно один елемент, у ньому хоча б одна кількість платежів, кожна
     від 3 до 25: `ErrInvalidPrograms`. Кілька варіантів записуйте в одному елементі:
     `[]Program{{AvailablePartsCount: []int{3, 6, 10}}}`;

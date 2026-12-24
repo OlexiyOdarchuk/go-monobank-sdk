@@ -247,8 +247,10 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrInvalidPrograms`), and `edrpou_code` has only digits (`ErrInvalidEDRPOUCode`). Fields
   without a stated limit (`seller_phone`, `nds`, `ext_initial_sum`, `result_callback`) are
   left to the bank.
-  Refusing the nil UUID and text of whitespace only is the SDK's own rule. The checks run in
-  a fixed order, which the godoc states, and the first fault gives the error.
+  Refusing the nil UUID and text of whitespace only in the fields of a QR cart, and a product
+  name of whitespace only, is the SDK's own rule; the other texts of an order may be
+  whitespace only. The checks run in a fixed order, which the godoc states, and the first
+  fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
   (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and
   `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more than 10
