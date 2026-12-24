@@ -66,16 +66,22 @@ var ErrEmptyDate = errors.New("installment: date is empty")
 // [Client.CreateOrder], is empty.
 var ErrEmptyPhone = errors.New("installment: phone is empty")
 
-// ErrInvalidPhone is returned when a phone does not look like a
-// monobank-acceptable number (must start with + and contain only
-// digits afterwards).
-var ErrInvalidPhone = errors.New("installment: phone must start with + and contain only digits")
+// ErrInvalidPhone is returned when a phone argument, or ClientPhone or
+// AdditionalParams.SellerPhone in [Client.CreateOrder], is not + and 1 to
+// 15 digits. Nothing is sent. The spec asks for the international format
+// of ClientPhone and, for SellerPhone, gives only an example of that form.
+// Two rules are the SDK's own: SellerPhone has to have the same form, and
+// a phone has at most 15 digits, the maximum of an international number
+// (ITU-T E.164).
+var ErrInvalidPhone = errors.New("installment: phone must be + and 1 to 15 digits")
 
 // ErrBelowMinimum is returned by [Client.CreateOrder],
 // [Client.ReturnOrder], [Client.CreateQRCartWithResponse] and
 // [Client.CreateQRCart] when an amount or an item count is below the
-// minimum of the published spec. Nothing is sent. The error text names
-// the field and its minimum, never its value.
+// minimum of the published spec. For NDS and ExtInitialSum of an order,
+// to which the spec gives no minimum, it is 0, the SDK's own rule. Nothing
+// is sent. The error text names the field and its minimum, never its
+// value.
 var ErrBelowMinimum = errors.New("installment: value is below the minimum")
 
 // ErrEmptyQRID is returned when a QR-code identifier argument is
@@ -88,18 +94,19 @@ var ErrEmptyQRID = errors.New("installment: QR ID is empty")
 // StoreOrderID is not what the published spec asks for. Nothing is
 // sent, and the error text does not repeat the value.
 //
-// For an order it has 1 to 64 characters (not bytes) and is free-form
-// otherwise. For a QR cart it is a UUID written as 8-4-4-4-12
-// hexadecimal digits with hyphens, in either case, and not the nil UUID
-// (all zeros): generate a new one per cart and keep your own order
-// number next to it.
+// For an order it has 1 to 64 characters (not bytes), not only
+// whitespace, which is the SDK's own rule, and is free-form otherwise.
+// For a QR cart it is a UUID written as 8-4-4-4-12 hexadecimal digits with
+// hyphens, in either case, and not the nil UUID (all zeros): generate a
+// new one per cart and keep your own order number next to it.
 var ErrInvalidStoreOrderID = errors.New("installment: invalid store_order_id")
 
 // ErrInvalidInvoice is returned by [Client.CreateOrder] when a field of
 // the invoice is not what the published spec asks for: Number is empty,
 // Date is not a date in the form YYYY-MM-DD, Source is not
 // [SourceInternet] or [SourceStore], or PointID is longer than 50
-// characters (not bytes). Nothing is sent. The error text names the
+// characters (not bytes). A Number or a PointID of whitespace only is
+// refused too, the SDK's own rule. Nothing is sent. The error text names the
 // field, never its value.
 var ErrInvalidInvoice = errors.New("installment: invalid invoice")
 

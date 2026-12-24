@@ -33,8 +33,8 @@ import (
 )
 
 // sanitizeLogValue strips the line breaks out of anything that came
-// back from the bank before it reaches the log. Without it a value
-// carrying a newline could forge a log entry of its own.
+// back from the bank before it reaches the log, so that the text stays on
+// one line and readable in logs.
 func sanitizeLogValue(s string) string {
 	s = strings.ReplaceAll(s, "\n", "")
 	s = strings.ReplaceAll(s, "\r", "")

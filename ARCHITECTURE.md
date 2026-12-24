@@ -26,6 +26,7 @@ webhook                personal webhooks                                     ban
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
 undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
+internal/banktext      escapes and cuts the bank's text for the errors      -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
@@ -218,8 +219,16 @@ wait between their own requests, because the bank allows one statement call a mi
   cut to 512 characters as in monobank-rs; the sentinels go by the status alone, so a code
   `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`;
   `errText` is not copied to `ErrorDescription`, so `Error()` shows that body with both.
+  What the bank sent is escaped in the text of the error (`internal/banktext`, the set and
+  the form of monobank-rs), so that the text stays on one line and readable in logs; a
+  description is cut there to 512 characters and a body to 256 bytes. The fields are not
+  escaped, and the text fields and `Body` are not cut to these limits. `acquiring.APIError`
+  and `jar.APIError` do the same with their code and text.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
-  have their own `APIError` types. `openbanking.Messages` returns the entries of the body's
+  have their own `APIError` types. The codes of `acquiring` and `jar` have the same limit of
+  512 characters. In both a rate limit (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
+  is any 429 or `TMR` at any status: `TMR` is documented only under 429, but the jar endpoints
+  send it with a 200 too. `openbanking.Messages` returns the entries of the body's
   `apiClientMessages` or, when none of them is an object, of `tppMessages`, the name the
   Berlin Group standard gives the list; the spec states only the first.
 - A request that is refused before it is built returns a sentinel of the package that
@@ -246,16 +255,18 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrInvalidProductName`), the minimums of `count` and `sum` (`ErrBelowMinimum`) and the
   int32 of `count` (`ErrInvalidProductCount`). An order is checked against its schemas too:
   `store_order_id` is free-form with 1 to 64 characters (`ErrInvalidStoreOrderID`),
-  `client_phone` is `+` and digits, `total_sum` is at least 1 UAH, the invoice has a number,
+  `client_phone` is `+` and 1 to 15 digits, `total_sum` is at least 1 UAH, the invoice has a number,
   a real `YYYY-MM-DD` date, one of the two sources and a `point_id` of at most 50 characters
   (`ErrInvalidInvoice`), `available_programs` has one item with parts from 3 to 25
-  (`ErrInvalidPrograms`), and `edrpou_code` has only digits (`ErrInvalidEDRPOUCode`). Fields
-  without a stated limit (`seller_phone`, `nds`, `ext_initial_sum`, `result_callback`) are
-  left to the bank.
-  Refusing the nil UUID and text of whitespace only in the fields of a QR cart, and a product
-  name of whitespace only, is the SDK's own rule; the other texts of an order may be
-  whitespace only. The checks run in a fixed order, which the godoc states, and the first
-  fault gives the error.
+  (`ErrInvalidPrograms`), and `edrpou_code` has only digits (`ErrInvalidEDRPOUCode`).
+  Some rules are the SDK's own, for values that cannot be right, and the godoc says so:
+  refusing the nil UUID of a QR cart; text of whitespace only in the fields of a QR cart, a
+  product name, and the `store_order_id`, invoice number and `point_id` of an order; a phone
+  of more than 15 digits (ITU-T E.164), in the client checks too; a `seller_phone` that is not
+  of the form of `client_phone` (`ErrInvalidPhone`); a negative `nds` or `ext_initial_sum`
+  of an order (`ErrBelowMinimum`). The other fields without a stated limit
+  (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
+  run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
   (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and
   `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more than 10
@@ -268,7 +279,8 @@ wait between their own requests, because the bank allows one statement call a mi
   The errors of these checks never hold a value. The older ones of `acquiring` do:
   `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused value, and the basket
   errors the item's name and numbers.
-- `openbanking` checks what the spec states about a request before sending and returns
+- `openbanking` checks what the spec states about a request before sending, plus a few rules of
+  its own for values that cannot make a useful request, and returns
   `openbanking.ErrInvalidRequest`. In a payment: the amount pattern as written, with no
   trimming of zeros, and an amount above zero, as the pattern is shared with balances; the
   creditor's name (1 to 140 characters), id type and the id's form for that type; at most one
@@ -281,9 +293,13 @@ wait between their own requests, because the bank allows one statement call a mi
   types, the SCA preference, `paymentProduct` and `bookingStatus`. The fields of a
   test-certificate application are set and within their lengths. The patterns are read as the
   whole value, lengths are in characters, and an enum is closed only for what is sent: an
-  unknown value in an answer still decodes. What the spec does not limit goes to the bank:
-  an account without an IBAN, a consent without accounts, an empty `rights` that is not nil,
-  text of whitespace only, `frequencyPerDay`.
+  unknown value in an answer still decodes. The SDK's own rules, called so in the godoc: a text
+  of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
+  `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
+  least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
+  of a consent without an IBAN, a consent without accounts. The checks run in the order of the
+  body's fields, then the redirect address and the PSU. A PSU id without its type goes out
+  with `IBAN`, the only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
   the rules look at the text and not at what `url.Parse` makes of it, in the order of the
   Rust SDK, and the error names the first one broken: ASCII; no whitespace or control

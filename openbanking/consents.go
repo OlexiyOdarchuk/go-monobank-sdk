@@ -26,7 +26,7 @@ type CreateConsentRequest struct {
 	// ValidTo is the last day the consent may be used.
 	ValidTo Date `json:"validTo"`
 	// FrequencyPerDay is the number of account-information calls per
-	// day the TPP commits to. The spec does not say how the bank
+	// day the TPP commits to, at least 1. The spec does not say how the bank
 	// reacts once the budget is spent — see the package doc.
 	FrequencyPerDay int `json:"frequencyPerDay"`
 }
@@ -97,21 +97,27 @@ type ConsentStatusResponse struct {
 // PSU.ID/IDType for a natural person or sole proprietor, and through
 // PSU.CorporateID/CorporateIDType for a legal entity.
 //
-// Refused with [ErrInvalidRequest], nothing sent:
+// Refused with [ErrInvalidRequest], nothing sent, in the order of the
+// fields of the body, then the redirect address and the PSU:
 //   - an account currency that is neither empty nor three capital letters,
 //     and an IBAN that is not empty and does not match
 //     [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, so one with spaces too;
-//   - Rights that are nil or have a value other than the [AccessRight]
-//     constants;
+//   - Rights without an element or with a value other than the
+//     [AccessRight] constants;
 //   - a ConsentType other than [ConsentDetailed] and a ValidTo that is not
 //     set;
+//   - a FrequencyPerDay below 1;
 //   - an [InitiationOptions.TPPRedirectURI] that is not an absolute URI, and
 //     a [PSU] with an address that is not IPv4 or an identifier that is not
 //     an IBAN.
 //
-// What the spec does not limit is left to the bank: an Access without
-// accounts, an account without an IBAN, an empty Rights that is not nil,
-// and FrequencyPerDay.
+// Two of these are the SDK's own rules, for fields the spec requires and
+// gives no minimum. A FrequencyPerDay of 0 is a field that was forgotten.
+// Rights that are nil would go out as null and Rights that are empty as [];
+// both ask for no access, so they get the same error.
+//
+// What else the spec does not limit is left to the bank: an Access without
+// accounts and an account without an IBAN.
 func (c *Client) CreateConsent(
 	ctx context.Context, in *CreateConsentRequest, opts InitiationOptions,
 ) (*CreateConsentResponse, error) {

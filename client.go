@@ -14,9 +14,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
@@ -89,13 +91,23 @@ type HTTPDoer interface {
 // string often ends up in logs. The URL field keeps the request URL as
 // sent, path values and query included.
 //
+// What the bank sent is printed so that the text stays on one line and
+// readable in logs: control characters, the line and paragraph separators
+// U+2028 and U+2029 and characters that are not drawn (zero-width ones,
+// bidirectional controls) are written as \n, \r, \t or \u{202e}, a
+// backslash as \\, and bytes that are not UTF-8 as U+FFFD; other text,
+// Ukrainian included, is printed as it is. A description is cut to its
+// first 512 characters, a body to its first 256 bytes, with an ellipsis.
+// The escapes are those of monobank-rs. The fields are not escaped, and
+// ErrorDescription and Body are not cut to these limits.
+//
 // If the response body is JSON of the shape {"errorDescription": "..."}
 // (the Mono error format for the personal, corporate and business
 // APIs), the [APIError.ErrorDescription] field holds the parsed message;
 // otherwise it is empty. [APIError.ErrorCode] holds the code where the
 // API sends one: corp-api as errorCode, acquiring and a webhook relay as
 // errCode, in a body {"errCode", "errText"}. The errText is not copied to
-// ErrorDescription, so [APIError.Error] shows such a body as it is, with
+// ErrorDescription, so [APIError.Error] shows such a body itself, with
 // the code and the text; the acquiring package parses it into its own
 // APIError. The original bytes remain in [APIError.Body].
 type APIError struct {
@@ -147,16 +159,16 @@ type APIError struct {
 // read.
 const maxErrorBodySize = 64 << 10
 
-// maxErrorCodeCharacters bounds [APIError.ErrorCode], which goes into
-// logs and comparisons. It is the limit of monobank-rs.
-const maxErrorCodeCharacters = 512
+// maxErrorCodeCharacters bounds [APIError.ErrorCode]; acquiring and jar
+// have the same limit.
+const maxErrorCodeCharacters = banktext.MaxCodeCharacters
 
 func (e *APIError) Error() string {
-	// ErrorCode is left out. If it is ever added, its control characters
-	// have to be escaped here, as monobank-rs does.
-	detail := e.ErrorDescription
+	// ErrorCode is left out. If it is ever added, it has to be escaped
+	// here like the rest.
+	detail := banktext.Line(e.ErrorDescription)
 	if detail == "" {
-		detail = truncate(e.Body, 256)
+		detail = banktext.Escape(truncate(e.Body, 256))
 	}
 	return fmt.Sprintf("%s %s: HTTP %d (expected %v): %s",
 		e.Method, templateURLString(e.URL), e.StatusCode, e.ExpectedStatusCodes, detail)
@@ -219,27 +231,26 @@ func parseErrorBody(body []byte) errorBody {
 
 	return errorBody{
 		ErrorDescription: wire.ErrorDescription,
-		ErrorCode:        firstCharacters(string(cmp.Or(wire.ErrorCode, wire.ErrCode)), maxErrorCodeCharacters),
+		ErrorCode:        banktext.First(string(cmp.Or(wire.ErrorCode, wire.ErrCode)), maxErrorCodeCharacters),
 	}
-}
-
-// firstCharacters returns the first n characters of s, or s if it has no
-// more than that.
-func firstCharacters(s string, n int) string {
-	for i := range s {
-		if n == 0 {
-			return s[:i]
-		}
-		n--
-	}
-
-	return s
 }
 
 func truncate(b []byte, n int) string {
 	if len(b) <= n {
 		return string(b)
 	}
+	// A character that the cut would split is left out whole.
+	for i := n - 1; i >= 0 && i > n-utf8.UTFMax; i-- {
+		if !utf8.RuneStart(b[i]) {
+			continue
+		}
+		if _, size := utf8.DecodeRune(b[i:]); i+size > n {
+			n = i
+		}
+
+		break
+	}
+
 	return string(b[:n]) + "…"
 }
 

@@ -13,7 +13,8 @@ import (
 
 // ErrInvalidRequest is wrapped in the error of a call whose header, path
 // or query parameter, or body field does not have the form or a value the
-// spec gives it. Nothing is sent. The text names the field and the rule,
+// spec gives it, or breaks a rule that the method's doc calls the SDK's
+// own. Nothing is sent. The text names the field and the rule,
 // never the value. Each method lists what it checks. Beyond that, every
 // method checks its [PaymentProduct], if it takes one, and its
 // X-Request-ID, see [ContextWithRequestID] and [RequestIDAuth].
@@ -61,6 +62,11 @@ func (in *CreatePaymentRequest) check() error {
 	if strings.HasPrefix(in.InstructedAmount.Value, "-") || !strings.ContainsAny(in.InstructedAmount.Value, "123456789") {
 		return fmt.Errorf("%w: instructedAmount.amount must be more than zero", ErrInvalidRequest)
 	}
+	// The spec requires no field of an account, but a creditorAccount without
+	// an IBAN names nobody to pay.
+	if in.CreditorAccount.IBAN == "" {
+		return refuse("creditorAccount.iban", "must be set")
+	}
 	if err := checkAccount("creditorAccount", in.CreditorAccount.IBAN, in.CreditorAccount.Currency); err != nil {
 		return err
 	}
@@ -93,7 +99,10 @@ func (c Creditor) check() error {
 	case CreditorOther:
 		ok, form = foreignPattern.MatchString(c.CreditorID), "2 capital Latin letters and 6 digits"
 	case CreditorUnknown, CreditorTransit, CreditorNotApplicable:
-		ok, form = c.CreditorID != "", "not empty"
+		if isBlank(c.CreditorID) {
+			return refuse("creditor.creditorId", "must not be blank for "+string(c.CreditorIDType))
+		}
+		ok = true
 	default:
 		return refuse("creditor.creditorIdType", "must be RNRCT, PSPT, OT, UNKN, USRC, TRAN or NA")
 	}
@@ -106,21 +115,23 @@ func (c Creditor) check() error {
 
 func onlyZeros(s string) bool { return strings.Trim(s, "0") == "" }
 
-// checkRemittance accepts no purpose, which is not sent, or exactly one.
+// checkRemittance accepts no purpose, which is not sent, or exactly one. A
+// blank one is refused: leaving the field unset says the same.
 func checkRemittance(lines []string) error {
 	const field = "remittanceInformationUnstructured"
 	if len(lines) > 1 {
 		return refuse(field, "must have exactly one element")
 	}
-	if len(lines) == 1 && utf8.RuneCountInString(lines[0]) > 420 {
-		return refuse(field, "must be at most 420 characters")
+	if len(lines) == 1 {
+		return checkText(field, lines[0], 420)
 	}
 
 	return nil
 }
 
 // check refuses a body with a field that does not have the form of the
-// spec, in the order of the fields. frequencyPerDay has no limits there.
+// spec, in the order of the fields. The spec gives frequencyPerDay no
+// minimum, but 0 is what a forgotten field holds.
 func (in *CreateConsentRequest) check() error {
 	for _, group := range []struct {
 		name string
@@ -148,16 +159,20 @@ func (in *CreateConsentRequest) check() error {
 	if in.ValidTo.IsZero() {
 		return refuse("validTo", "must be set")
 	}
+	if in.FrequencyPerDay < 1 {
+		return refuse("frequencyPerDay", "must be at least 1")
+	}
 
 	return nil
 }
 
-// checkRights refuses a nil list, which would go out as null, and a value
-// that the spec does not list. The spec gives the list no minimum of
-// elements, so an empty one is sent.
+// checkRights refuses a list without elements and a value that the spec
+// does not list. The spec requires the list and gives it no minimum of
+// elements. A nil one would go out as null, an empty one as [], and both
+// ask for no access, so they get the same error.
 func checkRights(field string, rights []AccessRight) error {
-	if rights == nil {
-		return refuse(field, "must be set")
+	if len(rights) == 0 {
+		return refuse(field, "must have at least one element")
 	}
 	for i, right := range rights {
 		switch right {
@@ -170,7 +185,7 @@ func checkRights(field string, rights []AccessRight) error {
 	return nil
 }
 
-// check refuses an application with a field that is empty or longer than
+// check refuses an application with a field that is blank or longer than
 // the spec allows. csrPem has no limit there.
 func (in *CertificateRequest) check() error {
 	for _, f := range []struct {
@@ -188,18 +203,22 @@ func (in *CertificateRequest) check() error {
 			return err
 		}
 	}
-	if in.CSRPEM == "" {
-		return refuse("csrPem", "must not be empty")
+	if isBlank(in.CSRPEM) {
+		return refuse("csrPem", "must not be blank")
 	}
 
 	return nil
 }
 
-// checkText refuses a required text that is empty or longer than most. The
-// spec's maxLength counts characters, not bytes.
+// isBlank reports whether s is empty or whitespace only. The spec does not
+// speak of whitespace; the SDK takes such a text for an empty one.
+func isBlank(s string) bool { return strings.TrimSpace(s) == "" }
+
+// checkText refuses a text that is blank or longer than most. The spec's
+// maxLength counts characters, not bytes.
 func checkText(field, value string, most int) error {
-	if value == "" {
-		return refuse(field, "must not be empty")
+	if isBlank(value) {
+		return refuse(field, "must not be blank")
 	}
 	if utf8.RuneCountInString(value) > most {
 		return refuse(field, "must be at most "+strconv.Itoa(most)+" characters")
@@ -218,7 +237,7 @@ func checkAccount(field, iban, currency string) error {
 }
 
 // checkIBAN accepts an empty IBAN too: the spec requires it nowhere, and
-// an empty one is not sent.
+// an empty one is not sent. The payee's is required before this check.
 func checkIBAN(field, iban string) error {
 	if iban == "" || ibanPattern.MatchString(iban) {
 		return nil
@@ -341,7 +360,7 @@ func validPort(port string) bool {
 }
 
 // check returns the options as they are sent, with the address of the PSU
-// as [psuIPv4] gives it.
+// as [psuIPv4] gives it and the types of its ids.
 func (o InitiationOptions) check() (InitiationOptions, error) {
 	if err := checkRedirectURI(o.TPPRedirectURI); err != nil {
 		return o, err
@@ -351,8 +370,18 @@ func (o InitiationOptions) check() (InitiationOptions, error) {
 		return o, err
 	}
 	o.PSU.IPAddress = psuIP
+	if err := o.PSU.checkIDs(); err != nil {
+		return o, err
+	}
+	// The type has one value in the spec, so an id without it is still clear.
+	if o.PSU.ID != "" {
+		o.PSU.IDType = PSUIDTypeIBAN
+	}
+	if o.PSU.CorporateID != "" {
+		o.PSU.CorporateIDType = PSUIDTypeIBAN
+	}
 
-	return o, o.PSU.checkIDs()
+	return o, nil
 }
 
 // checkIDs refuses an identifier that is not an IBAN, the only type the

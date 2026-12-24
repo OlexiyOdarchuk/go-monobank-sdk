@@ -89,8 +89,10 @@ type CertificateStatusResponse struct {
 // The endpoint is rate limited: HTTP 429 (errors.Is against
 // [monobank.ErrTooManyRequests]) means back off, not retry.
 //
-// A field that is empty or longer than its limit in [CertificateRequest],
-// counted in characters, is [ErrInvalidRequest], nothing sent.
+// A field that is blank or longer than its limit in [CertificateRequest],
+// counted in characters, is [ErrInvalidRequest], nothing sent; the first
+// such field is named. Blank is empty or whitespace only. That whitespace
+// counts as empty is the SDK's own rule.
 //
 // Per the spec the issued test certificate carries the PSD2 roles
 // PSP_AI and PSP_PI, is valid for two years, and works against

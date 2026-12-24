@@ -34,8 +34,42 @@ import (
 //	Product.count           format int32
 //	FinancialCompanyMerchantInfo.edrpou_code
 //	                        optional, pattern \d+, "digits only"
+//	CreateAdditionalParams
+//	  .seller_phone, .nds, .ext_initial_sum
+//	                        optional, no limit
 //
 // An empty optional field is left out of the request.
+//
+// The SDK's own rules, which the spec does not state: store_order_id,
+// invoice.number and point_id are not whitespace only; a phone has at most
+// 15 digits, the maximum of an international number (ITU-T E.164);
+// seller_phone has the form of client_phone; nds and ext_initial_sum are
+// not negative.
+
+// whiteSpace is every character with the White_Space property of Unicode,
+// from PropList.txt.
+const whiteSpace = "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006" +
+	"\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+// blanksAnd returns values and texts of whitespace only.
+func blanksAnd(values ...string) []string {
+	values = append(values, "   ", whiteSpace)
+	for _, r := range whiteSpace {
+		values = append(values, string(r))
+	}
+
+	return values
+}
+
+// badPhones are not + and 1 to 15 digits.
+var badPhones = []string{
+	"+", "380501234567", "0501234567", "+38 050 123 45 67", "+38(050)1234567", " +380501234567",
+	"+380501234567 ", "++380501234567", "+38050123456a", "+３80501234567", "00380501234567", " ",
+	"+1234567890123456", "+0000000000000000", "+" + strings.Repeat("1", 100), "1234567890123456",
+}
+
+// goodPhones include the shortest and the longest.
+var goodPhones = []string{"+380501234567", "+380501234568", "+1", "+123456789012345"}
 
 type order = installment.CreateOrderRequest
 
@@ -57,12 +91,12 @@ func TestCreateOrder_limits(t *testing.T) {
 			field: "store_order_id", want: installment.ErrInvalidStoreOrderID,
 			set: func(in *order, v string) { in.StoreOrderID = v },
 			accepted: []string{
-				"1", "ORD-2024-001234", testUUID, nilUUID, " ", " a ",
+				"1", "ORD-2024-001234", testUUID, nilUUID, " a ", "\u00a0a", "a\n",
 				strings.Repeat("a", 64),
 				strings.Repeat("ї", 64), // 128 bytes
 				strings.Repeat("🐈", 64), // 256 bytes
 			},
-			refused: []string{"", strings.Repeat("a", 65), strings.Repeat("ї", 65), " " + strings.Repeat("a", 64)},
+			refused: blanksAnd("", strings.Repeat("a", 65), strings.Repeat("ї", 65), " "+strings.Repeat("a", 64)),
 		},
 		{
 			field: "client_phone", want: installment.ErrEmptyPhone,
@@ -71,19 +105,23 @@ func TestCreateOrder_limits(t *testing.T) {
 		},
 		{
 			field: "client_phone", want: installment.ErrInvalidPhone,
-			set: func(in *order, v string) { in.ClientPhone = v },
-			// The spec states no length.
-			accepted: []string{"+380501234567", "+1", "+1234567890123456"},
-			refused: []string{
-				"+", "380501234567", "0501234567", "+38 050 123 45 67", "+38(050)1234567", " +380501234567",
-				"+380501234567 ", "++380501234567", "+38050123456a", "+３80501234567", "00380501234567",
+			set:      func(in *order, v string) { in.ClientPhone = v },
+			accepted: goodPhones,
+			refused:  badPhones,
+		},
+		{
+			field: "additional_params.seller_phone", want: installment.ErrInvalidPhone,
+			set: func(in *order, v string) {
+				in.AdditionalParams = &installment.CreateAdditionalParams{SellerPhone: v}
 			},
+			accepted: append([]string{""}, goodPhones...),
+			refused:  badPhones,
 		},
 		{
 			field: "invoice.number", want: installment.ErrInvalidInvoice,
 			set:      func(in *order, v string) { in.Invoice.Number = v },
-			accepted: []string{"1", " ", "INV-2024-001234", strings.Repeat("a", 1000)},
-			refused:  []string{""},
+			accepted: []string{"1", " a ", "INV-2024-001234", strings.Repeat("a", 1000)},
+			refused:  blanksAnd(""),
 		},
 		{
 			field: "invoice.date", want: installment.ErrInvalidInvoice,
@@ -104,8 +142,8 @@ func TestCreateOrder_limits(t *testing.T) {
 		{
 			field: "invoice.point_id", want: installment.ErrInvalidInvoice,
 			set:      func(in *order, v string) { in.Invoice.PointID = v },
-			accepted: []string{"", "1", " ", "STORE-001", strings.Repeat("a", 50), strings.Repeat("ї", 50)},
-			refused:  []string{strings.Repeat("a", 51), strings.Repeat("ї", 51)},
+			accepted: []string{"", "1", " a ", "STORE-001", strings.Repeat("a", 50), strings.Repeat("ї", 50)},
+			refused:  blanksAnd(strings.Repeat("a", 51), strings.Repeat("ї", 51)),
 		},
 		{
 			field: "financial_company_merchant_info.edrpou_code", want: installment.ErrInvalidEDRPOUCode,
@@ -132,6 +170,61 @@ func TestCreateOrder_limits(t *testing.T) {
 				assert.Empty(t, sent, "a refused request is not sent")
 			}
 		})
+	}
+}
+
+// The spec gives nds and ext_initial_sum no minimum; the SDK sends 0 and
+// refuses what is below it.
+func TestCreateOrder_additionalAmounts(t *testing.T) {
+	fields := map[string]func(*installment.CreateAdditionalParams, *installment.Money){
+		"additional_params.nds":             func(p *installment.CreateAdditionalParams, m *installment.Money) { p.NDS = m },
+		"additional_params.ext_initial_sum": func(p *installment.CreateAdditionalParams, m *installment.Money) { p.ExtInitialSum = m },
+	}
+	for field, set := range fields {
+		request := func(kopecks int64) *order {
+			amount := installment.MoneyFromKopecks(kopecks)
+			in := minimumsOrder()
+			in.AdditionalParams = &installment.CreateAdditionalParams{}
+			set(in.AdditionalParams, &amount)
+
+			return in
+		}
+		// 416.67 and 500 are the examples of the spec.
+		for _, kopecks := range []int64{0, 1, 41667, 50000, math.MaxInt64} {
+			in := request(kopecks)
+			assertSentUnchanged(t, in, createOrder(t, in))
+		}
+		for _, kopecks := range []int64{-1, -100, math.MinInt64} {
+			sent, err := send(t, createOrder(t, request(kopecks)))
+			require.ErrorIs(t, err, installment.ErrBelowMinimum, "%s %d", field, kopecks)
+			assert.EqualError(t, err, installment.ErrBelowMinimum.Error()+": "+field+" must be at least 0.00 UAH")
+			assert.Empty(t, sent, "a refused request is not sent")
+		}
+	}
+	in := minimumsOrder()
+	in.AdditionalParams = &installment.CreateAdditionalParams{}
+	assertSentUnchanged(t, in, createOrder(t, in))
+}
+
+// The phone of the client checks has the same form as the one of an order.
+func TestValidateClient_phoneForm(t *testing.T) {
+	calls := map[string]func(*installment.Client, string) error{
+		"ValidateClient": func(c *installment.Client, phone string) error { return errOf(c.ValidateClient(t.Context(), phone)) },
+		"ValidateClientLegacy": func(c *installment.Client, phone string) error {
+			return errOf(c.ValidateClientLegacy(t.Context(), phone)) //nolint:staticcheck // the deprecated call has the check too
+		},
+	}
+	for name, call := range calls {
+		for _, phone := range goodPhones {
+			sent, err := send(t, func(c *installment.Client) error { return call(c, phone) })
+			require.NotErrorIs(t, err, installment.ErrInvalidPhone, "%s %q", name, phone)
+			assert.Len(t, sent, 1, "%s %q", name, phone)
+		}
+		for _, phone := range badPhones {
+			sent, err := send(t, func(c *installment.Client) error { return call(c, phone) })
+			require.ErrorIs(t, err, installment.ErrInvalidPhone, "%s %q", name, phone)
+			assert.Empty(t, sent, "a refused request is not sent")
+		}
 	}
 }
 
@@ -213,12 +306,19 @@ func TestProducts_countMaximum(t *testing.T) {
 // The spec gives these fields no limit the SDK could check, so the bank
 // decides.
 func TestCreateOrder_uncheckedFieldsAreSent(t *testing.T) {
-	negative := installment.MoneyFromKopecks(-1)
 	in := minimumsOrder()
 	in.ResultCallback = "not a URL"
-	in.AdditionalParams = &installment.CreateAdditionalParams{SellerPhone: "0501234567", NDS: &negative, ExtInitialSum: &negative}
 	in.FinancialCompanyMerchantInfo = &installment.FinancialCompanyMerchantInfo{StoreName: " ", IBANAccount: "UA1"}
 	assertSentUnchanged(t, in, createOrder(t, in))
+}
+
+// additional returns the additional params of in, which it makes if needed.
+func additional(in *order) *installment.CreateAdditionalParams {
+	if in.AdditionalParams == nil {
+		in.AdditionalParams = &installment.CreateAdditionalParams{}
+	}
+
+	return in.AdditionalParams
 }
 
 // Faults in the order of the checks. Each breaks one field, so a request
@@ -242,6 +342,13 @@ var orderFaults = []struct {
 	{"products[0].count", installment.ErrBelowMinimum, func(in *order) { in.Products[0].Count = -7777 }},
 	{"products[0].sum", installment.ErrBelowMinimum, func(in *order) { in.Products[0].Sum = installment.MoneyFromKopecks(-7777) }},
 	{"products[1].name", installment.ErrInvalidProductName, func(in *order) { in.Products[1].Name = "" }},
+	{"additional_params.seller_phone", installment.ErrInvalidPhone, func(in *order) { additional(in).SellerPhone = "zq" }},
+	{"additional_params.nds", installment.ErrBelowMinimum, func(in *order) {
+		additional(in).NDS = &installment.Money{Kopecks: -7777}
+	}},
+	{"additional_params.ext_initial_sum", installment.ErrBelowMinimum, func(in *order) {
+		additional(in).ExtInitialSum = &installment.Money{Kopecks: -7777}
+	}},
 	{"financial_company_merchant_info.edrpou_code", installment.ErrInvalidEDRPOUCode, func(in *order) {
 		in.FinancialCompanyMerchantInfo = &installment.FinancialCompanyMerchantInfo{EDRPOUCode: "zq"}
 	}},
@@ -292,6 +399,65 @@ func TestCreateOrder_refusalText(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The rules for text and phones agree with a reading by hand, and what they
+// let through is sent once.
+func FuzzCreateOrderText(f *testing.F) {
+	for _, list := range [][]string{goodPhones, badPhones, blanksAnd(
+		"", "a", " a ", "\u200b", "\xff", strings.Repeat("ї", 50), strings.Repeat("ї", 51), strings.Repeat("ї", 64), strings.Repeat("ї", 65),
+	)} {
+		for _, seed := range list {
+			f.Add(seed)
+		}
+	}
+	sent := 0
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		sent++
+
+		return &http.Response{
+			StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader(`{"order_id":"o"}`)),
+			Request: r, Header: http.Header{},
+		}, nil
+	})
+	cli, err := installment.New(testStoreID, testSecret, installment.WithHTTPClient(&http.Client{Transport: rt}))
+	require.NoError(f, err)
+	f.Fuzz(func(t *testing.T, s string) {
+		length, blank := 0, true
+		for _, r := range s {
+			length++
+			blank = blank && strings.ContainsRune(whiteSpace, r)
+		}
+		digits := strings.TrimPrefix(s, "+")
+		phone := len(digits) == len(s)-1 && digits != "" && len(digits) <= 15 && strings.Trim(digits, "0123456789") == ""
+		for _, tc := range []struct {
+			field string
+			valid bool
+			want  error
+			set   func(*order)
+		}{
+			{"store_order_id", !blank && length <= 64, installment.ErrInvalidStoreOrderID, func(in *order) { in.StoreOrderID = s }},
+			{"invoice.number", !blank, installment.ErrInvalidInvoice, func(in *order) { in.Invoice.Number = s }},
+			{"invoice.point_id", s == "" || !blank && length <= 50, installment.ErrInvalidInvoice, func(in *order) { in.Invoice.PointID = s }},
+			{"seller_phone", s == "" || phone, installment.ErrInvalidPhone, func(in *order) { additional(in).SellerPhone = s }},
+		} {
+			sent = 0
+			in := minimumsOrder()
+			tc.set(in)
+			_, err := cli.CreateOrder(t.Context(), in)
+			if tc.valid {
+				require.NoError(t, err, tc.field)
+				require.Equal(t, 1, sent)
+
+				continue
+			}
+			require.ErrorIs(t, err, tc.want, tc.field)
+			require.Zero(t, sent)
+			if len(s) > 20 {
+				require.NotContains(t, err.Error(), s)
+			}
+		}
+	})
 }
 
 // The date check agrees with the grammar of full-date in RFC 3339 and
