@@ -464,6 +464,26 @@
   Текст `ErrInvalidPhone` змінився, тепер він називає межу в 15 цифр: порівнюйте помилку через
   `errors.Is`, а не за текстом.
 
+- **Увага: `installment` і `openbanking` відхиляють порожні й пробільні ідентифікатори (#481).**
+  Запит не надсилається, помилка не повторює значення. Раніше такі запити йшли до банку.
+  Специфікація вимагає `store_return_id` щонайменше з одного символу й обов'язковий
+  `order_id`; що самі пробільні символи означають «порожньо», а `nds` не від'ємний, — власні
+  правила SDK. Що перевіряється і як виправити відхилений виклик:
+  - `OrderState`, `ConfirmOrder`, `RejectOrder`, `OrderInfo`, `OrderData` і `CheckPaid`
+    відхиляють `orderID` із самих пробільних символів так само, як порожній: `ErrEmptyOrderID`.
+    Передайте `order_id`, який повернув `CreateOrder`;
+  - `ReturnOrder` відхиляє порожній або з самих пробільних символів `OrderID`
+    (`ErrEmptyOrderID`) і такий самий `StoreReturnID`: нова помилка
+    `installment.ErrEmptyStoreReturnID`. Передайте власний номер повернення, свій для кожного
+    повернення;
+  - `ReturnOrder` відхиляє від'ємний `AdditionalParams.NDS`: `ErrBelowMinimum`, як у
+    `CreateOrder`. Нуль надсилається; якщо суми немає, залиште `nil`;
+  - `openbanking.Client.TestCertificateStatus` відхиляє CSR із самих пробільних символів так
+    само, як порожній: `openbanking.ErrEmptyID`. Передайте той самий CSR, що й у заявці.
+
+  Порядок перевірок `ReturnOrder`: `nil`, `OrderID`, `StoreReturnID`, `Sum`, `NDS`. Нове
+  експортоване ім'я одне: `installment.ErrEmptyStoreReturnID`.
+
 - **Увага: `webhook.NewHandler` відхиляє relay, у якого `MaxPullBytes` менше за `MaxBodyBytes` обробника (#461).**
   Повертається `relay.ErrInvalidAPIOptions`. Без явного `relay.APIOptions.MaxPullBytes`
   межа становить 64 МіБ, тож обробник із `MaxBodyBytes` понад 64 МіБ і relay з `Options.API`,
