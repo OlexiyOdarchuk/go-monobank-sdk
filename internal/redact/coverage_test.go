@@ -13,7 +13,7 @@ import (
 // maskedPackages are the packages whose types hold secrets or personal
 // data.
 var maskedPackages = []string{
-	"auth", "bank", "personal", "business", "acquiring", "openbanking", "installment", "corporate", "webhook",
+	"auth", "bank", "personal", "business", "acquiring", "openbanking", "installment", "corporate", "jar", "webhook",
 	"webhook/relay", "monobanktest",
 	"internal/undoc", "undocumented",
 }

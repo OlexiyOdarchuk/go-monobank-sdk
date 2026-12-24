@@ -55,6 +55,13 @@
 // non-success answer, [APIError.ErrText], is printed as it is: jar
 // links are public by design, so the package does not strip them from
 // it.
+//
+// # Logs
+//
+// [Info] and [SendInfo] in slog and in fmt show the id, amounts, goal
+// and status of a jar. The title or name, the description, the owner's
+// name and the images are reduced to whether they are set. Read the
+// fields to show them to a user; JSON is not masked.
 package jar
 
 import (
@@ -240,6 +247,8 @@ func scrubURL(err error, reqURL, safeURL string, secrets ...string) error {
 //
 // Amount is in minor units of the currency (kopecks for UAH).
 // Currency is the ISO 4217 numeric code (980 = UAH).
+//
+// In logs and fmt output it is masked: see [Info.LogValue].
 type Info struct {
 	JarID     string `json:"jarId"`
 	Title     string `json:"title"`
@@ -266,6 +275,8 @@ func (i Info) GoalMoney() money.Money {
 // SendInfo is the subset of fields from send.monobank.ua/api/handler
 // (c="hello"). This endpoint returns a different format from
 // /bank/jar — the field names differ, so we keep a separate type.
+//
+// In logs and fmt output it is masked: see [SendInfo.LogValue].
 type SendInfo struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
