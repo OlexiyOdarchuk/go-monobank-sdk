@@ -683,18 +683,19 @@ and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by th
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
-string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). The characters
-that `internal/banktext.IsHidden` names, which are also the ones the text of a bank error
-escapes (controls including DEL and the C1 controls, U+2028 and U+2029, and the
-Default_Ignorable_Code_Point characters: zero-width characters, bidirectional controls,
-variation selectors, tag characters and others, and U+FFF9 to U+FFFB), are written as JSON escapes too: `\uXXXX`,
-lowercase hex, four digits, and a character above U+FFFF as a lowercase surrogate pair
-(U+E0001 is `\udb40\udc01`), so the text stays valid JSON, unambiguous and on one line. The set
-is the one function that the bank-error text uses and `quoteName` calls, so the two cannot
-drift; monobank-rs shares it the same way (`Escaped::is_hidden`). The bank-error text keeps its
-own form (`\u{200b}`, which is not JSON); only the set is shared. A path with a malformed percent escape gets no protocol answer:
-`net/http` refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset
-over HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
+string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). The
+characters that `internal/banktext.IsHidden` names, which are also the ones the text of a
+bank error escapes (controls including DEL and the C1 controls, U+2028 and U+2029, the
+Default_Ignorable_Code_Point characters such as zero-width characters, bidirectional
+controls, variation selectors and tag characters, and U+FFF9 to U+FFFB), are written as JSON
+escapes too: `\uXXXX`, lowercase hex, four digits, and a character above U+FFFF as a
+lowercase surrogate pair (U+E0001 is `\udb40\udc01`), so the text stays valid JSON,
+unambiguous and on one line. `quoteName` and the bank-error text call the same function, so
+the two cannot drift. The set and the form are agreed with monobank-rs (monobank-rs#362,
+#368). The bank-error text keeps its own form (`\u{200b}`, which is not JSON); only the set
+is shared. A path with a malformed percent escape gets no protocol answer: `net/http`
+refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset over
+HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
 starts no goroutines; one timer callback is described under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by

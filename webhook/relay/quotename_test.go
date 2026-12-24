@@ -17,9 +17,9 @@ import (
 // string by encoding/json (HTML escaping off), and then every character that
 // banktext.IsHidden names and that is still raw is written as a JSON escape:
 // \uXXXX, lowercase hex, four digits, and a character above U+FFFF as a
-// lowercase surrogate pair (U+E0001 is \udb40\udc01). The set is the one
-// monobank-rs uses (Escaped::is_hidden). The text stays one valid JSON string
-// on one line, and reads back as the cut name.
+// lowercase surrogate pair (U+E0001 is \udb40\udc01). The set is banktext's,
+// agreed with monobank-rs (monobank-rs#362, #368). The text stays one valid
+// JSON string on one line, and reads back as the cut name.
 //
 // The wants below are written from that rule, not taken from the output.
 func TestQuoteName(t *testing.T) {
@@ -207,6 +207,16 @@ func TestQuoteNameCutCountsCharacters(t *testing.T) {
 			strings.Repeat("ж", 62) + "\u200b\u202e\u2060",
 			`"` + strings.Repeat("ж", 62) + `\u200b\u202e"`,
 		},
+		{
+			"64 characters of more than 64 bytes are not cut, so invalid bytes stay escapes",
+			"ж" + strings.Repeat("\xff", 63),
+			`"ж` + strings.Repeat(`\ufffd`, 63) + `"`,
+		},
+		{
+			"64 characters of more than 64 bytes, the last one an invalid byte",
+			strings.Repeat("ж", 63) + "\xff",
+			`"` + strings.Repeat("ж", 63) + `\ufffd"`,
+		},
 		{"64 invalid bytes", strings.Repeat("\xff", 64), `"` + strings.Repeat(`\ufffd`, 64) + `"`},
 		{"64 invalid bytes and one more", strings.Repeat("\xff", 65), `"` + strings.Repeat("\ufffd", 64) + `"`},
 	} {
@@ -216,8 +226,8 @@ func TestQuoteNameCutCountsCharacters(t *testing.T) {
 	}
 }
 
-// hiddenRanges is the set, as the issue lists it (it is Escaped::is_hidden of
-// monobank-rs), written here without banktext so that the two are compared.
+// hiddenRanges is the set, as the issue lists it (agreed with monobank-rs),
+// written here without banktext so that the two are compared.
 var hiddenRanges = []struct {
 	name   string
 	lo, hi rune

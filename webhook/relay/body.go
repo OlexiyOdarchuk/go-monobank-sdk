@@ -80,8 +80,9 @@ func unknownField(name string) error {
 // as a JSON string, as monobank-rs does in body errors (BAD_REQUEST): %q
 // has escapes JSON does not have, such as \x01.
 //
-// encoding/json escapes the characters below U+0020, U+2028 and U+2029, and
-// leaves the rest as they are. The characters that are not drawn as
+// encoding/json escapes the quote, the backslash, the characters below
+// U+0020, U+2028 and U+2029, and writes a byte that is not UTF-8 as \ufffd;
+// it leaves the rest as they are. The characters that are not drawn as
 // themselves, such as DEL, the C1 controls, zero-width characters and
 // bidirectional controls, are valid in a JSON string, but they change how
 // the text reads or where a line ends. Every one that banktext.IsHidden
