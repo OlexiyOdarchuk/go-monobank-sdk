@@ -12,8 +12,9 @@ package relayseal
 type Seal struct{}
 
 // Temporary wraps an error of Forward that a later try can mend, such as a
-// failing store of relay.Options.Record, so the webhook handler answers 503
-// and not 500. It is internal so that the public API does not grow for it;
+// failing store of relay.Options.Record or the end of the context while
+// Forward waits for a concurrent delivery of the same event, so the webhook
+// handler answers 503 and not 500. It is internal so that the public API does not grow for it;
 // the wrapped error stays reachable through errors.Is and errors.As, and
 // Error is its text.
 type Temporary struct{ Err error }

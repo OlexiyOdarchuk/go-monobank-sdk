@@ -147,7 +147,8 @@ func TestHandler_RelayFailureIsNotAcknowledged(t *testing.T) {
 		code int
 	}{
 		{"record down", &relayseal.Temporary{Err: errors.New("store down")}, http.StatusServiceUnavailable},
-		{"other error", errors.New("lock wait ended"), http.StatusInternalServerError},
+		{"waiting for the same event", &relayseal.Temporary{Err: fmt.Errorf("relay: wait for a concurrent delivery of the same event: %w", context.DeadlineExceeded)}, http.StatusServiceUnavailable},
+		{"unknown error", errors.New("unexpected relay error"), http.StatusInternalServerError},
 		{"stopping", fmt.Errorf("relay: %w", ErrShuttingDown), http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -347,7 +348,7 @@ func TestHandler_RelayPathsSurviveAPanickingOnError(t *testing.T) {
 // reports once.
 func TestHandler_RelayStoreFailureAnswer(t *testing.T) {
 	temporary := &relayseal.Temporary{Err: errors.New("store down")}
-	plain := errors.New("lock wait ended")
+	plain := errors.New("unexpected relay error")
 	unknown := fmt.Sprintf(`{"type":"Other","data":{"time":%d}}`, time.Now().Unix())
 	refused := fmt.Sprintf(`{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"x","time":%d,"amount":1.5}}}`,
 		time.Now().Unix())

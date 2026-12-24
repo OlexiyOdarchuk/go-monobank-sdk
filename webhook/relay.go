@@ -44,7 +44,9 @@ var (
 // a delivery already processed is not passed on. A nil error lets the
 // handler go on. An error wrapping [ErrShuttingDown] is answered 503,
 // and so is one from the relay's record store when it cannot be asked
-// (a temporary failure); any other error is answered 500. In each case
+// or one for the end of the delivery's context while Forward waited for
+// a concurrent delivery of the same event (each a temporary failure);
+// any other error is answered 500. In each case
 // the caller's function is not called and the id's claim is released,
 // so the bank delivers the event again. A signed body that [Parse]
 // refuses is given to Forward too, with a nil Event, unless it is older
