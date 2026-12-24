@@ -32,10 +32,10 @@
 // themselves on a 429 or a 5xx answer: 3 attempts in total, a pause that
 // starts from a base of 500 ms, with jitter, and grows, at most 30 s, as
 // the shared client of the SDK does. [WithRetry] changes the numbers, and
-// WithRetry(1, 0, 0) turns retries off. Both only read, so repeating them
-// is safe, and the POST may be sent more than once; [PayLink] sends
-// nothing. Each attempt has its own timeout, so bound the whole call with
-// a context deadline.
+// WithRetry(1, 0, 0) turns retries off. The SDK treats the POST as a
+// read, so it may be sent more than once; [PayLink] sends nothing. Each
+// attempt has its own timeout, so bound the whole call with a context
+// deadline.
 //
 // # Selling through a jar
 //
@@ -98,9 +98,9 @@ var ErrNotFound = errors.New("jar: not found")
 // with a 200 as well. The error also wraps the [*APIError], so the
 // status, code and text stay reachable with errors.As. A 200 with TMR
 // is an error even when its body carries jar fields: [Client.ByLongID]
-// and [Client.ByShortID] return no jar with it. Both have already
-// repeated a 429 by the time the error comes back (see [WithRetry]); a
-// 200 with TMR is returned as it came. Wait before calling again.
+// and [Client.ByShortID] return no jar with it. A 429 is retried first, as
+// [WithRetry] describes; a 200 with TMR is returned as it came. Wait before
+// calling again.
 var ErrRateLimited = errors.New("jar: rate limited")
 
 // ErrEmptyJarID indicates that an empty longJarID was passed to
@@ -366,9 +366,9 @@ type Client struct {
 
 // New returns a client with a 15-second default timeout per attempt that
 // does not follow redirects, and that retries [Client.ByLongID] and
-// [Client.ByShortID] by default (see [WithRetry]). It returns an error when [WithAPIBaseURL] /
-// [WithSendBaseURL] were given an http:// URL on a non-loopback host
-// (override with [WithInsecureBaseURL]).
+// [Client.ByShortID] by default (see [WithRetry]). It returns an error
+// when [WithAPIBaseURL] / [WithSendBaseURL] were given an http:// URL on
+// a non-loopback host (override with [WithInsecureBaseURL]).
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
 		h:        &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
@@ -514,13 +514,16 @@ type shortIDRequest struct {
 // Useful for a one-off lookup of longJarId from a short link. For
 // regular balance refreshes use [Client.ByLongID].
 //
-// The lookup is a POST, but it only reads, so repeating it is safe and
-// it may be sent more than once. A 429 or a 5xx answer is retried by
-// default, up to 3 attempts in total, exactly as in [Client.ByLongID]
-// (see [WithRetry] for the numbers, and to turn that off). What comes
-// back after the last attempt is the error of the last answer. A 404, any
-// other status, a 200 that reports an error and a failure of the transport
-// are returned at once.
+// The lookup is a POST. The bank does not document this endpoint. As far
+// as the SDK has seen it only looks a jar up, so the SDK treats it as safe
+// to repeat, and it may be sent more than once. A 429 or a 5xx answer is
+// retried by default, up to 3 attempts in total, exactly as in
+// [Client.ByLongID] (see [WithRetry] for the numbers, and to turn that
+// off). A 429 can cost up to two more requests to this host, which has
+// stricter limits; WithRetry(1, 0, 0) switches that off. What comes back
+// after the last attempt is the error of the last answer. A 404, any other
+// status, a 200 that reports an error and a failure of the transport are
+// returned at once.
 //
 // A 200 answer with a non-empty errCode, or with an errCode that is
 // neither a string nor null, or without any of extJarId, longJarId,

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,12 +17,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/h2test"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 )
 
-// ByShortID looks a jar up with a POST, but it only reads, so it goes
-// through the same retry loop as ByLongID. The numbers and rules are
+// ByShortID looks a jar up with a POST that the SDK treats as a read, so it
+// goes through the same retry loop as ByLongID. The numbers and rules are
 // written out here as in retry_test.go: 3 attempts, 500 ms, 30 s, and
 // the HTTP status alone decides.
 
@@ -535,26 +535,42 @@ func TestRetryShortID_overTheWireThreeRequests(t *testing.T) {
 	assert.EqualValues(t, 3, hits.Load())
 }
 
-// The lookup is not sealed against the transport's own repeat. When an
-// HTTP/2 server refuses the stream, or says GOAWAY, before it has
-// processed anything, net/http sends the request again, as it does for
-// any request it may repeat. That needs a body it can rewind, so the
-// request keeps the one it was built with. The bank's answer to the repeat
-// is the call's answer, with the same body as the first request.
-func TestRetryShortID_transportMayRepeatARefusedRequest(t *testing.T) {
-	for _, name := range []string{"RST_STREAM REFUSED_STREAM", "GOAWAY"} {
-		t.Run(name, func(t *testing.T) {
-			srv := h2test.New(t, h2test.Faults[name])
-			c, err := jar.New(jar.WithSendBaseURL(srv.URL), jar.WithHTTPClient(srv.Client(t)), jar.WithRetry(1, 0, 0))
-			require.NoError(t, err)
+// The body of every attempt can be read again: the request keeps the
+// GetBody that http.NewRequest gives a request with a bytes.Reader body,
+// and it returns the same bytes each time.
+func TestRetryShortID_bodyCanBeReadAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var attempts, withGetBody int
+		var again []string
+		rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			if r.GetBody != nil {
+				withGetBody++
+				rc, err := r.GetBody()
+				if err != nil {
+					return nil, err
+				}
+				b, err := io.ReadAll(rc)
+				_ = rc.Close()
+				if err != nil {
+					return nil, err
+				}
+				again = append(again, string(b))
+			}
 
-			_, err = lookUpShort(t.Context(), c)
-
-			// The test server answers a repeat with 200 and {}, which is no jar.
-			var apiErr *jar.APIError
-			require.ErrorAs(t, err, &apiErr)
-			assert.Equal(t, http.StatusOK, apiErr.StatusCode)
-			assert.Equal(t, []string{shortIDBody, shortIDBody}, srv.Bodies())
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, ContentLength: -1,
+				Body: io.NopCloser(strings.NewReader(`{"errorDescription":"later"}`)), Request: r,
+			}, nil
 		})
-	}
+		c, err := jar.New(jar.WithHTTPClient(&http.Client{Transport: rt}))
+		require.NoError(t, err)
+
+		_, err = lookUpShort(t.Context(), c)
+
+		require.Error(t, err)
+		assert.Equal(t, 3, attempts)
+		assert.Equal(t, 3, withGetBody, "every attempt has a GetBody")
+		assert.Equal(t, []string{shortIDBody, shortIDBody, shortIDBody}, again)
+	})
 }

@@ -125,7 +125,8 @@ request on the wire as it is and stops a second HTTP/2 attempt through
 `net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
 caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
 clients of `webhook/relay` and `jar` are outside this rule. In `jar` the one `POST`,
-`ByShortID`, only reads, so it is a safe request and is repeated on purpose (see below).
+`ByShortID`, is treated as a read, so it is a safe request and is repeated on purpose (see
+below).
 
 `jar` retries both of its lookups, `ByLongID` (a `GET`) and `ByShortID` (a `POST`), by
 default, on 429 and 5xx, with the numbers and rules above: 3 attempts, 500 ms base, 30 s at
@@ -142,8 +143,9 @@ The copy leaves out what `jar` has no use for: a limiter, corp-api's
 answer and is returned as it is, as are a 404 and a transport failure. Only a 200 needs its
 body whole: for another status a body that breaks off does not hide the status, so a 503 with
 one is still retried, as in the root client. `ByShortID` is a `POST` with no idempotency
-key, but it only reads, so the rule that only keyed `POST`s retry does not apply to it: it
-goes through the same loop, with the request and its body reader built anew for each
+key. The bank does not document that endpoint, and as far as the SDK has seen it only looks
+a jar up, so the SDK treats it as a read and the rule that only keyed `POST`s retry does not
+apply to it: it goes through the same loop, with the request and its body reader built anew for each
 attempt, and it may be sent more than once. `PayLink` sends nothing. What a
 caller gets after the last attempt has the shape it had without retries: the `*APIError`,
 with `ErrRateLimited` wrapped around it for a 429.

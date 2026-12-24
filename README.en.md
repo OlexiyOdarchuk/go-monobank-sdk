@@ -651,8 +651,9 @@ recurring updates.
 
 `ByLongID` and `ByShortID` repeat a 429 or 5xx answer by themselves: 3
 attempts including the first, a base pause of 500 ms, at most 30 s, honoring
-`Retry-After`, like the other clients of the SDK. `ByShortID` is a `POST`, but
-it only reads, so repeating it is safe, and it may be sent more than once.
+`Retry-After`, like the other clients of the SDK. `ByShortID` is a `POST`; the
+bank does not document it, and the SDK treats it as a read, so it may be sent
+more than once.
 Bound the call with a context deadline. `jar.WithRetry(attempts, base, max)`
 changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 

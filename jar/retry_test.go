@@ -811,6 +811,72 @@ func TestRetry_contextEndedDuringAttempt(t *testing.T) {
 	}
 }
 
+// hangingBank is a transport that never answers: a request waits until its
+// context ends, as one does on a connection that has gone quiet.
+type hangingBank struct{ calls atomic.Int32 }
+
+func (h *hangingBank) RoundTrip(r *http.Request) (*http.Response, error) {
+	h.calls.Add(1)
+	<-r.Context().Done()
+
+	return nil, r.Context().Err()
+}
+
+// The request carries the caller's context, so a context that ends while
+// the request is in flight ends the call at once, with its own error and
+// without another attempt. The client's own timeout is 15 s, far past the
+// 2 s of the context, so a request that ignored the context would show in
+// the time taken.
+func TestRetry_contextEndsWhileRequestIsInFlight(t *testing.T) {
+	calls := map[string]func(context.Context, *jar.Client) error{
+		"ByLongID": func(ctx context.Context, c *jar.Client) error {
+			_, err := c.ByLongID(ctx, "abc123")
+
+			return err
+		},
+		"ByShortID": func(ctx context.Context, c *jar.Client) error {
+			_, err := c.ByShortID(ctx, "shortXY")
+
+			return err
+		},
+	}
+	for callName, call := range calls {
+		for name, tc := range map[string]struct {
+			cancel bool
+			want   error
+			not    error
+		}{
+			"cancelled": {cancel: true, want: context.Canceled, not: context.DeadlineExceeded},
+			"timed out": {want: context.DeadlineExceeded, not: context.Canceled},
+		} {
+			t.Run(callName+", "+name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					h := &hangingBank{}
+					c, err := jar.New(jar.WithHTTPClient(&http.Client{Transport: h, Timeout: 15 * time.Second}))
+					require.NoError(t, err)
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					if tc.cancel {
+						time.AfterFunc(2*time.Second, cancel)
+					} else {
+						var stop context.CancelFunc
+						ctx, stop = context.WithTimeout(ctx, 2*time.Second)
+						defer stop()
+					}
+					start := time.Now()
+
+					err = call(ctx, c)
+
+					require.ErrorIs(t, err, tc.want)
+					require.NotErrorIs(t, err, tc.not)
+					assert.EqualValues(t, 1, h.calls.Load())
+					assert.Equal(t, 2*time.Second, time.Since(start))
+				})
+			})
+		}
+	}
+}
+
 // With a bank that never recovers the call ends after the bound the godoc
 // gives, and not before.
 func TestRetry_longestWait(t *testing.T) {
