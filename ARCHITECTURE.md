@@ -540,8 +540,8 @@ address they carry, IP literals in canonical form, and a dialer that resolves an
 on every connection. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
 string, cut to 64 characters, as monobank-rs does. A path with a malformed percent escape
-gets no protocol answer: `net/http` refuses it with a plain-text 400 before any handler
-runs, while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API starts no goroutines; one timer callback is described
+gets no protocol answer: `net/http` refuses it before any handler runs (a plain-text 400
+over HTTP/1.1, a stream reset over HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API starts no goroutines; one timer callback is described
 under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
