@@ -156,7 +156,8 @@ const pathPrefix = "/ext"
 var (
 	// ErrEmptyID is returned when a path-parameter identifier
 	// (consentId, accountId, paymentId, authorisationId,
-	// paymentProduct) is empty, "." or "..".
+	// paymentProduct) is empty, "." or "..", and when the CSR given to
+	// [Client.TestCertificateStatus] is empty or only whitespace.
 	ErrEmptyID = errors.New("openbanking: empty identifier")
 	// ErrNilRequest is returned by methods that take a request body
 	// when it is nil.

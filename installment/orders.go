@@ -97,7 +97,7 @@ func (c *Client) OrderState(ctx context.Context, orderID string) (*OrderStateInf
 // stateCall is the shared body of the three endpoints that answer with
 // an [OrderStateInfo].
 func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderStateInfo, error) {
-	if orderID == "" {
+	if isBlank(orderID) {
 		return nil, ErrEmptyOrderID
 	}
 	var out OrderStateInfo
@@ -167,15 +167,23 @@ func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateIn
 // empty included. Treat a value other than "OK" like an error whose
 // outcome is unknown, as above.
 //
-// A Sum below 1 UAH, the minimum in the spec, is [ErrBelowMinimum], and
-// nothing is sent.
+// A request that breaks one of these rules is refused and nothing is sent.
+// The checks run in this order, and a request with several faults gets the
+// error of the first (a nil request is [ErrNilRequest]):
+//
+//   - OrderID: not empty or only whitespace, [ErrEmptyOrderID];
+//   - StoreReturnID: not empty or only whitespace, [ErrEmptyStoreReturnID];
+//   - Sum: at least 1 UAH, [ErrBelowMinimum];
+//   - AdditionalParams.NDS, when set: not negative, [ErrBelowMinimum].
+//
+// The spec requires both ids and gives the minimum of Sum. The SDK's own
+// rules, which the spec does not state, are that whitespace counts as empty
+// and that NDS, an amount, can be 0 but not less. That OrderID is a UUID is
+// left to the bank.
 //
 // POST /api/order/return  (200 → ReturnResponse)
 func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnResponse, error) {
-	if in == nil {
-		return nil, ErrNilRequest
-	}
-	if err := checkMinimumSum("sum", in.Sum, minReturnKopecks); err != nil {
+	if err := checkReturn(in); err != nil {
 		return nil, err
 	}
 	var out ReturnResponse
@@ -201,7 +209,7 @@ func (c *Client) OrderInfo(ctx context.Context, orderID string) (*OrderShortInfo
 // [SourceCheckout]) may have no store_order_id, so only an answer without
 // any known field is refused.
 func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderShortInfo, error) {
-	if orderID == "" {
+	if isBlank(orderID) {
 		return nil, ErrEmptyOrderID
 	}
 	var out OrderShortInfo
@@ -236,7 +244,7 @@ func (c *Client) OrderData(ctx context.Context, orderID string) (*OrderShortInfo
 //
 // POST /api/order/check/paid  (200 → CheckInstallmentsResponse)
 func (c *Client) CheckPaid(ctx context.Context, orderID string) (*CheckInstallmentsResponse, error) {
-	if orderID == "" {
+	if isBlank(orderID) {
 		return nil, ErrEmptyOrderID
 	}
 	// A pointer tells a fully_paid that was not sent from false.

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
@@ -57,8 +58,17 @@ var ErrCallbackSignatureMismatch = errors.New("installment: callback signature m
 // security telemetry.
 var ErrCallbackBadLength = errors.New("installment: callback signature has wrong length")
 
-// ErrEmptyOrderID is returned when an order ID argument is empty.
+// ErrEmptyOrderID is returned when an order ID argument, or OrderID in
+// [Client.ReturnOrder], is empty or only whitespace. That whitespace
+// counts as empty is the SDK's own rule: such an ID names no order.
+// Nothing is sent.
 var ErrEmptyOrderID = errors.New("installment: order ID is empty")
+
+// ErrEmptyStoreReturnID is returned by [Client.ReturnOrder] when
+// StoreReturnID is empty or only whitespace. The spec requires at least one
+// character; that whitespace counts as empty is the SDK's own rule.
+// Nothing is sent.
+var ErrEmptyStoreReturnID = errors.New("installment: store return ID is empty")
 
 // ErrEmptyDate is returned when a date argument is empty / zero.
 var ErrEmptyDate = errors.New("installment: date is empty")
@@ -79,10 +89,10 @@ var ErrInvalidPhone = errors.New("installment: phone must be + and 1 to 15 digit
 // ErrBelowMinimum is returned by [Client.CreateOrder],
 // [Client.ReturnOrder], [Client.CreateQRCartWithResponse] and
 // [Client.CreateQRCart] when an amount or an item count is below the
-// minimum of the published spec. For NDS and ExtInitialSum of an order,
-// to which the spec gives no minimum, it is 0, the SDK's own rule. Nothing
-// is sent. The error text names the field and its minimum, never its
-// value.
+// minimum of the published spec. For NDS and ExtInitialSum of an order and
+// NDS of a return, to which the spec gives no minimum, it is 0, the SDK's
+// own rule. Nothing is sent. The error text names the field and its
+// minimum, never its value.
 var ErrBelowMinimum = errors.New("installment: value is below the minimum")
 
 // ErrEmptyQRID is returned when a QR-code identifier argument is
@@ -242,14 +252,24 @@ type APIError struct {
 	TraceID    string
 }
 
-// Error implements error.
+// Error implements error. It holds the status, Message and TraceID.
+//
+// Message and TraceID are printed so that they stay on one line and
+// readable in logs: control characters, the line and paragraph separators
+// U+2028 and U+2029 and characters that are not drawn (zero-width ones,
+// bidirectional controls) are written as \n, \r, \t or \u{202e}, and a
+// backslash as \\; other text, Ukrainian included, is printed as it is.
+// Each is cut to its first 512 characters, with an ellipsis. The fields
+// are neither escaped nor cut to this limit. A message over 1024 bytes is
+// already shortened in the field, with its control characters replaced by
+// spaces.
 func (e *APIError) Error() string {
 	msg := fmt.Sprintf("installment: %d", e.StatusCode)
 	if e.Message != "" {
-		msg += ": " + e.Message
+		msg += ": " + banktext.Line(e.Message)
 	}
 	if e.TraceID != "" {
-		msg += " (trace=" + e.TraceID + ")"
+		msg += " (trace=" + banktext.Line(e.TraceID) + ")"
 	}
 
 	return msg
