@@ -10,8 +10,8 @@ import (
 // Card data, card tokens and wallet tokens are what PCI DSS protects,
 // so the types that carry them implement [slog.LogValuer] and
 // [fmt.Formatter] with the same masked view: a card number keeps its
-// first six and last four digits, and the expiry date, CVV,
-// cryptograms and tokens are hidden.
+// last four digits, and card masks, expiry dates, CVVs, cryptograms
+// and tokens are hidden.
 //
 // Several of these types are request bodies. Their JSON is the wire
 // format and is not masked; marshal them only to send them.
@@ -54,10 +54,10 @@ func (c SyncCardData) LogValue() slog.Value {
 func (c SyncCardData) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
 // walletPayloadValue masks a decrypted Apple Pay or Google Pay
-// payload: its token is a device card number.
+// payload: its token is a device card number and is hidden entirely.
 func walletPayloadValue(token, exp, eci, cryptogram string) slog.Value {
 	return slog.GroupValue(
-		slog.String("token", redact.PAN(token)),
+		slog.String("token", redact.Secret(token)),
 		slog.String("exp", redact.Secret(exp)),
 		slog.String("eciIndicator", eci),
 		slog.String("cryptogram", redact.Secret(cryptogram)),
@@ -96,12 +96,12 @@ func (w WalletData) LogValue() slog.Value {
 // [WalletData.LogValue] gives slog.
 func (w WalletData) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
 
-// LogValue implements [slog.LogValuer]. MaskedPan comes masked from
-// the bank and stays as it is.
+// LogValue implements [slog.LogValuer]. MaskedPan is hidden as
+// well, as in the other types of the package.
 func (w WalletCard) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("cardToken", redact.Secret(w.CardToken)),
-		slog.String("maskedPan", w.MaskedPan),
+		slog.String("maskedPan", redact.Secret(w.MaskedPan)),
 		slog.String("country", w.Country),
 	)
 }
@@ -193,9 +193,8 @@ func (r WalletPaymentRequest) Format(f fmt.State, verb rune) { redact.Format(f, 
 
 // LogValue implements [slog.LogValuer]. It is needed because slog does
 // not consult the LogValue of a nested field: the JSON handler would
-// marshal WalletData with its card token. Destination is the
-// merchant's free text, so only its presence is logged; the card in
-// PaymentInfo comes masked from the bank.
+// marshal WalletData with its card token. Reference and Destination are
+// the merchant's free text, so only their presence is logged.
 func (i InvoiceStatusResponse) LogValue() slog.Value {
 	attrs := []slog.Attr{
 		slog.String("invoiceId", i.InvoiceID),
@@ -206,16 +205,12 @@ func (i InvoiceStatusResponse) LogValue() slog.Value {
 		slog.String("finalAmount", i.FinalAmount.String()),
 		slog.String("createdDate", i.CreatedDate),
 		slog.String("modifiedDate", i.ModifiedDate),
-		slog.String("reference", i.Reference),
+		slog.Bool("referenceSet", i.Reference != ""),
 		slog.Bool("destinationSet", i.Destination != ""),
 		slog.Int("cancelList", len(i.CancelList)),
 	}
 	if i.PaymentInfo != nil {
-		attrs = append(attrs, slog.Group("paymentInfo",
-			slog.String("maskedPan", i.PaymentInfo.MaskedPan),
-			slog.String("paymentSystem", string(i.PaymentInfo.PaymentSystem)),
-			slog.String("paymentMethod", string(i.PaymentInfo.PaymentMethod)),
-		))
+		attrs = append(attrs, slog.Any("paymentInfo", *i.PaymentInfo))
 	}
 	if i.WalletData != nil {
 		attrs = append(attrs, slog.Any("walletData", *i.WalletData))

@@ -9,6 +9,23 @@
 
 ### Added
 
+- **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
+  `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
+  `CancelItem`, `Basket`, `CreateInvoiceRequest`, `CreateInvoiceResponse`, `PaymentInfo`,
+  `CancelOp`, `CancelRequest`, `PartialCancelRequest`, `FinalizeRequest`,
+  `PartialFinalizeRequest`, `PaymentDirectResponse`, `FiscalCheck`, `FiscalChecksResponse`,
+  `ReceiptResponse`, `MerchantDetails`, `Employee`, `EmployeeList`, `Submerchant`,
+  `SubmerchantList`, `SplitReceiver`, `SplitReceiverListResponse`, `SplitReceiverDetails`,
+  `QR`, `QRList`, `SubscriptionWebHookURLs`, `SubscriptionCreateRequest`,
+  `SubscriptionCreateResponse`, `StatementInvoice`, `StatementRefund`, `StatementResponse`,
+  `Reconciliation`, `WalletResponse`, `T2PPaymentStatusResponse`, `MonoPayKey`,
+  `MonoPayKeyImportRequest`, `MonoPayKeyListResponse`. У `slog` та з кожним дієсловом `fmt`,
+  що форматує значення, видно id, суми, статуси й валюти; імена, ЄДРПОУ, IBAN і маски карток
+  — `***`; від текстів замовлення, назв товарів і файлів лишається ознака, що їх задано
+  (`referenceSet:true`), від email, `metadata` і списків — кількість, від посилань — схема й
+  хост. Якщо ви показували такі значення користувачеві через `%v`, беріть потрібні поля
+  напряму. JSON не змінився.
+
 - **`webhook/relay`: програма може сама забирати події, `GET /relay/v1/events/next` (#461).**
   Програма, яка не приймає з'єднань, питає relay власним relay-ключем
   `?after=<курсор>&wait=<0..25>` і отримує одну подію такою, як її надіслав банк (тіло байт
@@ -365,6 +382,15 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: `acquiring`: наявна маска в логах і `fmt` стала суворішою (#463).** `CardData` і
+  `SyncCardData` показують лише останні 4 цифри номера картки, `ApplePayPayload` і
+  `GooglePayPayload` приховують `Token` цілком, `WalletCard` і `InvoiceStatusResponse` —
+  `maskedPan`. `InvoiceStatusResponse` замість `reference` показує `referenceSet`, а в
+  `paymentInfo` тепер видно також `approvalCode`, `rrn`, `tranId`, `terminal`, `bank`,
+  `country`, `fee` і `agentFee`. У v2.3.0 ці типи друкувалися без маски. Якщо ви шукаєте в
+  логах за `reference`, записуйте його окремим полем:
+  `slog.String("reference", inv.Reference)`. JSON не змінився.
 
 - **Увага: `Error()` помилок банку екранує невидимі й керівні символи (#472).** Стосується
   `monobank.APIError`, `acquiring.APIError` і `jar.APIError`: текст помилки лишається в одному
@@ -1081,8 +1107,8 @@
     `WalletData`, `WalletCard`, `SubscriptionWalletData`, запити
     `PaymentDirectRequest`, `SyncPaymentRequest`,
     `WalletPaymentRequest`, відповіді `InvoiceStatusResponse`,
-    `SubscriptionStatusResponse`): номер картки лишає перші 6 і останні
-    4 цифри, термін дії, CVV, криптограми й токени приховано; підписанти
+    `SubscriptionStatusResponse`): номер картки лишає останні 4
+    цифри, термін дії, CVV, криптограми й токени приховано; підписанти
     й заявка на реєстрацію в `corporate`; відповіді й гарантійний лист
     в `installment` (а також телефон у `ValidateClientRequest` і
     `CreateOrderRequest`); `business.SalaryRegistryStatus`

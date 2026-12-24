@@ -15,7 +15,7 @@ import (
 const (
 	fmtToken     = "aTestAcquiringToken0123456789"
 	fmtPAN       = "4111111111111111"
-	fmtPANMasked = "411111***1111"
+	fmtPANMasked = "***1111"
 	fmtCVV       = "739"
 	fmtExp       = "0931"
 	fmtCavv      = "AAABBEg0VhI0VniQEjRWAAAAAAA="
