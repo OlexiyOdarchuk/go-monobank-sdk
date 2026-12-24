@@ -288,11 +288,15 @@ func TestAdoptionThatWasNotSentReportsAFailedUndo(t *testing.T) {
 
 // Without a webhook at the bank there is no target to undo.
 func TestAdoptionThatWasNotSentWithoutAnOldWebhook(t *testing.T) {
-	r := newAPIRelay(t, APIOptions{IngressURL: "http://relay.example/s3cret-ingress"})
+	r := newAPIRelay(t, APIOptions{
+		IngressURL: "http://relay.example/s3cret-ingress", StateFile: filepath.Join(t.TempDir(), "relay.json"),
+	})
+	r.api.write = func(string, []byte) error { return errState }
 	c := personal.New("token", monobank.WithBaseURL("https://bank.example"))
 	defer c.Close()
 	err := r.AdoptExisting(t.Context(), &settingBank{adoptionBank{}, c})
 	require.ErrorIs(t, err, personal.ErrInsecureWebHook)
+	require.NotErrorIs(t, err, errState, "nothing is saved")
 	assert.Contains(t, err.Error(), "nothing was sent")
 	assert.Empty(t, r.Targets())
 }
