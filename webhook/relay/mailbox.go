@@ -135,6 +135,7 @@ type mailboxes struct {
 	// size of the bodies of these events, each counted once.
 	holders map[*forward]int
 	bytes   int64
+	// stopped keeps new mailboxes from being made; there are none then.
 	stopped bool
 }
 
@@ -233,9 +234,6 @@ func (m *mailboxes) largest() string {
 func (m *mailboxes) push(keys []string, f *forward, now time.Time) []mailLoss {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.stopped {
-		return nil
-	}
 	lost := m.tidy(now)
 	full, capped := make(map[string]int), make(map[string]int)
 	for _, key := range keys {
