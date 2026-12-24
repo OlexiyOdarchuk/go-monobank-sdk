@@ -1,11 +1,11 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
-	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
@@ -192,38 +192,58 @@ type ecCurve struct {
 // oidPrimeField is prime-field (X9.62), the field type of secp256k1.
 var oidPrimeField = asn1.ObjectIdentifier{1, 2, 840, 10045, 1, 1}
 
-// pkcs8PrivateKey is PrivateKeyInfo from RFC 5208. The optional
-// attributes that may follow are not needed and are ignored.
+// pkcs8PrivateKey is PrivateKeyInfo from RFC 5208 (OneAsymmetricKey in
+// RFC 5958). What may follow the private key, the attributes and the
+// public key, is read by checkAfterPKCS8Key.
 type pkcs8PrivateKey struct {
 	Version    int
-	Algo       pkix.AlgorithmIdentifier
+	Algo       algorithmIdentifier
 	PrivateKey []byte
+}
+
+// algorithmIdentifier is pkix.AlgorithmIdentifier that keeps its own DER,
+// to find elements that are none of its fields.
+type algorithmIdentifier struct {
+	Raw        asn1.RawContent
+	Algorithm  asn1.ObjectIdentifier
+	Parameters asn1.RawValue `asn1:"optional"`
 }
 
 const (
 	ecPrivateKeyBlockType    = "EC PRIVATE KEY"
 	pkcs8PrivateKeyBlockType = "PRIVATE KEY"
 	ecPrivateKeyVersion      = 1
+
+	pkcs8PrivateKeyFields = 3 // of pkcs8PrivateKey
+	pkcs8PublicKeyTag     = 1 // [1] IMPLICIT BIT STRING, RFC 5958
 )
 
 // NewCorpAuthMaker builds a [CorpAuthMaker] from a PEM-encoded
 // secp256k1 private key, either SEC1 ("EC PRIVATE KEY", what
 // openssl ecparam -genkey writes) or unencrypted PKCS#8
 // ("PRIVATE KEY", what openssl genpkey writes). Other PEM blocks, such
-// as "EC PARAMETERS", are skipped.
+// as "EC PARAMETERS", are skipped. Text with more than one block of
+// these two kinds is refused, also when they hold the same key: keep
+// the key meant for the bank in a file of its own.
 //
 // The key is checked before use: the curve in the key, given as an OID
 // or as explicit parameters (openssl ec -param_enc explicit), must be
 // secp256k1, the scalar must be in [1, n), and a public key stored
-// with it, an empty one included, must match the one derived from the
-// scalar. A key for another curve would otherwise load and sign with a
+// with it, inside SEC1 or in the [1] of PKCS#8 (RFC 5958), an empty one
+// included, must match the one derived from the scalar. A key for
+// another curve would otherwise load and sign with a
 // different key than the one registered with the bank.
 //
 // A SEC1 key, on its own or inside PKCS#8, with elements besides the
 // version, the scalar, the curve and the public key, or with these out
 // of order, is refused, and so is a SEC1 or PKCS#8 key followed by other
-// bytes in its block; attributes that follow the private key in PKCS#8
-// are ignored.
+// bytes in its block.
+//
+// A PKCS#8 key is refused when its version is not 0 or 1, when its
+// AlgorithmIdentifier has elements besides the algorithm and the curve,
+// and when the private key is followed by an element that is not
+// context-specific. Attributes ([0]) and other context-specific elements
+// after the private key are ignored.
 //
 // The error wraps [ErrDecodePrivateKey] and, where it applies,
 // [ErrNoPrivateKey], [ErrInvalidEC] or [ErrInvalidPrivateKey].
@@ -397,9 +417,18 @@ func serializeECDSAPubKeyUncompressed(pub *ecdsa.PublicKey) []byte {
 	return out
 }
 
-// decodePrivateKey extracts a secp256k1 ECDSA private key from the
-// first SEC1 ("EC PRIVATE KEY") or PKCS#8 ("PRIVATE KEY") PEM block.
+// decodePrivateKey extracts a secp256k1 ECDSA private key from the only
+// SEC1 ("EC PRIVATE KEY") or PKCS#8 ("PRIVATE KEY") PEM block.
 func decodePrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
+	// By the BEGIN markers, not the decoded blocks: pem.Decode skips a
+	// damaged block without a word, and the key meant may be that one.
+	count := 0
+	for _, typ := range []string{ecPrivateKeyBlockType, pkcs8PrivateKeyBlockType} {
+		count += bytes.Count(b, []byte("-----BEGIN "+typ+"-----"))
+	}
+	if count > 1 {
+		return nil, fmt.Errorf("the PEM text has %d private-key blocks, want one", count)
+	}
 	for {
 		var block *pem.Block
 		block, b = pem.Decode(b)
@@ -427,17 +456,77 @@ func parsePKCS8PrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	if len(rest) > 0 {
 		return nil, errors.New("bytes after the PKCS#8 private key")
 	}
+	if key.Version != 0 && key.Version != 1 {
+		return nil, fmt.Errorf("unknown PKCS#8 version %d", key.Version)
+	}
 	if !key.Algo.Algorithm.Equal(oidPublicKeyECDSA) {
 		return nil, fmt.Errorf("%w: PKCS#8 algorithm %v is not EC", ErrInvalidEC, key.Algo.Algorithm)
 	}
 	if len(key.Algo.Parameters.FullBytes) == 0 {
 		return nil, fmt.Errorf("%w: PKCS#8 key without curve parameters", ErrInvalidEC)
 	}
+	if rest, err := afterElements(key.Algo.Raw, 2); err != nil || len(rest) > 0 {
+		return nil, errors.New("PKCS#8 AlgorithmIdentifier has leftover elements")
+	}
 	if err := checkSecp256k1(key.Algo.Parameters.FullBytes); err != nil {
 		return nil, err
 	}
+	priv, err := parseECPrivateKey(key.PrivateKey)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAfterPKCS8Key(b, &priv.PublicKey); err != nil {
+		return nil, err
+	}
 
-	return parseECPrivateKey(key.PrivateKey)
+	return priv, nil
+}
+
+// checkAfterPKCS8Key checks what follows the private key in the PKCS#8
+// SEQUENCE in der: only context-specific elements, and each public key
+// among them is pub. The version does not matter here: a stored public
+// key is checked with version 0 too.
+func checkAfterPKCS8Key(der []byte, pub *ecdsa.PublicKey) error {
+	rest, err := afterElements(der, pkcs8PrivateKeyFields)
+	if err != nil {
+		return errors.New("unreadable PKCS#8 private key")
+	}
+	for len(rest) > 0 {
+		var element asn1.RawValue
+		if rest, err = asn1.Unmarshal(rest, &element); err != nil {
+			return errors.New("unreadable element after the private key in PKCS#8")
+		}
+		if element.Class != asn1.ClassContextSpecific {
+			return errors.New("unexpected element after the private key in PKCS#8")
+		}
+		if element.Tag != pkcs8PublicKeyTag {
+			continue
+		}
+		var stored asn1.BitString
+		_, err := asn1.UnmarshalWithParams(element.FullBytes, &stored, fmt.Sprintf("tag:%d", pkcs8PublicKeyTag))
+		if err != nil || stored.BitLength%8 != 0 {
+			return fmt.Errorf("%w: public key in PKCS#8 is not a BIT STRING of whole bytes", ErrInvalidEC)
+		}
+		if err := checkStoredPublicKey(stored.Bytes, pub); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// checkStoredPublicKey checks that the point stored with a private key
+// is the public key derived from its scalar.
+func checkStoredPublicKey(point []byte, pub *ecdsa.PublicKey) error {
+	stored, err := secp256k1.ParsePubKey(point)
+	if err != nil {
+		return fmt.Errorf("%w: stored public key: %w", ErrInvalidEC, err)
+	}
+	if !stored.ToECDSA().Equal(pub) {
+		return fmt.Errorf("%w: stored public key does not match the private key", ErrInvalidEC)
+	}
+
+	return nil
 }
 
 // parseECPrivateKey reads a SEC1 ASN.1 EC private-key blob and constructs
@@ -491,19 +580,15 @@ func parseECPrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 	padded := make([]byte, expected)
 	copy(padded[expected-len(raw):], raw)
 
-	priv := secp256k1.PrivKeyFromBytes(padded)
+	priv := secp256k1.PrivKeyFromBytes(padded).ToECDSA()
 	// By the field, not its content: an empty public key is no match either.
 	if len(privKey.PublicKey.FullBytes) > 0 {
-		stored, err := secp256k1.ParsePubKey(pub.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("%w: stored public key: %w", ErrInvalidEC, err)
-		}
-		if !stored.IsEqual(priv.PubKey()) {
-			return nil, fmt.Errorf("%w: stored public key does not match the private key", ErrInvalidEC)
+		if err := checkStoredPublicKey(pub.Bytes, &priv.PublicKey); err != nil {
+			return nil, err
 		}
 	}
 
-	return priv.ToECDSA(), nil
+	return priv, nil
 }
 
 // hasLeftoverElements reports whether the SEQUENCE in der, which decoded
@@ -518,19 +603,27 @@ func hasLeftoverElements(der []byte, key *ecPrivateKey) bool {
 	if len(key.PublicKey.FullBytes) > 0 {
 		known++
 	}
+	rest, err := afterElements(der, known)
+
+	return err != nil || len(rest) > 0
+}
+
+// afterElements returns what follows the first n elements of the
+// SEQUENCE in der.
+func afterElements(der []byte, n int) ([]byte, error) {
 	var seq, element asn1.RawValue
 	if _, err := asn1.Unmarshal(der, &seq); err != nil {
-		return true
+		return nil, err
 	}
 	rest := seq.Bytes
-	for range known {
+	for range n {
 		var err error
 		if rest, err = asn1.Unmarshal(rest, &element); err != nil {
-			return true
+			return nil, err
 		}
 	}
 
-	return len(rest) > 0
+	return rest, nil
 }
 
 // checkSecp256k1 accepts the DER of ECParameters that name secp256k1,
