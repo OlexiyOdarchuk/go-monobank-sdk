@@ -454,21 +454,33 @@ func TestUnparsedRedeliveryIsProcessedButNotRelayedAgain(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rc.codes[0], "a target without OnUnparsed answers 200 too")
 }
 
+// The bank is answered while the target still has the event. On the fake
+// clock of a bubble the answer takes no time at all, unless something in the
+// handler waits for the target.
 func TestBanksAnswerDoesNotWaitForASlowTarget(t *testing.T) {
-	release := make(chan struct{})
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	defer slow.Close()
-	defer close(release)
-	h, r := relayHandler(t, nil, Target{URL: slow.URL})
-	start := time.Now()
-	assert.Equal(t, http.StatusOK, serveBank(h, fromBank(t, stmt("acc", "tx1", -1))))
-	assert.Less(t, time.Since(start), time.Second)
-	eventually(t, func() bool { return r.Targets()[0].InFlight == 1 })
+	synctest.Test(t, func(t *testing.T) {
+		const targetTakes = 10 * time.Second
+		l := &attemptLog{answer: func(context.Context, int) outcome {
+			time.Sleep(targetTakes)
+
+			return ok200
+		}}
+		r := newRelay(t, Options{}, l)
+		t.Cleanup(func() { shutdownNow(t, r) })
+		var reported errs
+		h := lockWaitHandler(t, r, time.Minute, reported.add)
+		start := time.Now()
+		assert.Equal(t, http.StatusOK, serveBank(h, fromBank(t, stmt("acc", "tx1", -1))))
+		assert.Zero(t, time.Since(start), "the bank's answer waited")
+		synctest.Wait()
+		assert.Equal(t, 1, l.count())
+		assert.Equal(t, TargetStatus{Host: "a.example", InFlight: 1}, counters(r.Targets()[0]))
+
+		time.Sleep(targetTakes)
+		synctest.Wait()
+		assert.Equal(t, TargetStatus{Host: "a.example", Delivered: 1}, counters(r.Targets()[0]))
+		assert.Empty(t, reported.text())
+	})
 }
 
 func TestRedirectsAreNotFollowedNorRetried(t *testing.T) {
