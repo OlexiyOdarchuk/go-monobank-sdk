@@ -91,6 +91,22 @@ func TestPullQueryRefused(t *testing.T) {
 	}
 }
 
+func TestFormDecode(t *testing.T) {
+	got, ok := formDecode("a+b%20c%2Bd%2f;")
+	assert.True(t, ok)
+	assert.Equal(t, "a b c+d/;", got)
+	// Every pair of bytes after a "%", against the standard library.
+	for i := range 1 << 16 {
+		s := string([]byte{'%', byte(i >> 8), byte(i)})
+		want, err := url.QueryUnescape(s)
+		got, ok := formDecode(s)
+		require.Equal(t, err == nil && utf8.ValidString(want), ok, "%q", s)
+		if ok {
+			require.Equal(t, want, got, "%q", s)
+		}
+	}
+}
+
 // The order of the errors does not depend on the order of the parameters.
 func TestPullQueryErrorOrder(t *testing.T) {
 	for _, tt := range []struct {

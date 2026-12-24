@@ -696,6 +696,9 @@ func TestPullMovesOnlyTheDeadlinesTheServerHas(t *testing.T) {
 		rec = serve(&http.Server{ReadTimeout: 10 * time.Second, WriteTimeout: time.Minute})
 		assert.Equal(t, []time.Time{start.Add(21 * time.Second)}, rec.read)
 		assert.Equal(t, []time.Time{start.Add(time.Minute)}, rec.write, "never shorter")
+		start = time.Now()
+		rec = serve(&http.Server{ReadTimeout: time.Minute})
+		assert.Equal(t, []time.Time{start.Add(time.Minute)}, rec.read, "never shorter")
 	})
 }
 

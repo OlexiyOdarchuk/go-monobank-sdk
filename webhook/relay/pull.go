@@ -184,7 +184,7 @@ func (r *Relay) nextEvent(ctx context.Context, key string, q pullQuery) (pulled,
 		return pulled{}, aerr
 	}
 	defer turn.end()
-	for last := q.wait == 0; ; {
+	for last := false; ; {
 		// The scope is read before the mailbox is locked: api.mu comes
 		// first.
 		scope, ok := r.api.liveScope(key)
