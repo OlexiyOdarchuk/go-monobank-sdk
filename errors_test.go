@@ -225,8 +225,8 @@ func TestAPIError_codeTMRAtOtherStatus(t *testing.T) {
 	}
 }
 
-// Error() does not read ErrorCode. If it ever does, control characters
-// of the code have to be escaped there, as monobank-rs does.
+// Error() does not read ErrorCode. If it ever does, the code has to be
+// escaped there like the rest.
 func TestAPIError_ErrorLeavesOutTheCode(t *testing.T) {
 	with := &APIError{Method: "GET", URL: "https://example.com/x", StatusCode: 400, ErrorDescription: "bad", ErrorCode: "zq\nzq"}
 	without := *with

@@ -52,9 +52,9 @@
 // request URL scrubbed by the package, and in [Client.ByLongID] the jar
 // id in it. The short clientId of [Client.ByShortID] travels in the
 // request body and is not scrubbed. The text the bank sends in a
-// non-success answer, [APIError.ErrText], is printed as it is: jar
+// non-success answer, [APIError.ErrText], is not scrubbed either: jar
 // links are public by design, so the package does not strip them from
-// it.
+// it. It is escaped and cut, see [APIError.Error].
 //
 // # Logs
 //
@@ -80,6 +80,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -139,7 +140,7 @@ const MaxResponseBytes = 1 << 20
 // error text tends to end up in logs.
 //
 // ErrText and ErrorDescription are the bank's own text and are printed
-// as sent, not scrubbed: jar links are public by design, so a link or
+// escaped (see [APIError.Error]), but not scrubbed: jar links are public by design, so a link or
 // jar id the bank repeats there reaches the error text. Only errors
 // from the transport are scrubbed, of the request URL and, in
 // [Client.ByLongID], the jar id.
@@ -158,8 +159,15 @@ type APIError struct {
 }
 
 // Error implements error. It holds the status, the error code and the
-// error text the bank sent, but not the raw body. The text is printed
-// as sent, without scrubbing.
+// error text the bank sent, but not the raw body. Nothing is scrubbed.
+//
+// The code and the text are printed so that they stay on one line and
+// readable in logs: control characters, the line and paragraph separators
+// U+2028 and U+2029 and characters that are not drawn (zero-width ones,
+// bidirectional controls) are written as \n, \r, \t or \u{202e}, and a
+// backslash as \\; other text, Ukrainian included, is printed as it is.
+// The text is cut to its first 512 characters, with an ellipsis. The
+// fields keep what the bank sent.
 func (e *APIError) Error() string {
 	detail := e.ErrText
 	if detail == "" {
@@ -167,10 +175,10 @@ func (e *APIError) Error() string {
 	}
 	msg := fmt.Sprintf("jar: %d", e.StatusCode)
 	if e.ErrCode != "" {
-		msg += " " + e.ErrCode
+		msg += " " + banktext.Escape(e.ErrCode)
 	}
 	if detail != "" {
-		msg += ": " + detail
+		msg += ": " + banktext.Line(detail)
 	}
 
 	return msg

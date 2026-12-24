@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
 
@@ -104,12 +105,18 @@ type APIError struct {
 	base *monobank.APIError
 }
 
+// Error implements error. It holds the status, Code and Text, or without
+// a Code the text of the underlying *[monobank.APIError]. Code and Text
+// are printed with the escapes [monobank.APIError] describes, so that the
+// text stays on one line and readable in logs, and Text is cut to its
+// first 512 characters; the fields keep what the bank sent.
 func (e *APIError) Error() string {
+	code := banktext.Escape(string(e.Code))
 	switch {
 	case e.Code != "" && e.Text != "":
-		return fmt.Sprintf("acquiring: HTTP %d %s: %s", e.StatusCode, e.Code, e.Text)
+		return fmt.Sprintf("acquiring: HTTP %d %s: %s", e.StatusCode, code, banktext.Line(e.Text))
 	case e.Code != "":
-		return fmt.Sprintf("acquiring: HTTP %d %s", e.StatusCode, e.Code)
+		return fmt.Sprintf("acquiring: HTTP %d %s", e.StatusCode, code)
 	case e.base != nil:
 		return e.base.Error()
 	default:
