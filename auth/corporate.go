@@ -530,8 +530,10 @@ func checkAfterPKCS8Key(der []byte, pub *ecdsa.PublicKey) error {
 // in PKCS#8 that is not the public key: the attributes, or an extension
 // unknown to the SDK (RFC 5958 leaves room for them). Both must be
 // constructed. The type of an extension is unknown, so it is read as an
-// explicit tag around one element, like in the Rust SDK; the content of
-// the attributes is not read at all.
+// explicit tag around one element: the tag and the length of that element
+// must be readable and nothing may follow it. What the element is, an
+// unknown universal tag included, is not interpreted. The content of the
+// attributes is not read at all.
 func checkTaggedElement(element asn1.RawValue) error {
 	if !element.IsCompound {
 		return fmt.Errorf("primitive [%d] after the private key in PKCS#8", element.Tag)

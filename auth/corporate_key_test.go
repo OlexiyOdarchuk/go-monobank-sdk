@@ -448,10 +448,14 @@ func TestNewCorpAuthMaker_leftoverElements(t *testing.T) {
 func TestNewCorpAuthMaker_storedPublicKeyIsChecked(t *testing.T) {
 	f, _ := sec1Fields(t, false)
 	other, _ := sec1Fields(t, false)
+	var own asn1.RawValue // [1] with the right public key
+	_, err := asn1.Unmarshal(f[3], &own)
+	require.NoError(t, err)
 	for name, pub := range map[string][]byte{
 		"empty BIT STRING":                 tagged(t, 1, []byte{asn1.TagBitString, 1, 0}),
 		"one zero byte, point at infinity": tagged(t, 1, []byte{asn1.TagBitString, 2, 0, 0}),
 		"key of another scalar":            other[3],
+		"an element after the BIT STRING":  tagged(t, 1, append(bytes.Clone(own.Bytes), mustMarshal(t, 1)...)),
 	} {
 		for _, der := range [][]byte{sequence(t, f[0], f[1], f[2], pub), sequence(t, f[0], f[1], pub)} {
 			for format, in := range map[string][]byte{
