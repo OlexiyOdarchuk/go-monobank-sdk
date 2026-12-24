@@ -7,9 +7,10 @@ import (
 )
 
 // The expected values below follow each helper's documented rule, not its
-// output: IBAN keeps the country code and the last four characters, Phone
-// the last two digits, Email the first letter of the local part and the
-// domain. The length limits count bytes, as the helpers do.
+// output: IBAN keeps the country code and the last four characters, but a
+// value of 8 bytes or fewer, or with a non-ASCII character, is hidden
+// entirely; Phone and Email are always hidden entirely (an empty value stays
+// empty). The length limits count bytes, as the helpers do.
 
 func TestIBANBoundaries(t *testing.T) {
 	cases := []struct {
@@ -17,11 +18,12 @@ func TestIBANBoundaries(t *testing.T) {
 	}{
 		{"empty", "", ""},
 		{"one character", "U", "***"},
-		{"six bytes, one under the shortest kept form", "UA1234", "***"},
-		{"seven bytes, the shortest kept form", "UA12345", "UA***2345"},
-		{"eight bytes", "UA123456", "UA***3456"},
+		{"six bytes", "UA1234", "***"},
+		{"seven bytes", "UA12345", "***"},
+		{"eight bytes, the longest hidden value", "UA123456", "***"},
+		{"nine bytes, the shortest kept form", "UA1234567", "UA***4567"},
 		{"six bytes of two-byte runes", "ÄÄÄ", "***"},
-		{"multi-byte runes in the hidden middle", "UAÄÄÄ1234", "UA***1234"},
+		{"a non-ASCII character hides a long value", "UAÄÄÄ1234", "***"},
 		{"invalid UTF-8 within six bytes", "\xff\xfe\xfd", "***"},
 	}
 	for _, c := range cases {
@@ -37,11 +39,11 @@ func TestPhoneBoundaries(t *testing.T) {
 	}{
 		{"empty", "", ""},
 		{"one character", "1", "***"},
-		{"four bytes, one under the shortest kept form", "1234", "***"},
-		{"five bytes, the shortest kept form", "12345", "***45"},
-		{"six bytes", "123456", "***56"},
+		{"four bytes", "1234", "***"},
+		{"five bytes", "12345", "***"},
+		{"a full number", "+380671234567", "***"},
 		{"four bytes of two-byte runes", "ЖЖ", "***"},
-		{"multi-byte runes in the hidden part", "тел.+380671234567", "***67"},
+		{"multi-byte runes around a number", "тел.+380671234567", "***"},
 		{"invalid UTF-8 within four bytes", "\xff\xfe", "***"},
 	}
 	for _, c := range cases {
@@ -59,12 +61,12 @@ func TestEmailBoundaries(t *testing.T) {
 		{"one character", "o", "***"},
 		{"only an at sign", "@", "***"},
 		{"at sign first, no local part", "@example.com", "***"},
-		{"one-letter local part", "o@example.com", "o***@example.com"},
-		{"two-letter local part", "ol@example.com", "o***@example.com"},
-		{"the last at sign splits off the domain", "o@x@example.com", "o***@example.com"},
-		{"multi-byte first letter", "ölena@example.com", "ö***@example.com"},
-		{"Cyrillic local part", "олена@приклад.укр", "о***@приклад.укр"},
-		{"invalid UTF-8 first byte", "\xffolena@example.com", "\uFFFD***@example.com"},
+		{"one-letter local part", "o@example.com", "***"},
+		{"two-letter local part", "ol@example.com", "***"},
+		{"two at signs", "o@x@example.com", "***"},
+		{"multi-byte first letter", "ölena@example.com", "***"},
+		{"Cyrillic address", "олена@приклад.укр", "***"},
+		{"invalid UTF-8 first byte", "\xffolena@example.com", "***"},
 	}
 	for _, c := range cases {
 		if got := redact.Email(c.in); got != c.want {
@@ -78,6 +80,24 @@ func TestPANHidesAnyNonASCIIByte(t *testing.T) {
 	// but it is still not a digit, so the value is no card number.
 	if got := redact.PAN("41111111111\x801111"); got != redact.Mask {
 		t.Errorf("PAN with a 0x80 byte = %q, want %q", got, redact.Mask)
+	}
+}
+
+func TestPANLengthBoundary(t *testing.T) {
+	// A card number has 13 to 19 digits: a value under 13 bytes is hidden,
+	// one of 13 keeps only the last four digits.
+	cases := []struct {
+		name, in, want string
+	}{
+		{"empty", "", ""},
+		{"twelve digits", "411111111111", "***"},
+		{"thirteen digits, the shortest kept form", "4111111111111", "***1111"},
+		{"sixteen digits", "4111111111111234", "***1234"},
+	}
+	for _, c := range cases {
+		if got := redact.PAN(c.in); got != c.want {
+			t.Errorf("%s: PAN(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
 	}
 }
 
