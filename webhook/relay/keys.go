@@ -127,7 +127,8 @@ type KeyRequest struct {
 	Name string
 	// Scope is the most the key's programs may ever receive: every
 	// target registered with the key gets only events that pass both
-	// Scope and the target's own filter. The zero Filter passes all.
+	// Scope and the target's own filter, and a pull with the key gets only
+	// events that pass Scope. The zero Filter passes all.
 	Scope Filter
 	// MaxTargets is how many targets the key may register; 0 means 1.
 	MaxTargets int
@@ -543,11 +544,13 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 // refused and its targets get nothing, at once, even while the state file
 // is being written. The change is then saved in the state file, whether or
 // not ctx has ended, and the key's targets are removed with their queued
-// deliveries.
+// deliveries. A pull of the key that waits then ends with 403, and the
+// events waiting to be pulled are dropped and reported to
+// [Options.OnError].
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], [webhook.ErrShuttingDown]
-// once Shutdown was called, or the error of the state file; then the key works again, with its targets, as the file still has
-// it.
+// once Shutdown was called, or the error of the state file; then the key
+// works again, with its targets, as the file still has it.
 func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	a := r.api
 	if a == nil {

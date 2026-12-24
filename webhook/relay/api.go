@@ -320,7 +320,8 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 // 503 SHUTTING_DOWN.
 //
 // A pull waits up to 25 s. For that time the handler moves the deadlines
-// that the server's ReadTimeout and WriteTimeout set; behind middleware
+// that the server's ReadTimeout and WriteTimeout set, not shorter than
+// these timeouts; a deadline set by middleware is replaced. Behind middleware
 // whose ResponseWriter has no Unwrap method it cannot, and both have to be
 // 26 s or more, or unset. The same goes for a proxy in front of the API.
 //
@@ -631,6 +632,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 		body = []byte(`{"errCode":"INTERNAL_ERROR","errText":"the answer could not be written"}`)
 	}
 	w.Header().Set("Content-Type", "application/json")
+	// As net/http does by itself, unless the answer is flushed.
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }

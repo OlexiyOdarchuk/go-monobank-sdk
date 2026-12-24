@@ -72,7 +72,7 @@ type pulled struct {
 
 // Why a mailbox lost events.
 const (
-	whyFull    = "the mailbox is full with 1024"
+	whyFull    = "the mailbox holds 1024 events"
 	whyBytes   = "the mailboxes reached MaxPullBytes"
 	whyScope   = "the key's scope no longer lets them through"
 	whyIdle    = "no pull for 24 h, the mailbox was removed"

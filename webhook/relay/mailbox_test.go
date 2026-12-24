@@ -331,7 +331,7 @@ func TestStopEndsEveryPullForGood(t *testing.T) {
 
 func TestMailLossIsReportedWithoutTheEvent(t *testing.T) {
 	assert.EqualError(t, mailLoss{key1, 3, whyFull}.err(),
-		"relay: events dropped from the mailbox of key abcdefgh22: 3 (the mailbox is full with 1024)")
+		"relay: events dropped from the mailbox of key abcdefgh22: 3 (the mailbox holds 1024 events)")
 	for _, why := range []string{whyFull, whyBytes, whyScope, whyIdle, whyKeyGone, whyStopped} {
 		assert.NotEmpty(t, why)
 	}

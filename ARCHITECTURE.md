@@ -705,11 +705,14 @@ documentation has it under "Pulling events".
   does. A client that goes away ends its request's context, and the turn is free again; if
   the server does not notice, the turn is free at the end of the wait, at most 25 s. For
   the wait plus one second the pull moves the deadlines that the server's `WriteTimeout`
-  and `ReadTimeout` set, and never makes them shorter. A client that stops asking costs at
-  most 1024 events and its share of `MaxPullBytes`, for at most 24 h.
+  and `ReadTimeout` set, not shorter than these timeouts; a deadline set by middleware is
+  replaced. A client that stops asking costs at most 1024 events and its share of
+  `MaxPullBytes`, for at most 24 h.
 - **What is dropped** (past 1024 events, past `MaxPullBytes`, an event the key's scope no
   longer lets through, a mailbox removed with events in it) goes to `OnError` with the key
-  id, the count and a fixed reason, after every lock is released. A removal with a key is
+  id, the count and a fixed reason, after every lock is released. A pull reports once its
+  turn is over and its answer is sent, so a slow `OnError` does not hold up the next pull
+  of the key or this answer. A removal with a key is
   reported like the other warnings of a change, once the change lock is free.
 
 `webhook.NewHandler` refuses a relay whose `MaxPullBytes` is less than the handler's
@@ -781,18 +784,20 @@ unsent jobs as dropped. When `Shutdown` returns, no goroutine of the relay is le
 call: a second `Shutdown` whose own context ends while it waits for the first
 returns at once with that error.
 
-`OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, or a
-retry that overflows the full queue), `Forward` (a full queue, events a mailbox dropped,
-client-info that could not be read, a failed `Record.Add`), the goroutine serving a
-request to `APIHandler` (a failed key change or account-token check, events a mailbox
+`OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, a retry
+that overflows the full queue, or, when it saves the target's health or removes a failing
+target, what that change has to report: a state file directory that could not be synced,
+the mailbox events of a key that is gone), `Forward` (a full queue, events a mailbox
+dropped, client-info that could not be read, a failed `Record.Add`), the goroutine serving
+a request to `APIHandler` (a failed key change or account-token check, events a mailbox
 dropped), the caller of `IssueKey`, `UpdateKey`, `RevokeKey` or `AdoptExisting` (a state
-file directory that could not be synced, the events of a key that is gone), the caller of
-`New` (a stored target the options no longer allow; the Relay is not returned yet), or the
-caller of `Shutdown` (for what it dropped). A panic in it is recovered, but a callback
-that blocks inside an `attempt` keeps that goroutine alive, so `Shutdown` keeps waiting
-for it even after its context has ended; a callback there that itself waits for `Shutdown`
-may never return. `Shutdown` makes its own reports while it holds the semaphore that a
-second call waits for: a callback that blocks there holds it up, and one that calls
+file directory that could not be synced, the mailbox events of a key that is gone), the
+caller of `New` (a stored target the options no longer allow; the Relay is not returned
+yet), or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but a
+callback that blocks inside an `attempt` keeps that goroutine alive, so `Shutdown` keeps
+waiting for it even after its context has ended; a callback there that itself waits for
+`Shutdown` may never return. `Shutdown` makes its own reports while it holds the semaphore
+that a second call waits for: a callback that blocks there holds it up, and one that calls
 `Shutdown` again without a deadline never returns. A callback that runs in `Forward`, in a
 request to `APIHandler` or in one of those methods does not hold up `Shutdown`, and may
 still run after it has returned. Reports about the owner's client-info and about an

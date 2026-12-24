@@ -254,6 +254,69 @@ func TestLongPollLooksOnceMoreAtItsEnd(t *testing.T) {
 	})
 }
 
+// The same when the request's context ends first.
+func TestLongPollLooksOnceMoreWhenItsContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, key, id := pullRelay(t, APIOptions{}, nil)
+		start := time.Now()
+		p := begin(r, http.MethodGet, pathNext+"?wait=25", key)
+		body := stmt("jar", "1", 1)
+		m := r.api.mail
+		m.mu.Lock()
+		m.add(m.boxes[id], &forward{body: []byte(body), event: readEvent([]byte(body))})
+		m.mu.Unlock()
+		assert.False(t, p.returned())
+		p.leave()
+		<-p.done
+		assert.Equal(t, http.StatusOK, p.rec.Code)
+		assert.Equal(t, body, p.rec.Body.String())
+		assert.Zero(t, time.Since(start))
+	})
+}
+
+// An OnError that does not return holds up neither the answer of the pull
+// that reports nor the next pull of the key.
+func TestSlowOnErrorDoesNotKeepTheTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		called, release := make(chan struct{}), make(chan struct{})
+		r, key, id := pullRelay(t, APIOptions{}, func(error) { close(called); <-release })
+		pullNow(t, r, key, "")
+		bankSends(t, r, "jar", "1")
+		_, err := r.UpdateKey(context.Background(), id, KeyUpdate{Scope: &Filter{Accounts: []string{"other"}}})
+		require.NoError(t, err)
+		body := bankSends(t, r, "other", "2")
+		p := begin(r, http.MethodGet, pathNext, key)
+		<-called
+		assert.False(t, p.returned())
+		assert.True(t, p.rec.Flushed)
+		assert.Equal(t, body, p.rec.Body.String())
+		rec := pullNow(t, r, key, "after="+cursorOf(p.rec))
+		assert.Equal(t, http.StatusNoContent, rec.Code)
+		close(release)
+		<-p.done
+	})
+}
+
+// A pull that is refused because another waits may still have removed the
+// idle mailbox of another key.
+func TestRefusedPullReportsTheIdleMailboxItRemoved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var got errs
+		r, key, _ := pullRelay(t, APIOptions{}, got.add)
+		idle := issueForTarget(t, r, 1)
+		idleID, _ := parseKey(idle)
+		pullNow(t, r, idle, "")
+		bankSends(t, r, "jar", "1")
+		time.Sleep(24*time.Hour - 10*time.Second)
+		p := begin(r, http.MethodGet, pathNext+"?wait=25", key)
+		time.Sleep(10 * time.Second)
+		assert.Empty(t, got.text())
+		refusedPull(t, pullNow(t, r, key, ""), 409, "PULL_IN_PROGRESS", "the key already has a pull waiting")
+		assert.Equal(t, mailLoss{idleID, 1, whyIdle}.err().Error()+"\n", got.text())
+		<-p.done
+	})
+}
+
 func TestRevocationEndsAWaitOnceItIsSaved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var got errs

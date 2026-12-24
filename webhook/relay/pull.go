@@ -150,12 +150,22 @@ func (r *Relay) pull(w http.ResponseWriter, req *http.Request, cred credential) 
 	// The key's turn is over before the answer is written: the next pull
 	// may come as soon as the client has it, and a slow client does not
 	// keep the turn.
-	got, aerr := r.nextEvent(req.Context(), cred.key.ID, q)
+	got, lost, aerr := r.nextEvent(req.Context(), cred.key.ID, q)
 	if aerr != nil {
 		writeError(w, aerr)
-
-		return
+	} else {
+		writePulled(w, got)
 	}
+	if len(lost) > 0 {
+		// OnError may be slow: by now the turn is free, and the client gets
+		// its answer first, before the write deadline.
+		_ = http.NewResponseController(w).Flush()
+		r.reportLosses(lost)
+	}
+}
+
+// writePulled writes a pullEvent or a pullEmpty.
+func writePulled(w http.ResponseWriter, got pulled) {
 	h := w.Header()
 	h.Set(cursorHeader, got.cursor.String())
 	if got.kind == pullEmpty {
@@ -174,14 +184,16 @@ func (r *Relay) pull(w http.ResponseWriter, req *http.Request, cred credential) 
 }
 
 // nextEvent finds the next event of the key, waiting for one as long as q
-// asks. The result is a pullEvent or a pullEmpty.
-func (r *Relay) nextEvent(ctx context.Context, key string, q pullQuery) (pulled, *apiError) {
+// asks. The result is a pullEvent or a pullEmpty. What the mailboxes
+// dropped meanwhile is for the caller to report, whatever the result:
+// OnError must not run while the key's turn is taken.
+func (r *Relay) nextEvent(ctx context.Context, key string, q pullQuery) (_ pulled, lost []mailLoss, _ *apiError) {
 	// Set before the first look, so that the wait counts from here.
 	end := time.NewTimer(q.wait)
 	defer end.Stop()
-	turn, aerr := r.beginPull(key)
+	turn, lost, aerr := r.beginPull(key)
 	if aerr != nil {
-		return pulled{}, aerr
+		return pulled{}, lost, aerr
 	}
 	defer turn.end()
 	for last := false; ; {
@@ -189,22 +201,22 @@ func (r *Relay) nextEvent(ctx context.Context, key string, q pullQuery) (pulled,
 		// first.
 		scope, ok := r.api.liveScope(key)
 		if !ok {
-			return pulled{}, errForbidden
+			return pulled{}, lost, errForbidden
 		}
-		got, lost := turn.step(q.after, time.Now(), func(f *forward) bool { return scope.matches(&f.event) })
-		r.reportLosses(lost)
+		got, skipped := turn.step(q.after, time.Now(), func(f *forward) bool { return scope.matches(&f.event) })
+		lost = append(lost, skipped...)
 		switch got.kind {
 		case pullEvent:
-			return got, nil
+			return got, lost, nil
 		case pullAhead:
-			return pulled{}, badRequest("the cursor is ahead of the relay")
+			return pulled{}, lost, badRequest("the cursor is ahead of the relay")
 		case pullGone:
-			return pulled{}, errForbidden
+			return pulled{}, lost, errForbidden
 		case pullStopped:
-			return pulled{}, errShuttingDown
+			return pulled{}, lost, errShuttingDown
 		case pullEmpty:
 			if last {
-				return got, nil
+				return got, lost, nil
 			}
 		}
 		select {
@@ -221,8 +233,9 @@ func (r *Relay) nextEvent(ctx context.Context, key string, q pullQuery) (pulled,
 
 // beginPull takes the key's turn. The key is looked up under the same hold
 // of api.mu as its mailbox is made: a revocation, which removes the
-// mailbox, comes before both or after both.
-func (r *Relay) beginPull(key string) (*pullTurn, *apiError) {
+// mailbox, comes before both or after both. The losses, of any key, are for
+// the caller to report also when there is no turn.
+func (r *Relay) beginPull(key string) (*pullTurn, []mailLoss, *apiError) {
 	a := r.api
 	now := time.Now()
 	a.mu.RLock()
@@ -230,19 +243,18 @@ func (r *Relay) beginPull(key string) (*pullTurn, *apiError) {
 	if k == nil || k.expired(now) {
 		a.mu.RUnlock()
 
-		return nil, errForbidden
+		return nil, nil, errForbidden
 	}
 	turn, lost, err := a.mail.begin(key, now, newTargetID)
 	a.mu.RUnlock()
-	r.reportLosses(lost)
 	switch {
 	case errors.Is(err, errPullBusy):
-		return nil, errInProgress
+		return nil, lost, errInProgress
 	case err != nil:
-		return nil, errShuttingDown
+		return nil, lost, errShuttingDown
 	}
 
-	return turn, nil
+	return turn, lost, nil
 }
 
 // liveScope is the scope of the key as it is now; ok is false once the key
@@ -297,12 +309,13 @@ func (r *Relay) reportLosses(lost []mailLoss) {
 	}
 }
 
-// extendDeadlines moves the deadlines that the server's ReadTimeout and
-// WriteTimeout set for req to at least d from now. The read deadline
-// counts too: net/http reads on during a request, to see the client leave,
-// and a timeout there ends the request's context. A deadline the server
-// does not set is left alone, because over HTTP/1.1 one set here would
-// apply where there was none.
+// extendDeadlines sets the deadlines of req anew, d from now but not
+// shorter than the server's own ReadTimeout and WriteTimeout. The read
+// deadline counts too: net/http reads on during a request, to see the client
+// leave, and a timeout there ends the request's context. A deadline is set
+// only where the server has a timeout, because over HTTP/1.1 it would
+// otherwise apply where there was none. One that middleware has set cannot
+// be read: it is replaced then, whether it was longer or shorter.
 func extendDeadlines(w http.ResponseWriter, req *http.Request, d time.Duration) {
 	srv, _ := req.Context().Value(http.ServerContextKey).(*http.Server)
 	if srv == nil {
