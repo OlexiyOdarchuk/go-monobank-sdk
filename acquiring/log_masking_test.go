@@ -175,7 +175,35 @@ func maskCases() []maskCase {
 		{acquiring.MonoPayKeyImportRequest{KeyValue: "public", KeyName: "MARKkeyName", ExpiresAt: "e-1"},
 			"{keyValue:public keyNameSet:true expiresAt:e-1}"},
 		{acquiring.MonoPayKeyListResponse{Result: []acquiring.MonoPayKey{{KeyName: "MARKkeyName"}}}, "{result:1}"},
-		// Types masked before: what they hide is stricter now.
+		// Types masked before #463.
+		{acquiring.PaymentDirectRequest{
+			Amount: 4200, Currency: currency.UAH, CardData: acquiring.CardData{PAN: "4111111111111111", Exp: "MARKexp", CVV: "MARKcvv"},
+			MerchantPaymInfo: &order, WebHookURL: markURL + "hook", PaymentType: acquiring.PaymentDebit,
+			SaveCardData: &acquiring.SaveCardData{SaveCard: true}, RedirectURL: "https://ok.example/MARKredirect",
+			InitiationKind: acquiring.InitClient,
+		}, "{amount:4200 ccy:UAH cardData:{pan:***1111 exp:*** cvv:***} merchantPaymInfoSet:true " +
+			"webHookUrl:https://pay.example:8443/*** paymentType:debit saveCardDataSet:true " +
+			"redirectUrl:https://ok.example/*** initiationKind:client}"},
+		{acquiring.SyncPaymentRequest{
+			Amount: 4200, Currency: currency.UAH, MerchantPaymInfo: &acquiring.SyncMerchantPaymInfo{Reference: "MARKreference"},
+			ApplePay: &acquiring.ApplePayPayload{Token: "MARK111111111111", EciIndicator: "05"},
+		}, "{amount:4200 ccy:UAH merchantPaymInfoSet:true applePay:{token:*** exp: eciIndicator:05 cryptogram:}}"},
+		{acquiring.WalletPaymentRequest{
+			CardToken: "MARKtoken", Amount: 4200, Currency: currency.UAH, RedirectURL: "https://ok.example/MARKredirect",
+			WebHookURL: markURL + "hook", InitiationKind: acquiring.InitMerchant, MerchantPaymInfo: &order,
+			PaymentType: acquiring.PaymentHold, GToken: "MARKgToken", AToken: "MARKaToken",
+		}, "{cardToken:*** amount:4200 ccy:UAH redirectUrl:https://ok.example/*** webHookUrl:https://pay.example:8443/*** " +
+			"initiationKind:merchant merchantPaymInfoSet:true paymentType:hold gToken:*** aToken:***}"},
+		{acquiring.SubscriptionStatusResponse{
+			SubscriptionID: "sub-1", Status: acquiring.SubscriptionActive, StartDate: "s-1", EndDate: "e-1", Amount: 4200,
+			Currency: currency.UAH, Interval: "1m", NextChargeDate: "n-1", CancellationDesc: "desc",
+			Summary: acquiring.SubscriptionSummary{TotalPaid: 2, TotalFailed: 1},
+			WalletData: acquiring.SubscriptionWalletData{
+				CardToken: "MARKtoken", WalletID: "wallet-1", Status: acquiring.WalletCreated, FailureDescription: "fail",
+			},
+		}, "{subscriptionId:sub-1 status:active startDate:s-1 endDate:e-1 amount:4200 ccy:UAH interval:1m nextChargeDate:n-1 " +
+			"cancellationDesc:desc totalPaid:2 totalFailed:1 walletData:{cardToken:*** walletId:wallet-1 status:created " +
+			"failureDescription:fail}}"},
 		{acquiring.CardData{PAN: "4111111111111111", Exp: "MARKexp", CVV: "MARKcvv"}, "{pan:***1111 exp:*** cvv:***}"},
 		{acquiring.SyncCardData{
 			PAN: "4111111111111111", Type: acquiring.FPAN, Exp: "MARKexp", CVV: "MARKcvv", EciIndicator: "05",
