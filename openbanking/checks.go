@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -19,6 +20,9 @@ var ErrInvalidRequest = errors.New("openbanking: invalid request")
 var (
 	amountPattern   = regexp.MustCompile(`^-?[0-9]{1,14}(\.[0-9]{1,3})?$`)
 	currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
+
+	// badEscape is a percent sign that two hex digits do not follow.
+	badEscape = regexp.MustCompile(`%([^0-9A-Fa-f]|$|[0-9A-Fa-f]([^0-9A-Fa-f]|$))`)
 )
 
 // check refuses a body whose amount or currencies do not have the form of
@@ -30,6 +34,11 @@ func (in *CreatePaymentRequest) check() error {
 	if !amountPattern.MatchString(in.InstructedAmount.Value) {
 		return fmt.Errorf("%w: instructedAmount.amount must be 1 to 14 digits, "+
 			"optionally with a dot and 1 to 3 decimals", ErrInvalidRequest)
+	}
+	// The pattern allows a sign and zero because the schema is shared with
+	// balances and statement entries; a payment is of more than zero.
+	if strings.HasPrefix(in.InstructedAmount.Value, "-") || !strings.ContainsAny(in.InstructedAmount.Value, "123456789") {
+		return fmt.Errorf("%w: instructedAmount.amount must be more than zero", ErrInvalidRequest)
 	}
 	if err := checkAccountCurrency("creditorAccount.currency", in.CreditorAccount.Currency); err != nil {
 		return err
@@ -87,7 +96,8 @@ func checkRedirectURI(uri string) error {
 		return nil
 	}
 
-	return fmt.Errorf("%w: %s must be an absolute URI without spaces and control characters",
+	return fmt.Errorf("%w: %s must be an absolute URI (for http and https with a host, a port up to 65535), "+
+		"without spaces, control characters and bad percent escapes",
 		ErrInvalidRequest, HeaderTPPRedirectURI)
 }
 
@@ -100,12 +110,23 @@ func hasSpaceOrControl(s string) bool {
 }
 
 // isAbsoluteURI reports whether uri has a scheme and, for http and https,
-// a host, which those schemes require. An address of an app's own scheme
-// has no such rule: "myapp:/callback" is an absolute URI.
+// a host after "//", which those schemes require. An app's own scheme has
+// no such rule: "myapp:done" is a redirect address by RFC 8252, section
+// 7.1. A port, which url.Parse accepts at any length, has to fit in 16
+// bits, and escapes are checked here because url.Parse does not look at
+// those of the query and of an address without a slash.
 func isAbsoluteURI(uri string) bool {
+	if badEscape.MatchString(uri) {
+		return false
+	}
 	u, err := url.Parse(uri)
 	if err != nil || !u.IsAbs() {
 		return false
+	}
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return false
+		}
 	}
 
 	return u.Hostname() != "" || (u.Scheme != "http" && u.Scheme != "https")

@@ -234,12 +234,13 @@ wait between their own requests, because the bank allows one statement call a mi
   field is required; the proportions are left to the bank.
 - `openbanking` checks four forms of the spec before sending and returns
   `openbanking.ErrInvalidRequest`: the amount pattern as written, with no trimming of
-  zeros; `[A-Z]{3}` for the currency of the amount and, when set, of an account; an
-  absolute `TPP-Redirect-URI`; and `REDIRECT` or `DECOUPLED` as the SCA preference. ASCII
+  zeros, and an amount above zero, as the pattern is shared with balances; `[A-Z]{3}` for the currency of the amount and, when set, of an account; an
+  absolute `TPP-Redirect-URI` with a port of at most 65535; and `REDIRECT` or `DECOUPLED` as the SCA preference. ASCII
   whitespace and control characters in the address are refused before it is parsed, because
   `url.Parse` accepts some of them and the header carries the text as given. A payment poll
   ends on `TransactionStatus.IsFinal` (`ACSC`, `ACCC`, `RJCT`, `CANC`), the same set as in
-  the Rust SDK; an authorisation poll ends on `SCAFinalised` or `SCAFailed`.
+  the Rust SDK; an authorisation poll ends on `SCAStatus.IsFinal`
+  (`finalised`, `failed`).
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every

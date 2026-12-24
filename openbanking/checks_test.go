@@ -38,6 +38,16 @@ func TestTransactionStatus_finalAndDebited(t *testing.T) {
 	}
 }
 
+// started, finalised and failed are the enum of the spec's scaStatus.
+func TestSCAStatus_final(t *testing.T) {
+	for status, final := range map[SCAStatus]bool{
+		"started": false, "finalised": true, "failed": true,
+		"": false, "received": false, "exempted": false, "finalized": false, "Finalised": false, "failed ": false,
+	} {
+		assert.Equal(t, final, status.IsFinal(), "%q", status)
+	}
+}
+
 func validPayment() *CreatePaymentRequest {
 	return &CreatePaymentRequest{
 		InstructedAmount: Amount{Currency: "UAH", Value: "100.02"},
@@ -89,11 +99,12 @@ func createConsent(t *testing.T, in *CreateConsentRequest, opts InitiationOption
 	return got, err
 }
 
-// The spec's pattern of amount: -?[0-9]{1,14}(\.[0-9]{1,3})?
+// The spec's pattern of amount: -?[0-9]{1,14}(\.[0-9]{1,3})?, and a payment
+// is of more than zero.
 func TestCreatePayment_amountPattern(t *testing.T) {
 	accepted := []string{
-		"100.02", "1", "0", "-1", "-100.02", "0.1", "0.01", "0.001", "007", "1.000",
-		"99999999999999", "99999999999999.999", "-99999999999999.999",
+		"100.02", "1", "9", "0.1", "0.01", "0.001", "0.009", "10", "007", "1.000",
+		"99999999999999", "99999999999999.999",
 	}
 	for _, value := range accepted {
 		t.Run("sent/"+value, func(t *testing.T) {
@@ -111,6 +122,8 @@ func TestCreatePayment_amountPattern(t *testing.T) {
 		"+1", "--1", "1-", "- 1", " 1", "1 ", "1 000", "1\n", "\n1", "1\t", "1\x00",
 		"1,5", "1.2.3", "1..2", "1.-2", "1e3", "0x1", "1_000", "NaN", "Inf", "ten",
 		"１", "٣", "1.٣", "100.02 UAH", "\xff",
+		"0", "00", "0.0", "0.00", "0.000", "00000000000000.000",
+		"-0", "-0.00", "-1", "-100.02", "-0.001", "-99999999999999.999",
 	}
 	for _, value := range refused {
 		t.Run("refused/"+strconv.Quote(value), func(t *testing.T) {
@@ -118,19 +131,22 @@ func TestCreatePayment_amountPattern(t *testing.T) {
 			in.InstructedAmount.Value = value
 			got, err := createPayment(t, in, testConsentOptions())
 			requireRefused(t, err, got, "instructedAmount.amount")
+			if len(value) > 3 {
+				assert.NotContains(t, err.Error(), value)
+			}
 		})
 	}
 }
 
-// matchesAmount is the pattern read by hand, independent of the regular
-// expression the SDK uses.
-func matchesAmount(s string) bool {
+// payable is the pattern read by hand, independent of the regular
+// expression the SDK uses, without the sign and with a digit above zero.
+func payable(s string) bool {
 	digits := func(part string, most int) bool {
 		return part != "" && len(part) <= most && strings.Trim(part, "0123456789") == ""
 	}
-	whole, fraction, dot := strings.Cut(strings.TrimPrefix(s, "-"), ".")
+	whole, fraction, dot := strings.Cut(s, ".")
 
-	return digits(whole, 14) && (!dot || digits(fraction, 3))
+	return digits(whole, 14) && (!dot || digits(fraction, 3)) && strings.Trim(s, "0.") != ""
 }
 
 // Every string of up to six characters of the alphabet, and every length
@@ -139,7 +155,7 @@ func TestCheckPayment_amountProperty(t *testing.T) {
 	check := func(value string) {
 		in := validPayment()
 		in.InstructedAmount.Value = value
-		if ok := in.check() == nil; ok != matchesAmount(value) {
+		if ok := in.check() == nil; ok != payable(value) {
 			t.Fatalf("%q: accepted %v, want %v", value, ok, !ok)
 		}
 	}
@@ -159,6 +175,8 @@ func TestCheckPayment_amountProperty(t *testing.T) {
 			for _, sign := range []string{"", "-", "+"} {
 				check(sign + strings.Repeat("9", whole))
 				check(sign + strings.Repeat("9", whole) + "." + strings.Repeat("0", fraction))
+				check(sign + strings.Repeat("0", whole) + "." + strings.Repeat("0", fraction))
+				check(sign + strings.Repeat("0", whole) + "." + strings.Repeat("0", fraction) + "1")
 			}
 		}
 	}
@@ -280,9 +298,15 @@ func TestCheckRedirectURI_absolute(t *testing.T) {
 		"http://localhost:8080/cb?state=a%20b&x=1#done",
 		"https://127.0.0.1/cb",
 		"https://[::1]:8443/cb",
+		"https://example.com:0/cb", "https://example.com:1/cb", "https://example.com:65535/cb",
+		"https://example.com:00443/cb", "https://example.com:/cb", "myapp://host:65535/cb",
 		"myapp://callback",
 		"myapp:/callback",
+		"myapp:done", // RFC 8252, section 7.1: an app's own scheme needs no host
+		"com.example.app:/oauth2redirect",
 		"com.example.app:callback",
+		"httpsx:done",
+		"https://example.com/%41%4a%4A?a=%0a#%0A", "myapp:a%20b",
 		"https://example.com/оплата",
 	}
 	for _, uri := range accepted {
@@ -292,7 +316,14 @@ func TestCheckRedirectURI_absolute(t *testing.T) {
 		"payment/done", "/payment/done", "//example.com/done", "?a=1", "#a", "example.com", "example.com/done",
 		"not a uri", "https", "://example.com", ":", "1app://callback", "ünï://callback",
 		"https://", "https://#a", "https://?a=1", "https:///done", "https://:443/done", "https://user@/done",
+		"https:/example.com", "https:/done", "HTTPS:example.com", "HTTPS:///done", "hTTp:/done", "http:///done",
+		"https://example.com/%", "https://example.com/%2", "https://example.com/%2g", "https://example.com/%g2",
+		"https://example.com/?a=%", "https://example.com/?a=%2", "https://example.com/?a=%zz", "https://example.com/?a=%%20",
+		"https://example.com/#%", "https://example.com/#%2x", "https://example.com/%20%2",
+		"myapp:%", "myapp:done%2", "myapp:%zz", "myapp://callback?a=%zz", "com.example.app:/oauth2redirect#%x1",
 		"https:example.com", "https:", "http://", "http:done", "HTTPS://",
+		"https://example.com:65536/cb", "https://example.com:99999", "https://[::1]:65536/cb",
+		"https://example.com:99999999999999999999/cb", "http://example.com:65536/cb", "myapp://host:65536/cb",
 		"https://example.com/%zz", "https://example.com:port/", "https://[::1/",
 	}
 	for _, uri := range refused {
@@ -339,6 +370,21 @@ func TestRedirectURI_refusedBeforeSending(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, got.Header, http.CanonicalHeaderKey(HeaderTPPRedirectURI))
 		})
+	}
+}
+
+// The spec says format: ipv4, but customers have IPv6 addresses too, so
+// the SDK sends one as given.
+func TestPSUIPAddress_ipv6IsSent(t *testing.T) {
+	opts := testConsentOptions()
+	for _, ip := range []string{"203.0.113.7", "2001:db8::7"} {
+		opts.PSU.IPAddress = ip
+		got, err := createPayment(t, validPayment(), opts)
+		require.NoError(t, err)
+		assert.Equal(t, ip, got.Header.Get(HeaderPSUIPAddress))
+		got, err = createConsent(t, validConsent(), opts)
+		require.NoError(t, err)
+		assert.Equal(t, ip, got.Header.Get(HeaderPSUIPAddress))
 	}
 }
 
@@ -396,15 +442,23 @@ var plainHTTP = regexp.MustCompile(`^https?://[a-z0-9]+(\.[a-z0-9]+)*(:[0-9]{1,4
 // schemeFirst is the start of an absolute URI by RFC 3986, section 3.1.
 var schemeFirst = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 
+var (
+	validEscape = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+	webScheme   = regexp.MustCompile(`^(?i:https?):`)
+	webHost     = regexp.MustCompile(`^(?i:https?)://[^/?#]`)
+)
+
 func FuzzCheckRedirectURI(f *testing.F) {
 	for _, uri := range []string{
 		"", "https://example.com/redirect", " https://example.com/ ", "https://example.com/a\tb",
 		"https://example.com/#a\nb", "https://example.com/\x7f", "https://", "https:///x", "https:x",
+		"myapp:done", "com.example.app:/oauth2redirect", "https://example.com/?a=%zz", "myapp:%2",
 		"myapp://callback", "//example.com", "/done", "https://example.com/%zz", "https://[::1]:8443/",
 	} {
 		f.Add(uri)
 	}
-	const refusal = "openbanking: invalid request: TPP-Redirect-URI must be an absolute URI without spaces and control characters"
+	const refusal = "openbanking: invalid request: TPP-Redirect-URI must be an absolute URI (for http and https with a host, a port up to 65535), " +
+		"without spaces, control characters and bad percent escapes"
 
 	f.Fuzz(func(t *testing.T, uri string) {
 		err := checkRedirectURI(uri)
@@ -426,6 +480,14 @@ func FuzzCheckRedirectURI(f *testing.F) {
 		// parser or a header may drop.
 		if !schemeFirst.MatchString(uri) {
 			t.Fatalf("%q is accepted without a scheme", uri)
+		}
+		// Property: every percent sign starts an escape.
+		if strings.Contains(validEscape.ReplaceAllString(uri, ""), "%") {
+			t.Fatalf("%q is accepted with a bad escape", uri)
+		}
+		// Property: http and https have // and something after it.
+		if webScheme.MatchString(uri) && !webHost.MatchString(uri) {
+			t.Fatalf("%q is accepted without a host", uri)
 		}
 		for i := range len(uri) {
 			if uri[i] <= ' ' || uri[i] == 0x7f {

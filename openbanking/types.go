@@ -228,6 +228,14 @@ const (
 	SCAFailed SCAStatus = "failed"
 )
 
+// IsFinal reports whether the authentication is over and a poll of it
+// ends here: finalised or failed. started is not final, and neither is a
+// value the SDK does not know. It says how the authentication ended, not
+// what became of the payment: that is [TransactionStatus.IsFinal].
+func (s SCAStatus) IsFinal() bool {
+	return s == SCAFinalised || s == SCAFailed
+}
+
 // SCAApproach is how the PSU is taken through authentication.
 //
 // For payment authorisation the spec fixes it by the PSU's type and
@@ -654,15 +662,15 @@ func Messages(err error) []ClientMessage {
 // PSU describes the payment-service user the TPP acts for. The fields
 // become the Berlin Group PSU-* request headers.
 //
-// Which of them the bank needs depends on the customer: a natural
-// person or sole proprietor is identified by ID/IDType, a legal
-// entity by CorporateID/CorporateIDType. IPAddress is the address of
-// the PSU's own device and is mandatory when creating a consent or a
-// payment. The spec types PSU-IP-Address as format ipv4 everywhere,
-// so it gives no way to pass an IPv6 address; the SDK forwards the
-// value unchecked. The spec does not say what the bank does with it, but
-// forwarding your own server's address instead of the customer's
-// makes the field meaningless.
+// Which of them the bank needs depends on the customer: a natural person
+// or sole proprietor is identified by ID/IDType, a legal entity by
+// CorporateID/CorporateIDType. IPAddress is the address of the PSU's own
+// device and is mandatory when creating a consent or a payment. The spec
+// types PSU-IP-Address as format ipv4 everywhere. The SDK does not
+// refuse an IPv6 address, on purpose: customers have them, and the spec
+// does not say what the bank does with one. The value is sent as given.
+// Forwarding your own server's address instead of the customer's makes
+// the field meaningless.
 type PSU struct {
 	ID              string
 	IDType          PSUIDType
@@ -693,9 +701,12 @@ type InitiationOptions struct {
 	// REDIRECT flow without it strands the customer in the bank's UI.
 	//
 	// It has to be an absolute URI: a scheme, and for http and https a
-	// host. ASCII whitespace and control characters are refused anywhere
-	// in it; percent-encode them. The error is [ErrInvalidRequest] and
-	// does not repeat the address.
+	// host; a port is at most 65535. ASCII whitespace and control
+	// characters are refused anywhere in it; percent-encode them, and a %
+	// has to start such an escape. An address of an app's own scheme needs
+	// no host: "myapp:done" and "com.example.app:/oauth2redirect" are
+	// accepted. The error is [ErrInvalidRequest] and does not repeat the
+	// address.
 	TPPRedirectURI string
 }
 

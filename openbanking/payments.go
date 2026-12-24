@@ -98,7 +98,8 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 //
 // Refused with [ErrInvalidRequest], nothing sent: an amount that does not
 // match the spec's pattern -?[0-9]{1,14}(\.[0-9]{1,3})? as written (a
-// fourth decimal is refused even when it is 0), a currency of the amount
+// fourth decimal is refused even when it is 0), an amount of zero or
+// less, although the pattern allows it, a currency of the amount
 // or of an account that is not three capital letters (an account's may be
 // empty), and an [InitiationOptions.TPPRedirectURI] that is not an
 // absolute URI. The other fields of the body are left to the bank.
@@ -162,8 +163,8 @@ func (c *Client) Payment(ctx context.Context, product PaymentProduct, paymentID 
 // PaymentStatus reads only the transaction status. Use it for
 // polling after an authorisation, until [TransactionStatus.IsFinal]:
 // [TransactionStatus.IsDebited] then tells a payment that was made from
-// one that was rejected or cancelled. The SCA status of
-// [Client.PaymentAuthorisationStatus] has its own final values.
+// one that was rejected or cancelled. A poll of
+// [Client.PaymentAuthorisationStatus] ends on [SCAStatus.IsFinal].
 func (c *Client) PaymentStatus(
 	ctx context.Context, product PaymentProduct, paymentID string,
 ) (*PaymentStatusResponse, error) {
@@ -285,9 +286,9 @@ func (c *Client) PaymentAuthorisations(
 // PaymentAuthorisationStatus reads the SCA status of one
 // authorisation. It is the polling endpoint of the [SCADecoupled]
 // flow, where there is no redirect to bring the PSU back. Poll until
-// [SCAFinalised] or [SCAFailed], the final values of this status; they
-// say how the authentication ended, not whether the payment was made.
-// For that poll [Client.PaymentStatus] until [TransactionStatus.IsFinal].
+// [SCAStatus.IsFinal], which says how the authentication ended, not
+// whether the payment was made. For that poll [Client.PaymentStatus]
+// until [TransactionStatus.IsFinal].
 func (c *Client) PaymentAuthorisationStatus(
 	ctx context.Context, product PaymentProduct, paymentID, authorisationID string,
 ) (*AuthorisationStatusResponse, error) {
