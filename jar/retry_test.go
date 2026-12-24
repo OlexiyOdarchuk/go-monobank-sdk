@@ -368,6 +368,35 @@ func TestRetry_withRetryNumbers(t *testing.T) {
 	})
 }
 
+// A maximum below the shortest pause still caps it: the pause is the
+// maximum, not the floor.
+func TestRetry_maximumBelowTheFloor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &scriptedBank{steps: []bankStep{{status: 503}}}
+
+		_, err := lookUp(t.Context(), clientOver(t, s, jar.WithRetry(3, 5*time.Millisecond, 10*time.Millisecond)))
+
+		require.Error(t, err)
+		assert.Equal(t, []time.Duration{10 * time.Millisecond, 10 * time.Millisecond}, s.pauses())
+	})
+}
+
+// The pause is drawn at random, so that clients that failed together do
+// not come back together.
+func TestRetry_pausesAreJittered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		seen := map[time.Duration]bool{}
+		for range 20 {
+			s := &scriptedBank{steps: []bankStep{{status: 503}, {status: 200}}}
+			_, err := lookUp(t.Context(), clientOver(t, s))
+			require.NoError(t, err)
+			seen[s.pauses()[0]] = true
+		}
+
+		assert.Greater(t, len(seen), 1)
+	})
+}
+
 func TestRetry_oneTurnsRetriesOff(t *testing.T) {
 	for _, attempts := range []int{1, -1} {
 		t.Run(strconv.Itoa(attempts), func(t *testing.T) {
