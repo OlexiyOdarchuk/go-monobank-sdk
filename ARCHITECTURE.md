@@ -225,7 +225,10 @@ wait between their own requests, because the bank allows one statement call a mi
   escaped, and the text fields and `Body` are not cut to these limits. `acquiring.APIError`
   and `jar.APIError` do the same with their code and text.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
-  have their own `APIError` types. `openbanking.Messages` returns the entries of the body's
+  have their own `APIError` types. The codes of `acquiring` and `jar` have the same limit of
+  512 characters. In both a rate limit (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
+  is any 429 or `TMR` at any status: `TMR` is documented only under 429, but the jar endpoints
+  send it with a 200 too. `openbanking.Messages` returns the entries of the body's
   `apiClientMessages` or, when none of them is an object, of `tppMessages`, the name the
   Berlin Group standard gives the list; the spec states only the first.
 - A request that is refused before it is built returns a sentinel of the package that

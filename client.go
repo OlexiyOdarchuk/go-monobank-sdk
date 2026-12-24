@@ -159,9 +159,9 @@ type APIError struct {
 // read.
 const maxErrorBodySize = 64 << 10
 
-// maxErrorCodeCharacters bounds [APIError.ErrorCode], which goes into
-// logs and comparisons. It is the limit of monobank-rs.
-const maxErrorCodeCharacters = 512
+// maxErrorCodeCharacters bounds [APIError.ErrorCode]; acquiring and jar
+// have the same limit.
+const maxErrorCodeCharacters = banktext.MaxCodeCharacters
 
 func (e *APIError) Error() string {
 	// ErrorCode is left out. If it is ever added, it has to be escaped
