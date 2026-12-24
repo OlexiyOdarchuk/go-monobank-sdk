@@ -346,6 +346,8 @@ package main
 
 import (
     "context"
+    "fmt"
+    "log"
     "os"
 
     "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
@@ -353,14 +355,27 @@ import (
 )
 
 func main() {
-    privPEM, _ := os.ReadFile("mono-corp.key")
-    maker, _ := auth.NewCorpAuthMaker(privPEM)
-    cli, _ := corporate.New(maker)
+    privPEM, err := os.ReadFile("mono-corp.key")
+    if err != nil {
+        log.Fatal(err)
+    }
+    maker, err := auth.NewCorpAuthMaker(privPEM)
+    if err != nil {
+        log.Fatal(err)
+    }
+    cli, err := corporate.New(maker)
+    if err != nil {
+        log.Fatal(err)
+    }
 
     ctx := context.Background()
-    tok, _ := cli.Auth(ctx, "https://yourapp/cb", auth.PermSt, auth.PermPI)
+    tok, err := cli.Auth(ctx, "https://yourapp/cb", auth.PermSt, auth.PermPI)
+    if err != nil {
+        log.Fatal(err)
+    }
     // → redirect the user to tok.AcceptURL,
     //   then poll cli.CheckAuth(ctx, tok.RequestID).
+    fmt.Println("Show the customer this link:", tok.AcceptURL)
 }
 ```
 
