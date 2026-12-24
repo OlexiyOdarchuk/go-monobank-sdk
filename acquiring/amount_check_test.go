@@ -16,8 +16,8 @@ import (
 )
 
 // countingClient returns a client whose server counts every request and
-// answers each with an empty JSON object.
-func countingClient(t *testing.T) (*acquiring.Client, *atomic.Int32) {
+// answers each with an empty JSON object. opts are added to its options.
+func countingClient(t *testing.T, opts ...monobank.Option) (*acquiring.Client, *atomic.Int32) {
 	t.Helper()
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -26,7 +26,9 @@ func countingClient(t *testing.T) (*acquiring.Client, *atomic.Int32) {
 	}))
 	t.Cleanup(srv.Close)
 
-	return acquiring.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client())), &n
+	opts = append([]monobank.Option{monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client())}, opts...)
+
+	return acquiring.New("tok", opts...), &n
 }
 
 // amountCalls are the calls that need a positive amount, each sending

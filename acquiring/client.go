@@ -111,7 +111,10 @@ import (
 // exceptions are amounts and periods that would change what the bank
 // does: see [ErrInvalidAmount] and [ErrInvalidPeriod].
 // [Client.PaymentDirect] and [Client.WalletPayment] also refuse a payment
-// type they do not take: see [ErrInvalidPaymentType].
+// type they do not take: see [ErrInvalidPaymentType]. These two and
+// [Client.CreateInvoice] check the limits that the spec states:
+// [ErrSaveCardRequired], [ErrEmptyRedirectURL], [ErrDestinationTooLong],
+// [ErrCommentTooLong], [ErrTooManyMetadata] and [ErrInvalidDiscount].
 var ErrEmptyID = errors.New("acquiring: empty identifier")
 
 // BaseURL is the acquiring API host. Override via
