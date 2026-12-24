@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
@@ -374,11 +375,15 @@ func TestRecord(t *testing.T) {
 		rec.keys["relay|a|tx2"] = true
 		require.NoError(t, r.Forward(context.Background(), delivery(t, stmt("a", "tx2", -100))))
 
-		// Has fails: an error for the handler (500), nothing queued.
+		// Has fails: an error the handler answers 503 (a temporary failure,
+		// the bank delivers the event again), nothing queued.
 		rec.hasErr = errors.New("store down")
 		err := r.Forward(context.Background(), delivery(t, stmt("a", "tx3", -100)))
 		require.ErrorIs(t, err, rec.hasErr)
 		assert.NotErrorIs(t, err, webhook.ErrShuttingDown)
+		_, temporary := errors.AsType[*relayseal.Temporary](err)
+		assert.True(t, temporary, "the handler answers 503")
+		assert.EqualError(t, err, "relay: record check: store down")
 
 		// Add fails: queued all the same, and reported.
 		rec.hasErr = nil
@@ -393,6 +398,43 @@ func TestRecord(t *testing.T) {
 		synctest.Wait()
 		assert.Equal(t, 3, l.count(), "tx1, the event without an id, tx4")
 	})
+}
+
+// blockingRecord holds Has until release is closed, so a second Forward of
+// the same event waits for the first.
+type blockingRecord struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b blockingRecord) Has(context.Context, string) (bool, error) {
+	close(b.entered)
+	<-b.release
+
+	return false, nil
+}
+
+func (blockingRecord) Add(context.Context, string) error { return nil }
+
+// A Forward whose context ends while it waits for a concurrent delivery of
+// the same event is not a failure of the record: its error is not the one
+// the handler answers 503, and it names no store.
+func TestForwardWaitingForTheSameEventIsNotARecordFailure(t *testing.T) {
+	rec := blockingRecord{entered: make(chan struct{}), release: make(chan struct{})}
+	r := newRelay(t, Options{Record: rec}, &attemptLog{answer: answerWith(ok200)})
+	first := make(chan error, 1)
+	go func() { first <- r.Forward(context.Background(), delivery(t, stmt("a", "tx1", -100))) }()
+	<-rec.entered
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := r.Forward(ctx, delivery(t, stmt("a", "tx1", -100)))
+	require.ErrorIs(t, err, context.Canceled)
+	_, temporary := errors.AsType[*relayseal.Temporary](err)
+	assert.False(t, temporary)
+
+	close(rec.release)
+	require.NoError(t, <-first)
 }
 
 func TestShutdownWaitsForQueuedDeliveriesUpToTheDeadline(t *testing.T) {

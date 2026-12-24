@@ -32,7 +32,7 @@ internal/h2test        HTTP/2 server for this module's tests                 -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
 internal/redact        masking rules; masked text for fmt and error chains   -
-internal/relayseal     seals the webhook.Relay interface to this module      -
+internal/relayseal     seals webhook.Relay; marks a Forward error for 503    -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 
@@ -322,10 +322,11 @@ A verified body is read by a table of fields over `internal/eventjson`, not
 `OnUnparsed`, which is required, because a 200 is final. Each body has its own buffer, so
 the application may keep it.
 
-Unlike in the other handlers deduplication cannot be switched off (there is no `NoDedup`),
-and a deduper whose check fails is answered 500, not 503. It is `MemoryDeduper` unless one of
-`Dedup`, `DedupContext` and `DedupClaim` is set (the package has its own copies of the
-types). The keys are `id|status|reverse|type` for a payment and `body|type|sha256` for an
+Unlike in the other handlers deduplication cannot be switched off (there is no `NoDedup`).
+A deduper whose check fails is answered 503, a temporary failure, as in the other handlers;
+an unknown claim state stays 500. It is `MemoryDeduper` unless one of `Dedup`,
+`DedupContext` and `DedupClaim` is set (the package has its own copies of the types). The
+keys are `id|status|reverse|type` for a payment and `body|type|sha256` for an
 unread body, the same as in monobank-rs. Keys do not expire, as the bank does not say for
 how long it repeats. Events are serialized by payment id, not by key, so `PENDING` and
 `DONE` of one payment do not run at once. The context of the caller's function, `Complete`
@@ -409,7 +410,7 @@ key at capacity and everything on restart, so a repeat whose key was forgotten r
 function again.
 
 A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
-answered with 503 (500 in `business`) without calling the caller's function, because a
+answered with 503 without calling the caller's function, because a
 later redelivery is better than a second payment, and 503 says that the failure is
 temporary. The same goes for an error from `Claim`; an unknown claim state, a mistake in
 the implementation, is answered 500. An error when recording after the function succeeded is
@@ -443,8 +444,11 @@ sealed by a third method whose parameter type is in `internal/relayseal`, so not
 outside the module implements it; unsealing later breaks nobody, sealing later would. The
 handler calls `Forward` after the signature and the age check (`MaxEventAge`, 24 h with a
 relay), after the id is claimed (unless `NoDedup` is set) and before the caller's
-function; an error from it releases the claim and is answered 500 (503 while stopping), so
-the bank delivers the event again. A signed body `Parse` refuses is given to `Forward` too
+function; an error from it releases the claim and is answered 500 (503 while stopping, and
+503 when the relay's record store cannot be asked: a temporary failure), so the bank
+delivers the event again. `Forward` marks that second error with `relayseal.Temporary`, which
+the handler finds with `errors.As`; the type is internal, so the public API did not grow for
+it, and the store's error stays reachable through `errors.Is`. A signed body `Parse` refuses is given to `Forward` too
 and then to `OnUnparsed`. `Forward` never waits for a target: it reads client-info (the
 account rule) until 3 s after the delivery arrived at most, checks its own record of
 relayed events (`relay|<data.account>|<statementItem.id>`, as monobank-rs keys it;

@@ -1,8 +1,25 @@
-// Package relayseal holds the type that seals webhook.Relay: only a
-// package of this module can name it, so only this module can implement
-// the interface. Unsealing it later breaks nobody; sealing it later
-// would.
+// Package relayseal holds what the webhook and webhook/relay packages share
+// about webhook.Relay and nothing outside this module can name.
+//
+// Seal seals the interface: only a package of this module can name it, so
+// only this module can implement Relay. Unsealing it later breaks nobody;
+// sealing it later would.
+//
+// Temporary marks an error of Relay.Forward that the handler answers 503.
 package relayseal
 
 // Seal is the parameter of webhook.Relay's Sealed method.
 type Seal struct{}
+
+// Temporary wraps an error of Forward that a later try can mend, such as a
+// failing store of relay.Options.Record, so the webhook handler answers 503
+// and not 500. It is internal so that the public API does not grow for it;
+// the wrapped error stays reachable through errors.Is and errors.As, and
+// Error is its text.
+type Temporary struct{ Err error }
+
+// Error returns the text of the wrapped error.
+func (e *Temporary) Error() string { return e.Err.Error() }
+
+// Unwrap returns the wrapped error.
+func (e *Temporary) Unwrap() error { return e.Err }
