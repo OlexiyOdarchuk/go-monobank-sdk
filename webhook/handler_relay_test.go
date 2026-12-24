@@ -149,6 +149,7 @@ func TestHandler_RelayFailureIsNotAcknowledged(t *testing.T) {
 		{"record down", &relayseal.Temporary{Err: errors.New("store down")}, http.StatusServiceUnavailable},
 		{"waiting for the same event", &relayseal.Temporary{Err: fmt.Errorf("relay: wait for a concurrent delivery of the same event: %w", context.DeadlineExceeded)}, http.StatusServiceUnavailable},
 		{"unknown error", errors.New("unexpected relay error"), http.StatusInternalServerError},
+		{"a context error without the marker", fmt.Errorf("relay: %w", context.DeadlineExceeded), http.StatusInternalServerError},
 		{"stopping", fmt.Errorf("relay: %w", ErrShuttingDown), http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
