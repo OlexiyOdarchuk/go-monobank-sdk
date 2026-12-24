@@ -88,7 +88,9 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 //
 // A to more than an hour ahead of the clock is cut to that hour, because
 // the bank refuses a window that starts in the future; a from past it is
-// [bank.ErrInvalidTimeRange].
+// [bank.ErrInvalidTimeRange]. So if the clock is more than an hour behind,
+// rows newer than that hour are not returned, and there is no error, even
+// when to comes from elsewhere (a webhook, a database, the last row).
 //
 // On error the transactions fetched before the failure are returned
 // together with the error, so a caller can keep them. Rows come newest

@@ -13,7 +13,8 @@ import (
 )
 
 // futureSlack is how far past the caller's clock the walk may start, so
-// that a clock running behind the bank's does not hide the newest rows.
+// that a clock up to an hour behind the bank's does not hide the newest
+// rows. One further behind does, without an error.
 const futureSlack = int64(time.Hour / time.Second)
 
 // Range yields every transaction in [from, to], newest first: it walks
@@ -28,7 +29,8 @@ const futureSlack = int64(time.Hour / time.Second)
 //
 // now is the caller's clock. A to more than an hour past it is cut to
 // that hour: the walk starts at to, and the bank answers a window that
-// starts in the future with 400, while no row can be that new. A from
+// starts in the future with 400, while with a working clock no row can be
+// that new. A from
 // past that hour leaves nothing to ask for and is
 // [bank.ErrInvalidTimeRange] too.
 //

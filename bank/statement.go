@@ -32,7 +32,9 @@ var ErrInvalidTimeRange = errors.New("bank: invalid statement time range")
 // complete statement of a range that includes Second cannot be had.
 // The rows newer than Second, and those of Second that fitted a response,
 // were passed on before the error. The older ones were not fetched: get
-// them with a new call whose to is Second minus one second.
+// them with a new call whose to is Second minus one second (with personal,
+// wait 60 s before it). When Second is from, the range has nothing older,
+// and that call would return [ErrInvalidTimeRange].
 type StatementOverflowError struct {
 	// Second is the second that overflowed, in whole seconds.
 	Second time.Time

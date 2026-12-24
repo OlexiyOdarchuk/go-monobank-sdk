@@ -390,7 +390,8 @@ func TestRange_resumeAfterFailure(t *testing.T) {
 
 // Walking from to backwards, a to far ahead would put the first windows
 // in the future, which the bank answers with 400. The walk starts an hour
-// after now at most, and costs as much as one that ends now.
+// after now at most, so it costs at most one request more than one that
+// ends now: when the extra hour does not fit the last window.
 func TestRange_toInTheFuture(t *testing.T) {
 	const day, now = int64(86400), t0
 	for name, tc := range map[string]struct{ to, start int64 }{
@@ -402,20 +403,24 @@ func TestRange_toInTheFuture(t *testing.T) {
 		"now + 40 days":     {now + 40*day, now + 3600},
 		"now + 100 years":   {now + 36500*day, now + 3600},
 	} {
-		for _, back := range []int64{10 * day, 40 * day} {
+		for back, requests := range map[int64]int{10 * day: 1, 31 * day: 1, 40 * day: 2} {
+			if back == 31*day && tc.start > now {
+				requests++
+			}
 			t.Run(fmt.Sprintf("%s, from %d days ago", name, back/day), func(t *testing.T) {
 				b := newFakeBank(1, shuffled)
 				b.now = now
 				b.add(now, 2)
 				b.add(now-day, 1)
 				b.add(now-5*day, 1)
+				b.add(now-31*day, 1)
 				b.add(now-35*day, 1)
 
 				got, err := rowsAt(t, time.Unix(now, 0), b.fetch, time.Unix(now-back, 0), time.Unix(tc.to, 0))
 				require.NoError(t, err)
 				assert.Equal(t, b.want(now-back, now), sortedIDs(got))
 				assert.Equal(t, tc.start, b.requests[0][1])
-				assert.Len(t, b.requests, int(back/(31*day))+1)
+				assert.Len(t, b.requests, requests)
 			})
 		}
 	}
