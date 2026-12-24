@@ -399,33 +399,39 @@ func TestStatementAll_zeroFrom(t *testing.T) {
 	assert.Empty(t, bank.requests())
 }
 
-// propertyCases is how many random statements the property test runs.
-// Pages near StatementMaxLimit hold about 500 rows each, and decoding
-// them under the race detector makes the full set the slowest test of
-// the package. The cases come from one seed in a fixed order, so a
-// smaller number runs the first of the same cases.
-func propertyCases() int {
-	if testing.Short() || raceEnabled {
-		return 20
-	}
+// propertyCases is how many random statements the property test draws.
+const propertyCases = 60
 
-	return 60
+// skipPropertyCase reports whether case n is left out of this run. Pages
+// near StatementMaxLimit hold about 500 rows each, and decoding them
+// under the race detector makes the full set the slowest test of the
+// package, so with -short or -race every third case runs (2, 5, 8, ...).
+// The cases come from one seed in a fixed order, and the ones left out are
+// still drawn, so the ones that run are the same as in a full run. Every
+// third case, not the first 20: those never draw a window of one second,
+// a page of 500 rows with a large second, or rows past the end of the
+// window.
+func skipPropertyCase(n int) bool {
+	return (testing.Short() || raceEnabled) && n%3 != 2
 }
 
 // TestStatementAll_property runs random statements against the fake
-// bank (60, or the first 20 with -short or -race): bursts, seconds with
-// more rows than any page, and every page size. Each row of the window
-// must come out exactly once, except rows of a second with
+// bank (60, or every third one with -short or -race): bursts, seconds
+// with more rows than any page, and every page size. Each row of the
+// window must come out exactly once, except rows of a second with
 // StatementMaxLimit rows or more, for which the iterator must report an
 // overflow. No request may have from >= to.
 func TestStatementAll_property(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 11))
 	pageSizes := []int{0, 1, 2, 3, 10, 100, StatementMaxLimit}
-	for n := range propertyCases() {
+	for n := range propertyCases {
 		rows, last := randomStatement(rng)
 		from := t0 + int64(rng.IntN(5))
 		to := last - int64(rng.IntN(5))
 		pageSize := pageSizes[rng.IntN(len(pageSizes))]
+		if skipPropertyCase(n) {
+			continue
+		}
 
 		bank := newFakeBank(t, rows)
 		bank.rng = rand.New(rand.NewPCG(uint64(n), 3))
