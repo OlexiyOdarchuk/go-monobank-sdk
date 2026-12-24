@@ -121,7 +121,8 @@ var ErrInvalidStoreOrderID = errors.New("installment: invalid store_order_id")
 //
 // [Client.GuaranteeLetterPDF], [Client.GuaranteeLetterData] and
 // [Client.GuaranteeLetterDataV2] return it for an Invoice whose Number is
-// empty or only whitespace, and check nothing else of it.
+// only whitespace, and check nothing else of it: an empty Number is not set
+// there and is left out of the request.
 //
 // Nothing is sent. The error text names the field, never its value.
 var ErrInvalidInvoice = errors.New("installment: invalid invoice")

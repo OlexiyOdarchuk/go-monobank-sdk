@@ -17,10 +17,11 @@ import (
 //	  .invoice   optional
 //	OrderDataRequestInvoice.number  optional, minLength 1
 //
-// The SDK's own rules: whitespace counts as empty, and an invoice that is
-// given has a number. That an order_id is a UUID is left to the bank.
+// An empty number is not set: it is left out of the request, so an invoice
+// may have only a date. The SDK's own rule: whitespace only is not an id nor
+// a number. That an order_id is a UUID is left to the bank.
 
-const wantNumberError = "installment: invalid invoice: invoice.number is empty or only whitespace"
+const wantNumberError = "installment: invalid invoice: invoice.number is only whitespace"
 
 // validLetter has the examples of the spec.
 func validLetter() *installment.OrderDataRequest {
@@ -93,14 +94,10 @@ func TestGuaranteeLetter_blankOrderID(t *testing.T) {
 func TestGuaranteeLetter_blankInvoiceNumber(t *testing.T) {
 	eachLetterCall(t, func(t *testing.T, call letterCall) {
 		in := validLetter()
-		for _, number := range blanksAnd("") {
+		for _, number := range blanksAnd() {
 			in.Invoice.Number = number
 			requireLetterRefused(t, call, in, installment.ErrInvalidInvoice, wantNumberError)
 		}
-		requireLetterRefused(t, call, &installment.OrderDataRequest{
-			OrderID: testUUID, Invoice: &installment.OrderDataRequestInvoice{},
-		}, installment.ErrInvalidInvoice, wantNumberError)
-
 		for _, number := range acceptedIDs {
 			in.Invoice.Number = number
 			requireLetterSent(t, call, in)
@@ -108,15 +105,39 @@ func TestGuaranteeLetter_blankInvoiceNumber(t *testing.T) {
 	})
 }
 
+// Every field of the invoice is optional, and so is the invoice.
 func TestGuaranteeLetter_validRequests(t *testing.T) {
-	eachLetterCall(t, func(t *testing.T, call letterCall) {
-		in := validLetter()
-		requireLetterSent(t, call, in)
-		in.Invoice.Date = ""
-		requireLetterSent(t, call, in)
-		in.Invoice = nil
-		requireLetterSent(t, call, in)
-	})
+	for name, tc := range map[string]struct {
+		invoice *installment.OrderDataRequestInvoice
+		want    string
+	}{
+		"no invoice": {nil, `{"order_id":"` + testUUID + `"}`},
+		"empty invoice": {
+			&installment.OrderDataRequestInvoice{}, `{"order_id":"` + testUUID + `","invoice":{}}`,
+		},
+		"date only": {
+			&installment.OrderDataRequestInvoice{Date: "2024-01-23"},
+			`{"order_id":"` + testUUID + `","invoice":{"date":"2024-01-23"}}`,
+		},
+		"number only": {
+			&installment.OrderDataRequestInvoice{Number: "INV-002334"},
+			`{"order_id":"` + testUUID + `","invoice":{"number":"INV-002334"}}`,
+		},
+		"both": {
+			validLetter().Invoice,
+			`{"order_id":"` + testUUID + `","invoice":{"number":"INV-002334","date":"2024-01-23"}}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachLetterCall(t, func(t *testing.T, call letterCall) {
+				in := &installment.OrderDataRequest{OrderID: testUUID, Invoice: tc.invoice}
+				requireLetterSent(t, call, in)
+				sent, _ := sendLetter(t, call, in)
+				require.Len(t, sent, 1)
+				require.JSONEq(t, tc.want, string(sent[0]))
+			})
+		})
+	}
 }
 
 // The godoc of the three calls promises this order. Every field is wrong at
@@ -124,7 +145,7 @@ func TestGuaranteeLetter_validRequests(t *testing.T) {
 func TestGuaranteeLetter_checkOrder(t *testing.T) {
 	eachLetterCall(t, func(t *testing.T, call letterCall) {
 		requireLetterRefused(t, call, nil, installment.ErrNilRequest, installment.ErrNilRequest.Error())
-		in := &installment.OrderDataRequest{Invoice: &installment.OrderDataRequestInvoice{}}
+		in := &installment.OrderDataRequest{Invoice: &installment.OrderDataRequestInvoice{Number: " "}}
 		requireLetterRefused(t, call, in, installment.ErrEmptyOrderID, "installment: order ID is empty")
 		in.OrderID = "o"
 		requireLetterRefused(t, call, in, installment.ErrInvalidInvoice, wantNumberError)

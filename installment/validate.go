@@ -197,24 +197,17 @@ func checkLetter(in *OrderDataRequest) error {
 		return ErrNilRequest
 	case isBlank(in.OrderID):
 		return ErrEmptyOrderID
-	case in.Invoice != nil:
-		return checkInvoiceNumber(in.Invoice.Number)
-	}
-
-	return nil
-}
-
-func checkInvoiceNumber(number string) error {
-	if isBlank(number) {
-		return fmt.Errorf("%w: invoice.number is empty or only whitespace", ErrInvalidInvoice)
+	// An empty number is left out of the request.
+	case in.Invoice != nil && in.Invoice.Number != "" && isBlank(in.Invoice.Number):
+		return fmt.Errorf("%w: invoice.number is only whitespace", ErrInvalidInvoice)
 	}
 
 	return nil
 }
 
 func checkInvoice(in *CreateOrderInvoice) error {
-	if err := checkInvoiceNumber(in.Number); err != nil {
-		return err
+	if isBlank(in.Number) {
+		return fmt.Errorf("%w: invoice.number is empty or only whitespace", ErrInvalidInvoice)
 	}
 	// The error of time.Parse quotes the value, so it is not wrapped.
 	if _, err := time.Parse(time.DateOnly, in.Date); err != nil {
