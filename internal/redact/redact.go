@@ -79,19 +79,18 @@ func Secret(s string) string {
 	return Mask
 }
 
-// Name keeps the first letter and replaces every other one with a
-// star, so the length stays visible without naming the person.
+// Name keeps the first letter only, and nothing of a name of one letter.
+// The mask has the same length for every name, as in monobank-rs.
 func Name(name string) string {
 	if name == "" {
 		return ""
 	}
-	n := utf8.RuneCountInString(name)
-	if n <= 1 {
-		return "*"
+	r, size := utf8.DecodeRuneInString(name)
+	if size == len(name) {
+		return Mask
 	}
-	r, _ := utf8.DecodeRuneInString(name)
 
-	return string(r) + strings.Repeat("*", n-1)
+	return string(r) + Mask
 }
 
 // ID hides a taxpayer number (РНОКПП), a company code (ЄДРПОУ) or a

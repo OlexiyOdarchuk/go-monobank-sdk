@@ -95,8 +95,9 @@ func TestMasks(t *testing.T) {
 	}{
 		{"secret", redact.Secret("abc"), "***"},
 		{"secret empty", redact.Secret(""), ""},
-		{"name", redact.Name("Олена"), "О****"},
-		{"name one rune", redact.Name("Я"), "*"},
+		{"name", redact.Name("Олена"), "О***"},
+		{"name of the same start", redact.Name("Олександра"), "О***"},
+		{"name one rune", redact.Name("Я"), "***"},
 		{"name empty", redact.Name(""), ""},
 		{"id", redact.ID("1234567890"), "***"},
 		{"iban", redact.IBAN("UA213223130000026007233566001"), "UA***6001"},

@@ -15,6 +15,6 @@ func TestMaskedView(t *testing.T) {
 		{V: corporate.RegistrationRequest{
 			Pubkey: []byte("key"), Name: "ФMARKname", Description: "MARKdescription", ContactPerson: "ТMARKperson",
 			Phone: "38067MARK67", Email: "MARKlocal@MARK.example", Logo: []byte("logo"),
-		}, Want: "{pubkeyBytes:3 name:Ф******** descriptionSet:true contactPerson:Т********** phone:*** email:*** logoBytes:4}"},
+		}, Want: "{pubkeyBytes:3 name:Ф*** descriptionSet:true contactPerson:Т*** phone:*** email:*** logoBytes:4}"},
 	})
 }

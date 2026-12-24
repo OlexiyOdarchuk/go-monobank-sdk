@@ -38,6 +38,7 @@ func TestMaskedView(t *testing.T) {
 			Status: openbanking.CertRejected, Certificate: "MARKcertificate", RejectReason: "MARKreason",
 		}, Want: "{status:rejected certificateSet:true rejectReasonSet:true}"},
 		// Masked before #464.
+		{V: openbanking.Party{Name: "ТMARKparty"}, Want: "{name:Т***}"},
 		{V: openbanking.StartAuthorisationResponse{
 			AuthorisationID: "auth-1", SCAStatus: openbanking.SCAStarted,
 			Links: openbanking.AuthorisationLinks{SCARedirect: link("redirect")},

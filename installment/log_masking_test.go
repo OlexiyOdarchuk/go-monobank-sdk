@@ -30,7 +30,7 @@ func TestMaskedView(t *testing.T) {
 		}, Want: "{qr_id:qr-1 store_order_id:order-1 products:2 result_callback:https://shop.example:8443/***}"},
 		{V: merchant, Want: "{store_name_set:true edrpou_code:*** iban_account:UA***6001}"},
 		{V: bank, Want: "{agreement:agr-1 agreement_date:a-1 credit_amount:3500.00 customer_pay_amount:1.00 " +
-			"product_types:payment_installments bank_id:21133352 bank_name:Bank bank_executive:П************* " +
+			"product_types:payment_installments bank_id:21133352 bank_name:Bank bank_executive:П*** " +
 			"available_parts_count:7 credit_product:cp-1}"},
 		// Types that were masked before #464.
 		{V: installment.ValidateClientRequest{Phone: "+380MARK67"}, Want: "{phone:***}"},
