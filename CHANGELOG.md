@@ -418,7 +418,9 @@
     іншого вигляду тримайте у своїх логах поруч із UUID;
   - IBAN рахунків згоди й платежу, `PSU.ID` і `PSU.CorporateID` —
     `[A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}`: приберіть пробіли, країну пишіть великими
-    латинськими літерами. Порожній IBAN, як і раніше, не надсилається;
+    латинськими літерами. Порожній IBAN, як і раніше, не надсилається. РНОКПП чи код ЄДРПОУ
+    в `PSU.ID` і `PSU.CorporateID` не підходять: передайте IBAN клієнта або залиште поле
+    порожнім;
   - `PSU.IDType` і `PSU.CorporateIDType` — `PSUIDTypeIBAN` або порожнє;
   - `PaymentProduct` в усіх методах платежів — `CreditTransfers` або
     `InstantCreditTransfers`; `BookingStatus` — `BookingBooked`, `BookingPending` або

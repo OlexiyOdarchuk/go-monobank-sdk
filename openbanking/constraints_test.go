@@ -484,6 +484,7 @@ func TestRequestID_isUUID(t *testing.T) {
 		"trace-1", " ", "99391c7ead8849eca2ad99ddcb1f7721", "{99391c7e-ad88-49ec-a2ad-99ddcb1f7721}",
 		"urn:uuid:99391c7e-ad88-49ec-a2ad-99ddcb1f7721", "99391c7e-ad88-49ec-a2ad-99ddcb1f772",
 		"99391c7e-ad88-49ec-a2ad-99ddcb1f77211", "9939-1c7ead88-49ec-a2ad-99ddcb1f7721", "99391c7e-ad88-49ec-a2ad99ddcb1f7721",
+		"99391c7ead88-49ec-a2ad-99ddcb1f7721",
 		"99391c7g-ad88-49ec-a2ad-99ddcb1f7721", "99391c7e_ad88_49ec_a2ad_99ddcb1f7721",
 		" 99391c7e-ad88-49ec-a2ad-99ddcb1f7721", "99391c7e-ad88-49ec-a2ad-99ddcb1f7721\n",
 	}
