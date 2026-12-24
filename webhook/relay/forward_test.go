@@ -417,24 +417,45 @@ func (b blockingRecord) Has(context.Context, string) (bool, error) {
 func (blockingRecord) Add(context.Context, string) error { return nil }
 
 // A Forward whose context ends while it waits for a concurrent delivery of
-// the same event is not a failure of the record: its error is not the one
-// the handler answers 503, and it names no store.
-func TestForwardWaitingForTheSameEventIsNotARecordFailure(t *testing.T) {
-	rec := blockingRecord{entered: make(chan struct{}), release: make(chan struct{})}
-	r := newRelay(t, Options{Record: rec}, &attemptLog{answer: answerWith(ok200)})
-	first := make(chan error, 1)
-	go func() { first <- r.Forward(context.Background(), delivery(t, stmt("a", "tx1", -100))) }()
-	<-rec.entered
+// the same event fails with an error the handler answers 503: the wait is
+// temporary, as a failing record store is. The error still names the
+// context error and no store.
+func TestForwardWaitingForTheSameEventIsATemporaryFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+		want error
+	}{
+		{"canceled", func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := r.Forward(ctx, delivery(t, stmt("a", "tx1", -100)))
-	require.ErrorIs(t, err, context.Canceled)
-	_, temporary := errors.AsType[*relayseal.Temporary](err)
-	assert.False(t, temporary)
+			return ctx, cancel
+		}, context.Canceled},
+		{"deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		}, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := blockingRecord{entered: make(chan struct{}), release: make(chan struct{})}
+			r := newRelay(t, Options{Record: rec}, &attemptLog{answer: answerWith(ok200)})
+			first := make(chan error, 1)
+			go func() { first <- r.Forward(context.Background(), delivery(t, stmt("a", "tx1", -100))) }()
+			<-rec.entered
 
-	close(rec.release)
-	require.NoError(t, <-first)
+			ctx, cancel := tc.ctx()
+			defer cancel()
+			err := r.Forward(ctx, delivery(t, stmt("a", "tx1", -100)))
+			require.ErrorIs(t, err, tc.want)
+			assert.NotErrorIs(t, err, webhook.ErrShuttingDown)
+			_, temporary := errors.AsType[*relayseal.Temporary](err)
+			assert.True(t, temporary, "the handler answers 503")
+			assert.EqualError(t, err, "relay: wait for a concurrent delivery of the same event: "+tc.want.Error())
+
+			close(rec.release)
+			require.NoError(t, <-first)
+		})
+	}
 }
 
 func TestShutdownWaitsForQueuedDeliveriesUpToTheDeadline(t *testing.T) {

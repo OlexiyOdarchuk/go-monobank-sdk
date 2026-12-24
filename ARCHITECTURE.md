@@ -469,10 +469,12 @@ outside the module implements it; unsealing later breaks nobody, sealing later w
 handler calls `Forward` after the signature and the age check (`MaxEventAge`, 24 h with a
 relay), after the id is claimed (unless `NoDedup` is set) and before the caller's
 function; an error from it releases the claim and is answered 500 (503 while stopping, and
-503 when the relay's record store cannot be asked: a temporary failure), so the bank
-delivers the event again. `Forward` marks that second error with `relayseal.Temporary`, which
-the handler finds with `errors.As`; the type is internal, so the public API did not grow for
-it, and the store's error stays reachable through `errors.Is`. A signed body `Parse` refuses is given to `Forward` too
+503 when the relay's record store cannot be asked or when the delivery's context ends while
+`Forward` waits for a concurrent delivery of the same event: temporary failures), so the
+bank delivers the event again. `Forward` marks those two errors with `relayseal.Temporary`,
+which the handler finds with `errors.As`; the type is internal, so the public API did not
+grow for it, and the store's error and the context error stay reachable through
+`errors.Is`. A signed body `Parse` refuses is given to `Forward` too
 and then to `OnUnparsed`. `Forward` never waits for a target: it reads client-info (the
 account rule) until 3 s after the delivery arrived at most, checks its own record of
 relayed events (`relay|<data.account>|<statementItem.id>`, as monobank-rs keys it;
@@ -648,7 +650,8 @@ owner's list and the per-token check lock are released, so a callback that is sl
 that uses the relay itself, does not hold up other events or checks. The per-event record
 lock is the exception, by design: a full queue and a failed `Record.Add` are reported
 under it, and only a repeat of the same event waits for it (a `webhook.Handler`
-also holds a repeat until `Forward` returns, unless its `NoDedup` is set).
+also holds a repeat until `Forward` returns, unless its `NoDedup` is set). That wait ends
+with the context of the delivery, and the handler answers it 503.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
