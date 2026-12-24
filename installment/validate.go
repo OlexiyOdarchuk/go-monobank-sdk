@@ -10,14 +10,19 @@ import (
 	"unicode/utf8"
 )
 
-// validatePhone enforces the minimum shape Mono accepts: a leading
-// "+" followed by digits only. Lengths vary by country, so length
-// is not bounded here — the bank rejects too-short numbers anyway.
+// maxPhoneDigits is the most digits an international number has after the
+// "+" (ITU-T E.164). The spec asks for the international format without a
+// length, so the limit is the SDK's own rule.
+const maxPhoneDigits = 15
+
+// validatePhone enforces the shape of an international number: a leading
+// "+" followed by 1 to 15 digits. The shortest length varies by country,
+// so it is left to the bank.
 func validatePhone(phone string) error {
 	if phone == "" {
 		return ErrEmptyPhone
 	}
-	if len(phone) < 2 || phone[0] != '+' {
+	if len(phone) < 2 || len(phone) > 1+maxPhoneDigits || phone[0] != '+' {
 		return ErrInvalidPhone
 	}
 	for _, r := range phone[1:] {
@@ -125,15 +130,16 @@ func checkQRCart(in *CreateQRCartRequest) error {
 	return checkProducts(in.Products)
 }
 
-// checkOrder holds the limits that the spec states for an order, in the
-// order of its fields. The godoc of [Client.CreateOrder] promises that
+// checkOrder holds the limits that the spec states for an order, and the
+// SDK's own rules for values that cannot be right, in the order of its
+// fields. The godoc of [Client.CreateOrder] promises that
 // order.
 func checkOrder(in *CreateOrderRequest) error {
 	if in == nil {
 		return ErrNilRequest
 	}
-	if n := utf8.RuneCountInString(in.StoreOrderID); n == 0 || n > maxStoreOrderIDCharacters {
-		return fmt.Errorf("%w: store_order_id of an order must have 1 to %d characters",
+	if isBlank(in.StoreOrderID) || utf8.RuneCountInString(in.StoreOrderID) > maxStoreOrderIDCharacters {
+		return fmt.Errorf("%w: store_order_id of an order must have 1 to %d characters, not only whitespace",
 			ErrInvalidStoreOrderID, maxStoreOrderIDCharacters)
 	}
 	if err := validatePhone(in.ClientPhone); err != nil {
@@ -151,6 +157,9 @@ func checkOrder(in *CreateOrderRequest) error {
 	if err := checkProducts(in.Products); err != nil {
 		return err
 	}
+	if err := checkAdditionalParams(in.AdditionalParams); err != nil {
+		return err
+	}
 	if info := in.FinancialCompanyMerchantInfo; info != nil && !onlyDigits(info.EDRPOUCode) {
 		return fmt.Errorf("%w: financial_company_merchant_info.edrpou_code must have only digits", ErrInvalidEDRPOUCode)
 	}
@@ -159,8 +168,8 @@ func checkOrder(in *CreateOrderRequest) error {
 }
 
 func checkInvoice(in *CreateOrderInvoice) error {
-	if in.Number == "" {
-		return fmt.Errorf("%w: invoice.number is empty", ErrInvalidInvoice)
+	if isBlank(in.Number) {
+		return fmt.Errorf("%w: invoice.number is empty or only whitespace", ErrInvalidInvoice)
 	}
 	// The error of time.Parse quotes the value, so it is not wrapped.
 	if _, err := time.Parse(time.DateOnly, in.Date); err != nil {
@@ -169,8 +178,34 @@ func checkInvoice(in *CreateOrderInvoice) error {
 	if in.Source != SourceInternet && in.Source != SourceStore {
 		return fmt.Errorf("%w: invoice.source must be %s or %s", ErrInvalidInvoice, SourceInternet, SourceStore)
 	}
-	if utf8.RuneCountInString(in.PointID) > maxPointIDCharacters {
-		return fmt.Errorf("%w: invoice.point_id must have at most %d characters", ErrInvalidInvoice, maxPointIDCharacters)
+	// An empty one is left out of the request.
+	if in.PointID != "" && (isBlank(in.PointID) || utf8.RuneCountInString(in.PointID) > maxPointIDCharacters) {
+		return fmt.Errorf("%w: invoice.point_id must have at most %d characters, not only whitespace",
+			ErrInvalidInvoice, maxPointIDCharacters)
+	}
+
+	return nil
+}
+
+// checkAdditionalParams holds the SDK's own rules only: the spec gives these
+// fields no limit. An empty phone and a nil amount are left out of the
+// request.
+func checkAdditionalParams(in *CreateAdditionalParams) error {
+	if in == nil {
+		return nil
+	}
+	if in.SellerPhone != "" {
+		if err := validatePhone(in.SellerPhone); err != nil {
+			return fmt.Errorf("%w: additional_params.seller_phone", err)
+		}
+	}
+	if in.NDS != nil {
+		if err := checkMinimumSum("additional_params.nds", *in.NDS, 0); err != nil {
+			return err
+		}
+	}
+	if in.ExtInitialSum != nil {
+		return checkMinimumSum("additional_params.ext_initial_sum", *in.ExtInitialSum, 0)
 	}
 
 	return nil
@@ -237,7 +272,8 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 
 // ValidateClient checks whether the phone belongs to a monobank
 // client. It returns only the found flag, with no personal data
-// (unlike the deprecated version). A response without the flag is
+// (unlike the deprecated version). The phone is + and 1 to 15 digits;
+// another one is [ErrInvalidPhone], nothing sent. A response without the flag is
 // [ErrIncompleteResponse], so false with a nil error means that the
 // bank said so.
 //
