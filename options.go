@@ -6,10 +6,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
 const defaultBaseURL = "https://api.monobank.ua"
@@ -368,30 +370,78 @@ func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 	}
 }
 
-// WithUserAgent overrides the User-Agent the SDK sets on every
-// request (default is [UserAgent]). Helpful so Mono support can tell
-// your service apart from other SDK users:
+// WithUserAgentPrefix puts the application's own part in front of the
+// User-Agent of every request, so that monobank support can tell its
+// requests from those of other users of the SDK. By default the header is
+// [UserAgent]; with "acme-receipts/2.1.0" it is
+// "acme-receipts/2.1.0 go-monobank-sdk/vX.Y.Z (linux; go1.26.2)", and the
+// SDK's part always stays. The jar and installment packages have the same
+// option for their clients.
 //
-//	cli := personal.New(token,
-//	    monobank.WithUserAgent("acme-receipts/2.1.0 "+monobank.UserAgent()),
-//	)
+//	cli := personal.New(token, monobank.WithUserAgentPrefix("acme-receipts/2.1.0"))
 //
-// An empty string is ignored (the SDK default is kept). No other value is
-// checked here: with one of spaces only the header is sent empty, and with
-// a line break or another ASCII control character but a tab net/http
-// refuses every request, so each call returns its error.
+// Give the application's name and version. The bank sees and may keep the
+// value, so it must not hold a token, another secret or personal data.
 //
-// It applies to the clients built on [Client]. Those of the jar and
-// installment packages have their own option, WithUserAgentPrefix, which
-// puts the application's part in front of [UserAgent] and checks it in New.
-func WithUserAgent(ua string) Option {
+// Spaces and tabs around the part are dropped. What is left has to be
+// visible ASCII, spaces inside allowed. An empty part and one with any other
+// character, a letter outside ASCII, a tab or a line break included, are
+// refused: [New] returns no error, so every call of the client returns
+// [ErrInvalidUserAgent], before anything is sent and without the value in
+// the text. Parentheses make a comment in this header; that they are
+// balanced is not checked and is yours to see to.
+//
+// A User-Agent that a request given to [Client.Do] already has wins. To
+// replace the whole header use [WithUserAgent]; of the two options the last
+// one counts.
+func WithUserAgentPrefix(app string) Option {
 	return func(c *Client) {
-		if ua == "" {
+		ua, err := useragent.With(app)
+		if err != nil {
+			c.userAgentErr = fmt.Errorf("%w: %w", ErrInvalidUserAgent, err)
+
 			return
 		}
-		c.userAgent = ua
+		c.userAgent, c.userAgentErr = ua, nil
 	}
 }
+
+// WithUserAgent replaces the whole User-Agent the SDK sets on every
+// request (default is [UserAgent]). To name your application prefer
+// [WithUserAgentPrefix], which keeps the SDK's part: with WithUserAgent it
+// stays only if the value has it.
+//
+// A value that is empty or only whitespace is ignored: the header stays as
+// it was, by default [UserAgent]. A value with a line break or another ASCII
+// control character but a tab, "\n" alone included, cannot be sent. [New]
+// returns no error, so every call of the client returns
+// [ErrInvalidUserAgent] instead, before anything is sent and without the
+// value in the text, also for a request that has a User-Agent of its own.
+// Any other value is sent as given, a tab and Ukrainian letters inside it
+// too; over HTTP/1 net/http drops spaces and tabs around it. Of several
+// WithUserAgent and [WithUserAgentPrefix] the last one that is not ignored
+// counts.
+//
+// The bank sees and may keep the value, so it must not hold a token, another
+// secret or personal data.
+//
+// It applies to the clients built on [Client]. The jar and installment
+// packages have only WithUserAgentPrefix.
+func WithUserAgent(ua string) Option {
+	return func(c *Client) {
+		switch {
+		// Before the blank check, which would take "\n" for an empty value.
+		case strings.ContainsFunc(ua, notInHeader):
+			c.userAgentErr = fmt.Errorf("%w: it has a line break or an ASCII control character other than a tab",
+				ErrInvalidUserAgent)
+		case strings.TrimSpace(ua) != "":
+			c.userAgent, c.userAgentErr = ua, nil
+		}
+	}
+}
+
+// notInHeader reports whether net/http refuses a header value with r in it.
+func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 
 // WithUnsafeRetries enables automatic retries for POST/PATCH without
 // an Idempotency-Key header. By default such methods are not retried,

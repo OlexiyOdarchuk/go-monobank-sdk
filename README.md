@@ -709,14 +709,19 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   Для повноцінного middleware-chain — `WithRoundTripper(http.RoundTripper)`:
   чистий слот під OpenTelemetry / Datadog / circuit-breaker, що зберігає
   таймаут і Cookie-jar вбудованого `*http.Client`.
-- `WithUserAgent(string)` — перевизначає дефолтний User-Agent
-  (`go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`). Mono використовує його
-  у support-кейсах для розрізнення твого сервісу серед інших юзерів
-  SDK. Експортовано `monobank.UserAgent()` — якщо хочеш зберегти
-  SDK-частину і додати свій префікс. У `jar` та `installment` власні опції:
-  `jar.WithUserAgentPrefix("acme/1.2.3")` і `installment.WithUserAgentPrefix("acme/1.2.3")`
-  додають частину застосунку перед SDK-частиною. Не вказуй там секретів чи персональних
-  даних: значення бачить банк.
+- `WithUserAgentPrefix(string)` — додає частину застосунку перед SDK-частиною `User-Agent`:
+  `monobank.WithUserAgentPrefix("acme/1.2.3")` дає
+  `acme/1.2.3 go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`. Mono використовує його у
+  support-кейсах для розрізнення твого сервісу серед інших юзерів SDK. Такі самі опції мають
+  `jar` та `installment`. Дозволено лише видимі символи ASCII і пробіли всередині (пробіли й
+  табуляції на краях прибираються), тож назву пиши латиницею. Порожнє чи інше значення
+  відхиляється: кожен виклик повертає `monobank.ErrInvalidUserAgent`, нічого не надсилаючи (у
+  `jar` та `installment` помилку повертає `New`). Не вказуй там секретів чи персональних даних:
+  значення бачить банк.
+- `WithUserAgent(string)` — замінює `User-Agent` цілком; SDK-частину для власного значення дає
+  `monobank.UserAgent()`. Порожнє значення чи з самих пробілів ігнорується, а з переносом рядка
+  чи іншим керівним символом ASCII, крім табуляції, кожен виклик повертає
+  `monobank.ErrInvalidUserAgent`.
 - `Client.Close() error` — реалізує `io.Closer`; зупиняє sweeper
   фоновим `KeyedLimiter`. Безпечно викликати на клієнті без лімітера.
 
@@ -914,7 +919,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 Інші локальні sentinel-помилки, які варто знати:
 
-- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
+- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
