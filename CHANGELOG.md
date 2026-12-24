@@ -23,6 +23,12 @@
     `%` має починати код із двох шістнадцяткових цифр. Адреси власної схеми застосунку
     (`myapp://callback`, `myapp:done`, `com.example.app:/oauth2redirect`) підходять, порожня, як і раніше, не
     надсилається;
+  - `PSU.IPAddress` і `AccountOptions.PSUIPAddress` — адреса IPv4 (`format: ipv4` у
+    специфікації), також у `Accounts`, `Balances` і `Transactions`. IPv4 у записі IPv6
+    (`::ffff:203.0.113.7`) надсилається як `203.0.113.7`, будь-яка інша адреса IPv6 і текст,
+    що не є адресою (з портом, пробілом, нулем на початку октету), відхиляються. Для
+    `Accounts`, `Balances` і `Transactions` адреса необов'язкова: якщо в клієнта IPv6,
+    залиште поле порожнім. Чи приймає банк IPv6, ще не з'ясовано;
   - `AuthorisationOptions.SCAApproachPreference` — `SCARedirect`, `SCADecoupled` або порожнє.
 
   Раніше такі значення SDK не перевіряв. `TransactionStatus.IsFinal()` каже, коли

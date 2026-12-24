@@ -3,6 +3,7 @@ package openbanking
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -13,7 +14,8 @@ import (
 // body field does not have the form the spec gives it. Nothing is sent.
 // The text names the field and the rule, never the value. It is returned
 // by [Client.CreateConsent], [Client.CreatePayment] and
-// [Client.StartPaymentAuthorisation]; each one lists what it checks.
+// [Client.StartPaymentAuthorisation], which list what they check, and by
+// the account-information calls for [AccountOptions.PSUIPAddress].
 var ErrInvalidRequest = errors.New("openbanking: invalid request")
 
 // The patterns of the spec, anchored: a field has to match as a whole.
@@ -130,6 +132,24 @@ func isAbsoluteURI(uri string) bool {
 	}
 
 	return u.Hostname() != "" || (u.Scheme != "http" && u.Scheme != "https")
+}
+
+// psuIPv4 returns the value of PSU-IP-Address for ip: the spec types it
+// as format: ipv4. An IPv4-mapped IPv6 address (::ffff:203.0.113.7) names
+// an IPv4 one, which is returned. An empty ip stays empty and is not
+// sent.
+func psuIPv4(ip string) (string, error) {
+	if ip == "" {
+		return "", nil
+	}
+	// The zone is checked first, because Unmap drops it.
+	addr, err := netip.ParseAddr(ip)
+	if err == nil && addr.Zone() == "" && addr.Unmap().Is4() {
+		return addr.Unmap().String(), nil
+	}
+
+	// Not wrapping err: it repeats the address.
+	return "", fmt.Errorf("%w: %s must be an IPv4 address", ErrInvalidRequest, HeaderPSUIPAddress)
 }
 
 // checkSCAPreference accepts the values of the spec's enum, and an empty

@@ -232,15 +232,16 @@ wait between their own requests, because the bank allows one statement call a mi
   are the same in every PNG and every JPEG (`corporate.ErrLogoWrongType`, with a text that
   holds nothing of the logo). `Register` refuses an empty logo with the same error, as the
   field is required; the proportions are left to the bank.
-- `openbanking` checks four forms of the spec before sending and returns
+- `openbanking` checks five forms of the spec before sending and returns
   `openbanking.ErrInvalidRequest`: the amount pattern as written, with no trimming of
-  zeros, and an amount above zero, as the pattern is shared with balances; `[A-Z]{3}` for the currency of the amount and, when set, of an account; an
-  absolute `TPP-Redirect-URI` with a port of at most 65535; and `REDIRECT` or `DECOUPLED` as the SCA preference. ASCII
-  whitespace and control characters in the address are refused before it is parsed, because
-  `url.Parse` accepts some of them and the header carries the text as given. A payment poll
-  ends on `TransactionStatus.IsFinal` (`ACSC`, `ACCC`, `RJCT`, `CANC`), the same set as in
-  the Rust SDK; an authorisation poll ends on `SCAStatus.IsFinal`
-  (`finalised`, `failed`).
+  zeros, and an amount above zero, as the pattern is shared with balances; `[A-Z]{3}` for
+  the currency of the amount and, when set, of an account; an absolute `TPP-Redirect-URI`
+  with a port of at most 65535; an IPv4 `PSU-IP-Address`, with an IPv4-mapped IPv6 one
+  sent as IPv4; and `REDIRECT` or `DECOUPLED` as the SCA preference. ASCII whitespace and
+  control characters in the address are refused before it is parsed, because `url.Parse`
+  accepts some of them and the header carries the text as given. A payment poll ends on
+  `TransactionStatus.IsFinal` (`ACSC`, `ACCC`, `RJCT`, `CANC`), the same set as in the
+  Rust SDK; an authorisation poll ends on `SCAStatus.IsFinal` (`finalised`, `failed`).
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every

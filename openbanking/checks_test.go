@@ -138,6 +138,16 @@ func TestCreatePayment_amountPattern(t *testing.T) {
 	}
 }
 
+// A number the pattern allows is refused for what is wrong with it.
+func TestCreatePayment_notMoreThanZero(t *testing.T) {
+	for _, value := range []string{"0", "0.00", "-0", "-1", "-100.02"} {
+		in := validPayment()
+		in.InstructedAmount.Value = value
+		_, err := createPayment(t, in, testConsentOptions())
+		assert.EqualError(t, err, "openbanking: invalid request: instructedAmount.amount must be more than zero", value)
+	}
+}
+
 // payable is the pattern read by hand, independent of the regular
 // expression the SDK uses, without the sign and with a digit above zero.
 func payable(s string) bool {
@@ -299,14 +309,14 @@ func TestCheckRedirectURI_absolute(t *testing.T) {
 		"https://127.0.0.1/cb",
 		"https://[::1]:8443/cb",
 		"https://example.com:0/cb", "https://example.com:1/cb", "https://example.com:65535/cb",
-		"https://example.com:00443/cb", "https://example.com:/cb", "myapp://host:65535/cb",
+		"https://example.com:00443/cb", "https://example.com:00089/cb", "https://example.com:/cb", "myapp://host:65535/cb",
 		"myapp://callback",
 		"myapp:/callback",
 		"myapp:done", // RFC 8252, section 7.1: an app's own scheme needs no host
 		"com.example.app:/oauth2redirect",
 		"com.example.app:callback",
 		"httpsx:done",
-		"https://example.com/%41%4a%4A?a=%0a#%0A", "myapp:a%20b",
+		"https://example.com/%41%4a%4A?a=%0a#%0A", "myapp:a%20b", "https://example.com/?a=%aF%Fa",
 		"https://example.com/оплата",
 	}
 	for _, uri := range accepted {
@@ -320,7 +330,7 @@ func TestCheckRedirectURI_absolute(t *testing.T) {
 		"https://example.com/%", "https://example.com/%2", "https://example.com/%2g", "https://example.com/%g2",
 		"https://example.com/?a=%", "https://example.com/?a=%2", "https://example.com/?a=%zz", "https://example.com/?a=%%20",
 		"https://example.com/#%", "https://example.com/#%2x", "https://example.com/%20%2",
-		"myapp:%", "myapp:done%2", "myapp:%zz", "myapp://callback?a=%zz", "com.example.app:/oauth2redirect#%x1",
+		"https://example.com/?a=%2g", "myapp:%2x", "myapp:%", "myapp:done%2", "myapp:%zz", "myapp://callback?a=%zz", "com.example.app:/oauth2redirect#%x1",
 		"https:example.com", "https:", "http://", "http:done", "HTTPS://",
 		"https://example.com:65536/cb", "https://example.com:99999", "https://[::1]:65536/cb",
 		"https://example.com:99999999999999999999/cb", "http://example.com:65536/cb", "myapp://host:65536/cb",
@@ -373,18 +383,86 @@ func TestRedirectURI_refusedBeforeSending(t *testing.T) {
 	}
 }
 
-// The spec says format: ipv4, but customers have IPv6 addresses too, so
-// the SDK sends one as given.
-func TestPSUIPAddress_ipv6IsSent(t *testing.T) {
-	opts := testConsentOptions()
-	for _, ip := range []string{"203.0.113.7", "2001:db8::7"} {
-		opts.PSU.IPAddress = ip
-		got, err := createPayment(t, validPayment(), opts)
+// psuIPCalls is every call that sends PSU-IP-Address.
+var psuIPCalls = map[string]func(t *testing.T, ip string) (*capture, error){
+	"CreatePayment": func(t *testing.T, ip string) (*capture, error) {
+		return createPayment(t, validPayment(), InitiationOptions{PSU: PSU{IPAddress: ip}})
+	},
+	"CreateConsent": func(t *testing.T, ip string) (*capture, error) {
+		return createConsent(t, validConsent(), InitiationOptions{PSU: PSU{IPAddress: ip}})
+	},
+	"Accounts": func(t *testing.T, ip string) (*capture, error) {
+		cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		_, err := cli.Accounts(context.Background(),
+			AccountsOptions{AccountOptions: AccountOptions{ConsentID: "c1", PSUIPAddress: ip}})
+
+		return got, err
+	},
+	"Balances": func(t *testing.T, ip string) (*capture, error) {
+		cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		_, err := cli.Balances(context.Background(), "a1", AccountOptions{ConsentID: "c1", PSUIPAddress: ip})
+
+		return got, err
+	},
+	"Transactions": func(t *testing.T, ip string) (*capture, error) {
+		cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		_, err := cli.Transactions(context.Background(), "a1", TransactionsOptions{
+			AccountOptions: AccountOptions{ConsentID: "c1", PSUIPAddress: ip}, BookingStatus: BookingBooked,
+		})
+
+		return got, err
+	},
+}
+
+// The spec types the header as format: ipv4. An IPv4-mapped IPv6 address
+// (RFC 4291, section 2.5.5.2) names an IPv4 one, so that one is sent.
+func TestPSUIPAddress_form(t *testing.T) {
+	sent := map[string]string{
+		"203.0.113.7":              "203.0.113.7",
+		"0.0.0.0":                  "0.0.0.0",
+		"255.255.255.255":          "255.255.255.255",
+		"::ffff:203.0.113.7":       "203.0.113.7",
+		"::FFFF:203.0.113.7":       "203.0.113.7",
+		"::ffff:cb00:7107":         "203.0.113.7",
+		"0:0:0:0:0:ffff:cb00:7107": "203.0.113.7",
+	}
+	refused := []string{
+		"2001:db8::7", "::1", "::", "::203.0.113.7", "64:ff9b::203.0.113.7", "::fffe:203.0.113.7",
+		"fe80::1", "fe80::1%eth0", "::ffff:203.0.113.7%eth0", "203.0.113.7%eth0",
+		"01.2.3.4", "1.2.3.04", "1.2.3.00", "::ffff:01.2.3.4",
+		" 203.0.113.7", "203.0.113.7 ", "203.0.113.7\n", "\t203.0.113.7", " ",
+		"256.0.0.1", "1.2.3", "1.2.3.4.5", "1.2.3.", "0x1.2.3.4", "16909060",
+		"203.0.113.7:443", "[::1]", "[::ffff:203.0.113.7]", "203.0.113.0/24", "localhost", "unknown",
+		"203.0.113.7, 198.51.100.1", "٢.0.0.1",
+	}
+	for name, call := range psuIPCalls {
+		for ip, want := range sent {
+			t.Run(name+"/sent/"+ip, func(t *testing.T) {
+				got, err := call(t, ip)
+				require.NoError(t, err)
+				assert.Equal(t, []string{want}, got.Header.Values(HeaderPSUIPAddress))
+			})
+		}
+		for _, ip := range refused {
+			t.Run(name+"/refused/"+strconv.Quote(ip), func(t *testing.T) {
+				got, err := call(t, ip)
+				requireRefused(t, err, got, HeaderPSUIPAddress)
+				if len(ip) > 1 {
+					assert.NotContains(t, err.Error(), ip)
+				}
+			})
+		}
+	}
+	// Optional for the account calls, required for the other two.
+	for _, name := range []string{"Accounts", "Balances", "Transactions"} {
+		got, err := psuIPCalls[name](t, "")
 		require.NoError(t, err)
-		assert.Equal(t, ip, got.Header.Get(HeaderPSUIPAddress))
-		got, err = createConsent(t, validConsent(), opts)
-		require.NoError(t, err)
-		assert.Equal(t, ip, got.Header.Get(HeaderPSUIPAddress))
+		assert.NotContains(t, got.Header, http.CanonicalHeaderKey(HeaderPSUIPAddress), name)
+	}
+	for _, name := range []string{"CreatePayment", "CreateConsent"} {
+		got, err := psuIPCalls[name](t, "")
+		require.ErrorIs(t, err, ErrMissingPSUIPAddress)
+		assert.Empty(t, got.Method, name)
 	}
 }
 
@@ -428,6 +506,12 @@ func TestRequestChecks_order(t *testing.T) {
 	require.ErrorIs(t, err, ErrNilRequest)
 	_, err = c.CreatePayment(ctx, CreditTransfers, &CreatePaymentRequest{}, bad)
 	require.ErrorIs(t, err, ErrMissingPSUIPAddress)
+	_, err = c.Balances(ctx, "", AccountOptions{PSUIPAddress: "x"})
+	require.ErrorIs(t, err, ErrEmptyID)
+	_, err = c.Accounts(ctx, AccountsOptions{AccountOptions: AccountOptions{PSUIPAddress: "x"}})
+	require.ErrorIs(t, err, ErrMissingConsentID)
+	_, err = c.Transactions(ctx, "a1", TransactionsOptions{AccountOptions: AccountOptions{ConsentID: "c1", PSUIPAddress: "x"}})
+	require.ErrorIs(t, err, ErrMissingBookingStatus)
 	_, err = c.CreateConsent(ctx, nil, bad)
 	require.ErrorIs(t, err, ErrNilRequest)
 	_, err = c.CreateConsent(ctx, &CreateConsentRequest{}, bad)

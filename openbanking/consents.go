@@ -98,9 +98,10 @@ type ConsentStatusResponse struct {
 // PSU.CorporateID/CorporateIDType for a legal entity.
 //
 // Refused with [ErrInvalidRequest], nothing sent: an account currency
-// that is neither empty nor three capital letters, and an
-// [InitiationOptions.TPPRedirectURI] that is not an absolute URI. The
-// other fields of the body are left to the bank.
+// that is neither empty nor three capital letters, an
+// [InitiationOptions.TPPRedirectURI] that is not an absolute URI, and a
+// [PSU].IPAddress that is not IPv4. The other fields of the body are
+// left to the bank.
 func (c *Client) CreateConsent(
 	ctx context.Context, in *CreateConsentRequest, opts InitiationOptions,
 ) (*CreateConsentResponse, error) {
@@ -116,6 +117,11 @@ func (c *Client) CreateConsent(
 	if err := checkRedirectURI(opts.TPPRedirectURI); err != nil {
 		return nil, err
 	}
+	psuIP, err := psuIPv4(opts.PSU.IPAddress)
+	if err != nil {
+		return nil, err
+	}
+	opts.PSU.IPAddress = psuIP
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)

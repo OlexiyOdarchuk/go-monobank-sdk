@@ -665,12 +665,16 @@ func Messages(err error) []ClientMessage {
 // Which of them the bank needs depends on the customer: a natural person
 // or sole proprietor is identified by ID/IDType, a legal entity by
 // CorporateID/CorporateIDType. IPAddress is the address of the PSU's own
-// device and is mandatory when creating a consent or a payment. The spec
-// types PSU-IP-Address as format ipv4 everywhere. The SDK does not
-// refuse an IPv6 address, on purpose: customers have them, and the spec
-// does not say what the bank does with one. The value is sent as given.
-// Forwarding your own server's address instead of the customer's makes
-// the field meaningless.
+// device and is mandatory when creating a consent or a payment;
+// forwarding your own server's address instead makes the field
+// meaningless.
+//
+// The spec types PSU-IP-Address as format: ipv4 everywhere, so the SDK
+// sends only IPv4: an IPv4-mapped IPv6 address (::ffff:203.0.113.7) goes
+// out as the IPv4 one, and any other IPv6 address, or text that is not an
+// address, is [ErrInvalidRequest] with nothing sent. Whether the bank
+// takes IPv6 is an open question to it; the check stays as the spec says
+// until it is answered.
 type PSU struct {
 	ID              string
 	IDType          PSUIDType
@@ -720,6 +724,7 @@ type AccountOptions struct {
 	// PSUIPAddress is optional here and should be set only when the
 	// call is driven by a PSU sitting in front of the TPP's UI
 	// (as opposed to a background refresh).
+	// It has to be IPv4, as in [PSU].
 	PSUIPAddress string
 }
 
