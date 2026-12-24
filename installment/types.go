@@ -75,6 +75,9 @@ const (
 )
 
 // CreateOrderRequest is the body of POST /api/order/create.
+//
+// [Client.CreateOrder] checks the limits that the spec states before it
+// sends the request; its godoc lists them.
 type CreateOrderRequest struct {
 	StoreOrderID                 string                        `json:"store_order_id"`
 	ClientPhone                  string                        `json:"client_phone"`
@@ -106,9 +109,11 @@ type Program struct {
 // Product is one item in the order.
 type Product struct {
 	// Name has 1 to 500 characters, not only whitespace.
-	Name  string `json:"name"`
-	Count int    `json:"count"`
-	Sum   Money  `json:"sum"`
+	Name string `json:"name"`
+	// Count is from 1 to 2147483647, an int32 in the spec.
+	Count int `json:"count"`
+	// Sum is the price of one unit, at least 0.01 UAH.
+	Sum Money `json:"sum"`
 }
 
 // CreateQRCartRequest is the body of POST /api/v1/qr/cart. The cart

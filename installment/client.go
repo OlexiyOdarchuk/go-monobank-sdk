@@ -62,7 +62,8 @@ var ErrEmptyOrderID = errors.New("installment: order ID is empty")
 // ErrEmptyDate is returned when a date argument is empty / zero.
 var ErrEmptyDate = errors.New("installment: date is empty")
 
-// ErrEmptyPhone is returned when a phone argument is empty.
+// ErrEmptyPhone is returned when a phone argument, or ClientPhone in
+// [Client.CreateOrder], is empty.
 var ErrEmptyPhone = errors.New("installment: phone is empty")
 
 // ErrInvalidPhone is returned when a phone does not look like a
@@ -82,14 +83,39 @@ var ErrBelowMinimum = errors.New("installment: value is below the minimum")
 // qr_id would otherwise come back as an opaque 400.
 var ErrEmptyQRID = errors.New("installment: QR ID is empty")
 
-// ErrInvalidStoreOrderID is returned by [Client.CreateQRCartWithResponse]
-// and [Client.CreateQRCart] when StoreOrderID is not a UUID written as
-// 8-4-4-4-12 hexadecimal digits with hyphens, in either case, or is the
-// nil UUID (all zeros). Nothing is sent, and the error text does not
-// repeat the value. Generate a new UUID per cart and keep your own order
-// number next to it. The store_order_id of [Client.CreateOrder] is
-// free-form and is not checked.
-var ErrInvalidStoreOrderID = errors.New("installment: store_order_id of a QR cart must be a UUID of 8-4-4-4-12 hexadecimal digits, not all zeros")
+// ErrInvalidStoreOrderID is returned by [Client.CreateOrder],
+// [Client.CreateQRCartWithResponse] and [Client.CreateQRCart] when
+// StoreOrderID is not what the published spec asks for. Nothing is
+// sent, and the error text does not repeat the value.
+//
+// For an order it has 1 to 64 characters (not bytes) and is free-form
+// otherwise. For a QR cart it is a UUID written as 8-4-4-4-12
+// hexadecimal digits with hyphens, in either case, and not the nil UUID
+// (all zeros): generate a new one per cart and keep your own order
+// number next to it.
+var ErrInvalidStoreOrderID = errors.New("installment: invalid store_order_id")
+
+// ErrInvalidInvoice is returned by [Client.CreateOrder] when a field of
+// the invoice is not what the published spec asks for: Number is empty,
+// Date is not a date in the form YYYY-MM-DD, Source is not
+// [SourceInternet] or [SourceStore], or PointID is longer than 50
+// characters (not bytes). Nothing is sent. The error text names the
+// field, never its value.
+var ErrInvalidInvoice = errors.New("installment: invalid invoice")
+
+// ErrInvalidPrograms is returned by [Client.CreateOrder] when
+// AvailablePrograms does not have exactly one item, or that item has no
+// AvailablePartsCount or one outside 3 to 25, the limits of the
+// published spec. To offer several numbers of parts, list them all in
+// AvailablePartsCount of the one item. Nothing is sent. The error text
+// names the field, never its value.
+var ErrInvalidPrograms = errors.New("installment: invalid available programs")
+
+// ErrInvalidEDRPOUCode is returned by [Client.CreateOrder] when
+// FinancialCompanyMerchantInfo.EDRPOUCode has anything but the digits 0
+// to 9. An empty one is left out of the request. Nothing is sent, and
+// the error text does not repeat the value.
+var ErrInvalidEDRPOUCode = errors.New("installment: invalid EDRPOU code")
 
 // ErrEmptyResultCallback is returned by [Client.CreateQRCartWithResponse]
 // and [Client.CreateQRCart] when ResultCallback, which a QR cart
@@ -108,6 +134,14 @@ var ErrEmptyProducts = errors.New("installment: products are empty")
 // (not bytes), the maximum of the published spec. Nothing is sent. The
 // error text names the product by its index, never its name.
 var ErrInvalidProductName = errors.New("installment: invalid product name")
+
+// ErrInvalidProductCount is returned by [Client.CreateOrder],
+// [Client.CreateQRCartWithResponse] and [Client.CreateQRCart] when a
+// product's count is over 2147483647, the largest int32, which is the
+// format of count in the published spec. A count below 1 is
+// [ErrBelowMinimum]. Nothing is sent. The error text names the product
+// by its index, never its count.
+var ErrInvalidProductCount = errors.New("installment: invalid product count")
 
 // ErrEmptyStoreID is returned by [New] when storeID == "".
 var ErrEmptyStoreID = errors.New("installment: storeID is empty")
