@@ -422,16 +422,18 @@ func isInsecureBaseURL(u string) bool {
 
 // LogValue is the slog serializer that hides the store secret.
 // Without it, `slog.Info("cli", "installment", cli)` would dump the
-// raw byte slice of the secret as the field value.
+// raw byte slice of the secret as the field value. The base URL keeps
+// only its scheme, host and port: it can carry user information.
 func (c *Client) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("storeID", c.storeID),
 		slog.String("secret", "***"),
-		slog.String("baseURL", c.baseURL),
+		slog.String("baseURL", redact.URL(c.baseURL)),
 	)
 }
 
-// String returns the store id and base URL, with the secret masked.
+// String returns the store id and the origin of the base URL, with the
+// secret masked.
 func (c *Client) String() string { return redact.String(c.LogValue()) }
 
 // GoString returns the same masked form as [Client.String].
