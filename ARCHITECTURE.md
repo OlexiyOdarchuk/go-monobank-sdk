@@ -75,7 +75,10 @@ path the bank receives. Without the caller's own `*http.Client`, each attempt is
 by 60 s. A response body with an expected status is read up to 64 MiB
 (`WithMaxResponseSize`), an error body up to 64 KiB. Where `Client.Do` decodes JSON, an
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
-decode.
+decode. A `business` answer without the `id` of what the call made is the same error, and an
+`installment` answer without the field the call is made for is `ErrIncompleteResponse`: the
+specs mark no field of these answers as required, but an empty id or a `false` nobody sent
+would look like a result.
 
 ## Retries and rate limits
 
@@ -194,6 +197,9 @@ wait between their own requests, because the bank allows one statement call a mi
   tagged it.
 - Values the bank may extend (statuses, types) are string types, so a new value from the
   bank is not a decoding error.
+- A date of an Open Banking statement row that does not parse is left empty, so it does not
+  cost the caller the rest of the page. `openbanking.Date` itself, and with it the end of a
+  consent, refuses a malformed value.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`

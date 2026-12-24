@@ -111,10 +111,11 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // read to the end, is empty where the API documents one, is too long,
 // is neither a PDF nor a CMS-signed PDF ([Client.GuaranteeLetterPDF]),
 // does not decode, or has no order_id ([Client.CreateOrder]), no id
-// ([Client.CreateQRCartWithResponse]) or no state ([Client.OrderState],
-// [Client.ConfirmOrder], [Client.RejectOrder]). The cause is wrapped
-// too, so errors.Is also matches, for example, [ErrResponseTooLarge] or
-// [ErrInvalidMoney].
+// ([Client.CreateQRCartWithResponse]), no state ([Client.OrderState],
+// [Client.ConfirmOrder], [Client.RejectOrder]), no found
+// ([Client.ValidateClient], [Client.ValidateClientLegacy]) or no
+// fully_paid ([Client.CheckPaid]). The cause is wrapped too, so errors.Is
+// also matches, for example, [ErrResponseTooLarge] or [ErrInvalidMoney].
 //
 // The status says the bank accepted the request, so this error does
 // not mean that nothing happened. Its absence does not mean that
