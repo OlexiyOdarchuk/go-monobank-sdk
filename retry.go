@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
 )
 
 // noRetryAfter is the sentinel value of parseRetryAfter meaning
@@ -122,7 +124,7 @@ func (rp retryPolicy) run(ctx context.Context, fn func() error) error {
 			return givenUp(err, lastErr)
 		}
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
-			return givenUp(context.DeadlineExceeded, lastErr)
+			return givenUp(retrywait.ErrPastDeadline, lastErr)
 		}
 
 		sleep := rp.sleep

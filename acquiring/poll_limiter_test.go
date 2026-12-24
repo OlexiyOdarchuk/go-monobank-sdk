@@ -175,3 +175,26 @@ func TestPollInvoice_refusalWithTimeoutSet(t *testing.T) {
 	require.ErrorIs(t, err, monobank.ErrForbidden)
 	require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
 }
+
+// A limiter that failed by a deadline of its own, a lost backend for
+// example, says nothing about the poll's deadline, before a retry either.
+func TestPollInvoice_limiterOwnDeadlineIsNotPollTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cli := acquiring.New("tok",
+			monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+				rec := httptest.NewRecorder()
+				rec.WriteHeader(http.StatusServiceUnavailable)
+
+				return rec.Result(), nil
+			})),
+			monobank.WithRateLimiter(&failingLimiter{allow: 1, err: fmt.Errorf("redis: %w", context.DeadlineExceeded)}))
+
+		inv, err := cli.PollInvoice(t.Context(), "p2_x", acquiring.PollOptions{Timeout: time.Hour})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
+		var apiErr *monobank.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, 503, apiErr.StatusCode)
+		assert.Nil(t, inv)
+	})
+}

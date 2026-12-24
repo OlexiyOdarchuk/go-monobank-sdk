@@ -125,6 +125,22 @@ func TestUnreadableClientInfoRelaysNothingNew(t *testing.T) {
 	})
 }
 
+// A read that failed by the client's own, shorter timeout is not the 3 s
+// running out.
+func TestClientInfoTimeoutOfTheClientIsReportedAsItIs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
+			return nil, fmt.Errorf("client timeout: %w", context.DeadlineExceeded)
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		assert.False(t, relayed(t, r, l, stmt("card", "1", -1)))
+		assert.Contains(t, log.text(), "client timeout")
+		assert.NotContains(t, log.text(), "took too long")
+	})
+}
+
 func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -69,11 +69,15 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //     and [context.DeadlineExceeded] when Timeout or the context
 //     deadline elapses first, whether between polls or during a
 //     request, or a golang.org/x/time/rate limiter or the pause before a
-//     retry would last past that deadline; the status is nil if no poll had answered yet;
+//     retry would last past that deadline; the status is nil if no poll
+//     had answered yet;
 //   - the last observed status and ctx.Err() if the context is
 //     cancelled;
-//   - nil and any non-transient API error from InvoiceStatus
-//     (transient ones are already retried by the underlying client).
+//   - nil and any other error from InvoiceStatus. The client has already
+//     retried a transient one ([monobank.WithRetry]). A Retry-After above
+//     its longest pause, 30 s by default, is such an error even when it
+//     also passes the deadline: the call returns the 429 or 5xx at once,
+//     without [ErrPollTimeout] and the last observed status.
 //
 // Example:
 //
@@ -139,20 +143,16 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 // waitsPastDeadline reports whether err says that a wait was refused
 // because it would end after ctx's deadline. Two things refuse one:
 //
-//   - the client, for the pause before a retry: its error wraps both
-//     [context.DeadlineExceeded] and the answer it was to retry. A request
-//     that merely timed out has no answer in it;
+//   - the client, for the pause before a retry. Its error is marked, see
+//     [retrywait.ErrPastDeadline]: any other [context.DeadlineExceeded]
+//     here is of a request or a limiter that timed out by itself;
 //   - *rate.Limiter from golang.org/x/time, see [isLimiterRefusal].
 func waitsPastDeadline(ctx context.Context, err error) bool {
 	if _, ok := ctx.Deadline(); !ok {
 		return false
 	}
-	var apiErr *monobank.APIError
-	if errors.Is(err, context.DeadlineExceeded) && errors.As(err, &apiErr) {
-		return true
-	}
 
-	return isLimiterRefusal(err)
+	return retrywait.IsPastDeadline(err) || isLimiterRefusal(err)
 }
 
 // isLimiterRefusal looks in the tree of err for the error with which
