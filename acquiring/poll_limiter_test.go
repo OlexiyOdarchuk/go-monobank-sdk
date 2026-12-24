@@ -3,6 +3,7 @@ package acquiring_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -76,6 +77,7 @@ func TestPollInvoice_otherLimiterErrorIsNotTimeout(t *testing.T) {
 	}{
 		{errors.New("rate: Wait(n=1) exceeds limiter's burst 0"), time.Minute},
 		{errors.New("limiter backend is down"), time.Minute},
+		{errors.New("quota(1) would exceed context deadline"), time.Minute},
 		// No deadline of the poll's own: the limiter refused because of
 		// some other one.
 		{errPastDeadline, 0},
@@ -150,5 +152,26 @@ func TestPollInvoice_requestTimeoutIsNotPollTimeout(t *testing.T) {
 
 	_, err := cli.PollInvoice(context.Background(), "p2_x", acquiring.PollOptions{Timeout: time.Minute})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
+}
+
+// A caller's limiter may wrap *rate.Limiter and add its own words.
+func TestPollInvoice_wrappedLimiterRefusal(t *testing.T) {
+	cli := acquiring.New("tok", monobanktest.NewServer(t).Option(),
+		monobank.WithRateLimiter(&failingLimiter{err: fmt.Errorf("bank limiter: %w", errPastDeadline)}))
+
+	_, err := cli.PollInvoice(context.Background(), "p2_x", acquiring.PollOptions{Timeout: time.Minute})
+	require.ErrorIs(t, err, acquiring.ErrPollTimeout)
+	require.ErrorIs(t, err, errPastDeadline)
+}
+
+// An answer that ends the poll is not a timeout, whatever time is left.
+func TestPollInvoice_refusalWithTimeoutSet(t *testing.T) {
+	srv := monobanktest.NewServer(t)
+	srv.Handle(http.MethodGet, "/api/merchant/invoice/status", monobanktest.Error(403, "no"))
+	cli := acquiring.New("tok", srv.Option())
+
+	_, err := cli.PollInvoice(context.Background(), "p2_x", acquiring.PollOptions{Timeout: time.Minute})
+	require.ErrorIs(t, err, monobank.ErrForbidden)
 	require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
 }
