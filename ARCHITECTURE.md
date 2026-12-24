@@ -75,10 +75,12 @@ path the bank receives. Without the caller's own `*http.Client`, each attempt is
 by 60 s. A response body with an expected status is read up to 64 MiB
 (`WithMaxResponseSize`), an error body up to 64 KiB. Where `Client.Do` decodes JSON, an
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
-decode. A `business` answer without the `id` of what the call made is the same error, and an
-`installment` answer without the field the call is made for is `ErrIncompleteResponse`: the
-specs mark no field of these answers as required, but an empty id or a `false` nobody sent
-would look like a result.
+decode. A `business` answer without the `id` of what the call made, or without the state of
+the payment or salary registry it asks about, is the same error, and an `installment` answer
+without the field the call is made for is `ErrIncompleteResponse`: the specs mark no field of
+these answers as required, but an empty id, an empty state or a `false` nobody sent would
+look like a result. The details of an installment order are refused only when they have no
+known field at all, because an order not made through the API may lack `store_order_id`.
 
 ## Retries and rate limits
 

@@ -71,7 +71,8 @@ func newLimitsProbe(t *testing.T) *limitsProbe {
 
 			return
 		}
-		_, _ = w.Write([]byte(`{"id":"pmt-1"}`))
+		// The status is for SalaryRegistryStatus, which needs one since #407.
+		_, _ = w.Write([]byte(`{"id":"pmt-1","status":"SAVED"}`))
 	}))
 	t.Cleanup(srv.Close)
 	p.c = business.New("test-token",
