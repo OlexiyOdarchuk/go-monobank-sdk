@@ -12,7 +12,10 @@ import (
 )
 
 func ExampleNew() {
-	pem, _ := os.ReadFile("priv.pem")
+	pem, err := os.ReadFile("priv.pem")
+	if err != nil {
+		log.Fatal(err)
+	}
 	maker, err := auth.NewCorpAuthMaker(pem)
 	if err != nil {
 		log.Fatal(err)
@@ -26,9 +29,18 @@ func ExampleNew() {
 }
 
 func ExampleClient_Auth() {
-	pem, _ := os.ReadFile("priv.pem")
-	maker, _ := auth.NewCorpAuthMaker(pem)
-	cli, _ := corporate.New(maker)
+	pem, err := os.ReadFile("priv.pem")
+	if err != nil {
+		log.Fatal(err)
+	}
+	maker, err := auth.NewCorpAuthMaker(pem)
+	if err != nil {
+		log.Fatal(err)
+	}
+	cli, err := corporate.New(maker)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	// Ask the bank to start a client-data access flow. The client opens
 	// AcceptURL in mono's app and approves; meanwhile we poll CheckAuth.
@@ -51,14 +63,26 @@ func ExampleClient_Auth() {
 		log.Fatal(err)
 	}
 
-	info, _ := cli.ClientInfo(context.Background(), tok.RequestID)
+	info, err := cli.ClientInfo(context.Background(), tok.RequestID)
+	if err != nil {
+		log.Fatal(err)
+	}
 	fmt.Println("Client:", info.Name)
 }
 
 func ExampleClient_SignatureCreate() {
-	pem, _ := os.ReadFile("priv.pem")
-	maker, _ := auth.NewCorpAuthMaker(pem)
-	cli, _ := corporate.New(maker)
+	pem, err := os.ReadFile("priv.pem")
+	if err != nil {
+		log.Fatal(err)
+	}
+	maker, err := auth.NewCorpAuthMaker(pem)
+	if err != nil {
+		log.Fatal(err)
+	}
+	cli, err := corporate.New(maker)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	// Hash is the DSTU 7564 (Kupyna-256) digest of the document, in hex:
 	// 64 digits, 256 bits. The value below is the example from the spec,
