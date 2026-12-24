@@ -48,6 +48,7 @@ func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.Client
 // uses the current time ("if not exist, will be using current
 // time").
 //
+// An empty accountID returns [ErrEmptyID] and nothing is sent.
 // accountID is escaped into the path. An id that escaping changes
 // (with "/", "%" or a space; the ids the bank issues have none) goes
 // out escaped but is signed unescaped, and the spec does not say
@@ -58,6 +59,9 @@ func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.Client
 // [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
+	if accountID == "" {
+		return nil, ErrEmptyID
+	}
 	uri := "/personal/statement/" + url.PathEscape(accountID) +
 		"/" + strconv.FormatInt(from.Unix(), 10)
 	if !to.IsZero() {
@@ -79,6 +83,8 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // arbitrary range and returns the newest transaction first. It slices
 // the range into consecutive [bank.MaxStatementWindow] windows and reads
 // them from to backwards.
+// An empty accountID returns [ErrEmptyID], before the range is looked at.
+//
 // A zero to means "until now", as in [Client.Transactions]. Both bounds
 // are inclusive and counted in whole Unix seconds, as the API counts
 // them: fractions of a second are dropped, and to equal to from returns
@@ -116,6 +122,9 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // starts. No request has from equal to to, which the spec answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
+	if accountID == "" {
+		return nil, ErrEmptyID
+	}
 	now := c.clock()
 	if to.IsZero() {
 		to = now

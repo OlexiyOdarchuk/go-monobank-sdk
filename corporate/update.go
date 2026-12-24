@@ -4,15 +4,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
+// ErrInvalidCompanyUpdate is returned from [Client.UpdateCompany] for an update
+// that sets no field, or that sets Permissions to an empty or blank string.
+// Nothing is sent. The error text names the field, never its value.
+var ErrInvalidCompanyUpdate = errors.New("corporate: invalid company update")
+
 // UpdateCompanyRequest changes only the supplied fields. A nil pointer
-// omits a field, while a pointer to "" sends an explicit empty string.
+// omits a field, while a pointer to "" sends an explicit empty string
+// (except for Permissions, see below). An empty Logo is omitted too.
+// A request that sets no field is refused by [Client.UpdateCompany].
 type UpdateCompanyRequest struct {
 	Email *string `json:"email,omitempty"`
 	Phone *string `json:"phone,omitempty"`
@@ -25,7 +34,8 @@ type UpdateCompanyRequest struct {
 	// RemoveLogo restores the default logo. Logo takes precedence.
 	RemoveLogo bool `json:"removeLogo,omitempty"`
 	// Permissions replaces the entire set. Removed permissions take
-	// effect immediately. New ones may require operator review.
+	// effect immediately. New ones may require operator review. An
+	// empty or blank value is refused with [ErrInvalidCompanyUpdate].
 	Permissions *string `json:"permissions,omitempty"`
 }
 
@@ -43,20 +53,32 @@ func (r UpdateCompanyRequest) Format(f fmt.State, verb rune) {
 // company that owns the key. Set only the fields to change; the name
 // is changed with [Client.Rename].
 //
-// A logo over [MaxUpdateLogoBytes] makes it return [ErrLogoTooLarge]
-// without sending anything. Permissions is the full desired set:
+// Nothing is sent, and the error is returned, in this order:
+//   - a nil request is [ErrNilRequest];
+//   - a logo over [MaxUpdateLogoBytes] is [ErrLogoTooLarge];
+//   - an update that sets no field (a nil Email, Phone and Permissions, an
+//     empty Logo and RemoveLogo false), and a Permissions that is empty or
+//     blank, match [ErrInvalidCompanyUpdate]; the text names the field.
+//
+// Permissions is the full desired set, one character per permission:
 // removed permissions apply at once, added ones that the bank grants
 // without review ([ProviderInfo.PermissionsWhitelist]) too, and the
 // rest wait for the operator ([ProviderInfo.PermissionsPending]). The
-// bank answers 400 for an invalid phone, email, logo or permissions,
-// an email already used by another application, a company that is not
-// approved, or a disabled key.
+// spec gives the update's Email and Phone no format, and the logo's
+// format and proportions are not checked either (see
+// [MaxUpdateLogoBytes]), so the bank answers 400 for an invalid phone,
+// email, logo or permissions, an email already used by another
+// application, a company that is not approved, or a disabled key. An
+// explicit empty Email or Phone is sent as it is.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1update/post
 func (c *Client) UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*ProviderInfo, error) {
 	if in == nil {
 		return nil, ErrNilRequest
 	}
 	if err := checkLogoSize(len(in.Logo), MaxUpdateLogoBytes); err != nil {
+		return nil, err
+	}
+	if err := checkCompanyUpdate(in); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
@@ -72,4 +94,20 @@ func (c *Client) UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*
 		return nil, err
 	}
 	return &out, nil
+}
+
+// checkCompanyUpdate refuses what cannot be a change of the company: no
+// field set, or an empty permission set. A field counts as set when it is
+// sent: a nil pointer and an empty Logo are omitted from the body, so an
+// update with only those would go out as {}.
+func checkCompanyUpdate(in *UpdateCompanyRequest) error {
+	if in.Permissions != nil && strings.TrimSpace(*in.Permissions) == "" {
+		return fmt.Errorf("%w: Permissions is empty, and it is the full set of permissions",
+			ErrInvalidCompanyUpdate)
+	}
+	if in.Email == nil && in.Phone == nil && len(in.Logo) == 0 && !in.RemoveLogo && in.Permissions == nil {
+		return fmt.Errorf("%w: nothing to change, set at least one field", ErrInvalidCompanyUpdate)
+	}
+
+	return nil
 }

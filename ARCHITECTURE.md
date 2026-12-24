@@ -206,6 +206,15 @@ wait between their own requests, because the bank allows one statement call a mi
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types.
+- A request that cannot mean anything is refused before it is built, with a sentinel of
+  the package that `errors.Is` matches, and a text that names the field, never the value.
+  A statement call with an empty account id is `personal.ErrEmptyID` or
+  `corporate.ErrEmptyID`; only the empty string is refused, and the range helpers refuse it
+  before they look at the range. `corporate.UpdateCompany` with no field set, or with an
+  empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest`
+  and `ErrLogoTooLarge`; an empty `Logo` is omitted from the body, so it does not count as a
+  field. What the published spec gives no format for stays with the bank: the update's
+  email and phone, and the image format and proportions of a logo.
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every

@@ -1,0 +1,105 @@
+package personal
+
+import (
+	"context"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+)
+
+// #401: an empty account id is refused before any request is made, by
+// the single call and by both range helpers. The id "0" is the default
+// account and goes out as it did.
+func TestStatement_emptyAccountIDRefused(t *testing.T) {
+	var requests atomic.Int32
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`[]`))
+	})
+	ctx := context.Background()
+	from := time.Unix(1_700_000_000, 0)
+	// Every shape of to: a window, a single second, the open end.
+	for name, to := range map[string]time.Time{
+		"window":      from.Add(time.Hour),
+		"same second": from,
+		"open end":    {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := c.Transactions(ctx, "", from, to)
+			require.ErrorIs(t, err, ErrEmptyID)
+			assert.Nil(t, out)
+
+			out, err = c.TransactionsRange(ctx, "", from, to)
+			require.ErrorIs(t, err, ErrEmptyID)
+			assert.Nil(t, out)
+
+			var got []error
+			for tx, err := range c.TransactionsRangeIter(ctx, "", from, to) {
+				assert.Zero(t, tx)
+				got = append(got, err)
+			}
+			require.Len(t, got, 1, "one error, then the sequence ends")
+			assert.ErrorIs(t, got[0], ErrEmptyID)
+		})
+	}
+	assert.Zero(t, requests.Load(), "an empty account id must not be sent")
+}
+
+// The refusal comes before the range is looked at, so the caller learns
+// about the id first; a valid id still gets the time-range error.
+func TestStatement_emptyAccountIDBeforeRange(t *testing.T) {
+	c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("no request expected")
+	})
+	from := time.Unix(1_700_000_000, 0)
+	to := from.Add(-time.Second)
+
+	_, err := c.TransactionsRange(context.Background(), "", from, to)
+	require.ErrorIs(t, err, ErrEmptyID)
+	assert.NotErrorIs(t, err, bank.ErrInvalidTimeRange)
+
+	for _, err := range c.TransactionsRangeIter(context.Background(), "", from, to) {
+		require.ErrorIs(t, err, ErrEmptyID)
+		assert.NotErrorIs(t, err, bank.ErrInvalidTimeRange)
+	}
+
+	_, err = c.TransactionsRange(context.Background(), "a", from, to)
+	require.ErrorIs(t, err, bank.ErrInvalidTimeRange)
+}
+
+// Only the empty string is refused. The default account "0" and any other
+// non-empty id, a blank one too, are sent as before and left to the bank.
+func TestStatement_nonEmptyAccountIDSent(t *testing.T) {
+	for id, wantPath := range map[string]string{
+		"0":     "/personal/statement/0/1700000000/1700003600",
+		"acc-1": "/personal/statement/acc-1/1700000000/1700003600",
+		" ":     "/personal/statement/%20/1700000000/1700003600",
+	} {
+		var requests atomic.Int32
+		var seen string
+		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			seen = r.URL.EscapedPath()
+			_, _ = w.Write([]byte(`[]`))
+		})
+		from := time.Unix(1_700_000_000, 0)
+
+		_, err := c.Transactions(context.Background(), id, from, from.Add(time.Hour))
+		require.NoError(t, err, id)
+		assert.Equal(t, wantPath, seen)
+
+		_, err = c.TransactionsRange(context.Background(), id, from, from.Add(time.Hour))
+		require.NoError(t, err, id)
+
+		for _, err := range c.TransactionsRangeIter(context.Background(), id, from, from.Add(time.Hour)) {
+			require.NoError(t, err, id)
+		}
+		assert.EqualValues(t, 3, requests.Load(), id)
+	}
+}

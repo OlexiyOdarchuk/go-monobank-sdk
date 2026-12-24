@@ -91,6 +91,11 @@ var ErrEmptyAuthMaker = errors.New("corporate: authMaker is nil")
 // is passed.
 var ErrNilRequest = errors.New("corporate: request body is nil")
 
+// ErrEmptyID is returned by [Client.Transactions], [Client.TransactionsRange]
+// and [Client.TransactionsRangeIter] when the account id is empty. No request
+// is sent.
+var ErrEmptyID = errors.New("corporate: empty identifier")
+
 // Client is the corporate Open API client.
 type Client struct {
 	c         monobank.Client
