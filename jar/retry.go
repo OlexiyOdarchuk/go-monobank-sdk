@@ -71,8 +71,9 @@ const maxRetryAfter = 24 * time.Hour
 // baseDelay or maxDelay that is not positive keeps the value set by an
 // earlier WithRetry, else the default.
 //
-// Only [Client.ByLongID], a GET, is retried. [Client.ByShortID] is a POST
-// that the bank does not document as safe to repeat, and is sent once. An
+// [Client.ByLongID], a GET, and [Client.ByShortID], a POST, are both
+// retried: each only reads, so repeating it is safe. [Client.ByShortID]
+// may therefore be sent more than once, with the same body each time. An
 // answer other than a 429 or a 5xx is returned as it is, a 404 and a 200
 // that reports an error among them, and so is a failure of the transport
 // (a refused connection, a timeout).

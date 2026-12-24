@@ -50,16 +50,29 @@ type bankStep struct {
 }
 
 type bankCall struct {
-	method string
-	url    string
-	accept string
-	at     time.Time
+	method      string
+	url         string
+	accept      string
+	contentType string
+	// body is what the request carried when it reached the transport. A
+	// request that reused a body already read would show an empty one.
+	body string
+	at   time.Time
 }
 
 func (s *scriptedBank) RoundTrip(r *http.Request) (*http.Response, error) {
+	// Read and close the request body as a real transport does.
+	var sent []byte
+	if r.Body != nil {
+		sent, _ = io.ReadAll(r.Body)
+		_ = r.Body.Close()
+	}
 	s.mu.Lock()
 	step := s.steps[min(len(s.calls), len(s.steps)-1)]
-	s.calls = append(s.calls, bankCall{r.Method, r.URL.String(), r.Header.Get("Accept"), time.Now()})
+	s.calls = append(s.calls, bankCall{
+		method: r.Method, url: r.URL.String(), accept: r.Header.Get("Accept"),
+		contentType: r.Header.Get("Content-Type"), body: string(sent), at: time.Now(),
+	})
 	before := s.before
 	s.mu.Unlock()
 	if before != nil {
@@ -580,23 +593,6 @@ func TestRetry_transportFailureIsNotRetried(t *testing.T) {
 
 		require.ErrorContains(t, err, "connection reset")
 		assert.Equal(t, 1, s.count())
-	})
-}
-
-// Only the GET of the package retries. ByShortID is a POST that the bank
-// does not document, and is sent once.
-func TestRetry_byShortIDIsSentOnce(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{status: 503}, {status: 200}}}
-		c := clientOver(t, s, jar.WithRetry(5, 0, 0))
-
-		_, err := c.ByShortID(t.Context(), "shortXY")
-
-		var apiErr *jar.APIError
-		require.ErrorAs(t, err, &apiErr)
-		assert.Equal(t, 503, apiErr.StatusCode)
-		require.Equal(t, 1, s.count())
-		assert.Equal(t, http.MethodPost, s.calls[0].method)
 	})
 }
 

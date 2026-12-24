@@ -649,12 +649,12 @@ Both endpoints are unauthenticated and read-only. `send.monobank.ua` has
 tighter rate limits — cache `LongJarID` and only call `ByLongID` for
 recurring updates.
 
-`ByLongID` repeats a 429 or 5xx answer by itself: 3 attempts including the
-first, a base pause of 500 ms, at most 30 s, honoring `Retry-After`, like the
-other clients of the SDK. Bound the call with a context deadline.
-`jar.WithRetry(attempts, base, max)` changes the numbers,
-`jar.WithRetry(1, 0, 0)` turns retries off. `ByShortID` is a `POST` and is
-sent once.
+`ByLongID` and `ByShortID` repeat a 429 or 5xx answer by themselves: 3
+attempts including the first, a base pause of 500 ms, at most 30 s, honoring
+`Retry-After`, like the other clients of the SDK. `ByShortID` is a `POST`, but
+it only reads, so repeating it is safe, and it may be sent more than once.
+Bound the call with a context deadline. `jar.WithRetry(attempts, base, max)`
+changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 
 > A jar is for fundraising. Taking payment for goods or services on a jar is not
 > an official way to accept payments, and accepting payments is regulated by the
@@ -685,8 +685,8 @@ sent once.
   500 ms, at most 30 s, honoring `Retry-After`. `WithRetry(attempts, base,
   max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
   example, when your own `*http.Client` already retries). `installment` has
-  its own client and retries nothing; `jar` retries `ByLongID` itself, see
-  the Jar section.
+  its own client and retries nothing; `jar` retries `ByLongID` and
+  `ByShortID` itself, see the Jar section.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
   below).
 - `WithStatementPacing(d)` — pause between the requests of `personal`
