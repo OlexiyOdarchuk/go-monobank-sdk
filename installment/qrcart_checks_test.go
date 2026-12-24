@@ -306,3 +306,62 @@ func TestQRCart_refusalText(t *testing.T) {
 		})
 	}
 }
+
+// A request with several faults gets the error of the first check, and
+// the order of the checks is part of the contract. Each case has two
+// faults, so swapping their checks changes the error.
+func TestChecks_order(t *testing.T) {
+	type (
+		cart    = installment.CreateQRCartRequest
+		product = installment.Product
+	)
+	low := installment.MoneyFromKopecks(0)
+	products := []struct {
+		name   string
+		want   error
+		text   string
+		change func([]product)
+	}{
+		{"name, count", installment.ErrInvalidProductName, "products[0].name", func(p []product) { p[0].Name, p[0].Count = "", 0 }},
+		{"name, sum", installment.ErrInvalidProductName, "products[0].name", func(p []product) { p[0].Name, p[0].Sum = "", low }},
+		{"count, sum", installment.ErrBelowMinimum, "products[0].count", func(p []product) { p[0].Count, p[0].Sum = 0, low }},
+		{"first sum, second name", installment.ErrBelowMinimum, "products[0].sum", func(p []product) { p[0].Sum, p[1].Name = low, "" }},
+	}
+	for _, tc := range products {
+		list := minimumsProducts()
+		tc.change(list)
+		for method, call := range productCalls(t, list) {
+			t.Run(tc.name+"/"+method, func(t *testing.T) {
+				sent, err := send(t, call)
+				require.ErrorIs(t, err, tc.want)
+				assert.Contains(t, err.Error(), tc.text)
+				assert.Empty(t, sent)
+			})
+		}
+	}
+
+	carts := []struct {
+		name   string
+		want   error
+		change func(*cart)
+	}{
+		{"qr_id, store_order_id", installment.ErrEmptyQRID, func(in *cart) { in.QRID, in.StoreOrderID = "", "" }},
+		{"store_order_id, result_callback", installment.ErrInvalidStoreOrderID, func(in *cart) { in.StoreOrderID, in.ResultCallback = "", "" }},
+		{"store_order_id, products", installment.ErrInvalidStoreOrderID, func(in *cart) { in.StoreOrderID, in.Products = "", nil }},
+		{"result_callback, products", installment.ErrEmptyResultCallback, func(in *cart) { in.ResultCallback, in.Products = "", nil }},
+		{"result_callback, count", installment.ErrEmptyResultCallback, func(in *cart) { in.ResultCallback, in.Products[0].Count = "", 0 }},
+	}
+	for _, tc := range carts {
+		in := validCart()
+		tc.change(in)
+		t.Run(tc.name, func(t *testing.T) {
+			eachCartMethod(t, in, func(t *testing.T, call func(*installment.Client) error) { assertRefused(t, tc.want, call) })
+		})
+	}
+
+	t.Run("total_sum, products", func(t *testing.T) {
+		in := minimumsOrder()
+		in.TotalSum, in.Products = low, nil
+		assertBelowMinimum(t, "total_sum", func(c *installment.Client) error { return errOf(c.CreateOrder(t.Context(), in)) })
+	})
+}

@@ -53,7 +53,10 @@ type QRCartIdentifierResponse struct {
 // new cart with a new store_order_id. A client who scanned the code
 // before the cancellation can still complete that purchase.
 //
-// What the spec rules out is refused, and nothing is sent:
+// The following is refused before sending; the nil UUID and
+// whitespace-only text are the SDK's own rule, the rest is what the
+// spec states. The checks run in this order, the products one by one,
+// and a request with several faults gets the error of the first:
 //
 //   - a QRID that is empty or only whitespace: [ErrEmptyQRID];
 //   - a StoreOrderID that is not a UUID written as 8-4-4-4-12

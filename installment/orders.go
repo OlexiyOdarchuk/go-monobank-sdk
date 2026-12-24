@@ -30,7 +30,10 @@ import (
 //
 // No Products is [ErrEmptyProducts], and a product whose Name is empty,
 // only whitespace or longer than 500 characters is
-// [ErrInvalidProductName]; nothing is sent then either.
+// [ErrInvalidProductName]; nothing is sent then either. Refusing a name
+// of whitespace only is the SDK's own rule. TotalSum is checked first,
+// then the products one by one, each by Name, Count and Sum, and a
+// request with several faults gets the error of the first.
 //
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {

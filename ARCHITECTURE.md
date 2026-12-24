@@ -239,6 +239,8 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrEmptyProducts`), a name of 1 to 500 characters that is not blank
   (`ErrInvalidProductName`), and the minimums of `count` and `sum` (`ErrBelowMinimum`). The
   `store_order_id` of an order is free-form and goes to the bank as it is.
+  Refusing the nil UUID and text of whitespace only is the SDK's own rule. The checks run in
+  a fixed order, which the godoc states, and the first fault gives the error.
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every

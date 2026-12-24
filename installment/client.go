@@ -86,7 +86,8 @@ var ErrEmptyQRID = errors.New("installment: QR ID is empty")
 // and [Client.CreateQRCart] when StoreOrderID is not a UUID written as
 // 8-4-4-4-12 hexadecimal digits with hyphens, in either case, or is the
 // nil UUID (all zeros). Nothing is sent, and the error text does not
-// repeat the value. The store_order_id of [Client.CreateOrder] is
+// repeat the value. Generate a new UUID per cart and keep your own order
+// number next to it. The store_order_id of [Client.CreateOrder] is
 // free-form and is not checked.
 var ErrInvalidStoreOrderID = errors.New("installment: store_order_id of a QR cart must be a UUID of 8-4-4-4-12 hexadecimal digits, not all zeros")
 
