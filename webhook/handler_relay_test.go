@@ -327,6 +327,7 @@ func TestHandler_RelayPathsSurviveAPanickingOnError(t *testing.T) {
 	}{
 		{"too old", func() {}, freshBody("acc", "old", time.Now().Add(-25*time.Hour)), http.StatusOK},
 		{"relay error", func() { rl.err = errors.New("store down") }, freshBody("acc", "tx1", time.Now()), http.StatusInternalServerError},
+		{"record down", func() { rl.err = &relayseal.Temporary{Err: errors.New("store down")} }, freshBody("acc", "tx4", time.Now()), http.StatusServiceUnavailable},
 		{"relay shutting down", func() { rl.err = ErrShuttingDown }, freshBody("acc", "tx2", time.Now()), http.StatusServiceUnavailable},
 		{"stopping", func() { rl.err = nil; rl.stopping.Store(true) }, freshBody("acc", "tx3", time.Now()), http.StatusServiceUnavailable},
 	} {
@@ -342,11 +343,14 @@ func TestHandler_RelayPathsSurviveAPanickingOnError(t *testing.T) {
 // A relay whose record store is down fails Forward with an error the handler
 // answers 503, a temporary failure, with the body and headers the 500 had
 // (the same text, as for any other error of Forward). It does so wherever
-// the handler calls Forward.
+// the handler calls Forward, and then runs nothing of the caller's and
+// reports once.
 func TestHandler_RelayStoreFailureAnswer(t *testing.T) {
 	temporary := &relayseal.Temporary{Err: errors.New("store down")}
 	plain := errors.New("lock wait ended")
 	unknown := fmt.Sprintf(`{"type":"Other","data":{"time":%d}}`, time.Now().Unix())
+	refused := fmt.Sprintf(`{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"x","time":%d,"amount":1.5}}}`,
+		time.Now().Unix())
 	for _, tc := range []struct {
 		name string
 		opts Options
@@ -354,15 +358,22 @@ func TestHandler_RelayStoreFailureAnswer(t *testing.T) {
 	}{
 		{"after the id is claimed", Options{}, freshBody("acc", "tx1", time.Now())},
 		{"without a deduper", Options{NoDedup: true}, freshBody("acc", "tx1", time.Now())},
-		{"a body the parser refuses", Options{}, `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"x","time":` +
-			fmt.Sprint(time.Now().Unix()) + `,"amount":1.5}}}`},
+		{"a body the parser refuses", Options{}, refused},
 		{"an event of an unknown type", Options{}, unknown},
+		{"an event of another account", Options{Accounts: []string{"mine"}}, freshBody("acc", "tx1", time.Now())},
+		{"a body the parser refuses, of another account", Options{Accounts: []string{"mine"}}, refused},
 	} {
 		for _, err := range []error{temporary, plain} {
 			t.Run(tc.name+"/"+err.Error(), func(t *testing.T) {
+				var log errLog
+				var ran atomic.Int32
 				opts := tc.opts
 				opts.Relay = &fakeRelay{err: err}
-				opts.OnUnparsed = func(context.Context, *Unparsed) error { return nil }
+				opts.OnError = log.add
+				opts.OnEvent = func(context.Context, *Response) error { ran.Add(1); return nil }
+				opts.OnUnparsed = func(context.Context, *Unparsed) error { ran.Add(1); return nil }
+				opts.OnOtherAccount = func(context.Context, *Response) { ran.Add(1) }
+				opts.OnUnknownType = func(context.Context, []byte) { ran.Add(1) }
 				h := newRelayHandler(t, opts)
 				w := httptest.NewRecorder()
 				h.ServeHTTP(w, freshPOST(t, tc.body))
@@ -376,6 +387,10 @@ func TestHandler_RelayStoreFailureAnswer(t *testing.T) {
 					"Content-Type":           {"text/plain; charset=utf-8"},
 					"X-Content-Type-Options": {"nosniff"},
 				}, w.Header())
+				assert.Zero(t, ran.Load(), "a function of the caller ran")
+				reported := log.all()
+				require.Len(t, reported, 1)
+				assert.ErrorIs(t, reported[0], err)
 			})
 		}
 	}
