@@ -788,6 +788,9 @@ What the mask does not do:
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
   and keys so that they do not show there either.
+- `fmt` handles `%p`, and `%w` with a value that is not an error, by
+  itself, without calling `Format`, so the mask does not apply. This is
+  the same for every type of the SDK.
 - Masking covers `fmt` and slog. Tools that read fields through
   reflection and bypass methods (dumpers such as `go-spew`, debuggers)
   see the values as they are.

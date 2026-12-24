@@ -24,7 +24,8 @@ func (i Info) LogValue() slog.Value {
 	)
 }
 
-// Format prints, for every verb, the masked view that
+// Format prints, for every verb that formats the value (not %p or a
+// misplaced %w, which fmt handles itself), the masked view that
 // [Info.LogValue] gives slog.
 func (i Info) Format(f fmt.State, verb rune) { redact.Format(f, verb, i.LogValue()) }
 
@@ -45,6 +46,7 @@ func (s SendInfo) LogValue() slog.Value {
 	)
 }
 
-// Format prints, for every verb, the masked view that
+// Format prints, for every verb that formats the value (not %p or a
+// misplaced %w, which fmt handles itself), the masked view that
 // [SendInfo.LogValue] gives slog.
 func (s SendInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue()) }
