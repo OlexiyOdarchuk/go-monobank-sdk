@@ -165,14 +165,13 @@ var addedEscapes = regexp.MustCompile("[\u007f\u0080-\u009f]")
 // referenceQuote writes the rule another way: the cut and encoding/json's
 // text, then a regular expression over the characters the rule adds.
 func referenceQuote(name string) string {
-	r := []rune(name)
-	if len(r) > 64 {
-		r = r[:64]
+	if r := []rune(name); len(r) > 64 {
+		name = string(r[:64])
 	}
 	var b strings.Builder
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(string(r)); err != nil {
+	if err := enc.Encode(name); err != nil {
 		panic(err)
 	}
 	text := strings.TrimSuffix(b.String(), "\n")
