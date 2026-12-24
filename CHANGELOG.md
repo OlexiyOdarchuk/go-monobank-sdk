@@ -9,6 +9,23 @@
 
 ### Added
 
+- **`personal.Client.SetWebHookWithFilter`: вебхук із фільтром для relay (#404).** Новий
+  метод `SetWebHookWithFilter(ctx, uri, filter json.RawMessage) error` надсилає
+  `{"webHookUrl": uri, "filter": filter}` на `POST /personal/webhook`, у тій формі, яку
+  читає `webhook/relay` (протокол `relay/1`, спільний з monobank-rs). Фільтр SDK не читає:
+  його ви пишете самі або маршалите `relay.Filter`; хибний відхиляє relay (`400
+  BAD_FILTER`, `403 OUT_OF_SCOPE`), і відповідь приходить як `*monobank.APIError`, код — у
+  `Body` (relay відповідає `{"errCode", "errText"}`), а `ErrorCode` порожній. Адреса
+  перевіряється першою і так само, як у `SetWebHook`. Порожній, з самих пробілів чи `null`
+  фільтр, а також текст, що не є JSON, дає `ErrInvalidWebHook`, запит не надсилається: для
+  запиту без фільтра є `SetWebHook`. `SetWebHook` для тієї самої адреси лишає фільтр, який
+  relay уже має; щоб знову отримувати все, надішліть `{}`. Сам банк поля `filter` не знає і
+  ігнорує його або відхиляє, тож метод призначено для базового URL relay. Запит той самий, що в `SetWebHook`: `POST` без
+  ключа ідемпотентності, який клієнт надсилає один раз і повторює лише з
+  `WithUnsafeRetries`. **Інтерфейс `personal.API` отримав метод `SetWebHookWithFilter`:
+  власні реалізації й моки мають його додати.** Нових помилок немає. Приклад є в документації
+  пакета `webhook/relay`.
+
 - **`openbanking.AccountReport.Pending`: непроведені рядки виписки (#400).** Нове
   експортоване поле того самого типу, що й `Booked`. Його заповнює список `pending`
   у відповіді на `Transactions` з `BookingPending` чи `BookingBoth`; раніше ці рядки мовчки
@@ -503,6 +520,14 @@
   прав узагалі: `Auth(ctx, callbackURL)`. Список без елементів, переданий як `perms...`,
   і далі означає всі права. Нових експортованих імен немає.
 
+- **Увага: виписка з порожнім id рахунку відхиляється до надсилання (#401).**
+  `personal.Client.Transactions`, `TransactionsRange` і `TransactionsRangeIter` та
+  однойменні методи `corporate.Client` відхиляють порожній `accountID`:
+  `personal.ErrEmptyID` (вона вже була для платежів) і нова `corporate.ErrEmptyID`;
+  текст помилки закінчується на `: accountID`, запит не надсилається. Діапазон
+  перевіряється вже після цього. Код, що передавав порожній id, тепер отримає помилку;
+  раніше запит надсилався. Нове експортоване ім'я: `corporate.ErrEmptyID`.
+
 - **Увага: `mcc.Code.Category` повертає іншу категорію для кодів 7210-7299, 7300-7399,
   7500-7599, 7600-7699 і 8100-8199 (#261).** Раніше 7210-7299 (пральні, перукарні,
   фотостудії, похоронні послуги) були `CategoryHotels`, а 7300-7399, 7500-7699 і
@@ -630,7 +655,17 @@
   логотипа й прав. Власні реалізації та моки мають додати цей метод. Логотип
   більший за `MaxUpdateLogoBytes` (100 КіБ) метод відхиляє з `ErrLogoTooLarge`
   і нічого не надсилає; текст `ErrLogoTooLarge` тепер «corporate: logo exceeds
-  the size limit», бо помилку повертає й `Register`.
+  the size limit», бо помилку повертає й `Register`. Оновлення без жодного поля
+  (`Email`, `Phone`, `Permissions` — `nil`, `Logo` порожній, `RemoveLogo` — `false`) і
+  порожнє чи з самих пробілів `Permissions` метод відхиляє новою
+  `corporate.ErrInvalidCompanyUpdate`, запит не надсилається: `Permissions` — це повний
+  бажаний набір, зняті права діють одразу, тож за специфікацією порожнє значення зняло б
+  усі права, і SDK не дає цього зробити випадково; щоб права лишилися як є, залиште
+  `Permissions` рівним `nil`. Порядок перевірок: `nil` (`ErrNilRequest`), розмір
+  логотипа (`ErrLogoTooLarge`), потім ця. Для `Email` і `Phone` оновлення специфікація
+  формату не задає, тож явні порожні значення надсилаються. Формат логотипа (PNG або
+  JPEG) і пропорції (квадрат з точністю до 5 px) специфікація задає, але SDK перевіряє
+  лише розмір. Нове експортоване ім'я: `corporate.ErrInvalidCompanyUpdate`.
 - **Увага: `corporate.Client.Register` приймає логотип до 200 КіБ, а не до
   1 МіБ.** За специфікацією банк бере квадратний PNG або JPEG до 200 КБ.
   `corporate.MaxRegistrationLogoBytes` тепер `200 << 10`; на більший

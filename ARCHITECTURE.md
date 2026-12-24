@@ -214,6 +214,18 @@ wait between their own requests, because the bank allows one statement call a mi
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types.
+- A request that is refused before it is built returns a sentinel of the package that
+  `errors.Is` matches, with a text that says what is wrong and names the argument or field,
+  never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
+  `corporate.ErrEmptyID`, and the text ends with `: accountID`; the range helpers refuse it
+  before they look at the range. `corporate.UpdateCompany` with no field set, or with an
+  empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest`
+  and `ErrLogoTooLarge`; an empty `Logo` is omitted from the body, so it does not count as a
+  field. `Permissions` is the full desired set and by the spec removed permissions stop at
+  once, so an empty value would remove every permission; the SDK refuses it so that this
+  cannot happen by accident. The spec gives the update's email and phone no format, so they
+  are left to the bank. It does give the logo's format and proportions (PNG or JPEG, up to
+  100 KB, square within 5 px); the SDK checks only the size.
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
@@ -236,6 +248,22 @@ they send it (`internal/webhookurl`): it has to be https, or http on loopback, w
 userinfo or a fragment. An empty one is refused too, because to the bank it means "remove
 the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text
 does not contain the address, because its path may hold a secret.
+
+`personal.Client.SetWebHookWithFilter` is the same request with a `filter` member, for a
+relay that takes targets over HTTP: `POST /personal/webhook` reads `{"webHookUrl",
+"filter"}` (protocol `relay/1`). The bank does not know the member and ignores or refuses
+it, so the method is for the base URL of a relay. The filter is a `json.RawMessage`, not
+a `relay.Filter`: the tests of `webhook/relay` import `personal`, which makes an import
+cycle the other way, and a caller marshals the `Filter` it has. The SDK does not read the
+filter and sends its bytes. It checks the address first and as `SetWebHook` does, then
+refuses an empty, blank or null filter, and text that `encoding/json` would not marshal
+(the trimmed whitespace is that of JSON, no more), with `ErrInvalidWebHook` and a text
+that quotes neither. A wrong filter is the relay's to refuse (`400 BAD_FILTER`, `403
+OUT_OF_SCOPE`). `SetWebHook` for the address the relay already has keeps its filter,
+and `{}` is a filter that lets everything through again. The relay's `{"errCode", "errText"}` is not the personal API's
+`errorDescription`, so `monobank.APIError` keeps the code only in `Body` and in `Error()`,
+not in `ErrorCode`. The request is the one of `SetWebHook`, so its retry rules are too:
+a `POST` without an idempotency key is sent once.
 
 `business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but
 stricter, as corp-api asks: both are required and https only, loopback included. It also

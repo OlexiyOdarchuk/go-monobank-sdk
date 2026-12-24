@@ -39,8 +39,10 @@ var ErrInvalidCallback = errors.New("personal: invalid payment callback address"
 var ErrInsecureCallback = errors.New("personal: payment callback address must be https for non-loopback hosts")
 
 // ErrEmptyID is returned by [Client.PaymentStatus] and
-// [Client.CancelPayment] when the payment ID is empty. No request was
-// sent.
+// [Client.CancelPayment] when the payment ID is empty, and by
+// [Client.Transactions], [Client.TransactionsRange] and
+// [Client.TransactionsRangeIter] when the account ID is empty; the text of
+// that error ends with ": accountID". No request was sent.
 var ErrEmptyID = errors.New("personal: empty identifier")
 
 // Limits of the create request, from the spec.

@@ -20,6 +20,9 @@ import (
 //	    process(tx)
 //	}
 //
+// An empty accountID yields one [ErrEmptyID], before the range is
+// looked at, and stops.
+//
 // A zero to means "until now", read from the clock when each range
 // over the sequence starts and fixed for that range. Bounds are counted as in
 // [Client.TransactionsRange]; if to is before from, the iterator yields
@@ -28,6 +31,11 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
 	return func(yield func(bank.Transaction, error) bool) {
+		if accountID == "" {
+			_ = yield(bank.Transaction{}, errEmptyAccountID)
+
+			return
+		}
 		// A local, so every range over the returned sequence reads the
 		// clock again; assigning to the captured to would keep the
 		// first range's now for good.

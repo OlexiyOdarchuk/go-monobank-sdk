@@ -13,6 +13,8 @@ import (
 
 func TestUpdateCompany(t *testing.T) {
 	email, phone, permissions, empty := "test@example.org", "12345678", "spj", ""
+	// An explicit empty email or phone is not refused: the spec gives the
+	// update's email and phone no format, so the bank decides.
 	for _, tc := range []struct {
 		in   UpdateCompanyRequest
 		body string
@@ -20,7 +22,13 @@ func TestUpdateCompany(t *testing.T) {
 		{UpdateCompanyRequest{Phone: &phone, Email: &email, Logo: []byte("png"), Permissions: &permissions},
 			`{"phone":"12345678","email":"test@example.org","logo":"cG5n","permissions":"spj"}`},
 		{UpdateCompanyRequest{RemoveLogo: true}, `{"removeLogo":true}`},
-		{UpdateCompanyRequest{Permissions: &empty}, `{"permissions":""}`},
+		{UpdateCompanyRequest{Email: &empty}, `{"email":""}`},
+		{UpdateCompanyRequest{Phone: &empty}, `{"phone":""}`},
+		{UpdateCompanyRequest{Permissions: &permissions}, `{"permissions":"spj"}`},
+		{UpdateCompanyRequest{Logo: []byte("png")}, `{"logo":"cG5n"}`},
+		{UpdateCompanyRequest{Email: &email}, `{"email":"test@example.org"}`},
+		{UpdateCompanyRequest{Phone: &phone}, `{"phone":"12345678"}`},
+		{UpdateCompanyRequest{Logo: []byte("png"), RemoveLogo: true}, `{"logo":"cG5n","removeLogo":true}`},
 	} {
 		m := newSigningMaker(t)
 		h, seen := verifyingServer(m, func(r *http.Request) string {
