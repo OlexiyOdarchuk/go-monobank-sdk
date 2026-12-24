@@ -167,6 +167,27 @@ func checkOrder(in *CreateOrderRequest) error {
 	return nil
 }
 
+// checkReturn holds the limits of a return in the order that the godoc of
+// [Client.ReturnOrder] promises, the one of monobank-rs.
+func checkReturn(in *ReturnRequest) error {
+	switch {
+	case in == nil:
+		return ErrNilRequest
+	case isBlank(in.OrderID):
+		return ErrEmptyOrderID
+	case isBlank(in.StoreReturnID):
+		return ErrEmptyStoreReturnID
+	}
+	if err := checkMinimumSum("sum", in.Sum, minReturnKopecks); err != nil {
+		return err
+	}
+	if in.AdditionalParams != nil && in.AdditionalParams.NDS != nil {
+		return checkMinimumSum("additional_params.nds", *in.AdditionalParams.NDS, 0)
+	}
+
+	return nil
+}
+
 func checkInvoice(in *CreateOrderInvoice) error {
 	if isBlank(in.Number) {
 		return fmt.Errorf("%w: invoice.number is empty or only whitespace", ErrInvalidInvoice)

@@ -220,10 +220,11 @@ wait between their own requests, because the bank allows one statement call a mi
   `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`;
   `errText` is not copied to `ErrorDescription`, so `Error()` shows that body with both.
   What the bank sent is escaped in the text of the error (`internal/banktext`, the set and
-  the form of monobank-rs), so that the text stays on one line and readable in logs; a
+  the form agreed with monobank-rs), so that the text stays on one line and readable in logs; a
   description is cut there to 512 characters and a body to 256 bytes. The fields are not
   escaped, and the text fields and `Body` are not cut to these limits. `acquiring.APIError`
-  and `jar.APIError` do the same with their code and text.
+  and `jar.APIError` do the same with their code and text, and `installment.APIError` with
+  its message and trace id, each cut in the text to 512 characters.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types. The codes of `acquiring` and `jar` have the same limit of
   512 characters. In both a rate limit (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
@@ -264,7 +265,12 @@ wait between their own requests, because the bank allows one statement call a mi
   product name, and the `store_order_id`, invoice number and `point_id` of an order; a phone
   of more than 15 digits (ITU-T E.164), in the client checks too; a `seller_phone` that is not
   of the form of `client_phone` (`ErrInvalidPhone`); a negative `nds` or `ext_initial_sum`
-  of an order (`ErrBelowMinimum`). The other fields without a stated limit
+  of an order (`ErrBelowMinimum`). `ReturnOrder` follows the same rules: `order_id` and
+  `store_return_id`, both required, are not empty or whitespace only (`ErrEmptyOrderID`,
+  `ErrEmptyStoreReturnID`), `sum` is at least 1 UAH and `nds` is not negative
+  (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
+  order id refuse a blank one with `ErrEmptyOrderID` too; that it is a UUID is left to the
+  bank. The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
@@ -297,7 +303,8 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. The checks run in the order of the
+  of a consent without an IBAN, a consent without accounts. `TestCertificateStatus` refuses a
+  blank CSR like an empty one (`openbanking.ErrEmptyID`). The checks run in the order of the
   body's fields, then the redirect address and the PSU. A PSU id without its type goes out
   with `IBAN`, the only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
@@ -660,11 +667,12 @@ and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by th
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
-string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). A path
-with a malformed percent escape gets no protocol answer: `net/http` refuses it before any
-handler runs (a plain-text 400 over HTTP/1.1, a stream reset over HTTP/2), while
-monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API starts no
-goroutines; one timer callback is described under "Background work".
+string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`); DEL and the C1
+controls (U+0080 to U+009F) are written as `\u007f`, `\u0080` ... `\u009f` too, so the text is
+unambiguous and on one line. A path with a malformed percent escape gets no protocol answer:
+`net/http` refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset
+over HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
+starts no goroutines; one timer callback is described under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
 `AdoptExisting` are in one list with those from code, each with an owner: a key id,

@@ -39,6 +39,9 @@ func TestEscape(t *testing.T) {
 		{"bidirectional override", "a\u202eb", `a\u{202e}b`},
 		{"bidirectional isolate", "a\u2066b\u2069", `a\u{2066}b\u{2069}`},
 		{"tag character", "a\U000e0041b", `a\u{e0041}b`},
+		{"last before the interlinear annotation", "a\ufff8b", `a\u{fff8}b`},
+		{"interlinear annotation", "a\ufff9b\ufffac\ufffb", `a\u{fff9}b\u{fffa}c\u{fffb}`},
+		{"first after the interlinear annotation", "a\ufffcb", "a\ufffcb"},
 		{"variation selector", "❤\ufe0f", `❤\u{fe0f}`},
 		{"backslash", `a\b`, `a\\b`},
 		{"backslash and n next to a line break", "x\\ny\nz", `x\\ny\nz`},
@@ -59,10 +62,10 @@ func TestEscape(t *testing.T) {
 // Default_Ignorable_Code_Point as DerivedCoreProperties.txt states it.
 func hidden(r rune) bool {
 	switch {
-	case r == '\\', unicode.Is(unicode.Cc, r), r == 0x2028, r == 0x2029:
+	case r == '\\', unicode.Is(unicode.Cc, r), r == 0x2028, r == 0x2029,
+		0xfff9 <= r && r <= 0xfffb: // interlinear annotation: not of the property, added to it
 		return true
 	case unicode.Is(unicode.White_Space, r),
-		0xfff9 <= r && r <= 0xfffb,   // interlinear annotation
 		0x13430 <= r && r <= 0x1345f, // Egyptian hieroglyph format controls
 		unicode.Is(unicode.Prepended_Concatenation_Mark, r):
 		return false
@@ -90,9 +93,10 @@ func TestEscape_everyCharacter(t *testing.T) {
 			t.Fatalf("%U: got %q, want %q", r, got, want)
 		}
 	}
-	// 65 control characters, 2 separators, the backslash and the 4174
-	// code points of Default_Ignorable_Code_Point.
-	assert.Equal(t, 65+2+1+4174, n)
+	// 65 control characters, 2 separators, the backslash, the 4174 code
+	// points of Default_Ignorable_Code_Point and 3 interlinear annotation
+	// characters.
+	assert.Equal(t, 65+2+1+4174+3, n)
 }
 
 func TestLine(t *testing.T) {
@@ -157,7 +161,7 @@ func unescape(s string) (out string, ok bool) {
 
 func FuzzEscape(f *testing.F) {
 	for _, s := range []string{
-		"", "Невірний рахунок", "a\nb\r\tc\x00\x7f", `x\ny` + "\n", "\u2028\u2029\u200b\u202e\U000e0041",
+		"", "Невірний рахунок", "a\nb\r\tc\x00\x7f", `x\ny` + "\n", "\u2028\u2029\u200b\u202e\ufff9\ufffb\U000e0041",
 		"\xff\xd0", `\u{202e}`, `\`, strings.Repeat("\n", 600), strings.Repeat("🐈", 513),
 	} {
 		f.Add(s)

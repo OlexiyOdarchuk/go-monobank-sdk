@@ -742,6 +742,29 @@ func TestRequestTestCertificate_limits(t *testing.T) {
 	}
 }
 
+// The CSR names the application, so a blank one is refused as an empty id
+// is. Another one is sent as it is: the desk looks it up by this text.
+func TestTestCertificateStatus_blankCSR(t *testing.T) {
+	status := func(t *testing.T, csr string) (*capture, error) {
+		cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{"status":"pending"}`))
+		_, err := cli.TestCertificateStatus(context.Background(), csr)
+
+		return got, err
+	}
+	for _, blank := range blanks() {
+		got, err := status(t, blank)
+		require.ErrorIs(t, err, ErrEmptyID, "%q", blank)
+		require.Empty(t, got.Method, "nothing may be sent")
+	}
+	for _, csr := range []string{"x", " x ", "LS0tLS1CRUdJTi...\n"} {
+		got, err := status(t, csr)
+		require.NoError(t, err)
+		var sent map[string]string
+		require.NoError(t, json.Unmarshal(got.Body, &sent))
+		assert.Equal(t, map[string]string{"csrPem": csr}, sent)
+	}
+}
+
 // The earlier sentinels and #427's checks come before the new ones.
 func TestConstraints_order(t *testing.T) {
 	ctx := context.Background()
