@@ -46,16 +46,18 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
-// ErrInvalidWebHook is returned by [Client.SetWebHook] when the address
-// is empty or blank, cannot be parsed, is not an absolute http(s) URL
-// with a host, or contains userinfo or a fragment. The error text does
-// not contain the address.
+// ErrInvalidWebHook is returned by [Client.SetWebHook] and
+// [Client.SetWebHookWithFilter] when the address is empty or blank, cannot
+// be parsed, is not an absolute http(s) URL with a host, or contains
+// userinfo or a fragment. [Client.SetWebHookWithFilter] returns it also
+// when the filter is empty, blank, null or not valid JSON. The error text
+// does not contain the address or the filter.
 var ErrInvalidWebHook = errors.New("personal: invalid webhook address")
 
-// ErrInsecureWebHook is returned by [Client.SetWebHook] when the
-// address is http:// on a host that is not loopback: statement events
-// would travel to it in plain text. The error text does not contain
-// the address.
+// ErrInsecureWebHook is returned by [Client.SetWebHook] and
+// [Client.SetWebHookWithFilter] when the address is http:// on a host
+// that is not loopback: statement events would travel to it in plain
+// text. The error text does not contain the address.
 var ErrInsecureWebHook = errors.New("personal: webhook address must be https for non-loopback hosts")
 
 // Client is the Open API client with a personal token.
@@ -240,9 +242,12 @@ func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, 
 	return all, err
 }
 
-// webhookRequest is the body of POST /personal/webhook.
+// webhookRequest is the body of POST /personal/webhook. Filter is not a
+// field of the bank's API: only [Client.SetWebHookWithFilter] sets it, and
+// without it the body is the bank's.
 type webhookRequest struct {
-	WebHookURL string `json:"webHookUrl"`
+	WebHookURL string          `json:"webHookUrl"`
+	Filter     json.RawMessage `json:"filter,omitempty"`
 }
 
 // SetWebHook subscribes the given URI to StatementItem events.
@@ -268,16 +273,96 @@ type webhookRequest struct {
 // anyway does no harm.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
+	if err := checkWebHookURI(uri); err != nil {
+		return err
+	}
+
+	return c.postWebHook(ctx, uri, nil)
+}
+
+// SetWebHookWithFilter is [Client.SetWebHook] for a relay: it also sends
+// filter, which narrows the events the relay passes to uri. The body is
+// {"webHookUrl": uri, "filter": filter}. The filter is not a field of the
+// bank's API: a plain bank ignores or refuses an unknown field, so use this
+// with the base URL of a relay (see [monobank.WithBaseURL] and the package
+// webhook/relay), and [Client.SetWebHook] for the bank itself.
+//
+// filter is a JSON value that the SDK does not read; the relay gets the same
+// JSON value, though whitespace and escapes (<, >, &, U+2028, U+2029) may
+// differ. A relay's filter is its Filter type marshaled with encoding/json,
+// or JSON written by hand. Filter.Validate of the relay package checks the
+// rules of a filter; json.Marshal of a Filter does not, so call Validate
+// first to learn of a mistake before the relay does. A filter the relay does
+// not accept is answered with 400 BAD_FILTER, and one outside the key's
+// scope with 403 OUT_OF_SCOPE. Both come back as a [*monobank.APIError]
+// with the status. The relay's body, {"errCode", "errText"}, is in
+// [monobank.APIError.Body] and in its text; [monobank.APIError.ErrorCode]
+// stays empty, because it reads "errorCode", which the bank's API uses.
+//
+//	filter, err := json.Marshal(relay.Filter{Direction: relay.Credit})
+//	if err != nil { return err }
+//	err = cli.SetWebHookWithFilter(ctx, "https://budget.example/mono/"+secret, filter)
+//	var apiErr *monobank.APIError
+//	if errors.As(err, &apiErr) {
+//	    var v struct{ ErrCode, ErrText string }
+//	    _ = json.Unmarshal(apiErr.Body, &v) // v.ErrCode: "BAD_FILTER" or "OUT_OF_SCOPE"
+//	}
+//
+// SetWebHook with the same address keeps the filter the relay already has,
+// so a program that sets its webhook at each start does not widen it. To
+// receive every event again, send the zero filter, {}: it is a filter like
+// any other and is accepted.
+//
+// uri is checked as in [Client.SetWebHook], and first: a refused address
+// gives the same error, whatever the filter is. An empty, blank or null
+// filter is refused with [ErrInvalidWebHook] and nothing is sent, because
+// that is a request without a filter member, which is [Client.SetWebHook];
+// so is text that is not valid JSON. The error text holds neither the
+// address nor the filter.
+//
+// The request is the one of SetWebHook: a POST with no idempotency key,
+// which the client sends once, and retries only with
+// [monobank.WithUnsafeRetries].
+func (c *Client) SetWebHookWithFilter(ctx context.Context, uri string, filter json.RawMessage) error {
+	if err := checkWebHookURI(uri); err != nil {
+		return err
+	}
+	if err := checkWebHookFilter(filter); err != nil {
+		return err
+	}
+
+	return c.postWebHook(ctx, uri, filter)
+}
+
+// checkWebHookURI refuses an address that SetWebHook and SetWebHookWithFilter
+// do not send.
+func checkWebHookURI(uri string) error {
 	// To the bank an empty address means "remove the webhook", so an
 	// unset variable must not get that far.
 	if strings.TrimSpace(uri) == "" {
 		return fmt.Errorf("%w: it is empty (DeleteWebHook removes the webhook)", ErrInvalidWebHook)
 	}
-	if err := webhookurl.Check(uri, ErrInvalidWebHook, ErrInsecureWebHook); err != nil {
-		return err
+
+	return webhookurl.Check(uri, ErrInvalidWebHook, ErrInsecureWebHook)
+}
+
+// checkWebHookFilter refuses what is not a filter to send. Nothing of it is
+// quoted: a filter can hold account ids. The whitespace trimmed for the
+// empty and null cases is the whitespace of JSON, no more, because the bytes
+// that are sent are the original ones: what encoding/json would refuse to
+// marshal must be refused here.
+func checkWebHookFilter(filter json.RawMessage) error {
+	trimmed := bytes.Trim(filter, " \t\r\n")
+	switch {
+	case len(trimmed) == 0:
+		return fmt.Errorf("%w: the filter is empty (SetWebHook sends no filter)", ErrInvalidWebHook)
+	case bytes.Equal(trimmed, []byte("null")):
+		return fmt.Errorf("%w: the filter is null (SetWebHook sends no filter)", ErrInvalidWebHook)
+	case !json.Valid(filter):
+		return fmt.Errorf("%w: the filter is not valid JSON", ErrInvalidWebHook)
 	}
 
-	return c.postWebHook(ctx, uri)
+	return nil
 }
 
 // DeleteWebHook switches the webhook off. It sends the same request as
@@ -289,12 +374,13 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 // sent once.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
 func (c *Client) DeleteWebHook(ctx context.Context) error {
-	return c.postWebHook(ctx, "")
+	return c.postWebHook(ctx, "", nil)
 }
 
-// postWebHook sends uri as is; an empty one removes the webhook.
-func (c *Client) postWebHook(ctx context.Context, uri string) error {
-	body, err := json.Marshal(webhookRequest{WebHookURL: uri})
+// postWebHook sends uri as is; an empty one removes the webhook. A nil
+// filter is left out of the body.
+func (c *Client) postWebHook(ctx context.Context, uri string, filter json.RawMessage) error {
+	body, err := json.Marshal(webhookRequest{WebHookURL: uri, Filter: filter})
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
