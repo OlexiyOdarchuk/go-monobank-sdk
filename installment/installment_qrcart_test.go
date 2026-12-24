@@ -55,7 +55,7 @@ func TestCreateQRCart_wrongSuccessStatus(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	err := cli.CreateQRCart(context.Background(), &installment.CreateQRCartRequest{QRID: "qr-1"})
+	err := cli.CreateQRCart(context.Background(), validCart())
 	require.Error(t, err)
 	var apiErr *installment.APIError
 	require.ErrorAs(t, err, &apiErr)
@@ -82,7 +82,7 @@ func TestCreateQRCart_storeDisabled(t *testing.T) {
 		_, _ = w.Write([]byte(`{"message":"store is disabled"}`))
 	})
 
-	err := cli.CreateQRCart(context.Background(), &installment.CreateQRCartRequest{QRID: "qr-1"})
+	err := cli.CreateQRCart(context.Background(), validCart())
 	require.Error(t, err)
 	var apiErr *installment.APIError
 	require.ErrorAs(t, err, &apiErr)
@@ -152,9 +152,10 @@ func TestCreateQRCartWithResponse_returnsID(t *testing.T) {
 	})
 
 	out, err := cli.CreateQRCartWithResponse(context.Background(), &installment.CreateQRCartRequest{
-		QRID:         "qr-1",
-		StoreOrderID: "8d0f2f4e-1d1a-4c55-8c32-4f2b7c1e0a11",
-		Products:     []installment.Product{{Name: "Cat food", Count: 1, Sum: installment.NewMoney(10, 0)}},
+		QRID:           "qr-1",
+		StoreOrderID:   "8d0f2f4e-1d1a-4c55-8c32-4f2b7c1e0a11",
+		Products:       []installment.Product{{Name: "Cat food", Count: 1, Sum: installment.NewMoney(10, 0)}},
+		ResultCallback: "https://example.com/cb",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "fa4a8249-336e-4e6d-9b85-79bc8be62377", out.ID)
@@ -168,7 +169,7 @@ func TestCreateQRCartWithResponse_conflict(t *testing.T) {
 		_, _ = w.Write([]byte(`{"message":"cart already exists"}`))
 	})
 
-	out, err := cli.CreateQRCartWithResponse(context.Background(), &installment.CreateQRCartRequest{QRID: "qr-1"})
+	out, err := cli.CreateQRCartWithResponse(context.Background(), validCart())
 	require.Error(t, err)
 	assert.Nil(t, out)
 	var apiErr *installment.APIError
@@ -193,5 +194,5 @@ func TestCreateQRCart_ignoresBody(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`not json`))
 	})
-	require.NoError(t, cli.CreateQRCart(context.Background(), &installment.CreateQRCartRequest{QRID: "qr-1"}))
+	require.NoError(t, cli.CreateQRCart(context.Background(), validCart()))
 }

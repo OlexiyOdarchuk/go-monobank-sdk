@@ -105,6 +105,7 @@ type Program struct {
 
 // Product is one item in the order.
 type Product struct {
+	// Name has 1 to 500 characters, not only whitespace.
 	Name  string `json:"name"`
 	Count int    `json:"count"`
 	Sum   Money  `json:"sum"`
@@ -118,14 +119,17 @@ type Product struct {
 type CreateQRCartRequest struct {
 	QRID string `json:"qr_id"`
 	// StoreOrderID is documented with format uuid (unlike the
-	// free-form store_order_id of /api/order/create) and must be
+	// free-form store_order_id of /api/order/create): 8-4-4-4-12
+	// hexadecimal digits with hyphens, in either case. Anything else,
+	// the nil UUID included, is [ErrInvalidStoreOrderID]. It must be
 	// unique per cart: reusing one returns 409, even after the cart
 	// was cancelled.
 	StoreOrderID string `json:"store_order_id"`
 	// Products is the same [Product] schema as in /api/order/create;
 	// at least one item is required.
-	Products       []Product `json:"products"`
-	ResultCallback string    `json:"result_callback"`
+	Products []Product `json:"products"`
+	// ResultCallback is required here, unlike in /api/order/create.
+	ResultCallback string `json:"result_callback"`
 }
 
 // CancelQRCartRequest is the body of POST /api/v1/qr/cart/cancel.

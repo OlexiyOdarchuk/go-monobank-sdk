@@ -28,6 +28,10 @@ import (
 // schema gives 2 UAH as the minimum of total_sum and its text 1 UAH, so
 // a TotalSum from 1 to 1.99 UAH is sent and the bank decides.
 //
+// No Products is [ErrEmptyProducts], and a product whose Name is empty,
+// only whitespace or longer than 500 characters is
+// [ErrInvalidProductName]; nothing is sent then either.
+//
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
 	if in == nil {
