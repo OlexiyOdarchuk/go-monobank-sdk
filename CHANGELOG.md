@@ -23,6 +23,11 @@
   IBAN — країна й останні 4 символи, `BankExecutive` — перша літера. Якщо ви показували такі
   значення через `%v`, беріть потрібні поля напряму. JSON не змінився.
 
+- **`jar` і `installment`: опція `WithUserAgentPrefix` (#485).** Додає частину застосунку перед
+  `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`. Нові експортовані імена:
+  `jar.WithUserAgentPrefix`, `jar.ErrInvalidUserAgent`, `installment.WithUserAgentPrefix`,
+  `installment.ErrInvalidUserAgent`. Докладніше — у розділі Changed.
+
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
   `CancelItem`, `Basket`, `CreateInvoiceRequest`, `CreateInvoiceResponse`, `PaymentInfo`,
@@ -756,6 +761,16 @@
   контексту чи лімітера під час очікування повтору, містить і причину, і останню відповідь
   банку. `installment` має власний клієнт і, як і раніше, нічого не повторює; `jar` — див.
   #395. Нових експортованих імен немає.
+
+- **`jar` і `installment` надсилають `User-Agent` SDK у кожному запиті (#485).** Раніше йшов
+  типовий для Go `Go-http-client/1.1`; тепер — `go-monobank-sdk/<версія> (<ОС>; <версія Go>)`,
+  як у решти клієнтів (`monobank.UserAgent()`), тож підтримка банку впізнає запити SDK. Нова
+  опція `WithUserAgentPrefix("acme/1.2.3")` в обох пакетах додає попереду частину застосунку:
+  `acme/1.2.3 go-monobank-sdk/…`. Порожнє значення, перенесення рядка чи керівний символ `New`
+  відхиляє новою помилкою `ErrInvalidUserAgent`, яка значення не повторює. Не передавайте там
+  секретів і персональних даних. **Увага:** заголовок, який ставить `Transport` вашого
+  `http.Client`, і далі має перевагу, але якщо він ставить його лише тоді, коли заголовка
+  немає, тепер піде значення SDK: перейдіть на `WithUserAgentPrefix` або ставте його завжди.
 
 - **`jar`: `ByLongID` типово повторює відповіді 429 і 5xx (#395).** Раніше пакет `jar` не
   повторював нічого. Тепер `ByLongID`, єдиний `GET` пакета, на відповідь 429 або 5xx

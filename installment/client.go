@@ -24,6 +24,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
 // Standard base URLs for the three installment environments.
@@ -176,6 +177,11 @@ var ErrEmptySecret = errors.New("installment: secret is empty")
 // (localhost / 127.0.0.1 / ::1) is allowed for tests.
 var ErrInsecureBaseURL = errors.New("installment: base URL must be https for non-loopback hosts")
 
+// ErrInvalidUserAgent is returned by [New] when the application part given
+// to [WithUserAgentPrefix] is empty or only whitespace, or has a line break
+// or a control character. The error text does not repeat the value.
+var ErrInvalidUserAgent = errors.New("installment: invalid User-Agent")
+
 // ErrResponseTooLarge is returned when the bank answered with the
 // expected status but with a body longer than the client reads:
 // [MaxPDFResponseBytes] for a PDF, 32 MiB for [Client.DailyReport] and
@@ -314,6 +320,24 @@ func WithHTTPClient(h *http.Client) Option {
 // API does not redirect, so a request stops at the first answer.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
+// WithUserAgentPrefix puts the application's own part in front of the
+// User-Agent of every request, so that monobank support can tell its
+// requests from those of other users of the SDK. By default the header is
+// [monobank.UserAgent]; with "acme-receipts/2.1.0" it is
+// "acme-receipts/2.1.0 go-monobank-sdk/vX.Y.Z (linux; go1.26.2)", and the
+// SDK's part always stays.
+//
+// Give the application's name and version. The bank sees and may keep the
+// value, so it must not hold a token, another secret or personal data.
+// [New] refuses a part that is empty or only whitespace, or has a line
+// break or a control character, with [ErrInvalidUserAgent].
+//
+// To replace the header, set it in the Transport of the client given to
+// [WithHTTPClient]: it has the last word.
+func WithUserAgentPrefix(app string) Option {
+	return func(c *Client) { c.userAgent, c.userAgentErr = useragent.With(app) }
+}
+
 // Client is the installment API client. Build one via [New].
 type Client struct {
 	h       *http.Client
@@ -324,6 +348,10 @@ type Client struct {
 	// is printed as a plain value without its methods.
 	secret               *string
 	allowInsecureBaseURL bool
+	// userAgent is the header of every request. userAgentErr is why the
+	// last WithUserAgentPrefix was refused, for New to return.
+	userAgent    string
+	userAgentErr error
 }
 
 // New returns a client with a 30s default timeout, pointed at
@@ -332,7 +360,8 @@ type Client struct {
 //
 // New returns an error when storeID or secret is empty, or when the
 // configured base URL has an http:// scheme on a non-loopback host
-// (opt out with [WithInsecureBaseURL]).
+// (opt out with [WithInsecureBaseURL]), or when [WithUserAgentPrefix] was
+// given a value that cannot be sent.
 //
 // CAUTION: the default is production. Forgetting [WithBaseURL] in a
 // test environment makes the first call hit the live API. Sandbox
@@ -352,16 +381,20 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 		return nil, ErrEmptySecret
 	}
 	c := &Client{
-		h:       &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
-		baseURL: BaseURLProduction,
-		storeID: storeID,
-		secret:  &secret,
+		h:         &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
+		baseURL:   BaseURLProduction,
+		storeID:   storeID,
+		secret:    &secret,
+		userAgent: useragent.Default(),
 	}
 	for _, o := range opts {
 		o(c)
 	}
 	if isInsecureBaseURL(c.baseURL) && !c.allowInsecureBaseURL {
 		return nil, fmt.Errorf("%w: got %q", ErrInsecureBaseURL, redact.URL(c.baseURL))
+	}
+	if c.userAgentErr != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)
 	}
 	return c, nil
 }
@@ -609,6 +642,7 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set(HeaderStoreID, c.storeID)
 	req.Header.Set(HeaderSignature, c.Sign(body))
 	noretry.DisableReplay(req) // no idempotency key, so the transport must not repeat it
@@ -695,6 +729,7 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/pdf")
+	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set(HeaderStoreID, c.storeID)
 	req.Header.Set(HeaderSignature, c.Sign(body))
 	noretry.DisableReplay(req) // no idempotency key, so the transport must not repeat it

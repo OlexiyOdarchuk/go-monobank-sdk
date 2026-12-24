@@ -39,6 +39,7 @@ internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
+internal/useragent     the User-Agent of every request to the bank          -
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 
 money, currency, mcc   value types, no I/O
@@ -59,6 +60,19 @@ TLS handshake, and the authorizer only adds headers.
 `installment` and `jar` do not use it. Each is a small client on `net/http` with its own
 options and error type, so `monobank.Option`s (retries, hooks, tracing) do not apply to
 them. `jar` has a retry option of its own, `jar.WithRetry` (see "Retries and rate limits").
+
+Every request to the bank carries the SDK's `User-Agent`,
+`go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from
+other clients. The value has one source, `internal/useragent`: the shared client sets it in
+`Client.Do`, `installment` and `jar` in each request they build. `monobank.WithUserAgent`
+replaces the whole value and ignores an empty one, and a `User-Agent` already on the request
+wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application's part in
+front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
+or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
+Those two take no request from the caller, so there the `Transport` of the caller's
+`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>` to its
+targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
+for a request built without a path to the header.
 
 Clients are configured with functional options. The options of `acquiring` that are not
 about HTTP (`WithMode`, `WithSplitOnTestToken`) are `monobank.Option`s too, because that is
