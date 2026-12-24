@@ -121,33 +121,38 @@ func TestSetWebHookWithFilter_addressLikeSetWebHook(t *testing.T) {
 
 // An empty or null filter is refused: the caller wants SetWebHook, which
 // sends none. So is text that is not JSON, which cannot be put in a body.
-// The text of the error holds neither the address nor the filter.
+// The text of the error says which of the three it is, and holds neither
+// the address nor the filter.
 func TestSetWebHookWithFilter_refusedFilter(t *testing.T) {
-	for name, filter := range map[string]json.RawMessage{
-		"nil":                nil,
-		"empty":              {},
-		"empty text":         json.RawMessage(""),
-		"spaces":             json.RawMessage("   "),
-		"tabs and newlines":  json.RawMessage("\t\r\n "),
-		"null":               json.RawMessage("null"),
-		"null with spaces":   json.RawMessage(" \n null\t"),
-		"not json":           json.RawMessage("s3cret filter"),
-		"cut object":         json.RawMessage(`{"accounts":["s3cret"`),
-		"two values":         json.RawMessage(`{} {}`),
-		"trailing comma":     json.RawMessage(`{"accounts":["s3cret"],}`),
-		"single quotes":      json.RawMessage(`{'accounts':['s3cret']}`),
-		"truncated null":     json.RawMessage("nul"),
-		"null and more text": json.RawMessage("null s3cret"),
+	const empty, null, notJSON = "the filter is empty", "the filter is null", "the filter is not valid JSON"
+	for name, tc := range map[string]struct {
+		filter json.RawMessage
+		text   string
+	}{
+		"nil":                {nil, empty},
+		"empty":              {json.RawMessage{}, empty},
+		"empty text":         {json.RawMessage(""), empty},
+		"spaces":             {json.RawMessage("   "), empty},
+		"tabs and newlines":  {json.RawMessage("\t\r\n "), empty},
+		"null":               {json.RawMessage("null"), null},
+		"null with spaces":   {json.RawMessage(" \n null\t"), null},
+		"not json":           {json.RawMessage("s3cret filter"), notJSON},
+		"cut object":         {json.RawMessage(`{"accounts":["s3cret"`), notJSON},
+		"two values":         {json.RawMessage(`{} {}`), notJSON},
+		"trailing comma":     {json.RawMessage(`{"accounts":["s3cret"],}`), notJSON},
+		"single quotes":      {json.RawMessage(`{'accounts':['s3cret']}`), notJSON},
+		"truncated null":     {json.RawMessage("nul"), notJSON},
+		"null and more text": {json.RawMessage("null s3cret"), notJSON},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newTestClient(t, func(http.ResponseWriter, *http.Request) {
 				t.Error("a refused filter must not be sent")
 			})
-			err := c.SetWebHookWithFilter(context.Background(), "https://example.com/hook/uri-s3cret", filter)
+			err := c.SetWebHookWithFilter(context.Background(), "https://example.com/hook/uri-s3cret", tc.filter)
 			require.ErrorIs(t, err, ErrInvalidWebHook)
 			assert.NotErrorIs(t, err, ErrInsecureWebHook)
+			assert.ErrorContains(t, err, tc.text)
 			assert.NotContains(t, err.Error(), "s3cret")
-			assert.Contains(t, err.Error(), "filter")
 		})
 	}
 }
