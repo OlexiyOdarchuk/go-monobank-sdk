@@ -470,7 +470,10 @@ func TestSalaryCalls_keyMustBeAUUID(t *testing.T) {
 	})
 	t.Run("SubmitSalaryRegistryBatch sends a UUID", func(t *testing.T) {
 		p := newLimitsProbe(t)
-		in := business.SubmitSalaryRegistryBatchRequest{Recipients: business.SalaryRecipients{salaryRecipient(100)}}
+		in := business.SubmitSalaryRegistryBatchRequest{
+			RegistryReference: "salary-2026-09-001", // required since #399
+			Recipients:        business.SalaryRecipients{salaryRecipient(100)},
+		}
 		_, err := p.c.SubmitSalaryRegistryBatch(t.Context(), uuidLower, &in)
 		require.NoError(t, err)
 		assert.Equal(t, []string{uuidLower}, p.requireOneRequest(t).header.Values("Idempotency-Key"))

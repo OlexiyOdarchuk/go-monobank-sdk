@@ -2,6 +2,7 @@ package installment_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -174,6 +175,9 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 		"OrderState":               {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":""}`, `{"order_sub_state":"DONE"}`},
 		"ConfirmOrder":             {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":null}`},
 		"RejectOrder":              {`{}`, `{"order_id":"o"}`, `{"message":"ok"}`},
+		"CheckPaid":                {`{}`, `{"fully_paid":null}`, `{"bank_can_return_money_to_card":true}`},
+		"ValidateClient":           {`{}`, `{"found":null}`, `{"message":"ok"}`},
+		"ValidateClientLegacy":     {`{}`, `{"found":null}`, `{"client":{"first_name":"BODY-MARK"}}`},
 	}
 	for _, c := range callsWithResponseBody() {
 		for _, body := range required[c.name] {
@@ -181,13 +185,65 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 				got, err := c.call(clientReturning(t, c.status, body))
 				require.ErrorIs(t, err, installment.ErrIncompleteResponse)
 				assert.Nil(t, got)
+				assert.NotContains(t, err.Error(), "BODY-MARK")
 			})
 		}
 	}
 }
 
-// The spec marks no response field as required, so only the fields the
-// order flow cannot go on without are checked.
+func TestResponseFlagOfAnotherTypeIsAnError(t *testing.T) {
+	flags := map[string]string{
+		"CheckPaid": "fully_paid", "ValidateClient": "found", "ValidateClientLegacy": "found",
+	}
+	for _, c := range callsWithResponseBody() {
+		flag, ok := flags[c.name]
+		if !ok {
+			continue
+		}
+		for _, value := range []string{`"BODY-MARK"`, `"true"`, `987654321`, `{}`} {
+			t.Run(c.name+"/"+value, func(t *testing.T) {
+				got, err := c.call(clientReturning(t, c.status, `{"`+flag+`":`+value+`}`))
+				require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+				assert.Nil(t, got)
+				assert.NotContains(t, err.Error(), "BODY-MARK")
+				assert.NotContains(t, err.Error(), "987654321")
+			})
+		}
+	}
+}
+
+// A flag that is false is an answer, not a missing one, and every field
+// that was sent reaches the caller.
+func TestFlagsOfTheResponseAreKept(t *testing.T) {
+	ctx := context.Background()
+	for _, want := range []installment.CheckInstallmentsResponse{
+		{}, {FullyPaid: true}, {BankCanReturnMoneyToCard: true}, {FullyPaid: true, BankCanReturnMoneyToCard: true},
+	} {
+		body, err := json.Marshal(want)
+		require.NoError(t, err)
+		got, err := clientReturning(t, http.StatusOK, string(body)).CheckPaid(ctx, "o")
+		require.NoError(t, err)
+		assert.Equal(t, want, *got)
+	}
+	// Without bank_can_return_money_to_card the main answer still counts.
+	paid, err := clientReturning(t, http.StatusOK, `{"fully_paid":true}`).CheckPaid(ctx, "o")
+	require.NoError(t, err)
+	assert.Equal(t, installment.CheckInstallmentsResponse{FullyPaid: true}, *paid)
+
+	for body, want := range map[string]bool{`{"found":true}`: true, `{"found":false}`: false} {
+		found, err := clientReturning(t, http.StatusOK, body).ValidateClient(ctx, "+380501234561")
+		require.NoError(t, err)
+		assert.Equal(t, want, found)
+
+		legacy, err := clientReturning(t, http.StatusOK, body).ValidateClientLegacy(ctx, "+380501234561")
+		require.NoError(t, err)
+		assert.Equal(t, installment.ValidateClientResponse{Found: want}, *legacy)
+	}
+}
+
+// The spec marks no response field as required, the ones the SDK already
+// checks included, so its silence decides nothing: checked are the fields the
+// order flow cannot go on without, and the flag a yes-or-no call is made for.
 func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 	accepted := map[string]string{
 		"CreateOrder":              `{"order_id":"o"}`,
@@ -198,10 +254,10 @@ func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 		"ReturnOrder":              `{}`,
 		"OrderInfo":                `{}`,
 		"OrderData":                `{}`,
-		"CheckPaid":                `{}`,
+		"CheckPaid":                `{"fully_paid":false}`,
 		"GuaranteeLetterData":      `{}`,
 		"GuaranteeLetterDataV2":    `{}`,
-		"ValidateClientLegacy":     `{}`,
+		"ValidateClientLegacy":     `{"found":false}`,
 		"ValidateClient":           `{"found":false}`,
 		"DailyReport":              `{"orders":[]}`,
 	}

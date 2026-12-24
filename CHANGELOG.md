@@ -1253,6 +1253,22 @@
 
 ### Fixed
 
+- **`business`, `installment`: відповідь без значення, заради якого зроблено виклик, тепер
+  помилка (#399).** `business.PreparePayment`, `CreateSalaryRegistry` і
+  `SubmitSalaryRegistryBatch` на `{}`, `null` чи порожній `id` повертають помилку
+  `business: the response has no id`, що обгортає наявну `monobank.ErrEmptyResponse`, як і
+  для порожнього тіла; раніше був порожній `ID` без помилки. Запит банк міг уже виконати.
+  Повтор із тим самим ключем безпечний, але може дати ту саму відповідь: платіж тоді
+  знаходить `PaymentStateByReference` за `ExternalReference`, а для пакета відомості `id`
+  далі не потрібен, бо наступні пакети, `FinalizeSalaryRegistry` і
+  `SearchSalaryRegistryRecipients` працюють за `RegistryReference`. `installment.ValidateClient` і
+  `ValidateClientLegacy` без `found` та `CheckPaid` без `fully_paid` повертають
+  `installment.ErrIncompleteResponse`; раніше був `false` без помилки.
+  `bank_can_return_money_to_card` лишається необов'язковим (без нього `false`).
+  `SubmitSalaryRegistryBatch` з порожнім `RegistryReference`, обов'язковим за специфікацією,
+  повертає наявну `business.ErrEmptyRegistryReference`, запит не надсилається; ця перевірка
+  остання, після ключа, розміру пакета й сум. Код і тестові заглушки, що покладалися на
+  відповідь `{}` або на пакет без `RegistryReference`, тепер отримають помилку. Нових експортованих імен немає.
 - **`acquiring.AsAPIError` і `openbanking.Messages`: текст помилки не губиться, коли поле
   коду в тілі не рядок (#388).** В `acquiring` число в `errCode` потрапляє в `Code` як текст,
   яким його записано (`1001` дає `"1001"`, тож `acquiring.Code` повертає
