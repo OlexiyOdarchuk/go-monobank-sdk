@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/h2test"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 )
 
@@ -532,4 +533,28 @@ func TestRetryShortID_overTheWireThreeRequests(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, 502, apiErr.StatusCode)
 	assert.EqualValues(t, 3, hits.Load())
+}
+
+// The lookup is not sealed against the transport's own repeat. When an
+// HTTP/2 server refuses the stream, or says GOAWAY, before it has
+// processed anything, net/http sends the request again, as it does for
+// any request it may repeat. That needs a body it can rewind, so the
+// request keeps the one it was built with. The bank's answer to the repeat
+// is the call's answer, with the same body as the first request.
+func TestRetryShortID_transportMayRepeatARefusedRequest(t *testing.T) {
+	for _, name := range []string{"RST_STREAM REFUSED_STREAM", "GOAWAY"} {
+		t.Run(name, func(t *testing.T) {
+			srv := h2test.New(t, h2test.Faults[name])
+			c, err := jar.New(jar.WithSendBaseURL(srv.URL), jar.WithHTTPClient(srv.Client(t)), jar.WithRetry(1, 0, 0))
+			require.NoError(t, err)
+
+			_, err = lookUpShort(t.Context(), c)
+
+			// The test server answers a repeat with 200 and {}, which is no jar.
+			var apiErr *jar.APIError
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, http.StatusOK, apiErr.StatusCode)
+			assert.Equal(t, []string{shortIDBody, shortIDBody}, srv.Bodies())
+		})
+	}
 }
