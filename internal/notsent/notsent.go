@@ -1,0 +1,116 @@
+// Package notsent tells a caller that a call ended before its request was
+// given to the transport, so that nothing of it can have reached the
+// server.
+//
+// An error of a write leaves open whether the server acted on it. The
+// caller that has to know, as webhook/relay does when it changes the
+// bank's webhook, cannot tell from the error alone: a context that ended
+// in the client's rate limiter and one that ended while the answer was
+// awaited give the same error. The client knows which it was. It says so
+// through the request's context, as package noretry does, and not by
+// wrapping the error: callers may compare that with ==.
+//
+// A report belongs to the error it was made with. The tracked call may
+// return another one, from a request that a client of the user's made by
+// itself, and the report says nothing about that.
+//
+// No report counts once the transport was called, not even for a failed DNS
+// lookup or a refused connection: that costs the caller one more call, a
+// wrong "not sent" gives it a wrong answer. monobank-rs draws the line in
+// the same place.
+package notsent
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"sync/atomic"
+)
+
+// key is the context key of the tracker.
+type key struct{}
+
+// Tracker collects what the calls made with its context report. It is safe
+// for concurrent use.
+type Tracker struct {
+	reached atomic.Bool
+	last    atomic.Pointer[report] // nil until something is reported
+}
+
+// report is one call that ended with err.
+type report struct {
+	err error
+	why string
+}
+
+// Track returns a copy of ctx with a new tracker. Use it for one call: the
+// transport reached by any call with the context counts for all of them.
+func Track(ctx context.Context) (context.Context, *Tracker) {
+	t := &Tracker{}
+
+	return context.WithValue(ctx, key{}, t), t
+}
+
+// from returns the tracker of ctx, nil if there is none. A nil ctx is
+// allowed, because the checks that report come before anything uses it.
+func from(ctx context.Context) *Tracker {
+	if ctx == nil {
+		return nil
+	}
+	t, _ := ctx.Value(key{}).(*Tracker)
+
+	return t
+}
+
+// Report says that a call is about to return err. It counts as "not sent"
+// only if the transport was never reached with this context, so a call may
+// report every error it returns, without keeping track of its attempts.
+//
+// why is shown to the user in place of the error's text where that may
+// hold a URL, so it must hold no value of the caller's.
+func Report(ctx context.Context, err error, why string) {
+	if t := from(ctx); t != nil {
+		t.last.Store(&report{err: err, why: why})
+	}
+}
+
+// Reached says that the transport is about to be called. No report, before
+// or after it, counts any more.
+func Reached(ctx context.Context) {
+	if t := from(ctx); t != nil {
+		t.reached.Store(true)
+	}
+}
+
+// NotSent reports whether err, which the tracked call returned, is or wraps
+// the error reported last, and the transport was never reached; why is the
+// reason given with it. Without a report nothing is known, so ok is false.
+//
+// Two errors that are the same value, such as [context.DeadlineExceeded]
+// of two calls, cannot be told apart.
+func (t *Tracker) NotSent(err error) (why string, ok bool) {
+	r := t.last.Load()
+	if r == nil || t.reached.Load() || !holds(err, r.err) {
+		return "", false
+	}
+
+	return r.why, true
+}
+
+// holds reports whether err is reported, or wraps it with nothing beside
+// it. [errors.Is] says yes too often here: it looks into a join, where the
+// other error may be of a request that was sent, and asks the Is methods,
+// which compare kinds of errors and not calls. It also panics on a value
+// whose type can be compared and whose contents cannot.
+func holds(err, reported error) bool {
+	if !reflect.ValueOf(reported).Comparable() {
+		return false
+	}
+	for ; err != nil; err = errors.Unwrap(err) {
+		if err == reported { //nolint:errorlint // identity is the point
+			return true
+		}
+	}
+
+	return false
+}

@@ -12,19 +12,27 @@ import (
 	"strconv"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 // WebhookClient reads and sets the account's webhook at the bank, for
 // [Relay.AdoptExisting]. *personal.Client implements it; it must use the
 // owner's token and talk to the bank itself, not to a relay.
+//
+// The ctx of SetWebHook tells the relay, through a *personal.Client that
+// gets it, that the call was not sent. An implementation that sends the
+// call by another path too must not pass this ctx to that client: if both
+// end with one error value, such as [context.DeadlineExceeded] or a
+// sentinel of a shared rate limiter, the relay cannot tell them apart.
 type WebhookClient interface {
 	ClientInfoReader
 	SetWebHook(ctx context.Context, uri string) error
 }
 
 // refusedByBank reports whether err says that the bank did not change its
-// webhook. After anything else, 408, 429 and 5xx included, it may have.
+// webhook. After anything else, 408, 429 and 5xx included, it may have,
+// unless the client did not send the call (see package notsent).
 func refusedByBank(err error) bool {
 	api, ok := errors.AsType[*monobank.APIError](err)
 
@@ -36,9 +44,20 @@ func refusedByBank(err error) bool {
 // the bank's text or anything else that may quote the webhook's URL.
 // errors.Is sees the cause; errors.As finds a *monobank.APIError with the
 // status, the error code and RetryAfter only.
-type bankError struct{ cause error }
+type bankError struct {
+	cause   error
+	notSent string // why the client did not send the call, "" if it may have
+}
 
 func (e *bankError) Error() string {
+	if e.notSent != "" {
+		text := "nothing was sent: " + e.notSent
+		if ended := e.ended(); ended != nil {
+			text += ": " + ended.Error()
+		}
+
+		return text
+	}
 	if api, ok := e.answer(); ok {
 		text := "the bank answered HTTP " + strconv.Itoa(api.StatusCode)
 		if api.ErrorCode != "" {
@@ -47,10 +66,8 @@ func (e *bankError) Error() string {
 
 		return text
 	}
-	for _, known := range []error{context.Canceled, context.DeadlineExceeded} {
-		if errors.Is(e.cause, known) {
-			return known.Error()
-		}
+	if ended := e.ended(); ended != nil {
+		return ended.Error()
 	}
 	// Its text has addresses and system errors only.
 	if op, ok := errors.AsType[*net.OpError](e.cause); ok {
@@ -58,6 +75,17 @@ func (e *bankError) Error() string {
 	}
 
 	return "the call failed"
+}
+
+// ended is the error of a context in the cause, nil if there is none.
+func (e *bankError) ended() error {
+	for _, known := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(e.cause, known) {
+			return known
+		}
+	}
+
+	return nil
 }
 
 // Format keeps every verb to Error: %#v would print the cause.
@@ -149,12 +177,29 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // HTTP; AllowPrivateTargets does not apply to it. As any target, it gets
 // only the events of accounts the relay passes on.
 //
-// When the bank refuses the new webhook (a 4xx but 408 and 429), the
-// target is removed again, or put back as it was if the relay had it, also
-// when ctx has ended; an error in that is joined to the one returned.
+// When the bank refuses the new webhook (a 4xx but 408 and 429), or the
+// client does not send it at all, the target is removed again, or put back
+// as it was if the relay had it, also when ctx has ended; an error in that
+// is joined to the one returned. The client does not send what it refuses
+// itself, such as an http IngressURL (personal.ErrInsecureWebHook) or an
+// invalid option, nor a call that its rate limiter fails, also because ctx
+// ended while it waited. The error then says that nothing was sent, and the
+// same call fails again until the cause is gone. Only a *personal.Client
+// can say so, also inside another [WebhookClient] that passes its ctx on
+// and returns the error, as it is or wrapped with a single %w; joined or
+// wrapped together with another error, the result is unknown. It is told
+// by the error's identity, so two calls inside one SetWebHook that end
+// with the same value, such as [context.Canceled],
+// [context.DeadlineExceeded] or another shared sentinel, look alike: see
+// [WebhookClient] for a client that sends in more ways than one.
+// With [monobank.WithUnsafeRetries] a 5xx followed by a 4xx on the retry
+// counts as refused, although the first attempt may have taken effect.
+//
 // After any other error, such as a timeout or a 5xx, the bank may have the
 // new webhook already: the target stays, so that the old URL is not lost,
-// and the error says that the result is unknown. Then, and when the
+// and the error says that the result is unknown. So it is with every error
+// once the request was given to the HTTP client, a refused connection and
+// a ctx that ends then included. After such an error, and when the
 // process stops halfway, call AdoptExisting again: it finds out what the
 // bank has, and does what is left. To give the adoption up instead, delete
 // the target whose owner is "adopted" by its id: while its URL is served,
@@ -200,15 +245,17 @@ func (r *Relay) AdoptExisting(ctx context.Context, c WebhookClient) error {
 			return fmt.Errorf("relay: add the bank's webhook as a target: %w", err)
 		}
 	}
-	err = c.SetWebHook(ctx, a.ingress)
+	tracked, call := notsent.Track(ctx)
+	err = c.SetWebHook(tracked, a.ingress)
 	if err == nil {
 		return nil
 	}
-	if !refusedByBank(err) {
+	why, notSent := call.NotSent(err)
+	if !notSent && !refusedByBank(err) {
 		return fmt.Errorf("relay: set the bank's webhook: the result is unknown, call AdoptExisting again: %w",
 			&bankError{cause: err})
 	}
-	err = fmt.Errorf("relay: set the bank's webhook: %w", &bankError{cause: err})
+	err = fmt.Errorf("relay: set the bank's webhook: %w", &bankError{cause: err, notSent: why})
 	if old == "" {
 		return err
 	}

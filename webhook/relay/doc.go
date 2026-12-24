@@ -347,7 +347,8 @@
 // [Relay.AdoptExisting] puts the relay in front of a program that has the
 // account's webhook already, and keeps that program as a target. When it
 // is unknown whether the bank switched, the target stays and the call can
-// be made again. If the program sets its own URL at the bank again, the
+// be made again; when the bank refused, or the client sent nothing, the
+// target is undone. If the program sets its own URL at the bank again, the
 // relay gets no more events: give it a relay key and the relay's address,
 // and check [Relay.BankWebhookPointsHere] now and then.
 //
