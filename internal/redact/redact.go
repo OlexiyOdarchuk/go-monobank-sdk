@@ -111,8 +111,9 @@ func IBAN(iban string) string {
 	return iban[:2] + Mask + iban[len(iban)-4:]
 }
 
-// PAN keeps the first six and the last four digits of a card number,
-// the most PCI DSS allows to be displayed.
+// PAN keeps the last four digits of a card number. PCI DSS allows the
+// first six too, but they only name the issuer, and the SDK's other card
+// masks show the last four.
 func PAN(pan string) string {
 	if pan == "" {
 		return ""
@@ -121,7 +122,7 @@ func PAN(pan string) string {
 		return Mask
 	}
 
-	return pan[:6] + Mask + pan[len(pan)-4:]
+	return Mask + pan[len(pan)-4:]
 }
 
 // Phone keeps the last two digits.
