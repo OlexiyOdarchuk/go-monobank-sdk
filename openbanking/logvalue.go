@@ -59,13 +59,7 @@ func maskName(name string) string {
 // enough to tell two accounts apart in a log, not enough to pay into
 // one.
 func redactIBAN(iban string) string {
-	if iban == "" {
-		return ""
-	}
-	if len(iban) <= 6 {
-		return "***"
-	}
-	return iban[:2] + "***" + iban[len(iban)-4:]
+	return redact.IBAN(iban)
 }
 
 // redactID drops a taxpayer id (РНОКПП) or company code (ЄДРПОУ)
@@ -300,8 +294,8 @@ func (c Consent) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogVa
 // the scheme, host and port, and of an address of an app's own scheme
 // only the scheme ("myapp://***"): the rest is the application's own and
 // may tie the log line to one customer's session. "/***" after the host
-// stands for a path, query or fragment; an address that does not parse
-// is "***".
+// stands for a path, query or fragment; an address that does not parse,
+// or of an app's own scheme without "//" ("myapp:done"), is "***".
 func (o InitiationOptions) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Attr{Key: "psu", Value: o.PSU.LogValue()},

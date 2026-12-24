@@ -99,12 +99,13 @@ func Name(name string) string {
 // kept would narrow the search enough to identify the holder.
 func ID(id string) string { return Secret(id) }
 
-// IBAN keeps the country code and the last four characters.
+// IBAN keeps the country code and the last four characters. A value too
+// short to hide anything, or with a non-ASCII character, is hidden.
 func IBAN(iban string) string {
 	if iban == "" {
 		return ""
 	}
-	if len(iban) <= 6 {
+	if len(iban) <= 8 || !ASCII(iban) {
 		return Mask
 	}
 
@@ -119,43 +120,32 @@ func PAN(pan string) string {
 	if pan == "" {
 		return ""
 	}
-	if len(pan) < 13 {
+	if len(pan) < 13 || !ASCII(pan) {
 		return Mask
-	}
-	for i := range len(pan) {
-		if pan[i] >= utf8.RuneSelf {
-			return Mask
-		}
 	}
 
 	return Mask + pan[len(pan)-4:]
 }
 
-// Phone keeps the last two digits.
-func Phone(phone string) string {
-	if phone == "" {
-		return ""
-	}
-	if len(phone) <= 4 {
-		return Mask
+// ASCII reports whether every byte of s is an ASCII character, so that s
+// can be cut anywhere without splitting a character.
+func ASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
 	}
 
-	return Mask + phone[len(phone)-2:]
+	return true
 }
 
-// Email keeps the first letter of the local part and the domain.
-func Email(email string) string {
-	if email == "" {
-		return ""
-	}
-	at := strings.LastIndexByte(email, '@')
-	if at <= 0 {
-		return Mask
-	}
-	r, _ := utf8.DecodeRuneInString(email)
+// Phone hides a phone number entirely: it points at one person. The mask
+// is the same in monobank-rs.
+func Phone(phone string) string { return Secret(phone) }
 
-	return string(r) + Mask + email[at:]
-}
+// Email hides an e-mail address entirely: the domain can name the person
+// too. The mask is the same in monobank-rs.
+func Email(email string) string { return Secret(email) }
 
 // URL keeps the scheme, host and port of an http, https, ws, wss or ftp
 // URL and hides the rest, which can carry a per-tenant secret or an
@@ -163,8 +153,10 @@ func Email(email string) string {
 // information is left out. Of any other scheme, such as an app's own, it
 // keeps the scheme only ("myapp://***"): what follows it is free-form,
 // so even the part in the place of a host can be a code or an
-// identifier. A URL that does not parse, has no scheme, or lacks the
-// host its scheme needs is [Mask]; an empty one stays empty.
+// identifier. Without "//" after the colon nothing is shown, because the
+// text before it can be a user name or a host ("user:password@host",
+// "localhost:8080"). A URL that does not parse, has no scheme, or lacks
+// the host its scheme needs is [Mask] too; an empty one stays empty.
 func URL(raw string) string {
 	if raw == "" {
 		return ""
@@ -176,6 +168,11 @@ func URL(raw string) string {
 	switch u.Scheme { // in lower case, as url.Parse returns it
 	case "http", "https", "ws", "wss", "ftp":
 	default:
+		// url.Parse lowers the case of the scheme, not its length.
+		if !strings.HasPrefix(raw[len(u.Scheme):], "://") {
+			return Mask
+		}
+
 		return u.Scheme + "://" + Mask
 	}
 	if u.Host == "" {
