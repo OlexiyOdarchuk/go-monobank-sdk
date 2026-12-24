@@ -445,7 +445,8 @@ func FuzzKeyBody(f *testing.F) {
 }
 
 // The errText quotes an unknown field's name as a JSON string
-// (RFC 8259, section 7), cut to 64 characters.
+// (RFC 8259, section 7), cut to 64 characters, with DEL and the C1 controls
+// written as \u escapes too.
 func TestUnknownFieldNameIsQuotedAsJSON(t *testing.T) {
 	r := adminRelay(t)
 	h := r.APIHandler()

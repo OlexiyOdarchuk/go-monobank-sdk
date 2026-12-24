@@ -660,7 +660,9 @@ and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by th
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
-string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). A path
+string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`); DEL and the C1
+controls (U+0080 to U+009F) are written as `\u007f`, `\u0080` ... `\u009f` too, so the text is
+unambiguous and on one line. A path
 with a malformed percent escape gets no protocol answer: `net/http` refuses it before any
 handler runs (a plain-text 400 over HTTP/1.1, a stream reset over HTTP/2), while
 monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API starts no
