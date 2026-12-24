@@ -109,7 +109,8 @@ type APIError struct {
 // a Code the text of the underlying *[monobank.APIError]. Code and Text
 // are printed with the escapes [monobank.APIError] describes, so that the
 // text stays on one line and readable in logs, and Text is cut to its
-// first 512 characters; the fields keep what the bank sent.
+// first 512 characters; the fields are not escaped, and the Text field
+// is not cut to this limit.
 func (e *APIError) Error() string {
 	code := banktext.Escape(string(e.Code))
 	switch {

@@ -98,7 +98,8 @@ type HTTPDoer interface {
 // backslash as \\, and bytes that are not UTF-8 as U+FFFD; other text,
 // Ukrainian included, is printed as it is. A description is cut to its
 // first 512 characters, a body to its first 256 bytes, with an ellipsis.
-// The escapes are those of monobank-rs. The fields keep what was sent.
+// The escapes are those of monobank-rs. The fields are not escaped, and
+// ErrorDescription and Body are not cut to these limits.
 //
 // If the response body is JSON of the shape {"errorDescription": "..."}
 // (the Mono error format for the personal, corporate and business

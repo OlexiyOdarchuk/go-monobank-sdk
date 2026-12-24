@@ -221,8 +221,9 @@ wait between their own requests, because the bank allows one statement call a mi
   `errText` is not copied to `ErrorDescription`, so `Error()` shows that body with both.
   What the bank sent is escaped in the text of the error (`internal/banktext`, the set and
   the form of monobank-rs), so that the text stays on one line and readable in logs; a
-  description is cut there to 512 characters and a body to 256 bytes, and the fields keep
-  what was sent. `acquiring.APIError` and `jar.APIError` do the same with their code and text.
+  description is cut there to 512 characters and a body to 256 bytes. The fields are not
+  escaped, and the text fields and `Body` are not cut to these limits. `acquiring.APIError`
+  and `jar.APIError` do the same with their code and text.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types. `openbanking.Messages` returns the entries of the body's
   `apiClientMessages` or, when none of them is an object, of `tppMessages`, the name the

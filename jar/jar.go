@@ -140,10 +140,10 @@ const MaxResponseBytes = 1 << 20
 // error text tends to end up in logs.
 //
 // ErrText and ErrorDescription are the bank's own text and are printed
-// escaped (see [APIError.Error]), but not scrubbed: jar links are public by design, so a link or
-// jar id the bank repeats there reaches the error text. Only errors
-// from the transport are scrubbed, of the request URL and, in
-// [Client.ByLongID], the jar id.
+// escaped (see [APIError.Error]), but not scrubbed: jar links are public
+// by design, so a link or jar id the bank repeats there reaches the error
+// text. Only errors from the transport are scrubbed, of the request URL
+// and, in [Client.ByLongID], the jar id.
 type APIError struct {
 	StatusCode int
 	// ErrCode is the errCode field. It is empty when the body has none
@@ -167,7 +167,8 @@ type APIError struct {
 // bidirectional controls) are written as \n, \r, \t or \u{202e}, and a
 // backslash as \\; other text, Ukrainian included, is printed as it is.
 // The text is cut to its first 512 characters, with an ellipsis. The
-// fields keep what the bank sent.
+// fields are not escaped, and ErrText, ErrorDescription and Body are not
+// cut to this limit.
 func (e *APIError) Error() string {
 	detail := e.ErrText
 	if detail == "" {
