@@ -9,6 +9,20 @@
 
 ### Added
 
+- **`webhook/relay`: програма може сама забирати події, `GET /relay/v1/events/next` (#461).**
+  Програма, яка не приймає з'єднань, питає relay власним relay-ключем
+  `?after=<курсор>&wait=<0..25>` і отримує одну подію такою, як її надіслав банк (тіло байт
+  у байт, `X-Sign`, `X-Key-Id`), або `204`, якщо за `wait` секунд нічого не надійшло. Курсор
+  `<епоха>.<номер>` приходить у `X-Mono-Relay-Cursor`; наступний запит із ним в `after`
+  підтверджує події, тож доставка щонайменше одна. Події чекають у пам'яті, до 1024 на ключ
+  і до `APIOptions.MaxPullBytes` (нове поле, 64 МіБ) на всі ключі; про відкинуті повідомляє
+  `OnError`. Другий одночасний запит того самого ключа — `409 PULL_IN_PROGRESS`.
+  `GET /relay/v1/info` тепер містить `"features":["pull"]`. Протокол спільний з monobank-rs.
+  `webhook.NewHandler` повертає помилку (`relay.ErrInvalidAPIOptions`), коли `MaxPullBytes`
+  менше за `MaxBodyBytes` обробника: якщо у вас `MaxBodyBytes` понад 64 МіБ і relay з
+  `Options.API`, задайте `MaxPullBytes` не меншим. Новий метод `Relay.CheckMaxBody`
+  викликає лише сам SDK.
+
 - **`openbanking`: `TransactionStatus.IsFinal`, `TransactionStatus.IsDebited` і `SCAStatus.IsFinal` (#427).**
   `TransactionStatus.IsFinal()` каже, коли припинити опитувати платіж (`ACSC`, `ACCC`,
   `RJCT`, `CANC`), `IsDebited()` — чи списано кошти з рахунку платника (`ACSC`, `ACCC`);

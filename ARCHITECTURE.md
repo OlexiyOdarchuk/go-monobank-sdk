@@ -33,7 +33,8 @@ internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
 internal/notsent       tells a caller that the transport was never called    -
 internal/redact        masking rules; masked text for fmt and error chains   -
-internal/relayseal     seals webhook.Relay; marks a Forward error for 503    -
+internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
+                       checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
@@ -757,6 +758,9 @@ The SDK starts goroutines in three packages, at six `go` statements.
   `time.AfterFunc` for the client-info it keeps for an account token (only for
   `GET /personal/client-info`). The callback drops it from memory after 60 s.
   `Relay.Shutdown` stops the timers and waits for a callback in progress.
+- A pull (`GET /relay/v1/events/next`) starts no goroutine: it waits on the one that
+  serves its request, at most 25 s. `Relay.Shutdown` ends the wait but does not wait for
+  the answer to be written; `http.Server.Shutdown` does.
 
 Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
 relay work. The relay sets its stop flag under a lock that `Forward` holds for
@@ -771,10 +775,10 @@ call: a second `Shutdown` whose own context ends while it waits for the first
 returns at once with that error.
 
 `OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, or a
-retry that overflows the full queue), `Forward` (a full queue, client-info that could
+retry that overflows the full queue), `Forward` (a full queue, events a mailbox dropped, client-info that could
 not be read, a failed `Record.Add`), the goroutine serving a request to `APIHandler` (a
-failed key change or account-token check), the caller of `IssueKey`, `UpdateKey`,
-`RevokeKey` or `AdoptExisting` (a state file directory that could not be synced), the
+failed key change or account-token check, events a mailbox dropped), the caller of `IssueKey`, `UpdateKey`,
+`RevokeKey` or `AdoptExisting` (a state file directory that could not be synced, the events of a key that is gone), the
 caller of `New` (a stored target the options no longer allow; the Relay is not returned
 yet), or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but
 a callback that blocks inside an `attempt` keeps that goroutine alive, so `Shutdown`

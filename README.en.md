@@ -1071,6 +1071,33 @@ the previous webhook and switches the bank to the relay. An application
 that restores its URL can take the webhook back. Give it a relay key and
 check `r.BankWebhookPointsHere(ctx, bankClient)` occasionally.
 
+#### Programs that pull their events
+
+A program that cannot accept connections (an app on a phone, a device behind
+NAT) pulls its events with a relay key of its own:
+
+```
+GET /relay/v1/events/next?after=<cursor>&wait=<0..25>
+```
+
+- `200` is one event as the bank sent it, with `X-Sign` and `X-Key-Id`: check
+  the signature as for a webhook. `204` means nothing came within `wait`
+  seconds. The cursor for the next request is in `X-Mono-Relay-Cursor`.
+- Only a later request with the event's cursor in `after` acknowledges it, so
+  delivery is at least once: store the cursor after processing and skip
+  repeats by id.
+- The relay keeps events for a key from its first request on: in memory, up to
+  1024 per key and `APIOptions.MaxPullBytes` (64 MiB) over all keys; past that
+  the oldest go. After 24 hours without a request they are dropped. `OnError`
+  gets what was dropped: the key's id, the number and the reason.
+- The cursor is `<epoch>.<number>`. Another epoch, a gap in the numbers, or a
+  `204` whose cursor is above your `after` means events may have been dropped:
+  read the statement once.
+- One request per key at a time (`409 PULL_IN_PROGRESS`). The timeouts of the
+  HTTP client and of proxies in front of the relay must be longer than `wait`;
+  the relay extends the `ReadTimeout` and `WriteTimeout` of `http.Server`
+  itself for the time of a wait.
+
 ### `acquiring` — test token
 
 The acquiring test token is issued at https://api.monobank.ua/. Same host
