@@ -9,6 +9,22 @@
 
 ### Added
 
+- **`personal.Client.SetWebHookWithFilter`: вебхук із фільтром для relay (#404).** Новий
+  метод `SetWebHookWithFilter(ctx, uri, filter json.RawMessage) error` надсилає
+  `{"webHookUrl": uri, "filter": filter}` на `POST /personal/webhook`, у тій формі, яку
+  читає `webhook/relay` (протокол `relay/1`, спільний з monobank-rs). Фільтр SDK не читає:
+  його ви пишете самі або маршалите `relay.Filter`; хибний відхиляє relay (`400
+  BAD_FILTER`, `403 OUT_OF_SCOPE`), і відповідь приходить як `*monobank.APIError`, код — у
+  `Body` (relay відповідає `{"errCode", "errText"}`), а `ErrorCode` порожній. Адреса
+  перевіряється першою і так само, як у `SetWebHook`. Порожній, з самих пробілів чи `null`
+  фільтр, а також текст, що не є JSON, дає `ErrInvalidWebHook`, запит не надсилається: без
+  фільтра є `SetWebHook`. Сам банк поля `filter` не знає і ігнорує його або відхиляє, тож
+  метод призначено для базового URL relay. Запит той самий, що в `SetWebHook`: `POST` без
+  ключа ідемпотентності, який клієнт надсилає один раз і повторює лише з
+  `WithUnsafeRetries`. **Інтерфейс `personal.API` отримав метод `SetWebHookWithFilter`:
+  власні реалізації й моки мають його додати.** Нових помилок немає. Приклад є в документації
+  пакета `webhook/relay`.
+
 - **`openbanking.AccountReport.Pending`: непроведені рядки виписки (#400).** Нове
   експортоване поле того самого типу, що й `Booked`. Його заповнює список `pending`
   у відповіді на `Transactions` з `BookingPending` чи `BookingBoth`; раніше ці рядки мовчки

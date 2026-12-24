@@ -2,6 +2,7 @@ package personal
 
 import (
 	"context"
+	"encoding/json"
 	"iter"
 	"time"
 
@@ -18,6 +19,7 @@ type API interface {
 	TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error)
 	TransactionsRangeIter(ctx context.Context, accountID string, from, to time.Time) iter.Seq2[bank.Transaction, error]
 	SetWebHook(ctx context.Context, uri string) error
+	SetWebHookWithFilter(ctx context.Context, uri string, filter json.RawMessage) error
 	DeleteWebHook(ctx context.Context) error
 	CreatePayment(ctx context.Context, request PaymentCreateRequest) (*PaymentCreateResponse, error)
 	PaymentStatus(ctx context.Context, paymentID string) (*PaymentStatus, error)
