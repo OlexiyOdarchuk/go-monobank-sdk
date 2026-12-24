@@ -53,7 +53,7 @@ func TestReadBodyErrorMasksBaseURL(t *testing.T) {
 			return err
 		}},
 		{"body not decoded", http.StatusCreated, true, func(c *installment.Client) error {
-			return c.CreateQRCart(context.Background(), &installment.CreateQRCartRequest{QRID: "qr-1"}) //nolint:staticcheck // its own read path
+			return c.CreateQRCart(context.Background(), validCart()) //nolint:staticcheck // its own read path
 		}},
 		{"PDF error status", http.StatusInternalServerError, false, func(c *installment.Client) error {
 			_, err := c.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "order-1"})
