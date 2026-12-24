@@ -730,8 +730,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   `monobank.WithUserAgentPrefix("acme/1.2.3")` gives
   `acme/1.2.3 go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`. Mono uses it in
   support to disambiguate your service from other SDK users. `jar` and
-  `installment` have the same option. An empty value, or one with a line
-  break or a control character, is refused: every call returns
+  `installment` have the same option. Only visible ASCII and spaces
+  inside are allowed (spaces and tabs around the value are dropped). An
+  empty value, or one with any other character, is refused: every call returns
   `monobank.ErrInvalidUserAgent` and sends nothing (in `jar` and
   `installment`, `New` returns the error). Keep secrets and personal data
   out of it: the bank sees the value.

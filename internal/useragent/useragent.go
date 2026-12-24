@@ -10,7 +10,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
-	"unicode"
 )
 
 const modulePath = "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -45,23 +44,27 @@ func version(info *debug.BuildInfo) string {
 }
 
 var (
-	errEmpty   = errors.New("the application part is empty")
-	errControl = errors.New("the application part has a line break or a control character")
+	errEmpty = errors.New("the application part is empty")
+	errChar  = errors.New("the application part has a character other than a space and visible ASCII")
 )
 
-// With returns [Default] with the application's part in front, the form
-// agreed with monobank-rs. An error does not hold the part.
+// With returns [Default] with the application's part in front. The form and
+// the rule are those of monobank-rs, from RFC 9110: a product is a token, and
+// characters outside ASCII are obsolete. Spaces and tabs at both ends are
+// dropped, then the part has to be visible ASCII and spaces. Unbalanced
+// parentheses are left to the caller. An error does not hold the part.
 func With(app string) (string, error) {
-	// Before the trimming, which would hide a line break at the end.
-	if strings.ContainsFunc(app, isControl) {
-		return "", errControl
-	}
-	app = strings.TrimSpace(app)
+	// Not TrimSpace, which would drop a line break at an end too and so
+	// accept it.
+	app = strings.Trim(app, " \t")
 	if app == "" {
 		return "", errEmpty
+	}
+	for i := range len(app) {
+		if app[i] < ' ' || app[i] > '~' {
+			return "", errChar
+		}
 	}
 
 	return app + " " + Default(), nil
 }
-
-func isControl(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }

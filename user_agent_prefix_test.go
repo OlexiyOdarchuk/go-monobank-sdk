@@ -10,7 +10,7 @@ import (
 
 // The rules are those of jar.WithUserAgentPrefix and
 // installment.WithUserAgentPrefix, agreed with monobank-rs: the SDK's part
-// always stays, spaces around the application's part are dropped.
+// always stays, spaces and tabs around the application's part are dropped.
 func TestWithUserAgentPrefix_sent(t *testing.T) {
 	sdk := UserAgent()
 	for name, tc := range map[string]struct {
@@ -20,7 +20,8 @@ func TestWithUserAgentPrefix_sent(t *testing.T) {
 		"name and version":          {[]Option{WithUserAgentPrefix("acme/1.2.3")}, "acme/1.2.3 " + sdk},
 		"with a comment":            {[]Option{WithUserAgentPrefix("acme/1.2.3 (shop 7)")}, "acme/1.2.3 (shop 7) " + sdk},
 		"spaces around":             {[]Option{WithUserAgentPrefix("  acme/1.2.3 ")}, "acme/1.2.3 " + sdk},
-		"Ukrainian":                 {[]Option{WithUserAgentPrefix("крамниця/1")}, "крамниця/1 " + sdk},
+		"a tab at the end":          {[]Option{WithUserAgentPrefix("acme/1.2.3\t")}, "acme/1.2.3 " + sdk},
+		"a space inside":            {[]Option{WithUserAgentPrefix("Acme Shop/1")}, "Acme Shop/1 " + sdk},
 		"the last one counts":       {[]Option{WithUserAgentPrefix("a/1"), WithUserAgentPrefix("b/2")}, "b/2 " + sdk},
 		"after a refused one":       {[]Option{WithUserAgentPrefix("a\n"), WithUserAgentPrefix("b/2")}, "b/2 " + sdk},
 		"after WithUserAgent":       {[]Option{WithUserAgent("a/1"), WithUserAgentPrefix("b/2")}, "b/2 " + sdk},
@@ -58,11 +59,11 @@ func TestWithUserAgentPrefix_requestHeaderWins(t *testing.T) {
 // to have been sent.
 func TestWithUserAgentPrefix_refused(t *testing.T) {
 	const empty = "monobank: invalid User-Agent: the application part is empty"
-	const control = "monobank: invalid User-Agent: the application part has a line break or a control character"
+	const char = "monobank: invalid User-Agent: the application part has a character other than a space and visible ASCII"
 	for app, want := range map[string]string{
-		"": empty, " ": empty, "\u00a0": empty,
-		"\n": control, "MARK\n": control, "MARK\r\nX: y": control, "MARK\x00": control, "MARK\t1": control,
-		"MARK\x7f": control, "MARK\u0085": control, "MARK\u2028": control,
+		"": empty, " ": empty, "\t": empty,
+		"\u00a0": char, "MARK-крамниця/1": char, "\n": char, "MARK\n": char, "MARK\r\nX: y": char, "MARK\x00": char, "MARK\t1": char,
+		"MARK\x7f": char, "MARK\u0085": char, "MARK\u2028": char,
 	} {
 		for _, opts := range [][]Option{
 			{WithUserAgentPrefix(app)},

@@ -51,8 +51,8 @@ var (
 	// [WithMaxResponseSize].
 	ErrResponseTooLarge = errors.New("monobank: response body too large")
 	// ErrInvalidUserAgent is returned by every call of a client whose
-	// [WithUserAgentPrefix] was given a part that is empty or only
-	// whitespace, or has a line break or a control character, or whose
+	// [WithUserAgentPrefix] was given a part that is empty or only spaces
+	// and tabs, or has a character other than a space and visible ASCII, or whose
 	// [WithUserAgent] was given a value that a header cannot carry: one with
 	// a line break or an ASCII control character other than a tab. Nothing
 	// is sent, and the error text does not repeat the value.

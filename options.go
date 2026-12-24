@@ -382,10 +382,14 @@ func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 //
 // Give the application's name and version. The bank sees and may keep the
 // value, so it must not hold a token, another secret or personal data.
-// Spaces around it are dropped. A part that is empty or only whitespace, or
-// has a line break or a control character, is refused: [New] returns no
-// error, so every call of the client returns [ErrInvalidUserAgent], before
-// anything is sent and without the value in the text.
+//
+// Spaces and tabs around the part are dropped. What is left has to be
+// visible ASCII, spaces inside allowed. An empty part and one with any other
+// character, a letter outside ASCII, a tab or a line break included, are
+// refused: [New] returns no error, so every call of the client returns
+// [ErrInvalidUserAgent], before anything is sent and without the value in
+// the text. Parentheses make a comment in this header; that they are
+// balanced is not checked and is yours to see to.
 //
 // A User-Agent that a request given to [Client.Do] already has wins. To
 // replace the whole header use [WithUserAgent]; of the two options the last

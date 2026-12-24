@@ -66,8 +66,10 @@ Every request to the bank carries the SDK's `User-Agent`,
 other clients. The value has one source, `internal/useragent`: the shared client sets it in
 `Client.Do`, `installment` and `jar` in each request they build. `WithUserAgentPrefix` of
 the root package, `installment` and `jar` puts the application's part in front,
-`<app> <sdk>/<version>`, the form agreed with monobank-rs, and refuses an empty part or one with
-a line break or a control character (`ErrInvalidUserAgent`, without the value). In `installment`
+`<app> <sdk>/<version>`, the form agreed with monobank-rs. The part is trimmed of spaces and tabs
+and has to be visible ASCII and spaces, as in monobank-rs: RFC 9110 makes a product a token and
+calls other characters obsolete. Another part is refused (`ErrInvalidUserAgent`, without the
+value). In `installment`
 and `jar` `New` returns that error. `monobank.New` returns none, so there the error is kept and
 `Client.Do` returns it first: the call is reported as not sent (see `internal/notsent`).
 `monobank.WithUserAgent` replaces the whole value, which monobank-rs does not offer; it ignores
