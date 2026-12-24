@@ -151,15 +151,12 @@ const pathPrefix = "/ext"
 // or path segment with an opaque 400, and a wasted round-trip against
 // a consent's frequencyPerDay budget is worse than a local error.
 //
-// The checks cover headers, query parameters and path segments. Inside
-// a request body only the amount and the currencies are checked, with
-// [ErrInvalidRequest]; the other fields are left to the bank, so an
-// incomplete [CreateConsentRequest] goes out and comes back as a 400
-// describing what was missing.
+// These are for what is missing. A value that is there and does not have
+// the form of the spec is [ErrInvalidRequest].
 var (
 	// ErrEmptyID is returned when a path-parameter identifier
 	// (consentId, accountId, paymentId, authorisationId,
-	// paymentProduct) is empty.
+	// paymentProduct) is empty, "." or "..".
 	ErrEmptyID = errors.New("openbanking: empty identifier")
 	// ErrNilRequest is returned by methods that take a request body
 	// when it is nil.
@@ -286,9 +283,11 @@ type requestIDKey struct{}
 // the returned context, instead of letting [RequestIDAuth] mint one.
 //
 // Use it to stitch a bank-side request to your own trace, or to
-// repeat a call under the id a support ticket refers to. The value
-// should be a UUID — the spec types the header as one — and must be
-// unique per call, so do not reuse one context across unrelated
+// repeat a call under the id a support ticket refers to. The value has
+// to be a UUID, as the spec types the header: 8-4-4-4-12 hexadecimal
+// digits with hyphens, of any version. Another value fails the call with
+// [ErrInvalidRequest], nothing sent, and an empty one is as none. It must
+// be unique per call, so do not reuse one context across unrelated
 // requests.
 func ContextWithRequestID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, requestIDKey{}, id)
@@ -314,7 +313,8 @@ func requestIDFromContext(ctx context.Context) string {
 // bank under the id it was first sent with.
 type RequestIDAuth struct {
 	// NewRequestID overrides the generator. The zero value uses a
-	// random UUIDv4, which is what the spec's format asks for.
+	// random UUIDv4. The spec's format is a UUID of any version; what is
+	// not one fails the call with [ErrInvalidRequest], nothing sent.
 	NewRequestID func() string
 }
 
@@ -322,18 +322,23 @@ type RequestIDAuth struct {
 // already set one (directly, or through [ContextWithRequestID]). It
 // also sets Accept: application/json, because the standard library
 // sends no Accept header at all and the bank is free to content
-// negotiate its way to something else.
+// negotiate its way to something else. An id that is not a UUID,
+// wherever it came from, is [ErrInvalidRequest].
 func (a RequestIDAuth) SetAuth(r *http.Request) error {
 	if r == nil {
 		return nil
 	}
-	if r.Header.Get(HeaderRequestID) == "" {
-		id := requestIDFromContext(r.Context())
-		if id == "" {
-			id = a.newID()
-		}
-		r.Header.Set(HeaderRequestID, id)
+	id := r.Header.Get(HeaderRequestID)
+	if id == "" {
+		id = requestIDFromContext(r.Context())
 	}
+	if id == "" {
+		id = a.newID()
+	}
+	if err := checkRequestID(id); err != nil {
+		return err
+	}
+	r.Header.Set(HeaderRequestID, id)
 	if r.Header.Get("Accept") == "" {
 		r.Header.Set("Accept", "application/json")
 	}

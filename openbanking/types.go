@@ -128,7 +128,8 @@ func (d *Date) UnmarshalJSON(data []byte) error {
 }
 
 // PaymentProduct is the {paymentProduct} path segment of the payment
-// endpoints. It selects the rail the transfer travels on.
+// endpoints. It selects the rail the transfer travels on. A value other
+// than the two constants is [ErrInvalidRequest], nothing sent.
 type PaymentProduct string
 
 // Possible PaymentProduct values.
@@ -201,7 +202,8 @@ const (
 )
 
 // BookingStatus filters the statement by how settled its entries are.
-// It is a mandatory query parameter of [Client.Transactions].
+// It is a mandatory query parameter of [Client.Transactions], which takes
+// only these values.
 type BookingStatus string
 
 // Possible BookingStatus values.
@@ -434,7 +436,9 @@ type Party struct {
 //
 // CreditorID must match the format the spec sets for CreditorIDType;
 // see the [CreditorIDType] constants (ЄДРПОУ for USRC, РНОКПП for
-// RNRCT, passport or ID card for PSPT, foreign passport for OT).
+// RNRCT, passport or ID card for PSPT, foreign passport for OT). The other
+// three types have no format there; [Client.CreatePayment] only refuses an
+// empty CreditorID for them. Name is at most 140 characters.
 type Creditor struct {
 	Name           string         `json:"name"`
 	CreditorID     string         `json:"creditorId"`
@@ -693,6 +697,11 @@ func Messages(err error) []ClientMessage {
 // address, is [ErrInvalidRequest] with nothing sent. Whether the bank
 // takes IPv6 is an open question to it; the check stays as the spec says
 // until it is answered.
+//
+// ID and CorporateID are IBANs, the only type the spec has: one that does
+// not match [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, or a type other than
+// [PSUIDTypeIBAN], is [ErrInvalidRequest] too. All four may be empty; the
+// header is then left out.
 type PSU struct {
 	ID              string
 	IDType          PSUIDType
@@ -722,15 +731,19 @@ type InitiationOptions struct {
 	// REDIRECT authorisation. It is optional in the spec, but a
 	// REDIRECT flow without it strands the customer in the bank's UI.
 	//
-	// It has to be an absolute URI: a scheme, and for http and https a
-	// host; a port is at most 65535. A URI is ASCII (RFC 3986), so
-	// whitespace, control characters, a backslash and any non-ASCII
-	// character are refused anywhere in it: separate with "/",
-	// percent-encode such characters in the path and the query, and write
-	// a host that is not ASCII in punycode. A % has to start an escape. An
-	// address of an app's own scheme needs no host: "myapp:done" and
+	// It has to be an absolute URI and is sent as given, so the text is
+	// checked by RFC 3986. A URI is ASCII: percent-encode other characters
+	// in the path and the query, and write a host that is not ASCII in
+	// punycode. Refused anywhere in it are whitespace, control characters,
+	// a backslash and " < > ^ ` { | }, as well as [ and ], except around an
+	// IPv6 address as the host ("https://[2001:db8::1]/done"). A % has to
+	// start an escape of two hex digits, and a port is at most 65535.
+	// http and https need "//" and a host, without a percent escape in it
+	// and with at most one @ before the path. An address of an app's own
+	// scheme needs no host: "myapp:done" and
 	// "com.example.app:/oauth2redirect" are accepted. The error is
-	// [ErrInvalidRequest] and does not repeat the address.
+	// [ErrInvalidRequest]; it names the first broken rule and does not
+	// repeat the address.
 	//
 	// Use the application's own address, not one taken from user input:
 	// the SDK does not limit the scheme, as the spec does not, so

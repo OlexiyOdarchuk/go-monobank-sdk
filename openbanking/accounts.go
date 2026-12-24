@@ -102,11 +102,12 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 // Transactions returns one page of an account's statement. The
 // consent must grant [AccessTransactions] on that account.
 //
-// opts.BookingStatus is mandatory and is sent as given. Settled entries
-// come in Transactions.Booked. Pending ones are read from the list the
-// Berlin Group standard names, which the bank does not document: see
-// [AccountReport.Pending]. A date of an entry that does not parse is left
-// zero, and the page is still returned.
+// opts.BookingStatus is mandatory: empty is [ErrMissingBookingStatus], and
+// a value other than the three constants is [ErrInvalidRequest], nothing
+// sent. Settled entries come in Transactions.Booked. Pending ones are read
+// from the list the Berlin Group standard names, which the bank does not
+// document: see [AccountReport.Pending]. A date of an entry that does not
+// parse is left zero, and the page is still returned.
 //
 // Paging is cursor-based: when Transactions.Links.Next is set, pull its
 // pageId query parameter (see [NextPageID]) into opts.PageID and repeat
@@ -122,6 +123,9 @@ func (c *Client) Transactions(
 	}
 	if opts.BookingStatus == "" {
 		return nil, ErrMissingBookingStatus
+	}
+	if err := checkBookingStatus(opts.BookingStatus); err != nil {
+		return nil, err
 	}
 	psuIP, err := psuIPv4(opts.PSUIPAddress)
 	if err != nil {

@@ -256,15 +256,30 @@ wait between their own requests, because the bank allows one statement call a mi
   The errors of these checks never hold a value. The older ones of `acquiring` do:
   `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused value, and the basket
   errors the item's name and numbers.
-- `openbanking` checks five forms of the spec before sending and returns
-  `openbanking.ErrInvalidRequest`: the amount pattern as written, with no trimming of
-  zeros, and an amount above zero, as the pattern is shared with balances; `[A-Z]{3}` for
-  the currency of the amount and, when set, of an account; an absolute `TPP-Redirect-URI`
-  with a port of at most 65535; an IPv4 `PSU-IP-Address`, with an IPv4-mapped IPv6 one
-  sent as IPv4; and `REDIRECT` or `DECOUPLED` as the SCA preference. Whitespace, control
-  characters, a backslash and anything outside ASCII are refused in the text of the
-  address before it is parsed, because `url.Parse` accepts them in some places and the
-  header carries the text as given. A payment poll ends on `TransactionStatus.IsFinal`
+- `openbanking` checks what the spec states about a request before sending and returns
+  `openbanking.ErrInvalidRequest`. In a payment: the amount pattern as written, with no
+  trimming of zeros, and an amount above zero, as the pattern is shared with balances; the
+  creditor's name (1 to 140 characters), id type and the id's form for that type; at most one
+  purpose of at most 420 characters. In a consent: `rights` that are set and listed,
+  `consentType` and `validTo`. In both: `[A-Z]{3}` for a currency and the IBAN pattern for an
+  account, an account's when set. In headers and the address: a UUID in `X-Request-ID`
+  (checked in `RequestIDAuth.SetAuth`, so whatever made it), an IBAN in `PSU-ID` and
+  `PSU-Corporate-ID`, since `IBAN` is the only type the spec has for them, an IPv4
+  `PSU-IP-Address`, with an IPv4-mapped IPv6 one sent as IPv4, and the enums of the PSU id
+  types, the SCA preference, `paymentProduct` and `bookingStatus`. The fields of a
+  test-certificate application are set and within their lengths. The patterns are read as the
+  whole value, lengths are in characters, and an enum is closed only for what is sent: an
+  unknown value in an answer still decodes. What the spec does not limit goes to the bank:
+  an account without an IBAN, a consent without accounts, an empty `rights` that is not nil,
+  text of whitespace only, `frequencyPerDay`.
+- `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
+  the rules look at the text and not at what `url.Parse` makes of it, in the order of the
+  Rust SDK, and the error names the first one broken: ASCII; no whitespace or control
+  characters; none of `"` `<` `>` `^` `` ` `` `{` `|` `}`; brackets only around the address of
+  the host; no backslash; it parses, with a scheme and a port of at most 65535; two hex digits
+  after each `%`; for `http` and `https` one `@` at most before the path, `//` with a host, and
+  no `%` in the host. Other schemes, `ws`, `wss` and `ftp` included, need no host.
+- A payment poll in `openbanking` ends on `TransactionStatus.IsFinal`
   (`ACSC`, `ACCC`, `RJCT`, `CANC`), the same set as in the Rust SDK; an authorisation poll
   ends on `SCAStatus.IsFinal` (`finalised`, `failed`).
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
