@@ -329,7 +329,7 @@ func isInsecureBaseURL(uri string) bool {
 // a context deadline. Without one a call can take long while the bank keeps
 // failing: with the defaults, a Retry-After of 30 s on every answer means 3
 // requests and 60 s of pauses, and a limiter of one request a minute with a
-// permanent 503 about 2 minutes.
+// permanent 503 about 2 minutes, up to 3 if the token was just spent.
 //
 // A pause that would last until the context's deadline or longer is not
 // slept: the call returns at once, with an error that wraps both

@@ -262,12 +262,13 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 // canonical form is refused with [ErrInvalidRequest] before any request
 // is made, as in [Client.ContactByID].
 //
-// By default a 5xx is retried ([monobank.WithRetry]). It can come from a
-// proxy after the bank has deleted the contact; the repeated attempt then
-// gets 404. DeleteContact returns nil for a 404 on a repeated attempt,
-// since the contact is gone either way, and the 404 error only when the
-// first attempt got it. After any other error the contact may or may
-// not have been deleted; deleting it again is safe.
+// By default a 5xx is retried ([monobank.WithRetry]). It can come
+// from a proxy after the bank has deleted the contact; the repeated
+// attempt then gets 404. DeleteContact returns nil for a 404 on a
+// repeated attempt, since the contact is gone either way, and the 404
+// error only when the first attempt got it. After any other error the
+// contact may or may not have been deleted; deleting it again is
+// safe.
 // https://corp-api.monobank.ua/docs/#operation/delete-salary-contact-by-id
 func (c *Client) DeleteContact(ctx context.Context, id string) error {
 	if err := checkUUID("id", id); err != nil {
@@ -337,11 +338,12 @@ func (c *Client) doDelete(req *http.Request, expected ...int) error {
 // and does not repeat it.
 //
 // By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
-// repeated attempt does not tell whether the earlier attempt deleted the contacts or one
-// of the ids does not exist, so it is returned wrapped in
-// [ErrOutcomeUnknown] as well as the 404 [monobank.APIError]: look the
-// contacts up ([Client.ContactByID]) before acting on it. After any
-// other error some or all of the contacts may have been deleted.
+// repeated attempt does not tell whether the earlier attempt deleted
+// the contacts or one of the ids does not exist, so it is returned
+// wrapped in [ErrOutcomeUnknown] as well as the 404
+// [monobank.APIError]: look the contacts up ([Client.ContactByID])
+// before acting on it. After any other error some or all of the
+// contacts may have been deleted.
 // https://corp-api.monobank.ua/docs/#operation/delete-salary-contacts-batch
 func (c *Client) DeleteContactsBatch(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {

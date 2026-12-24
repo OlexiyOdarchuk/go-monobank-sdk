@@ -832,8 +832,8 @@ cli := personal.New(token,
 `RateLimiter.Wait(ctx)` matches the signature of
 `*golang.org/x/time/rate.Limiter` — drop yours in if you need finer
 controls. Retries wait for the limiter too: if the bank keeps answering
-503, a call with this example takes about 2 minutes, so set a context
-deadline.
+503, a call with this example takes about 2 minutes, up to 3 if the token
+was just spent, so set a context deadline.
 
 The statement limit counts per token, so use one `Limiter` per token for
 all its statement calls, whatever the account. `KeyedLimiter` creates one

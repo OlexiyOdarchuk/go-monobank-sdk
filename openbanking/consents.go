@@ -202,14 +202,14 @@ func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentS
 //
 // By default a 5xx is retried ([monobank.WithRetry]), so the first
 // attempt may revoke the consent while a gateway answers 502, and the
-// repeated attempt then gets a 4xx for a consent that is already revoked. So when a
-// repeated attempt ends in a 4xx, RevokeConsent reads
-// [Client.ConsentStatus]: [ConsentTerminatedByTPP] is success, any
-// other status returns the bank's 4xx, and a failed read returns an
-// error wrapping [ErrOutcomeUnknown], the 4xx [monobank.APIError] and
-// the read's error. A 4xx on the first attempt is returned as it is.
-// After any other error, a timeout or a 5xx included, the consent may
-// or may not have been revoked: read its status before acting.
+// repeated attempt then gets a 4xx for a consent that is already
+// revoked. So when a repeated attempt ends in a 4xx, RevokeConsent
+// reads [Client.ConsentStatus]: [ConsentTerminatedByTPP] is success,
+// any other status returns the bank's 4xx, and a failed read returns
+// an error wrapping [ErrOutcomeUnknown], the 4xx [monobank.APIError]
+// and the read's error. A 4xx on the first attempt is returned as it
+// is. After any other error, a timeout or a 5xx included, the consent
+// may or may not have been revoked: read its status before acting.
 func (c *Client) RevokeConsent(ctx context.Context, consentID string) error {
 	if badPathSegment(consentID) {
 		return ErrEmptyID

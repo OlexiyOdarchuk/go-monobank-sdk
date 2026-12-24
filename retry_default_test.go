@@ -376,18 +376,25 @@ func TestDefaultRetry_limiterErrorEndsCall(t *testing.T) {
 func TestDefaultRetry_longestWaits(t *testing.T) {
 	for name, tc := range map[string]struct {
 		step     scriptedStep
+		spent    bool // the limiter's token went to a call just before
 		from, to time.Duration
 	}{
-		"Retry-After of the maximum": {scriptedStep{status: 429, retryAfter: "30"}, time.Minute, time.Minute},
-		"one a minute limiter": {scriptedStep{status: 503},
+		"Retry-After of the maximum": {scriptedStep{status: 429, retryAfter: "30"}, false, time.Minute, time.Minute},
+		"one a minute limiter": {scriptedStep{status: 503}, false,
 			2 * time.Minute, 2*time.Minute + time.Second},
+		"one a minute limiter, token just spent": {scriptedStep{status: 503}, true,
+			3 * time.Minute, 3*time.Minute + time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				d := &scripted{steps: []scriptedStep{tc.step}}
 				opts := []Option{WithHTTPDoer(d)}
 				if tc.step.retryAfter == "" {
-					opts = append(opts, WithRateLimiter(NewLimiter(time.Minute, 1)))
+					lim := NewLimiter(time.Minute, 1)
+					if tc.spent {
+						require.NoError(t, lim.Wait(t.Context()))
+					}
+					opts = append(opts, WithRateLimiter(lim))
 				}
 				start := time.Now()
 
