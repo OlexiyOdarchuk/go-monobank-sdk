@@ -343,8 +343,10 @@ type Options struct {
 //   - With [Options.Relay]: while the relay is stopping, every POST →
 //     503; an event older than [Options.MaxEventAge] → 200 and nothing
 //     else; the relay could not take the event → 500 (503 when it
-//     started stopping meanwhile, or when its Record store could not be
-//     asked). A body the bank signed that Parse refuses is relayed too.
+//     started stopping meanwhile, when its Record store could not be
+//     asked, or when the delivery's context ended while it waited for a
+//     concurrent delivery of the same event). A body the bank signed
+//     that Parse refuses is relayed too.
 //
 // The key is loaded lazily: [NewHandler] does no network I/O, and the
 // first POST that needs the key fetches it (one fetch for concurrent
