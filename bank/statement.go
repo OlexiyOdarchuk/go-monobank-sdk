@@ -21,11 +21,20 @@ const StatementMaxRows = 500
 // The error is a [*StatementOverflowError].
 var ErrStatementOverflow = errors.New("bank: statement has too many transactions in one second")
 
+// ErrInvalidTimeRange is matched by [errors.Is] when the statement range
+// helpers of personal and corporate get a to before from, or a from more
+// than an hour in the future. Nothing is fetched.
+var ErrInvalidTimeRange = errors.New("bank: invalid statement time range")
+
 // StatementOverflowError reports a second that holds
 // [StatementMaxRows] or more transactions. The API pages only by time,
 // so the rows of that second past the cap cannot be fetched, and a
 // complete statement of a range that includes Second cannot be had.
-// The rows that could be fetched were passed on before the error.
+// The rows newer than Second, and those of Second that fitted a response,
+// were passed on before the error. The older ones were not fetched: get
+// them with a new call whose to is Second minus one second (with personal,
+// wait 60 s before it). When Second is from, the range has nothing older,
+// and that call would return [ErrInvalidTimeRange].
 type StatementOverflowError struct {
 	// Second is the second that overflowed, in whole seconds.
 	Second time.Time

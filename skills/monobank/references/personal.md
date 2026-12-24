@@ -2,7 +2,9 @@
 
 Get account IDs and currencies from `personal.Client.ClientInfo`. Use
 `personal.Client.TransactionsRange` for a slice or `personal.Client.TransactionsRangeIter`
-to stream. Check the iterator error on each iteration. A late error can follow valid rows.
+to stream. Both give the newest transaction first. Check the iterator error on each
+iteration. A late error can follow valid rows. A `to` before `from` is
+`bank.ErrInvalidTimeRange`.
 
 The SDK uses 31-day windows and drains full 500-row pages. The bank's
 31 days + 1 hour limit is exact and does not depend on summer time (monobank

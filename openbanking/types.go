@@ -1,6 +1,7 @@
 package openbanking
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
 )
 
@@ -474,9 +476,38 @@ const CodeCurrencyMismatch = "CURRENCY_MISMATCH"
 // errorBody is the error envelope of this API. It is *not* the
 // {"errorDescription": ...} shape the rest of Mono uses, which is why
 // [monobank.APIError.ErrorDescription] stays empty here and
-// [Messages] parses the raw body instead.
+// [Messages] parses the raw body instead. The entries stay raw so that
+// each is read on its own by [messageOf]: one that is not an object is
+// skipped, and no entry is a reason to refuse the list.
 type errorBody struct {
-	APIClientMessages []ClientMessage `json:"apiClientMessages"`
+	APIClientMessages []json.RawMessage `json:"apiClientMessages"`
+}
+
+// clientMessageWire is the JSON shape of one [ClientMessage], with the
+// code read by [lenient.Text]: a number stays as the text it was written
+// with.
+type clientMessageWire struct {
+	Category string       `json:"category"`
+	Code     lenient.Text `json:"code"`
+	Text     string       `json:"text"`
+}
+
+// messageOf reads one entry of apiClientMessages. ok is false for an
+// entry that is not an object (a number, a string, null, a list): it
+// carries no message, so it is skipped rather than returned as an empty
+// one. A field of an unexpected type is left empty and the other fields
+// of the entry stay.
+func messageOf(raw json.RawMessage) (m ClientMessage, ok bool) {
+	if !bytes.HasPrefix(raw, []byte{'{'}) {
+		return ClientMessage{}, false
+	}
+	var wire clientMessageWire
+	// raw is a complete object, because the envelope was checked as
+	// valid JSON before it was split. The only error left is a field of
+	// another type, and it leaves the rest decoded.
+	_ = json.Unmarshal(raw, &wire)
+
+	return ClientMessage{Category: wire.Category, Code: string(wire.Code), Text: wire.Text}, true
 }
 
 // Messages extracts the apiClientMessages of a failed call. It
@@ -487,6 +518,13 @@ type errorBody struct {
 //	if msgs := openbanking.Messages(err); len(msgs) > 0 {
 //		log.Println(msgs[0].Code, msgs[0].Text)
 //	}
+//
+// A field of an unexpected type does not cost the caller the rest of the
+// list. A number in Code is kept as the text it was written with, and
+// Category, Text and a Code of any other type are left empty. An entry
+// that is not an object is skipped, so a list with no object in it gives
+// an empty list, not nil. A body that is not a complete JSON object, or
+// whose apiClientMessages is not a list, gives nil.
 //
 // The typed [monobank.APIError] (status code, raw body) remains
 // reachable through errors.As, and the usual sentinels —
@@ -501,8 +539,17 @@ func Messages(err error) []ClientMessage {
 	if jsonErr := json.Unmarshal(apiErr.Body, &body); jsonErr != nil {
 		return nil
 	}
+	if body.APIClientMessages == nil {
+		return nil
+	}
+	msgs := make([]ClientMessage, 0, len(body.APIClientMessages))
+	for _, raw := range body.APIClientMessages {
+		if m, ok := messageOf(raw); ok {
+			msgs = append(msgs, m)
+		}
+	}
 
-	return body.APIClientMessages
+	return msgs
 }
 
 // PSU describes the payment-service user the TPP acts for. The fields
