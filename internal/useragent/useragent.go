@@ -49,7 +49,7 @@ var (
 )
 
 // With returns [Default] with the application's part in front. The form and
-// the rule are those of monobank-rs, from RFC 9110: a product is a token, and
+// the rule are agreed with monobank-rs. By RFC 9110 a product is a token, and
 // characters outside ASCII are obsolete. Spaces and tabs at both ends are
 // dropped, then the part has to be visible ASCII and spaces. Unbalanced
 // parentheses are left to the caller. An error does not hold the part.

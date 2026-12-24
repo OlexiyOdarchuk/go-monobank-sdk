@@ -15,7 +15,7 @@ func TestDefault(t *testing.T) {
 	assert.Regexp(t, regexp.MustCompile(`^go-monobank-sdk/\S+ \(`+runtime.GOOS+`; [^()]+\)$`), useragent.Default())
 }
 
-// The rule is the one of monobank-rs, from RFC 9110: a product is a token,
+// The rule is agreed with monobank-rs. By RFC 9110 a product is a token,
 // and characters outside ASCII are obsolete. Spaces and tabs at both ends are
 // dropped first; what is left is one or more of the bytes 0x20 to 0x7E.
 
