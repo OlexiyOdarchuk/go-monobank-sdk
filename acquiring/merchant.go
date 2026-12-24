@@ -108,10 +108,9 @@ func (c *Client) Statement(ctx context.Context, from, to time.Time, code string)
 	case from.IsZero():
 		return nil, fmt.Errorf("%w: from is required", ErrInvalidPeriod)
 	case from.Unix() < 0:
-		return nil, fmt.Errorf("%w: from %s is before 1970", ErrInvalidPeriod, from.UTC().Format(time.RFC3339))
+		return nil, fmt.Errorf("%w: from is before 1970", ErrInvalidPeriod)
 	case !to.IsZero() && from.After(to):
-		return nil, fmt.Errorf("%w: from %s is after to %s", ErrInvalidPeriod,
-			from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+		return nil, fmt.Errorf("%w: from is after to", ErrInvalidPeriod)
 	}
 	q := url.Values{}
 	q.Set("from", strconv.FormatInt(from.Unix(), 10))

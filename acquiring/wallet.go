@@ -92,7 +92,7 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 	if err := c.guardSplitLines("WalletPayment", in.MerchantPaymInfo); err != nil {
 		return nil, err
 	}
-	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
+	if err := requirePositiveAmount("WalletPaymentRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
 	if err := checkOrderData(in.MerchantPaymInfo); err != nil {

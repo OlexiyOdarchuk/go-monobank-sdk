@@ -261,7 +261,7 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if err := requirePositiveAmount("a subscription", in.Amount); err != nil {
+	if err := requirePositiveAmount("SubscriptionCreateRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
@@ -292,7 +292,7 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 		return ErrNilRequest
 	}
 	if in.RefundAmount < 0 {
-		return fmt.Errorf("%w: a refund amount cannot be negative, got %d", ErrInvalidAmount, in.RefundAmount)
+		return fmt.Errorf("%w: SubscriptionEditRequest.RefundAmount must not be negative", ErrInvalidAmount)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
