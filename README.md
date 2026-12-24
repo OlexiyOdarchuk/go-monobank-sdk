@@ -345,6 +345,7 @@ package main
 
 import (
     "context"
+    "fmt"
     "log"
     "os"
 
@@ -373,7 +374,7 @@ func main() {
     }
     // → редіректнути користувача на tok.AcceptURL,
     //    потім поллити cli.CheckAuth(ctx, tok.RequestID).
-    log.Println(tok.AcceptURL)
+    fmt.Println("Покажіть клієнту це посилання:", tok.AcceptURL)
 }
 ```
 
