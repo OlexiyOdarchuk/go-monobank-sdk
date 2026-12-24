@@ -309,7 +309,8 @@ type ReportOrder struct {
 
 // OrderDataRequest is the body of
 // /api/order/(v2/)data/for/guarantee/letter and
-// /api/order/guarantee/letter.
+// /api/order/guarantee/letter. OrderID is required. Invoice and each of
+// its fields are optional.
 type OrderDataRequest struct {
 	OrderID string                   `json:"order_id"`
 	Invoice *OrderDataRequestInvoice `json:"invoice,omitempty"`
