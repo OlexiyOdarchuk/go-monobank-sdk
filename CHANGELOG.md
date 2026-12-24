@@ -9,6 +9,20 @@
 
 ### Added
 
+- **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
+  в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
+  `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
+  `installment.Bank`, `openbanking.ConsentLinks`, `openbanking.AuthorisationLinks`,
+  `openbanking.PaymentLinks`, `openbanking.AccountReportLinks`,
+  `openbanking.CreateConsentResponse`, `openbanking.CreatePaymentResponse`,
+  `openbanking.CardTransactionDetails`, `openbanking.CertificateStatusResponse`,
+  `corporate.AuthOptions`. У `slog` та з кожним дієсловом `fmt`, що форматує значення, видно
+  id, суми, статуси й дати; від назв товарів, магазину й торгової точки, сертифіката, причини
+  відмови та посилань `openbanking` лишається ознака, що їх задано (`name_set:true`), від
+  списків товарів і `SendIDs` — кількість, від `ResultCallback` — схема й хост, ЄДРПОУ — `***`,
+  IBAN — країна й останні 4 символи, `BankExecutive` — перша літера. Якщо ви показували такі
+  значення через `%v`, беріть потрібні поля напряму. JSON не змінився.
+
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
   `CancelItem`, `Basket`, `CreateInvoiceRequest`, `CreateInvoiceResponse`, `PaymentInfo`,
@@ -382,6 +396,17 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
+  `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
+  `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
+  (`RegistrationRequest.Email`) — це тепер `***` цілком, а від `RegistrationRequest.Name`
+  видно лише першу літеру. `installment.Client` показує від базової адреси тільки схему, хост
+  і порт, а `bank.ClientInfo` так само показує `webHookUrl`, зокрема без запиту й фрагмента.
+  Адреса власної схеми застосунку без `//` після двокрапки (`myapp:done`) друкується як `***`,
+  раніше `myapp://***`; це стосується адрес у всіх пакетах SDK і в текстах помилок. Надто
+  короткий або не-ASCII IBAN чи номер картки приховується цілком. Якщо ви шукаєте в логах за
+  цими значеннями, записуйте власний ідентифікатор окремим полем. JSON не змінився.
 
 - **Увага: `acquiring`: наявна маска в логах і `fmt` стала суворішою (#463).** `CardData` і
   `SyncCardData` показують лише останні 4 цифри номера картки, `ApplePayPayload` і

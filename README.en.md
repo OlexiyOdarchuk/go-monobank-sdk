@@ -796,12 +796,18 @@ What is covered:
   full, the order's texts (`reference`, `destination`, `comment`,
   `extRef`), the names of goods and files are reduced to whether they are
   set, emails and `metadata` to their number; payment ids, amounts,
-  statuses and currencies stay readable. A webhook event (`webhook.Response`,
+  statuses and currencies stay readable. `installment`, `openbanking` and
+  `corporate` mask requests and responses alike: phones and emails are
+  hidden in full, the names of goods, of the store and of the merchant are
+  reduced to whether they are set, lists of goods and `sendIds` to their
+  number. A webhook event (`webhook.Response`,
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
-  one of an app's own scheme only the scheme (`myapp://***`). Links to a
+  one of an app's own scheme only the scheme (`myapp://***`), and without
+  `//` after the colon (`myapp:done`) it is `***`. Of the links of
+  `openbanking` (`_links`) only their presence is shown. Links to a
   payment, QR, 3-D Secure or receipt page in `acquiring` are treated the
   same way. Where the address itself is
   a secret, only whether it is set is shown.
