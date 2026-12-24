@@ -705,12 +705,20 @@ type InitiationOptions struct {
 	// REDIRECT flow without it strands the customer in the bank's UI.
 	//
 	// It has to be an absolute URI: a scheme, and for http and https a
-	// host; a port is at most 65535. ASCII whitespace and control
-	// characters are refused anywhere in it; percent-encode them, and a %
-	// has to start such an escape. An address of an app's own scheme needs
-	// no host: "myapp:done" and "com.example.app:/oauth2redirect" are
-	// accepted. The error is [ErrInvalidRequest] and does not repeat the
-	// address.
+	// host; a port is at most 65535. A URI is ASCII (RFC 3986), so
+	// whitespace, control characters, a backslash and any non-ASCII
+	// character are refused anywhere in it: separate with "/",
+	// percent-encode such characters in the path and the query, and write
+	// a host that is not ASCII in punycode. A % has to start an escape. An
+	// address of an app's own scheme needs no host: "myapp:done" and
+	// "com.example.app:/oauth2redirect" are accepted. The error is
+	// [ErrInvalidRequest] and does not repeat the address.
+	//
+	// Use the application's own address, not one taken from user input:
+	// the SDK does not limit the scheme, as the spec does not, so
+	// "javascript:", "file:" and "data:" are accepted too. Write the
+	// scheme out: "localhost:8080/cb" is read as an address of the scheme
+	// "localhost" and accepted, where "http://localhost:8080/cb" is meant.
 	TPPRedirectURI string
 }
 
@@ -724,7 +732,8 @@ type AccountOptions struct {
 	// PSUIPAddress is optional here and should be set only when the
 	// call is driven by a PSU sitting in front of the TPP's UI
 	// (as opposed to a background refresh).
-	// It has to be IPv4, as in [PSU].
+	// It has to be IPv4, as in [PSU]. Without an address the request
+	// looks like a background refresh.
 	PSUIPAddress string
 }
 

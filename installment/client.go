@@ -78,9 +78,36 @@ var ErrInvalidPhone = errors.New("installment: phone must start with + and conta
 var ErrBelowMinimum = errors.New("installment: value is below the minimum")
 
 // ErrEmptyQRID is returned when a QR-code identifier argument is
-// empty. The API requires at least one character, and an empty
+// empty or only whitespace. The API requires at least one character, and an empty
 // qr_id would otherwise come back as an opaque 400.
 var ErrEmptyQRID = errors.New("installment: QR ID is empty")
+
+// ErrInvalidStoreOrderID is returned by [Client.CreateQRCartWithResponse]
+// and [Client.CreateQRCart] when StoreOrderID is not a UUID written as
+// 8-4-4-4-12 hexadecimal digits with hyphens, in either case, or is the
+// nil UUID (all zeros). Nothing is sent, and the error text does not
+// repeat the value. Generate a new UUID per cart and keep your own order
+// number next to it. The store_order_id of [Client.CreateOrder] is
+// free-form and is not checked.
+var ErrInvalidStoreOrderID = errors.New("installment: store_order_id of a QR cart must be a UUID of 8-4-4-4-12 hexadecimal digits, not all zeros")
+
+// ErrEmptyResultCallback is returned by [Client.CreateQRCartWithResponse]
+// and [Client.CreateQRCart] when ResultCallback, which a QR cart
+// requires, is empty or only whitespace. Nothing is sent.
+var ErrEmptyResultCallback = errors.New("installment: result_callback of a QR cart is empty")
+
+// ErrEmptyProducts is returned by [Client.CreateOrder],
+// [Client.CreateQRCartWithResponse] and [Client.CreateQRCart] when the
+// request has no products: the published spec requires at least one.
+// Nothing is sent.
+var ErrEmptyProducts = errors.New("installment: products are empty")
+
+// ErrInvalidProductName is returned by [Client.CreateOrder],
+// [Client.CreateQRCartWithResponse] and [Client.CreateQRCart] when a
+// product's name is empty, only whitespace or longer than 500 characters
+// (not bytes), the maximum of the published spec. Nothing is sent. The
+// error text names the product by its index, never its name.
+var ErrInvalidProductName = errors.New("installment: invalid product name")
 
 // ErrEmptyStoreID is returned by [New] when storeID == "".
 var ErrEmptyStoreID = errors.New("installment: storeID is empty")

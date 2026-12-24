@@ -317,7 +317,8 @@ func TestCheckRedirectURI_absolute(t *testing.T) {
 		"com.example.app:callback",
 		"httpsx:done",
 		"https://example.com/%41%4a%4A?a=%0a#%0A", "myapp:a%20b", "https://example.com/?a=%aF%Fa",
-		"https://example.com/оплата",
+		"https://example.com/%D0%BE%D0%BF%D0%BB%D0%B0%D1%82%D0%B0", "https://xn--80aa.example/",
+		"localhost:8080/cb", // localhost is read as the scheme
 	}
 	for _, uri := range accepted {
 		assert.NoError(t, checkRedirectURI(uri), "%q", uri)
@@ -332,6 +333,11 @@ func TestCheckRedirectURI_absolute(t *testing.T) {
 		"https://example.com/#%", "https://example.com/#%2x", "https://example.com/%20%2",
 		"https://example.com/?a=%2g", "myapp:%2x", "myapp:%", "myapp:done%2", "myapp:%zz", "myapp://callback?a=%zz", "com.example.app:/oauth2redirect#%x1",
 		"https:example.com", "https:", "http://", "http:done", "HTTPS://",
+		`https:\\e.com`, `https://e.com\@other.example/`, `https://e.com/a\b`, `https://e.com/\x`,
+		`https://e.com/?a=\`, `https://e.com/#\`, `myapp:a\b`, `\`,
+		"https://e%2Ecom/", "https://e.com%2F/",
+		"https://example.com/оплата", "https://e.com/\u0085x", "https://e\u00a0x.com/", "https://e.com/\xff",
+		"https://оплата.example/", "https://e.com/?a=é", "https://e.com/#é", "https://e.com/\u0080", "myapp:é",
 		"https://example.com:65536/cb", "https://example.com:99999", "https://[::1]:65536/cb",
 		"https://example.com:99999999999999999999/cb", "http://example.com:65536/cb", "myapp://host:65536/cb",
 		"https://example.com/%zz", "https://example.com:port/", "https://[::1/",
@@ -504,7 +510,9 @@ func TestRequestChecks_order(t *testing.T) {
 	require.ErrorIs(t, err, ErrEmptyID)
 	_, err = c.CreatePayment(ctx, CreditTransfers, nil, bad)
 	require.ErrorIs(t, err, ErrNilRequest)
-	_, err = c.CreatePayment(ctx, CreditTransfers, &CreatePaymentRequest{}, bad)
+	payment := validPayment()
+	payment.DebtorAccount.Currency = "uah"
+	_, err = c.CreatePayment(ctx, CreditTransfers, payment, bad)
 	require.ErrorIs(t, err, ErrMissingPSUIPAddress)
 	_, err = c.Balances(ctx, "", AccountOptions{PSUIPAddress: "x"})
 	require.ErrorIs(t, err, ErrEmptyID)
@@ -514,7 +522,9 @@ func TestRequestChecks_order(t *testing.T) {
 	require.ErrorIs(t, err, ErrMissingBookingStatus)
 	_, err = c.CreateConsent(ctx, nil, bad)
 	require.ErrorIs(t, err, ErrNilRequest)
-	_, err = c.CreateConsent(ctx, &CreateConsentRequest{}, bad)
+	consent := validConsent()
+	consent.Access.Cards[0].Account.Currency = "uah"
+	_, err = c.CreateConsent(ctx, consent, bad)
 	require.ErrorIs(t, err, ErrMissingPSUIPAddress)
 	_, err = c.StartPaymentAuthorisation(ctx, CreditTransfers, "", AuthorisationOptions{SCAApproachPreference: "x"})
 	require.ErrorIs(t, err, ErrEmptyID)
@@ -542,7 +552,8 @@ func FuzzCheckRedirectURI(f *testing.F) {
 		f.Add(uri)
 	}
 	const refusal = "openbanking: invalid request: TPP-Redirect-URI must be an absolute URI (for http and https with a host, a port up to 65535), " +
-		"without spaces, control characters and bad percent escapes"
+		"in ASCII, without spaces, control characters, backslashes and bad percent escapes; " +
+		"percent-encode other characters of the path and write the host in punycode"
 
 	f.Fuzz(func(t *testing.T, uri string) {
 		err := checkRedirectURI(uri)
@@ -574,7 +585,7 @@ func FuzzCheckRedirectURI(f *testing.F) {
 			t.Fatalf("%q is accepted without a host", uri)
 		}
 		for i := range len(uri) {
-			if uri[i] <= ' ' || uri[i] == 0x7f {
+			if uri[i] <= ' ' || uri[i] >= 0x7f || uri[i] == '\\' {
 				t.Fatalf("%q is accepted with byte %#x", uri, uri[i])
 			}
 		}

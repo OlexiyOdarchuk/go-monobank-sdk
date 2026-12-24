@@ -94,21 +94,24 @@ func checkCurrency(field, code string) error {
 // absolute URI (the spec's format: uri). The error does not wrap the one
 // of url.Parse, because that one repeats the address.
 func checkRedirectURI(uri string) error {
-	if uri == "" || (!hasSpaceOrControl(uri) && isAbsoluteURI(uri)) {
+	if uri == "" || (!hasNonURIChar(uri) && isAbsoluteURI(uri)) {
 		return nil
 	}
 
 	return fmt.Errorf("%w: %s must be an absolute URI (for http and https with a host, a port up to 65535), "+
-		"without spaces, control characters and bad percent escapes",
+		"in ASCII, without spaces, control characters, backslashes and bad percent escapes; "+
+		"percent-encode other characters of the path and write the host in punycode",
 		ErrInvalidRequest, HeaderTPPRedirectURI)
 }
 
-// hasSpaceOrControl looks for ASCII whitespace and control characters.
-// It has to run on the text itself: url.Parse accepts a space in the
-// path, the query and the fragment, and any control character in the
-// fragment, while the header carries the text as given.
-func hasSpaceOrControl(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f })
+// hasNonURIChar looks for what RFC 3986 allows nowhere in a URI and the
+// parser lets through or changes: ASCII whitespace, control characters,
+// a backslash and anything outside ASCII. It has to run on the text
+// itself: url.Parse accepts all of them in some part of an address (any
+// control character in the fragment), while the header carries the text
+// as given.
+func hasNonURIChar(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r >= 0x7f || r == '\\' })
 }
 
 // isAbsoluteURI reports whether uri has a scheme and, for http and https,
