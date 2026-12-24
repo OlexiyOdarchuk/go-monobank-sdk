@@ -113,9 +113,10 @@ var ErrLogoTooLarge = errors.New("corporate: logo exceeds the size limit")
 // [Client.UpdateCompany] when Logo does not start with the bytes that open
 // every PNG or JPEG file, the two formats the spec takes. Nothing is sent. The
 // usual cause is a base64 text or a data: URL in place of the bytes of the
-// image file: the SDK encodes the bytes itself. An empty logo is refused by
-// Register, where the logo is required, but in an update it means "not set".
-var ErrLogoWrongType = errors.New("corporate: logo is not a PNG or JPEG image")
+// image file: the SDK encodes the bytes itself. An empty logo, for example
+// after a file that could not be read, is refused by Register, where the logo
+// is required, but in an update it means "not set".
+var ErrLogoWrongType = errors.New("corporate: logo is empty or not a PNG or JPEG image")
 
 // ErrInvalidRegistration is returned from [Client.Register] when a field of
 // the request is outside the limits of the published spec: name, description

@@ -40,9 +40,9 @@
   (у символах, не байтах) і `phone`, що не складається з 10 чи 12 цифр ASCII, без плюса
   й пробілів, метод відхиляє новою помилкою `corporate.ErrInvalidRegistration`; запит не
   надсилається, помилка називає поле, а не значення. Порядок перевірок: `nil`
-  (`ErrNilRequest`), логотип (`ErrLogoTooLarge`, `ErrLogoWrongType`), потім поля. Порожні `name` і
-  `contactPerson`, унікальність назви та `email` залишено банку. Раніше SDK цього не
-  перевіряв. Нове експортоване ім'я: `ErrInvalidRegistration`.
+  (`ErrNilRequest`), логотип (`ErrLogoTooLarge`, `ErrLogoWrongType`), потім поля. Порожні
+  `name` і `contactPerson`, унікальність назви та `email` залишено банку. Раніше SDK цього
+  не перевіряв. Нове експортоване ім'я: `ErrInvalidRegistration`.
 
 - **`business`: межі зарплатних контактів перевірено до надсилання (#353).**
   `Contacts` і `SearchContacts` не надсилають `limit` більший за 500, а `SearchContacts`
@@ -670,15 +670,16 @@
   `corporate.ErrInvalidCompanyUpdate`, запит не надсилається: `Permissions` — це повний
   бажаний набір, зняті права діють одразу, тож за специфікацією порожнє значення зняло б
   усі права, і SDK не дає цього зробити випадково; щоб права лишилися як є, залиште
-  `Permissions` рівним `nil`. Порядок перевірок: `nil` (`ErrNilRequest`), розмір
-  і тип логотипа (`ErrLogoTooLarge`, `ErrLogoWrongType`), потім ця. Для `Email` і `Phone` оновлення специфікація
-  формату не задає, тож явні порожні значення надсилаються. Пропорції логотипа
-  (квадрат з точністю до 5 px) специфікація задає, але SDK їх не перевіряє. Нове експортоване ім'я: `corporate.ErrInvalidCompanyUpdate`.
+  `Permissions` рівним `nil`. Порядок перевірок: `nil` (`ErrNilRequest`), розмір і тип
+  логотипа (`ErrLogoTooLarge`, `ErrLogoWrongType`), потім ця. Для `Email` і `Phone`
+  оновлення специфікація формату не задає, тож явні порожні значення надсилаються.
+  Пропорції логотипа (квадрат з точністю до 5 px) специфікація задає, але SDK їх не
+  перевіряє. Нове експортоване ім'я: `corporate.ErrInvalidCompanyUpdate`.
 - **Увага: `corporate.Client.Register` приймає логотип до 200 КіБ, а не до
   1 МіБ.** За специфікацією банк бере квадратний PNG або JPEG до 200 КБ.
   `corporate.MaxRegistrationLogoBytes` тепер `200 << 10`; на більший
-  логотип метод повертає `ErrLogoTooLarge` і нічого не надсилає. Пропорції
-  SDK не перевіряє.
+  логотип метод повертає `ErrLogoTooLarge` і нічого не надсилає. Пропорції SDK не
+  перевіряє.
 - **`OnEvent` у `webhook.Handler` і `acquiring.WebhookHandler` та `OnRequest`
   у `corporate.BankRequestHandler` більше не скасовуються, коли банк розриває
   зʼєднання.** Банк чекає відповідь 5 с, а тоді закриває зʼєднання; раніше

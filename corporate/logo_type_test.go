@@ -26,7 +26,7 @@ const (
 	wantPNGStart  = "\x89PNG\r\n\x1a\n"
 	wantJPEGStart = "\xff\xd8\xff"
 
-	wrongTypeText = "corporate: logo is not a PNG or JPEG image"
+	wrongTypeText = "corporate: logo is empty or not a PNG or JPEG image"
 )
 
 // testPNG is the shortest logo the SDK sends as a PNG, and testPNGBase64 is the
