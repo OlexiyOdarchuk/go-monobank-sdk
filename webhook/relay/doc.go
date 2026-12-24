@@ -224,9 +224,14 @@
 // the year 9999. Every answer of the handler carries [ProtocolHeader]; an
 // error is the bank's {"errCode", "errText"}. The errText for an unknown
 // field of a body or a filter quotes the field's name as a JSON string,
-// cut to 64 characters, with DEL and the C1 controls (U+0080 to U+009F)
-// written as \u007f, \u0080 ... \u009f too, so the text is unambiguous and on
-// one line. A path with a malformed percent escape (such as /relay/v1/%zz)
+// cut to 64 characters. The characters that are not drawn as themselves are
+// written as JSON escapes too (\uXXXX, lowercase hex, four digits, and a
+// pair of surrogates above U+FFFF, as \udb40\udc01 for U+E0001): the
+// controls with DEL and the C1 controls, U+2028 and U+2029, and the
+// Default_Ignorable_Code_Point characters such as zero-width characters,
+// bidirectional controls, variation selectors and tag characters. It is the
+// set that the text of a bank error is escaped by, so the text is
+// unambiguous and on one line. A path with a malformed percent escape (such as /relay/v1/%zz)
 // does not reach the handler: [net/http.Server] refuses it itself, over
 // HTTP/1.1 with 400 in plain text without [ProtocolHeader], over HTTP/2 by
 // resetting the stream.
