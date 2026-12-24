@@ -150,14 +150,28 @@ func Email(email string) string {
 	return string(r) + Mask + email[at:]
 }
 
-// URL keeps the scheme and host and hides the path, query and user
-// information, which can carry a per-tenant secret or an identifier.
+// URL keeps the scheme, host and port of an http, https, ws, wss or ftp
+// URL and hides the rest, which can carry a per-tenant secret or an
+// identifier: a path, query or fragment becomes "/***", and user
+// information is left out. Of any other scheme, such as an app's own, it
+// keeps the scheme only ("myapp://***"): what follows it is free-form,
+// so even the part in the place of a host can be a code or an
+// identifier. A URL that does not parse, has no scheme, or lacks the
+// host its scheme needs is [Mask]; an empty one stays empty.
 func URL(raw string) string {
 	if raw == "" {
 		return ""
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Scheme == "" {
+		return Mask
+	}
+	switch u.Scheme { // in lower case, as url.Parse returns it
+	case "http", "https", "ws", "wss", "ftp":
+	default:
+		return u.Scheme + "://" + Mask
+	}
+	if u.Host == "" {
 		return Mask
 	}
 	out := u.Scheme + "://" + u.Host

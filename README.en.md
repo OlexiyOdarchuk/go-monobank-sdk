@@ -793,6 +793,9 @@ What is covered:
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
+- **Addresses.** In the same types a URL keeps its scheme, host and port,
+  one of an app's own scheme only the scheme (`myapp://***`). Where the address itself is
+  a secret, only whether it is set is shown.
 
 What the mask does not do:
 
