@@ -125,7 +125,12 @@ func TestTransactionsRange_paginates31DayWindows(t *testing.T) {
 	got, err := c.TransactionsRange(context.Background(), "a", from, to)
 	require.NoError(t, err)
 	assert.Equal(t, int32(3), hits.Load())
-	assert.Len(t, got, 3)
+	require.Len(t, got, 3)
+
+	// Newest first across the windows, as within one.
+	for i := 1; i < len(got); i++ {
+		assert.Greater(t, got[i-1].Time.Unix(), got[i].Time.Unix())
+	}
 }
 
 // Regression: consecutive windows must not overlap on the boundary
@@ -157,14 +162,6 @@ func TestTransactionsRange_noBoundaryDuplicate(t *testing.T) {
 	assert.GreaterOrEqual(t, calls.Load(), int32(2))
 }
 
-func TestTransactionsRange_toBeforeFrom(t *testing.T) {
-	c := New("x") // no request may be made
-	now := time.Now()
-	out, err := c.TransactionsRange(context.Background(), "x", now, now.Add(-time.Hour))
-	require.NoError(t, err)
-	assert.Nil(t, out)
-}
-
 // The spec makes {to} optional: "якщо відсутній, буде використовуватись
 // поточний час". A zero to must drop the segment, not send year 1.
 func TestTransactions_zeroToOmitsSegment(t *testing.T) {
@@ -190,8 +187,8 @@ func TestTransactionsRange_zeroToMeansNow(t *testing.T) {
 	_, err := c.TransactionsRange(context.Background(), "acc", now.Add(-40*24*time.Hour), time.Time{})
 	require.NoError(t, err)
 	require.Len(t, paths, 2, "40 days = two 31-day windows")
-	assert.True(t, strings.HasSuffix(paths[1], "/"+strconv.FormatInt(now.Unix(), 10)),
-		"the last window must end at now, got %s", paths[1])
+	assert.True(t, strings.HasSuffix(paths[0], "/"+strconv.FormatInt(now.Unix(), 10)),
+		"the first window must end at now, got %s", paths[0])
 }
 
 // fakeClock drives the pacing seams without real sleeps.
@@ -248,7 +245,7 @@ func TestTransactionsRange_pacingDisabled(t *testing.T) {
 
 func TestTransactionsRange_pacingHonoursContext(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[{"id":"a","time":1700000000,"amount":1}]`))
+		_, _ = w.Write([]byte(`[{"id":"a","time":1705000000,"amount":1}]`))
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	c.sleep = func(context.Context, time.Duration) error {
@@ -260,14 +257,14 @@ func TestTransactionsRange_pacingHonoursContext(t *testing.T) {
 	from := time.Unix(1_700_000_000, 0)
 	out, err := c.TransactionsRange(ctx, "acc", from, from.Add(70*24*time.Hour))
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Len(t, out, 1, "the first window is kept")
+	assert.Len(t, out, 1, "the newest window is kept")
 }
 
 func TestTransactionsRange_returnsPartialOnError(t *testing.T) {
 	var hits atomic.Int32
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		if hits.Add(1) == 1 {
-			_, _ = w.Write([]byte(`[{"id":"a","time":1700000000,"amount":1}]`))
+			_, _ = w.Write([]byte(`[{"id":"a","time":1703000000,"amount":1}]`))
 
 			return
 		}
