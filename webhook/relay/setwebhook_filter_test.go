@@ -178,6 +178,7 @@ func TestSDKFilterRefusedByTheRelay(t *testing.T) {
 			var api *monobank.APIError
 			require.ErrorAs(t, err, &api)
 			assert.Equal(t, tc.status, api.StatusCode)
+			assert.Equal(t, tc.code, api.ErrorCode)
 			var body struct{ ErrCode, ErrText string }
 			require.NoError(t, json.Unmarshal(api.Body, &body))
 			assert.Equal(t, tc.code, body.ErrCode)

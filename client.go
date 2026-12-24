@@ -2,6 +2,7 @@ package monobank
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -86,11 +87,13 @@ type HTTPDoer interface {
 //
 // If the response body is JSON of the shape {"errorDescription": "..."}
 // (the Mono error format for the personal, corporate and business
-// APIs — acquiring uses {"errCode", "errText"}, which the acquiring
-// package parses itself), the [APIError.ErrorDescription] field holds the
-// parsed message, and [APIError.ErrorCode] the errorCode field where
-// the API sends one (corp-api does); otherwise both are empty and the
-// original bytes remain in [APIError.Body].
+// APIs), the [APIError.ErrorDescription] field holds the parsed message;
+// otherwise it is empty. [APIError.ErrorCode] holds the code where the
+// API sends one: corp-api as errorCode, acquiring and a webhook relay as
+// errCode, in a body {"errCode", "errText"}. The errText is not copied to
+// ErrorDescription, so [APIError.Error] shows such a body as it is, with
+// the code and the text; the acquiring package parses it into its own
+// APIError. The original bytes remain in [APIError.Body].
 type APIError struct {
 	Method string
 	// URL is the request URL as sent, with the values in its path and
@@ -102,12 +105,14 @@ type APIError struct {
 	// the JSON body of the Mono response, when the body could be
 	// parsed; otherwise empty.
 	ErrorDescription string
-	// ErrorCode is the machine-readable errorCode field from the same
-	// JSON body, when present. Of the APIs on this error format only
-	// corp-api (package business) documents it, and its examples show
-	// strings. A number is kept as the text it was written with; a value
-	// of any other type leaves ErrorCode empty and does not affect
-	// ErrorDescription.
+	// ErrorCode is the machine-readable code from the same JSON body:
+	// the errorCode field, or errCode when errorCode is absent or gives
+	// no code. Of the APIs that answer with errorDescription only
+	// corp-api (package business) documents a code, errorCode, and its
+	// examples show strings; acquiring and a relay (package
+	// webhook/relay) send errCode. In either field a number is kept as
+	// the text it was written with, and an empty string or a value of any
+	// other type gives no code. Neither affects ErrorDescription.
 	ErrorCode string
 	// Body is the response body, at most its first 64 KiB: a proxy or
 	// a captive portal in front of the API can answer with a page of
@@ -154,20 +159,23 @@ func (e *APIError) Is(target error) bool {
 }
 
 // errorBody is the part of an error body that [APIError] keeps, as Mono
-// returns it from the personal, corporate and business APIs. Other
-// sub-packages (acquiring with errCode/errText, installment with
-// message) have their own formats and parse them themselves.
+// returns it from the personal, corporate and business APIs, and the
+// errCode of acquiring and of a relay. Other sub-packages (acquiring with
+// errCode/errText, installment with message) have their own formats and
+// parse them themselves.
 type errorBody struct {
 	ErrorDescription string
 	ErrorCode        string
 }
 
-// parseErrorBody extracts errorDescription and errorCode from a JSON
-// body. Both are "" if the body is not a complete JSON object or a
-// field is missing. A field of an unexpected type is "" and does not
-// affect the other: errorCode is read by [lenient.Text], and for the
-// description encoding/json decodes the rest of the object after a type
-// mismatch, so that error is not a reason to drop the result.
+// parseErrorBody extracts errorDescription and the code, errorCode or
+// else errCode, from a JSON body. Both are "" if the body is not a complete
+// JSON object or a field is missing. A field of an unexpected type is ""
+// and does not affect the others: the codes are read by [lenient.Text], and
+// for the description encoding/json decodes the rest of the object after a
+// type mismatch, so that error is not a reason to drop the result. errText
+// is left out on purpose: as a description it would take the place of the
+// body in [APIError.Error], and the code would be gone from the text.
 func parseErrorBody(body []byte) errorBody {
 	if len(body) == 0 {
 		return errorBody{}
@@ -175,6 +183,7 @@ func parseErrorBody(body []byte) errorBody {
 	var wire struct {
 		ErrorDescription string       `json:"errorDescription"`
 		ErrorCode        lenient.Text `json:"errorCode"`
+		ErrCode          lenient.Text `json:"errCode"`
 	}
 	if err := json.Unmarshal(body, &wire); err != nil {
 		// A body that is not valid JSON is rejected before anything is
@@ -186,7 +195,10 @@ func parseErrorBody(body []byte) errorBody {
 		}
 	}
 
-	return errorBody{ErrorDescription: wire.ErrorDescription, ErrorCode: string(wire.ErrorCode)}
+	return errorBody{
+		ErrorDescription: wire.ErrorDescription,
+		ErrorCode:        string(cmp.Or(wire.ErrorCode, wire.ErrCode)),
+	}
 }
 
 func truncate(b []byte, n int) string {

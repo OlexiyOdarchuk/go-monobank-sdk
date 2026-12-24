@@ -89,6 +89,72 @@ func TestParseErrorBody_errorCodeTypes(t *testing.T) {
 	}
 }
 
+// A relay and acquiring send the code as errCode, next to errText. It is
+// read when errorCode gives no code; errText is not the description, so
+// Error() keeps showing the body with both.
+func TestParseErrorBody_errCode(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		wantDesc string
+		wantCode string
+	}{
+		{"relay", `{"errCode":"BAD_FILTER","errText":"unknown field"}`, "", "BAD_FILTER"},
+		{"next to a description", `{"errCode":"X","errorDescription":"bad"}`, "bad", "X"},
+		{"text alone", `{"errText":"bad"}`, "", ""},
+		{"integer", `{"errCode":1001,"errText":"bad"}`, "", "1001"},
+		{"exponent", `{"errCode":1e3,"errText":"bad"}`, "", "1e3"},
+		{"empty string", `{"errCode":"","errorDescription":"bad"}`, "bad", ""},
+		{"null", `{"errCode":null,"errorDescription":"bad"}`, "bad", ""},
+		{"object", `{"errCode":{"id":1},"errorDescription":"bad"}`, "bad", ""},
+		{"array", `{"errCode":[1],"errorDescription":"bad"}`, "bad", ""},
+		{"true", `{"errCode":true,"errorDescription":"bad"}`, "bad", ""},
+		{"description of another type keeps the code", `{"errorDescription":42,"errCode":"X"}`, "", "X"},
+		{"later value of another type clears the code", `{"errCode":"A","errCode":[1]}`, "", ""},
+		{"later string replaces the code", `{"errCode":[1],"errCode":"A"}`, "", "A"},
+		{"null after a string clears the code", `{"errCode":"A","errCode":null}`, "", ""},
+
+		{"both, errorCode first", `{"errorCode":"A","errCode":"B"}`, "", "A"},
+		{"both, errCode first", `{"errCode":"B","errorCode":"A"}`, "", "A"},
+		{"both, errorCode a number", `{"errorCode":0,"errCode":"B"}`, "", "0"},
+		{"both, errCode of another type", `{"errorCode":"A","errCode":{}}`, "", "A"},
+		{"errorCode empty", `{"errorCode":"","errCode":"B"}`, "", "B"},
+		{"errorCode null", `{"errorCode":null,"errCode":"B"}`, "", "B"},
+		{"errorCode an object", `{"errorCode":{"id":1},"errCode":"B"}`, "", "B"},
+		{"errorCode cleared by its last value", `{"errorCode":"A","errCode":"B","errorCode":null}`, "", "B"},
+		{"both of another type", `{"errorCode":[],"errCode":false,"errorDescription":"bad"}`, "bad", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := parseErrorBody([]byte(tc.body))
+			assert.Equal(t, tc.wantDesc, got.ErrorDescription, "description")
+			assert.Equal(t, tc.wantCode, got.ErrorCode, "code")
+		})
+	}
+}
+
+// The code of a relay's answer is in the field, and the text of the error is
+// still the body, with the code and the message.
+func TestAPIError_ErrCodeThroughClient(t *testing.T) {
+	const body = `{"errCode":"OUT_OF_SCOPE","errText":"not in the scope"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	c := New(WithBaseURL(srv.URL), WithHTTPClient(srv.Client()))
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "/x", http.NoBody)
+	err := c.Do(req, nil)
+	var apiErr *APIError
+	require.ErrorAs(t, err, &apiErr)
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Equal(t, "OUT_OF_SCOPE", apiErr.ErrorCode)
+	assert.Empty(t, apiErr.ErrorDescription)
+	assert.Equal(t, body, string(apiErr.Body))
+	assert.EqualError(t, apiErr, "GET "+srv.URL+"/x: HTTP 403 (expected [200]): "+body)
+}
+
 // A body that is not one complete JSON object gives nothing, whichever
 // fields it started with.
 func TestParseErrorBody_notAnObject(t *testing.T) {
@@ -102,6 +168,8 @@ func TestParseErrorBody_notAnObject(t *testing.T) {
 		{"truncated after a string", `{"errorDescription":"bad","errorCode":"X`},
 		{"truncated in the description", `{"errorCode":1001,"errorDescription":"ba`},
 		{"truncated before the closing brace", `{"errorDescription":"bad","errorCode":1001`},
+		{"truncated after errCode", `{"errCode":"X","errText":"ba`},
+		{"array of objects with errCode", `[{"errCode":"X"}]`},
 		{"trailing text", `{"errorDescription":"bad","errorCode":1001} tail`},
 		{"two objects", `{"errorDescription":"bad"}{"errorCode":1}`},
 		{"array of objects", `[{"errorDescription":"bad","errorCode":1001}]`},

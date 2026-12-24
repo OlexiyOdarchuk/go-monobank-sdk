@@ -1089,6 +1089,11 @@ func TestAdoptionErrorsLeaveOutTheBanksText(t *testing.T) {
 		"set, a body of text":  {false, old + " " + ingress, ""},
 		"read":                 {true, `{"errorCode":"LIMIT",` + echo + `}`, "LIMIT"},
 		"read, a body of text": {true, old + " " + ingress, ""},
+		// The client reads errCode too, and the same rule decides whether it
+		// is a code to pass on. errText is never passed on.
+		"set, errCode":             {false, `{"errCode":"BAD_URL","errText":"` + old + `"}`, "BAD_URL"},
+		"set, a URL as an errCode": {false, `{"errCode":"` + old + `","errText":"` + ingress + `"}`, ""},
+		"read, errCode":            {true, `{"errCode":"TMR","errText":"` + old + `"}`, "TMR"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
