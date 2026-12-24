@@ -384,7 +384,8 @@ func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 // [ErrInvalidUserAgent] instead, before anything is sent and without the
 // value in the text, also for a request that has a User-Agent of its own.
 // Any other value is sent as given, a tab and Ukrainian letters inside it
-// too. Of several WithUserAgent the last one that is not ignored counts.
+// too; only spaces and tabs around it are dropped, by net/http. Of several
+// WithUserAgent the last one that is not ignored counts.
 //
 // The bank sees and may keep the value, so it must not hold a token, another
 // secret or personal data.

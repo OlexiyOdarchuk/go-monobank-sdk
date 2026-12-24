@@ -52,6 +52,7 @@ func TestWithUserAgent_sent(t *testing.T) {
 		"with the SDK part":             {[]Option{WithUserAgent("acme/1.2.3 " + sdk)}, "acme/1.2.3 " + sdk},
 		"one character":                 {[]Option{WithUserAgent("x")}, "x"},
 		"tab inside":                    {[]Option{WithUserAgent("acme\t1")}, "acme\t1"},
+		"no-break space at the start":   {[]Option{WithUserAgent("\u00a0acme/1")}, "\u00a0acme/1"},
 		"Ukrainian":                     {[]Option{WithUserAgent("крамниця/1")}, "крамниця/1"},
 		"blank after a value":           {[]Option{WithUserAgent("acme/1"), WithUserAgent(" ")}, "acme/1"},
 		"the last value wins":           {[]Option{WithUserAgent("a/1"), WithUserAgent("b/2")}, "b/2"},
