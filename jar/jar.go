@@ -81,6 +81,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -152,13 +153,16 @@ const MaxResponseBytes = 1 << 20
 // and, in [Client.ByLongID], the jar id.
 type APIError struct {
 	StatusCode int
-	// ErrCode is the errCode field. It is empty when the body has none
-	// or when it is not a string (a number, say); the raw value is then
-	// only in Body. The name of the field matches in any letter case
-	// (ERRCODE too), and a code longer than 512 characters (not bytes) is
-	// cut to its first 512, as in monobank.APIError. The code TMR is
-	// [ErrRateLimited] at any status, a 200 included, because the bank
-	// has been seen to send it with one.
+	// ErrCode is the errCode field. A string is kept as it is and a
+	// number as the text it was written with (5 is "5", 5.0 is "5.0",
+	// 1e3 is "1e3"), as in acquiring and monobank.APIError. It is empty
+	// when the body has none, or when it is null, a boolean, an object or
+	// an array; the raw value is then only in Body. The name of the field
+	// matches in any letter case (ERRCODE too), and when the key is
+	// repeated the last one decides, as encoding/json does. A code longer
+	// than 512 characters (not bytes) is cut to its first 512, as in
+	// monobank.APIError. The code TMR is [ErrRateLimited] at any status, a
+	// 200 included, because the bank has been seen to send it with one.
 	ErrCode string `json:"errCode"`
 	ErrText string `json:"errText"`
 	// ErrorDescription is the errorDescription field, the error format
@@ -669,22 +673,23 @@ func (c *Client) byShortID(ctx context.Context, body []byte) (*SendInfo, error) 
 // errText may be absent, and a success may carry "errCode": "" (or
 // null, which is no code too, so it is no failure either: one is as
 // likely as the other from a serializer that leaves an empty field in).
-// The probe reads nothing else, so that an errText of an unexpected
-// type cannot turn the failure into a success.
+// A number is a code like a string: 7014 is the code "7014". The probe
+// reads nothing else, so that an errText of an unexpected type cannot
+// turn the failure into a success.
 //
-// An errCode that is present but neither a string nor null (a number,
-// or a key repeated with one) is a failure too, with an unreadable
-// code: it comes back as an [*APIError] with an empty ErrCode, wrapped
-// in a plain error as for the other 200s of an unexpected shape (see
-// [requireJarField]). It is neither [ErrRateLimited] nor [ErrNotFound]:
-// both are told by the code, which here is unknown, and a repeated key
-// may begin with a code the bank did not mean. The raw value is only in
-// Body; the error text never has it.
+// An errCode that is present but neither a string, a number nor null (a
+// boolean, an object or an array, in the last occurrence of the key) is
+// a failure too, with an unreadable code: it comes back as an
+// [*APIError] with an empty ErrCode, wrapped in a plain error as for the
+// other 200s of an unexpected shape (see [requireJarField]). It is
+// neither [ErrRateLimited] nor [ErrNotFound]: both are told by the code,
+// which here is unknown. The raw value is only in Body; the error text
+// never has it.
 func errCodeIn200(body []byte) error {
-	code, notString := probeErrCode(body)
+	code, unreadable := probeErrCode(body)
 	switch {
-	case notString:
-		return fmt.Errorf("jar: errCode is not a string: %w", parseAPIError(http.StatusOK, body))
+	case unreadable:
+		return fmt.Errorf("jar: errCode is neither a string nor a number: %w", parseAPIError(http.StatusOK, body))
 	case code != "":
 		return decodeAPIError(http.StatusOK, body)
 	}
@@ -692,27 +697,38 @@ func errCodeIn200(body []byte) error {
 	return nil
 }
 
-// probeErrCode reads only the errCode of body. notString reports an
-// errCode that is neither a string nor null, also when it is a repeated
-// key with such a value: encoding/json keeps decoding after the type
-// mismatch, so code may then hold the string the key began with. A body
-// that is not JSON, or not an object, has no errCode.
-func probeErrCode(body []byte) (code string, notString bool) {
+// errCodeField reads errCode as [lenient.Text] does and also records
+// whether the value was of a type that holds no code. encoding/json
+// calls UnmarshalJSON for each occurrence of the key, in any letter
+// case, and each call replaces the last, so the last occurrence decides
+// both, as it does for the code.
+type errCodeField struct {
+	code       lenient.Text
+	unreadable bool
+}
+
+func (f *errCodeField) UnmarshalJSON(data []byte) error {
+	_ = f.code.UnmarshalJSON(data) // never fails
+	f.unreadable = len(data) > 0 && !(data[0] == '"' || data[0] == '-' || (data[0] >= '0' && data[0] <= '9') || string(data) == "null")
+
+	return nil
+}
+
+// probeErrCode reads only the errCode of body: the code, a number as the
+// text it was written with, and whether it was present with a type that
+// holds no code (a boolean, an object or an array). A body that is not
+// JSON, or not an object, has no errCode.
+func probeErrCode(body []byte) (code string, unreadable bool) {
 	var probe struct {
-		ErrCode string `json:"errCode"`
+		ErrCode errCodeField `json:"errCode"`
 	}
-	err := json.Unmarshal(body, &probe)
-	var typeErr *json.UnmarshalTypeError
-	// A non-empty Field is the mismatch of errCode, the probe's only
-	// field; an empty one is that of the whole body, such as an array.
-	// Not compared with "errCode": Field is the name from the struct tag
-	// under encoding/json, but the key as the body spells it ("ERRCODE")
-	// under GOEXPERIMENT=jsonv2.
-	if errors.As(err, &typeErr) && typeErr.Field != "" {
-		return "", true
+	// errCodeField never fails, so an error is the body's own: not JSON,
+	// or not an object.
+	if json.Unmarshal(body, &probe) != nil {
+		return "", false
 	}
 
-	return probe.ErrCode, false
+	return string(probe.ErrCode.code), probe.ErrCode.unreadable
 }
 
 // requireJarField returns an error when body, already decoded without
@@ -745,17 +761,15 @@ func decodeAPIError(status int, body []byte) error {
 	return notFoundOr(e)
 }
 
-// parseAPIError fills an [APIError] from whatever fields body has. An
-// errCode that is not a string leaves ErrCode empty, also in a body
-// that repeats the key and began with a string: the code is unknown,
-// and taking the first one could report a limit the bank did not send.
+// parseAPIError fills an [APIError] from whatever fields body has. The
+// errCode is read by [probeErrCode], so a number keeps the text it was
+// written with, and a repeated key gives the code of its last
+// occurrence, whatever type the earlier ones had.
 func parseAPIError(status int, body []byte) *APIError {
 	var e APIError
 	_ = json.Unmarshal(body, &e) // best effort; Body keeps the original
-	if _, notString := probeErrCode(body); notString {
-		e.ErrCode = ""
-	}
-	e.ErrCode = banktext.Code(e.ErrCode)
+	code, _ := probeErrCode(body)
+	e.ErrCode = banktext.Code(code)
 	e.StatusCode = status
 	e.Body = body
 
