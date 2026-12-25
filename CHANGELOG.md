@@ -402,6 +402,19 @@
 
 ### Changed
 
+- **Увага: `jar.APIError.ErrCode` зберігає числовий `errCode` як текст, як `acquiring` і
+  `monobank.APIError` (#486).** Раніше число в `errCode` давало порожній `ErrCode`, а відповідь
+  200 з таким кодом — помилку `jar: errCode is not a string: …`. Тепер число стає кодом у тому
+  написанні, у якому його надіслав банк (`5` — це `"5"`, `5.0` — `"5.0"`, `1e3` — `"1e3"`), з
+  тим самим обмеженням у 512 символів, а відповідь 200 з ним — це `*jar.APIError` з цим кодом,
+  як і для коду-рядка: `jar: 200 7014`. Коли ключ повторено, вирішує останній, як в
+  `encoding/json`: `{"errCode":1,"errCode":"TMR"}` — це `jar.ErrRateLimited`, а
+  `{"errCode":"TMR","errCode":1}` — код `"1"`. `errCode` типу boolean, обʼєкт чи масив коду
+  не має: `ErrCode` порожній, а відповідь 200 з ним — помилка з новим текстом
+  `jar: errCode is neither a string nor a number: …`. Якщо ви порівнювали текст помилки з
+  `errCode is not a string`, оновіть перевірку. `errCode: null` і `""`, як і раніше, — «коду
+  немає».
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email

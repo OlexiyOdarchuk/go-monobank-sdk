@@ -68,3 +68,15 @@ func TestErrCodeTMRAtAnyStatus(t *testing.T) {
 		assert.Equal(t, status == http.StatusTooManyRequests, errors.Is(err, jar.ErrRateLimited), status)
 	}
 }
+
+// A number is cut the same way as a string: it is the code as text.
+func TestErrCodeNumberLength(t *testing.T) {
+	digits := strings.Repeat("7", 600)
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+		body := `{"errCode":` + digits + `,"errText":"x"}`
+		var e *jar.APIError
+		require.ErrorAs(t, answerWith(t, status, body), &e)
+		assert.Equal(t, digits[:512], e.ErrCode, status)
+		assert.Equal(t, body, string(e.Body), status)
+	}
+}
