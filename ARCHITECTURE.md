@@ -113,7 +113,10 @@ not begun either. That error, and the one of a context that ends or a rate limit
 fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. The method alone does not decide it: a package marks the context of a
+second payment. One read-only POST is explicitly safe per bank support (2026-12-24):
+`business.SearchSalaryRegistryRecipients`. Its `internal/readpost` mark belongs to the
+individual request so another call sharing its context cannot inherit retries. It never
+marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
 `Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a

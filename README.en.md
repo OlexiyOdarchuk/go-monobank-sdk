@@ -709,6 +709,7 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   range statements (60 s by default, `0` turns it off).
 - `acquiring.WithCMS(name, version)` — `X-Cms` / `X-Cms-Version` headers
   for CMS plugins.
+- The read-only `business.SearchSalaryRegistryRecipients` is an exception.
 - `WithUnsafeRetries(bool)` — by default POST/PATCH retries are gated on
   the `Idempotency-Key` header (a load-balancer 502 may arrive after the
   upstream already processed the request, so a blind retry would create

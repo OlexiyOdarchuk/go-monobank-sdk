@@ -22,6 +22,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -445,12 +446,12 @@ func (c Client) StatementPacing() time.Duration {
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
 // turns retries off): GET, HEAD, PUT, DELETE and OPTIONS requests,
-// and POST and PATCH as [WithUnsafeRetries] describes. An SDK method
+// the read-only salary registry recipient search, and other POST and PATCH as [WithUnsafeRetries] describes. An SDK method
 // whose endpoint is not safe to repeat sends its request once and says
 // so in its godoc. Context cancellation exits immediately.
 //
 // Below this loop net/http's transport may repeat a request by itself.
-// Do stops that for a POST or PATCH that, once the request hooks have
+// Do stops that for a write via POST or PATCH that, once the request hooks have
 // run, has neither an Idempotency-Key nor an X-Idempotency-Key header
 // and is sent without [WithUnsafeRetries]. With a body, such a request
 // reaches the transport with a nil GetBody; without one, its context
@@ -580,7 +581,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 // whether an endpoint is safe to repeat, and neither the header nor
 // [WithUnsafeRetries] overrides the mark. Otherwise
 // GET/HEAD/PUT/DELETE/OPTIONS are retried (idempotent per HTTP
-// semantics), and POST/PATCH only when the caller explicitly set
+// semantics), and unmarked POST/PATCH only when the caller explicitly set
 // Idempotency-Key or via [WithUnsafeRetries]. The header is the
 // caller's statement that the endpoint deduplicates by it; only
 // corp-api documents one (see [WithUnsafeRetries]).
@@ -592,7 +593,7 @@ func (c Client) shouldRetry(req *http.Request) bool {
 	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
 		return true
 	case http.MethodPost, http.MethodPatch:
-		return c.unsafeRetries || req.Header.Get("Idempotency-Key") != ""
+		return readpost.Is(req) || c.unsafeRetries || req.Header.Get("Idempotency-Key") != ""
 	default:
 		return false
 	}
@@ -648,7 +649,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	send := req
 	marked, keyless := noretry.Is(req.Context()), keylessPost(req)
 	switch hasBody := req.Body != nil && req.Body != http.NoBody; {
-	case !marked && (c.unsafeRetries || !keyless):
+	case !marked && (c.unsafeRetries || readpost.Is(req) || !keyless):
 		// The transport may repeat it.
 	case hasBody || !keyless:
 		noretry.DisableReplay(req)
@@ -664,7 +665,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	resp, rawErr := c.http.Do(send)
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
-	if !readOnly(req.Method) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
+	if !readOnly(req.Method) && !readpost.Is(req) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
 		notsent.Unsettled(p.ctx)
 	}
 	rawErr = noretry.GuardError(send, rawErr)

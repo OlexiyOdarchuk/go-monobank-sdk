@@ -694,6 +694,7 @@ short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
   `personal` (типово 60 с, `0` вимикає).
 - `acquiring.WithCMS(name, version)` — заголовки `X-Cms` / `X-Cms-Version`
   для CMS-модулів.
+- Виняток для читання — `business.SearchSalaryRegistryRecipients`.
 - `WithUnsafeRetries(bool)` — за замовчуванням POST/PATCH ретраяться
   ЛИШЕ за наявності заголовка `Idempotency-Key` (інакше 502 від
   балансера може створити дублікат операції). Вмикайте, якщо точно

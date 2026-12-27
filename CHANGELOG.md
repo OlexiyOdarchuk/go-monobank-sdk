@@ -402,6 +402,9 @@
 
 ### Changed
 
+- `business.SearchSalaryRegistryRecipients` типово повторює пошук після 429 або 5xx
+  без `WithUnsafeRetries` (#507). Правила повторів для запису не змінилися.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
