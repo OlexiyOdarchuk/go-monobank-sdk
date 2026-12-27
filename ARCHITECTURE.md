@@ -590,6 +590,10 @@ processes and a restarted one only see the store. When `OnError` panics, the pan
 as a panic of the handler and that delivery gets no 200, but the key is already remembered,
 so a repeat to this process is answered 200 without the function.
 
+The relay escapes target hosts and state-file identifiers with `internal/banktext`
+in error reports, keeping the original values for addressing and matching. Only short ASCII codes
+are shown when adopting a webhook.
+
 `webhook/relay` holds the filter of the webhook relay protocol `relay/1`, which
 monobank-rs implements too; both must select the same events. It reads filter JSON token by token
 into a tree that keeps repeated keys, because `encoding/json` matches names without regard
