@@ -17,9 +17,14 @@
 package installment_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -53,6 +58,10 @@ func envOrSkip(t *testing.T, key string) string {
 }
 
 func liveClient(t *testing.T) *installment.Client {
+	return liveClientWithOptions(t)
+}
+
+func liveClientWithOptions(t *testing.T, opts ...installment.Option) *installment.Client {
 	t.Helper()
 	base := os.Getenv("CHAST_BASE_URL")
 	if base == "" {
@@ -61,7 +70,7 @@ func liveClient(t *testing.T) *installment.Client {
 	cli, err := installment.New(
 		envOrSkip(t, "CHAST_STORE_ID"),
 		envOrSkip(t, "CHAST_SECRET"),
-		installment.WithBaseURL(base),
+		append(opts, installment.WithBaseURL(base))...,
 	)
 	require.NoError(t, err, "building the client must not fail")
 	return cli
@@ -122,4 +131,57 @@ func TestIntegration_CancelQRCart_noCart(t *testing.T) {
 
 	err := liveClient(t).CancelQRCart(liveContext(t), qrID)
 	t.Logf("cancelling an empty QR cart returned: %v", err)
+}
+
+// TestIntegration_DailyReport checks the shape returned for a quiet day.
+func TestIntegration_DailyReport(t *testing.T) {
+	date := os.Getenv("INSTALLMENT_REPORT_DATE")
+	if date == "" {
+		date = "2020-01-01"
+	}
+	// Inspect the same response the SDK reads so an absent orders field
+	// can be distinguished from null or an incomplete row.
+	var body bytes.Buffer
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err == nil && resp.StatusCode == http.StatusOK {
+			resp.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.TeeReader(resp.Body, &body), resp.Body}
+		}
+		return resp, err
+	})
+	client := liveClientWithOptions(t, installment.WithHTTPClient(&http.Client{Transport: transport}))
+	rows, err := client.DailyReport(liveContext(t), date)
+	if err != nil && !errors.Is(err, installment.ErrIncompleteResponse) {
+		t.Fatalf("DailyReport failed (%T)", err)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body.Bytes(), &fields) != nil {
+		t.Fatal("expected a JSON object")
+	}
+	for key, raw := range fields {
+		kind := "number"
+		switch raw[0] {
+		case '[':
+			kind = "array"
+		case '{':
+			kind = "object"
+		case '"':
+			kind = "string"
+		case 'n':
+			kind = "null"
+		case 't', 'f':
+			kind = "boolean"
+		}
+		t.Logf("%q: %s", key, kind)
+	}
+	if _, ok := fields["orders"]; !ok {
+		t.Fatal("response has no orders field")
+	}
+	if err != nil {
+		t.Fatal("incomplete report")
+	}
+	t.Logf("rows: %d", len(rows))
 }
