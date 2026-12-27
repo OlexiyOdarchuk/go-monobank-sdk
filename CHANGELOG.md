@@ -9,6 +9,9 @@
 
 ### Added
 
+- `acquiring.ClassifyChargeWithPaid` і `acquiring.HealthAwaitingFirstPayment` (#515)
+  враховують кількість успішних списань для рішення про доступ.
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -401,6 +404,10 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: `acquiring.ClassifySubscription` для активної підписки без оплат повертає
+  `HealthAwaitingFirstPayment` (#515).** Доступ і пільговий період ще не діють.
+  `ClassifyCharge` для успішного списання з несправним гаманцем повертає `HealthActive`.
 
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,

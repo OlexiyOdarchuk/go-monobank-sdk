@@ -1193,7 +1193,9 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
 }
 
 // 5. Subscription lifecycle: класифікатор, що драйвить grace-логіку.
-switch acquiring.ClassifyCharge(payment.Status, sub.WalletData.Status) {
+// Зберігайте доступ на пільговий період лише після хоча б одного успішного списання.
+switch acquiring.ClassifyChargeWithPaid(payment.Status, sub.WalletData.Status, sub.Summary.TotalPaid) {
+case acquiring.HealthAwaitingFirstPayment: // дочекайтеся першого платежу
 case acquiring.HealthChargeFailed: // тимчасово — тримати доступ у grace-вікні
 case acquiring.HealthWalletDead:   // токен мертвий — попросити перепривʼязку картки
 case acquiring.HealthActive:       // ок

@@ -1217,7 +1217,9 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
 }
 
 // 5. Subscription lifecycle classifier that drives grace logic.
-switch acquiring.ClassifyCharge(payment.Status, sub.WalletData.Status) {
+// Keep access during grace only for subscribers who have paid at least once.
+switch acquiring.ClassifyChargeWithPaid(payment.Status, sub.WalletData.Status, sub.Summary.TotalPaid) {
+case acquiring.HealthAwaitingFirstPayment: // wait for the first payment
 case acquiring.HealthChargeFailed: // transient — keep access in a grace window
 case acquiring.HealthWalletDead:   // token dead — prompt the customer to re-link
 case acquiring.HealthActive:       // ok
