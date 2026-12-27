@@ -75,6 +75,9 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 // takes only PaymentDebit, and WithAppURL is not supported with QrID or
 // for PaymentVerification.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
+//
+// After a lost response, reconcile before sending again. A missing
+// statement entry alone cannot rule out a successful operation.
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -138,9 +141,9 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // it stays off the wire, which the docs define as a full refund. For a
 // partial refund use [Client.CancelInvoicePartial], which refuses a
 // zero amount; here a bug that computes a partial amount of 0 refunds
-// everything. ExtRef is optional on the wire, but set a unique one on
-// every refund: it is the only way to find this refund in the
-// CancelList of [Client.InvoiceStatus]. The bank documents no
+// everything. Use your own stable refund ID as ExtRef, never the
+// length of CancelList or a new random ID per attempt. Keep it on
+// every retry and check CancelList for it first. The bank documents no
 // deduplication by ExtRef, so sending the same request twice can
 // refund twice.
 //
@@ -258,8 +261,10 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 // leaves the amount off the wire, so it cannot turn into a full refund:
 // a zero or negative Amount returns [ErrInvalidAmount] and nothing is
 // sent. It calls the same endpoint as CancelInvoice, and the same rules
-// apply: set a unique ExtRef on every refund, since the bank documents
-// no deduplication by it; for a split-scheme invoice give Items with
+// apply. Use your own stable refund ID as ExtRef on every attempt,
+// never the length of CancelList or a fresh ID per retry. Check
+// CancelList for that ID first. A missing entry leaves the outcome
+// unknown. For a split-scheme invoice give Items with
 // SplitReceiverID (see [CancelItem]).
 //
 // What each outcome means:
@@ -495,6 +500,9 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // [Client.CreateInvoice], and then [ErrEmptyRedirectURL], for
 // InitiationKind [InitClient] without a RedirectURL.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
+//
+// After a lost response, reconcile before sending again. A missing
+// statement entry alone cannot rule out a successful operation.
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -552,6 +560,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // its hidden machine-readable text, with the same two merchantPaymInfo
 // fields, so a person reading that page will not see it.
 // https://api.monobank.ua/docs/acquiring.html#tag/Vyklyki-dlya-mercha-z-rozshyrenym-dostupom/paths/~1api~1merchant~1invoice~1sync-payment/post
+//
+// After a lost response, reconcile before sending again. A missing
+// statement entry alone cannot rule out a successful operation.
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest

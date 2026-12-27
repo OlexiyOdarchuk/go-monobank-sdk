@@ -113,6 +113,9 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // timed-out refund eligible for a second attempt that the bank may
 // well honor a second time. Leave it off for this client, and on an
 // ambiguous failure check the refund's status instead of retrying.
+//
+// After a lost response, check [Client.POSTransactionCancelStatus].
+// A missing record alone cannot justify another refund.
 func (c *Client) POSTransactionCancelWithResponse(
 	ctx context.Context, in *POSTransactionCancelRequest,
 ) (*POSTransactionCancelResponse, error) {

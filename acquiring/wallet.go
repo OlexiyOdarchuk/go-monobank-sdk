@@ -82,6 +82,9 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
 // payment module for a CMS.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/post--api--merchant--wallet--payment
+//
+// After a lost response, reconcile before sending again. A missing
+// statement entry alone cannot rule out a successful operation.
 func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*WalletPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest

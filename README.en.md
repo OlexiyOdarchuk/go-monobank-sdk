@@ -550,6 +550,13 @@ dedupKey := inv.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // off: modifiedDate is when the invoice changed, not when it was sent.
 ```
 
+Use a stable refund ID from your records as `ExtRef` for every attempt.
+The length of `CancelList` can miss a pending refund, and a fresh random
+ID on each retry prevents lookup. After losing a response, check
+`CancelList` for the original `ExtRef` first. The bank does not guarantee
+deduplication by this field. A missing list or statement entry leaves
+the outcome unknown. Confirm it before repeating any payment or refund.
+
 Covered scenarios: one-shot debit, auth-then-capture (hold +
 `FinalizeInvoice`; a partial capture with `FinalizeInvoicePartial`),
 recurrent payments via tokenized cards, scheduled subscriptions
