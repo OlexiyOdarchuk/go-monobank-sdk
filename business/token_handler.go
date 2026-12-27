@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -96,6 +97,13 @@ func (c TokenCredentials) MarshalJSON() ([]byte, error) {
 // [TokenHandlerOptions.LogValue] and [TokenHandlerOptions.Format] show how
 // many credentials there are, not the credentials.
 type TokenHandlerOptions struct {
+	// BodyTimeout bounds the whole body read (default 10 s). A timeout
+	// returns 408. A negative value disables the handler deadline.
+	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
+	// latter bounds the body if a wrapper hides SetReadDeadline and
+	// does not implement Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
+
 	// Credentials is required. Normally it is one pair; while you replace the
 	// secret it is two, see [TokenHandler]. Both fields of a pair have to be
 	// non-empty and valid UTF-8, and TokenSecret at least 32 bytes long.
@@ -179,8 +187,7 @@ func (o TokenHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f, v
 // error code [ErrCodeWebhookTokenUnauthorized] and the other refusals as
 // [ErrCodeWebhookTokenUnreachable].
 //
-// The handler starts no goroutines and sets no deadline for reading a
-// request, so set ReadHeaderTimeout and ReadTimeout of the http.Server.
+// The handler starts no goroutines. See [TokenHandlerOptions.BodyTimeout].
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type TokenHandler struct {
@@ -193,6 +200,7 @@ type TokenHandler struct {
 // tokenIssuer is what a [TokenHandler] does and holds. Nothing in it changes
 // after the constructor.
 type tokenIssuer struct {
+	bodyTimeout time.Duration
 	credentials []tokenCredential
 	onError     func(err error)
 }
@@ -228,7 +236,7 @@ func NewTokenHandler(opts TokenHandlerOptions) (*TokenHandler, error) {
 	if err := checkTokenCredentials(opts.Credentials); err != nil {
 		return nil, err
 	}
-	issuer := &tokenIssuer{credentials: newTokenCredentials(opts.Credentials), onError: opts.OnError}
+	issuer := &tokenIssuer{bodyTimeout: opts.BodyTimeout, credentials: newTokenCredentials(opts.Credentials), onError: opts.OnError}
 
 	return &TokenHandler{issuer: func() *tokenIssuer { return issuer }}, nil
 }
@@ -303,7 +311,7 @@ func (is *tokenIssuer) serve(w http.ResponseWriter, r *http.Request) {
 	if text := webhookContentTypeProblem(r.Header); text != "" {
 		is.report(errors.New("business: unusual token request, not refused for it: " + text))
 	}
-	accessToken, problem := is.issue(http.MaxBytesReader(w, r.Body, maxTokenRequestBytes))
+	accessToken, problem := is.issue(w, r)
 	if problem != nil {
 		is.report(problem.err)
 		writeWebhookProblem(w, problem)
@@ -320,8 +328,8 @@ func (is *tokenIssuer) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // issue reads a request and returns the token of the pair it presents.
-func (is *tokenIssuer) issue(limited io.Reader) (string, *webhookProblem) {
-	body, err := io.ReadAll(limited)
+func (is *tokenIssuer) issue(w http.ResponseWriter, r *http.Request) (string, *webhookProblem) {
+	body, err := bodyread.Read(w, r, maxTokenRequestBytes, is.bodyTimeout)
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return "", &webhookProblem{

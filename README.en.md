@@ -215,6 +215,12 @@ and `WithPaymentCancel` to test without real payments. Each accepts a
 
 ## Quick start: Webhook (receive events)
 
+Webhook, callback, token and relay API handlers use `BodyTimeout` for the
+whole body read. Zero means 10 s, a negative value disables the handler
+deadline, and a timeout returns 408. Set the server's `ReadHeaderTimeout`
+and `ReadTimeout`. Only `ReadTimeout` bounds the body when a wrapper hides
+`SetReadDeadline` without implementing `Unwrap() http.ResponseWriter`.
+
 ```go
 package main
 
@@ -471,8 +477,7 @@ The order is this: the bank calls the token endpoint (`TokenURL`) while
 `SaveWebhook` runs and may deliver events right after it. So first start both
 handlers, and only then call `SaveWebhook`. Both addresses must be `https` and
 must not redirect: the bank does not follow redirects. Set `ReadHeaderTimeout`
-and `ReadTimeout` on the `http.Server`: the handlers set no deadline for
-reading a request.
+and `ReadTimeout` on the `http.Server`.
 
 Tokens are not stored but computed from `TokenSecret` and the current minute,
 so an issued token is accepted after a restart and by other instances with the

@@ -9,6 +9,8 @@
 
 ### Added
 
+- Опція `BodyTimeout` обмежує читання тіла вебхуків, callback, запитів токена та API relay (#521).
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -401,6 +403,9 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: типова межа читання тіла запиту становить 10 с (#521).** Після таймауту
+  обробник відповідає 408. Від’ємне значення вимикає власну межу.
 
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
@@ -48,6 +48,13 @@ type KeyProvider interface {
 
 // Options configures [NewHandler].
 type Options struct {
+	// BodyTimeout bounds the whole body read (default 10 s). A timeout
+	// returns 408. A negative value disables the handler deadline.
+	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
+	// latter bounds the body if a wrapper hides SetReadDeadline and
+	// does not implement Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
+
 	// Keys is required. The handler calls Keys.ServerKey on the first
 	// POST that needs the key (or in [Handler.Warm]) to load the
 	// current bank public key, and again whenever an incoming X-Key-Id
@@ -332,7 +339,7 @@ type Options struct {
 //     payload and runs OnEvent. Missing or bad signature → 401, but
 //     503 for a bad signature under a changed X-Key-Id when the key
 //     cannot be refetched yet (below); key unavailable → 503;
-//     body too large → 413; a body that cannot be read → 400; an
+//     body too large → 413; a read timeout → 408, other read errors → 400; an
 //     account outside [Options.Accounts] → 200 without OnEvent or
 //     OnUnparsed; OnEvent
 //     returned an error → 500; otherwise 200. A signed body [Parse]
@@ -587,8 +594,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limited := http.MaxBytesReader(w, r.Body, h.maxBodyBytes)
-	body, err := io.ReadAll(limited)
+	body, err := bodyread.Read(w, r, h.maxBodyBytes, h.opts.BodyTimeout)
 	if err != nil {
 		h.reportError(fmt.Errorf("webhook: rejected delivery: read body: %w", err))
 		// MaxBytesReader returns *http.MaxBytesError on overflow.
@@ -597,7 +603,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		http.Error(w, "read body", http.StatusBadRequest)
+		http.Error(w, "read body", bodyread.Status(err))
 		return
 	}
 

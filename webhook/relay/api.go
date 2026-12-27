@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -50,6 +50,13 @@ var ErrInvalidAPIOptions = errors.New("relay: invalid API options")
 // path, the admin secret and the client id, and show only whether a
 // state file is set.
 type APIOptions struct {
+	// BodyTimeout bounds the whole body read (default 10 s). A timeout
+	// returns 408. A negative value disables the handler deadline.
+	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
+	// latter bounds the body if a wrapper hides SetReadDeadline and
+	// does not implement Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
+
 	// IngressURL is where the bank posts events to this relay: the URL
 	// of the webhook.Handler the relay is set on. Required. The relay
 	// refuses it as a target.
@@ -155,6 +162,7 @@ func (o APIOptions) Format(s fmt.State, verb rune) { redact.Format(s, verb, o.Lo
 
 // api is the state of the HTTP API.
 type api struct {
+	bodyTimeout    time.Duration
 	ingress        string
 	admin          *[sha256.Size]byte // nil: no admin secret
 	check          *accountCheck      // nil: the account token is refused
@@ -219,6 +227,7 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 	}
 	a := &api{
 		ingress:      o.IngressURL,
+		bodyTimeout:  o.BodyTimeout,
 		stateFile:    o.StateFile,
 		allowPrivate: o.AllowPrivateTargets,
 		maxKeys:      o.MaxKeys,
@@ -495,7 +504,7 @@ func (r *Relay) listKeys(w http.ResponseWriter) {
 }
 
 func (r *Relay) issueKey(w http.ResponseWriter, req *http.Request) {
-	f, aerr := readKeyBody(w, req)
+	f, aerr := r.readKeyBody(w, req)
 	if aerr != nil {
 		writeError(w, aerr)
 
@@ -527,7 +536,7 @@ func (r *Relay) issueKey(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Relay) updateKey(w http.ResponseWriter, req *http.Request, id string) {
-	f, aerr := readKeyBody(w, req)
+	f, aerr := r.readKeyBody(w, req)
 	if aerr != nil {
 		writeError(w, aerr)
 
@@ -554,10 +563,10 @@ func (r *Relay) revokeKey(w http.ResponseWriter, req *http.Request, id string) {
 }
 
 // readKeyBody reads the body of a key request, at most maxBodyBytes.
-func readKeyBody(w http.ResponseWriter, req *http.Request) (keyFields, *apiError) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxBodyBytes))
+func (r *Relay) readKeyBody(w http.ResponseWriter, req *http.Request) (keyFields, *apiError) {
+	data, err := bodyread.Read(w, req, maxBodyBytes, r.api.bodyTimeout)
 	if err != nil {
-		return keyFields{}, bodyError(err)
+		return keyFields{}, r.bodyError(err)
 	}
 	f, err := readKeyFields(data)
 	if err != nil {
@@ -572,7 +581,12 @@ var errShuttingDown = &apiError{
 }
 
 // bodyError is the answer to a body that could not be read.
-func bodyError(err error) *apiError {
+func (r *Relay) bodyError(err error) *apiError {
+	if bodyread.Status(err) == http.StatusRequestTimeout {
+		r.reportError(errors.New("relay: request body read timed out"))
+		return &apiError{status: http.StatusRequestTimeout, code: "BAD_REQUEST", text: "request body read timed out"}
+	}
+
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		return badRequest(fmt.Sprintf("the body is larger than %d bytes", maxBodyBytes))

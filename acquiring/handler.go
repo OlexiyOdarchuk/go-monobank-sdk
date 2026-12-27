@@ -5,10 +5,10 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 )
@@ -46,6 +46,13 @@ type PubKeyProvider interface {
 
 // WebhookHandlerOptions configures [NewWebhookHandler].
 type WebhookHandlerOptions struct {
+	// BodyTimeout bounds the whole body read (default 10 s). A timeout
+	// returns 408. A negative value disables the handler deadline.
+	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
+	// latter bounds the body if a wrapper hides SetReadDeadline and
+	// does not implement Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
+
 	// Keys is required. The handler calls Keys.PubKey on the first
 	// POST that needs the key (or in [WebhookHandler.Warm]) to load and
 	// parse the current key, and again (throttled) whenever a signature
@@ -217,7 +224,7 @@ type WebhookHandlerOptions struct {
 //     state, filters duplicates via the deduper, and runs OnEvent.
 //     Missing signature → 401; bad signature → 401, or 503 when the
 //     key cannot be refetched yet (below); stale → 401; key
-//     unavailable → 503; malformed body → 400; oversized body → 413;
+//     unavailable → 503; read timeout → 408, malformed body → 400; oversized body → 413;
 //     OnEvent error → 500; otherwise 200.
 //   - A delivery already processed → 200 without OnEvent. The handler
 //     deduplicates by default, in the memory of this process
@@ -404,8 +411,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limited := http.MaxBytesReader(w, r.Body, h.maxBodyBytes)
-	body, err := io.ReadAll(limited)
+	body, err := bodyread.Read(w, r, h.maxBodyBytes, h.opts.BodyTimeout)
 	if err != nil {
 		h.reportError(fmt.Errorf("acquiring: rejected delivery: read body: %w", err))
 		var mbe *http.MaxBytesError
@@ -413,7 +419,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		http.Error(w, "read body", http.StatusBadRequest)
+		http.Error(w, "read body", bodyread.Status(err))
 		return
 	}
 

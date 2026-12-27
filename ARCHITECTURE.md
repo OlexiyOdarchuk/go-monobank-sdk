@@ -353,6 +353,12 @@ wait between their own requests, because the bank allows one statement call a mi
 
 ## Webhooks and callbacks
 
+`internal/bodyread` applies one read deadline to the whole body (10 s by default)
+for the SDK handlers and relay API. It clears the deadline after reading, except
+on a timeout, when net/http could otherwise block draining the remaining bytes
+before writing 408. Server timeouts cover wrappers without deadline support.
+Laravel retains its framework settings.
+
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, without
 userinfo or a fragment. An empty one is refused too, because to the bank it means "remove

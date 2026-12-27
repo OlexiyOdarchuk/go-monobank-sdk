@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -52,6 +53,13 @@ var ErrInvalidWebhookHandler = errors.New("business: invalid webhook handler opt
 // [WebhookHandlerOptions.LogValue] and [WebhookHandlerOptions.Format] hide
 // the signing secrets.
 type WebhookHandlerOptions struct {
+	// BodyTimeout bounds the whole body read (default 10 s). A timeout
+	// returns 408. A negative value disables the handler deadline.
+	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
+	// latter bounds the body if a wrapper hides SetReadDeadline and
+	// does not implement Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
+
 	// SigningSecrets is required: the [WebhookRequest.SigningSecret] given
 	// to [Client.SaveWebhook], exactly the same text. Normally it is one
 	// secret. While you replace it, list both the new and the old one: the
@@ -254,8 +262,7 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // The handler starts no goroutines and answers after the function returned,
 // so http.Server.Shutdown waits for it: give Shutdown's context more than
-// EventTimeout. The handler sets no deadline for reading a request, so set
-// ReadHeaderTimeout and ReadTimeout of the http.Server.
+// EventTimeout. See [WebhookHandlerOptions.BodyTimeout] for the read deadline.
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type WebhookHandler struct {
@@ -268,11 +275,12 @@ type WebhookHandler struct {
 
 // webhookReceiver is what a [WebhookHandler] does and holds.
 type webhookReceiver struct {
-	secrets    []string // a copy of SigningSecrets
-	tokens     func(ctx context.Context) ([]string, error)
-	onEvent    func(ctx context.Context, event *WebhookEvent) error
-	onUnparsed func(ctx context.Context, u *UnparsedWebhook) error
-	onError    func(err error)
+	bodyTimeout time.Duration
+	secrets     []string // a copy of SigningSecrets
+	tokens      func(ctx context.Context) ([]string, error)
+	onEvent     func(ctx context.Context, event *WebhookEvent) error
+	onUnparsed  func(ctx context.Context, u *UnparsedWebhook) error
+	onError     func(err error)
 
 	eventTimeout time.Duration
 	maxBodyBytes int64
@@ -329,6 +337,7 @@ func newWebhookReceiver(opts *WebhookHandlerOptions) (*webhookReceiver, error) {
 		onError:      opts.OnError,
 		eventTimeout: opts.EventTimeout,
 		maxBodyBytes: opts.MaxBodyBytes,
+		bodyTimeout:  opts.BodyTimeout,
 	}
 	if rc.eventTimeout <= 0 {
 		rc.eventTimeout = defaultWebhookEventTimeout
@@ -485,7 +494,7 @@ func (rc *webhookReceiver) accept(w http.ResponseWriter, r *http.Request) (*Webh
 	if err != nil {
 		return nil, nil, webhookRefused(err)
 	}
-	body, problem := readWebhookBody(http.MaxBytesReader(w, r.Body, rc.maxBodyBytes))
+	body, problem := rc.readWebhookBody(w, r)
 	if problem != nil {
 		return nil, nil, problem
 	}
@@ -520,8 +529,8 @@ func (rc *webhookReceiver) tokensInForce(ctx context.Context) ([]string, *webhoo
 
 // readWebhookBody reads the body into a buffer of its own, never a shared
 // one: UnparsedWebhook.Body is that buffer and the application may keep it.
-func readWebhookBody(limited io.Reader) ([]byte, *webhookProblem) {
-	body, err := io.ReadAll(limited)
+func (rc *webhookReceiver) readWebhookBody(w http.ResponseWriter, r *http.Request) ([]byte, *webhookProblem) {
+	body, err := bodyread.Read(w, r, rc.maxBodyBytes, rc.bodyTimeout)
 	if err == nil {
 		return body, nil
 	}
