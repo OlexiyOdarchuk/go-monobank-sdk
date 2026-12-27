@@ -402,6 +402,9 @@
 
 ### Changed
 
+- **Увага: `auth.NewCorpAuthMaker` відхиляє повторені або переставлені поля
+  атрибутів і відкритого ключа PKCS#8 (#462).** Експортуйте ключ повторно й звірте KeyID.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
