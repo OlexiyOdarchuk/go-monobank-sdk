@@ -402,6 +402,9 @@
 
 ### Changed
 
+- За даними підтримки банку від 24.12.2026 уточнено опис доставки вебхуків (#508).
+  Для corp-api це п’ять спроб з інтервалом чотири хвилини.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
