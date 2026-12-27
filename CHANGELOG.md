@@ -402,6 +402,10 @@
 
 ### Changed
 
+- **Увага: `installment.APIError.Message` зберігає повний текст поля JSON (#502).**
+  Межа читання тіла помилки залишається 1 МіБ. Для логів використовуйте `Error()`,
+  що екранує керівні символи й обмежує текст до 512 символів.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email

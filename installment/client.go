@@ -247,8 +247,9 @@ const MaxPDFResponseBytes = 50 << 20
 const MaxResponseBytes = MaxPDFResponseBytes
 
 // APIError is the server-error shape (response body
-// {"message": "..."}). Message holds that field only, up to its first
-// 1024 bytes; for a JSON body without it, or one that cannot be
+// {"message": "..."}). Message keeps the decoded field unchanged within
+// the error body read limit ([MaxJSONResponseBytes]). For logging use Error().
+// For a JSON body without it, or one that cannot be
 // decoded, Message is empty, and for a body that is not JSON (a
 // gateway page) it holds the first 64 bytes on one line. TraceID is
 // the Trace-Id response header, the reference to give support.
@@ -266,9 +267,7 @@ type APIError struct {
 // bidirectional controls) are written as \n, \r, \t or \u{202e}, and a
 // backslash as \\; other text, Ukrainian included, is printed as it is.
 // Each is cut to its first 512 characters, with an ellipsis. The fields
-// are neither escaped nor cut to this limit. A message over 1024 bytes is
-// already shortened in the field, with its control characters replaced by
-// spaces.
+// are neither escaped nor cut to this limit.
 func (e *APIError) Error() string {
 	msg := fmt.Sprintf("installment: %d", e.StatusCode)
 	if e.Message != "" {
@@ -770,12 +769,7 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 	return pdf, nil
 }
 
-// How much of an error body [APIError.Message] keeps: of the message
-// field of a JSON body, and of a body that is not JSON.
-const (
-	apiErrorMessageBytes = 1024
-	apiErrorSnippetBytes = 64
-)
+const apiErrorSnippetBytes = 64
 
 // decodeAPIError keeps only the documented "message" of a JSON error
 // body: anything else in it can be request data the server echoed
@@ -795,9 +789,6 @@ func decodeAPIError(resp *http.Response, body []byte) error {
 		return e
 	}
 	e.Message = parsed.Message
-	if len(e.Message) > apiErrorMessageBytes {
-		e.Message = redact.Snippet([]byte(e.Message), apiErrorMessageBytes)
-	}
 
 	return e
 }
