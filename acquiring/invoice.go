@@ -413,6 +413,9 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 // from different providers; [FiscalCheck.SplitReceiverID] names the
 // receiver of each check.
 // https://monobank.ua/api-docs/acquiring/extras/prro/get--api--merchant--invoice--fiscal-checks
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCheck, error) {
 	if invoiceID == "" {
 		return nil, ErrEmptyID

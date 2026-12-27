@@ -38,6 +38,9 @@ func (c *Client) MerchantDetails(ctx context.Context) (*MerchantDetails, error) 
 // Deprecated: the endpoint is gone from the current spec (v2412) and from
 // monobank.ua/api-docs, so it can stop working at any time. The SDK keeps
 // it, so existing callers still compile; do not build new code on it.
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) Employees(ctx context.Context) ([]Employee, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/merchant/employee/list", http.NoBody)
 	if err != nil {
@@ -74,6 +77,9 @@ func (c *Client) PubKey(ctx context.Context) (*ServerKey, error) {
 // merchant. Subm-Code is used in the Statement filter and in
 // CreateInvoice.Code.
 // https://monobank.ua/api-docs/acquiring/integrations/marketplace-and-agents/get--api--merchant--submerchant--list
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) Submerchants(ctx context.Context) ([]Submerchant, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/merchant/submerchant/list", http.NoBody)
 	if err != nil {
@@ -103,6 +109,9 @@ var ErrInvalidPeriod = errors.New("acquiring: invalid statement period")
 // [monobank.WithMaxResponseSize] than the default 64 MiB and a longer
 // timeout than the default 60 s, through [monobank.WithHTTPClient].
 // https://monobank.ua/api-docs/acquiring/methods/split/get--api--merchant--statement
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) Statement(ctx context.Context, from, to time.Time, code string) ([]StatementInvoice, error) {
 	switch {
 	case from.IsZero():
