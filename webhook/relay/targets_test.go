@@ -473,7 +473,7 @@ func TestRevokingAKeyStopsItsTargetsAtOnce(t *testing.T) {
 				var wg sync.WaitGroup
 				wg.Go(func() { err = r.RevokeKey(t.Context(), id) })
 				<-w.started
-				assert.Empty(t, wantedHosts(r), "the target gets nothing while the file is written")
+				assert.Equal(t, []string{"tickets.example"}, wantedHosts(r), "the queue still accepts events")
 				assert.Empty(t, r.Targets())
 				w.results <- result
 				wg.Wait()

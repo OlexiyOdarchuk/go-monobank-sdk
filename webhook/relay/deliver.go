@@ -79,6 +79,9 @@ type target struct {
 	mu sync.Mutex
 	// removed and paused keep an event chosen just before the change out
 	// of the queue.
+	// Removal and revocation can overlap. Neither discards queued
+	// jobs until the state store commits.
+	holds     int
 	removed   bool
 	paused    bool
 	waiting   []*job // oldest first
@@ -101,6 +104,19 @@ func (t *target) signal() {
 	case t.wake <- struct{}{}:
 	default:
 	}
+}
+
+func (t *target) hold() {
+	t.mu.Lock()
+	t.holds++
+	t.mu.Unlock()
+}
+
+func (t *target) release() {
+	t.mu.Lock()
+	t.holds--
+	t.mu.Unlock()
+	t.signal()
 }
 
 // push queues j, dropping the oldest waiting job when the queue is full;
@@ -165,7 +181,7 @@ func (r *Relay) run(t *target) {
 			return
 		}
 		now := time.Now()
-		for t.inFlight < maxInFlight {
+		for t.holds == 0 && t.inFlight < maxInFlight {
 			i := dueIndex(t.waiting, now)
 			if i < 0 {
 				break
@@ -183,7 +199,7 @@ func (r *Relay) run(t *target) {
 			return
 		}
 		var next time.Time
-		if t.inFlight < maxInFlight {
+		if t.holds == 0 && t.inFlight < maxInFlight {
 			next = earliest(t.waiting)
 		}
 		t.mu.Unlock()
@@ -253,8 +269,11 @@ func earliest(waiting []*job) time.Time {
 // attempt makes one attempt of j and records what came of it.
 func (r *Relay) attempt(t *target, j *job) {
 	defer r.wg.Done()
-	if !r.stillGets(t, &j.fwd.event) {
-		t.mu.Lock()
+	eligible := r.stillGets(t, &j.fwd.event)
+	// A worker can take a job just before the hold. Recheck at
+	// dispatch, without taking api.mu under t.mu.
+	t.mu.Lock()
+	if !eligible || t.removed || t.paused {
 		t.inFlight--
 		t.dropped++
 		t.mu.Unlock()
@@ -262,6 +281,24 @@ func (r *Relay) attempt(t *target, j *job) {
 
 		return
 	}
+	if t.holds > 0 {
+		t.inFlight--
+		// This job predates the new arrivals. If the queue filled in
+		// the meantime the oldest-job policy drops this one.
+		full := len(t.waiting) >= maxQueued
+		if full {
+			t.dropped++
+		} else {
+			t.waiting = append([]*job{j}, t.waiting...)
+		}
+		t.mu.Unlock()
+		t.signal()
+		if full {
+			r.reportError(queueFullError(t))
+		}
+		return
+	}
+	t.mu.Unlock()
 	j.attempts++
 	o := r.send(r.ctx, t, j.fwd)
 	r.finish(t, j, o)

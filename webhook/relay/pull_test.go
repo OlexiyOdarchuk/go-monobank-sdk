@@ -337,7 +337,7 @@ func TestRevocationEndsAWaitOnceItIsSaved(t *testing.T) {
 		assert.Equal(t, time.Second, time.Since(start), "not at the end of its wait")
 		refusedPull(t, p.rec, 403, "FORBIDDEN", "the credential is not accepted")
 		assert.Empty(t, r.api.mail.keys())
-		assert.Empty(t, got.text(), "the mailbox was empty")
+		assert.Equal(t, mailLoss{id, 1, whyKeyGone}.err().Error()+"\n", got.text())
 	})
 }
 

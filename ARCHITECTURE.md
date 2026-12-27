@@ -697,7 +697,11 @@ Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
 `account`, `admin`, `adopted` or `static`. The list changes under the same lock as the
 keys: a copy is edited and written to the state file, and only then takes the list's
 place, so a failed write leaves nothing. Revoking a key stops its targets at once; they
-are removed when the file has the revocation. Targets of an expired key get nothing and
+are removed when the file has the revocation. During a revocation or target removal,
+the old scope and filters still admit events to the bounded queues. No new attempt
+starts while held, including for a registration published during revocation. Existing
+pulls wait within their original deadline. Commit discards the queues. Failure restores
+access and wakes workers and pulls. An in-flight send may finish. Targets of an expired key get nothing and
 are dropped with it. The validation GET runs without a lock, and slots, scope and key are
 checked again when the target is added. An event goes to a target if it passes the
 relay's account rule, the key's scope and the target's filter; that is asked again before

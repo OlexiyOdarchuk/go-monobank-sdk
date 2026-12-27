@@ -339,6 +339,10 @@
 // minute, and the whole relay 16 in progress; past that the answer is 429
 // RATE_LIMITED, which does not count as a failed credential.
 //
+// While a target removal or key revocation is being saved, matching
+// events still enter its bounded queues. No new send starts until the
+// write fails. A successful write discards those queues. See [Relay.RevokeKey].
+//
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and
 // owner, and listed as paused, so that its owner can delete it. To unpause

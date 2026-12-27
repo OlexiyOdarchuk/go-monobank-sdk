@@ -550,7 +550,9 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], [webhook.ErrShuttingDown]
 // once Shutdown was called, or the error of the state file; then the key
-// works again, with its targets, as the file still has it.
+// works again, with its targets, as the file still has it. During
+// the write, matching events queue under the usual limits. A failed
+// write releases them. Deliveries already sending may finish.
 func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	a := r.api
 	if a == nil {
@@ -571,12 +573,34 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	expired := k.expired(time.Now())
 	delete(a.keys, id)
 	a.revoked[id] = k
+	for _, g := range a.targets {
+		if g.owner == id {
+			g.target.hold()
+		}
+	}
 	a.mu.Unlock()
 
 	if err := a.lockChanges(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	defer a.unlockChanges()
+	// A successful save (including another writer's) has already
+	// forgotten this key. Otherwise restore it even if the store panics.
+	defer func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.revoked[id] != k {
+			return
+		}
+		delete(a.revoked, id)
+		a.keys[id] = k
+		for _, g := range a.targets {
+			if g.owner == id {
+				g.target.release()
+			}
+		}
+		a.mail.resume(id)
+	}()
 	a.mu.Lock()
 	a.dropExpired(time.Now())
 	unsaved := a.revoked[id] != nil // else another change's write saved it
@@ -587,11 +611,6 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 			err = a.save(nil, a.targets)
 		}
 		if err != nil {
-			a.mu.Lock()
-			delete(a.revoked, id)
-			a.keys[id] = k
-			a.mu.Unlock()
-
 			return err
 		}
 	}

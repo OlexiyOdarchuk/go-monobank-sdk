@@ -156,6 +156,16 @@ func (m *mailboxes) keys() []string {
 	return slices.Sorted(maps.Keys(m.boxes))
 }
 
+// resume wakes an existing pull after a failed revocation, even if it
+// already consumed the notification for the new event.
+func (m *mailboxes) resume(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if b := m.boxes[id]; b != nil {
+		b.signal()
+	}
+}
+
 // add puts f in b under the next number. m.mu is held.
 func (m *mailboxes) add(b *mailbox, f *forward) {
 	b.last++
