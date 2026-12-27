@@ -818,6 +818,11 @@ What is covered:
 
 What the mask does not do:
 
+- Check a response pointer for nil before passing it to slog. A typed nil
+  pointer with a value-receiver `LogValue` can produce a panic stack in
+  the log. On error, log just the error or pass `fmt.Sprint(response)` for
+  the text `<nil>`. Log non-nil responses directly for structured fields.
+
 - `json.Marshal` of a DTO is not masked: JSON is the wire format. So
   `slog.NewJSONHandler` masks a value passed to slog directly, but not a
   DTO in a struct of your own, a slice or a map, such as the slice a

@@ -7,6 +7,11 @@
 // sentinel errors keyed by HTTP status ([ErrUnauthorized],
 // [ErrForbidden], [ErrNotFound], [ErrTooManyRequests]).
 //
+// Logging: check for nil before passing a response pointer to slog.
+// Calling a value receiver on a typed nil pointer makes slog log a
+// panic diagnostic. Use fmt.Sprint(response) for a short "<nil>" or
+// log the error alone. Pass non-nil values directly for structured logs.
+//
 // Throttling: [NewLimiter] is a simple token bucket; [NewKeyedLimiter]
 // gives per-key buckets for limits known to be per key, with optional
 // TTL eviction; [WithLimiterKey] propagates the key through

@@ -1,13 +1,32 @@
 package redact_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook/relay"
 )
 
 // maskedPackages are the packages whose types hold secrets or personal
@@ -175,4 +194,55 @@ func isOpaque(st *ast.StructType) bool {
 	}
 
 	return true
+}
+
+// Value receivers protect values and pointers. A nil pointer cannot
+// enter a value receiver, so pass its fmt representation to slog.
+func TestNilMaskBoundary(t *testing.T) {
+	cases := map[string]slog.LogValuer{
+		"auth":           (*auth.Personal)(nil),
+		"bank":           (*bank.ClientInfo)(nil),
+		"personal":       (*personal.PaymentReceiver)(nil),
+		"business":       (*business.WebhookHandlerOptions)(nil),
+		"acquiring":      (*acquiring.CreateInvoiceResponse)(nil),
+		"openbanking":    (*openbanking.ConsentLinks)(nil),
+		"installment":    (*installment.ClientInfo)(nil),
+		"corporate":      (*corporate.AuthOptions)(nil),
+		"jar":            (*jar.Info)(nil),
+		"webhook":        (*webhook.RelayDelivery)(nil),
+		"webhook/relay":  (*relay.Target)(nil),
+		"monobanktest":   (*monobanktest.BusinessWebhookSigner)(nil),
+		"internal/undoc": (*undoc.SeenParts)(nil),
+		"undocumented":   (*undocumented.Report)(nil),
+	}
+	for _, pkg := range maskedPackages {
+		t.Run(pkg, func(t *testing.T) {
+			v := cases[pkg]
+			if v == nil {
+				t.Fatal("missing typed nil sample")
+			}
+			for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%f"} {
+				if got := fmt.Sprintf(verb, v); got != "<nil>" {
+					t.Errorf("%s: %q", verb, got)
+				}
+			}
+			var out bytes.Buffer
+			opts := &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+				if a.Key != "value" {
+					return slog.Attr{}
+				}
+				return a
+			}}
+			slog.New(slog.NewTextHandler(&out, opts)).Info("", "value", fmt.Sprint(v))
+			if out.String() != "value=<nil>\n" {
+				t.Errorf("text: %q", out.String())
+			}
+			out.Reset()
+			slog.New(slog.NewJSONHandler(&out, opts)).Info("", "value", fmt.Sprint(v))
+			var got map[string]string
+			if json.Unmarshal(out.Bytes(), &got) != nil || got["value"] != "<nil>" {
+				t.Errorf("JSON: %q", out.String())
+			}
+		})
+	}
 }
