@@ -47,3 +47,67 @@ func TestTransactionsRange_pacingCountsFromLastAttempt(t *testing.T) {
 		assert.Equal(t, monobank.DefaultStatementPacing, at[2].Sub(at[1]))
 	})
 }
+
+func TestPersonalLimiterKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		plain, perAccount, explicit bool
+		first, second               time.Duration
+	}{
+		{"per token", false, false, false, 0, time.Minute},
+		{"per account", false, true, false, 0, 0},
+		{"explicit key", false, true, true, time.Minute, time.Minute},
+		{"plain limiter", true, false, false, time.Minute, time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				if tc.perAccount {
+					ctx = WithStatementLimitPerAccount(ctx)
+				}
+				if tc.explicit {
+					ctx = monobank.WithLimiterKey(ctx, "customer")
+				}
+				var limiter monobank.RateLimiter = monobank.NewKeyedLimiter(time.Minute, 1, 0)
+				if tc.plain {
+					limiter = monobank.NewLimiter(time.Minute, 1)
+				}
+				c := New("test", monobank.WithRateLimiter(limiter), monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+					body := "[]"
+					if r.URL.Path == "/personal/client-info" {
+						body = "{}"
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+				})))
+				_, err := c.ClientInfo(ctx)
+				require.NoError(t, err)
+				for i, id := range []string{"a", "b", "b"} {
+					start := time.Now()
+					_, err = c.Transactions(ctx, id, start, time.Time{})
+					require.NoError(t, err)
+					assert.Equal(t, []time.Duration{tc.first, tc.second, time.Minute}[i], time.Since(start))
+				}
+			})
+		})
+	}
+}
+
+// Disable range pacing to isolate the limiter on each attempt and page.
+func TestStatementPagesAndRetriesUseSameBucket(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var attempts []time.Time
+		doer := doerFunc(func(r *http.Request) (*http.Response, error) {
+			attempts = append(attempts, time.Now())
+			status := http.StatusOK
+			if len(attempts) == 1 {
+				status = http.StatusServiceUnavailable
+			}
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("[]")), Request: r}, nil
+		})
+		c := New("test", monobank.WithStatementPacing(0), monobank.WithRateLimiter(monobank.NewKeyedLimiter(time.Minute, 1, 0)), monobank.WithHTTPDoer(doer))
+		end := time.Now()
+		_, err := c.TransactionsRange(t.Context(), "account", end.Add(-40*24*time.Hour), end)
+		require.NoError(t, err)
+		require.Equal(t, []time.Time{end, end.Add(time.Minute), end.Add(2 * time.Minute)}, attempts)
+	})
+}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 )
 
 // RateLimiter throttles outbound requests. Implementations must be safe
@@ -100,7 +102,10 @@ type limiterKeyType struct{}
 // WithLimiterKey returns a copy of ctx carrying key, which
 // [KeyedLimiter] uses to pick the matching per-key bucket. If the
 // key is absent from the context, KeyedLimiter treats the request as
-// "" (the shared default bucket).
+// the route default. Personal statements share one key per limiter
+// unless [personal.WithStatementLimitPerAccount] is used. Personal
+// payments use one key per route. Other calls share the empty key.
+// An explicit key, including "", overrides these defaults.
 //
 //	ctx = monobank.WithLimiterKey(ctx, accountID)
 //	cli.Transactions(ctx, accountID, from, to)
@@ -109,9 +114,12 @@ func WithLimiterKey(ctx context.Context, key string) context.Context {
 }
 
 // limiterKeyFrom returns the key threaded through by [WithLimiterKey]
-// or "".
+// or the default chosen by the route.
 func limiterKeyFrom(ctx context.Context) string {
-	v, _ := ctx.Value(limiterKeyType{}).(string)
+	v, ok := ctx.Value(limiterKeyType{}).(string)
+	if !ok {
+		return limitkey.From(ctx)
+	}
 	return v
 }
 

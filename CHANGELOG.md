@@ -9,6 +9,8 @@
 
 ### Added
 
+- `personal.WithStatementLimitPerAccount(ctx)` розділяє ліміт виписок за рахунками (#453).
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -401,6 +403,9 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- З `monobank.KeyedLimiter` виписки персонального API мають окремий спільний ліміт,
+  а кожен маршрут платежів — власний. Явний `WithLimiterKey` має пріоритет (#453).
 
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,

@@ -13,6 +13,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -446,5 +447,5 @@ func (c *Client) postPayment(ctx context.Context, path string, in, out any) erro
 	if err != nil {
 		return fmt.Errorf("create payment request: %w", err)
 	}
-	return c.c.Do(req, out, http.StatusOK)
+	return c.c.Do(req.WithContext(limitkey.With(ctx, path)), out, http.StatusOK)
 }
