@@ -944,6 +944,8 @@ Other useful sentinel errors:
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
+A whitespace-only `Consent-ID` gives `openbanking.ErrMissingConsentID`. The invoice date on a guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives `installment.ErrInvalidInvoice`.
+
 ### `bank` — public endpoints
 
 - `Rates(ctx)` — current bank rates.

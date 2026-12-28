@@ -45,7 +45,9 @@ type PaymentLinks struct {
 }
 
 // CreatePaymentResponse is the body of a successful
-// [Client.CreatePayment].
+// [Client.CreatePayment]. The bank assigns PaymentID. Calls using it in
+// a path send the ID as given after the [ErrEmptyID] checks and leave the
+// max70Text limit of 70 characters to the bank.
 type CreatePaymentResponse struct {
 	TransactionStatus TransactionStatus `json:"transactionStatus"`
 	PaymentID         string            `json:"paymentId"`
@@ -170,6 +172,7 @@ func (c *Client) CreatePayment(
 }
 
 // Payment reads back a payment: its status, amount and both parties.
+// See [CreatePaymentResponse] for the length of paymentID.
 func (c *Client) Payment(ctx context.Context, product PaymentProduct, paymentID string) (*Payment, error) {
 	uri, err := paymentPath(product, paymentID, "")
 	if err != nil {

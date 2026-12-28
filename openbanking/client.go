@@ -167,7 +167,7 @@ var (
 	// when it is nil.
 	ErrNilRequest = errors.New("openbanking: request body is nil")
 	// ErrMissingConsentID is returned when [AccountOptions.ConsentID]
-	// is empty — the Consent-ID header is mandatory on every
+	// is empty or only whitespace. The Consent-ID header is mandatory on every
 	// account-information call.
 	ErrMissingConsentID = errors.New("openbanking: Consent-ID is required")
 	// ErrMissingPSUIPAddress is returned when
