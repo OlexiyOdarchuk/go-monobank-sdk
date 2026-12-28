@@ -402,9 +402,6 @@
 
 ### Changed
 
-- За даними підтримки банку від 24.12.2026 уточнено опис доставки вебхуків (#508).
-  Для corp-api це п’ять спроб з інтервалом чотири хвилини.
-
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
@@ -838,6 +835,9 @@
   сховища (помилка `Has` у `DedupContext` чи `Claim` у `DedupClaim`) дає 503, бо він
   тимчасовий; невідомий стан із `Claim` дає 500. У `business` і для `Record` у
   `webhook/relay` те саме, див. наступний пункт.
+
+- За даними підтримки банку від 24.12.2026 уточнено опис доставки вебхуків (#508).
+  Для corp-api це п’ять спроб з інтервалом чотири хвилини.
 
 - **`business.WebhookHandler` і `webhook/relay`: збій сховища дає 503, а не 500 (#391).**
   Помилка `Has` у `DedupContext` чи `Claim` у `DedupClaim` обробника платіжних вебхуків
