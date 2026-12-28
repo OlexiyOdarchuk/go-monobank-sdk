@@ -55,6 +55,11 @@ func TestClassifyCharge(t *testing.T) {
 
 func TestSubscriptionHealth_decisions(t *testing.T) {
 	assert.True(t, acquiring.HealthChargeFailed.GraceEligible())
+	assert.False(t, acquiring.HealthUnknown.GraceEligible())
+	assert.False(t, acquiring.HealthCancelled.GraceEligible())
+	assert.False(t, acquiring.HealthWalletDead.GraceEligible())
+	assert.False(t, acquiring.HealthUnknown.Terminal())
+	assert.False(t, acquiring.HealthActive.Terminal())
 	assert.False(t, acquiring.HealthActive.GraceEligible())
 
 	assert.True(t, acquiring.HealthCancelled.Terminal())
