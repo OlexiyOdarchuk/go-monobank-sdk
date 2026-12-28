@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,12 +75,14 @@ func idCalls() []idCall {
 func TestPathIDs_blank(t *testing.T) {
 	for _, tc := range idCalls() {
 		t.Run(tc.name, func(t *testing.T) {
-			cli, got := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+			cli, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("unexpected request for a refused identifier: %s", r.Method)
+				w.WriteHeader(http.StatusBadRequest)
+			})
 			for _, id := range append(blanks(), ".", "..") {
 				err := tc.call(t.Context(), cli, id)
 				require.ErrorIs(t, err, ErrEmptyID, "%q", id)
 				require.EqualError(t, err, "openbanking: empty identifier")
-				require.Empty(t, got.Method, "nothing may be sent for %q", id)
 			}
 		})
 	}
@@ -95,11 +98,16 @@ func TestPathIDs_sent(t *testing.T) {
 			if tc.status == http.StatusNoContent {
 				body = ""
 			}
-			cli, got := newTestClient(t, jsonHandler(tc.status, body))
+			var path atomic.Value
+			reply := jsonHandler(tc.status, body)
+			cli, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				path.Store(r.URL.Path)
+				reply(w, r)
+			})
 			for _, id := range ids {
 				require.NoError(t, tc.call(t.Context(), cli, id), "%q", id)
 				before, after, _ := strings.Cut(tc.path, "ID")
-				assert.Equal(t, before+id+after, got.Path)
+				assert.Equal(t, before+id+after, path.Swap(""))
 			}
 		})
 	}
