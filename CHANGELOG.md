@@ -402,6 +402,8 @@
 
 ### Changed
 
+- **Увага.** `bank.DrainWindow` повертає `ErrInvalidTimeRange` для `to < from` замість порожнього успішного результату. Запитів немає (#392).
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email

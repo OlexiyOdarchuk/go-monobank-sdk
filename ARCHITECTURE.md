@@ -192,7 +192,9 @@ Statements have no cursor. The range helpers of `personal` and `corporate` share
 and never sends a request with `from` equal to `to`, which the bank answers with 400. It
 walks the windows from `to` backwards, so the whole range comes newest first, the same
 order as in monobank-rs, and a caller can go on after a failure from the last row it got.
-A `to` before `from` is `bank.ErrInvalidTimeRange`, without a request. A `to` more than an
+Both the range helpers and `bank.DrainWindow` return `bank.ErrInvalidTimeRange` without
+a request when `to` precedes `from`. A later HTTP 400 remains an error alongside the rows
+already delivered. The SDK cannot infer the end of history from a range error. A `to` more than an
 hour past the client's clock is cut to that hour, because the walk starts there and the
 bank refuses a window that starts in the future. Each
 window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in
