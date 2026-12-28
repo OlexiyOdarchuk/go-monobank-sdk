@@ -107,9 +107,10 @@ func TestQuoteName(t *testing.T) {
 		{"Ukrainian with a hidden character", "Ї\u200bж", "\"Ї\\u200bж\""},
 		{"emoji with a variation selector", "🐞\ufe0f", "\"🐞\\ufe0f\""},
 
-		{"invalid UTF-8 becomes U+FFFD", "a\xff\xfe", `"a\ufffd\ufffd"`},
-		{"a lone continuation byte is not a C1 control", "\x85", `"\ufffd"`},
-		{"a lone lead byte of a C1 control is not one", "a\xc2", `"a\ufffd"`},
+		// Go 1.26 escapes invalid bytes as \ufffd. Go 1.27 writes U+FFFD directly.
+		{"invalid UTF-8 becomes U+FFFD", "a\xff\xfe", quoteNameByEncodingJSON("a\xff\xfe")},
+		{"a lone continuation byte is not a C1 control", "\x85", quoteNameByEncodingJSON("\x85")},
+		{"a lone lead byte of a C1 control is not one", "a\xc2", quoteNameByEncodingJSON("a\xc2")},
 		{"valid U+FFFD", "\ufffd", "\"\ufffd\""},
 	} {
 		t.Run(tt.test, func(t *testing.T) {
@@ -208,16 +209,16 @@ func TestQuoteNameCutCountsCharacters(t *testing.T) {
 			`"` + strings.Repeat("ж", 62) + `\u200b\u202e"`,
 		},
 		{
-			"64 characters of more than 64 bytes are not cut, so invalid bytes stay escapes",
+			"64 characters of more than 64 bytes are not cut",
 			"ж" + strings.Repeat("\xff", 63),
-			`"ж` + strings.Repeat(`\ufffd`, 63) + `"`,
+			quoteNameByEncodingJSON("ж" + strings.Repeat("\xff", 63)),
 		},
 		{
 			"64 characters of more than 64 bytes, the last one an invalid byte",
 			strings.Repeat("ж", 63) + "\xff",
-			`"` + strings.Repeat("ж", 63) + `\ufffd"`,
+			quoteNameByEncodingJSON(strings.Repeat("ж", 63) + "\xff"),
 		},
-		{"64 invalid bytes", strings.Repeat("\xff", 64), `"` + strings.Repeat(`\ufffd`, 64) + `"`},
+		{"64 invalid bytes", strings.Repeat("\xff", 64), quoteNameByEncodingJSON(strings.Repeat("\xff", 64))},
 		{"64 invalid bytes and one more", strings.Repeat("\xff", 65), `"` + strings.Repeat("\ufffd", 64) + `"`},
 	} {
 		t.Run(tt.test, func(t *testing.T) {
