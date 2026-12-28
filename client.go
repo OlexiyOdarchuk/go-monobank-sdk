@@ -520,6 +520,9 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		return ErrInvalidURL
 	}
 	if err := checkRequestHeaders(req.Header); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return err
 	}
 	if req.Header == nil {

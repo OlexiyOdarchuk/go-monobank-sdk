@@ -1,7 +1,9 @@
 package monobank
 
 import (
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
@@ -61,4 +63,23 @@ func TestValidHeaderBytes(t *testing.T) {
 	req.Header.Set("X-!#$%&'*+-.^_`|~09", "a\tЇ")
 	require.NoError(t, New(WithBaseURL(srv.URL)).Do(req, nil))
 	require.Len(t, *got, 1)
+}
+
+type trackedRequestBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *trackedRequestBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+func TestInvalidRequestHeaderClosesBody(t *testing.T) {
+	body := &trackedRequestBody{Reader: strings.NewReader("payload")}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/x", body)
+	require.NoError(t, err)
+	req.Header.Set("User-Agent", "MARK\n")
+	require.ErrorIs(t, New().Do(req, nil), ErrInvalidUserAgent)
+	assert.True(t, body.closed)
 }
