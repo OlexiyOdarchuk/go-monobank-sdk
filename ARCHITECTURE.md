@@ -503,6 +503,10 @@ how long it repeats. Events are serialized by payment id, not by key, so `PENDIN
 and `Release` are as described below for `webhook`: when the bank hangs up after 15 s, the
 function still finishes and is recorded.
 
+`laravelmonobank` mounts the optional corp-api payment
+receiver as a bare POST route. The business handler checks the Bearer token and HMAC.
+The application supplies the token source and serves the token endpoint separately.
+
 `business.TokenHandler` is that token endpoint. It holds only an immutable copy of the
 `Login` and `TokenSecret` pairs, behind a function value as above: no store, lock or
 goroutine. A token is HMAC-SHA256 with `TokenSecret` as the key over the label

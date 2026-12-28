@@ -70,6 +70,12 @@
 // [PersonalWebhookRoute] and [AcquiringWebhookRoute] build the whole address
 // with urls.Route and the secret.
 //
+// A non-nil Config.BusinessWebhook mounts POST /webhooks/monobank/business
+// or Config.BusinessWebhookPath. Supply SigningSecrets, Tokens, OnEvent
+// and OnUnparsed. The business handler checks the Bearer token and HMAC.
+// Use urls.Route with [BusinessWebhookRoute] or [Monobank.BusinessWebhookPath]
+// for the path alone. The application serves the token endpoint separately.
+//
 // Setting InstallmentCallback.OnEvent mounts POST
 // /webhooks/monobank/installment, handled by installment.CallbackHandler;
 // give its address as an order's result_callback. It has no path secret: a

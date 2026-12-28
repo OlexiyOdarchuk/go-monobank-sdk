@@ -9,6 +9,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 	"go.laravel.com/config"
@@ -109,6 +110,16 @@ type Config struct {
 	// When no deduper is set, an in-memory one is used, unless NoDedup is
 	// set.
 	AcquiringWebhook acquiring.WebhookHandlerOptions
+
+	// BusinessWebhook mounts the corp-api payment receiver when non-nil.
+	// Supply SigningSecrets, Tokens, OnEvent and OnUnparsed. The application
+	// serves the token endpoint separately. BusinessToken is not needed.
+	BusinessWebhook *business.WebhookHandlerOptions
+
+	// BusinessWebhookPath overrides /webhooks/monobank/business. Use a
+	// public absolute path with segments of letters (ASCII), digits, -
+	// or _. Route parameters and secrets do not belong here.
+	BusinessWebhookPath string
 
 	// InstallmentCallback configures the handler of Покупка частинами
 	// callbacks (installment.NewCallbackHandler). Setting OnEvent mounts

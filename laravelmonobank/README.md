@@ -71,6 +71,7 @@ func Balance(r *web.Request) *web.Response {
 |---|---|---|---|
 | `GET`, `POST /webhooks/monobank/personal/<секрет>` | `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` | `webhook.Handler` | `monobank.webhooks.personal` |
 | `POST /webhooks/monobank/acquiring/<секрет>` | `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET` | `acquiring.WebhookHandler` | `monobank.webhooks.acquiring` |
+| `POST /webhooks/monobank/business` | немає | `business.WebhookHandler` | `monobank.webhooks.business` |
 | `POST /webhooks/monobank/installment` | немає | `installment.CallbackHandler` | `monobank.webhooks.installment` |
 
 ```go
@@ -113,6 +114,32 @@ err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
 
 Повну адресу з хостом дає й `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute,
 secret)`.
+
+Для платежів corp-api задайте `cfg.BusinessWebhook`. Застосунок окремо
+обслуговує адресу видачі токенів. У прикладі `tokenHandler` створено через
+`business.NewTokenHandler`. `signingSecret` той самий, що й у `SaveWebhook`.
+
+```go
+laravelmonobank.New(func(cfg *laravelmonobank.Config) {
+    cfg.BusinessWebhook = &business.WebhookHandlerOptions{
+        SigningSecrets: []string{signingSecret},
+        Tokens:         tokenHandler.Tokens,
+        OnEvent:        savePayment,
+        OnUnparsed:     saveUnparsed,
+        OnError:        reportError,
+    }
+})
+```
+
+`Tokens` повертає всі ще чинні токени. Збережіть подію в `OnEvent`, а підписане
+тіло, яке не вдалося розібрати, у `OnUnparsed` перед поверненням `nil`.
+За помилки сховища токенів банк отримує 503. Причину отримує лише необов’язковий
+`OnError`. Не записуйте її в лог без маскування.
+
+Обробник перевіряє Bearer-токен і підпис HMAC. Секрету в адресі немає.
+`cfg.BusinessWebhookPath` дозволяє змінити шлях, наприклад на `/payments/incoming`.
+Адресу дає `urls.Route(ctx, laravelmonobank.BusinessWebhookRoute)`, сам шлях —
+`laravelmonobank.From(ctx).BusinessWebhookPath()`.
 
 Callback Покупки частинами монтується, коли задано `cfg.InstallmentCallback.OnEvent`;
 адресу маршруту передайте в `result_callback` замовлення (її дає

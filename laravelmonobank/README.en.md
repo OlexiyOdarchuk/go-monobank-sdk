@@ -37,6 +37,7 @@ API middleware), handled by the SDK's handler:
 |---|---|---|---|
 | `GET`, `POST /webhooks/monobank/personal/<secret>` | `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` | `webhook.Handler` | `monobank.webhooks.personal` |
 | `POST /webhooks/monobank/acquiring/<secret>` | `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET` | `acquiring.WebhookHandler` | `monobank.webhooks.acquiring` |
+| `POST /webhooks/monobank/business` | none | `business.WebhookHandler` | `monobank.webhooks.business` |
 | `POST /webhooks/monobank/installment` | none | `installment.CallbackHandler` | `monobank.webhooks.installment` |
 
 A valid signature says an event comes from monobank, not that it is meant for you, so
@@ -73,6 +74,31 @@ err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
 
 `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute, secret)` builds the whole address
 with the host.
+
+Set `cfg.BusinessWebhook` for corp-api payments. The application serves the token
+endpoint separately. Here `tokenHandler` comes from `business.NewTokenHandler`
+and `signingSecret` is the same secret you supplied to `SaveWebhook`.
+
+```go
+laravelmonobank.New(func(cfg *laravelmonobank.Config) {
+    cfg.BusinessWebhook = &business.WebhookHandlerOptions{
+        SigningSecrets: []string{signingSecret},
+        Tokens:         tokenHandler.Tokens,
+        OnEvent:        savePayment,
+        OnUnparsed:     saveUnparsed,
+        OnError:        reportError,
+    }
+})
+```
+
+`Tokens` returns all unexpired tokens. Store the event in `OnEvent` or the unreadable
+signed body in `OnUnparsed` before returning `nil`. A token store failure returns 503
+to the bank. Only the optional `OnError` receives the cause. Mask it before logging.
+
+The handler checks the Bearer token and HMAC signature. The path carries no secret.
+Override it with `cfg.BusinessWebhookPath`, for example `/payments/incoming`.
+Use `urls.Route(ctx, laravelmonobank.BusinessWebhookRoute)` for the full address
+or `laravelmonobank.From(ctx).BusinessWebhookPath()` for the path alone.
 
 The installment callback route is mounted when `cfg.InstallmentCallback.OnEvent` is set;
 give its address as an order's `result_callback`

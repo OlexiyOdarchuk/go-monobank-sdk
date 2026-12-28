@@ -9,6 +9,10 @@
 
 ### Added
 
+- `laravelmonobank` приймає платіжні вебхуки corp-api через `Config.BusinessWebhook`.
+  Шлях задає `Config.BusinessWebhookPath`, за замовчуванням `POST /webhooks/monobank/business`.
+  Додано `BusinessWebhookRoute` і `Monobank.BusinessWebhookPath()`.
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
