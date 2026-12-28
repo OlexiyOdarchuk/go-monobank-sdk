@@ -171,10 +171,10 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 //   - any other error, a timeout or a 5xx included: the outcome is
 //     unknown. Do not resend automatically; a refund that is under way
 //     may not be listed yet. Wait, call [Client.InvoiceStatus] again,
-//     and read the Status of the CancelList entry with your ExtRef:
-//     processing or success means it is happening or done, failure
-//     means it is safe to send again, and no entry means the outcome is
-//     still unknown.
+//     and check every CancelList entry with your ExtRef. A processing
+//     or successful entry rules out another attempt. A failure may
+//     belong to an earlier attempt. Retry only after confirming that
+//     every attempt failed. A missing entry leaves the outcome unknown.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
 func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelResponse, error) {

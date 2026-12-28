@@ -94,35 +94,6 @@ func ExampleClient_FinalizeInvoicePartial() {
 	fmt.Println(out.Status)
 }
 
-func ExampleClient_CancelInvoicePartial() {
-	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
-
-	// Read these IDs from the original refund record. Every attempt
-	// uses the same refund ID, even if CancelList has grown.
-	const invoiceID, refundID = "p2_4Lq8sXv2mT", "refund-order-42-1"
-	ctx := context.Background()
-	out, err := cli.CancelInvoicePartial(ctx, &acquiring.PartialCancelRequest{
-		InvoiceID: invoiceID, ExtRef: refundID, Amount: 1_500,
-	})
-	if err != nil {
-		// After a lost answer, reconcile before considering a retry.
-		invoice, checkErr := cli.InvoiceStatus(ctx, invoiceID)
-		if checkErr != nil {
-			log.Print("refund status unavailable")
-			return
-		}
-		for _, op := range invoice.CancelList {
-			if op.ExtRef == refundID {
-				fmt.Println(op.Status)
-				return
-			}
-		}
-		log.Print("refund outcome unknown, check again later")
-		return
-	}
-	fmt.Println(out.Status)
-}
-
 func ExampleClient_Statement() {
 	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
