@@ -2,6 +2,7 @@ package bodyread
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -91,4 +92,21 @@ func TestOversizeBehindMiddleware(t *testing.T) {
 	require.NoError(t, err)
 	resp.Body.Close()
 	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+}
+
+func TestServerReadTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		server   time.Duration
+		override bool
+	}{
+		{time.Second, false}, {10 * time.Second, false}, {time.Minute, true}, {0, true},
+	} {
+		req := httptest.NewRequest("POST", "/", strings.NewReader("ok"))
+		ctx := context.WithValue(req.Context(), http.ServerContextKey, &http.Server{ReadTimeout: tc.server})
+		w := &writer{ResponseRecorder: httptest.NewRecorder()}
+		b, err := Read(w, req.WithContext(ctx), 64, 0)
+		require.NoError(t, err)
+		require.Equal(t, "ok", string(b))
+		require.Equal(t, tc.override, len(w.deadlines) > 0, "server timeout %v", tc.server)
+	}
 }

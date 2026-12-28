@@ -15,7 +15,10 @@ func Read(w http.ResponseWriter, r *http.Request, maxBytes int64, timeout time.D
 	if timeout == 0 {
 		timeout = 10 * time.Second
 	}
-	if timeout > 0 {
+	// SetReadDeadline replaces the server deadline. Preserve a shorter
+	// or equal server timeout, which may already include header read time.
+	srv, _ := r.Context().Value(http.ServerContextKey).(*http.Server)
+	if timeout > 0 && (srv == nil || srv.ReadTimeout <= 0 || srv.ReadTimeout > timeout) {
 		ctl := http.NewResponseController(w)
 		if err := ctl.SetReadDeadline(time.Now().Add(timeout)); err == nil {
 			// The server may already be waiting for another request. Leaving
