@@ -9,10 +9,6 @@
 
 ### Added
 
-- У `acquiring` дати підписок, скасування POS та ключів MonoPay можна читати як
-  `time.Time` (#426). Методи мають суфікс `Time`, а для полів `CreateTime` і `ModifyTime`
-  — `Parsed`. Порожній або некоректний рядок дає помилку.
-
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -158,6 +154,10 @@
   або звірити до оновлення: після нього повтор із тим самим ключем відхиляється локально, а
   новий ключ означає нову операцію (захист від дубліката банк обіцяє лише для запиту з тим
   самим ключем).
+
+- У `acquiring` дати підписок, скасування POS та ключів MonoPay можна читати як
+  `time.Time` (#426). Методи мають суфікс `Time`, а для полів `CreateTime` і `ModifyTime`
+  — `Parsed`. Порожній або некоректний рядок дає помилку.
 
 - **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
   приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
