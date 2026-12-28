@@ -585,6 +585,11 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
 // → видали товар → cli.ConfirmOrder(ctx, order.OrderID)
 ```
 
+Якщо `Program.Type` порожній, `CreateOrder` надсилає `"type":"payment_installments"`.
+Непорожнє значення передає без змін. Саму структуру запиту метод не змінює.
+За специфікацією поле не використовується, але публічна пісочниця відхиляла
+замовлення без нього.
+
 Підпис тіла рахується автоматично (HMAC-SHA256 з вашим store-secret).
 Для вхідного callback від банку — `cli.VerifyCallback(body, signatureHeader)`.
 Невалідна довжина підпису → `ErrCallbackBadLength`; невалідний MAC →

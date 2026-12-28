@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 )
 
 // CreateOrder creates an installment order. It returns order_id; the
@@ -50,8 +51,10 @@ import (
 //   - FinancialCompanyMerchantInfo.EDRPOUCode: only digits,
 //     [ErrInvalidEDRPOUCode].
 //
-// Lengths are in characters, not bytes. An empty optional field is left
-// out of the request and not checked.
+// Lengths are in characters, not bytes. Empty optional fields are omitted
+// except for [Program.Type]. CreateOrder sends "payment_installments" for
+// an empty Type and preserves any other value. The caller's request
+// is unchanged.
 //
 // The SDK's own rules, which the spec does not state, refuse values that
 // cannot be right: a text of whitespace only names nothing, and an order
@@ -71,8 +74,15 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	if err := checkOrder(in); err != nil {
 		return nil, err
 	}
+	body := *in
+	body.AvailablePrograms = slices.Clone(in.AvailablePrograms)
+	for i := range body.AvailablePrograms {
+		if body.AvailablePrograms[i].Type == "" {
+			body.AvailablePrograms[i].Type = "payment_installments"
+		}
+	}
 	var out CreateOrderResponse
-	if err := c.doJSON(ctx, "/api/order/create", in, &out, http.StatusCreated); err != nil {
+	if err := c.doJSON(ctx, "/api/order/create", &body, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
 	if out.OrderID == "" {

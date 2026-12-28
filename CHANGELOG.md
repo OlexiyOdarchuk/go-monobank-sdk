@@ -402,6 +402,11 @@
 
 ### Changed
 
+- **Увага: `installment.CreateOrder` тепер надсилає поле `type` навіть за порожнього
+  `Program.Type` (#520).** У такому разі метод надсилає `"payment_installments"`.
+  Непорожнє значення передає без змін. За специфікацією поле не використовується,
+  але публічна пісочниця відхиляла замовлення без нього.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
