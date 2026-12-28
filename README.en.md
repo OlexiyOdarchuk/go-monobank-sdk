@@ -382,6 +382,11 @@ func main() {
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
+Mount `corporate.NewSignatureCallbackHandler` on a separate path for `CallbackURL`.
+It passes only an untrusted `requestId`. Ignore unknown IDs. For requests you
+created with `SignatureCreate`, confirm the state with `SignatureStatus` before
+acting. Rate-limit repeated checks.
+
 ## Quick start: Business API (legal entities)
 
 ```go

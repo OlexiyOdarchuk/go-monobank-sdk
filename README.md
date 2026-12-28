@@ -381,6 +381,11 @@ func main() {
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
+Для `CallbackURL` змонтуйте `corporate.NewSignatureCallbackHandler` на окремому
+шляху. Він передає лише неперевірений `requestId`. Ігноруйте невідомі ID.
+Для запитів, створених через `SignatureCreate`, підтвердьте стан через
+`SignatureStatus` перед будь-якою дією. Обмежте частоту повторних перевірок.
+
 ## Швидкий старт: Business API (юр. особи)
 
 ```go

@@ -131,7 +131,7 @@ type BankRequestOptions struct {
 	// The spec describes the signature for webhook events: a body with
 	// "type" and "data". It does not say that a monoKEP callback (a body
 	// with "requestId" and "documents") is signed, so the handler is for
-	// webhook events; take a callback on your own endpoint and confirm
+	// webhook events. Use [NewSignatureCallbackHandler] and confirm
 	// the state with [Client.SignatureStatus], looking up only a
 	// requestId that you got from [Client.SignatureCreate] and ignoring
 	// any other value. The signature proves only that the bank sent the
@@ -241,7 +241,7 @@ var (
 // It is not meant for monoKEP callbacks ([SignatureCreateRequest.CallbackURL]):
 // the spec (v261113) does not say that request is signed, and does not
 // say it is unsigned, and the handler answers a request without X-Sign
-// with 401. Take that callback on your own endpoint, treat it as a hint
+// with 401. Use [NewSignatureCallbackHandler], treat the ID as a hint
 // and confirm the state with [Client.SignatureStatus], looking up only
 // a requestId that you got from [Client.SignatureCreate] and ignoring
 // any other value.

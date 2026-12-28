@@ -440,12 +440,15 @@ passes the verified raw body to the caller. With `Accounts` set it reads only
 other bodies and event types added later pass unfiltered. The handler is not meant for a
 monoKEP callback (`SignatureCreateRequest.CallbackURL`): the corporate spec (v261113) does
 not say that request is signed, and does not say it is unsigned, and a request without
-`X-Sign` gets 401. The application takes that callback on its own endpoint, as a hint, and
-confirms the state through `Client.SignatureStatus`, looking up only a `requestId` it got
-from `Client.SignatureCreate`. Unlike the personal handler it requires `X-Key-Id`, as the
+`X-Sign` gets 401. Unlike the personal handler, `BankRequestHandler` requires `X-Key-Id`, as the
 corporate spec does, and accepts only the 64-byte `r||s` signature. Like the personal
 handler it answers an empty `POST` (the bank's test request when the webhook is set) with
 200 without checking it.
+
+`corporate.NewSignatureCallbackHandler` serves the separate monoKEP callback route.
+It reads only a single `requestId` with `internal/eventjson`. The caller treats it as
+an untrusted hint, ignores IDs it did not get from `Client.SignatureCreate` and
+confirms the state with `Client.SignatureStatus` before acting.
 
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
 with the store's secret, so it needs no key cache: it checks the `signature` header with

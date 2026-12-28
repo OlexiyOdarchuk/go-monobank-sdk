@@ -113,8 +113,8 @@ type Signer struct {
 // body shaped like [SignatureStatusResponse]. The spec (v261113) does
 // not say that this request is signed, and does not say it is
 // unsigned. [BankRequestHandler] answers a request without X-Sign with
-// 401 and is not meant for this callback; take it on your own
-// endpoint, treat it as a hint and confirm the state with
+// 401. Use [NewSignatureCallbackHandler] on a separate endpoint.
+// Treat the ID as a hint and confirm the state with
 // [Client.SignatureStatus] before acting on it. Look up only a
 // requestId that you got from [Client.SignatureCreate]; ignore any
 // other value. RedirectURL (optional) is where the client is sent

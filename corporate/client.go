@@ -61,7 +61,7 @@
 //     with [BankRequestHandler]. The spec (v261113) does not say
 //     whether the request to a monoKEP callbackUrl is signed, so
 //     [BankRequestHandler] is not meant for it (it answers 401 without
-//     X-Sign): take that callback on your own endpoint as a hint and
+//     X-Sign): use [NewSignatureCallbackHandler] for the hint and
 //     confirm the state with [Client.SignatureStatus]
 //     ([SignatureCreateRequest.CallbackURL]).
 //

@@ -9,6 +9,10 @@
 
 ### Added
 
+- `corporate.NewSignatureCallbackHandler` приймає сповіщення monoКЕП на окремому
+  маршруті й передає лише неперевірений `requestId`. Для власних запитів
+  підтвердьте стан через `SignatureStatus`. Вимоги `BankRequestHandler` до підпису збережено.
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
