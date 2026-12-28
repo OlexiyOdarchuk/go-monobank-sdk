@@ -2,8 +2,8 @@ package jar
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
@@ -19,11 +19,10 @@ func FuzzParseAPIErrorCode(f *testing.F) {
 	} {
 		f.Add([]byte(s))
 	}
+	f.Add([]byte(`{"errCode":` + strings.Repeat("7", 513) + `}`))
+	f.Add([]byte(`{"errCode":"` + strings.Repeat("ж", 512) + `x"}`))
 	f.Fuzz(func(t *testing.T, body []byte) {
 		e := parseAPIError(200, body)
-		if utf8.RuneCountInString(e.ErrCode) > 512 {
-			t.Fatalf("code of %d characters", utf8.RuneCountInString(e.ErrCode))
-		}
 		code, unreadable := probeErrCode(body)
 		if unreadable && code != "" {
 			t.Fatalf("unreadable errCode with code %q", code)
@@ -36,6 +35,10 @@ func FuzzParseAPIErrorCode(f *testing.F) {
 		}
 		if code != string(want.ErrCode) {
 			t.Fatalf("probe code %q, lenient.Text %q", code, want.ErrCode)
+		}
+		runes := []rune(want.ErrCode)
+		if prefix := string(runes[:min(len(runes), 512)]); e.ErrCode != prefix {
+			t.Fatalf("APIError.ErrCode %q, want %q", e.ErrCode, prefix)
 		}
 	})
 }

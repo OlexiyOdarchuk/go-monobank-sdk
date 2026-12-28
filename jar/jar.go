@@ -481,13 +481,12 @@ func isInsecureBaseURL(u string) bool {
 // status, a 200 that reports an error and a failure of the transport are
 // returned at once.
 //
-// A 200 answer with a non-empty errCode, or with an errCode that is
-// neither a string nor null, or without any of jarId, amount, goal,
-// title, ownerName and currency, is not returned as a jar: the error
-// wraps an [*APIError] with StatusCode 200. With errCode TMR it is
-// [ErrRateLimited], even if the body also has jar fields. An errCode
-// that is not a string has an unknown code, so its [*APIError] has an
-// empty ErrCode and the error is neither [ErrRateLimited] nor
+// A 200 answer without any of jarId, amount, goal,
+// title, ownerName and currency is an error wrapping
+// [*APIError] with StatusCode 200. A non-empty errCode also means failure,
+// even with jar fields present. A number keeps its spelling as text,
+// including zero. TMR means [ErrRateLimited]. A boolean, array or object
+// gives an error with empty ErrCode, neither [ErrRateLimited] nor
 // [ErrNotFound]. A null or empty errCode is no code.
 func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) {
 	if longJarID == "" {
@@ -587,15 +586,14 @@ type shortIDRequest struct {
 // status, a 200 that reports an error and a failure of the transport are
 // returned at once.
 //
-// A 200 answer with a non-empty errCode, or with an errCode that is
-// neither a string nor null, or without any of extJarId, longJarId,
-// jarAmount and jarGoal, is not returned as a jar: the error wraps an
-// [*APIError] with StatusCode 200. With errCode TMR it is
-// [ErrRateLimited], even if the body also has jar fields. An errCode
-// that is not a string has an unknown code, so its [*APIError] has an
-// empty ErrCode and the error is neither [ErrRateLimited] nor
+// A 200 answer without any of extJarId, longJarId,
+// jarAmount and jarGoal is an error wrapping
+// [*APIError] with StatusCode 200. A non-empty errCode also means failure,
+// even with jar fields present. A number keeps its spelling as text,
+// including zero. TMR means [ErrRateLimited]. A boolean, array or object
+// gives an error with empty ErrCode, neither [ErrRateLimited] nor
 // [ErrNotFound]. A null or empty errCode is no code. A clientId
-// with no jar currently comes back that way, with ErrCode "7014", not
+// with no jar currently returns ErrCode "7014", not
 // as [ErrNotFound]: the bank words 7014 as a temporary error ("try
 // again later"), so it cannot be told from a real failure.
 func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, error) {
