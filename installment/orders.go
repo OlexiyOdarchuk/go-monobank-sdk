@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
-	"strings"
 )
 
 // CreateOrder creates an installment order. It returns order_id; the
@@ -19,7 +18,7 @@ import (
 // An [*APIError] with a 4xx status means the bank refused the order.
 // After any other error from the request the outcome is unknown, and
 // the order may exist. That includes a timeout,
-// [ErrIncompleteResponse] (a 201 without an order_id is one) and an
+// [ErrIncompleteResponse] (a 201 with a missing or blank order_id) and an
 // *APIError with a 5xx status, which a gateway can return after the
 // bank has done the work. Repeat the call with the same store_order_id
 // to get the order_id.
@@ -76,7 +75,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	if err := c.doJSON(ctx, "/api/order/create", in, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(out.OrderID) == "" {
+	if isBlank(out.OrderID) {
 		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
 	}
 
@@ -86,7 +85,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 // OrderState returns the order's current state.
 // IN_PROCESS/WAITING_FOR_STORE_CONFIRM is the moment to call
 // [Client.ConfirmOrder] after handing over the goods. All FAIL/*
-// states are terminal. A response without a state is
+// states are terminal. A missing or blank state gives
 // [ErrIncompleteResponse], here and in [Client.ConfirmOrder] and
 // [Client.RejectOrder].
 //
@@ -106,7 +105,7 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(string(out.State)) == "" {
+	if isBlank(string(out.State)) {
 		return nil, fmt.Errorf("%w: no state", ErrIncompleteResponse)
 	}
 
@@ -232,7 +231,7 @@ func hasOrderField(info *OrderShortInfo) bool {
 	for i := range fields.NumField() {
 		f := fields.Field(i)
 		if f.Kind() == reflect.String {
-			if strings.TrimSpace(f.String()) != "" {
+			if !isBlank(f.String()) {
 				return true
 			}
 		} else if !f.IsZero() {

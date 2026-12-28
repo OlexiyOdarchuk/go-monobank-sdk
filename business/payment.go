@@ -101,10 +101,9 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	return &out, nil
 }
 
-// noFieldError reports a 200 whose body lacks the field it names, the one
-// the call is made for, or has only whitespace in it. It has its own type because the text of
-// [monobank.ErrEmptyResponse], which it unwraps to, says that there was no
-// body, and here there may be one.
+// noFieldError reports a missing or blank field in a 200 response.
+// It wraps [monobank.ErrEmptyResponse] but gives its own message
+// because the response may have a body.
 type noFieldError string
 
 func (field noFieldError) Error() string { return "business: the response has no " + string(field) }
@@ -207,7 +206,7 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 // the network failed after PreparePayment and you do not know the id
 // but do know your reference.
 //
-// A 200 without a state is an error, as in [Client.PaymentState]. An
+// A missing or blank state is an error, as in [Client.PaymentState]. An
 // answer without the id is accepted, and PaymentState.ID is then empty.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state-by-external-reference
 func (c *Client) PaymentStateByReference(ctx context.Context, externalReference string) (*PaymentState, error) {

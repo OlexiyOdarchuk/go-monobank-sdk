@@ -252,6 +252,9 @@ func TestOrderDetailsWithAnyFieldAreAccepted(t *testing.T) {
 			TotalSum: installment.NewMoney(2499, 99), Source: installment.SourceMarketplace,
 			CreateTimestamp: "2024-01-16T16:49:51", ReverseList: []installment.Reverse{},
 		},
+		// An optional blank field must survive when another field identifies the response.
+		`{"store_order_id":" ","total_sum":0.01}`: {StoreOrderID: " ", TotalSum: installment.NewMoney(0, 1)},
+
 		`{"total_sum":0.01}`:                {TotalSum: installment.NewMoney(0, 1)},
 		`{"source":"CHECKOUT"}`:             {Source: installment.SourceCheckout},
 		`{"invoice_number":"INV-001234"}`:   {InvoiceNumber: "INV-001234"},
