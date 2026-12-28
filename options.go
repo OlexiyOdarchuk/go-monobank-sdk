@@ -199,6 +199,8 @@ func WithRequestHook(fn func(*http.Request)) Option {
 // WithResponseHook installs a callback invoked after every HTTP
 // response (success and failure). It runs IMMEDIATELY after
 // http.Doer.Do, before parsing and before the expected-status check.
+// It also runs with a nil response when the headers after the request
+// hook cannot be sent.
 // resp may be nil (if err != nil); err may be nil (when everything
 // is fine). Useful for metrics (per-attempt latency, error counts).
 // nil is ignored.

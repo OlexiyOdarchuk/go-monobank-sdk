@@ -477,6 +477,11 @@ func (c Client) StatementPacing() time.Duration {
 // resolution, error mapping) instead of reimplementing it. Pass an
 // *http.Request with a path-only URL: it is appended to the path of the
 // configured base URL (see [WithBaseURL]).
+//
+// An invalid HTTP header name or value is refused before the transport.
+// The error omits the name and value. An invalid User-Agent value
+// matches [ErrInvalidUserAgent]. Headers added during authorization
+// or by a request hook are checked on every attempt too.
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	if req == nil {
 		return c.do(&progress{}, req, v, expectedStatusCodes)
@@ -513,6 +518,12 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	}
 	if c.baseURL == nil {
 		return ErrInvalidURL
+	}
+	if err := checkRequestHeaders(req.Header); err != nil {
+		return err
+	}
+	if req.Header == nil {
+		req.Header = make(http.Header)
 	}
 	if len(expectedStatusCodes) == 0 {
 		expectedStatusCodes = []int{http.StatusOK}
@@ -632,6 +643,29 @@ func readOnly(method string) bool {
 	}
 }
 
+// checkRequestHeaders follows net/http's transport checks. Once the
+// transport has been called a failed write has an uncertain outcome.
+func checkRequestHeaders(headers http.Header) error {
+	for name, values := range headers {
+		// RFC 9110 section 5.1: a field name is a nonempty token.
+		if name == "" || strings.ContainsFunc(name, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+				strings.ContainsRune("!#$%&'*+-.^_`|~", r))
+		}) {
+			return errors.New("monobank: invalid request header name")
+		}
+		for _, value := range values {
+			if strings.ContainsFunc(value, notInHeader) {
+				if strings.EqualFold(name, "User-Agent") {
+					return ErrInvalidUserAgent
+				}
+				return errors.New("monobank: invalid request header value")
+			}
+		}
+	}
+	return nil
+}
+
 // attempt sends req once. route is the request URL without the base
 // URL's path prefix.
 func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
@@ -651,6 +685,16 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 
 	if c.onReq != nil {
 		c.onReq(req)
+	}
+	if err := checkRequestHeaders(req.Header); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		// Complete the hook pair, including tracing spans.
+		if c.onResp != nil {
+			c.onResp(nil, &attemptError{err: err, req: req})
+		}
+		return err
 	}
 	if c.logger != nil {
 		c.logger.Debug("monobank: sending request",
