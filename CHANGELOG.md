@@ -9,8 +9,6 @@
 
 ### Added
 
-- Опція `BodyTimeout` обмежує читання тіла вебхуків, callback, запитів токена та API relay (#521).
-
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -300,6 +298,8 @@
   `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET`), перевіряє змінні на старті й
   відповідає 502 на помилку банку. Кореневий модуль Laravel Go не імпортує й далі
   збирається на Go 1.26.
+- Опція `BodyTimeout` обмежує читання тіла вебхуків, callback, запитів токена та API relay (#521).
+
 - **`installment.NewCallbackHandler`: готовий `http.Handler` для callback-ів Покупки
   частинами (#191).** Обмежує тіло (`DefaultCallbackMaxBodyBytes`, 1 MiB), перевіряє
   заголовок `signature` через `Client.VerifyCallback` на сирому тілі, розбирає callback
@@ -403,9 +403,6 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
-
-- **Увага: типова межа читання тіла запиту становить 10 с (#521).** Після таймауту
-  обробник відповідає 408. Від’ємне значення вимикає власну межу.
 
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
@@ -546,6 +543,9 @@
 
   Порядок перевірок `ReturnOrder`: `nil`, `OrderID`, `StoreReturnID`, `Sum`, `NDS`. Нове
   експортоване ім'я одне: `installment.ErrEmptyStoreReturnID`.
+
+- **Увага: типова межа читання тіла запиту становить 10 с (#521).** Після таймауту
+  обробник відповідає 408. Від’ємне значення вимикає власну межу.
 
 - **Увага: `webhook.NewHandler` відхиляє relay, у якого `MaxPullBytes` менше за `MaxBodyBytes` обробника (#461).**
   Повертається `relay.ErrInvalidAPIOptions`. Без явного `relay.APIOptions.MaxPullBytes`
