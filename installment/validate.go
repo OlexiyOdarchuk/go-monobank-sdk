@@ -288,9 +288,8 @@ func onlyDigits(s string) bool {
 //
 // Deprecated: use [Client.ValidateClient] (v2) for every new
 // integration.
-//
-//monobank:endpoint POST /api/client/validate
 func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*ValidateClientResponse, error) {
+	// monobank:endpoint POST /api/client/validate
 	if err := validatePhone(phone); err != nil {
 		return nil, err
 	}
@@ -318,9 +317,8 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 // bank said so.
 //
 // POST /api/v2/client/validate  (200 → ValidateClientSimpleResponse)
-//
-//monobank:endpoint POST /api/v2/client/validate
 func (c *Client) ValidateClient(ctx context.Context, phone string) (bool, error) {
+	// monobank:endpoint POST /api/v2/client/validate
 	if err := validatePhone(phone); err != nil {
 		return false, err
 	}

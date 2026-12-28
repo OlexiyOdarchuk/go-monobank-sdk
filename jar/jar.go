@@ -485,9 +485,8 @@ func isInsecureBaseURL(u string) bool {
 // that is not a string has an unknown code, so its [*APIError] has an
 // empty ErrCode and the error is neither [ErrRateLimited] nor
 // [ErrNotFound]. A null or empty errCode is no code.
-//
-//monobank:endpoint GET /bank/jar/{longJarId}
 func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) {
+	// monobank:endpoint GET /bank/jar/{longJarId}
 	if longJarID == "" {
 		return nil, ErrEmptyJarID
 	}
@@ -596,9 +595,8 @@ type shortIDRequest struct {
 // with no jar currently comes back that way, with ErrCode "7014", not
 // as [ErrNotFound]: the bank words 7014 as a temporary error ("try
 // again later"), so it cannot be told from a real failure.
-//
-//monobank:endpoint POST /api/handler
 func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, error) {
+	// monobank:endpoint POST /api/handler
 	if clientID == "" {
 		return nil, ErrEmptyClientID
 	}

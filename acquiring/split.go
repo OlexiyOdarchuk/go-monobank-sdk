@@ -55,9 +55,8 @@ type SplitReceiverDetails struct {
 // splitting (submerchants). Only available to merchants whose
 // split scheme has been configured. A client in [ModeTest] refuses the
 // call; see [ErrTestMode].
-//
-//monobank:endpoint GET /api/merchant/split-receiver/list
 func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
+	// monobank:endpoint GET /api/merchant/split-receiver/list
 	if err := c.guardSplit("SplitReceivers"); err != nil {
 		return nil, err
 	}
@@ -79,9 +78,8 @@ func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
 // [ErrTestMode].
 //
 // https://monobank.ua/api-docs/acquiring/methods/split/get--api--merchant--split-receiver--get-by-id
-//
-//monobank:endpoint GET /api/merchant/split-receiver/get-by-id
 func (c *Client) SplitReceiverByID(ctx context.Context, splitReceiverID string) (*SplitReceiverDetails, error) {
+	// monobank:endpoint GET /api/merchant/split-receiver/get-by-id
 	if err := c.guardSplit("SplitReceiverByID"); err != nil {
 		return nil, err
 	}

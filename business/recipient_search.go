@@ -184,9 +184,8 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // validation on upload is stored without it, so searching for that
 // identifier gives RECIPIENT_NOT_FOUND as well.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-registry-recipients
-//
-//monobank:endpoint POST /ext/v2/payments/salary/registries/recipients/search
 func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchSalaryRegistryRecipientRequest) (*SalaryRegistryRecipientSearchResponse, error) {
+	// monobank:endpoint POST /ext/v2/payments/salary/registries/recipients/search
 	if in == nil {
 		return nil, ErrNilRequest
 	}

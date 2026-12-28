@@ -84,9 +84,8 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //	inv, err := cli.PollInvoice(ctx, id, acquiring.PollOptions{
 //	    Interval: time.Second, Timeout: 2 * time.Minute,
 //	})
-//
-//monobank:endpoint GET /api/merchant/invoice/status
 func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOptions) (*InvoiceStatusResponse, error) {
+	// monobank:endpoint GET /api/merchant/invoice/status
 	if invoiceID == "" {
 		return nil, ErrEmptyID
 	}

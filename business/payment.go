@@ -64,10 +64,9 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 //   - UltimateDebit.Name: 3 to 240, when UltimateDebit is set
 //
 // https://corp-api.monobank.ua/docs/#operation/prepare-payment
-//
-//monobank:endpoint POST /ext/v1/payment/prepare
 func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	in *PaymentRequest) (*PaymentPrepared, error) {
+	// monobank:endpoint POST /ext/v1/payment/prepare
 
 	if in == nil {
 		return nil, ErrNilRequest
@@ -187,9 +186,8 @@ func checkLength(field, value string, minLen, maxLen int) error {
 // lists no state for "not known yet". An answer without the id is
 // accepted.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state
-//
-//monobank:endpoint GET /ext/v1/payment/{id}/state
 func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, error) {
+	// monobank:endpoint GET /ext/v1/payment/{id}/state
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payment/"+url.PathEscape(id)+"/state", http.NoBody)
 	if err != nil {
@@ -214,9 +212,8 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 // A 200 without a state is an error, as in [Client.PaymentState]. An
 // answer without the id is accepted, and PaymentState.ID is then empty.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state-by-external-reference
-//
-//monobank:endpoint GET /ext/v1/payment/state
 func (c *Client) PaymentStateByReference(ctx context.Context, externalReference string) (*PaymentState, error) {
+	// monobank:endpoint GET /ext/v1/payment/state
 	q := url.Values{}
 	q.Set("externalReference", externalReference)
 	uri := "/ext/v1/payment/state?" + q.Encode()

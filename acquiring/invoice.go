@@ -75,9 +75,8 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 // takes only PaymentDebit, and WithAppURL is not supported with QrID or
 // for PaymentVerification.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
-//
-//monobank:endpoint POST /api/merchant/invoice/create
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
+	// monobank:endpoint POST /api/merchant/invoice/create
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -118,9 +117,8 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 // an operation" — prefer webhooks, and call this when you suspect you
 // missed one (see also [Client.PollInvoice]).
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--status
-//
-//monobank:endpoint GET /api/merchant/invoice/status
 func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceStatusResponse, error) {
+	// monobank:endpoint GET /api/merchant/invoice/status
 	if invoiceID == "" {
 		return nil, ErrEmptyID
 	}
@@ -178,9 +176,8 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 //     still unknown.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
-//
-//monobank:endpoint POST /api/merchant/invoice/cancel
 func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelResponse, error) {
+	// monobank:endpoint POST /api/merchant/invoice/cancel
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -233,9 +230,8 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 //     [Client.InvoiceStatus] again before deciding.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
-//
-//monobank:endpoint POST /api/merchant/invoice/finalize
 func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*FinalizeResponse, error) {
+	// monobank:endpoint POST /api/merchant/invoice/finalize
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -277,9 +273,8 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 //     to do after a timeout or a 5xx.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
-//
-//monobank:endpoint POST /api/merchant/invoice/cancel
 func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequest) (*CancelResponse, error) {
+	// monobank:endpoint POST /api/merchant/invoice/cancel
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -311,9 +306,8 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 //     what to do after a timeout or a 5xx.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
-//
-//monobank:endpoint POST /api/merchant/invoice/finalize
 func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalizeRequest) (*FinalizeResponse, error) {
+	// monobank:endpoint POST /api/merchant/invoice/finalize
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -400,9 +394,8 @@ func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
 // checkout page stops working. To cancel an ALREADY paid invoice
 // use [Client.CancelInvoice] (refund).
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--remove
-//
-//monobank:endpoint POST /api/merchant/invoice/remove
 func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
+	// monobank:endpoint POST /api/merchant/invoice/remove
 	if invoiceID == "" {
 		return ErrEmptyID
 	}
@@ -427,9 +420,8 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 // from different providers; [FiscalCheck.SplitReceiverID] names the
 // receiver of each check.
 // https://monobank.ua/api-docs/acquiring/extras/prro/get--api--merchant--invoice--fiscal-checks
-//
-//monobank:endpoint GET /api/merchant/invoice/fiscal-checks
 func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCheck, error) {
+	// monobank:endpoint GET /api/merchant/invoice/fiscal-checks
 	if invoiceID == "" {
 		return nil, ErrEmptyID
 	}
@@ -468,9 +460,8 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // tripper, [monobank.WithHTTPDoer]), can send it again. Without an
 // email the call is retried as usual.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--receipt
-//
-//monobank:endpoint GET /api/merchant/invoice/receipt
 func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*ReceiptResponse, error) {
+	// monobank:endpoint GET /api/merchant/invoice/receipt
 	if err := c.guardReceipt(); err != nil {
 		return nil, err
 	}
@@ -513,9 +504,8 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // [Client.CreateInvoice], and then [ErrEmptyRedirectURL], for
 // InitiationKind [InitClient] without a RedirectURL.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
-//
-//monobank:endpoint POST /api/merchant/invoice/payment-direct
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
+	// monobank:endpoint POST /api/merchant/invoice/payment-direct
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -572,9 +562,8 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // its hidden machine-readable text, with the same two merchantPaymInfo
 // fields, so a person reading that page will not see it.
 // https://api.monobank.ua/docs/acquiring.html#tag/Vyklyki-dlya-mercha-z-rozshyrenym-dostupom/paths/~1api~1merchant~1invoice~1sync-payment/post
-//
-//monobank:endpoint POST /api/merchant/invoice/sync-payment
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
+	// monobank:endpoint POST /api/merchant/invoice/sync-payment
 	if in == nil {
 		return nil, ErrNilRequest
 	}

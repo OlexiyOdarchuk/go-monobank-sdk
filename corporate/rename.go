@@ -23,9 +23,8 @@ import (
 // second open request and report work that was done as a failure.
 // After a timeout or a 5xx the request may already be open.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename/post
-//
-//monobank:endpoint POST /personal/corp/rename
 func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error) {
+	// monobank:endpoint POST /personal/corp/rename
 	body, err := json.Marshal(map[string]string{"name": name})
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)

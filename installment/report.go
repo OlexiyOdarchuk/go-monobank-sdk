@@ -20,9 +20,8 @@ import (
 // then zero.
 //
 // POST /api/store/report  (200 → DailyReportResponse)
-//
-//monobank:endpoint POST /api/store/report
 func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, error) {
+	// monobank:endpoint POST /api/store/report
 	if date == "" {
 		return nil, ErrEmptyDate
 	}

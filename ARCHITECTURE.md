@@ -900,7 +900,7 @@ Unit tests run against fake servers. Tests against monobank itself are behind th
 ## Documentation site
 
 The Starlight site in `site/` reads Go examples from their source files.
-The build turns `//monobank:endpoint` comments into a JSON index with links
+The build turns `// monobank:endpoint` comments into a JSON index with links
 to pkg.go.dev and packages the existing skill. The site workflow builds
 both languages on pull requests and publishes from main to GitHub Pages.
 

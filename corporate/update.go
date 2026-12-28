@@ -81,9 +81,8 @@ func (r UpdateCompanyRequest) Format(f fmt.State, verb rune) {
 // that is not approved, or a disabled key. An explicit empty Email or
 // Phone is sent as it is.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1update/post
-//
-//monobank:endpoint POST /personal/corp/update
 func (c *Client) UpdateCompany(ctx context.Context, in *UpdateCompanyRequest) (*ProviderInfo, error) {
+	// monobank:endpoint POST /personal/corp/update
 	if in == nil {
 		return nil, ErrNilRequest
 	}

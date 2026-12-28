@@ -127,11 +127,10 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 // CreditorAccount without an IBAN, which names nobody to pay: these are the
 // SDK's own rules. A DebtorAccount without an IBAN, which the spec allows
 // too, is left to the bank.
-//
-//monobank:endpoint POST /v2/payments/{paymentProduct}
 func (c *Client) CreatePayment(
 	ctx context.Context, product PaymentProduct, in *CreatePaymentRequest, opts InitiationOptions,
 ) (*CreatePaymentResponse, error) {
+	// monobank:endpoint POST /v2/payments/{paymentProduct}
 	if badPathSegment(string(product)) {
 		return nil, ErrEmptyID
 	}
@@ -172,9 +171,8 @@ func (c *Client) CreatePayment(
 }
 
 // Payment reads back a payment: its status, amount and both parties.
-//
-//monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}
 func (c *Client) Payment(ctx context.Context, product PaymentProduct, paymentID string) (*Payment, error) {
+	// monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}
 	uri, err := paymentPath(product, paymentID, "")
 	if err != nil {
 		return nil, err
@@ -197,11 +195,10 @@ func (c *Client) Payment(ctx context.Context, product PaymentProduct, paymentID 
 // [TransactionStatus.IsDebited] then tells a payment that was made from
 // one that was rejected or cancelled. A poll of
 // [Client.PaymentAuthorisationStatus] ends on [SCAStatus.IsFinal].
-//
-//monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}/status
 func (c *Client) PaymentStatus(
 	ctx context.Context, product PaymentProduct, paymentID string,
 ) (*PaymentStatusResponse, error) {
+	// monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}/status
 	uri, err := paymentPath(product, paymentID, "/status")
 	if err != nil {
 		return nil, err
@@ -235,9 +232,8 @@ func (c *Client) PaymentStatus(
 // attempt is returned as it is. After any other error, a timeout or a
 // 5xx included, the payment may or may not have been cancelled: read
 // its status before acting.
-//
-//monobank:endpoint DELETE /v2/payments/{paymentProduct}/{paymentId}
 func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paymentID string) error {
+	// monobank:endpoint DELETE /v2/payments/{paymentProduct}/{paymentId}
 	uri, err := paymentPath(product, paymentID, "")
 	if err != nil {
 		return err
@@ -272,11 +268,10 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 // the approach from the customer type. A preference other than
 // [SCARedirect], [SCADecoupled] or empty is [ErrInvalidRequest], nothing
 // sent.
-//
-//monobank:endpoint POST /v2/payments/{paymentProduct}/{paymentId}/authorisations
 func (c *Client) StartPaymentAuthorisation(
 	ctx context.Context, product PaymentProduct, paymentID string, opts AuthorisationOptions,
 ) (*StartAuthorisationResponse, error) {
+	// monobank:endpoint POST /v2/payments/{paymentProduct}/{paymentId}/authorisations
 	uri, err := paymentPath(product, paymentID, "/authorisations")
 	if err != nil {
 		return nil, err
@@ -301,11 +296,10 @@ func (c *Client) StartPaymentAuthorisation(
 // PaymentAuthorisations lists the ids of the authorisation processes
 // started for a payment. The spec does not say when a payment gets
 // more than one, so do not assume the list has a single element.
-//
-//monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}/authorisations
 func (c *Client) PaymentAuthorisations(
 	ctx context.Context, product PaymentProduct, paymentID string,
 ) ([]string, error) {
+	// monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}/authorisations
 	uri, err := paymentPath(product, paymentID, "/authorisations")
 	if err != nil {
 		return nil, err
@@ -329,11 +323,10 @@ func (c *Client) PaymentAuthorisations(
 // [SCAStatus.IsFinal], which says how the authentication ended, not
 // whether the payment was made. For that poll [Client.PaymentStatus]
 // until [TransactionStatus.IsFinal].
-//
-//monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}/authorisations/{authorisationId}
 func (c *Client) PaymentAuthorisationStatus(
 	ctx context.Context, product PaymentProduct, paymentID, authorisationID string,
 ) (*AuthorisationStatusResponse, error) {
+	// monobank:endpoint GET /v2/payments/{paymentProduct}/{paymentId}/authorisations/{authorisationId}
 	if badPathSegment(authorisationID) {
 		return nil, ErrEmptyID
 	}

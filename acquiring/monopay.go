@@ -49,9 +49,8 @@ type MonoPayKeyListResponse struct {
 
 // MonoPayKeyImport imports the merchant's public key used to sign
 // requests to the monopay widget.
-//
-//monobank:endpoint POST /api/merchant/monopay/pubkey-import
 func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportRequest) (string, error) {
+	// monobank:endpoint POST /api/merchant/monopay/pubkey-import
 	if in == nil {
 		return "", ErrNilRequest
 	}
@@ -72,9 +71,8 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 }
 
 // MonoPayKeyDelete removes a previously imported key by its keyId.
-//
-//monobank:endpoint POST /api/merchant/monopay/pubkey-delete
 func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
+	// monobank:endpoint POST /api/merchant/monopay/pubkey-delete
 	if keyID == "" {
 		return ErrEmptyID
 	}
@@ -91,9 +89,8 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 }
 
 // MonoPayKeyList returns every imported merchant key.
-//
-//monobank:endpoint GET /api/merchant/monopay/pubkey-list
 func (c *Client) MonoPayKeyList(ctx context.Context) ([]MonoPayKey, error) {
+	// monobank:endpoint GET /api/merchant/monopay/pubkey-list
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/monopay/pubkey-list", http.NoBody)
 	if err != nil {

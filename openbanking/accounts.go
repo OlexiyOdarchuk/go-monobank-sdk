@@ -39,9 +39,8 @@ type TransactionsResponse struct {
 // Set opts.WithBalance to have the balances embedded instead of
 // calling [Client.Balances] per account — one request against
 // frequencyPerDay instead of N+1.
-//
-//monobank:endpoint GET /v2/accounts
 func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountList, error) {
+	// monobank:endpoint GET /v2/accounts
 	if opts.ConsentID == "" {
 		return nil, ErrMissingConsentID
 	}
@@ -74,9 +73,8 @@ func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountLis
 // The consent must grant [AccessBalances] on that account. The spec
 // does not say whether a consent without that right is refused or
 // simply answered with nothing, so handle both.
-//
-//monobank:endpoint GET /v2/accounts/{accountId}/balances
 func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOptions) (*BalancesResponse, error) {
+	// monobank:endpoint GET /v2/accounts/{accountId}/balances
 	if badPathSegment(accountID) {
 		return nil, ErrEmptyID
 	}
@@ -116,11 +114,10 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 // Paging is cursor-based: when Transactions.Links.Next is set, pull its
 // pageId query parameter (see [NextPageID]) into opts.PageID and repeat
 // the call.
-//
-//monobank:endpoint GET /v2/accounts/{accountId}/transactions
 func (c *Client) Transactions(
 	ctx context.Context, accountID string, opts TransactionsOptions,
 ) (*TransactionsResponse, error) {
+	// monobank:endpoint GET /v2/accounts/{accountId}/transactions
 	if badPathSegment(accountID) {
 		return nil, ErrEmptyID
 	}

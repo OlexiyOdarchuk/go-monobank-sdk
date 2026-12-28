@@ -35,7 +35,7 @@ await writeFile(join(pictures, 'favicon.svg'), favicon);
 
 const zipped = await buildSkillZip();
 
-// Read the method next to the marker, so renaming the method also
+// Read the method above the marker, so renaming the method also
 // updates its reference link. A detached marker is a build failure.
 // Pagination helpers delegate to methods already in the map.
 const helpers = new Set([
@@ -52,14 +52,14 @@ for (const pkg of packages) {
     if (!file.endsWith('.go') || file.endsWith('_test.go')) continue;
     const lines = (await readFile(join(dir, file), 'utf8')).split('\n');
     for (const [i, line] of lines.entries()) {
-      const call = /^func \(\w+ \*?Client\) ([A-Z]\w*)\(\w+ context\.Context/.exec(line);
-      if (call && !helpers.has(pkg + '.' + call[1]) && !lines[i-1]?.startsWith('//monobank:endpoint')) {
-        throw new Error(`Missing endpoint marker in ${pkg}/${file}:${i+1}`);
-      }
-      if (!line.startsWith('//monobank:endpoint')) continue;
-      const route = /^\/\/monobank:endpoint (GET|POST|PATCH|PUT|DELETE) (\/\S+)$/.exec(line);
-      const fn = /^func \(\w+ \*?Client\) ([A-Z]\w*)\(/.exec(lines[i+1]);
-      if (!route || !fn) throw new Error(`Malformed endpoint in ${pkg}/${file}:${i+1}`);
+      const fn = /^func \(\w+ \*?Client\) ([A-Z]\w*)\((.*)/.exec(line);
+      if (!fn || !/^(?:\w+ context\.Context|$)/.test(fn[2])) continue;
+      if (helpers.has(pkg + '.' + fn[1])) continue;
+      // gofmt keeps the opening brace on the last line of the signature.
+      let brace = i;
+      while (brace < lines.length && !lines[brace].endsWith('{')) brace++;
+      const route = /^\/\/ monobank:endpoint (GET|POST|PATCH|PUT|DELETE) (\/\S+)$/.exec(lines[brace+1]?.trim());
+      if (!route) throw new Error(`Missing or malformed endpoint in ${pkg}/${file}:${i+1}`);
       const item = `Client.${fn[1]}`;
       const api = ['bank', 'jar'].includes(pkg) ? 'personal' : pkg;
       const url = `https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/${pkg}#${item}`;

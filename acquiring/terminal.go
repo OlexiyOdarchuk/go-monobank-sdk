@@ -160,9 +160,8 @@ func (t *T2PPaymentStatusResponse) UnmarshalJSON(data []byte) error {
 // Terminals returns the list of T2P terminals (terminal on a phone)
 // for this merchant. For a merchant without terminals the list may
 // be empty, or simply absent from the response.
-//
-//monobank:endpoint GET /api/merchant/t2p/terminal/list
 func (c *Client) Terminals(ctx context.Context) ([]Terminal, error) {
+	// monobank:endpoint GET /api/merchant/t2p/terminal/list
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/t2p/terminal/list", http.NoBody)
 	if err != nil {
@@ -200,9 +199,8 @@ func (c *Client) Terminals(ctx context.Context) ([]Terminal, error) {
 // before then as "not ready", not as an error.
 //
 // See [T2PStatus] for which states are final.
-//
-//monobank:endpoint GET /api/merchant/t2p/terminal/payment/external/status
 func (c *Client) T2PPaymentStatus(ctx context.Context, externalPaymentID string) (*T2PPaymentStatusResponse, error) {
+	// monobank:endpoint GET /api/merchant/t2p/terminal/payment/external/status
 	if externalPaymentID == "" {
 		return nil, ErrEmptyID
 	}

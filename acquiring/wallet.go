@@ -20,9 +20,8 @@ import (
 // tokenized, the bank keeps the walletId of the first token and
 // ignores yours (see [SaveCardData.WalletID]).
 // https://monobank.ua/api-docs/acquiring/extras/tokens/get--api--merchant--wallet
-//
-//monobank:endpoint GET /api/merchant/wallet
 func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, error) {
+	// monobank:endpoint GET /api/merchant/wallet
 	q := url.Values{}
 	if walletID != "" {
 		q.Set("walletId", walletID)
@@ -50,9 +49,8 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 // report a deletion that worked as a failure. After a timeout or a 5xx
 // the card may already be gone; [Client.Wallet] shows whether it is.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/delete--api--merchant--wallet--card
-//
-//monobank:endpoint DELETE /api/merchant/wallet/card
 func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
+	// monobank:endpoint DELETE /api/merchant/wallet/card
 	if cardToken == "" {
 		return ErrEmptyID
 	}
@@ -86,9 +84,8 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
 // payment module for a CMS.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/post--api--merchant--wallet--payment
-//
-//monobank:endpoint POST /api/merchant/wallet/payment
 func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*WalletPaymentResponse, error) {
+	// monobank:endpoint POST /api/merchant/wallet/payment
 	if in == nil {
 		return nil, ErrNilRequest
 	}

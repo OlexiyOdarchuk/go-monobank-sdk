@@ -27,10 +27,9 @@ import (
 // Personal/Corporate Open API; it is not known whether the server
 // enforces one.
 // https://corp-api.monobank.ua/docs/#operation/get-statement
-//
-//monobank:endpoint GET /ext/v1/statement/{account}/{from}/{to}
 func (c *Client) Statement(ctx context.Context, account string, from, to time.Time,
 	direction StatementDirection, limit int) (StatementItems, error) {
+	// monobank:endpoint GET /ext/v1/statement/{account}/{from}/{to}
 
 	// Refuse to construct a URL with the zero value of time.Time,
 	// which encodes to Unix=-6795364578 and silently asks the bank for
@@ -116,9 +115,8 @@ var ErrOperationRefRequired = errors.New("business: operation id or externalRefe
 // sent. Useful for confirming that your payment really landed in the
 // statement.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-from-statement
-//
-//monobank:endpoint GET /ext/v1/statement
 func (c *Client) Operation(ctx context.Context, id, externalReference string) (*StatementItem, error) {
+	// monobank:endpoint GET /ext/v1/statement
 	if id == "" && externalReference == "" {
 		return nil, ErrOperationRefRequired
 	}

@@ -257,9 +257,8 @@ type SubscriptionPaymentsOptions struct {
 // WebHookURLs.ChargeURL/StatusURL are notified about events; see
 // [SubscriptionWebHookURLs] for how to handle them. A zero or negative
 // Amount returns [ErrInvalidAmount] and nothing is sent.
-//
-//monobank:endpoint POST /api/merchant/subscription/create
 func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateRequest) (*SubscriptionCreateResponse, error) {
+	// monobank:endpoint POST /api/merchant/subscription/create
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -289,9 +288,8 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // along with the cancellation. A zero RefundAmount stays off the wire,
 // which the docs define as no refund; a negative one returns
 // [ErrInvalidAmount] and nothing is sent.
-//
-//monobank:endpoint POST /api/merchant/subscription/edit
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
+	// monobank:endpoint POST /api/merchant/subscription/edit
 	if in == nil {
 		return ErrNilRequest
 	}
@@ -315,9 +313,8 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 // To stop a subscription that already has charges, use
 // [Client.SubscriptionEdit] with [SubscriptionCancel], optionally with
 // RefundAmount.
-//
-//monobank:endpoint POST /api/merchant/subscription/remove
 func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) error {
+	// monobank:endpoint POST /api/merchant/subscription/remove
 	if subscriptionID == "" {
 		return ErrEmptyID
 	}
@@ -336,9 +333,8 @@ func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) 
 // SubscriptionStatus returns the subscription's current state:
 // dates, charge counters, the bound card. Use for reconciliation
 // against your own DB.
-//
-//monobank:endpoint GET /api/merchant/subscription/status
 func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) (*SubscriptionStatusResponse, error) {
+	// monobank:endpoint GET /api/merchant/subscription/status
 	if subscriptionID == "" {
 		return nil, ErrEmptyID
 	}
@@ -359,9 +355,8 @@ func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) 
 // SubscriptionList returns a page of the merchant's subscriptions
 // for the given period. opts.DateFrom is required. Limit/Page drive
 // pagination (API defaults: limit=20, page=1).
-//
-//monobank:endpoint GET /api/merchant/subscription/list
 func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOptions) (*SubscriptionsListResponse, error) {
+	// monobank:endpoint GET /api/merchant/subscription/list
 	if opts.DateFrom.IsZero() {
 		return nil, fmt.Errorf("SubscriptionList: DateFrom is required")
 	}
@@ -397,9 +392,8 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 
 // SubscriptionPayments returns a page of charges for a specific
 // subscription. opts.SubscriptionID and opts.DateFrom are required.
-//
-//monobank:endpoint GET /api/merchant/subscription/payments
 func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, error) {
+	// monobank:endpoint GET /api/merchant/subscription/payments
 	if opts.SubscriptionID == "" {
 		return nil, fmt.Errorf("SubscriptionPayments: SubscriptionID is required")
 	}

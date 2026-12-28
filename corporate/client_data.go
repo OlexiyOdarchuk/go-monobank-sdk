@@ -24,9 +24,8 @@ import (
 // [bank.Account.HasBalance]), and isAdult only with "A" ([auth.PermAdult];
 // [bank.ClientInfo.IsAdult] stays nil without it).
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
-//
-//monobank:endpoint GET /personal/client-info
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
+	// monobank:endpoint GET /personal/client-info
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -60,9 +59,8 @@ func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.Client
 // may come with a zero Code; [bank.Transaction] says when, and
 // [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
-//
-//monobank:endpoint GET /personal/statement/{account}/{from}/{to}
 func (c *Client) Transactions(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
+	// monobank:endpoint GET /personal/statement/{account}/{from}/{to}
 	if accountID == "" {
 		return nil, errEmptyAccountID
 	}

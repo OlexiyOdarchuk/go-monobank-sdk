@@ -13,8 +13,8 @@ add a `region` with the exact name of a Go example function in a test file.
 The workflow compiles the original files. The build checks internal links,
 example names and structured data.
 
-Place a marker such as `//monobank:endpoint GET /bank/currency` directly
-above each public Client endpoint. Run gofmt. The build reads the method
+Place a marker such as `// monobank:endpoint GET /bank/currency` on the
+first line inside each public Client endpoint. Run gofmt. The build reads the method
 name and writes `endpoints-go.json`, used by both language editions.
 It also prepares the pictures, skill archive and `llms.txt`.
 Restart the dev server after changing generated inputs.

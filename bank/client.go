@@ -38,9 +38,8 @@ func (c *Client) Close() error { return c.c.Close() }
 // describes the same endpoint with a limit of 1 request per minute from
 // one IP address.
 // Docs: https://api.monobank.ua/docs/#operation/getCurrency
-//
-//monobank:endpoint GET /bank/currency
 func (c *Client) Rates(ctx context.Context) (Rates, error) {
+	// monobank:endpoint GET /bank/currency
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/bank/currency", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -57,9 +56,8 @@ func (c *Client) Rates(ctx context.Context) (Rates, error) {
 // result and refetch only when an incoming X-Key-Id stops matching
 // [ServerKey.ID]. [webhook.Handler] does this automatically.
 // Docs: https://api.monobank.ua/docs/#operation/getServerKey
-//
-//monobank:endpoint GET /bank/sync
 func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
+	// monobank:endpoint GET /bank/sync
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/bank/sync", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

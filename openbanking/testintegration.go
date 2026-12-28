@@ -98,11 +98,10 @@ type CertificateStatusResponse struct {
 // PSP_AI and PSP_PI, is valid for two years, and works against
 // [BaseURLStage]. The spec also names a test account:
 // UA973220010000026204373247216, currency UAH.
-//
-//monobank:endpoint POST /test-integration/cert-request
 func (c *Client) RequestTestCertificate(
 	ctx context.Context, in *CertificateRequest,
 ) (*CertificateRequestResponse, error) {
+	// monobank:endpoint POST /test-integration/cert-request
 	if in == nil {
 		return nil, ErrNilRequest
 	}
@@ -137,9 +136,8 @@ func (c *Client) RequestTestCertificate(
 //
 // A CSR that is empty or only whitespace is [ErrEmptyID], nothing sent.
 // That whitespace counts as empty is the SDK's own rule.
-//
-//monobank:endpoint POST /test-integration/cert-request/status
 func (c *Client) TestCertificateStatus(ctx context.Context, csrPEM string) (*CertificateStatusResponse, error) {
+	// monobank:endpoint POST /test-integration/cert-request/status
 	if isBlank(csrPEM) {
 		return nil, ErrEmptyID
 	}
