@@ -164,6 +164,8 @@ func (r RenameRequestView) Format(f fmt.State, verb rune) { redact.Format(f, ver
 // request may already be canceled: [Client.GetSettings] shows the state
 // of the name change request in [Settings.RenameRequest].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename~1cancel/post
+//
+//monobank:endpoint POST /personal/corp/rename/cancel
 func (c *Client) RenameCancel(ctx context.Context) (*ProviderInfo, error) {
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, "/personal/corp/rename/cancel", http.NoBody)
 	if err != nil {

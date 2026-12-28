@@ -73,6 +73,8 @@ type QRCartIdentifierResponse struct {
 //     UAH ([ErrBelowMinimum]).
 //
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
+//
+//monobank:endpoint POST /api/v1/qr/cart
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {
 	if err := checkQRCart(in); err != nil {
 		return nil, err
@@ -95,6 +97,8 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 // is the order_id needed for [Client.OrderState] and for matching
 // callbacks, and this method throws it away. It refuses the same
 // requests before sending.
+//
+//monobank:endpoint POST /api/v1/qr/cart
 func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) error {
 	if err := checkQRCart(in); err != nil {
 		return err
@@ -118,6 +122,8 @@ func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) erro
 // https://monobank.ua/api-docs/chast/servisy/qr-koshyk/post--api--v1--qr--cart--cancel
 //
 // POST /api/v1/qr/cart/cancel  (200, no body)
+//
+//monobank:endpoint POST /api/v1/qr/cart/cancel
 func (c *Client) CancelQRCart(ctx context.Context, qrID string) error {
 	if isBlank(qrID) {
 		return ErrEmptyQRID

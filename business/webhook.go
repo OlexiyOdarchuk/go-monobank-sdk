@@ -89,6 +89,8 @@ func checkWebhookURL(field, raw string) error {
 // userinfo or a fragment. A refusal matches [ErrInvalidWebhook] and
 // names the field and the rule, never the value.
 // https://corp-api.monobank.ua/docs/#operation/save-webhook
+//
+//monobank:endpoint POST /ext/v1/webhooks
 func (c *Client) SaveWebhook(ctx context.Context, in *WebhookRequest) error {
 	if in == nil {
 		return ErrNilRequest

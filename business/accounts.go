@@ -10,6 +10,8 @@ import (
 // Accounts returns every account of the company, one row per account
 // (a company may hold several accounts in the same currency).
 // https://corp-api.monobank.ua/docs/#operation/get-all-accounts
+//
+//monobank:endpoint GET /ext/v1/accounts
 func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/ext/v1/accounts", http.NoBody)
 	if err != nil {
@@ -26,6 +28,8 @@ func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 // the current balance for a specific account without fetching the
 // full list via [Client.Accounts].
 // https://corp-api.monobank.ua/docs/#operation/get-account
+//
+//monobank:endpoint GET /ext/v1/accounts/{IBAN}
 func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 	uri := "/ext/v1/accounts/" + url.PathEscape(iban)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
@@ -45,6 +49,8 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 // balance for that date may still change (for the last date within
 // the business day it is false).
 // https://corp-api.monobank.ua/docs/#operation/get-account-balances
+//
+//monobank:endpoint GET /ext/v1/accounts/{iban}/balances
 func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo string) ([]BalancePoint, error) {
 	q := url.Values{}
 	q.Set("dateFrom", dateFrom)

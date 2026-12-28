@@ -1,0 +1,19 @@
+---
+import { readFileSync } from 'node:fs';
+import { Code } from '@astrojs/starlight/components';
+import { sites } from '../../theme/sites.mjs';
+
+interface Props { file: string; region?: string }
+const {file,region} = Astro.props;
+const src = readFileSync('../' + file, 'utf8');
+let code = src.trim();
+if (region) {
+  // Go examples are named functions. gofmt puts their closing brace in column one.
+  const start = src.indexOf(`func ${region}() {`);
+  const end = src.indexOf('\n}',start);
+  if (start < 0 || end < 0) throw new Error(`Missing ${region} in ${file}`);
+  code = src.slice(start,end+2);
+}
+---
+<Code code={code} lang="go" title={region || file} />
+<a href={`${sites.go.repo}/blob/main/${file}`}>{file}</a>

@@ -1,0 +1,13 @@
+{
+  "sdkSwitch.label": "Мова SDK",
+  "sdkSwitch.rust": "Rust",
+  "sdkSwitch.go": "Go",
+  "sdkSwitch.otherTitle": "Документація {{name}} SDK",
+  "languageLink.label": "Мова",
+  "languageLink.title": "Читати цю сторінку англійською",
+  "themeToggle.toDark": "Увімкнути темну тему",
+  "themeToggle.toLight": "Увімкнути світлу тему",
+  "ogImageAlt.rust": "monobank-rs: краб Ферріс несе чорну платіжну картку",
+  "ogImageAlt.go": "go-monobank-sdk: гофер Go несе чорну платіжну картку",
+  "ogImageAltPair": "monobank-rs і go-monobank-sdk: краб Ферріс і гофер Go передають чорну платіжну картку"
+}

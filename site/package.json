@@ -1,0 +1,25 @@
+{
+  "name": "go-monobank-sdk-site",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "description": "Documentation for go-monobank-sdk",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "prepare-assets": "node scripts/prepare.mjs",
+    "predev": "node scripts/prepare.mjs",
+    "dev": "astro dev",
+    "prebuild": "node scripts/prepare.mjs",
+    "build": "astro build",
+    "postbuild": "node scripts/check-jsonld.mjs",
+    "preview": "astro preview",
+    "check:contrast": "node theme/contrast.mjs"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.3",
+    "astro": "7.5.2",
+    "starlight-links-validator": "0.27.2"
+  }
+}

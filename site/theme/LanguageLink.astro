@@ -1,0 +1,89 @@
+---
+// «УКР | EN»: the two languages side by side, as the Rust | Go switch and the hub page's
+// switch. The current one is filled; the other links to the same page in that language.
+// Replaces Starlight's language menu: with two languages a menu is one click too many.
+import config from 'virtual:starlight/user-config';
+import { localeFolder, shortLabels } from './locales.mjs';
+
+const route = Astro.locals.starlightRoute;
+const keys = Object.keys(config.locales ?? {});
+// `route.locale` is undefined for the default language, which is served at the root.
+const current = route.locale ?? config.defaultLocale.locale ?? 'root';
+const otherKey = keys.find((key) => key !== current);
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const path = Astro.url.pathname;
+const rest = path.startsWith(base) ? path.slice(base.length) : '';
+// The path below the current language's folder.
+const own = localeFolder(current);
+const page = own ? (rest.startsWith(own) ? rest.slice(own.length) : '') : rest;
+const is404 = /(^|\/)404(\.html|\/)?$/.test(path);
+// The same page; on the 404 page, the other language's home page.
+const href = `${base}${localeFolder(otherKey)}${is404 ? '' : page}`;
+// Ukrainian first on every page, as on the hub.
+const order = keys.filter((key) => config.locales?.[key]).sort((a, b) => (a === 'root' ? -1 : b === 'root' ? 1 : 0));
+---
+
+<nav class="language-switch" aria-label={Astro.locals.t('languageLink.label')}>
+  {
+    order.map((key) => {
+      const locale = config.locales?.[key];
+      if (!locale) return null;
+      const lang = locale.lang ?? key;
+      const short = shortLabels[lang as keyof typeof shortLabels] ?? lang.toUpperCase();
+      return key === current ? (
+        <span class="segment current" aria-current="page" lang={lang}>
+          <span aria-hidden="true">{short}</span>
+          <span class="sr-only">{locale.label}</span>
+        </span>
+      ) : (
+        <a class="segment" href={href} lang={lang} hreflang={lang} title={Astro.locals.t('languageLink.title')}>
+          <span aria-hidden="true">{short}</span>
+          <span class="sr-only">{locale.label}</span>
+        </a>
+      );
+    })
+  }
+</nav>
+
+<style>
+  /* The same pill as the Rust | Go switch (RustGoSwitch.astro). */
+  .language-switch {
+    display: inline-flex;
+    flex: none;
+    /* The mobile menu's footer is a flex row that would stretch the pill to its height. */
+    align-self: center;
+    align-items: center;
+    padding: 2px;
+    border: 1px solid var(--mono-hairline);
+    border-radius: 999px;
+    background: var(--mono-bg-raised);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1;
+  }
+  .segment {
+    padding: 0.38rem 0.7rem;
+    border-radius: 999px;
+    color: var(--mono-text-soft);
+    text-decoration: none;
+  }
+  .segment.current {
+    background: var(--mono-text-strong);
+    color: var(--mono-bg);
+  }
+  a.segment:hover {
+    color: var(--mono-text-strong);
+  }
+  a.segment:focus-visible {
+    outline: 2px solid var(--mono-accent-text);
+    outline-offset: 1px;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+</style>

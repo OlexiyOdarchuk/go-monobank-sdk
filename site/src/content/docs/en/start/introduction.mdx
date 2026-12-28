@@ -1,0 +1,9 @@
+---
+title: "How the SDK fits together"
+description: "Create one client per credential and environment. Pass the caller’s context to I/O methods."
+counterpart: "start/introduction"
+---
+
+Create one client per credential and environment. Pass the caller’s context to I/O methods.
+
+The `bank`, `personal` and `corporate` packages share account and transaction types. The `jar` and `installment` clients have their own HTTP options. [Check error handling](/go-monobank-sdk/en/solutions/errors-and-retries/).

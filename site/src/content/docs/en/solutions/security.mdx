@@ -1,0 +1,13 @@
+---
+title: "Protect customer data"
+description: "Load tokens at startup from a secret manager. Keep full webhook URLs, headers and response bodies out of logs. The fmt masks do not apply to JSON."
+counterpart: "solutions/security"
+---
+
+import Example from '~/components/Example.astro';
+
+Load tokens at startup from a secret manager. Keep full webhook URLs, headers and response bodies out of logs. The `fmt` masks do not apply to JSON.
+
+Check the signature on the original bytes before parsing JSON. Even whitespace changes alter the signed data.
+
+<Example file="webhook/example_test.go" region="ExampleVerify" />

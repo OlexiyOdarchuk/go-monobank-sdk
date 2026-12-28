@@ -1411,6 +1411,8 @@ Each one runs as `go run ./examples/<name>` with the matching env
 
 ## Documentation
 
+[English and Ukrainian guides](site/src/content/docs/en/) · [Run the site locally](site/README.md)
+
 Full godoc per package, type, and function at
 <https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2>.
 

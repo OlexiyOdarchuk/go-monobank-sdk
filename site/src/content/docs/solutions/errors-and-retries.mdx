@@ -1,0 +1,11 @@
+---
+title: "Помилки та повтори"
+description: "Перевіряйте помилки через errors.Is та errors.As. За невизначеного результату запису звірте стан із банком. Повторна відправка може створити другий платіж."
+counterpart: "solutions/errors-and-retries"
+---
+
+import Example from '~/components/Example.astro';
+
+Перевіряйте помилки через `errors.Is` та `errors.As`. За невизначеного результату запису звірте стан із банком. Повторна відправка може створити другий платіж.
+
+<Example file="acquiring/example_test.go" region="ExampleIsNotFound" />

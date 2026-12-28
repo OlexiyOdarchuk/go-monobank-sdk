@@ -66,6 +66,8 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // names it. Repeat the call with the same key, which cannot create a
 // second registry but may bring the same answer.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-registries
+//
+//monobank:endpoint POST /ext/v1/payments/salary/registries
 func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string,
 	in *CreateSalaryRegistryRequest) (*SalaryRegistryCreated, error) {
 
@@ -110,6 +112,8 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 // says whether recipients of that type may carry
 // [SalaryRecipient.AdditionalPurpose].
 // https://corp-api.monobank.ua/docs/#operation/get-salary-registries-types
+//
+//monobank:endpoint GET /ext/v1/payments/salary/registries/types
 func (c *Client) SalaryRegistryTypes(ctx context.Context) ([]SalaryRegistryType, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payments/salary/registries/types", http.NoBody)
@@ -140,6 +144,8 @@ func (c *Client) SalaryRegistryTypes(ctx context.Context) ([]SalaryRegistryType,
 // as is one without a body, and says nothing about the registry: one that
 // is not ready has a status too. UpdatedAt and DeclineReason may be empty.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-registries-status
+//
+//monobank:endpoint GET /ext/v1/payments/salary/registries/{id}/status
 func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRegistryStatus, error) {
 	if err := checkUUID("id", id); err != nil {
 		return nil, err
@@ -189,6 +195,8 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // needed to go on: the next batches, [Client.FinalizeSalaryRegistry] and
 // [Client.SearchSalaryRegistryRecipients] work by RegistryReference.
 // https://corp-api.monobank.ua/docs/#operation/submit-salary-registry-batch
+//
+//monobank:endpoint POST /ext/v2/payments/salary/registries
 func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey string,
 	in *SubmitSalaryRegistryBatchRequest) (*SalaryRegistryBatchAccepted, error) {
 
@@ -242,6 +250,8 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 // [ErrEmptyRegistryReference], with no request made. Any other is sent
 // as given.
 // https://corp-api.monobank.ua/docs/#operation/finalize-salary-registry-batch
+//
+//monobank:endpoint POST /ext/v2/payments/salary/registries/finalize
 func (c *Client) FinalizeSalaryRegistry(ctx context.Context, registryReference string) error {
 	if strings.TrimSpace(registryReference) == "" {
 		return ErrEmptyRegistryReference

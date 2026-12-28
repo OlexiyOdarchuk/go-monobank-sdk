@@ -1,0 +1,13 @@
+---
+title: "Saved cards"
+description: "Ask the bank to enable tokenization. With customer consent, set SaveCardData.SaveCard when creating the invoice. Wait for created and store the returned WalletID. It may differ from the ID you supplied."
+counterpart: "guides/acquiring/testing"
+---
+
+import Example from '~/components/Example.astro';
+
+Ask the bank to enable tokenization. With customer consent, set `SaveCardData.SaveCard` when creating the invoice. Wait for `created` and store the returned `WalletID`. It may differ from the ID you supplied.
+
+For a later purchase pass the selected card’s `CardToken` to `WalletPayment`. Use `client` as the `InitiationKind` for a customer-initiated charge. Keep tokens on the server.
+
+<Example file="acquiring/docsite_example_test.go" region="ExampleClient_Wallet" />

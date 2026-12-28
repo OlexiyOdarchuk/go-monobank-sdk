@@ -1,0 +1,13 @@
+---
+title: "Резервування й повернення"
+description: "Підтверджуйте списання лише після перевірки стану холду. Для повернення збережіть сталий ExtRef у записі про повернення. Якщо відповіді немає, перевірте CancelList. Відсутність запису не означає відмову."
+counterpart: "guides/acquiring/testing"
+---
+
+import Example from '~/components/Example.astro';
+
+Підтверджуйте списання лише після перевірки стану холду. Для повернення збережіть сталий `ExtRef` у записі про повернення. Якщо відповіді немає, перевірте `CancelList`. Відсутність запису не означає відмову.
+
+<Example file="acquiring/example_test.go" region="ExampleClient_FinalizeInvoicePartial" />
+
+<Example file="acquiring/example_test.go" region="ExampleClient_CancelInvoicePartial" />

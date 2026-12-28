@@ -160,6 +160,8 @@ type SignatureStatusResponse struct {
 // [SignatureCreateResponse.Deeplink] to the signer (as a QR code or
 // a clickable link).
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1create/post
+//
+//monobank:endpoint POST /personal/signature/create
 func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest) (*SignatureCreateResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -187,6 +189,8 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 // X-Sign covers X-Time and the path; per the spec the query parameters
 // are not signed. The same applies to [Client.SignatureCancel].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1status/get
+//
+//monobank:endpoint GET /personal/signature/status
 func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*SignatureStatusResponse, error) {
 	u := url.URL{
 		Path:     "/personal/signature/status",
@@ -213,6 +217,8 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 // 5xx the request may already be canceled; [Client.SignatureStatus]
 // shows whether it is.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1cancel/delete
+//
+//monobank:endpoint DELETE /personal/signature/cancel
 func (c *Client) SignatureCancel(ctx context.Context, requestID string) error {
 	u := url.URL{
 		Path:     "/personal/signature/cancel",

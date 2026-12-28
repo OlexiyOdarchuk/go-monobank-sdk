@@ -1,0 +1,18 @@
+---
+title: "First request"
+description: "Fetch exchange rates without a token. You need Go 1.26 and network access."
+counterpart: "start/quick-start"
+---
+
+import Example from '~/components/Example.astro';
+
+Fetch exchange rates without a token. You need Go 1.26 and network access.
+
+```sh
+go mod init example.org/rates
+go get github.com/OlexiyOdarchuk/go-monobank-sdk/v2@latest
+```
+
+Save the program as `main.go` and run `go run .`. Cache the result for at least five minutes.
+
+<Example file="examples/rates/main.go" />

@@ -1385,6 +1385,8 @@ sub-module, щоб OTel не тягнувся у проєкти, які його
 
 ## Документація
 
+[Посібники українською та англійською](site/src/content/docs/) · [Локальний запуск сайту](site/README.md)
+
 Повна godoc-документація на кожен пакет, тип, функцію:
 <https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2>.
 

@@ -94,6 +94,8 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 // value, nor the number of employees. The first row that breaks a limit,
 // in the order of the request, is the one named.
 // https://corp-api.monobank.ua/docs/#operation/batchUploadPayslips
+//
+//monobank:endpoint POST /ext/v1/payslips/batch
 func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*BatchPayslipResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -138,6 +140,8 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 // repeated attempt is success: the payslips are not in the import
 // either way. A 404 on the first attempt is returned as an error.
 // https://corp-api.monobank.ua/docs/#operation/batchDeletePayslips
+//
+//monobank:endpoint DELETE /ext/v1/payslips/batch
 func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) error {
 	if in == nil {
 		return ErrNilRequest
@@ -170,6 +174,8 @@ func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) 
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
 // https://corp-api.monobank.ua/docs/#operation/getImportStatus
+//
+//monobank:endpoint GET /ext/v1/payslip-imports/status
 func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatusResponse, error) {
 	if err := checkPayslipPeriod(period); err != nil {
 		return nil, err
@@ -200,6 +206,8 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 // deleted the import. A 404 on the first attempt is returned as an
 // error.
 // https://corp-api.monobank.ua/docs/#operation/deleteImport
+//
+//monobank:endpoint DELETE /ext/v1/payslip-imports
 func (c *Client) DeleteImport(ctx context.Context, period string) error {
 	if err := checkPayslipPeriod(period); err != nil {
 		return err
@@ -225,6 +233,8 @@ func (c *Client) DeleteImport(ctx context.Context, period string) error {
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
 // https://corp-api.monobank.ua/docs/#operation/sendToMobile
+//
+//monobank:endpoint POST /ext/v1/payslip-imports/send
 func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*SendResult, error) {
 	if err := checkPayslipPeriod(period); err != nil {
 		return nil, err
@@ -250,6 +260,8 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made. The spec sets no limit on the identification here.
 // https://corp-api.monobank.ua/docs/#operation/generatePayslipPdfByIdentification
+//
+//monobank:endpoint GET /ext/v1/payslips/pdf
 func (c *Client) PayslipPDF(ctx context.Context, identification, period string) ([]byte, error) {
 	if err := checkPayslipPeriod(period); err != nil {
 		return nil, err

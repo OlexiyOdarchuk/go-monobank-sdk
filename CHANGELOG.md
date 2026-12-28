@@ -9,6 +9,8 @@
 
 ### Added
 
+- Двомовний сайт документації з пошуком, прикладами Go, картою API та архівом Agent Skill (#76).
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,

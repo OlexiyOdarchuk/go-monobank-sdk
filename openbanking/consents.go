@@ -118,6 +118,8 @@ type ConsentStatusResponse struct {
 //
 // What else the spec does not limit is left to the bank: an Access without
 // accounts and an account without an IBAN.
+//
+//monobank:endpoint POST /v2/consents/account-access
 func (c *Client) CreateConsent(
 	ctx context.Context, in *CreateConsentRequest, opts InitiationOptions,
 ) (*CreateConsentResponse, error) {
@@ -161,6 +163,8 @@ func (c *Client) CreateConsent(
 //
 // Track the outcome with [Client.ConsentStatus] — the consent becomes
 // usable at [ConsentValid].
+//
+//monobank:endpoint POST /v2/consents/account-access/{consentId}/authorisations
 func (c *Client) StartConsentAuthorisation(ctx context.Context, consentID string) (*StartAuthorisationResponse, error) {
 	if badPathSegment(consentID) {
 		return nil, ErrEmptyID
@@ -181,6 +185,8 @@ func (c *Client) StartConsentAuthorisation(ctx context.Context, consentID string
 
 // Consent reads back the full consent: the accounts and rights it
 // covers, its validity and its current status.
+//
+//monobank:endpoint GET /v2/consents/account-access/{consentId}
 func (c *Client) Consent(ctx context.Context, consentID string) (*Consent, error) {
 	if badPathSegment(consentID) {
 		return nil, ErrEmptyID
@@ -204,6 +210,8 @@ func (c *Client) Consent(ctx context.Context, consentID string) (*Consent, error
 // single field. The spec does not say which calls count against the
 // consent's frequencyPerDay, so poll with a backoff rather than in a
 // tight loop.
+//
+//monobank:endpoint GET /v2/consents/account-access/{consentId}/status
 func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentStatusResponse, error) {
 	if badPathSegment(consentID) {
 		return nil, ErrEmptyID
@@ -239,6 +247,8 @@ func (c *Client) ConsentStatus(ctx context.Context, consentID string) (*ConsentS
 // and the read's error. A 4xx on the first attempt is returned as it
 // is. After any other error, a timeout or a 5xx included, the consent
 // may or may not have been revoked: read its status before acting.
+//
+//monobank:endpoint DELETE /v2/consents/account-access/{consentId}
 func (c *Client) RevokeConsent(ctx context.Context, consentID string) error {
 	if badPathSegment(consentID) {
 		return ErrEmptyID

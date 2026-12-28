@@ -40,6 +40,8 @@ func (r GrantRevokeResponse) Format(f fmt.State, verb rune) { redact.Format(f, v
 // "grant is not active" and report work that was done as a failure.
 // After a timeout or a 5xx the grant may already be revoked.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants~1revoke/post
+//
+//monobank:endpoint POST /personal/corp/grants/revoke
 func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevokeResponse, error) {
 	body, err := json.Marshal(map[string]string{"requestId": requestID})
 	if err != nil {

@@ -67,6 +67,8 @@ import (
 // limit.
 //
 // POST /api/order/create  (201 → CreateOrderResponse)
+//
+//monobank:endpoint POST /api/order/create
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
 	if err := checkOrder(in); err != nil {
 		return nil, err
@@ -90,6 +92,8 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 // [Client.RejectOrder].
 //
 // POST /api/order/state  (200 → OrderStateInfo)
+//
+//monobank:endpoint POST /api/order/state
 func (c *Client) OrderState(ctx context.Context, orderID string) (*OrderStateInfo, error) {
 	return c.stateCall(ctx, "/api/order/state", orderID)
 }
@@ -124,6 +128,8 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 // with [Client.OrderState].
 //
 // POST /api/order/confirm  (200 → OrderStateInfo)
+//
+//monobank:endpoint POST /api/order/confirm
 func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
 	return c.stateCall(ctx, "/api/order/confirm", orderID)
 }
@@ -140,6 +146,8 @@ func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateI
 // with [Client.OrderState].
 //
 // POST /api/order/reject  (200 → OrderStateInfo)
+//
+//monobank:endpoint POST /api/order/reject
 func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
 	return c.stateCall(ctx, "/api/order/reject", orderID)
 }
@@ -182,6 +190,8 @@ func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateIn
 // left to the bank.
 //
 // POST /api/order/return  (200 → ReturnResponse)
+//
+//monobank:endpoint POST /api/order/return
 func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnResponse, error) {
 	if err := checkReturn(in); err != nil {
 		return nil, err
@@ -199,6 +209,8 @@ func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnRes
 // POST /api/order/info  (200 → OrderShortInfo)
 //
 // Deprecated: use [Client.OrderData].
+//
+//monobank:endpoint POST /api/order/info
 func (c *Client) OrderInfo(ctx context.Context, orderID string) (*OrderShortInfo, error) {
 	return c.recordCall(ctx, "/api/order/info", orderID)
 }
@@ -232,6 +244,8 @@ func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderSh
 // response had none.
 //
 // POST /api/order/data  (200 → OrderShortInfo)
+//
+//monobank:endpoint POST /api/order/data
 func (c *Client) OrderData(ctx context.Context, orderID string) (*OrderShortInfo, error) {
 	return c.recordCall(ctx, "/api/order/data", orderID)
 }
@@ -243,6 +257,8 @@ func (c *Client) OrderData(ctx context.Context, orderID string) (*OrderShortInfo
 // to that answer: it is false also when the response leaves it out.
 //
 // POST /api/order/check/paid  (200 → CheckInstallmentsResponse)
+//
+//monobank:endpoint POST /api/order/check/paid
 func (c *Client) CheckPaid(ctx context.Context, orderID string) (*CheckInstallmentsResponse, error) {
 	if isBlank(orderID) {
 		return nil, ErrEmptyOrderID

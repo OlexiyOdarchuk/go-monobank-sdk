@@ -1,0 +1,19 @@
+---
+// The site title with the "Rust | Go" switch next to it.
+import Default from '@astrojs/starlight/components/SiteTitle.astro';
+import RustGoSwitch from './RustGoSwitch.astro';
+---
+
+<div class="mono-title">
+  <Default><slot /></Default>
+  <RustGoSwitch />
+</div>
+
+<style>
+  .mono-title {
+    display: flex;
+    align-items: center;
+    gap: 1.1rem;
+    min-width: 0;
+  }
+</style>

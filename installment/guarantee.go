@@ -28,6 +28,8 @@ import (
 // proxy's HTML page, is [ErrIncompleteResponse].
 //
 // POST /api/order/guarantee/letter  (200 → application/pdf)
+//
+//monobank:endpoint POST /api/order/guarantee/letter
 func (c *Client) GuaranteeLetterPDF(ctx context.Context, in *OrderDataRequest) ([]byte, error) {
 	if err := checkLetter(in); err != nil {
 		return nil, err
@@ -42,6 +44,8 @@ func (c *Client) GuaranteeLetterPDF(ctx context.Context, in *OrderDataRequest) (
 // POST /api/order/data/for/guarantee/letter  (200 → OrderData)
 //
 // Deprecated: use [Client.GuaranteeLetterDataV2].
+//
+//monobank:endpoint POST /api/order/data/for/guarantee/letter
 func (c *Client) GuaranteeLetterData(ctx context.Context, in *OrderDataRequest) (*OrderData, error) {
 	if err := checkLetter(in); err != nil {
 		return nil, err
@@ -61,6 +65,8 @@ func (c *Client) GuaranteeLetterData(ctx context.Context, in *OrderDataRequest) 
 // [Client.GuaranteeLetterPDF].
 //
 // POST /api/v2/order/data/for/guarantee/letter  (200 → OrderData)
+//
+//monobank:endpoint POST /api/v2/order/data/for/guarantee/letter
 func (c *Client) GuaranteeLetterDataV2(ctx context.Context, in *OrderDataRequest) (*OrderData, error) {
 	if err := checkLetter(in); err != nil {
 		return nil, err

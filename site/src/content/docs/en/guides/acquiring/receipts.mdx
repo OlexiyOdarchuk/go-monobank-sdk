@@ -1,0 +1,11 @@
+---
+title: "Receipts and fiscal checks"
+description: "Set INVOICE_ID. Receipts are unavailable with a test token. An empty email fetches the base64 PDF without sending mail. If a request with an email times out, omit the address on retry to avoid a duplicate message. The same invoice may have sale and return checks."
+counterpart: "guides/acquiring/testing"
+---
+
+import Example from '~/components/Example.astro';
+
+Set `INVOICE_ID`. Receipts are unavailable with a test token. An empty email fetches the base64 PDF without sending mail. If a request with an email times out, omit the address on retry to avoid a duplicate message. The same invoice may have sale and return checks.
+
+<Example file="acquiring/docsite_example_test.go" region="ExampleClient_Receipt" />

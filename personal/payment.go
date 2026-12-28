@@ -336,6 +336,8 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // [webhook.Parse]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#Parse
 // [webhook.ErrUnknownType]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#ErrUnknownType
 // [webhook.Handler]: https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook#Handler
+//
+//monobank:endpoint POST /personal/payment/create
 func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*PaymentCreateResponse, error) {
 	if p.Currency == 0 {
 		p.Currency = p.Amount.Code
@@ -410,6 +412,8 @@ func (a *paymentAnswer) Write(p []byte) (int, error) {
 // error and gives a zero [PaymentStatus]: an empty Status says nothing
 // about the payment.
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1status/post
+//
+//monobank:endpoint POST /personal/payment/status
 func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentStatus, error) {
 	return c.paymentByID(ctx, "/personal/payment/status", paymentID)
 }
@@ -422,6 +426,8 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 // error and gives a zero [PaymentStatus]: unless Status is
 // [PaymentCancelled], check the payment with [Client.PaymentStatus].
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1cancel/post
+//
+//monobank:endpoint POST /personal/payment/cancel
 func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentStatus, error) {
 	return c.paymentByID(ctx, "/personal/payment/cancel", paymentID)
 }

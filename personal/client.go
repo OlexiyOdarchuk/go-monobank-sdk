@@ -141,6 +141,8 @@ func (c *Client) Close() error { return c.c.Close() }
 // (name, accounts, jars). Rate limit per the spec: "не частіше ніж 1
 // раз у 60 секунд".
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1client-info/get
+//
+//monobank:endpoint GET /personal/client-info
 func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {
@@ -168,6 +170,8 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 // may come with a zero Code; [bank.Transaction] says when, and
 // [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
+//
+//monobank:endpoint GET /personal/statement/{account}/{from}/{to}
 func (c *Client) Transactions(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if accountID == "" {
 		return nil, errEmptyAccountID
@@ -286,6 +290,8 @@ type webhookRequest struct {
 // the personal address is set; a server that answers a GET with 200
 // anyway does no harm.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
+//
+//monobank:endpoint POST /personal/webhook
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 	if err := checkWebHookURI(uri); err != nil {
 		return refusedWebHook(ctx, err)
@@ -340,6 +346,8 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 // The request is the one of SetWebHook: a POST with no idempotency key,
 // which the client sends once, and retries only with
 // [monobank.WithUnsafeRetries].
+//
+//monobank:endpoint POST /personal/webhook
 func (c *Client) SetWebHookWithFilter(ctx context.Context, uri string, filter json.RawMessage) error {
 	if err := checkWebHookURI(uri); err != nil {
 		return refusedWebHook(ctx, err)
@@ -399,6 +407,8 @@ func checkWebHookFilter(filter json.RawMessage) error {
 // client retries it only with [monobank.WithUnsafeRetries]; otherwise it is
 // sent once.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1webhook/post
+//
+//monobank:endpoint POST /personal/webhook
 func (c *Client) DeleteWebHook(ctx context.Context) error {
 	return c.postWebHook(ctx, "", nil)
 }

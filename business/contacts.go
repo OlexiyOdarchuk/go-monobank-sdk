@@ -139,6 +139,8 @@ func checkSearchQuery(query string) error {
 // any request is made, and a limit of 0 or less is left out of the
 // request. For free-form search use [Client.SearchContacts].
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contacts
+//
+//monobank:endpoint GET /ext/v1/salary-contacts
 func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage, error) {
 	if err := checkContactsLimit(limit); err != nil {
 		return nil, err
@@ -180,6 +182,8 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 // An empty query is not refused: the spec makes it optional, and it is
 // left out of the request, as is a limit of 0 or less.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-contacts
+//
+//monobank:endpoint GET /ext/v1/salary-contacts/search
 func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset int) (*ContactsPage, error) {
 	if err := checkSearchQuery(query); err != nil {
 		return nil, err
@@ -221,6 +225,8 @@ func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset
 // 18th and 23rd) is refused with [ErrInvalidRequest] before any request is
 // made. The error does not repeat the id.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contact-by-id
+//
+//monobank:endpoint GET /ext/v1/salary-contacts/{id}
 func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 	if err := checkUUID("id", id); err != nil {
 		return nil, err
@@ -241,6 +247,8 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 // INN or the pair (DocumentType + DocumentNumber) is enough to
 // identify the person.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-contact
+//
+//monobank:endpoint POST /ext/v1/salary-contacts
 func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) error {
 	if in == nil {
 		return ErrNilRequest
@@ -270,6 +278,8 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 // contact may or may not have been deleted; deleting it again is
 // safe.
 // https://corp-api.monobank.ua/docs/#operation/delete-salary-contact-by-id
+//
+//monobank:endpoint DELETE /ext/v1/salary-contacts/{id}
 func (c *Client) DeleteContact(ctx context.Context, id string) error {
 	if err := checkUUID("id", id); err != nil {
 		return err
@@ -345,6 +355,8 @@ func (c *Client) doDelete(req *http.Request, expected ...int) error {
 // before acting on it. After any other error some or all of the
 // contacts may have been deleted.
 // https://corp-api.monobank.ua/docs/#operation/delete-salary-contacts-batch
+//
+//monobank:endpoint DELETE /ext/v1/salary-contacts/batch
 func (c *Client) DeleteContactsBatch(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
 		return ErrNilRequest

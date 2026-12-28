@@ -1,0 +1,171 @@
+---
+// The theme as one button: a sun on the light theme, a moon on the dark one, and a click
+// switches to the other (maintainer, 2026-12-17). Replaces Starlight's ThemeSelect (the
+// Auto / Light / Dark menu). The hub page (edge/hub/theme.js and hub.js) does the same,
+// with the same icons, labels and storage, and a choice made on one site applies on the
+// other.
+//
+// The label names the action, in the page's language, and follows the theme. Starlight
+// renders the theme control twice (the header, and the menu of a narrow screen), so the
+// state lives in the script below, not in a component instance.
+const toDark = Astro.locals.t('themeToggle.toDark');
+const toLight = Astro.locals.t('themeToggle.toLight');
+---
+
+<mono-theme-toggle>
+  <button type="button" aria-label={toDark} data-to-dark={toDark} data-to-light={toLight}>
+    <svg class="sun" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="4.5"></circle>
+      <path
+        d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"></path>
+    </svg>
+    <svg class="moon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+      <path d="M10.8 3.17A9 9 0 1 0 20.83 13.2A7.2 7.2 0 0 1 10.8 3.17Z"></path>
+    </svg>
+  </button>
+</mono-theme-toggle>
+
+<style>
+  /* Without JavaScript nothing is offered and the page follows the system. Once Starlight's
+     head script has set data-theme the button keeps its place but stays invisible (so the
+     header does not shift) until the script below has named its action and wired the click,
+     and sets `ready`. */
+  mono-theme-toggle {
+    display: none;
+  }
+  :global(:root[data-theme]) mono-theme-toggle {
+    display: inline-flex;
+    flex: none;
+    visibility: hidden;
+  }
+  :global(:root[data-theme]) mono-theme-toggle[ready] {
+    visibility: visible;
+  }
+
+  /* The same round pill as the hub's: a 40px target, the fill and hairline of the Rust | Go
+     and language switches, the icon in the secondary text colour (4.5:1 on that fill). */
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--mono-hairline);
+    border-radius: 999px;
+    background: var(--mono-bg-raised);
+    color: var(--mono-text-soft);
+    cursor: pointer;
+    transition:
+      color 140ms ease,
+      border-color 140ms ease;
+  }
+  button:hover {
+    border-color: var(--mono-text-soft);
+    color: var(--mono-text-strong);
+  }
+  button:focus-visible {
+    outline: 2px solid var(--mono-accent-text);
+    outline-offset: 3px;
+  }
+  svg {
+    display: block;
+    width: 1.25rem;
+    height: 1.25rem;
+    fill: currentColor;
+  }
+
+  /* The icon shows the theme the page has now; the label names the other one. The CSS picks
+     the icon, so it is right before the script runs. */
+  .moon,
+  :global(:root[data-theme='dark']) .sun {
+    display: none;
+  }
+  :global(:root[data-theme='dark']) .moon {
+    display: block;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    button {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  // The same rules as edge/hub/theme.js, which cannot be imported (it is a classic script
+  // that runs before the first paint on a page of its own). Starlight's own head script
+  // (ThemeProvider) has already set data-theme; this takes over from there.
+  //
+  // Storage is Starlight's: key `starlight-theme`, 'light' or 'dark', and an empty string
+  // or nothing for "follow the system". The word 'auto' is never written (Starlight's head
+  // script would read it as dark; here it counts as nothing saved).
+  const KEY = 'starlight-theme';
+  const root = document.documentElement;
+  const systemLight = matchMedia('(prefers-color-scheme: light)');
+  // A choice the browser would not save (storage blocked, or full): it holds until the page
+  // is closed, and wins over whatever storage still says.
+  let unsaved: 'light' | 'dark' | null = null;
+
+  function chosen(): 'light' | 'dark' | null {
+    if (unsaved) return unsaved;
+    try {
+      const value = localStorage.getItem(KEY);
+      return value === 'light' || value === 'dark' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function apply() {
+    root.dataset.theme = chosen() ?? (systemLight.matches ? 'light' : 'dark');
+  }
+
+  function toggle() {
+    const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    unsaved = null;
+    try {
+      localStorage.setItem(KEY, next);
+    } catch {
+      unsaved = next;
+    }
+    apply();
+  }
+
+  // The label names the action: the label of the other theme than the one on the page.
+  function name(button: HTMLButtonElement) {
+    const label = root.dataset.theme === 'dark' ? button.dataset.toLight : button.dataset.toDark;
+    if (label) button.setAttribute('aria-label', label);
+  }
+
+  apply();
+  // The system theme changed while nothing is saved; another tab or the hub saved a choice;
+  // back from another page, where the browser may restore this one from memory.
+  systemLight.addEventListener('change', apply);
+  addEventListener('storage', (event) => {
+    if (event.key === KEY || event.key === null) apply();
+  });
+  addEventListener('pageshow', apply);
+
+  class MonoThemeToggle extends HTMLElement {
+    connectedCallback() {
+      const button = this.querySelector('button');
+      if (!button || this.hasAttribute('ready')) return;
+      name(button);
+      button.addEventListener('click', toggle);
+      // Every button (the header's, the narrow screen menu's) follows data-theme, whoever
+      // changes it: a click, the system theme, another tab.
+      new MutationObserver(() => name(button)).observe(root, {
+        attributes: true,
+        attributeFilter: ['data-theme'],
+      });
+      this.setAttribute('ready', '');
+    }
+  }
+  customElements.define('mono-theme-toggle', MonoThemeToggle);
+</script>

@@ -897,6 +897,13 @@ presenting a guess as a contract.
 Unit tests run against fake servers. Tests against monobank itself are behind the
 `integration` build tag.
 
+## Documentation site
+
+The Starlight site in `site/` reads Go examples from their source files.
+The build turns `//monobank:endpoint` comments into a JSON index with links
+to pkg.go.dev and packages the existing skill. The site workflow builds
+both languages on pull requests and publishes from main to GitHub Pages.
+
 ## Modules
 
 The root module is `.../go-monobank-sdk/v2` and follows SemVer. `otelmonobank` is a module

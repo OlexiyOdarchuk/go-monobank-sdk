@@ -82,6 +82,8 @@ func (s Settings) Format(f fmt.State, verb rune) {
 // This is a company-level call: it has no X-Request-Id, and X-Sign
 // covers X-Time and the path.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1settings/get
+//
+//monobank:endpoint GET /personal/corp/settings
 func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/corp/settings", http.NoBody)
 	if err != nil {
@@ -119,6 +121,8 @@ type webhookRequest struct {
 //
 // Like [Client.GetSettings], the call has no X-Request-Id.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1webhook/post
+//
+//monobank:endpoint POST /personal/corp/webhook
 func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 	// To the bank an empty address means "remove the webhook", so an
 	// unset variable must not get that far.
@@ -143,6 +147,8 @@ func (c *Client) SetWebHook(ctx context.Context, uri string) error {
 //
 // Like [Client.GetSettings], the call has no X-Request-Id.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1webhook/post
+//
+//monobank:endpoint POST /personal/corp/webhook
 func (c *Client) DeleteWebHook(ctx context.Context) error {
 	return c.postWebHook(ctx, "")
 }

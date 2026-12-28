@@ -299,6 +299,8 @@ type RegistrationStatusResponse struct {
 // says X-Key-Id is not needed; the SDK still sends X-Key-Id, as on
 // every call.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration/post
+//
+//monobank:endpoint POST /personal/auth/registration
 func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -342,6 +344,8 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 // the body, and the SDK sends X-Key-Id although the spec says it is not
 // needed.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1status/post
+//
+//monobank:endpoint POST /personal/auth/registration/status
 func (c *Client) RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error) {
 	var out RegistrationStatusResponse
 	if err := c.registrationByKey(ctx, "/personal/auth/registration/status", pubkeyPEM, &out); err != nil {
@@ -368,6 +372,8 @@ type RegistrationCancelResponse struct {
 // done as a failure. After a timeout or a 5xx the application may
 // already be canceled; [Client.RegistrationStatus] shows its state.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1cancel/post
+//
+//monobank:endpoint POST /personal/auth/registration/cancel
 func (c *Client) RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*RegistrationCancelResponse, error) {
 	var out RegistrationCancelResponse
 	if err := c.registrationByKey(noretry.With(ctx), "/personal/auth/registration/cancel", pubkeyPEM, &out); err != nil {

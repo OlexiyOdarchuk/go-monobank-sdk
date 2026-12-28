@@ -80,6 +80,8 @@ type POSTransactionCancelStatusResponse struct {
 // Deprecated: use [Client.POSTransactionCancelWithResponse], which
 // returns the documented 200 body (the refund transaction id and the
 // initiation status).
+//
+//monobank:endpoint POST /api/merchant/pos-transaction-cancel
 func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCancelRequest) error {
 	_, err := c.posTransactionCancel(ctx, in, false)
 
@@ -113,6 +115,8 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // timed-out refund eligible for a second attempt that the bank may
 // well honor a second time. Leave it off for this client, and on an
 // ambiguous failure check the refund's status instead of retrying.
+//
+//monobank:endpoint POST /api/merchant/pos-transaction-cancel
 func (c *Client) POSTransactionCancelWithResponse(
 	ctx context.Context, in *POSTransactionCancelRequest,
 ) (*POSTransactionCancelResponse, error) {
@@ -174,6 +178,8 @@ func (c *Client) posTransactionCancel(
 //
 // A 404 ([IsNotFound]) means no refund with this cancelRef exists for
 // this merchant.
+//
+//monobank:endpoint GET /api/merchant/pos-transaction-cancel/status
 func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef string) (*POSTransactionCancelStatusResponse, error) {
 	if cancelRef == "" {
 		return nil, ErrEmptyID
