@@ -20,6 +20,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -551,13 +552,24 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		}
 	}
 
+	// Keep the route default local to Wait. A hook can reuse the request
+	// context for a different endpoint. Explicit caller keys still follow it.
+	routeKey := limitkey.From(req.Context())
+	if routeKey != "" {
+		req = req.WithContext(limitkey.With(req.Context(), ""))
+	}
+
 	// limiter.Wait is called inside attemptFn so retries also consume
 	// a token. Without that, a burst of retries after a 502/429 would
 	// blow past the limiter the moment the upstream comes back —
 	// exactly the situation a client-side throttle should smooth out.
 	attemptFn := func() error {
 		if c.limiter != nil {
-			if err := c.limiter.Wait(req.Context()); err != nil {
+			ctx := req.Context()
+			if routeKey != "" {
+				ctx = limitkey.With(ctx, routeKey)
+			}
+			if err := c.limiter.Wait(ctx); err != nil {
 				p.stage = "the client's rate limiter failed"
 
 				return &limiterError{err: err}

@@ -111,3 +111,36 @@ func TestStatementPagesAndRetriesUseSameBucket(t *testing.T) {
 		require.Equal(t, []time.Time{end, end.Add(time.Minute), end.Add(2 * time.Minute)}, attempts)
 	})
 }
+
+// A hook can pass the request context to a different endpoint. Only
+// explicit caller keys should follow it to the new request.
+func TestNestedLimiterKey(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			var client *Client
+			hook := func(r *http.Request) {
+				if r.URL.Path == "/personal/client-info" {
+					return
+				}
+				_, err := client.ClientInfo(r.Context())
+				require.NoError(t, err)
+			}
+			client = New("token", monobank.WithRateLimiter(monobank.NewKeyedLimiter(time.Minute, 1, 0)), monobank.WithRequestHook(hook), monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+				body := "[]"
+				if r.URL.Path == "/personal/client-info" {
+					body = "{}"
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})))
+			ctx, want := t.Context(), time.Duration(0)
+			if explicit {
+				ctx = monobank.WithLimiterKey(ctx, "customer")
+				want = time.Minute
+			}
+			start := time.Now()
+			_, err := client.Transactions(ctx, "a", start, time.Time{})
+			require.NoError(t, err)
+			assert.Equal(t, want, time.Since(start))
+		})
+	}
+}
