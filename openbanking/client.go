@@ -116,6 +116,7 @@ import (
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -383,23 +384,9 @@ func newUUIDv4() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// badPathSegment reports whether s cannot stand as one URL path
-// segment. Beyond the empty string it rejects "." and "..": those are
-// the two values url.PathEscape leaves untouched (it escapes "/" but
-// not a dot), and the path is later resolved against the base URL,
-// where Go collapses dot-segments. A bare ".." would therefore walk
-// the request one level up and send it to a different resource than
-// the caller named — for example DELETE /ext/v2/consents/ instead of
-// DELETE /ext/v2/consents/account-access/{id}. Identifiers regularly
-// come from an application's own end users, so this is checked rather
-// than assumed.
-func badPathSegment(s string) bool {
-	return s == "" || s == "." || s == ".."
-}
+func badPathSegment(s string) bool { return pathid.InvalidSegment(s) }
 
-// badID reports whether id cannot be an identifier in a path: it names
-// nothing, or cannot stand as a segment.
-func badID(id string) bool { return isBlank(id) || badPathSegment(id) }
+func badID(id string) bool { return pathid.Invalid(id) }
 
 // attemptsKey keys the per-call attempt counter in a request's
 // context.

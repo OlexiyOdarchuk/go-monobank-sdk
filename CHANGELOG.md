@@ -402,6 +402,11 @@
 
 ### Changed
 
+- **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту.**
+  Для виписок `personal` і `corporate` повертають `ErrEmptyID`, для `jar.ByLongID` —
+  `jar.ErrEmptyJarID`. У `business` методи `Account`, `AccountBalances`, `PaymentState`,
+  `Statement` і `StatementAll` повертають помилку, сумісну з `ErrInvalidRequest`.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email

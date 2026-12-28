@@ -36,6 +36,10 @@ import (
 // [Client.Statement] (a limit above 500); for [Client.PreparePayment] also
 // an Idempotency-Key that is not empty and is outside 3 to 256 characters.
 // Each one lists its limits.
+//
+// The SDK also returns this error for an empty or blank path id in
+// [Client.Account], [Client.AccountBalances], [Client.PaymentState],
+// [Client.Statement] and [Client.StatementAll].
 var ErrInvalidRequest = errors.New("business: invalid request")
 
 // PreparePayment creates a payment draft and sends it into the
@@ -183,9 +187,12 @@ func checkLength(field, value string, minLen, maxLen int) error {
 // A 200 without a state is an error wrapping [monobank.ErrEmptyResponse],
 // as is one without a body, and says nothing about the payment. The spec
 // lists no state for "not known yet". An answer without the id is
-// accepted.
+// accepted. An empty or blank id returns [ErrInvalidRequest] before sending.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state
 func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, error) {
+	if err := checkPathID("id", id); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payment/"+url.PathEscape(id)+"/state", http.NoBody)
 	if err != nil {
