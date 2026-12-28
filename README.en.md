@@ -808,6 +808,11 @@ What is covered:
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
+- In `fmt` and slog, the clients in `jar`, `personal`, `corporate`,
+  `business`, `acquiring`, `openbanking` and `bank`, and `monobank.Client`
+  show only their type and masked base addresses. `acquiring` also shows the mode.
+  Tokens, keys and the
+  User-Agent are hidden.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
   one of an app's own scheme only the scheme (`myapp://***`), and without
   `//` after the colon (`myapp:done`), or with an invisible or control

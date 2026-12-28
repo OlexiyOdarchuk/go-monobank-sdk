@@ -9,6 +9,11 @@
 
 ### Added
 
+- Методи `LogValue` і `Format` для `monobank.Client`, `jar.Client`,
+  `personal.Client`, `corporate.Client`, `business.Client`, `acquiring.Client`,
+  `openbanking.Client` і `bank.Client` показують тип і замасковані базові
+  адреси. `acquiring` зберігає режим у виводі. Токени, ключі та User-Agent приховано.
+
 - **Списки з персональними даними маскують себе у `fmt` самі (#505).** Метод `Format` отримали:
   `bank.Accounts`, `bank.Jars`, `bank.ManagedClients`, `bank.Transactions`, `business.Accounts`,
   `business.Contacts`, `business.SalaryRecipients`, `business.StatementItems`,

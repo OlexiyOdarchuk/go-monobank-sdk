@@ -788,6 +788,10 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
   `acquiring.InvoiceStatusResponse`) і відповіді на кшталт
   `bank.ClientInfo` маскуються цілком. Повний перелік — типи з методом
   `LogValue` у godoc.
+- У `fmt` і slog клієнти `jar`, `personal`, `corporate`, `business`,
+  `acquiring`, `openbanking`, `bank` і `monobank.Client` показують лише
+  тип та замасковані базові адреси. `acquiring` також показує режим.
+  Токени, ключі й User-Agent приховано.
 - **Адреси.** У тих самих типах від URL лишаються схема, хост і порт,
   від адреси власної схеми застосунку — лише схема (`myapp://***`), а без
   `//` після двокрапки (`myapp:done`) або з невидимим чи керівним символом

@@ -32,6 +32,22 @@ var verbs = []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x"}
 // slice and a map, and as a zero value.
 func Run(t *testing.T, cases []Case) {
 	t.Helper()
+	run(t, cases, checkJSON)
+}
+
+// RunClients applies the same formatting checks to clients, which
+// have no exported fields and hence no wire representation.
+func RunClients(t *testing.T, cases []Case) {
+	t.Helper()
+	run(t, cases, func(t *testing.T, v any) {
+		if b, err := json.Marshal(v); err != nil || string(b) != "{}" {
+			t.Errorf("%T: expected empty JSON object", v)
+		}
+	})
+}
+
+func run(t *testing.T, cases []Case, checkJSON func(*testing.T, any)) {
+	t.Helper()
 	for i, c := range cases {
 		t.Run(fmt.Sprintf("%d %T", i, c.V), func(t *testing.T) {
 			for _, v := range []any{c.V, pointerTo(c.V)} {
