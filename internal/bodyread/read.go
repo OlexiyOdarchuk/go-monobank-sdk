@@ -21,11 +21,14 @@ func Read(w http.ResponseWriter, r *http.Request, maxBytes int64, timeout time.D
 			// The server may already be waiting for another request. Leaving
 			// this deadline in place could cancel the current handler's context.
 			b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
-			// On a timeout keep the expired deadline until net/http closes
-			// the stream. Otherwise its attempt to drain the unread bytes
-			// can block the 408 response indefinitely.
-			if Status(err) != http.StatusRequestTimeout {
+			// Only a complete read makes it safe to remove the deadline.
+			// On failure net/http may drain the rest before sending the error.
+			if err == nil {
 				_ = ctl.SetReadDeadline(time.Time{})
+			} else if _, large := errors.AsType[*http.MaxBytesError](err); large && r.ProtoMajor == 1 {
+				// A wrapper hides MaxBytesReader's private signal to the
+				// server. Do not wait for more input to reuse this connection.
+				w.Header().Set("Connection", "close")
 			}
 			return b, err
 		} else if !errors.Is(err, http.ErrNotSupported) {

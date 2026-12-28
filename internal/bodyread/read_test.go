@@ -2,6 +2,7 @@ package bodyread
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -63,4 +64,31 @@ func TestStalledBody(t *testing.T) {
 	require.NoError(t, err)
 	resp.Body.Close()
 	require.Equal(t, 408, resp.StatusCode)
+}
+
+type wrappedResponse struct{ http.ResponseWriter }
+
+func (w wrappedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func TestOversizeBehindMiddleware(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := Read(wrappedResponse{w}, r, 2, 50*time.Millisecond)
+		var tooLarge *http.MaxBytesError
+		if !errors.As(err, &tooLarge) {
+			t.Errorf("expected body limit error, got %v", err)
+		}
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+	}))
+	defer srv.Close()
+	c, err := net.DialTimeout("tcp", srv.Listener.Addr().String(), time.Second)
+	require.NoError(t, err)
+	defer c.Close()
+	require.NoError(t, c.SetDeadline(time.Now().Add(2*time.Second)))
+	// Leave unread bytes so net/http would have to wait to reuse the connection.
+	_, err = fmt.Fprint(c, "POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\nabc")
+	require.NoError(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 }
