@@ -9,8 +9,6 @@
 
 ### Added
 
-- `personal.WithStatementLimitPerAccount(ctx)` розділяє ліміт виписок за рахунками (#453).
-
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -252,6 +250,8 @@
   `AuthWithOptions` надсилає `X-Use-Deeplink: false`, щоб після надання чи відхилення
   доступу клієнт не повертався до застосунку компанії. Типово заголовок відсутній.
 
+- `personal.WithStatementLimitPerAccount(ctx)` розділяє ліміт виписок за рахунками (#453).
+
 - **`personal` (#249)** — `CreatePayment`, `PaymentStatus` і `CancelPayment`
   для платежів з особистої картки, моделі платежу й частин списання (`PaymentLegs`).
   `CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`; після
@@ -403,9 +403,6 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
-
-- З `monobank.KeyedLimiter` виписки персонального API мають окремий спільний ліміт,
-  а кожен маршрут платежів — власний. Явний `WithLimiterKey` має пріоритет (#453).
 
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
@@ -823,6 +820,9 @@
   відповіді `200` і далі є помилкою читання. Після останньої спроби повертається та сама
   помилка, що й раніше (`*jar.APIError`, для 429 з `jar.ErrRateLimited`). Нових
   експортованих імен немає.
+
+- З `monobank.KeyedLimiter` виписки персонального API мають окремий спільний ліміт,
+  а кожен маршрут платежів — власний. Явний `WithLimiterKey` має пріоритет (#453).
 
 - **`personal`: пауза між запитами діапазонної виписки рахується від кінця попереднього
   виклику (#382).** Раніше вона рахувалася від його початку, тож після повтору наступний
