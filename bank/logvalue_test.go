@@ -3,7 +3,9 @@ package bank_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -264,5 +266,23 @@ func TestLists_LogValueUnderEveryHandler(t *testing.T) {
 			assert.Contains(t, out, "v.1."+tc.keys[0]+"="+tc.ids[1]+" ")
 			assert.Contains(t, out, "v.0."+tc.keys[1]+"="+tc.want)
 		})
+	}
+}
+
+// The query, the fragment and the user information of the address stay
+// out of the log, and an address of another scheme shows no host.
+func TestClientInfo_LogValue_WebHookURL(t *testing.T) {
+	for raw, want := range map[string]string{
+		"":                           "",
+		"https://hook.example:8443/": "https://hook.example:8443",
+		"https://MARK:MARK@hook.example/MARK?a=MARK#MARK": "https://hook.example/***",
+		"https://hook.example?a=MARK":                     "https://hook.example/***",
+		"myapp://MARK/MARK":                               "myapp://***",
+		"MARK:MARK@hook.example":                          "***",
+	} {
+		got := fmt.Sprint(bank.ClientInfo{WebHookURL: raw})
+		if !strings.Contains(got, " webHookUrl:"+want+" accounts:") {
+			t.Errorf("%q: got %s, want %q", raw, got, want)
+		}
 	}
 }

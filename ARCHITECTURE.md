@@ -32,6 +32,7 @@ internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
+internal/masktest      checks of a masked view, for this module's tests      -
 internal/notsent       whether a call was sent, and refused each time        -
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
@@ -283,9 +284,11 @@ wait between their own requests, because the bank allows one statement call a mi
   `store_return_id`, both required, are not empty or whitespace only (`ErrEmptyOrderID`,
   `ErrEmptyStoreReturnID`), `sum` is at least 1 UAH and `nds` is not negative
   (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
-  order id refuse a blank one with `ErrEmptyOrderID` too; that it is a UUID is left to the
-  bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is not a real
-  `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
+  order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
+  letter calls, which then refuse an invoice number of whitespace only
+  (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
+  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
@@ -337,8 +340,9 @@ wait between their own requests, because the bank allows one statement call a mi
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
   struct with `LogValue` has `Format` and that none inherits one by embedding. slog does
   not consult the `LogValue` of a nested field, so a type that holds such data masks
-  itself as a whole; for `acquiring` the same test checks that a struct with a field of a
-  masked type has `LogValue` too. JSON is the wire format and is not masked, except for the types
+  itself as a whole; for the API packages with nested types (`acquiring`, `installment`,
+  `openbanking`, `corporate`, `business`) the same test checks that a struct with a field
+  of a masked type has `LogValue` too. JSON is the wire format and is not masked, except for the types
   that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
   unexported fields, and for a verb that does not fit it dereferences a pointer to a
   struct. So `monobank.Client` keeps its authorizer behind a pointer to the interface,

@@ -79,19 +79,18 @@ func Secret(s string) string {
 	return Mask
 }
 
-// Name keeps the first letter and replaces every other one with a
-// star, so the length stays visible without naming the person.
+// Name keeps the first letter only, and nothing of a name of one letter.
+// The mask has the same length for every name, as in monobank-rs.
 func Name(name string) string {
 	if name == "" {
 		return ""
 	}
-	n := utf8.RuneCountInString(name)
-	if n <= 1 {
-		return "*"
+	r, size := utf8.DecodeRuneInString(name)
+	if size == len(name) {
+		return Mask
 	}
-	r, _ := utf8.DecodeRuneInString(name)
 
-	return string(r) + strings.Repeat("*", n-1)
+	return string(r) + Mask
 }
 
 // ID hides a taxpayer number (РНОКПП), a company code (ЄДРПОУ) or a
@@ -99,12 +98,13 @@ func Name(name string) string {
 // kept would narrow the search enough to identify the holder.
 func ID(id string) string { return Secret(id) }
 
-// IBAN keeps the country code and the last four characters.
+// IBAN keeps the country code and the last four characters. A value too
+// short to hide anything, or with a non-ASCII character, is hidden.
 func IBAN(iban string) string {
 	if iban == "" {
 		return ""
 	}
-	if len(iban) <= 6 {
+	if len(iban) <= 8 || !ASCII(iban) {
 		return Mask
 	}
 
@@ -119,43 +119,32 @@ func PAN(pan string) string {
 	if pan == "" {
 		return ""
 	}
-	if len(pan) < 13 {
+	if len(pan) < 13 || !ASCII(pan) {
 		return Mask
-	}
-	for i := range len(pan) {
-		if pan[i] >= utf8.RuneSelf {
-			return Mask
-		}
 	}
 
 	return Mask + pan[len(pan)-4:]
 }
 
-// Phone keeps the last two digits.
-func Phone(phone string) string {
-	if phone == "" {
-		return ""
-	}
-	if len(phone) <= 4 {
-		return Mask
+// ASCII reports whether every byte of s is an ASCII character, so that s
+// can be cut anywhere without splitting a character.
+func ASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
 	}
 
-	return Mask + phone[len(phone)-2:]
+	return true
 }
 
-// Email keeps the first letter of the local part and the domain.
-func Email(email string) string {
-	if email == "" {
-		return ""
-	}
-	at := strings.LastIndexByte(email, '@')
-	if at <= 0 {
-		return Mask
-	}
-	r, _ := utf8.DecodeRuneInString(email)
+// Phone hides a phone number entirely: it points at one person. The mask
+// is the same in monobank-rs.
+func Phone(phone string) string { return Secret(phone) }
 
-	return string(r) + Mask + email[at:]
-}
+// Email hides an e-mail address entirely: the domain can name the person
+// too. The mask is the same in monobank-rs.
+func Email(email string) string { return Secret(email) }
 
 // URL keeps the scheme, host and port of an http, https, ws, wss or ftp
 // URL and hides the rest, which can carry a per-tenant secret or an

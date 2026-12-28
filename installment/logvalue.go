@@ -98,12 +98,13 @@ func (o OrderShortInfo) LogValue() slog.Value {
 func (o OrderShortInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, o.LogValue()) }
 
 // lastFour keeps the last four characters of a card mask: the bank's
-// mask still shows the first six digits, which name the issuer.
+// mask still shows the first six digits, which name the issuer. A value
+// too short to hide anything, or with a non-ASCII character, is hidden.
 func lastFour(m string) string {
 	if m == "" {
 		return ""
 	}
-	if len(m) <= 4 {
+	if len(m) <= 6 || !redact.ASCII(m) {
 		return "****"
 	}
 

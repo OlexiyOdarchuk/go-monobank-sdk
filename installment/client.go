@@ -59,9 +59,9 @@ var ErrCallbackSignatureMismatch = errors.New("installment: callback signature m
 var ErrCallbackBadLength = errors.New("installment: callback signature has wrong length")
 
 // ErrEmptyOrderID is returned when an order ID argument, or OrderID in
-// [Client.ReturnOrder], is empty or only whitespace. That whitespace
-// counts as empty is the SDK's own rule: such an ID names no order.
-// Nothing is sent.
+// [Client.ReturnOrder] and in the guarantee letter calls, is empty or only
+// whitespace. That whitespace counts as empty is the SDK's own rule: such an
+// ID names no order. Nothing is sent.
 var ErrEmptyOrderID = errors.New("installment: order ID is empty")
 
 // ErrEmptyStoreReturnID is returned by [Client.ReturnOrder] when
@@ -124,8 +124,14 @@ var ErrInvalidStoreOrderID = errors.New("installment: invalid store_order_id")
 // Date is not a date in the form YYYY-MM-DD, Source is not
 // [SourceInternet] or [SourceStore], or PointID is longer than 50
 // characters (not bytes). A Number or a PointID of whitespace only is
-// refused too, the SDK's own rule. Nothing is sent. The error text names the
-// field, never its value.
+// refused too, the SDK's own rule.
+//
+// [Client.GuaranteeLetterPDF], [Client.GuaranteeLetterData] and
+// [Client.GuaranteeLetterDataV2] return it for an Invoice whose Number is
+// only whitespace, and check nothing else of it: an empty Number is not set
+// there and is left out of the request.
+//
+// Nothing is sent. The error text names the field, never its value.
 var ErrInvalidInvoice = errors.New("installment: invalid invoice")
 
 // ErrInvalidPrograms is returned by [Client.CreateOrder] when
@@ -429,16 +435,18 @@ func isInsecureBaseURL(u string) bool {
 
 // LogValue is the slog serializer that hides the store secret.
 // Without it, `slog.Info("cli", "installment", cli)` would dump the
-// raw byte slice of the secret as the field value.
+// raw byte slice of the secret as the field value. The base URL keeps
+// only its scheme, host and port: it can carry user information.
 func (c *Client) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("storeID", c.storeID),
 		slog.String("secret", "***"),
-		slog.String("baseURL", c.baseURL),
+		slog.String("baseURL", redact.URL(c.baseURL)),
 	)
 }
 
-// String returns the store id and base URL, with the secret masked.
+// String returns the store id and the origin of the base URL, with the
+// secret masked.
 func (c *Client) String() string { return redact.String(c.LogValue()) }
 
 // GoString returns the same masked form as [Client.String].

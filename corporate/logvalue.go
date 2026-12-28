@@ -119,13 +119,15 @@ func (r SignatureCreateResponse) LogValue() slog.Value {
 // [SignatureCreateResponse.LogValue] gives slog.
 func (r SignatureCreateResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
-// LogValue implements [slog.LogValuer]. The contact person, phone and
-// e-mail are masked; the public key and the logo are logged as their
-// length.
+// LogValue implements [slog.LogValuer]. The name keeps its first letter,
+// like the contact person's: the applicant can be a sole proprietor,
+// whose registered name is a person's, and [Settings] and
+// [RenameRequestView] do not show it either. The phone and the e-mail are
+// hidden; the public key and the logo are logged as their length.
 func (r RegistrationRequest) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("pubkeyBytes", len(r.Pubkey)),
-		slog.String("name", r.Name),
+		slog.String("name", redact.Name(r.Name)),
 		slog.Bool("descriptionSet", r.Description != ""),
 		slog.String("contactPerson", redact.Name(r.ContactPerson)),
 		slog.String("phone", redact.Phone(r.Phone)),

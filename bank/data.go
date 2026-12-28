@@ -25,7 +25,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -113,7 +112,7 @@ func (c ClientInfo) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("clientId", redact.Secret(c.ID)),
 		slog.String("name", maskName(c.Name)),
-		slog.String("webHookUrl", redactURL(c.WebHookURL)),
+		slog.String("webHookUrl", redact.URL(c.WebHookURL)),
 		slog.Int("accounts", len(c.Accounts)),
 		slog.Int("jars", len(c.Jars)),
 		// Managed clients carry somebody else's name, TIN and IBANs —
@@ -182,23 +181,6 @@ func maskName(name string) string {
 		return "*"
 	}
 	return string(r[0]) + strings.Repeat("*", len(r)-1)
-}
-
-// redactURL keeps the scheme and host of a webhook URL but masks the
-// path so a tenant-specific secret in the path (which Mono tolerates)
-// does not leak into logs.
-func redactURL(u string) string {
-	if u == "" {
-		return ""
-	}
-	parsed, err := url.Parse(u)
-	if err != nil || parsed == nil || parsed.Host == "" {
-		return "***"
-	}
-	if parsed.Path == "" || parsed.Path == "/" {
-		return parsed.Scheme + "://" + parsed.Host
-	}
-	return parsed.Scheme + "://" + parsed.Host + "/***"
 }
 
 // redactIBAN keeps the country code (first 2 chars) and the last 4
