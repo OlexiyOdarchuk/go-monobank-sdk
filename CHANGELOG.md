@@ -402,9 +402,6 @@
 
 ### Changed
 
-- `business.SearchSalaryRegistryRecipients` типово повторює пошук після 429 або 5xx
-  без `WithUnsafeRetries` (#507). Правила повторів для запису не змінилися.
-
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
@@ -755,6 +752,9 @@
   `errorDescription`, тож через спільний клієнт теж дає `ErrorCode`: тест, що очікував порожнє
   поле, треба оновити. Помилка `relay.AdoptExisting` тепер містить і код з `errCode`, якщо він
   має вигляд коду, як і код з `errorCode`.
+
+- `business.SearchSalaryRegistryRecipients` типово повторює пошук після 429 або 5xx
+  без `WithUnsafeRetries` (#507). Правила повторів для запису не змінилися.
 
 - **Безпечні для повтору запити типово повторюються (#382).** Відповідь 429 або 5xx на
   `GET`, `HEAD`, `PUT`, `DELETE` чи `OPTIONS`, а також на `POST` і `PATCH` із заголовком
