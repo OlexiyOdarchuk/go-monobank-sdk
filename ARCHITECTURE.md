@@ -487,7 +487,7 @@ The checks run in this order, and the first that fails gives the answer: method 
 bearer token present (401); `Tokens` gave at least one (503); the token is one of them
 (401); signature version known (503; 401 when missing or malformed); the other headers
 (401); body size (413) and a body that broke off (408); signature with any of the secrets
-(401); time within 300 s (503). The bank repeats a delivery about every 5 minutes after a
+(401); time within 300 s (503). The bank repeats a delivery after a
 timeout, a connection error, a 3xx, 408, 429 or 5xx, and never after another 4xx. So 401 is
 kept for what a repeat cannot fix, and what can pass later (no tokens after a restart, a
 clock that is off, a newer signature version) is answered 503. The time is checked after
@@ -803,10 +803,13 @@ An error from the caller's function is answered with 500, so monobank delivers t
 again:
 
 - personal: two more attempts, after 60 s and 600 s. If the third attempt fails too,
-  monobank switches the webhook off and it has to be set again;
+  the spec says monobank disables the webhook. Bank support (2026-12-24) says sending stops.
+  Set the webhook again.
 - corporate: right away, after 60 s and after 600 s, then no more; the webhook is not
   switched off;
-- business: about every 5 minutes; the spec says not to rely on the interval or the number;
+- business: five attempts four minutes apart per bank support (2026-12-24). The spec
+  gives no guarantee. Support also confirmed that the bank ignores `Retry-After`, stops
+  delivery on a receiver token change and assigns a fresh `X-Bank-Delivery-Id` per attempt.
 - acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
   retries" on another and give no timing, so nothing in the SDK depends on the number.
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a

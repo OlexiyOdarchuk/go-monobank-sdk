@@ -504,7 +504,16 @@ For production set `Dedup`, `DedupContext` or `DedupClaim` to a store that
 lasts. With several instances use `DedupClaim`: with the other two, two
 instances can still process one event at the same time.
 
-The bank delivers an event again (about every 5 minutes) only after a timeout,
+Per bank support (2026-12-24), the bank makes five attempts four minutes
+apart, ignores `Retry-After` and stops sending when the receiver's token
+changes. Each attempt has its own `X-Bank-Delivery-Id`. A transfer between
+accounts of one company produces two events. The answer about `reverse`
+was ambiguous, so handle reversals separately. Only one signature version
+is in use. Support said a new one would be announced in advance and advised
+avoiding newlines in the payment purpose. Length units and whether an empty
+purpose is accepted remain unclear.
+
+The bank delivers an event again only after a timeout,
 a connection error, a 3xx, 408, 429 or 5xx; any other 4xx is final: the event
 does not come again and has to be found in the statement. The bank promises
 neither the interval nor the number of attempts. An error from `OnEvent` is
@@ -982,7 +991,8 @@ Other useful sentinel errors:
 - `Options.DedupContext` (`ContextDeduper`) — dedup for stores that take
   a context and can fail (Redis, SQL). A `Has` error → 503 without
   calling `OnEvent`; an `Add` error after `OnEvent` succeeded → 200 and
-  `OnError`. Mono retries after 60 s and 600 s and then disables the
+  `OnError`. Bank support (2026-12-24) says sending stops after three failures.
+  Per the spec Mono retries after 60 s and 600 s and then disables the
   webhook, so a store outage of about 11 minutes or more can switch it
   off. Cannot be combined with `Dedup` (`ErrDedupConflict`).
 - `NewMemoryDeduper(n)` — LRU set keyed on `Data.Transaction.ID` (the
