@@ -70,7 +70,7 @@ wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application
 front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
 or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
 Those two take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>` to its
+`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to its
 targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
 for a request built without a path to the header.
 
@@ -196,7 +196,9 @@ Statements have no cursor. The range helpers of `personal` and `corporate` share
 and never sends a request with `from` equal to `to`, which the bank answers with 400. It
 walks the windows from `to` backwards, so the whole range comes newest first, the same
 order as in monobank-rs, and a caller can go on after a failure from the last row it got.
-A `to` before `from` is `bank.ErrInvalidTimeRange`, without a request. A `to` more than an
+Both the range helpers and `bank.DrainWindow` return `bank.ErrInvalidTimeRange` without
+a request when `to` precedes `from`. A later HTTP 400 remains an error alongside the rows
+already delivered. The SDK cannot infer the end of history from a range error. A `to` more than an
 hour past the client's clock is cut to that hour, because the walk starts there and the
 bank refuses a window that starts in the future. Each
 window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in
@@ -290,8 +292,9 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
   order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
   letter calls, which then refuse an invoice number of whitespace only
-  (`ErrInvalidInvoice`; an empty one is not set and is left out); that the id is a UUID is
-  left to the bank. The other fields without a stated limit
+  (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
+  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
@@ -324,8 +327,8 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. `TestCertificateStatus` refuses a
-  blank CSR like an empty one (`openbanking.ErrEmptyID`). The checks run in the order of the
+  of a consent without an IBAN, a consent without accounts. An id in a path and the CSR of
+  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the
   body's fields, then the redirect address and the PSU. A PSU id without its type goes out
   with `IBAN`, the only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so

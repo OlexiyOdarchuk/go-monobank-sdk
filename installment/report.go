@@ -11,6 +11,12 @@ import (
 // format. A response of up to 32 MiB is read; a longer one is
 // [ErrResponseTooLarge].
 //
+// The date is checked before sending, in this order: empty or only
+// whitespace is [ErrEmptyDate]; one that is not a real date in that form,
+// for example 2024-1-15, 2024-02-30 or a date with a time or with spaces
+// around it, is [ErrInvalidDate]. Whether there is a report for the date, a
+// future one included, is left to the bank.
+//
 // A day without operations is expected as "orders":[] and is an empty
 // list; the SDK has not seen the bank's answer for such a day. A response without the
 // list, or with an operation that has no order_id, is
@@ -21,8 +27,8 @@ import (
 //
 // POST /api/store/report  (200 → DailyReportResponse)
 func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, error) {
-	if date == "" {
-		return nil, ErrEmptyDate
+	if err := checkReportDate(date); err != nil {
+		return nil, err
 	}
 	var out DailyReportResponse
 	if err := c.doJSONLimit(ctx, "/api/store/report",

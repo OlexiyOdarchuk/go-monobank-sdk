@@ -50,6 +50,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
@@ -172,7 +173,7 @@ func WithStatementLimitPerAccount(ctx context.Context) context.Context {
 
 // Transactions returns statement entries for account accountID
 // within [from, to] (inclusive). accountID is an account or jar id
-// from [bank.ClientInfo], or "0" for the default account; an empty one
+// from [bank.ClientInfo], or "0" for the default account; an empty or blank one
 // returns [ErrEmptyID] and nothing is sent. A zero to
 // omits the {to} segment, which the spec defines as "until now". The
 // bank returns at most [bank.StatementMaxRows] transactions per call
@@ -186,7 +187,7 @@ func WithStatementLimitPerAccount(ctx context.Context) context.Context {
 // [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
-	if accountID == "" {
+	if pathid.Invalid(accountID) {
 		return nil, errEmptyAccountID
 	}
 	uri := "/personal/statement/" + url.PathEscape(accountID) +
@@ -215,7 +216,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // newest transaction first. It slices the range into consecutive 31-day
 // windows ([bank.MaxStatementWindow]) and reads them from to backwards.
 //
-// An empty accountID returns [ErrEmptyID], before the range is looked at.
+// An empty or blank accountID returns [ErrEmptyID], before the range is looked at.
 //
 // A zero to means "until now". Both bounds are inclusive and counted in
 // whole Unix seconds, as the API counts them: fractions of a second are
@@ -245,10 +246,10 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // 60 s first: pacing works within one call, so a new one sends its first
 // request at once and can get 429.
 //
-// A 400 "Value field 'to' out of bounds" after some rows is not such a
-// failure: by the corporate spec (the personal one does not describe it)
-// the window ends before the account was opened. The beginning of the
-// account's history was reached, and calling again does not help.
+// A 400 "Value field 'to' out of bounds" can mean the window ends
+// before the account was opened, according to the corporate spec.
+// The SDK returns this error even after delivering rows because it
+// cannot reliably distinguish the end of history from an invalid range.
 //
 // When one second holds [bank.StatementMaxRows] transactions or more,
 // a retry does not help: the rest of that second cannot be fetched, and
@@ -260,7 +261,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // starts. No request has from equal to to, which the bank answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
-	if accountID == "" {
+	if pathid.Invalid(accountID) {
 		return nil, errEmptyAccountID
 	}
 	now := c.clock()

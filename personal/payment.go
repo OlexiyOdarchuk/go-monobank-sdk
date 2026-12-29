@@ -42,7 +42,7 @@ var ErrInsecureCallback = errors.New("personal: payment callback address must be
 // ErrEmptyID is returned by [Client.PaymentStatus] and
 // [Client.CancelPayment] when the payment ID is empty, and by
 // [Client.Transactions], [Client.TransactionsRange] and
-// [Client.TransactionsRangeIter] when the account ID is empty; the text of
+// [Client.TransactionsRangeIter] when the account ID is empty or blank; the text of
 // that error ends with ": accountID". No request was sent.
 var ErrEmptyID = errors.New("personal: empty identifier")
 
