@@ -9,10 +9,6 @@
 
 ### Added
 
-- `laravelmonobank` приймає платіжні вебхуки corp-api через `Config.BusinessWebhook`.
-  Шлях задає `Config.BusinessWebhookPath`, за замовчуванням `POST /webhooks/monobank/business`.
-  Додано `BusinessWebhookRoute` і `Monobank.BusinessWebhookPath()`.
-
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -48,6 +44,10 @@
   (`referenceSet:true`), від email, `metadata` і списків — кількість, від посилань — схема й
   хост. Якщо ви показували такі значення користувачеві через `%v`, беріть потрібні поля
   напряму. JSON не змінився.
+
+- `laravelmonobank` приймає платіжні вебхуки corp-api через `Config.BusinessWebhook`.
+  Шлях задає `Config.BusinessWebhookPath`, за замовчуванням `POST /webhooks/monobank/business`.
+  Додано `BusinessWebhookRoute` і `Monobank.BusinessWebhookPath()`.
 
 - **`webhook/relay`: програма може сама забирати події, `GET /relay/v1/events/next` (#461).**
   Програма, яка не приймає з'єднань, питає relay власним relay-ключем
