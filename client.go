@@ -512,6 +512,9 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		return c.optErr
 	}
 	if c.userAgentErr != nil {
+		if req != nil && req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return c.userAgentErr
 	}
 	if req == nil {

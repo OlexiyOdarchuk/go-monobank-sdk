@@ -188,6 +188,23 @@ func checkReturn(in *ReturnRequest) error {
 	return nil
 }
 
+// checkLetter holds the limits of the three guarantee letter calls in the
+// order that the godoc of [Client.GuaranteeLetterPDF] promises, the one of
+// monobank-rs.
+func checkLetter(in *OrderDataRequest) error {
+	switch {
+	case in == nil:
+		return ErrNilRequest
+	case isBlank(in.OrderID):
+		return ErrEmptyOrderID
+	// An empty number is left out of the request.
+	case in.Invoice != nil && in.Invoice.Number != "" && isBlank(in.Invoice.Number):
+		return fmt.Errorf("%w: invoice.number is only whitespace", ErrInvalidInvoice)
+	}
+
+	return nil
+}
+
 func checkInvoice(in *CreateOrderInvoice) error {
 	if isBlank(in.Number) {
 		return fmt.Errorf("%w: invoice.number is empty or only whitespace", ErrInvalidInvoice)

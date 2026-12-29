@@ -166,3 +166,25 @@ func TestWithUserAgent_refusesWhatNetHTTPRefuses(t *testing.T) {
 		}
 	}
 }
+
+type userAgentBody struct {
+	*strings.Reader
+	closed bool
+}
+
+func (b *userAgentBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+func TestInvalidUserAgentClosesBody(t *testing.T) {
+	for _, opt := range []Option{WithUserAgent("bad\n"), WithUserAgentPrefix("bad\n")} {
+		c := New(opt)
+		body := &userAgentBody{Reader: strings.NewReader("data")}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/test", body)
+		require.NoError(t, err)
+		require.ErrorIs(t, c.Do(req, nil), ErrInvalidUserAgent)
+		assert.True(t, body.closed)
+		require.ErrorIs(t, c.Do(nil, nil), ErrInvalidUserAgent)
+	}
+}
