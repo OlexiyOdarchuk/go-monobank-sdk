@@ -85,6 +85,10 @@ func TestURL(t *testing.T) {
 		// A host that does not print as it reads: invalid UTF-8, or a
 		// character that is invisible or reorders the text around it.
 		{"https://a\u202eb.example/MARK", "***"},
+		{"https://a\u034fb.example/MARK", "***"},
+		{"https://a\u115fb.example/MARK", "***"},
+		{"https://a\u3164b.example/MARK", "***"},
+		{"https://a\ufe0fb.example/MARK", "***"},
 		{"https://a%E2%80%AEb.example/MARK", "***"},
 		{"https://\u2066a.example", "***"},
 		{"https://a\u2069.example", "***"},

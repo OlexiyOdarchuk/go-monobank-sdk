@@ -205,7 +205,11 @@ func URL(raw string) string {
 // has no control or format character, such as a bidirectional control,
 // which reorders the text around it in a log.
 func readable(host string) bool {
-	return utf8.ValidString(host) && !strings.ContainsFunc(host, func(r rune) bool { return !unicode.IsPrint(r) })
+	return utf8.ValidString(host) && !strings.ContainsFunc(host, func(r rune) bool {
+		// Some default-ignorable characters are marks or letters, so
+		// IsPrint alone accepts them even when they render no glyph.
+		return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+	})
 }
 
 // Snippet returns at most n bytes of b as valid UTF-8 on one line,
