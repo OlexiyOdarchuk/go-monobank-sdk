@@ -320,7 +320,7 @@ type OrderDataRequest struct {
 }
 
 // OrderDataRequestInvoice carries the invoice details added to the
-// guarantee-letter request.
+// guarantee-letter request. Date, if present, must be YYYY-MM-DD.
 type OrderDataRequestInvoice struct {
 	Number string `json:"number,omitempty"`
 	Date   string `json:"date,omitempty"`
