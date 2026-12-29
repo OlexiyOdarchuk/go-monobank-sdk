@@ -73,6 +73,27 @@ func TestCreatePayment(t *testing.T) {
 	}
 }
 
+func TestCreatePayment_account(t *testing.T) {
+	const want = `{"externalId":"order-private","account":"kKGVoZuHWzqVoZuH","receiver":{"type":"card","card":"4111111111111111"},
+ "amount":15000,"ccy":980,"purpose":"private-purpose","callbackUrl":"https://example.test/private-callback"}`
+	for wire, typ := range map[string]personal.PaymentCardType{
+		"white":  personal.PaymentCardWhite,
+		"fop":    personal.PaymentCardFOP,
+		"future": "future",
+	} {
+		t.Run(wire, func(t *testing.T) {
+			reply := `{"paymentId":"001","status":"awaiting_confirmation","payer":{"type":"` + wire + `"}}`
+			srv := monobanktest.NewServer(t).WithPaymentCreate(paymentWire(t, "create", want, reply))
+			req := paymentRequest()
+			req.Account = "kKGVoZuHWzqVoZuH"
+			req.Receiver = personal.PaymentReceiver{Type: personal.PaymentReceiverCard, Card: "4111111111111111"}
+			got, err := personal.New("test-token", srv.Option()).CreatePayment(t.Context(), req)
+			require.NoError(t, err)
+			assert.Equal(t, typ, got.Payer.Type)
+		})
+	}
+}
+
 func TestPaymentAmounts(t *testing.T) {
 	req := paymentRequest()
 	req.Amount = money.Money{Minor: 100}
@@ -190,6 +211,7 @@ func TestPaymentErrors(t *testing.T) {
 
 func TestPaymentRedaction(t *testing.T) {
 	req := paymentRequest()
+	req.Account = "private-source-account"
 	req.Receiver.Card = "private-card"
 	req.Receiver.IBAN = "private-account"
 	req.Receiver.Code = "private-code"

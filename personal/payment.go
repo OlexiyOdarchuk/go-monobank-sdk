@@ -76,20 +76,28 @@ type PaymentReceiver struct {
 // PaymentCreateRequest asks the bank to send a confirmation prompt.
 // ExternalID is your unique payment identifier of at most 50 characters;
 // the bank refuses a repeated one from the same client for 24 hours
-// ("протягом 24 годин відхиляється"). Purpose is required and must have 3 to 420 characters.
+// ("протягом 24 годин відхиляється").
 type PaymentCreateRequest struct {
 	ExternalID string          `json:"externalId"`
 	Receiver   PaymentReceiver `json:"receiver"`
 	Amount     money.Money     `json:"amount"`
 	// Currency defaults to Amount.Code, then to the bank's default UAH.
 	Currency currency.Code `json:"ccy,omitempty"`
-	Purpose  string        `json:"purpose"`
+	// Purpose is required and must have 3 to 420 characters, or 6 to 420
+	// when paying from a fop account.
+	Purpose string `json:"purpose"`
 	// CallbackURL receives the final PaymentStatus as a POST; see
 	// [Client.CreatePayment] on how to treat it. It must be https, or
 	// http on localhost or a loopback IP, without userinfo or a
 	// fragment, and at most 2000 characters. When it is empty, the bank
 	// uses the token's statement webhook if one is set.
 	CallbackURL string `json:"callbackUrl,omitempty"`
+	// Account is the AccountID from [Client.ClientInfo] to debit. It must
+	// be a UAH account of type black, white, platinum, iron or fop. If
+	// empty, the bank chooses a card in order of priority (iron, platinum,
+	// black). A payment from a fop account requires [PaymentReceiverCard]
+	// and the payer's own black, white, platinum or iron card.
+	Account string `json:"account,omitempty"`
 }
 
 // PaymentState is a payment's status. A bank may add new states.
@@ -107,17 +115,19 @@ const (
 	PaymentCancelled            PaymentState = "cancelled"
 )
 
-// PaymentCardType identifies the payer's card in the creation response.
+// PaymentCardType identifies the source of funds in the creation response.
 type PaymentCardType string
 
 const (
 	PaymentCardIron     PaymentCardType = "iron"
 	PaymentCardPlatinum PaymentCardType = "platinum"
 	PaymentCardPersonal PaymentCardType = "personal"
+	PaymentCardWhite    PaymentCardType = "white"
+	PaymentCardFOP      PaymentCardType = "fop"
 	PaymentCardOther    PaymentCardType = "other"
 )
 
-// PaymentPayer describes the card selected by the bank.
+// PaymentPayer describes the account the bank will debit.
 type PaymentPayer struct {
 	MaskedPAN string          `json:"maskedPan"`
 	Type      PaymentCardType `json:"type"`
@@ -293,7 +303,9 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 //
 // [ErrInvalidPaymentAmount], [ErrInvalidExternalID], [ErrInvalidCallback]
 // and [ErrInsecureCallback] are returned before anything is sent. The
-// bank validates the recipient, the purpose and the rest.
+// bank validates the account, recipient and purpose, including the
+// restrictions on payments from a fop account. The SDK does not fetch
+// [Client.ClientInfo] to determine the account type.
 //
 // The request is sent once, without the client's automatic retries, and
 // [monobank.WithUnsafeRetries] does not turn them back on. An
