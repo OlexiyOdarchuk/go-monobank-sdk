@@ -78,7 +78,7 @@ spec — out of scope.
 | API | Spec | Subpackage | Endpoints |
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 in `bank` |
-| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 16 |
+| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 17 |
 | corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 27 of 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Installment (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
@@ -378,6 +378,12 @@ func main() {
     fmt.Println("Show the customer this link:", tok.AcceptURL)
 }
 ```
+
+`cli.Grants(ctx, 0, "")` returns the first page of active company grants.
+While `page.NextCursor != nil`, fetch the next page with
+`cli.Grants(ctx, 0, *page.NextCursor)`. The bank allows 10 requests per minute per key.
+Save the full `RequestID` during authorization. The mask in the list cannot be
+used with `RevokeGrant`.
 
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.

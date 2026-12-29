@@ -176,6 +176,11 @@ corporate signature and its `X-Time` are never older than that attempt; `corpora
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.
 
+`corporate.Grants` reads one page per call. The company signs the time and path.
+The limit and opaque cursor go in the query, outside the signature. A null cursor
+ends the list. Only a mask of each request ID comes back, so callers retain the
+original ID for revocation.
+
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome

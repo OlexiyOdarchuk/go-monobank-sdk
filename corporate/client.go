@@ -49,6 +49,7 @@
 //     reviews; [Client.RenameCancel] withdraws that request.
 //   - [Client.RegistrationCancel] cancels an application that is not
 //     approved yet.
+//   - [Client.Grants] lists active grants with masked request IDs.
 //   - [Client.RevokeGrant] takes back a client's access by its
 //     request-id.
 //   - monoKEP: [Client.SignatureCreate] / [Client.SignatureStatus] /

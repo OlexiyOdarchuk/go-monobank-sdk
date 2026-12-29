@@ -79,7 +79,7 @@ Test offline with monobanktest and keep real credentials out of fixtures.
 | API | Специфікація | Підпакет | Endpoints |
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 у `bank` |
-| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 16 |
+| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 17 |
 | corp-api для юр. осіб | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 27 з 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Покупка частинами (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
@@ -377,6 +377,12 @@ func main() {
     fmt.Println("Покажіть клієнту це посилання:", tok.AcceptURL)
 }
 ```
+
+`cli.Grants(ctx, 0, "")` повертає першу сторінку чинних доступів компанії.
+Поки `page.NextCursor != nil`, наступну сторінку можна отримати через
+`cli.Grants(ctx, 0, *page.NextCursor)`. Банк дозволяє 10 запитів на хвилину на ключ.
+Збережіть повний `RequestID` під час авторизації. Для відкликання доступу
+через `RevokeGrant` маски зі списку недостатньо.
 
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
