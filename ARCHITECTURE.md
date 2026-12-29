@@ -181,6 +181,11 @@ The limit and opaque cursor go in the query, outside the signature. A null curso
 ends the list. Only a mask of each request ID comes back, so callers retain the
 original ID for revocation.
 
+`corporate.MonoID` and `corporate.ClientInfo` send the same signed client-info
+request. The caller chooses the response type according to the grant. Only
+`MonoIDInfo` holds identity documents and addresses, keeping them out of
+`bank.ClientInfo`. Its log and formatted views hide all fields.
+
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome

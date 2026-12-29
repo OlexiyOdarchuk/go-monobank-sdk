@@ -385,6 +385,10 @@ While `page.NextCursor != nil`, fetch the next page with
 Save the full `RequestID` during authorization. The mask in the list cannot be
 used with `RevokeGrant`.
 
+For a grant with `auth.PermMonoID`, call `cli.MonoID(ctx, requestID)`.
+The bank approves this permission separately. `MonoIDInfo` masks its fields in
+`fmt` and `slog`. Keep the JSON out of logs because it contains personal data.
+
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 

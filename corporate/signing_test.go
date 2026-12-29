@@ -143,6 +143,10 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 
 			return err
 		}},
+		{"MonoID", "/personal/client-info", "rq-1", "", func() error {
+			_, err := c.MonoID(ctx, "rq-1")
+			return err
+		}},
 		{"ClientInfo", "/personal/client-info", "rq-1", "", func() error {
 			_, err := c.ClientInfo(ctx, "rq-1")
 

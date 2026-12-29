@@ -31,6 +31,10 @@
 - `corporate.Client.Grants` повертає сторінку чинних доступів компанії з курсором.
   Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
 
+- `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
+  приховує всі поля у `fmt` та `slog`. Метод `ClientInfo` не змінився. Реалізаціям
+  `corporate.API` і мокам треба додати метод `MonoID`.
+
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
   `CancelItem`, `Basket`, `CreateInvoiceRequest`, `CreateInvoiceResponse`, `PaymentInfo`,

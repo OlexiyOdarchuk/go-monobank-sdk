@@ -38,9 +38,8 @@ import (
 // A (whether the client is an adult), d (monoID identification, granted
 // only on separate review). It also says that i cannot be combined with
 // other letters, without defining it, mentions m for accountants
-// (client-info, managedClients), and names c (Checkbox) next to d as a
-// special permission whose client-info response has a separate format
-// that it does not describe.
+// (client-info, managedClients) and g for payments (monoID, clientId).
+// Only the separate client-info response for c (Checkbox) is undocumented.
 //
 // The typed string protects against accidental typos: the compiler
 // will not let you pass "x" where a [Permission] is expected. When
@@ -87,11 +86,8 @@ const (
 	PermAdult Permission = "A"
 	// PermMonoID is "d": identification of the client through monoID.
 	// The spec says the bank grants it only after a separate review,
-	// usually to government bodies. It also says that client-info
-	// answers a separate format for this permission and does not
-	// describe it, so [github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank.ClientInfo]
-	// from [github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate.Client.ClientInfo]
-	// may stay empty or fail to decode.
+	// usually to government bodies. Use the corporate client's
+	// MonoID method for its separate client-info response.
 	PermMonoID Permission = "d"
 )
 
