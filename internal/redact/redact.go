@@ -141,6 +141,20 @@ func PAN(pan string) string {
 	return Mask + pan[len(pan)-4:]
 }
 
+// CardMask keeps the last four characters of a card mask: the bank's mask
+// still shows the first six digits, which name the issuer. A value too
+// short to hide anything, or with a non-ASCII character, is hidden.
+func CardMask(m string) string {
+	if m == "" {
+		return ""
+	}
+	if len(m) <= 6 || !ASCII(m) {
+		return "****"
+	}
+
+	return "****" + m[len(m)-4:]
+}
+
 // ASCII reports whether every byte of s is an ASCII character, so that s
 // can be cut anywhere without splitting a character.
 func ASCII(s string) bool {
@@ -205,7 +219,11 @@ func URL(raw string) string {
 // has no control or format character, such as a bidirectional control,
 // which reorders the text around it in a log.
 func readable(host string) bool {
-	return utf8.ValidString(host) && !strings.ContainsFunc(host, func(r rune) bool { return !unicode.IsPrint(r) })
+	return utf8.ValidString(host) && !strings.ContainsFunc(host, func(r rune) bool {
+		// Some default-ignorable characters are marks or letters, so
+		// IsPrint alone accepts them even when they render no glyph.
+		return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+	})
 }
 
 // Snippet returns at most n bytes of b as valid UTF-8 on one line,

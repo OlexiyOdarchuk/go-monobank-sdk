@@ -284,8 +284,10 @@ wait between their own requests, because the bank allows one statement call a mi
   `store_return_id`, both required, are not empty or whitespace only (`ErrEmptyOrderID`,
   `ErrEmptyStoreReturnID`), `sum` is at least 1 UAH and `nds` is not negative
   (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
-  order id refuse a blank one with `ErrEmptyOrderID` too; that it is a UUID is left to the
-  bank. The other fields without a stated limit
+  order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
+  letter calls, which then refuse an invoice number of whitespace only
+  (`ErrInvalidInvoice`; an empty one is not set and is left out); that the id is a UUID is
+  left to the bank. The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
@@ -341,7 +343,7 @@ wait between their own requests, because the bank allows one statement call a mi
   `%s` and `%q`. slog does
   not consult the `LogValue` of a nested field, so a type that holds such data masks
   itself as a whole; for the API packages with nested types (`acquiring`, `installment`,
-  `openbanking`, `corporate`, `business`) the same test checks that a struct with a field
+  `openbanking`, `corporate`, `business`, `bank`) the same test checks that a struct with a field
   of a masked type has `LogValue` too. JSON is the wire format and is not masked, except for the types
   that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
   unexported fields, and for a verb that does not fit it dereferences a pointer to a

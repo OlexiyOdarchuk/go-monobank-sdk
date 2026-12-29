@@ -85,6 +85,10 @@ func TestURL(t *testing.T) {
 		// A host that does not print as it reads: invalid UTF-8, or a
 		// character that is invisible or reorders the text around it.
 		{"https://a\u202eb.example/MARK", "***"},
+		{"https://a\u034fb.example/MARK", "***"},
+		{"https://a\u115fb.example/MARK", "***"},
+		{"https://a\u3164b.example/MARK", "***"},
+		{"https://a\ufe0fb.example/MARK", "***"},
 		{"https://a%E2%80%AEb.example/MARK", "***"},
 		{"https://\u2066a.example", "***"},
 		{"https://a\u2069.example", "***"},
@@ -134,6 +138,11 @@ func TestMasks(t *testing.T) {
 		{"pan 12", redact.PAN("411111111111"), "***"},
 		{"pan 13", redact.PAN("4111111111111"), "***1111"},
 		{"pan short", redact.PAN("411111"), "***"},
+		{"card mask", redact.CardMask("537541******1234"), "****1234"},
+		{"card mask empty", redact.CardMask(""), ""},
+		{"card mask 6", redact.CardMask("123456"), "****"},
+		{"card mask 7", redact.CardMask("1234567"), "****4567"},
+		{"card mask not ascii", redact.CardMask("537541**41€"), "****"},
 		{"phone", redact.Phone("+380671234567"), "***"},
 		{"phone empty", redact.Phone(""), ""},
 		{"email", redact.Email("olena@example.com"), "***"},

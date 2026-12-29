@@ -770,7 +770,7 @@ Types that hold a token, a key or personal data implement
 ```go
 slog.Info("auth", "creds", auth.NewPersonal(token))
 // → ... creds=auth.Personal{token:***}
-fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
+fmt.Printf("%+v\n", account) // {id:*** … iban:UA***6001 cardMasks:[****1234] …}
 ```
 
 What is covered:
@@ -778,7 +778,7 @@ What is covered:
 - **Secrets.** `auth.Personal`, `auth.CorpAuthMaker`,
   `business.TokenAuth`, `business.WebhookHandlerOptions` (the signing
   secrets), `business.TokenCredentials`, `business.TokenHandlerOptions`,
-  `acquiring.TokenAuth`, `*installment.Client`,
+  `acquiring.TokenAuth`, `installment.Client` (a value and a pointer),
   `openbanking.MTLSConfig`: in slog and in `fmt` with any verb (`%v`,
   `%+v`, `%#v`, `%s`…). `json.Marshal` gives `{"Token":"***"}` for both
   `TokenAuth` types, masks both fields of `business.TokenCredentials` and
@@ -790,11 +790,16 @@ What is covered:
 - **Personal and card data.** Types with `LogValue` in `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
   `jar` and `webhook`: an IBAN keeps its country code and last 4, a card
-  number its last 4, a name its first letter; tax and
-  company numbers, document numbers, `clientId`, CVV, expiry dates and
-  card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments), and in
-  `jar` also the jar's title, the owner's name and the images, is reduced
-  to whether it is set. `acquiring` masks requests, responses, basket
+  number its last 4, a name its first letter and `***` (its length does
+  not show); tax and company numbers, document numbers, `clientId`, the
+  ids of accounts and jars in `bank`, CVV, expiry dates and card tokens
+  become `***`; `sendId` and receipt ids are not shown; free text
+  (purposes, comments), the salary and `leClientID` in `business`, and in
+  `jar` also the jar's title, the owner's name and the images, are reduced
+  to whether they are set. An IBAN of up to 8 characters, a card mask of
+  up to 6, or a value with a non-ASCII character is hidden in full. The
+  counterparty's name in `bank.Transaction` and `business.WebhookPayment`,
+  and both IBANs in the latter, become `***`. `acquiring` masks requests, responses, basket
   lines, statement rows, the merchant, employees, submerchants and split
   receivers: names, IBANs and card masks (`maskedPan`) become `***` in
   full, the order's texts (`reference`, `destination`, `comment`,
@@ -811,8 +816,7 @@ What is covered:
 - In `fmt` and slog, the clients in `jar`, `personal`, `corporate`,
   `business`, `acquiring`, `openbanking` and `bank`, and `monobank.Client`
   show only their type and masked base addresses. `acquiring` also shows the mode.
-  Tokens, keys and the
-  User-Agent are hidden.
+  Tokens, keys and the User-Agent are hidden.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
   one of an app's own scheme only the scheme (`myapp://***`), and without
   `//` after the colon (`myapp:done`), or with an invisible or control
