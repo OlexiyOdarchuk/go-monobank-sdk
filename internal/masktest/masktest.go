@@ -18,7 +18,8 @@ const marker = "MARK"
 
 // Case is a value whose every hidden field carries a marker of its own
 // (MARK and the field's name), so that a failure names the field, and
-// the only text it may print as. V is a struct, not a pointer to one.
+// the only text it may print as. V is a struct or a named list, not a
+// pointer to one.
 type Case struct {
 	V    any
 	Want string
@@ -30,6 +31,22 @@ var verbs = []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x"}
 // handlers, as a value and as a pointer, alone and nested in a struct, a
 // slice and a map, and as a zero value.
 func Run(t *testing.T, cases []Case) {
+	t.Helper()
+	run(t, cases, checkJSON)
+}
+
+// RunClients applies the same formatting checks to clients, which
+// have no exported fields and hence no wire representation.
+func RunClients(t *testing.T, cases []Case) {
+	t.Helper()
+	run(t, cases, func(t *testing.T, v any) {
+		if b, err := json.Marshal(v); err != nil || string(b) != "{}" {
+			t.Errorf("%T: expected empty JSON object", v)
+		}
+	})
+}
+
+func run(t *testing.T, cases []Case, checkJSON func(*testing.T, any)) {
 	t.Helper()
 	for i, c := range cases {
 		t.Run(fmt.Sprintf("%d %T", i, c.V), func(t *testing.T) {

@@ -206,19 +206,19 @@ func TestLists_LogValueUnderEveryHandler(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		v    slog.LogValuer
-		keys [2]string // the id key and a key whose value is masked
+		keys [2]string // a key that tells the elements apart and a key whose value is masked
 		ids  [2]string // the two elements' values under keys[0]
 		want string    // the masked value under keys[1]
 	}{
 		{
 			"Accounts",
-			bank.Accounts{{AccountID: "acc-1", IBAN: iban}, {AccountID: "acc-2", IBAN: iban}},
-			[2]string{"id", "iban"}, [2]string{"acc-1", "acc-2"}, "UA***6001",
+			bank.Accounts{{AccountID: "acc-1", Type: bank.Black, IBAN: iban}, {AccountID: "acc-2", Type: bank.FOP, IBAN: iban}},
+			[2]string{"type", "iban"}, [2]string{"black", "fop"}, "UA***6001",
 		},
 		{
 			"Jars",
-			bank.Jars{{ID: "jar-1", Title: name}, {ID: "jar-2", Title: name}},
-			[2]string{"id", "titleSet"}, [2]string{"jar-1", "jar-2"}, "true",
+			bank.Jars{{ID: "jar-1", Title: name, Currency: currency.UAH}, {ID: "jar-2", Title: name, Currency: currency.USD}},
+			[2]string{"currency", "titleSet"}, [2]string{"UAH", "USD"}, "true",
 		},
 		{
 			"Transactions",
@@ -237,7 +237,7 @@ func TestLists_LogValueUnderEveryHandler(t *testing.T) {
 	} {
 		check := func(t *testing.T, out string) {
 			t.Helper()
-			for _, s := range []string{tin, iban, name, text, "mc-1", "mc-2"} {
+			for _, s := range []string{tin, iban, name, text, "mc-1", "mc-2", "acc-1", "acc-2", "jar-1", "jar-2"} {
 				assert.NotContains(t, out, s)
 			}
 		}

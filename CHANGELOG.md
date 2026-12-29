@@ -9,6 +9,20 @@
 
 ### Added
 
+- Методи `LogValue` і `Format` для `monobank.Client`, `jar.Client`,
+  `personal.Client`, `corporate.Client`, `business.Client`, `acquiring.Client`,
+  `openbanking.Client` і `bank.Client` показують тип і замасковані базові
+  адреси. `acquiring` зберігає режим у виводі. Токени, ключі та User-Agent приховано.
+
+- **Списки з персональними даними маскують себе у `fmt` самі (#505).** Метод `Format` отримали:
+  `bank.Accounts`, `bank.Jars`, `bank.ManagedClients`, `bank.Transactions`, `business.Accounts`,
+  `business.Contacts`, `business.SalaryRecipients`, `business.StatementItems`,
+  `business.BatchAttributes`, `business.BatchEmployees`, `business.FailedEmployees`,
+  `business.SalaryRegistryRecipients`, `business.SalaryRegistryRecipientErrors`,
+  `openbanking.AccountList`, `openbanking.TransactionList`, `personal.PaymentLegs` (`LogValue`
+  вони вже мали). Маска тепер діє з `%s` і `%q` й тоді, коли вказівник на список лежить у
+  структурі, зрізі чи map. JSON не змінився.
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -401,6 +415,39 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: `installment.Client`, надрукований або записаний у slog як значення (`*cli`), тепер
+  маскується, як і вказівник (#504).** Було: поля структури, зокрема базова адреса як є (ключ
+  магазину не показувався й раніше); стало:
+  `{storeID:… secret:*** baseURL:https://u2.monobank.com.ua}`, від адреси лише схема, хост і
+  порт. `LogValue`, `String`, `GoString` і `Format` мають тепер отримувач-значення; набір методів
+  `*installment.Client` не змінився, `installment.Client` отримав ці чотири методи.
+
+- **Увага: списки з маскою друкуються однаково з кожним дієсловом `fmt` (#505).** Було: вказівник
+  на `bank.Accounts` та інші списки з розділу Added — `&[{…}]`, а `%#v` — `bank.Accounts{{…}}`;
+  стало: `[{…}]`. `%v` самого списку не змінився.
+
+- **Увага: адреса, у хості якої є керівний, невидимий символ чи символ зміни напрямку або
+  хибний UTF-8, друкується в логах, `fmt` і текстах помилок як `***` (#505).** Було: хост як є;
+  стало: `***`. Хости звичайними літерами, зокрема кирилицею, друкуються, як і раніше.
+
+- **Увага: наявна маска в логах і `fmt` стала суворішою в `bank` і `business` (#503).** Було →
+  стало:
+  - імена: перша літера й стільки зірочок, скільки літер (`О*****`) → перша літера й `***`
+    (`О***`), ім'я з однієї літери — `***`;
+  - `bank.Transaction.CounterName`: перша літера → `***`;
+  - `bank.Account`: `id` видно → `***`, як у `webhook.Data`; `bank.Jar`: `id` видно → `***`;
+  - `business.SalaryRecipient`: `amount` видно → `amountSet:true`;
+  - `business.Contact`: `leClientID` видно → `leClientIDSet:true`;
+  - `business.SalaryRegistryStatus`: `declineReasonLen` показував довжину причини → поля нема,
+    лишилося `declineReasonSet`;
+  - `business.WebhookPayment` і `business.WebhookEvent`: IBAN показували країну й останні 4
+    символи, ім'я контрагента — першу літеру → `***`;
+  - IBAN із 7–8 символів і маска картки з 5–6, а також такі значення з не-ASCII символом:
+    було видно частину → приховано цілком.
+
+  Якщо ви шукаєте в логах за цими значеннями, записуйте потрібне поле окремо, наприклад
+  `slog.String("account", acc.AccountID)`. JSON не змінився, нових експортованих імен немає.
 
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
