@@ -83,3 +83,25 @@ func TestInvalidRequestHeaderClosesBody(t *testing.T) {
 	require.ErrorIs(t, New().Do(req, nil), ErrInvalidUserAgent)
 	assert.True(t, body.closed)
 }
+
+func TestInvalidTrailerNotSent(t *testing.T) {
+	for _, hook := range []bool{false, true} {
+		srv, got := userAgentServer(t)
+		ctx, tr := notsent.Track(t.Context())
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/test", strings.NewReader("payload"))
+		require.NoError(t, err)
+		setTrailer := func(r *http.Request) { r.Trailer = http.Header{"X-Note": {"MARK\n"}} }
+		opts := []Option{WithBaseURL(srv.URL)}
+		if hook {
+			opts = append(opts, WithRequestHook(setTrailer))
+		} else {
+			setTrailer(req)
+		}
+		err = New(opts...).Do(req, nil)
+		require.Error(t, err)
+		_, notSent := tr.NotSent(err)
+		assert.True(t, notSent)
+		assert.False(t, tr.Unsettled())
+		assert.Empty(t, *got)
+	}
+}

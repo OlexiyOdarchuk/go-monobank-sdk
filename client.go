@@ -478,7 +478,8 @@ func (c Client) StatementPacing() time.Duration {
 // *http.Request with a path-only URL: it is appended to the path of the
 // configured base URL (see [WithBaseURL]).
 //
-// An invalid HTTP header name or value is refused before the transport.
+// Invalid header and trailer names or values already present on the
+// request are refused before the transport.
 // The error omits the name and value. An invalid User-Agent value
 // matches [ErrInvalidUserAgent]. Headers added during authorization
 // or by a request hook are checked on every attempt too.
@@ -519,7 +520,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	if c.baseURL == nil {
 		return ErrInvalidURL
 	}
-	if err := checkRequestHeaders(req.Header); err != nil {
+	if err := checkRequestHeaders(req); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
@@ -648,7 +649,14 @@ func readOnly(method string) bool {
 
 // checkRequestHeaders follows net/http's transport checks. Once the
 // transport has been called a failed write has an uncertain outcome.
-func checkRequestHeaders(headers http.Header) error {
+func checkRequestHeaders(req *http.Request) error {
+	if err := checkHeaderFields(req.Header); err != nil {
+		return err
+	}
+	return checkHeaderFields(req.Trailer)
+}
+
+func checkHeaderFields(headers http.Header) error {
 	for name, values := range headers {
 		// RFC 9110 section 5.1: a field name is a nonempty token.
 		if name == "" || strings.ContainsFunc(name, func(r rune) bool {
@@ -689,7 +697,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	if c.onReq != nil {
 		c.onReq(req)
 	}
-	if err := checkRequestHeaders(req.Header); err != nil {
+	if err := checkRequestHeaders(req); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
