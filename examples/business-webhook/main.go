@@ -110,8 +110,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.Handle("/webhooks/monobank-business/token", tokens)
 	mux.Handle("/webhooks/monobank-business", h)
-	// The handlers set no deadline for reading a request, so set
-	// ReadHeaderTimeout and ReadTimeout here.
+	// Bound headers and provide a fallback for wrappers that hide deadlines.
 	srv := &http.Server{
 		Addr:              ":8080",
 		Handler:           mux,

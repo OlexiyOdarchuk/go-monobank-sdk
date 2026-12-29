@@ -215,6 +215,15 @@ and `WithPaymentCancel` to test without real payments. Each accepts a
 
 ## Quick start: Webhook (receive events)
 
+Webhook, callback, token and relay API handlers use `BodyTimeout` for the
+whole body read. Zero means 10 s, a negative value disables the handler
+deadline, and a timeout returns 408. Set the server's `ReadHeaderTimeout`
+and `ReadTimeout`. A positive `ReadTimeout` no longer than the handler limit
+is kept. Otherwise the handler starts a fresh deadline at the body read.
+Use a negative `BodyTimeout` to preserve an existing deadline unconditionally.
+Only `ReadTimeout` bounds the body when a wrapper hides
+`SetReadDeadline` without implementing `Unwrap() http.ResponseWriter`.
+
 ```go
 package main
 
@@ -476,8 +485,7 @@ The order is this: the bank calls the token endpoint (`TokenURL`) while
 `SaveWebhook` runs and may deliver events right after it. So first start both
 handlers, and only then call `SaveWebhook`. Both addresses must be `https` and
 must not redirect: the bank does not follow redirects. Set `ReadHeaderTimeout`
-and `ReadTimeout` on the `http.Server`: the handlers set no deadline for
-reading a request.
+and `ReadTimeout` on the `http.Server`.
 
 Tokens are not stored but computed from `TokenSecret` and the current minute,
 so an issued token is accepted after a restart and by other instances with the
@@ -501,7 +509,16 @@ For production set `Dedup`, `DedupContext` or `DedupClaim` to a store that
 lasts. With several instances use `DedupClaim`: with the other two, two
 instances can still process one event at the same time.
 
-The bank delivers an event again (about every 5 minutes) only after a timeout,
+Per bank support (2026-12-24), the bank makes five attempts four minutes
+apart, ignores `Retry-After` and stops sending when the receiver's token
+changes. Each attempt has its own `X-Bank-Delivery-Id`. A transfer between
+accounts of one company produces two events. The answer about `reverse`
+was ambiguous, so handle reversals separately. Only one signature version
+is in use. Support said a new one would be announced in advance and advised
+avoiding newlines in the payment purpose. Length units and whether an empty
+purpose is accepted remain unclear.
+
+The bank delivers an event again only after a timeout,
 a connection error, a 3xx, 408, 429 or 5xx; any other 4xx is final: the event
 does not come again and has to be found in the statement. The bank promises
 neither the interval nor the number of attempts. An error from `OnEvent` is
@@ -979,7 +996,8 @@ Other useful sentinel errors:
 - `Options.DedupContext` (`ContextDeduper`) — dedup for stores that take
   a context and can fail (Redis, SQL). A `Has` error → 503 without
   calling `OnEvent`; an `Add` error after `OnEvent` succeeded → 200 and
-  `OnError`. Mono retries after 60 s and 600 s and then disables the
+  `OnError`. Bank support (2026-12-24) says sending stops after three failures.
+  Per the spec Mono retries after 60 s and 600 s and then disables the
   webhook, so a store outage of about 11 minutes or more can switch it
   off. Cannot be combined with `Dedup` (`ErrDedupConflict`).
 - `NewMemoryDeduper(n)` — LRU set keyed on `Data.Transaction.ID` (the
