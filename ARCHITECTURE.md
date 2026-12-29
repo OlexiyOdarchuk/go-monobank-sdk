@@ -180,7 +180,9 @@ Personal payments are three POST requests through the shared client. `CreatePaym
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
 unknown the caller repeats the call with the same `externalId`, which the bank refuses for
-24 hours. Of the responses only `paymentId` and `status` are decoded strictly; any other
+24 hours. The optional `account` is an opaque debit account ID. The bank checks
+account eligibility, ownership and the stricter purpose rule for `fop` payments.
+The client makes no extra lookup. Of the responses only `paymentId` and `status` are decoded strictly; any other
 field that does not fit is left at its zero value, so it cannot cost the caller the
 `paymentId`. Status and cancellation use the same model, with the response currency applied
 to the total and to each card debit. The bank sends the final status to `callbackUrl`, or to
