@@ -19,7 +19,9 @@ import (
 // [ErrInvalidRequest] before any request is made, and a limit of 0 or
 // less is left out of the request, so the API default (10) applies. A
 // window the URL cannot carry is [ErrInvalidTimeRange], and it is
-// checked first. See [StatementDirection] for the order. The API takes
+// checked first. After the limit, an empty or blank account returns
+// [ErrInvalidRequest] without sending a request. See [StatementDirection]
+// for the order. The API takes
 // both bounds in whole seconds. [Client.StatementAll] sends a larger page
 // size as [StatementMaxLimit] instead of refusing it.
 //
@@ -45,6 +47,9 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	}
 	if limit > StatementMaxLimit {
 		return nil, fmt.Errorf("%w: limit must be at most %d", ErrInvalidRequest, StatementMaxLimit)
+	}
+	if err := checkPathID("account", account); err != nil {
+		return nil, err
 	}
 
 	uri := "/ext/v1/statement/" + url.PathEscape(account) + "/" + strconv.FormatInt(from.Unix(), 10)

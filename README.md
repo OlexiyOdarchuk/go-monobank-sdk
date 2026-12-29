@@ -930,6 +930,10 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
+Порожні ідентифікатори в шляху та ті, що складаються лише з пробільних символів,
+SDK відхиляє до відправлення. Перевіряйте `ErrEmptyID` у `personal`, `corporate`
+і `openbanking`, `business.ErrInvalidRequest` або `jar.ErrEmptyJarID` через `errors.Is`.
+
 Пробільний `Consent-ID` дає `openbanking.ErrMissingConsentID`. У гарантійному листі дату рахунку можна пропустити. Некоректна дата (потрібно `YYYY-MM-DD`) дає `installment.ErrInvalidInvoice`.
 
 ### `bank` — публічні endpoint-и
