@@ -45,10 +45,6 @@
   хост. Якщо ви показували такі значення користувачеві через `%v`, беріть потрібні поля
   напряму. JSON не змінився.
 
-- У `personal.PaymentCreateRequest` додано необов’язкове поле `Account` для вибору
-  рахунку списання. Без нього вибір залишається за банком. Додано `PaymentCardWhite`
-  і `PaymentCardFOP`. Якщо в літералі структури поля задано позиційно, вкажіть їхні назви.
-
 - **`webhook/relay`: програма може сама забирати події, `GET /relay/v1/events/next` (#461).**
   Програма, яка не приймає з'єднань, питає relay власним relay-ключем
   `?after=<курсор>&wait=<0..25>` і отримує одну подію такою, як її надіслав банк (тіло байт
@@ -59,6 +55,10 @@
   `OnError`. Другий одночасний запит того самого ключа — `409 PULL_IN_PROGRESS`.
   `GET /relay/v1/info` тепер містить `"features":["pull"]`. Протокол спільний з monobank-rs.
   Новий метод `Relay.CheckMaxBody` викликає лише сам SDK.
+
+- У `personal.PaymentCreateRequest` додано необов’язкове поле `Account` для вибору
+  рахунку списання. Без нього вибір залишається за банком. Додано `PaymentCardWhite`
+  і `PaymentCardFOP`. Якщо в літералі структури поля задано позиційно, вкажіть їхні назви.
 
 - **`openbanking`: `TransactionStatus.IsFinal`, `TransactionStatus.IsDebited` і `SCAStatus.IsFinal` (#427).**
   `TransactionStatus.IsFinal()` каже, коли припинити опитувати платіж (`ACSC`, `ACCC`,
