@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -464,7 +464,7 @@ func (r *Relay) clientInfo(w http.ResponseWriter, c credential) {
 // setWebhook answers POST /personal/webhook: it fills the credential's
 // slot, or for an empty URL empties its slots.
 func (r *Relay) setWebhook(w http.ResponseWriter, req *http.Request, c credential) {
-	f, aerr := readTargetFields(w, req, "webHookUrl", "filter")
+	f, aerr := r.readTargetFields(w, req, "webHookUrl", "filter")
 	if aerr == nil && f.url == nil {
 		aerr = badRequest("the field \"webHookUrl\" is missing")
 	}
@@ -492,7 +492,7 @@ func (r *Relay) setWebhook(w http.ResponseWriter, req *http.Request, c credentia
 // postTarget answers POST /relay/v1/targets: a target of the account or
 // the admin that takes no slot.
 func (r *Relay) postTarget(w http.ResponseWriter, req *http.Request, c credential) {
-	f, aerr := readTargetFields(w, req, "url", "filter")
+	f, aerr := r.readTargetFields(w, req, "url", "filter")
 	if aerr == nil && (f.url == nil || *f.url == "") {
 		aerr = badRequest("the field \"url\" is missing or empty")
 	}
@@ -511,7 +511,7 @@ func (r *Relay) postTarget(w http.ResponseWriter, req *http.Request, c credentia
 }
 
 func (r *Relay) patchTarget(w http.ResponseWriter, req *http.Request, c credential, id string) {
-	f, aerr := readTargetFields(w, req, "filter", "paused")
+	f, aerr := r.readTargetFields(w, req, "filter", "paused")
 	if aerr != nil {
 		writeError(w, aerr)
 
@@ -576,10 +576,10 @@ func (f targetFields) Format(s fmt.State, verb rune) { redact.Format(s, verb, f.
 
 // readTargetFields reads the body of a request about a target, which may
 // have the members named in allowed.
-func readTargetFields(w http.ResponseWriter, req *http.Request, allowed ...string) (targetFields, *apiError) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxBodyBytes))
+func (r *Relay) readTargetFields(w http.ResponseWriter, req *http.Request, allowed ...string) (targetFields, *apiError) {
+	data, err := bodyread.Read(w, req, maxBodyBytes, r.api.bodyTimeout)
 	if err != nil {
-		return targetFields{}, bodyError(err)
+		return targetFields{}, r.bodyError(err)
 	}
 	f, err := parseTargetFields(data, allowed)
 	if err != nil {
