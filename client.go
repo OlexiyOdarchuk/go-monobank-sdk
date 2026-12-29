@@ -51,6 +51,13 @@ var (
 	// expected status was longer than the limit set by
 	// [WithMaxResponseSize].
 	ErrResponseTooLarge = errors.New("monobank: response body too large")
+	// ErrInvalidUserAgent is returned by every call of a client whose
+	// [WithUserAgentPrefix] was given a part that is empty or only spaces
+	// and tabs, or has a character other than a space and visible ASCII, or whose
+	// [WithUserAgent] was given a value that a header cannot carry: one with
+	// a line break or an ASCII control character other than a tab. Nothing
+	// is sent, and the error text does not repeat the value.
+	ErrInvalidUserAgent = errors.New("monobank: invalid User-Agent")
 )
 
 // Sentinel errors for the common HTTP statuses. [APIError.Is]
@@ -278,6 +285,11 @@ type Client struct {
 	statementPacing    time.Duration
 	statementPacingSet bool
 	userAgent          string
+	// userAgentErr is set while the last value given to
+	// [WithUserAgentPrefix] or [WithUserAgent] cannot be sent; every
+	// [Client.Do] returns it. It is apart from optErr so that a later
+	// option can replace the value.
+	userAgentErr error
 
 	// unsafeRetries allows retrying POST/PATCH without an
 	// Idempotency-Key. Default is false: methods that are not provably
@@ -466,6 +478,12 @@ func (c Client) StatementPacing() time.Duration {
 // resolution, error mapping) instead of reimplementing it. Pass an
 // *http.Request with a path-only URL: it is appended to the path of the
 // configured base URL (see [WithBaseURL]).
+//
+// Invalid header and trailer names or values already present on the
+// request are refused before the transport.
+// The error omits the name and value. An invalid User-Agent value
+// matches [ErrInvalidUserAgent]. Headers added during authorization
+// or by a request hook are checked on every attempt too.
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	if req == nil {
 		return c.do(&progress{}, req, v, expectedStatusCodes)
@@ -494,11 +512,26 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	if c.optErr != nil {
 		return c.optErr
 	}
+	if c.userAgentErr != nil {
+		if req != nil && req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return c.userAgentErr
+	}
 	if req == nil {
 		return ErrEmptyRequest
 	}
 	if c.baseURL == nil {
 		return ErrInvalidURL
+	}
+	if err := checkRequestHeaders(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return err
+	}
+	if req.Header == nil {
+		req.Header = make(http.Header)
 	}
 	if len(expectedStatusCodes) == 0 {
 		expectedStatusCodes = []int{http.StatusOK}
@@ -618,6 +651,36 @@ func readOnly(method string) bool {
 	}
 }
 
+// checkRequestHeaders follows net/http's transport checks. Once the
+// transport has been called a failed write has an uncertain outcome.
+func checkRequestHeaders(req *http.Request) error {
+	if err := checkHeaderFields(req.Header); err != nil {
+		return err
+	}
+	return checkHeaderFields(req.Trailer)
+}
+
+func checkHeaderFields(headers http.Header) error {
+	for name, values := range headers {
+		// RFC 9110 section 5.1: a field name is a nonempty token.
+		if name == "" || strings.ContainsFunc(name, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+				strings.ContainsRune("!#$%&'*+-.^_`|~", r))
+		}) {
+			return errors.New("monobank: invalid request header name")
+		}
+		for _, value := range values {
+			if strings.ContainsFunc(value, notInHeader) {
+				if strings.EqualFold(name, "User-Agent") {
+					return ErrInvalidUserAgent
+				}
+				return errors.New("monobank: invalid request header value")
+			}
+		}
+	}
+	return nil
+}
+
 // attempt sends req once. route is the request URL without the base
 // URL's path prefix.
 func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
@@ -637,6 +700,16 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 
 	if c.onReq != nil {
 		c.onReq(req)
+	}
+	if err := checkRequestHeaders(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		// Complete the hook pair, including tracing spans.
+		if c.onResp != nil {
+			c.onResp(nil, &attemptError{err: err, req: req})
+		}
+		return err
 	}
 	if c.logger != nil {
 		c.logger.Debug("monobank: sending request",

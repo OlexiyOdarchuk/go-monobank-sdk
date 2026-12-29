@@ -162,7 +162,9 @@ type AccountCheck struct {
 	// the owner's clientId is known, a check first reads it through
 	// Owner's own client, and so waits for that client's limiter.
 	// Request and response hooks in Options see the value checked, in
-	// X-Token: keep them from logging it.
+	// X-Token: keep them from logging it. An invalid User-Agent or
+	// base URL is reported to OnError as a configuration problem.
+	// It neither rejects the token nor starts a bank block pause.
 	Options []monobank.Option
 }
 
@@ -915,6 +917,12 @@ func (c *accountCheck) ask(ctx context.Context, v, want string) (
 	var apiErr *monobank.APIError
 	switch {
 	case err == nil:
+	case errors.Is(err, monobank.ErrInvalidUserAgent):
+		return checkUnavailable, nil, bankCheckInterval, errors.New("relay: AccountCheck.Options: invalid User-Agent")
+	case errors.Is(err, monobank.ErrInsecureBaseURL):
+		return checkUnavailable, nil, bankCheckInterval, errors.New("relay: AccountCheck.Options: insecure base URL")
+	case errors.Is(err, monobank.ErrInvalidURL):
+		return checkUnavailable, nil, bankCheckInterval, errors.New("relay: AccountCheck.Options: invalid base URL")
 	case errors.As(err, &apiErr):
 		// Only 401 and 403 say the token is not valid. Any other answer (a
 		// 404 from a wrong base URL, a 400, a redirect, 429, 5xx) tells
