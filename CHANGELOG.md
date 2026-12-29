@@ -402,12 +402,12 @@
 
 ### Changed
 
-- **Увага.** `openbanking` відхиляє пробільний `Consent-ID` (`ErrMissingConsentID`), а три методи гарантійних листів `installment` перевіряють передану дату рахунку (`ErrInvalidInvoice`) до запиту (#518).
-
 - **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту.**
   Для виписок `personal` і `corporate` повертають `ErrEmptyID`, для `jar.ByLongID` —
   `jar.ErrEmptyJarID`. У `business` методи `Account`, `AccountBalances`, `PaymentState`,
   `Statement` і `StatementAll` повертають помилку, сумісну з `ErrInvalidRequest`.
+
+- **Увага.** `openbanking` відхиляє пробільний `Consent-ID` (`ErrMissingConsentID`), а три методи гарантійних листів `installment` перевіряють передану дату рахунку (`ErrInvalidInvoice`) до запиту (#518).
 
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
