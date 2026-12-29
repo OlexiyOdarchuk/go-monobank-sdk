@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
@@ -175,7 +176,7 @@ func TestTargetGetsTheBanksRequestByteForByteAndVerifiesIt(t *testing.T) {
 	assert.Equal(t, "bank-key", got.Get("X-Key-Id"))
 	assert.Equal(t, "1", got.Get(HopsHeader))
 	assert.Equal(t, "application/json", got.Get("Content-Type"))
-	assert.True(t, strings.HasPrefix(got.Get("User-Agent"), "monobank-relay/"), got.Get("User-Agent"))
+	assert.Equal(t, "monobank-relay/"+useragent.Version(), got.Get("User-Agent"))
 	names := make([]string, 0, len(got))
 	for k := range got {
 		names = append(names, k)

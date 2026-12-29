@@ -404,6 +404,11 @@
 
 - **Увага.** `bank.DrainWindow` повертає `ErrInvalidTimeRange` для `to < from` замість порожнього успішного результату. Запитів немає (#392).
 
+- **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту.**
+  Для виписок `personal` і `corporate` повертають `ErrEmptyID`, для `jar.ByLongID` —
+  `jar.ErrEmptyJarID`. У `business` методи `Account`, `AccountBalances`, `PaymentState`,
+  `Statement` і `StatementAll` повертають помилку, сумісну з `ErrInvalidRequest`.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
@@ -451,6 +456,18 @@
   `country`, `fee` і `agentFee`. У v2.3.0 ці типи друкувалися без маски. Якщо ви шукаєте в
   логах за `reference`, записуйте його окремим полем:
   `slog.String("reference", inv.Reference)`. JSON не змінився.
+
+- **Увага: `installment.DailyReport` і `openbanking` відхиляють значення, які не можуть бути
+  правильними (#497).** Запит не надсилається, помилка не повторює значення; раніше такі запити
+  йшли до банку.
+  - `installment.DailyReport`: дата із самих пробільних символів дає `ErrEmptyDate`, як і порожня,
+    а та, що не є справжньою датою у формі `YYYY-MM-DD` (`2024-1-15`, `2024-02-30`, дата з часом
+    чи з пробілами навколо), — нову `installment.ErrInvalidDate`. Беріть
+    `t.Format(time.DateOnly)`.
+  - `openbanking`: id згоди, рахунку, платежу й авторизації із самих пробільних символів дає
+    `ErrEmptyID`, як і порожній. Передавайте id таким, як його повернув банк.
+
+  Нове експортоване ім'я: `installment.ErrInvalidDate`. Інтерфейси `API` не змінено.
 
 - **Увага: `Error()` помилок банку екранує невидимі й керівні символи (#472).** Стосується
   `monobank.APIError`, `acquiring.APIError` і `jar.APIError`: текст помилки лишається в одному
