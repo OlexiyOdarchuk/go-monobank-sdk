@@ -19,12 +19,12 @@ import (
 // statementPage gets a page whose "transactions" value is report.
 func statementPage(t *testing.T, status BookingStatus, report string) (*TransactionsResponse, error) {
 	t.Helper()
-	cli, got := newTestClient(t, jsonHandler(http.StatusOK,
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK,
 		`{"account":{"iban":"UA41","currency":"UAH"},"transactions":`+report+`}`))
 	page, err := cli.Transactions(t.Context(), "acc", TransactionsOptions{
 		AccountOptions: AccountOptions{ConsentID: "c1"}, BookingStatus: status,
 	})
-	assert.Equal(t, []string{string(status)}, got.Query["bookingStatus"], "the filter is sent as asked")
+	assert.Equal(t, []string{string(status)}, last().Query["bookingStatus"], "the filter is sent as asked")
 
 	return page, err
 }
