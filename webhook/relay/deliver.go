@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
@@ -156,7 +157,7 @@ func (r *Relay) enqueue(t *target, j *job) bool {
 }
 
 func queueFullError(t *target) error {
-	return fmt.Errorf("relay: the queue of the target at %s is full; its oldest delivery was dropped", t.host)
+	return fmt.Errorf("relay: the queue of the target at %s is full; its oldest delivery was dropped", banktext.Line(t.host))
 }
 
 // run is the worker of one target: it starts due jobs, at most
@@ -328,7 +329,7 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	default:
 		t.dropped++
 		report = fmt.Errorf("relay: an event was dropped for the target at %s after %d attempts: %s",
-			t.host, j.attempts, o.reason)
+			banktext.Line(t.host), j.attempts, o.reason)
 	}
 	t.mu.Unlock()
 	t.signal()
