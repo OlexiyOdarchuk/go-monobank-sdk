@@ -20,6 +20,9 @@ import (
 // tokenized, the bank keeps the walletId of the first token and
 // ignores yours (see [SaveCardData.WalletID]).
 // https://monobank.ua/api-docs/acquiring/extras/tokens/get--api--merchant--wallet
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, error) {
 	q := url.Values{}
 	if walletID != "" {
@@ -95,7 +98,7 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 	if err := c.guardSplitLines("WalletPayment", in.MerchantPaymInfo); err != nil {
 		return nil, err
 	}
-	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
+	if err := requirePositiveAmount("WalletPaymentRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
 	if err := checkOrderData(in.MerchantPaymInfo); err != nil {

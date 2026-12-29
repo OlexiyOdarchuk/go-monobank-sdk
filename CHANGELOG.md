@@ -402,6 +402,23 @@
 
 ### Changed
 
+- **Увага: `acquiring`: тексти помилок про суму, тип платежу, період і кошик більше не містять
+  значень (#454).** Раніше текст цитував значення, яке передав виклик: `got -5`,
+  `PaymentType "verification"`, дати `from` і `to`, а в кошику назву товару (`item "Кава"`),
+  кількість, ціну й суми. Тепер він називає поле запиту й правило, наприклад
+  `CancelRequest.Amount must not be negative`, а в кошику ще й позицію рядка, від 0, як у
+  `BasketOrder[i]`: `acquiring: basket item code is required (item 2)`. Позицію додають
+  `Basket.Add` і `AddItem`; `BasketItem.Validate` і `NewBasketItem` самі її не знають і
+  повертають сентинел, а для кількості, що не є скінченним числом, добутку, що не вміщується,
+  та підсумку з округленням — сентинел з коротким поясненням без значень. Зачеплено
+  `ErrInvalidAmount` (`CancelInvoice`, `FinalizeInvoice`, обидва `*Partial`, `CreateInvoice`,
+  `PaymentDirect`, `WalletPayment`, `SyncPayment`, `POSTransactionCancel`,
+  `SubscriptionCreate`, `SubscriptionEdit`), `ErrInvalidPaymentType`, `ErrInvalidPeriod` у
+  `Statement` і `ErrBasketCode`, `ErrBasketQty`, `ErrBasketSum`, `ErrBasketOverflow`,
+  `ErrBasketTotal`. Сентинели, `errors.Is`, умови відмови й запити не змінилися. Якщо код
+  порівнює чи розбирає текст цих помилок, переведіть його на `errors.Is`. Нових експортованих
+  імен немає.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
