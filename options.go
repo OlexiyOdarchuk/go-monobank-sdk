@@ -338,9 +338,9 @@ func isInsecureBaseURL(uri string) bool {
 // *http.Transport itself. Another one, a wrapper that adds tracing for
 // example, or an [HTTPDoer] may not report its connections, so with it a call
 // that is sent once, and any other write without a key, is not repeated after
-// a failed connection. An *http.Transport with TLSNextProto filled counts as
-// another one; so should one with RegisterProtocol for https, but the SDK
-// cannot see that. An answer that breaks off is returned as
+// a failed connection. An *http.Transport with a function of yours in
+// TLSNextProto counts as another one; so should one with RegisterProtocol for
+// https, but the SDK cannot see that. An answer that breaks off is returned as
 // an error, and nothing is retried once the caller's context has ended.
 //
 // When the attempts are used up, the error is that of the last one.

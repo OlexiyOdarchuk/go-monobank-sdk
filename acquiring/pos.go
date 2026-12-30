@@ -14,7 +14,13 @@ import (
 // DefaultPOSLanguage is the Accept-Language sent on
 // POST /api/merchant/pos-transaction-cancel when
 // [POSTransactionCancelRequest.Language] is empty.
-const DefaultPOSLanguage = "uk"
+const DefaultPOSLanguage = POSLanguageUkrainian
+
+// Possible values of [POSTransactionCancelRequest.Language].
+const (
+	POSLanguageUkrainian = "uk"
+	POSLanguageEnglish   = "en"
+)
 
 // POSTransactionCancelRequest is the body of
 // POST /api/merchant/pos-transaction-cancel. RRN is the reference
@@ -26,8 +32,10 @@ type POSTransactionCancelRequest struct {
 	RRN    string `json:"rrn"`
 	Amount int64  `json:"amount"`
 	// Language goes out as the Accept-Language header, which the docs
-	// mark as required: the language of the response, "uk" or "en".
-	// Empty means [DefaultPOSLanguage]. It is not part of the body.
+	// mark as required: the language of the response,
+	// [POSLanguageUkrainian] or [POSLanguageEnglish]; the docs allow no
+	// other, and one returns [ErrInvalidRequest] before the request. Empty
+	// means [DefaultPOSLanguage]. It is not part of the body.
 	Language string `json:"-"`
 }
 
@@ -100,6 +108,9 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // for that webhook, and offer [Client.POSTransactionCancelStatus] for
 // when it was not received.
 //
+// A 200 with no body at all is a success with an empty response. An answer
+// without a status gives an error that says the refund may have been done.
+//
 // Partial refunds are allowed: Amount must not exceed what remains
 // after previous refunds. A zero or negative Amount returns
 // [ErrInvalidAmount] and nothing is sent. Documented errors: 400 (invalid parameters,
@@ -126,7 +137,7 @@ func (c *Client) POSTransactionCancelWithResponse(
 }
 
 func (c *Client) posTransactionCancel(
-	ctx context.Context, in *POSTransactionCancelRequest, decode bool,
+	ctx context.Context, in *POSTransactionCancelRequest, readBody bool,
 ) (*POSTransactionCancelResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -136,6 +147,11 @@ func (c *Client) posTransactionCancel(
 	}
 	if err := requirePositiveAmount("POSTransactionCancelRequest.Amount", in.Amount); err != nil {
 		return nil, err
+	}
+	switch in.Language {
+	case "", POSLanguageUkrainian, POSLanguageEnglish:
+	default:
+		return nil, invalid("POSTransactionCancelRequest.Language must be uk or en")
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -151,15 +167,29 @@ func (c *Client) posTransactionCancel(
 		lang = DefaultPOSLanguage
 	}
 	req.Header.Set("Accept-Language", lang)
-	if !decode {
-		return nil, c.c.Do(req, nil, http.StatusOK)
+	if !readBody {
+		return nil, c.sendWrite(req, in.RRN)
 	}
-	var out POSTransactionCancelResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	resp, cut, err := c.send(req)
+	if err != nil {
 		return nil, err
 	}
+	if cut == nil && len(bytes.TrimSpace(resp)) == 0 {
+		// A 200 says that the refund has been started. An error here could
+		// make the caller refund twice.
+		return &POSTransactionCancelResponse{}, nil
+	}
+	o, err := parseAnswer(resp, cut)
+	if len(o) == 0 && err != nil {
+		return nil, mayBeDone(in.RRN, err)
+	}
+	o.asText("tranId")
+	out, bad := decode[POSTransactionCancelResponse](o)
+	if err == nil {
+		err = o.need(bad, fieldStatus)
+	}
 
-	return &out, nil
+	return &out, mayBeDone(in.RRN, err)
 }
 
 // POSTransactionCancelStatus returns a refund created by
@@ -193,8 +223,15 @@ func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef strin
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out POSTransactionCancelStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
+		return nil, err
+	}
+	o.asText("cancelRef", "originalTranId", "rrn")
+	out, bad := decode[POSTransactionCancelStatusResponse](o)
+	// The spec requires no field, but without any of these the answer is
+	// not about a refund.
+	if err := o.needAny(bad, fieldStatus, "cancelRef", "originalTranId", "rrn", fieldAmount); err != nil {
 		return nil, err
 	}
 

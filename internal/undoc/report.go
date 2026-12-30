@@ -167,6 +167,8 @@ type EnumHit struct {
 	value  string
 	length int
 	class  string
+	// withheld is set for a sensitive enum: the other fields are empty.
+	withheld bool
 }
 
 // maxEnumLength bounds the length a payload gives.
@@ -180,6 +182,9 @@ var enumClasses = []string{
 }
 
 func newEnumHit(path Path, value string) EnumHit {
+	if sensitivePath(path.String()) {
+		return EnumHit{path: path, withheld: true}
+	}
 	h := EnumHit{path: path, value: value}
 	h.class, h.length = ValueFacts(value)
 	if !enumValueShown(value) {
@@ -308,11 +313,17 @@ type Report struct {
 	value    string
 	length   int
 	class    string
+	// withheld says that an unknown value is not described: got is its type
+	// alone.
+	withheld bool
 
 	// payload is the report's JSON, cut to maxPayload when the shapes
 	// allow it, with the depths of the shapes in it.
 	payload             []byte
 	respDepth, reqDepth int
+
+	// sending is what the warn says about sending; [Publish] sets it.
+	sending sending
 }
 
 // Unparsed is the report of a body that does not decode into
@@ -381,6 +392,7 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, seen See
 	case UnknownValue:
 		rep.path, rep.expected, rep.enum = eh.path, String, true
 		rep.got, rep.value, rep.length, rep.class = String, eh.value, eh.length, eh.class
+		rep.withheld = eh.withheld
 	case NewField:
 		rep.path, rep.expected, rep.got = fh.path, Object, fh.got
 	}
@@ -502,7 +514,7 @@ type wireExpected struct {
 }
 
 // wireGot is the got part. For an unknown enum value it has the value's
-// class and length, never the value.
+// class and length, never the value; for a sensitive one only the type.
 type wireGot struct {
 	Class  string `json:"class,omitempty"`
 	Length *int   `json:"length,omitempty"`
@@ -569,7 +581,7 @@ func (rep *Report) wireExpected() wireExpected {
 
 func (rep *Report) wireGot() wireGot {
 	g := wireGot{Type: rep.got.String()}
-	if rep.kind == UnknownValue {
+	if rep.kind == UnknownValue && !rep.withheld {
 		n := rep.length
 		g.Class, g.Length = rep.class, &n
 	}
