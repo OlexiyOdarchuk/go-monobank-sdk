@@ -16,9 +16,9 @@ func Capture(ctx context.Context, h *http.Header) context.Context {
 	return context.WithValue(ctx, key{}, h)
 }
 
-// Record copies h for the caller of [Capture], if there is one.
-func Record(ctx context.Context, h http.Header) {
-	if to, ok := ctx.Value(key{}).(*http.Header); ok {
-		*to = h.Clone()
-	}
+// From returns the destination of [Capture], or nil.
+func From(ctx context.Context) *http.Header {
+	h, _ := ctx.Value(key{}).(*http.Header)
+
+	return h
 }

@@ -326,11 +326,14 @@ wait between their own requests, because the bank allows one statement call a mi
   implementations of it keep compiling.
 - `ASPSP-SCA-Approach` and `Location` are fields of the results where the spec lists them, outside
   the JSON. They reach the call through its context (`internal/answerheader`), not a hook of the
-  client, so concurrent calls do not mix.
+  client, so concurrent calls do not mix. The root client takes this and the
+  other values for one call (`basecheck`, `errmessage`, `limitkey`) out of the context before any
+  hook runs, so they do not apply to a request that a hook makes with it.
 - The test-certificate desk has its own server in the spec, so `RequestTestCertificate` refuses the
   production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
   no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
-  (`internal/readpost`). A CSR that is PEM is sent as its base64.
+  (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
+  parses, or its base64. The block alone is sent, as base64.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),

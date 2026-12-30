@@ -5,6 +5,7 @@ import (
 	"errors"
 	"iter"
 	"slices"
+	"sync/atomic"
 )
 
 // ErrRepeatedPage is the error of [Client.TransactionsAll] when the bank's
@@ -34,8 +35,8 @@ var ErrRepeatedPage = errors.New("openbanking: the next statement page was alrea
 //
 // To stop early, use an ordinary break: no further page is read. Each loop
 // starts anew, from opts.PageID if it is set. An id set with
-// [ContextWithRequestID] goes with the first page, and the others have their
-// own. Every page is a request, and a consent has a budget of them, see "Rate
+// [ContextWithRequestID] goes with the first page of the first loop, and every
+// other request has its own. Every page is a request, and a consent has a budget of them, see "Rate
 // limits" in the package documentation.
 //
 // The method is not in [API], so that implementations of that interface keep
@@ -43,8 +44,13 @@ var ErrRepeatedPage = errors.New("openbanking: the next statement page was alrea
 func (c *Client) TransactionsAll(
 	ctx context.Context, accountID string, opts TransactionsOptions,
 ) iter.Seq2[Transaction, error] {
+	var pinUsed atomic.Bool
+
 	return func(yield func(Transaction, error) bool) {
 		ctx, opts := ctx, opts
+		if pinUsed.Swap(true) {
+			ctx = ownRequestID(ctx)
+		}
 		read := map[string]bool{opts.PageID: true}
 		for {
 			if err := ctx.Err(); err != nil {

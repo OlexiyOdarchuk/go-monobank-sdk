@@ -373,8 +373,9 @@ type Href struct {
 // separator (up to 14 integer and 3 fractional digits), so the SDK
 // keeps it a string: a float64 would silently round, and the repo's
 // money.Money is a minor-unit integer with no room for the third
-// decimal this API allows. [Amount.Money] converts it when it fits. The field is named Value to avoid the
-// stutter of Amount.Amount; the wire tag is the spec's "amount".
+// decimal this API allows. [Amount.Money] converts it when it fits. The field
+// is named Value to avoid the stutter of Amount.Amount; the wire tag is the
+// spec's "amount".
 type Amount struct {
 	// Currency is the ISO 4217 alpha-3 code, e.g. "UAH".
 	Currency string `json:"currency"`

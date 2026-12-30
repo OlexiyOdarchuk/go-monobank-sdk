@@ -3,6 +3,7 @@ package openbanking
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -52,10 +53,12 @@ type CertificateRequest struct {
 	// EDRPOU is the organisation's ЄДРПОУ code (max 10 chars).
 	EDRPOU string `json:"edrpou"`
 	// CSRPEM is the certificate signing request, PEM-encoded and then
-	// base64-encoded. The PEM itself, a text that starts with -----BEGIN,
-	// is taken too, and the SDK encodes it. The spec requires the CSR to be
-	// signed with ECDSA. Keep the exact string: it is also the lookup key
-	// of [Client.TestCertificateStatus].
+	// base64-encoded. The PEM itself is taken too, and the SDK encodes it.
+	// Only a certificate request is accepted: one PEM block of the type
+	// CERTIFICATE REQUEST or NEW CERTIFICATE REQUEST that parses. Text around
+	// the block is left out. The spec requires the CSR to be signed with
+	// ECDSA. Keep the exact string: it is also the lookup key of
+	// [Client.TestCertificateStatus].
 	CSRPEM string `json:"csrPem"`
 }
 
@@ -107,7 +110,8 @@ type CertificateStatusResponse struct {
 // A field that is blank or longer than its limit in [CertificateRequest],
 // counted in characters, is [ErrInvalidRequest], nothing sent; the first
 // such field is named. Blank is empty or whitespace only. That whitespace
-// counts as empty is the SDK's own rule.
+// counts as empty is the SDK's own rule. A CSRPEM that is not a certificate
+// request is refused in the same way.
 //
 // Per the spec the issued test certificate carries the PSD2 roles
 // PSP_AI and PSP_PI, is valid for two years, and works against
@@ -122,13 +126,18 @@ func (c *Client) RequestTestCertificate(
 	if err := in.check(); err != nil {
 		return nil, err
 	}
+	csr, err := csrBase64(in.CSRPEM)
+	if err != nil {
+		return nil, err
+	}
 	sent := *in
-	sent.CSRPEM = csrBase64(in.CSRPEM)
+	sent.CSRPEM = csr
 	body, err := json.Marshal(sent)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(basecheck.With(ctx, notProduction), http.MethodPost, certRequestPath, bytes.NewReader(body))
+	ctx = basecheck.With(ctx, notProduction)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, certRequestPath, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -151,15 +160,43 @@ func notProduction(base *url.URL) error {
 	return nil
 }
 
-// csrBase64 returns csr as the spec asks for it: the base64 of the PEM. A
-// text that is not PEM is taken to be that already.
-func csrBase64(csr string) string {
-	if strings.HasPrefix(strings.TrimSpace(csr), "-----BEGIN") {
-		return base64.StdEncoding.EncodeToString([]byte(csr))
+// csrBase64 returns csr as the spec asks for it: the base64 of the PEM. csr is
+// the PEM or its base64, and one that is already right is returned as it is.
+func csrBase64(csr string) (string, error) {
+	const begin = "-----BEGIN "
+	text, encoded := csr, false
+	if !strings.Contains(csr, begin) {
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(csr))
+		if err != nil {
+			return "", errNotCSR
+		}
+		text, encoded = string(decoded), true
+	}
+	// Counted by the marker, because pem.Decode passes over a block that is
+	// broken.
+	if strings.Count(text, begin) != 1 {
+		return "", errNotCSR
+	}
+	start := strings.Index(text, begin)
+	block, rest := pem.Decode([]byte(text[start:]))
+	if block == nil || len(block.Headers) != 0 ||
+		block.Type != "CERTIFICATE REQUEST" && block.Type != "NEW CERTIFICATE REQUEST" {
+		return "", errNotCSR
+	}
+	if _, err := x509.ParseCertificateRequest(block.Bytes); err != nil {
+		return "", errNotCSR
+	}
+	switch {
+	case start != 0 || !isBlank(string(rest)):
+		text = string(pem.EncodeToMemory(block))
+	case encoded:
+		return csr, nil
 	}
 
-	return csr
+	return base64.StdEncoding.EncodeToString([]byte(text)), nil
 }
+
+var errNotCSR = refuse("csrPem", "must be one PEM block with a certificate request, or the base64 of it")
 
 // TestCertificateStatus polls a test-certificate application and, on
 // [CertApproved], returns the issued certificate.
@@ -171,7 +208,7 @@ func csrBase64(csr string) string {
 // (errors.Is against [monobank.ErrNotFound]).
 //
 // The call is a POST that only reads, so it is retried like a read, see
-// [monobank.WithRetry]. The CSR is encoded as in
+// [monobank.WithRetry]. The CSR is checked and encoded as in
 // [CertificateRequest.CSRPEM].
 //
 // A CSR that is empty or only whitespace is [ErrEmptyID], nothing sent.
@@ -180,9 +217,13 @@ func (c *Client) TestCertificateStatus(ctx context.Context, csrPEM string) (*Cer
 	if isBlank(csrPEM) {
 		return nil, ErrEmptyID
 	}
+	csr, err := csrBase64(csrPEM)
+	if err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(struct {
 		CSRPEM string `json:"csrPem"`
-	}{CSRPEM: csrBase64(csrPEM)})
+	}{CSRPEM: csr})
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
@@ -190,7 +231,6 @@ func (c *Client) TestCertificateStatus(ctx context.Context, csrPEM string) (*Cer
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-
 	readpost.Mark(req)
 
 	out, err := read[CertificateStatusResponse](c, req, "status")

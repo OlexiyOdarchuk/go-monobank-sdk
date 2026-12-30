@@ -673,7 +673,7 @@ func validCertificateRequest() *CertificateRequest {
 		Email:         "test@example.com",
 		Description:   "Інтеграція з Open Banking API для надання послуг агрегації рахунків",
 		EDRPOU:        "12345678",
-		CSRPEM:        "LS0tLS1CRUdJTi...",
+		CSRPEM:        testCSR(),
 	}
 }
 
@@ -711,7 +711,7 @@ func TestRequestTestCertificate_limits(t *testing.T) {
 		if f.most == 0 {
 			t.Run(f.name+"/no limit", func(t *testing.T) {
 				in := validCertificateRequest()
-				*f.of(in) = strings.Repeat("a", 5000)
+				*f.of(in) += strings.Repeat("\n", 5000)
 				_, err := request(t, in)
 				require.NoError(t, err)
 			})
@@ -749,7 +749,7 @@ func TestTestCertificateStatus_blankCSR(t *testing.T) {
 		require.ErrorIs(t, err, ErrEmptyID, "%q", blank)
 		require.Empty(t, got.Method, "nothing may be sent")
 	}
-	for _, csr := range []string{"x", " x ", "LS0tLS1CRUdJTi...\n"} {
+	for _, csr := range []string{testCSR(), testCSR() + "\n"} {
 		got, err := status(t, csr)
 		require.NoError(t, err)
 		var sent map[string]string
@@ -865,7 +865,7 @@ func TestConstraints_fieldOrder(t *testing.T) {
 			{"email", func() { in.Email = "x" }},
 			{"description", func() { in.Description = "x" }},
 			{"edrpou", func() { in.EDRPOU = "x" }},
-			{"csrPem", func() { in.CSRPEM = "x" }},
+			{"csrPem", func() { in.CSRPEM = testCSR() }},
 		}, func() (*capture, error) {
 			cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"status":"pending"}`))
 			_, err := cli.RequestTestCertificate(context.Background(), in)

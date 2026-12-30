@@ -86,8 +86,8 @@
 // SCAApproach and Location fields of [CreateConsentResponse],
 // [CreatePaymentResponse] and [StartAuthorisationResponse].
 //
-// For a payment authorisation the spec states that _links.scaRedirect is present
-// only under the [SCARedirect] approach. It does not repeat that
+// For a payment authorisation the spec states that _links.scaRedirect is
+// present only under the [SCARedirect] approach. It does not repeat that
 // guarantee for a consent authorisation, so treat the link there as
 // present-or-not rather than as a signal of the approach.
 //
@@ -105,7 +105,9 @@
 //
 // With a [monobank.KeyedLimiter] these calls use the consent id as the
 // default key, so each consent has a bucket of its own; the other calls share
-// the empty one. A key set with [monobank.WithLimiterKey] wins.
+// the empty one. A key set with [monobank.WithLimiterKey] wins. Give the
+// limiter an idleTTL above zero: without it the buckets of old consents are
+// never removed.
 package openbanking
 
 import (
@@ -213,11 +215,11 @@ type Client struct {
 // New returns a [Client] aimed at [BaseURLProduction].
 //
 // New does not require a client certificate. Every operation but the two of
-// the test-certificate desk (see [NewSandbox]) authenticates in the TLS handshake: without a transport
-// that presents the QWAC, the first such call fails there. For those
-// operations prefer [NewMTLS], which takes the certificate as an
-// argument. Use New with a transport of your own when you need to wrap
-// it:
+// the test-certificate desk (see [NewSandbox]) authenticates in the TLS
+// handshake: without a transport that presents the QWAC, the first such call
+// fails there. For those operations prefer [NewMTLS], which takes the
+// certificate as an argument. Use New with a transport of your own when you
+// need to wrap it:
 //
 //	httpCli, err := openbanking.NewMTLSHTTPClientFromFiles(
 //		"qwac.pem", "qwac.key", "")

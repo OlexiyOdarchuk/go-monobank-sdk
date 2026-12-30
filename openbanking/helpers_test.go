@@ -2,8 +2,14 @@ package openbanking
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -234,6 +240,18 @@ func TestTransactionsAll_requestIDs(t *testing.T) {
 	assert.NotEqual(t, pinned, s.ids[1])
 	assert.NotEqual(t, pinned, s.ids[2])
 	assert.NotEqual(t, s.ids[1], s.ids[2])
+
+	// Nor does it go with the first page of a second loop.
+	s.ids = nil
+	all := s.client(t).TransactionsAll(ContextWithRequestID(t.Context(), pinned), "a1", statementOptions())
+	for range 2 {
+		for _, err := range all {
+			require.NoError(t, err)
+		}
+	}
+	require.Len(t, s.ids, 6)
+	assert.Equal(t, pinned, s.ids[0])
+	assert.NotContains(t, s.ids[1:], pinned)
 }
 
 // The spec lists Location for the 201 of a consent and of the authorisation
@@ -288,6 +306,60 @@ func TestCreates_responseHeaders(t *testing.T) {
 	}
 	assert.Contains(t, fmt.Sprintf("%v", *started), "REDIRECT")
 	assert.Contains(t, fmt.Sprintf("%v", CreatePaymentResponse{SCAApproach: SCADecoupled}), "DECOUPLED")
+}
+
+// A request hook may replace the context, and one that makes a request of its
+// own with it does not write to the result of the outer call.
+func TestCreates_responseHeadersWithHooks(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "https://other")
+	}))
+	defer other.Close()
+	inner := monobank.New(monobank.WithBaseURL(other.URL))
+	nested := func(ctx context.Context) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/x", nil)
+		if assert.NoError(t, err) {
+			assert.NoError(t, inner.Do(req, nil))
+		}
+	}
+	for name, opts := range map[string][]monobank.Option{
+		"nested call": {
+			monobank.WithRequestHook(func(r *http.Request) { nested(r.Context()) }),
+			monobank.WithResponseHook(func(r *http.Response, _ error) { nested(r.Request.Context()) }),
+		},
+		"replaced context": {
+			monobank.WithRequestHook(func(r *http.Request) { *r = *r.WithContext(context.Background()) }),
+		},
+	} {
+		cli, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("ASPSP-SCA-Approach", "DECOUPLED")
+			jsonHandler(http.StatusCreated, everyRequiredField)(w, r)
+		}, opts...)
+		out, err := cli.StartConsentAuthorisation(t.Context(), "c1")
+		require.NoError(t, err, name)
+		assert.Equal(t, SCADecoupled, out.SCAApproach, name)
+		assert.Empty(t, out.Location, name)
+	}
+}
+
+// The check of the base URL is for the application alone, not for a request
+// that a hook makes with its context.
+func TestRequestTestCertificate_nestedCallToProduction(t *testing.T) {
+	inner := monobank.New(monobank.WithBaseURL(BaseURLProduction), monobank.WithHTTPDoer(doerFunc(
+		func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		})))
+	calls := 0
+	cli, _ := newTestClient(t, csrAnswers, monobank.WithRequestHook(func(r *http.Request) {
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "/x", nil)
+		if assert.NoError(t, err) {
+			assert.NoError(t, inner.Do(req, nil))
+			calls++
+		}
+	}))
+	_, err := cli.RequestTestCertificate(t.Context(), validCertificateRequest())
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
 }
 
 // Calls that run at the same time on one client each get their own headers.
@@ -364,40 +436,140 @@ func TestRequestTestCertificate_answers(t *testing.T) {
 	for _, body := range []string{"<html>", `{"status":5}`, `{"status"`} {
 		cli, _ := newTestClient(t, jsonHandler(http.StatusCreated, body))
 		out, err := cli.RequestTestCertificate(t.Context(), validCertificateRequest())
-		requireAccepted(t, err, body)
+		requireAccepted(t, err, "RequestTestCertificate", body)
 		assert.NotNil(t, out)
 	}
 }
 
-// The spec: "CSR у PEM форматі, закодований у base64".
-func TestCSR_rawPEMIsEncoded(t *testing.T) {
-	const pemText = "-----BEGIN CERTIFICATE REQUEST-----\nMIIB\n-----END CERTIFICATE REQUEST-----\n"
-	encoded := base64.StdEncoding.EncodeToString([]byte(pemText))
-	require.True(t, strings.HasPrefix(encoded, "LS0tLS1CRUdJTi"), "the start of the spec's example")
-	for given, want := range map[string]string{
-		pemText: encoded, encoded: encoded, "LS0tLS1CRUdJTi...": "LS0tLS1CRUdJTi...",
-		"\n " + pemText: base64.StdEncoding.EncodeToString([]byte("\n " + pemText)),
+// csrBlock is a PEM block of the given type with a new throwaway request, and
+// keyBlock one with a throwaway key.
+func csrBlock(blockType string) string {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject: pkix.Name{CommonName: "test"},
+	}, key)
+	if err != nil {
+		panic(err)
+	}
+
+	return string(pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}))
+}
+
+func keyBlock(blockType string) string {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		panic(err)
+	}
+
+	return string(pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}))
+}
+
+func base64Of(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+// testCSR is a request in the form of the spec: "CSR у PEM форматі,
+// закодований у base64".
+var testCSR = sync.OnceValue(func() string { return base64Of(csrBlock("CERTIFICATE REQUEST")) })
+
+// csrCalls are the two calls that take a CSR.
+var csrCalls = map[string]func(context.Context, *Client, string) error{
+	"RequestTestCertificate": func(ctx context.Context, c *Client, csr string) error {
+		in := validCertificateRequest()
+		in.CSRPEM = csr
+		_, err := c.RequestTestCertificate(ctx, in)
+		if in.CSRPEM != csr {
+			panic("the caller's request was changed")
+		}
+
+		return err
+	},
+	"TestCertificateStatus": func(ctx context.Context, c *Client, csr string) error {
+		_, err := c.TestCertificateStatus(ctx, csr)
+
+		return err
+	},
+}
+
+// csrAnswers answers both calls.
+func csrAnswers(w http.ResponseWriter, r *http.Request) {
+	status := http.StatusCreated
+	if strings.HasSuffix(r.URL.Path, "/status") {
+		status = http.StatusOK
+	}
+	jsonHandler(status, `{"status":"pending"}`)(w, r)
+}
+
+func TestCSR_isSentInTheFormOfTheSpec(t *testing.T) {
+	block, other := csrBlock("CERTIFICATE REQUEST"), csrBlock("NEW CERTIFICATE REQUEST")
+	require.True(t, strings.HasPrefix(base64Of(block), "LS0tLS1CRUdJTi"), "the start of the spec's example")
+	wrapped := base64Of(block)[:64] + "\n" + base64Of(block)[64:] + "\n"
+	const dump = "Certificate Request:\n    Data:\n        Subject: CN=test\n"
+	for _, tc := range []struct{ name, given, want string }{
+		{"right", base64Of(block), base64Of(block)},
+		{"right, on lines", wrapped, wrapped},
+		{"PEM", block, base64Of(block)},
+		{"PEM of the other type", other, base64Of(other)},
+		{"PEM without the last line end", strings.TrimSpace(block), base64Of(strings.TrimSpace(block))},
+		{"text before PEM", dump + block, base64Of(block)},
+		{"text before PEM in base64", base64Of(dump + block), base64Of(block)},
+		{"text after PEM", block + dump, base64Of(block)},
+		{"byte order mark", "\ufeff" + block, base64Of(block)},
+		{"space around PEM", "\n " + block + "\n\n", base64Of(block)},
 	} {
-		sent := func(last func() *capture) string {
+		for name, call := range csrCalls {
+			cli, last := newTestClient(t, csrAnswers)
+			require.NoError(t, call(t.Context(), cli, tc.given), "%s %s", name, tc.name)
 			var body struct {
 				CSRPEM string `json:"csrPem"`
 			}
 			require.NoError(t, json.Unmarshal(last().Body, &body))
-
-			return body.CSRPEM
+			assert.Equal(t, tc.want, body.CSRPEM, "%s %s", name, tc.name)
 		}
-		cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{}`))
-		in := validCertificateRequest()
-		in.CSRPEM = given
-		_, err := cli.RequestTestCertificate(t.Context(), in)
-		require.NoError(t, err)
-		assert.Equal(t, want, sent(last))
-		assert.Equal(t, given, in.CSRPEM, "the caller's request is not changed")
+	}
+}
 
-		cli, last = newTestClient(t, jsonHandler(http.StatusOK, `{"status":"pending"}`))
-		_, err = cli.TestCertificateStatus(t.Context(), given)
-		require.NoError(t, err)
-		assert.Equal(t, want, sent(last))
+func TestCSR_onlyARequestIsAccepted(t *testing.T) {
+	csr, key := csrBlock("CERTIFICATE REQUEST"), keyBlock("PRIVATE KEY")
+	const marker = "MARKER"
+	inBlock := func(blockType string, headers map[string]string, bytes []byte) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: blockType, Headers: headers, Bytes: bytes}))
+	}
+	der, _ := pem.Decode([]byte(csr))
+	for name, given := range map[string]string{
+		"key":                      key,
+		"EC key":                   keyBlock("EC PRIVATE KEY"),
+		"key called a request":     keyBlock("CERTIFICATE REQUEST"),
+		"key, then request":        key + csr,
+		"request, then key":        csr + key,
+		"broken key, then request": strings.Replace(key, "-----END", "", 1) + csr,
+		"request, then broken key": csr + key[:len(key)/2],
+		"key inside the text":      "text " + key + csr,
+		"two requests":             csr + csr,
+		"certificate":              inBlock("CERTIFICATE", nil, der.Bytes),
+		"unknown type":             inBlock(marker, nil, der.Bytes),
+		"headers":                  inBlock("CERTIFICATE REQUEST", map[string]string{"X": marker}, der.Bytes),
+		"not a request":            inBlock("CERTIFICATE REQUEST", nil, []byte(marker)),
+		"cut":                      csr[:len(csr)-10],
+		"text":                     marker,
+		"text that is base64":      "MARKERxx",
+		"base64 of base64":         base64Of(base64Of(csr)),
+	} {
+		for _, text := range []string{given, base64Of(given)} {
+			for call, do := range csrCalls {
+				cli, last := newTestClient(t, csrAnswers)
+				err := do(t.Context(), cli, text)
+				require.ErrorIs(t, err, ErrInvalidRequest, "%s %s", call, name)
+				assert.Empty(t, last().Method, "nothing may be sent")
+				assert.Equal(t, ErrInvalidRequest.Error()+": csrPem must be one PEM block with a certificate request, "+
+					"or the base64 of it", err.Error(), "a fixed text")
+			}
+		}
 	}
 }
 
@@ -407,7 +579,7 @@ func TestTestCertificateStatus_isRetried(t *testing.T) {
 		want int32
 		call func(*Client) error
 	}{
-		"status": {3, func(c *Client) error { _, err := c.TestCertificateStatus(t.Context(), "csr"); return err }},
+		"status": {3, func(c *Client) error { _, err := c.TestCertificateStatus(t.Context(), testCSR()); return err }},
 		"application": {1, func(c *Client) error {
 			_, err := c.RequestTestCertificate(t.Context(), validCertificateRequest())
 

@@ -1572,6 +1572,20 @@ amt = installment.MoneyFromMajor(2499.99) // rounds half away from zero
   3300-3499 car rental, 3500-3999 lodging).
 - `mcc.Code(5912).Category()` → `mcc.CategoryHealth` (pharmacy override).
 
+### `openbanking` — statuses, amounts and the test certificate
+
+- After starting an authorisation poll `ConsentStatus` until `ConsentStatus.IsValid` (the
+  consent can be used) or `ConsentStatus.IsFinal` (it will not become valid any more) is true.
+- `CreatePayment` and the calls that start an authorisation return `SCAApproach`, the way of
+  confirmation the bank chose; `CreateConsent` and the same calls return `Location`, the address
+  of what was created. The SDK reads both from response headers where the spec lists them;
+  without the header they are empty.
+- `Amount.Money` converts the text of an amount to `money.Money` exactly, or returns `false`
+  when it does not fit (for example, with a third decimal).
+- `NewSandbox` is a client without a certificate for `RequestTestCertificate` and
+  `TestCertificateStatus`. Pass the CSR as PEM or as its base64; only a certificate request is
+  accepted, anything else is `ErrInvalidRequest`.
+
 ### Paginators
 
 Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:

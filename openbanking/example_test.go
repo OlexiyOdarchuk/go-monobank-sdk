@@ -165,6 +165,8 @@ func ExampleClient_TransactionsAll() {
 		}
 		if amount, ok := tx.TransactionAmount.Money(); ok {
 			fmt.Println(tx.BookingDate, amount)
+		} else {
+			fmt.Println(tx.BookingDate, tx.TransactionAmount.Value, tx.TransactionAmount.Currency)
 		}
 	}
 	// Output:

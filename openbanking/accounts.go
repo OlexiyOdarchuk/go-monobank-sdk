@@ -111,8 +111,8 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 // Paging is cursor-based: when Transactions.Links.Next is set, pull its
 // pageId query parameter (see [NextPageID]) into opts.PageID and repeat
 // the call. When the address of that link gives no pageId, Transactions
-// returns the page together with [ErrUnreadablePageLink]: its entries are good, and the
-// entries of the pages after it are missing.
+// returns the page together with [ErrUnreadablePageLink]: its entries are
+// good, and the entries of the pages after it are missing.
 func (c *Client) Transactions(
 	ctx context.Context, accountID string, opts TransactionsOptions,
 ) (*TransactionsResponse, error) {
@@ -184,9 +184,10 @@ func (c *Client) Transactions(
 //	}
 //
 // It reports false when the page has no such link, which makes it the last
-// one, and also when the address of the link gives no pageId. The two differ in the error of
-// [Client.Transactions]: the second is [ErrUnreadablePageLink]. The href may be
-// absolute or relative; only its query is read.
+// one, and also when the address of the link gives no pageId. The two differ
+// in the error of [Client.Transactions]: the second is
+// [ErrUnreadablePageLink]. The href may be absolute or relative; only its
+// query is read.
 func NextPageID(page *TransactionsResponse) (string, bool) {
 	if !hasNextLink(page) {
 		return "", false
