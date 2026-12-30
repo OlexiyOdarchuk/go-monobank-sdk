@@ -94,7 +94,6 @@ func TestGrantsDates(t *testing.T) {
 		assert.Nil(t, page.Grants[0].ExpiresAt)
 	})
 	for name, dates := range map[string]string{
-		"malformed grantedAt": `"grantedAt":"01.05.2026"`,
 		"malformed expiresAt": `"grantedAt":"2026-05-01T09:00:00Z","expiresAt":"2026-11-01"`,
 		"empty expiresAt":     `"grantedAt":"2026-05-01T09:00:00Z","expiresAt":""`,
 	} {
@@ -103,6 +102,64 @@ func TestGrantsDates(t *testing.T) {
 			var parseErr *time.ParseError
 			require.ErrorAs(t, err, &parseErr)
 			assert.Nil(t, page)
+		})
+	}
+}
+
+// The time of the grant is for display, so a value that cannot be read must
+// not cost the caller the page.
+func TestGrantsUnreadableGrantedAt(t *testing.T) {
+	for name, field := range map[string]string{
+		"missing":           ``,
+		"null":              `"grantedAt":null,`,
+		"number":            `"grantedAt":1777626000,`,
+		"object":            `"grantedAt":{"seconds":1777626000},`,
+		"array":             `"grantedAt":["2026-05-01T09:00:00Z"],`,
+		"bool":              `"grantedAt":true,`,
+		"empty string":      `"grantedAt":"",`,
+		"other format":      `"grantedAt":"01.05.2026",`,
+		"date without time": `"grantedAt":"2026-05-01",`,
+		"time without zone": `"grantedAt":"2026-05-01T09:00:00",`,
+		"impossible date":   `"grantedAt":"2026-02-30T09:00:00Z",`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"grants":[{"requestIdMask":"abcd…wxyz","name":"first",` +
+					`"permissions":"pj","sendIds":["id"],` + field +
+					`"expiresAt":"2026-11-01T09:00:00Z","unknown":{"a":1}},` +
+					`{"name":"second","grantedAt":"2026-05-01T12:00:00+03:00","expiresAt":null}],` +
+					`"nextCursor":"next"}`))
+			})
+			page, err := c.Grants(t.Context(), 0, "")
+			require.NoError(t, err)
+			require.Len(t, page.Grants, 2)
+			assert.Equal(t, GrantInfo{
+				RequestIDMask: "abcd…wxyz",
+				Name:          "first",
+				Permissions:   "pj",
+				SendIDs:       []string{"id"},
+				ExpiresAt:     new(time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)),
+			}, page.Grants[0])
+			assert.True(t, page.Grants[0].GrantedAt.IsZero())
+			second := page.Grants[1]
+			assert.Equal(t, "second", second.Name)
+			assert.True(t, second.GrantedAt.Equal(time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)), second.GrantedAt)
+			assert.Equal(t, new("next"), page.NextCursor)
+		})
+	}
+}
+
+// Only GrantedAt is read leniently.
+func TestGrantInfoOtherFieldsStayStrict(t *testing.T) {
+	for name, body := range map[string]string{
+		"name":      `{"name":1}`,
+		"sendIds":   `{"sendIds":"id"}`,
+		"expiresAt": `{"grantedAt":1,"expiresAt":1}`,
+		"grant":     `"grant"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var g GrantInfo
+			assert.Error(t, json.Unmarshal([]byte(body), &g))
 		})
 	}
 }
