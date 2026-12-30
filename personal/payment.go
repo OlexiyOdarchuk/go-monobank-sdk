@@ -138,6 +138,10 @@ type PaymentPayer struct {
 
 // PaymentReceiverInfo is the recipient as shown on creation.
 type PaymentReceiverInfo struct {
+	// MaskedName is the recipient's shortened name for a card or a phone,
+	// and the company's name for an IBAN. For a payment from a fop account
+	// to the payer's own card it is the name of that card and its last 4
+	// digits.
 	MaskedName string `json:"maskedName"`
 }
 

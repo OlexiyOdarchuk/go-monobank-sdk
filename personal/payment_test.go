@@ -94,6 +94,20 @@ func TestCreatePayment_account(t *testing.T) {
 	}
 }
 
+// Without Account the body is byte for byte the one sent before the field
+// existed: no "account" key, not even an empty one.
+func TestCreatePayment_accountUnset(t *testing.T) {
+	const want = `{"externalId":"order-private","receiver":{"type":"phone","phone":"0500000000"},"amount":15000,"ccy":980,"purpose":"private-purpose","callbackUrl":"https://example.test/private-callback"}`
+	srv := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.ResponderFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, want, string(data))
+		monobanktest.JSON(`{"paymentId":"001","status":"awaiting_confirmation"}`).RespondHTTP(w, r)
+	}))
+	_, err := personal.New("test-token", srv.Option()).CreatePayment(t.Context(), paymentRequest())
+	require.NoError(t, err)
+}
+
 func TestPaymentAmounts(t *testing.T) {
 	req := paymentRequest()
 	req.Amount = money.Money{Minor: 100}
