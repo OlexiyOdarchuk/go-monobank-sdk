@@ -46,8 +46,8 @@ func (e *decodeError) Unwrap() error { return e.err }
 // last without the value; so can the error of a type that decodes itself, if
 // its own text does not repeat the value.
 func Explain(err error, data []byte, t reflect.Type) error {
-	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
-		return &decodeError{msg: fmt.Sprintf("not JSON (offset %d)", se.Offset), err: se}
+	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return NotJSON(err)
 	}
 	if _, ok := errors.AsType[*json.InvalidUnmarshalError](err); ok {
 		return err // a mistake in the call; there is no type to look at
@@ -62,7 +62,12 @@ func Explain(err error, data []byte, t reflect.Type) error {
 	if ok {
 		clean := *withoutValue(te).(*json.UnmarshalTypeError) //nolint:errorlint,forcetypeassert // the type is kept
 		clean.Field = listIndex.ReplaceAllString(path, "")    // as encoding/json writes it
+		_, large := errors.AsType[*somewhereIn](cause)
 		switch {
+		case large && path != "":
+			return &decodeError{msg: fmt.Sprintf("a value inside field %q has another type", path), err: &clean}
+		case large:
+			return &decodeError{msg: "a value has another type", err: &clean}
 		case path != "":
 			return &decodeError{msg: fmt.Sprintf("field %q is not %s", path, wanted(te.Type)), err: &clean}
 		case wanted(te.Type) == object:
@@ -87,6 +92,17 @@ func Explain(err error, data []byte, t reflect.Type) error {
 	}
 
 	return fmt.Errorf("%s: %w", name, cause)
+}
+
+// NotJSON returns err, of a [json.Decoder], with a text of this package if data
+// was not JSON, and as it is otherwise. The text of encoding/json quotes a
+// character of the data.
+func NotJSON(err error) error {
+	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return &decodeError{msg: fmt.Sprintf("not JSON (offset %d)", se.Offset), err: se}
+	}
+
+	return err
 }
 
 // namesField reports whether the type that decodes itself says in its error
@@ -118,9 +134,16 @@ func withoutValue(err error) error {
 	return nil
 }
 
+// maxMasked is the longest value that [maskOf] looks through.
+const maxMasked = 64 << 10
+
 // maskOf returns a function that hides every text and number of value in the
-// text of an error, on its own or in quotes.
+// text of an error, on its own or in quotes. For a long value it hides the
+// whole text.
 func maskOf(value []byte) func(string) string {
+	if len(value) > maxMasked {
+		return func(string) string { return redact.Mask }
+	}
 	var pairs []string
 	hide := func(s string) {
 		const mask = redact.Mask
@@ -237,38 +260,61 @@ func unreadable(data json.RawMessage, t reflect.Type) (path string, value json.R
 	if namesField(err) {
 		return "", data, err
 	}
-	p := prober{refused: err.Error(), left: maxProbes}
+	p := prober{refused: err, left: maxProbes, bytes: maxProbed}
 	path, data = p.probe(data, decode)
+	if p.left <= 0 || p.bytes <= 0 {
+		return path, data, &somewhereIn{p.refused}
+	}
 
-	return path, data, err
+	return path, data, p.refused
 }
 
-// maxProbes is how many times [prober] decodes a value at most. Each time
-// may cost as much as the whole answer.
-const maxProbes = 200
+// somewhereIn is the error of a value that was too large to find the part of it
+// that is wrong.
+type somewhereIn struct{ error }
 
-// prober finds the part of a value that decoding refuses with the text
-// refused. It is for a type that decodes itself, whose fields cannot be read
-// from the type: what encoding/json says of the field in it depends on the Go
-// version. When left runs out, it stops at what it has found.
+func (e *somewhereIn) Unwrap() error { return e.error }
+
+// maxProbes and maxProbed are how many times [prober] decodes a value at most,
+// and how many bytes in all: each time may cost as much as the whole answer.
+const (
+	maxProbes = 200
+	maxProbed = 16 << 20
+)
+
+// prober finds the part of a value that decoding refuses with the error
+// refused, by its text. It is for a type that decodes itself, whose fields
+// cannot be read from the type: what encoding/json says of the field in it
+// depends on the Go version. When left or bytes runs out, it stops at what it
+// has found.
 type prober struct {
-	refused string
-	left    int
+	refused     error
+	left, bytes int
+}
+
+// try decodes whole and returns the error; ok is false when there is nothing
+// left to spend.
+func (p *prober) try(decode func(json.RawMessage) error, whole any) (err error, ok bool) { //nolint:revive // the error is the result
+	if p.left <= 0 || p.bytes <= 0 {
+		return nil, false
+	}
+	data, err := json.Marshal(whole)
+	if err != nil {
+		return nil, false
+	}
+	p.left--
+	if p.bytes -= len(data); p.bytes < 0 {
+		return nil, false
+	}
+
+	return decode(data), true
 }
 
 // refuses reports whether decode gives the error looked for.
 func (p *prober) refuses(decode func(json.RawMessage) error, whole any) bool {
-	if p.left <= 0 {
-		return false
-	}
-	p.left--
-	data, err := json.Marshal(whole)
-	if err != nil {
-		return false
-	}
-	err = decode(data)
+	err, ok := p.try(decode, whole)
 
-	return err != nil && err.Error() == p.refused
+	return ok && err != nil && err.Error() == p.refused.Error()
 }
 
 // probe returns the path of the guilty part of data and its JSON, or no path
@@ -309,13 +355,21 @@ func (p *prober) probe(data json.RawMessage, decode func(json.RawMessage) error)
 // returns how to put another value there. The function is nil if there is no
 // such key.
 func (p *prober) field(fields map[string]json.RawMessage, decode func(json.RawMessage) error) (string, func(json.RawMessage) any) {
+	// The probes have the keys in the order of json.Marshal. With two faults
+	// the first one then may be another than in the answer.
+	err, ok := p.try(decode, fields)
+	if !ok || err == nil {
+		return "", nil
+	}
+	p.refused = err
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		if p.left <= 0 {
-			break
-		}
 		without := maps.Clone(fields)
 		delete(without, key)
-		if p.refuses(decode, without) {
+		err, ok := p.try(decode, without)
+		if !ok {
+			break
+		}
+		if err != nil && err.Error() == p.refused.Error() {
 			continue
 		}
 

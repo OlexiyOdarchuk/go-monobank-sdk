@@ -1,9 +1,17 @@
 package undoc
 
 import (
+	"os"
 	"testing"
 	"time"
 )
+
+// No test of this package may reach the report server, even when a
+// condition that holds a report back is broken.
+func TestMain(m *testing.M) {
+	reportURL = "http://127.0.0.1:0/report/v1"
+	os.Exit(m.Run())
+}
 
 func TestWindow(t *testing.T) {
 	t0 := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
@@ -43,31 +51,64 @@ func TestWindow_ClockGoesBack(t *testing.T) {
 	}
 }
 
-func TestStartSend(t *testing.T) {
+func TestBegin(t *testing.T) {
 	ResetForTests()
 	t.Cleanup(ResetForTests)
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
-	if !startSend("a", now) || startSend("a", now) {
-		t.Fatal("a signature starts one send per process")
-	}
-	for i := 1; i < hourlyCap; i++ {
-		if !startSend(string(rune('a'+i)), now) {
-			t.Fatalf("send %d refused", i)
+	check := func(sig string, at time.Time, call, send, wantCall, wantSend bool) {
+		t.Helper()
+		if c, s := begin(sig, at, call, send); c != wantCall || s != wantSend {
+			t.Fatalf("%s: call %t, send %t", sig, c, s)
 		}
 	}
-	if startSend("over", now) {
-		t.Fatal("over the hourly cap")
+	check("a", now, false, false, false, false)
+	check("a", now, false, true, false, true)
+	check("a", now, false, true, false, false)
+	check("a", now, true, true, true, false)
+	check("a", now, true, true, false, false)
+	check("b", now, true, true, true, true)
+	if st.window.count != 3 {
+		t.Fatalf("%d places taken; a call and a send together take one", st.window.count)
 	}
-	if !startSend("over", now.Add(time.Hour)) {
-		t.Fatal("refused in the next hour")
+	for i := st.window.count; i < 20; i++ {
+		check(string(rune('a'+i)), now, false, true, false, true)
 	}
+	check("over", now, true, true, false, false)
+	check("over", now.Add(time.Hour), true, true, true, true)
 
+	for _, call := range []bool{true, false} {
+		ResetForTests()
+		full := map[string]struct{}{}
+		for i := range maxSeen {
+			full[string(rune(0x1000+i))] = struct{}{}
+		}
+		if call {
+			st.called = full
+		} else {
+			st.sent = full
+		}
+		check("new", now, true, true, !call, call)
+	}
+}
+
+func TestPending(t *testing.T) {
 	ResetForTests()
-	st.sent = map[string]struct{}{}
-	for i := range maxSeen {
-		st.sent[string(rune(0x1000+i))] = struct{}{}
+	t.Cleanup(ResetForTests)
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	both := Settings{Autoreport: true, OnReport: func(*Report) {}}
+	check := func(value string, s Settings, want work) {
+		t.Helper()
+		if got := pending("a", value, now, s); got != want {
+			t.Fatalf("%+v, want %+v", got, want)
+		}
 	}
-	if startSend("new", now) {
-		t.Fatal("the sent set is full")
-	}
+	check("v", Settings{}, work{warn: true})
+	check("v", both, work{warn: true, call: true, send: true})
+	put(&st.warned, warnKey("a", "v"))
+	check("v", both, work{call: true, send: true})
+	begin("a", now, true, false)
+	check("v", both, work{send: true})
+	begin("a", now, false, true)
+	check("v", both, work{})
+	check("another value", both, work{warn: true})
 }
