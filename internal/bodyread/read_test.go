@@ -137,6 +137,16 @@ func TestConnectionCloses(t *testing.T) {
 	}
 }
 
+// Middleware may wrap a body of no bytes, so that it is no longer
+// http.NoBody.
+func TestWrappedEmptyBodyLeavesTheConnectionOpen(t *testing.T) {
+	w := &writer{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequest("POST", "/", io.NopCloser(strings.NewReader("")))
+	r.ContentLength = 0
+	Begin(w, r, 0)
+	require.Empty(t, w.Header().Get("Connection"))
+}
+
 type wrappedResponse struct{ http.ResponseWriter }
 
 func (w wrappedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }

@@ -152,10 +152,10 @@ func TestSet_forgotTooEarly(t *testing.T) {
 	s.Add("6")
 	assert.True(t, s.ForgotTooEarly())
 	s.Watch(time.Second)
-	now = now.Add(window - 1)
+	now = now.Add(window - 2*time.Second)
 	_, token := s.Claim("7")
 	require.NoError(t, s.Complete("7", token))
-	now = now.Add(2)
+	now = now.Add(2 * time.Second)
 	s.Add("8")
 	assert.True(t, s.ForgotTooEarly(), "the longest window counts")
 }

@@ -22,10 +22,11 @@ type Body struct {
 	connection []string // Connection before that
 }
 
-// Begin sets the limits of r's body: call it before the first answer. timeout is for the whole body, counted from
-// here: 0 means defaultTimeout, a negative one no limit of its own. Where
-// the deadline cannot be set, such as behind a ResponseWriter without
-// Unwrap, only the server's own timeouts apply.
+// Begin sets the limits of r's body: call it before the first answer.
+// timeout is for the whole body, counted from here: 0 means defaultTimeout,
+// a negative one no limit of its own. Where the deadline cannot be set, such
+// as behind a ResponseWriter without Unwrap, only the server's own timeouts
+// apply.
 //
 // Until [Body.Read] has read the body to its end, an answer closes an
 // HTTP/1 connection. Over HTTP/2 only the stream ends, and a Connection
