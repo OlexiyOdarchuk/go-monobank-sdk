@@ -834,10 +834,12 @@ if err != nil { return err }
 // 1) If you know the longJarId (from the widget URL; a placeholder here) — straight to /bank/jar/{id}:
 info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 if err != nil { return err }
-fmt.Println(info.Title, info.Amount, "/", info.Goal)
+fmt.Println(info.Title, info.Money(), "/", info.GoalMoney())
 
-// 2) If you only have a short share link send.monobank.ua/<id>:
-short, err := cli.ByShortID(ctx, "clientIdFromShareLink")
+// 2) If you only have a share link:
+id, err := jar.ParseShareLink("https://send.monobank.ua/jar/AAAAAAAAAA")
+if err != nil { return err }
+short, err := cli.ByShortID(ctx, id)
 if err != nil { return err }
 // → cache short.LongJarID and use ByLongID for repeated polls
 ```
@@ -845,6 +847,10 @@ if err != nil { return err }
 Both endpoints are unauthenticated and read-only. `send.monobank.ua` has
 tighter rate limits — cache `LongJarID` and only call `ByLongID` for
 recurring updates.
+
+`ByLongID` returns an error when the answer has no `jarId`, `amount` or
+`currency`. `ByShortID` also returns an answer without a balance:
+`HasJarAmount` is then `false` and `JarAmount` is 0.
 
 `ByLongID` and `ByShortID` repeat a 429 or 5xx answer by themselves: 3
 attempts including the first, a base pause of 500 ms, at most 30 s, honoring
@@ -1162,13 +1168,13 @@ Other useful sentinel errors:
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
 The SDK refuses empty or blank IDs in the path, the query or the body before sending.
 Use `errors.Is` with `ErrEmptyID` in `acquiring`, `personal`, `corporate` and
 `openbanking`, `business.ErrInvalidRequest` (`business.ErrOperationRefRequired` for
-`Operation`) or `jar.ErrEmptyJarID`.
+`Operation`), `jar.ErrEmptyJarID` or `jar.ErrEmptyClientID`.
 
 A whitespace-only `Consent-ID` gives `openbanking.ErrMissingConsentID`. The invoice date on a
 guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
@@ -1524,6 +1530,10 @@ fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 decimals
 ```
 
+`ParseMajor` refuses digits the currency does not have (`"1.505"` in UAH is an
+error), except extra zeros at the end: `"1.500"` is 1.50 UAH. The dot is always
+the decimal point.
+
 `Money` serializes as a plain integer (minor units) — wire-compatible with
 mono's format. `Money.Major` / `String` honor `currency.Code.Decimals()`,
 taken from ISO 4217: UAH/USD/EUR/... (2 decimals), JPY/KRW/VND/...
@@ -1555,6 +1565,8 @@ amt = installment.MoneyFromMajor(2499.99) // rounds half away from zero
 - `currency.Code(980).String()` → `"UAH"`; `currency.FromAlpha3("USD")` → `840`.
 - `currency.Parse("UAH")` and `currency.Parse("980")` both → `980` — accepts
   alpha-3 or the numeric code as a string (corp-api ships either).
+- Codes withdrawn from ISO 4217 since 2017 that old statements still have are known
+  too: `BYR`, `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
 - `currency.UAH.Decimals()` → `2`; `currency.JPY.Decimals()` → `0`;
   `currency.BHD.Decimals()` → `3`.
 - `mcc.Code(5411).Category()` → `mcc.CategoryGroceries`.

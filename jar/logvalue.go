@@ -10,7 +10,7 @@ import (
 
 // LogValue implements [slog.LogValuer]. The owner's name and icon point
 // at a person, and a jar's title is user-written and often carries a
-// name or a medical purpose, so they are reduced to their presence, as
+// name or a medical purpose, as its description does, so they are reduced to their presence, as
 // in the bank package's Jar.
 func (i Info) LogValue() slog.Value {
 	return slog.GroupValue(
@@ -18,7 +18,9 @@ func (i Info) LogValue() slog.Value {
 		slog.String("currency", currency.Code(i.Currency).String()),
 		slog.String("amount", i.Money().String()),
 		slog.String("goal", i.GoalMoney().String()),
+		slog.Bool("closed", i.Closed),
 		slog.Bool("titleSet", i.Title != ""),
+		slog.Bool("descriptionSet", i.Description != ""),
 		slog.Bool("ownerNameSet", i.OwnerName != ""),
 		slog.Bool("ownerIconSet", i.OwnerIcon != ""),
 	)
@@ -29,18 +31,21 @@ func (i Info) LogValue() slog.Value {
 // [Info.LogValue] gives slog.
 func (i Info) Format(f fmt.State, verb rune) { redact.Format(f, verb, i.LogValue()) }
 
-// LogValue implements [slog.LogValuer]. Name, Description and Avatar are
-// reduced to their presence, for the reason given on [Info.LogValue].
-// The amounts are the minor units the bank sent: this answer has no
-// currency.
+// LogValue implements [slog.LogValuer]. Name, OwnerName, Description and
+// Avatar are reduced to their presence, for the reason given on
+// [Info.LogValue]. The amounts are the minor units the bank sent, because
+// the answer may have no currency; jarAmountSet is HasJarAmount.
 func (s SendInfo) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("longJarId", s.LongJarID),
+		slog.String("currency", currency.Code(s.Currency).String()),
 		slog.Int64("jarAmount", s.JarAmount),
+		slog.Bool("jarAmountSet", s.HasJarAmount),
 		slog.Int64("jarGoal", s.JarGoal),
 		slog.String("jarStatus", s.JarStatus),
 		slog.Bool("isTrusted", s.IsTrusted),
 		slog.Bool("nameSet", s.Name != ""),
+		slog.Bool("ownerNameSet", s.OwnerName != ""),
 		slog.Bool("descriptionSet", s.Description != ""),
 		slog.Bool("avatarSet", s.Avatar != ""),
 	)

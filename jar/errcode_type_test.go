@@ -78,7 +78,7 @@ func TestErrCodeNotString(t *testing.T) {
 // field out. Only a body with no jar fields besides it is an error.
 func TestErrCodeNullIsNoCode(t *testing.T) {
 	endpoints(t, func(t *testing.T, idField string, call func(*jar.Client) (bool, error)) {
-		found, err := call(clientFor(t, fmt.Sprintf(`{"errCode":null,%q:"x"}`, idField)))
+		found, err := call(clientFor(t, fmt.Sprintf(`{"errCode":null,%q:"x","amount":1,"currency":980}`, idField)))
 		require.NoError(t, err)
 		assert.True(t, found)
 
@@ -92,10 +92,10 @@ func TestErrCodeNullIsNoCode(t *testing.T) {
 // A normal body, with no errCode at all, decodes as before, and only
 // the top level of the body is looked at.
 func TestErrCodeAbsentOrNested(t *testing.T) {
-	c := clientFor(t, `{"jarId":"x","title":"Збір","meta":{"errCode":1}}`)
+	c := clientFor(t, `{"jarId":"x","title":"Збір","amount":1,"currency":980,"meta":{"errCode":1}}`)
 	info, err := c.ByLongID(context.Background(), "abc123")
 	require.NoError(t, err)
-	assert.Equal(t, &jar.Info{JarID: "x", Title: "Збір"}, info)
+	assert.Equal(t, &jar.Info{JarID: "x", Title: "Збір", Amount: 1, Currency: 980}, info)
 
 	c = clientFor(t, `{"extJarId":"x","name":"Збір","meta":{"errCode":1}}`)
 	sendInfo, err := c.ByShortID(context.Background(), "abc123")

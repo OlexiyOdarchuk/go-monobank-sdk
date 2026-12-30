@@ -88,10 +88,11 @@ func (b BalancePoint) MoneyChecked(code currency.Code) (money.Money, error) {
 // currency they do not convert, so that an amount is not scaled by a guess.
 var ErrUnknownCurrency = errors.New("business: currency with an unknown number of decimals")
 
-// hasCheckedDecimals reports whether ISO 4217 List One gives code a
-// minor unit, so that [currency.Code.Decimals] is not a guess. Package
-// currency names exactly the codes of List One; the ones it names that
-// have no minor unit are excluded here.
+// hasCheckedDecimals reports whether ISO 4217 gives code a minor unit,
+// so that [currency.Code.Decimals] is not a guess. Package currency names
+// exactly the codes of List One and those withdrawn since 2017, whose
+// minor units are known too; the ones it names that have no minor unit are
+// excluded here.
 func hasCheckedDecimals(code currency.Code) bool {
 	if _, listed := currency.FromAlpha3(code.String()); !listed {
 		return false
