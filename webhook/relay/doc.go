@@ -374,7 +374,9 @@
 // A URL has to be https, on port 443 or above 1024, without user info,
 // not IngressURL (however its path is spelled, with any query), and its
 // host must have only globally reachable addresses, which is checked on
-// every connection. With [APIOptions.AllowPrivateTargets] the account and
+// every connection. A URL that may be read as another address, with a path
+// segment "." or ".." for example (also written with %2e), is refused too.
+// With [APIOptions.AllowPrivateTargets] the account and
 // the admin may register other addresses, a key may not. Before a target
 // is saved it is sent a GET, as the bank does, and must answer 200 itself:
 // redirects are not followed. No error quotes a URL or what a target

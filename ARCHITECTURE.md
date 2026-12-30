@@ -45,6 +45,7 @@ internal/transport     HTTP transport of the SDK's own clients, time limits     
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/useragent     the User-Agent of every request to the bank          -
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
+internal/webhookurltest  addresses for the tests of that check               -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -648,8 +649,18 @@ two ends the read.
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, with a host
-and a port that can exist, without whitespace, userinfo or a fragment. An empty one is refused too, because to the bank it means "remove
-the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text
+and a port that can exist, without whitespace, userinfo or a fragment. An address is sent as
+it was written or refused, never rewritten, so one that may be read as another address is
+refused: a backslash or invalid UTF-8 anywhere; a `%`, an invisible character (Unicode
+category Cf, `Variation_Selector`, `Other_Default_Ignorable_Code_Point`), a full-width one or
+any other outside ASCII that is not a letter, a decimal digit or a mark in the host, but for
+U+00B7, U+3007 and U+30FB, which names have; the digits U+1D7CE to U+1D7FF and U+1FBF0 to
+U+1FBF9 there, which are read as ASCII ones; a number that is not a whole IPv4 address as its
+last label; a segment `.` or `..` in the path, also as `%2e`. Letters that only the UTS #46
+table maps, such as U+2102, still pass; the `xn--` form of a name always does. The relay
+applies the same check to its targets and to `IngressURL`; a target already in its state file
+is held back with a report and does not stop the start. An empty address is refused too,
+because to the bank it means "remove the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text
 does not contain the address, because its path may hold a secret.
 
 `personal.Client.SetWebHookWithFilter` is the same request with a `filter` member, for a
