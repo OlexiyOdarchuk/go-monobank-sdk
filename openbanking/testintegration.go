@@ -166,7 +166,7 @@ func csrBase64(csr string) (string, error) {
 	const begin = "-----BEGIN "
 	text, encoded := csr, false
 	if !strings.Contains(csr, begin) {
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(csr))
+		decoded, err := base64.StdEncoding.DecodeString(csr)
 		if err != nil {
 			return "", errNotCSR
 		}
