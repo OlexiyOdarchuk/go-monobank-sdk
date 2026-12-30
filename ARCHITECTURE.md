@@ -1161,10 +1161,10 @@ the path of the request. `scripts/check-undocumented.py` writes the table from t
 specs, with the statuses each lists for a route, and from the two lists that monobank-rs
 owns and the report server checks reports against: the endpoints and webhooks, and the JSON
 names. The copies are in `testdata/undocumented/shared/`. CI checks offline that the table is
-what these files give and that its specs are the pinned ones, and a test reads the clients'
-sources for a route the table does not have. A weekly workflow compares the copies with
-monobank-rs. An endpoint outside the shared list (today the two of `jar`) gives the warn and
-is never sent.
+what these files give and that its specs are the pinned ones, and a test calls every method
+of every client and looks its requests up in the table. A weekly workflow compares the copies
+with monobank-rs. An endpoint outside the shared list (today `GET /bank/jar/{longJarId}`)
+will give the warn and never be sent. No client or handler makes a report yet.
 
 ## Staying true to the API
 

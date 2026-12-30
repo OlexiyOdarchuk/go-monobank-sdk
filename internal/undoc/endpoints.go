@@ -18,6 +18,10 @@ type endpointRow struct {
 
 func (r *endpointRow) where() string { return r.method + " " + r.path }
 
+func (r *endpointRow) lists4xx() bool {
+	return slices.ContainsFunc(r.statuses, func(s int) bool { return s/100 == 4 })
+}
+
 // openBankingPrefix is in the request paths of openbanking; its spec has it
 // in the server's address.
 const openBankingPrefix = "/ext"
@@ -102,7 +106,9 @@ func (e Endpoint) Where() Where {
 // It is false for what says more about the user's setup or network than
 // about the API: 401, 403, 429, any 5xx, 404 on a path with an id, and a body
 // that is empty, not JSON or longer than a report reads. It is false too
-// for an endpoint without a spec, whose statuses nobody lists.
+// for an endpoint without a spec, whose statuses nobody lists, and for a 400
+// in a known format where the spec lists no 4xx at all: such a spec leaves
+// the errors out. monobank-rs has the same rules.
 func (e Endpoint) Unexpected(status int, knownFormat bool, body []byte) bool {
 	if e.row == nil || len(e.row.statuses) == 0 {
 		return false
@@ -113,7 +119,7 @@ func (e Endpoint) Unexpected(status int, knownFormat bool, body []byte) bool {
 		status == http.StatusNotFound && strings.Contains(e.row.path, "{"):
 		return false
 	}
-	if knownFormat && slices.Contains(e.row.statuses, status) {
+	if knownFormat && (slices.Contains(e.row.statuses, status) || status == http.StatusBadRequest && !e.row.lists4xx()) {
 		return false
 	}
 

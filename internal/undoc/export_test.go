@@ -1,6 +1,9 @@
 package undoc
 
-import "reflect"
+import (
+	"reflect"
+	"slices"
+)
 
 // Test hooks: the endpoint table and the walks that make hits come
 // later, so tests build these parts directly.
@@ -97,3 +100,11 @@ func EndpointList() []string {
 // SharedWhere and SharedFields are the lists of the report server.
 func SharedWhere() []string  { return sharedWhere }
 func SharedFields() []string { return sharedFields }
+
+// ReverseEndpoints reverses the rows of the endpoint table.
+func ReverseEndpoints() { slices.Reverse(endpointRows) }
+
+// EndpointWith is an endpoint outside the table whose spec lists statuses.
+func EndpointWith(statuses ...int) Endpoint {
+	return Endpoint{&endpointRow{method: "GET", path: "/test/only", statuses: statuses}}
+}

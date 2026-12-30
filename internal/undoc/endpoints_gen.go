@@ -189,6 +189,7 @@ var sharedWhere = []string{
 	"GET /v2/payments/{paymentProduct}/{paymentId}/authorisations/{authorisationId}",
 	"GET /v2/payments/{paymentProduct}/{paymentId}/status",
 	"POST /api/client/validate",
+	"POST /api/handler",
 	"POST /api/merchant/invoice/cancel",
 	"POST /api/merchant/invoice/create",
 	"POST /api/merchant/invoice/finalize",

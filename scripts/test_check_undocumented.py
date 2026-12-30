@@ -65,6 +65,17 @@ class SharedLists(unittest.TestCase):
                     cu.shared_list(name, body)
 
 
+class Render(unittest.TestCase):
+    def test_statuses_must_be_integers(self):
+        for status in ("200", 200.0, True, None):
+            with self.subTest(status), self.assertRaises(ValueError):
+                cu.render({"GET /a": [status]}, ["GET /a"], ["id"])
+
+    def test_a_spec_for_a_route_without_one_wins(self):
+        self.assertIn('{"POST", "/api/handler", []int{200, 400}},',
+                      cu.render({"POST /api/handler": [200, 400]}, ["GET /a"], ["id"]))
+
+
 class Tree(unittest.TestCase):
     """The commands over a copy of the vendored files."""
 
@@ -136,6 +147,15 @@ class Tree(unittest.TestCase):
         self.assertIn("one", out)
         self.pins({"one": "h1", "two": "h1"})
         self.assertEqual(self.run_main()[0], 1)
+
+    def test_a_spec_that_is_not_pinned_fails_the_check(self):
+        path = self.root / cu.ENDPOINTS
+        table = json.loads(path.read_text())
+        table["specs"]["extra"] = "h1"
+        path.write_text(json.dumps(table))
+        code, out = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("extra", out)
 
     def test_upstream(self):
         self.assertEqual(self.run_main("--upstream")[0], 0)
