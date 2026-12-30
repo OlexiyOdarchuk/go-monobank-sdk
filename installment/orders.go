@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
@@ -95,15 +97,22 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	if m := body.FinancialCompanyMerchantInfo; m != nil && *m == (FinancialCompanyMerchantInfo{}) {
 		body.FinancialCompanyMerchantInfo = nil
 	}
-	var out CreateOrderResponse
+	var out struct {
+		CreateOrderResponse
+		Message lenient.Text `json:"message"` // says why there is no order_id
+	}
 	if err := c.doJSON(noretry.With(ctx), "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if isBlank(out.OrderID) {
+		if out.Message != "" {
+			return nil, fmt.Errorf("%w: no order_id: %s", ErrIncompleteResponse, banktext.Line(string(out.Message)))
+		}
+
 		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
 	}
 
-	return &out, nil
+	return &out.CreateOrderResponse, nil
 }
 
 // OrderState returns the order's current state.

@@ -279,3 +279,18 @@ func TestPolicy_With(t *testing.T) {
 		})
 	}
 }
+
+// The floor never makes a pause longer than MaxDelay.
+func TestPolicy_floorIsCutToMaxDelay(t *testing.T) {
+	const maxDelay = 10 * time.Millisecond // below MinPause
+	for _, hint := range []time.Duration{NoHint, 0, 5 * time.Millisecond} {
+		var pauses []time.Duration
+		p := Policy{MaxAttempts: 3, BaseDelay: time.Millisecond, MaxDelay: maxDelay, Sleep: func(_ context.Context, d time.Duration) error {
+			pauses = append(pauses, d)
+
+			return nil
+		}}
+		require.Error(t, p.Run(t.Context(), func() error { return &Transient{RetryAfter: hint, Cause: errors.New("x")} }))
+		assert.Equal(t, []time.Duration{maxDelay, maxDelay}, pauses, "hint %s", hint)
+	}
+}

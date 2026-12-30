@@ -16,8 +16,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -182,16 +182,17 @@ var ErrInvalidProductCount = errors.New("installment: invalid product count")
 var ErrInvalidStoreID = errors.New("installment: storeID has a character not allowed in an HTTP header")
 
 // ErrInvalidBaseURL is returned by [New] when the base URL is not an
-// absolute http or https URL with a host, or has user info, a query or a
-// fragment: they would end up in the URL of every request. The error text
-// does not repeat the value.
+// absolute http or https URL with a host, or has a port outside
+// 1..65535, user info, a query or a fragment. The error text does not repeat
+// the value.
 var ErrInvalidBaseURL = errors.New("installment: invalid base URL")
 
 // ErrEmptyStoreID is returned by [New] when storeID is empty or only
 // whitespace.
 var ErrEmptyStoreID = errors.New("installment: storeID is empty")
 
-// ErrEmptySecret is returned by [New] when secret == "", and by
+// ErrEmptySecret is returned by [New] when secret is empty or only
+// whitespace, and by
 // [Client.VerifyCallback] on a client that has no secret because it
 // was not created by [New].
 var ErrEmptySecret = errors.New("installment: secret is empty")
@@ -287,8 +288,8 @@ type APIError struct {
 	StatusCode int
 	Message    string `json:"message"`
 	TraceID    string
-	// RetryAfter is the wait the bank asked for in Retry-After, or 0 if it
-	// asked for none. A wait longer than the maxDelay of [WithRetry] is not
+	// RetryAfter is the wait the bank asked for in Retry-After, or without
+	// it in X-Rate-Limit-Retry-After-Seconds, or 0 if it asked for none. A wait longer than the maxDelay of [WithRetry] is not
 	// slept, and a call that changes something is not repeated: the caller
 	// decides whether to come back after it.
 	RetryAfter time.Duration
@@ -386,14 +387,16 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // [Client.CheckPaid], [Client.ValidateClient], [Client.ValidateClientLegacy],
 // [Client.DailyReport], [Client.GuaranteeLetterPDF],
 // [Client.GuaranteeLetterData] and [Client.GuaranteeLetterDataV2], after a
-// 429, 500, 502, 503 or 504 and after a transport failure (a refused
-// connection, a timeout). Any other answer is returned as it is, and so is
+// 429, 500, 502, 503 or 504 and after a transport failure: a refused
+// connection or a timeout, and also one that will not pass by itself, such as
+// a certificate that is not trusted. Any other answer is returned as it is, and so is
 // [ErrIncompleteResponse]. The calls that create or change something are sent
 // once, whatever this option says.
 //
 // Each attempt has its own timeout (that of the client of [WithHTTPClient],
-// 30 s by default), so bound the whole call with a context deadline: without
-// one, three attempts that time out take 90 s.
+// 30 s by default), so bound the whole call with a context deadline. Without
+// one it takes at most attempts * timeout + (attempts-1) * maxDelay: 150 s
+// with the defaults.
 //
 // A pause that would last until the context's deadline or longer is not
 // slept: the call returns at once, with an error that wraps both
@@ -401,10 +404,11 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // context ends while the call waits to retry, the error wraps that error and
 // the failure in the same way.
 //
-// When the bank asks for a wait in Retry-After, that wait is slept if it is at
+// When the bank asks for a wait in Retry-After, or without it in
+// X-Rate-Limit-Retry-After-Seconds, that wait is slept if it is at
 // most maxDelay; a longer one ends the retries and the error is returned at
 // once, with the wait in [APIError.RetryAfter]. "Retry-After: 0" or a past
-// date still waits at least 50 ms.
+// date still waits 50 ms, or maxDelay if it is shorter.
 func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 	return func(c *Client) { c.retry = c.retry.With(attempts, baseDelay, maxDelay) }
 }
@@ -455,7 +459,7 @@ type Client struct {
 //
 // New returns an error when storeID is empty, only whitespace
 // ([ErrEmptyStoreID]) or cannot be sent in a header ([ErrInvalidStoreID]),
-// when secret is empty ([ErrEmptySecret]), when the configured base URL has
+// when secret is empty or only whitespace ([ErrEmptySecret]), when the configured base URL has
 // an http:// scheme on a non-loopback host ([ErrInsecureBaseURL], opt out
 // with [WithInsecureBaseURL]) or is not a plain absolute URL
 // ([ErrInvalidBaseURL]), or when [WithUserAgentPrefix] was given a value
@@ -478,7 +482,7 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 	if strings.ContainsFunc(storeID, notInHeader) {
 		return nil, ErrInvalidStoreID
 	}
-	if secret == "" {
+	if isBlank(secret) {
 		return nil, ErrEmptySecret
 	}
 	c := &Client{
@@ -520,6 +524,8 @@ func checkBaseURL(u string) error {
 		return fmt.Errorf("%w: the scheme must be https", ErrInvalidBaseURL)
 	case parsed.Hostname() == "":
 		return fmt.Errorf("%w: it has no host", ErrInvalidBaseURL)
+	case parsed.Port() != "" && !isPort(parsed.Port()):
+		return fmt.Errorf("%w: its port is not in 1..65535", ErrInvalidBaseURL)
 	case parsed.User != nil:
 		return fmt.Errorf("%w: it has user info", ErrInvalidBaseURL)
 	// url.Parse drops an empty query and an empty fragment.
@@ -528,6 +534,12 @@ func checkBaseURL(u string) error {
 	}
 
 	return nil
+}
+
+func isPort(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 16)
+
+	return err == nil && n > 0
 }
 
 // isInsecureBaseURL reports whether u has a non-https scheme AND
@@ -683,8 +695,8 @@ func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 // field, never its value.
 func ParseCallback(body []byte) (*OrderStateInfo, error) {
 	var info OrderStateInfo
-	if err := json.Unmarshal(body, &info); err != nil {
-		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, newDecodeError(err, body, reflect.TypeFor[OrderStateInfo]()))
+	if err := decodeJSON(body, &info); err != nil {
+		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, err)
 	}
 	// {} and null decode without an error and leave info empty.
 	if isBlank(info.OrderID) {
@@ -873,8 +885,8 @@ func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error 
 	if v := bytes.TrimSpace(body); len(v) == 0 || string(v) == "null" {
 		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 	}
-	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, newDecodeError(err, body, reflect.TypeOf(out)))
+	if err := decodeJSON(body, out); err != nil {
+		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
 	}
 
 	return nil

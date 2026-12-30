@@ -102,6 +102,7 @@ type bank struct {
 	answers []answer
 	sent    []string // path, headers and body of each attempt
 	pauses  []time.Duration
+	closed  int // answers whose body was closed
 }
 
 func (b *bank) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -111,7 +112,46 @@ func (b *bank) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	b.sent = append(b.sent, r.URL.Path+" "+r.Header.Get(HeaderStoreID)+" "+r.Header.Get(HeaderSignature)+" "+string(body))
 
-	return b.answers[min(len(b.sent), len(b.answers))-1](r)
+	resp, err := b.answers[min(len(b.sent), len(b.answers))-1](r)
+	if err == nil {
+		resp.Body = countClose{resp.Body, &b.closed}
+	}
+
+	return resp, err
+}
+
+type countClose struct {
+	io.Reader
+	n *int
+}
+
+func (c countClose) Close() error {
+	*c.n++
+
+	return nil
+}
+
+// The body of each attempt's answer is closed, or the connections would leak.
+func TestEveryAttemptClosesItsBody(t *testing.T) {
+	for name, c := range apiCalls() {
+		for fault, failure := range map[string]answer{"503": status(503, "{}"), "cut off": brokenBody(503), "400": status(400, "{}")} {
+			b := &bank{answers: []answer{failure, failure, status(c.ok, c.answer)}}
+			_ = c.call(t.Context(), b.client(t))
+			assert.Equal(t, len(b.sent), b.closed, "%s %s", name, fault)
+		}
+	}
+}
+
+// net/http refuses a nil context, and so its error is what the caller gets.
+func TestNilContextIsAnError(t *testing.T) {
+	for name, c := range apiCalls() {
+		b := &bank{}
+		var ctx context.Context
+		require.NotPanics(t, func() {
+			require.EqualError(t, c.call(ctx, b.client(t)), "installment: build request: net/http: nil Context", name)
+		}, name)
+		assert.Empty(t, b.sent)
+	}
 }
 
 // client returns a client of b whose pauses are recorded, not waited for.

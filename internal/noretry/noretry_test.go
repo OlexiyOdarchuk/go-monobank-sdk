@@ -128,3 +128,9 @@ func TestDisableReplay_twice(t *testing.T) {
 	assert.Equal(t, first, req.Body)
 	assert.Nil(t, req.GetBody)
 }
+
+func TestNilContext(t *testing.T) {
+	var none context.Context
+	assert.Nil(t, With(none))
+	assert.False(t, Is(none))
+}

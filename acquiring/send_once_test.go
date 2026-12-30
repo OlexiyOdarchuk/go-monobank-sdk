@@ -112,3 +112,16 @@ func TestKeyCallsAreRetriedOnlyWithUnsafeRetries(t *testing.T) {
 		})
 	}
 }
+
+// net/http refuses a nil context; the mark must not panic on it first.
+func TestCreateInvoice_nilContextIsAnError(t *testing.T) {
+	c := acquiring.New("token")
+	var (
+		ctx context.Context
+		err error
+	)
+	require.NotPanics(t, func() {
+		_, err = c.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{Amount: 100})
+	})
+	require.ErrorContains(t, err, "nil Context")
+}
