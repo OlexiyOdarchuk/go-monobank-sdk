@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -60,20 +61,31 @@ func TestHandler_malformedSignatureCostsNoFetch(t *testing.T) {
 // signatures (r and s differ in length).
 func TestDecodeSignature_acceptsEverySignature(t *testing.T) {
 	key := otherPrivKey()
-	for i := range 2000 {
-		body := []byte{byte(i), byte(i >> 8)}
-		sum := sha256.Sum256(body)
-		der, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
+	// In parts, side by side: signing is slow with the race detector.
+	const all, parts = 2000, 8
+	for part := range parts {
+		t.Run(strconv.Itoa(part), func(t *testing.T) {
+			t.Parallel()
+			for i := part; i < all; i += parts {
+				checkSignatureForms(t, key, []byte{byte(i), byte(i >> 8)})
+			}
+		})
+	}
+}
+
+func checkSignatureForms(t *testing.T, key *ecdsa.PrivateKey, body []byte) {
+	t.Helper()
+	sum := sha256.Sum256(body)
+	der, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
+	require.NoError(t, err)
+	var v struct{ R, S *big.Int }
+	_, err = asn1.Unmarshal(der, &v)
+	require.NoError(t, err)
+	for _, sig := range [][]byte{der, append(v.R.FillBytes(make([]byte, 32)), v.S.FillBytes(make([]byte, 32))...)} {
+		sign := base64.StdEncoding.EncodeToString(sig)
+		_, err = decodeSignature(sign)
 		require.NoError(t, err)
-		var v struct{ R, S *big.Int }
-		_, err = asn1.Unmarshal(der, &v)
-		require.NoError(t, err)
-		for _, sig := range [][]byte{der, append(v.R.FillBytes(make([]byte, 32)), v.S.FillBytes(make([]byte, 32))...)} {
-			sign := base64.StdEncoding.EncodeToString(sig)
-			_, err = decodeSignature(sign)
-			require.NoError(t, err)
-			require.NoError(t, Verify(&key.PublicKey, body, sign))
-		}
+		require.NoError(t, Verify(&key.PublicKey, body, sign))
 	}
 }
 

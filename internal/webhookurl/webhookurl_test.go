@@ -2,10 +2,14 @@ package webhookurl
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurltest"
 )
 
 // The full table of addresses runs through SetWebHook in personal and
@@ -79,5 +83,37 @@ func TestCheck(t *testing.T) {
 			assert.ErrorIs(t, err, tc.want)
 			assert.NotContains(t, err.Error(), "s3cret")
 		})
+	}
+}
+
+// An address that may be read as another address is refused, and the error
+// says by which rule. http on another host does not come first: a caller may
+// let that through.
+func TestCheck_mayBeReadAsAnother(t *testing.T) {
+	invalid, insecure := errors.New("invalid"), errors.New("insecure")
+	for _, tc := range webhookurltest.Refused {
+		t.Run(tc.Name, func(t *testing.T) {
+			for _, raw := range []string{tc.URL, strings.Replace(tc.URL, "https:", "http:", 1)} {
+				err := Check(raw, invalid, insecure)
+				require.ErrorIs(t, err, invalid)
+				assert.NotErrorIs(t, err, insecure)
+				assert.ErrorContains(t, err, tc.Rule)
+				assert.NotContains(t, err.Error(), webhookurltest.Secret)
+				assert.NotContains(t, err.Error(), "ample")
+			}
+		})
+	}
+	for _, tc := range slices.Concat(webhookurltest.Allowed, webhookurltest.AllowedNonASCII) {
+		t.Run(tc.Name, func(t *testing.T) {
+			assert.NoError(t, Check(tc.URL, invalid, insecure))
+		})
+	}
+}
+
+// The rules of the host are not applied to userinfo, which has its own.
+func TestCheck_userinfoKeepsItsRule(t *testing.T) {
+	invalid := errors.New("invalid")
+	for _, raw := range []string{"https://a%20b@example.com/s3cret", "https://a:%40@example.com/s3cret"} {
+		assert.ErrorContains(t, Check(raw, invalid, invalid), "userinfo")
 	}
 }

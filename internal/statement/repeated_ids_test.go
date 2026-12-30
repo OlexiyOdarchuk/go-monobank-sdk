@@ -150,6 +150,7 @@ func TestRange_otherFieldsTellRowsApart(t *testing.T) {
 // second holds 500 rows or more it stops with the overflow error, having
 // given every newer row once and no row twice.
 func TestRange_repeatedAndEmptyIDsProperty(t *testing.T) {
+	t.Parallel()
 	ids := []string{"", "", "a", "b", "c"}
 	var overflows, cut int
 	for seed := range uint64(300) {
@@ -250,6 +251,7 @@ func TestRange_holdSettledAtAnotherAmount(t *testing.T) {
 // the bank lists a second in any order. No row is lost, and one whose id is
 // not that of another payment (or another reversal) of its second comes once.
 func TestRange_changedAmountsProperty(t *testing.T) {
+	t.Parallel()
 	var cut int
 	for seed := range uint64(300) {
 		rnd := rand.New(rand.NewPCG(seed, 0xa3))
