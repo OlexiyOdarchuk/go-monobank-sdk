@@ -50,7 +50,7 @@ func TestReadPostMarkNotInherited(t *testing.T) {
 	require.Error(t, writeErr)
 	assert.EqualValues(t, 1, reads.Load())
 	assert.EqualValues(t, 1, writes.Load())
-	assert.True(t, tracker.Unsettled())
+	assert.False(t, tracker.Unsettled(), "the write is not a part of the read")
 }
 
 // A route key makes the client send a new *http.Request. The read mark must

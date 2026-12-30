@@ -2,25 +2,13 @@ package installment
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"reflect"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 )
-
-// decodeError is an error of encoding/json with a text that names the field
-// and never quotes the body: the bank's answers and callbacks hold personal
-// data, and error text ends up in logs.
-type decodeError struct {
-	msg string
-	err error
-}
-
-func (e *decodeError) Error() string { return e.msg }
-func (e *decodeError) Unwrap() error { return e.err }
 
 // decodeJSON decodes data into out, or through the types of out when it is a
 // [*wire]. Its errors name the field and not its value.
@@ -36,115 +24,8 @@ func decodeJSON(data []byte, out any) error {
 	if err == nil {
 		return nil
 	}
-	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
-		return &decodeError{msg: fmt.Sprintf("not JSON (offset %d)", se.Offset), err: se}
-	}
-	// encoding/json does not name the field that an UnmarshalJSON failed for,
-	// or not in every Go version, so the field is looked for here.
-	path, cause := unreadable(data, t)
-	if cause != nil {
-		err = cause
-	}
-	te, ok := errors.AsType[*json.UnmarshalTypeError](err)
-	if !ok {
-		if path != "" {
-			err = fmt.Errorf("field %q: %w", path, err)
-		}
 
-		return err
-	}
-	// Value is "number 3.5" for a number that does not fit the type.
-	clean := *te
-	clean.Value, _, _ = strings.Cut(te.Value, " ")
-	var msg string
-	switch {
-	case cause == nil: // in a repeated key, of which unreadable sees one value
-		msg = "a field has a value of another type"
-	case path == "":
-		msg = "not a JSON object"
-	default:
-		msg = fmt.Sprintf("field %q is not %s", path, wanted(te.Type))
-		clean.Field = listIndex.ReplaceAllString(path, "") // as encoding/json writes it
-	}
-
-	return &decodeError{msg: msg, err: &clean}
-}
-
-var listIndex = regexp.MustCompile(`\[\d+\]`)
-
-// wanted names what a field of type t is read from.
-func wanted(t reflect.Type) string {
-	switch t.Kind() {
-	case reflect.String:
-		return "text"
-	case reflect.Bool:
-		return "true or false"
-	case reflect.Int:
-		return "a whole number"
-	case reflect.Float64:
-		return "a number"
-	case reflect.Slice:
-		return "a list"
-	default:
-		return "an object"
-	}
-}
-
-// unreadable finds the first part of data, JSON for a value of type t, that
-// does not decode, and returns its path, "orders[2].commission" for example,
-// and the error it gives. The path is empty for data itself. The error is nil
-// when everything decodes.
-func unreadable(data json.RawMessage, t reflect.Type) (path string, err error) {
-	if t.Kind() == reflect.Pointer {
-		return unreadable(data, t.Elem())
-	}
-	leaf := reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]())
-	switch {
-	case !leaf && t.Kind() == reflect.Slice:
-		var items []json.RawMessage
-		if json.Unmarshal(data, &items) != nil {
-			break
-		}
-		for i, item := range items {
-			if path, err = unreadable(item, t.Elem()); err != nil {
-				return joinPath("["+strconv.Itoa(i)+"]", path), err
-			}
-		}
-
-		return "", nil
-	case !leaf && t.Kind() == reflect.Struct:
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(data, &fields) != nil {
-			break
-		}
-		for i := range t.NumField() {
-			name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
-			if name == "-" {
-				continue
-			}
-			for key, value := range fields {
-				// encoding/json ignores the case too.
-				if !strings.EqualFold(key, name) {
-					continue
-				}
-				if path, err = unreadable(value, t.Field(i).Type); err != nil {
-					return joinPath(name, path), err
-				}
-			}
-		}
-
-		return "", nil
-	}
-
-	return "", json.Unmarshal(data, reflect.New(t).Interface())
-}
-
-func joinPath(first, rest string) string {
-	if rest == "" || rest[0] == '[' {
-		return first + rest
-	}
-
-	return first + "." + rest
+	return jsonfield.Explain(err, data, t)
 }
 
 // letterText is a text field of the guarantee letter. The bank's signature

@@ -16,6 +16,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
 
@@ -158,7 +159,7 @@ func (c *Client) fetch(req *http.Request) (object, error) {
 // come with an error too.
 func parseAnswer(body []byte, cut error) (object, error) {
 	var o object
-	err := json.Unmarshal(body, &o)
+	err := jsonfield.Unmarshal(body, &o)
 	switch {
 	case err == nil && o == nil:
 		return nil, incomplete("the answer is null")
@@ -316,7 +317,7 @@ func unmarshalObject(o object, out any) error {
 		return err
 	}
 
-	return json.Unmarshal(b, out)
+	return jsonfield.Unmarshal(b, out)
 }
 
 // unreadable returns an error for the first of names that is in bad.
@@ -445,7 +446,7 @@ func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 		return nil, nil
 	}
 	var rows []json.RawMessage
-	if err := json.Unmarshal(raw, &rows); err != nil {
+	if err := jsonfield.Unmarshal(raw, &rows); err != nil {
 		return nil, &answerError{text: "acquiring: the answer has a " + name + " that is not a list", causes: []error{err}}
 	}
 
@@ -467,7 +468,7 @@ func (c *Client) readList(req *http.Request, out any, name string, required bool
 	if raw == nil {
 		return nil
 	}
-	if err := json.Unmarshal(raw, out); err != nil {
+	if err := jsonfield.Unmarshal(raw, out); err != nil {
 		return undecodable(err)
 	}
 
@@ -492,7 +493,7 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 	for i, raw := range rows {
 		var o object
 		var row T
-		err := json.Unmarshal(raw, &o)
+		err := jsonfield.Unmarshal(raw, &o)
 		switch {
 		case err != nil:
 			err = &answerError{text: "not an object", causes: []error{err}}

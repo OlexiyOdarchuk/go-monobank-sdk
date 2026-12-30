@@ -7,7 +7,9 @@
 // their method is, for example a GET that makes the bank send an email,
 // and a call that moves money must not be repeated on any setting.
 // The package that owns such an endpoint marks the request's context,
-// and Client.Do sends a marked request once. The key is unexported and
+// and Client.Do sends a marked request once. An attempt that got no
+// connection sent nothing, so another one may follow it (see package
+// notsent). A request hook gets a context without the mark. The key is unexported and
 // the package is internal, so only the SDK can set the mark: it is not
 // part of the public API, and a caller cannot turn retries back on for
 // a marked endpoint.
@@ -40,6 +42,12 @@ func With(ctx context.Context) context.Context {
 	}
 
 	return context.WithValue(ctx, key{}, true)
+}
+
+// Without returns a copy of ctx without the mark, for code of the caller's
+// that may use it for a call of its own.
+func Without(ctx context.Context) context.Context {
+	return context.WithValue(ctx, key{}, false)
 }
 
 // Is reports whether ctx carries the mark set by [With].

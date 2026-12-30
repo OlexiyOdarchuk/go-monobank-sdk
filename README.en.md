@@ -880,8 +880,8 @@ recurring updates.
 `currency`. `ByShortID` also returns an answer without a balance:
 `HasJarAmount` is then `false` and `JarAmount` is 0.
 
-`ByLongID` and `ByShortID` repeat a 429 or 5xx answer by themselves: 3
-attempts including the first, a base pause of 500 ms, at most 30 s, honoring
+`ByLongID` and `ByShortID` repeat the request after a 429, a 5xx or a network
+failure by themselves: 3 attempts including the first, a base pause of 500 ms, at most 30 s, honoring
 `Retry-After`, like the other clients of the SDK. `ByShortID` is a `POST`; the
 bank does not document it, and the SDK treats it as a read, so it may be sent
 more than once.
@@ -916,10 +916,15 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   attempts including the first, an exponential pause with jitter from
   500 ms, at most 30 s, honoring `Retry-After`. `WithRetry(attempts, base,
   max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
-  example, when your own `*http.Client` already retries). `installment` has
-  its own client and `installment.WithRetry` with the same numbers: it
-  repeats only the calls that read, after a transport failure too, and sends
-  those that create or change something once; `jar` retries `ByLongID` and
+  example, when your own `*http.Client` already retries). After a network
+  failure only reads and requests with an `Idempotency-Key` are repeated; if
+  no connection could be made, nothing was sent, so any request is. For
+  writes the last part holds only with the standard transport
+  (`*http.Transport`): another one, a wrapper included, may not report its
+  connections.
+  `installment` has its own client and `installment.WithRetry` with the same
+  numbers: it repeats only the calls that read and sends those that create or
+  change something once; `jar` retries `ByLongID` and
   `ByShortID` itself, see the Jar section.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
   below).

@@ -2,12 +2,14 @@ package statement
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 )
 
 // The spec: the answer is an array. null read as an empty page would end
@@ -53,5 +55,20 @@ func TestPage_rows(t *testing.T) {
 			assert.NotNil(t, p.Rows)
 			assert.Len(t, p.Rows, tc.rows)
 		})
+	}
+}
+
+// As the client reports it: the row and the field, however long the page is,
+// and nothing beside the text of the page's own error.
+func TestPage_namesTheRow(t *testing.T) {
+	const good = `{"id":"a","time":1554466347,"amount":-95000},`
+	many := strings.Repeat(good, 480)
+	for row, want := range map[string]string{
+		`{"id":"a","time":1,"amount":"MARK"}`: `field "[480].amount" is not a whole number`,
+		`{"time":1,"amount":1}`:               "row 481 of 482 of the statement has no id",
+		`{"id":"a","amount":1}`:               "row 481 of 482 of the statement has no time",
+	} {
+		err := jsonfield.Unmarshal([]byte("["+many+row+","+strings.TrimSuffix(good, ",")+"]"), new(Page))
+		require.EqualError(t, err, want)
 	}
 }
