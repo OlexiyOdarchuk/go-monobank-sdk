@@ -533,13 +533,13 @@ The checks run in this order, and the first that fails gives the answer: method 
 bearer token present (401); `Tokens` gave at least one (503); the token is one of them
 (401); signature version known (503; 401 when missing or malformed); the other headers
 (401); body size (413) and a body that broke off (408); signature with any of the secrets
-(401); time within 300 s (503). The bank repeats a delivery about every 5 minutes after a
-timeout, a connection error, a 3xx, 408, 429 or 5xx, and never after another 4xx. So 401 is
-kept for what a repeat cannot fix, and what can pass later (no tokens after a restart, a
-clock that is off, a newer signature version) is answered 503. The time is checked after
-the signature, so only a genuine delivery is asked for again. `Content-Type` refuses
-nothing; an unusual one goes to `OnError`. The answer's body has a fixed text; the header's
-name and the difference between the clocks go only to `OnError`.
+(401); time within 300 s (503). The bank repeats a delivery after a timeout, a connection
+error, a 3xx, 408, 429 or 5xx, and never after another 4xx. So 401 is kept for what a repeat
+cannot fix, and what can pass later (no tokens after a restart, a clock that is off, a newer
+signature version) is answered 503. The time is checked after the signature, so only a
+genuine delivery is asked for again. `Content-Type` refuses nothing; an unusual one goes to
+`OnError`. The answer's body has a fixed text; the header's name and the difference between
+the clocks go only to `OnError`.
 
 A verified body is read by a table of fields over `internal/eventjson`, not
 `encoding/json`: a missing `reverse` must not read as `false`. What cannot be read goes to
@@ -862,10 +862,14 @@ An error from the caller's function is answered with 500, so monobank delivers t
 again:
 
 - personal: two more attempts, after 60 s and 600 s. If the third attempt fails too,
-  monobank switches the webhook off and it has to be set again;
+  monobank switches the webhook off. Bank support (2026-12-30) confirmed that it then has to
+  be registered again to receive later transactions;
 - corporate: right away, after 60 s and after 600 s, then no more; the webhook is not
   switched off;
-- business: about every 5 minutes; the spec says not to rely on the interval or the number;
+- business: up to five attempts, four minutes apart, per bank support (2026-12-24); the spec
+  guarantees neither. Support also said that the bank ignores `Retry-After`, stops sending
+  when the token changes (not which token) and gives each attempt its own
+  `X-Bank-Delivery-Id`;
 - acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
   retries" on another and give no timing, so nothing in the SDK depends on the number.
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a
