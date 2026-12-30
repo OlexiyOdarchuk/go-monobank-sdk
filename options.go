@@ -323,7 +323,8 @@ func isInsecureBaseURL(uri string) bool {
 // earlier WithRetry, else the default.
 //
 // Not every request is retried. GET, HEAD, PUT, DELETE and OPTIONS are;
-// so is the read-only salary registry recipient search. Other POST
+// so are the read-only salary registry recipient search and
+// personal.Client.PaymentStatus. Other POST
 // and PATCH requests require an Idempotency-Key header or
 // [WithUnsafeRetries]; and a method whose godoc says its request is sent
 // once never is. A transport failure (a refused connection, a timeout) is
