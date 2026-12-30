@@ -48,8 +48,9 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 //
 // The request is sent once, without the client's automatic retries: if
 // the bank removed the card and only the answer was lost, a retry could
-// report a deletion that worked as a failure. After a timeout or a 5xx
-// the card may already be gone; [Client.Wallet] shows whether it is.
+// report a deletion that worked as a failure. After a timeout, a 408, a
+// 429 or a 5xx the card may already be gone; [Client.Wallet] shows whether
+// it is.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/delete--api--merchant--wallet--card
 //
 // An empty or blank cardToken returns [ErrEmptyID] before the request.
@@ -107,9 +108,8 @@ func checkWalletTokens(in *WalletPaymentRequest) error {
 //
 // Check the response Status before TDSUrl; see [PaymentDirectResponse].
 //
-// After a lost response, reconcile before sending again. A missing
-// statement entry alone cannot rule out a successful operation, and an
-// entry proves a payment only with [StatusSuccess].
+// After a lost response do not charge again; see "Unknown outcomes" in the
+// package documentation.
 func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*WalletPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest

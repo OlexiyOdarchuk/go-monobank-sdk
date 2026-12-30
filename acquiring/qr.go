@@ -30,7 +30,8 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 }
 
 // QRDetails returns the details of a single activated QR cash desk. The
-// bank sends InvoiceID only while an amount is set on the desk.
+// bank sends InvoiceID only while an amount is set on the desk. If that is
+// not your invoice, do not reset its amount.
 // https://monobank.ua/api-docs/acquiring/methods/qr/get--api--merchant--qr--details
 //
 // An empty or blank qrID returns [ErrEmptyID] before the request.
@@ -58,20 +59,12 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 // it by AmountType. If the amount is already being paid, the bank
 // rejects the reset with 400 [CodeOrderInProgress].
 //
-// A [Client.CreateInvoice] with QrID whose response was lost may have set
-// the amount, and a buyer who scans the printed code can pay it. Before
-// sending again, call [Client.QRDetails]:
-//   - It shows an InvoiceID, and [Client.InvoiceStatus] of it shows your
-//     Reference: keep that invoice. Or reset the amount, invalidate the
-//     invoice with [Client.RemoveInvoice] and check with InvoiceStatus
-//     that it was not paid, before you create a new one. The docs do not
-//     say that a reset makes the invoice unpayable.
-//   - The reset returns [CodeOrderInProgress]: create no other invoice,
-//     follow that InvoiceID with InvoiceStatus.
-//   - No InvoiceID: this does not prove that the request was lost, the
-//     buyer may have paid already. Look for your Reference in
-//     [Client.Statement]. A missing row there proves nothing either, so
-//     check both again later.
+// After a lost [Client.CreateInvoice] response the desk may show your
+// invoice: [Client.InvoiceStatus] of its InvoiceID has your Reference. Keep
+// it, or reset the amount and close the invoice, see "Unknown outcomes" in
+// the package documentation: the docs do not say that a reset makes it
+// unpayable. After [CodeOrderInProgress] create no other invoice, follow
+// that one.
 //
 // https://monobank.ua/api-docs/acquiring/methods/qr/post--api--merchant--qr--reset-amount
 //

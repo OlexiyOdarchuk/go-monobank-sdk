@@ -76,10 +76,9 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 // for PaymentVerification.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
 //
-// After a lost response, reconcile before sending again. A missing
-// statement entry alone cannot rule out a successful operation. With QrID
-// the amount may already be on the QR cash desk, where a buyer can pay it:
-// see [Client.QRResetAmount].
+// After a lost response see "Unknown outcomes" in the package
+// documentation: with QrID a buyer may already be able to pay the lost
+// invoice.
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -148,9 +147,9 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // everything. Use your own stable ID as ExtRef, one per refund: two
 // partial refunds of one order need different IDs. Never derive it from
 // the length of CancelList or generate a new random ID per attempt.
-// Keep it on every retry and check [InvoiceStatusResponse].CancelList for
-// it first. The bank documents no deduplication by ExtRef, so sending the
-// same request twice can refund twice.
+// Keep it on every retry: the bank documents no deduplication by ExtRef, so
+// sending the same request twice can refund twice. When to retry: "Unknown
+// outcomes" in the package documentation.
 //
 // Whether the bank reverses or refunds depends on the state of the
 // invoice, the amount and the day; no field of the request selects it.
@@ -163,27 +162,22 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // the unblock may show up late, depending on the issuer.
 //
 // What each outcome means:
-//   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
-//     InvoiceID) or
+//   - [ErrNilRequest], [ErrEmptyID] (an empty or blank InvoiceID) or
 //     [ErrInvalidAmount] (a negative Amount): nothing was sent.
 //   - nil error: read the response Status. processing means the refund
 //     was accepted and is not finished, success that it is done,
 //     failure that it failed.
 //   - an [*monobank.APIError] with a 4xx status other than 408 and 429:
 //     the bank refused this attempt; WRONG_CANCEL_AMOUNT also covers a
-//     payment that was already cancelled. The refusal says nothing about
-//     an earlier attempt whose answer was lost, nor about the earlier
-//     requests of the same call: with [monobank.WithUnsafeRetries] a 4xx
-//     can follow a 5xx the bank had already acted on.
-//   - any other error, a timeout, a 408, a 429 or a 5xx included: treat
-//     the outcome as unknown. Do not resend automatically; a refund that is under way
-//     may not be listed yet. Wait, call [Client.InvoiceStatus] again,
-//     and check every CancelList entry with your ExtRef. A processing
-//     or successful entry rules out another attempt. A failure may
-//     belong to an earlier attempt. Retry only when every attempt
-//     either is listed there as failed or got its own answer with a 4xx
-//     other than 408 and 429. A missing entry leaves the outcome of an
-//     attempt without such an answer unknown.
+//     payment that was already cancelled. The refusal says nothing
+//     about an earlier attempt whose answer was lost. With
+//     [monobank.WithUnsafeRetries] it proves nothing: one call may be
+//     several requests, and a 4xx can follow a 5xx the bank had already
+//     acted on.
+//   - any other error, a timeout, a 408, a 429 or a 5xx included: the
+//     outcome is unknown. Do not resend automatically; a refund that is
+//     under way may not be listed yet. Check it later with
+//     [Client.InvoiceStatus].
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
 func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelResponse, error) {
@@ -229,15 +223,15 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 //     [ErrInvalidAmount] (a negative Amount): nothing was sent.
 //   - nil error: Status success means the bank accepted the request,
 //     not that the funds have been captured.
-//   - an [*monobank.APIError] with a 4xx status: the bank refused. This
-//     holds only when the request was not retried: with
-//     [monobank.WithUnsafeRetries] a 4xx can follow a 5xx the bank had
-//     already acted on.
-//   - any other error, a timeout or a 5xx included: the outcome is
-//     unknown. Do not resend automatically. An invoice still in status
-//     hold right after the error does not prove the request was lost,
-//     since an accepted request is processed later; wait and call
-//     [Client.InvoiceStatus] again before deciding.
+//   - an [*monobank.APIError] with a 4xx status other than 408 and 429:
+//     the bank refused. With [monobank.WithUnsafeRetries] it proves
+//     nothing: one call may be several requests, and a 4xx can follow a
+//     5xx the bank had already acted on.
+//   - any other error, a timeout, a 408, a 429 or a 5xx included: the
+//     outcome is unknown. Do not resend automatically. An invoice still
+//     in status hold right after the error does not prove the request
+//     was lost, since an accepted request is processed later; wait and
+//     call [Client.InvoiceStatus] again before deciding.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
 func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*FinalizeResponse, error) {
@@ -274,9 +268,8 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 // apply. Use your own stable ID as ExtRef, one per refund: two partial
 // refunds of one order need different IDs. Send that ID on every
 // attempt, never one derived from the length of CancelList or generated
-// per retry. Check [InvoiceStatusResponse].CancelList for it first, and
-// retry only as described for CancelInvoice. For a split-scheme invoice
-// give Items with SplitReceiverID (see [CancelItem]).
+// per retry, and retry only as described for CancelInvoice. For a
+// split-scheme invoice give Items with SplitReceiverID (see [CancelItem]).
 //
 // What each outcome means:
 //   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
@@ -316,7 +309,7 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 //     InvoiceID) or
 //     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
 //   - any other result: as for [Client.FinalizeInvoice], including
-//     what to do after a timeout or a 5xx.
+//     what to do after a timeout, a 408, a 429 or a 5xx.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
 func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalizeRequest) (*FinalizeResponse, error) {
@@ -469,18 +462,18 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // note that this method does not work with a test token, and a client
 // in [ModeTest] refuses the call; see [ErrTestMode].
 //
-// With an email the request is sent once, without the client's
-// automatic retries: it is a GET, but it makes the bank send a letter,
-// and a retry after a 5xx the bank had already acted on would send the
-// customer a second one. An [*monobank.APIError] with a 4xx status
-// means no letter was sent. After any other error, a timeout or a 5xx
-// included, the letter may have been sent; call again without email to
-// get the PDF, and repeat the email only if a second letter is
-// acceptable. The letter request is sent once only through the SDK's
-// client and transport; a RoundTripper of yours that replaces the body
-// or sets GetBody, or a retry layer of your own (a retrying round
-// tripper, [monobank.WithHTTPDoer]), can send it again. Without an
-// email the call is retried as usual.
+// With an email the request is sent once, without the client's automatic
+// retries: it is a GET, but it makes the bank send a letter, and a retry
+// after a 5xx the bank had already acted on would send the customer a
+// second one. An [*monobank.APIError] with a 4xx status other than 408 and
+// 429 means no letter was sent. After any other error, a timeout, a 408, a
+// 429 or a 5xx included, the letter may have been sent; call again without
+// email to get the PDF, and repeat the email only if a second letter is
+// acceptable. The letter request is sent once only through the SDK's client
+// and transport; a RoundTripper of yours that replaces the body or sets
+// GetBody, or a retry layer of your own (a retrying round tripper,
+// [monobank.WithHTTPDoer]), can send it again. Without an email the call is
+// retried as usual.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--receipt
 //
 // An empty or blank invoiceID returns [ErrEmptyID] before the request.
@@ -530,9 +523,8 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 //
 // Check the response Status before TDSUrl; see [PaymentDirectResponse].
 //
-// After a lost response, reconcile before sending again. A missing
-// statement entry alone cannot rule out a successful operation, and an
-// entry proves a payment only with [StatusSuccess].
+// After a lost response do not charge again; see "Unknown outcomes" in the
+// package documentation.
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -596,10 +588,8 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // final, follow the InvoiceID with [Client.PollInvoice], which stops at
 // [InvoiceHold] only with [PollOptions].TreatHoldAsTerminal.
 //
-// After a lost response there is no InvoiceID to follow: look for your
-// Reference in [Client.Statement] before sending again. An entry proves a
-// payment only with [StatusSuccess], and a missing one cannot rule out a
-// successful operation.
+// After a lost response do not charge again; see "Unknown outcomes" in the
+// package documentation.
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
