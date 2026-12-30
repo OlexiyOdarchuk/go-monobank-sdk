@@ -944,8 +944,9 @@ func TestNewCorpAuthMaker_pkcs8TaggedElements(t *testing.T) {
 // SEC1 key that has only its own fields, in order, and whose stored
 // public key, when there is one, is the maker's. The PKCS#8 around it has
 // version 0 or 1, an AlgorithmIdentifier of two elements and only
-// context-specific elements after the key: a [1] is the maker's too, the
-// others are constructed, and those besides [0] hold one element.
+// context-specific elements after the key: at most one [0], right after
+// the key, then at most one [1], the maker's too, then the others. All
+// but [1] are constructed, and those besides [0] hold one element.
 func FuzzNewCorpAuthMaker(f *testing.F) {
 	for _, in := range [][]byte{
 		secKey, secKeyPKCS8, secKeyNoPublic, secKeyCompressed, secKeyExplicit, secKeyExplicitPKCS8,
@@ -1046,6 +1047,9 @@ func pkcs8Seeds(f *testing.F) [][]byte {
 		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0}, point)),
 		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0xa0, null), wrap(0x81, []byte{0}, point)),
 		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0, 4}, point[:64])),
+		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0}, point), wrap(0xa0, null)),
+		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0}, point), wrap(0x81, []byte{0}, point)),
+		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0xa2, null), wrap(0x81, []byte{0}, point)),
 		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0x80, null)),
 		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0xa2, null)),
 		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0x82, null)),
@@ -1074,8 +1078,15 @@ func requireStrictPKCS8(t *testing.T, der []byte, pub *ecdsa.PublicKey) {
 	require.GreaterOrEqual(t, len(elements), 3)
 	require.Contains(t, []string{"\x00", "\x01"}, string(elements[0].Bytes))
 	require.Len(t, children(elements[1].FullBytes), 2)
-	for _, e := range elements[3:] {
+	for i, e := range elements[3:] {
 		require.Equal(t, asn1.ClassContextSpecific, e.Class)
+		switch e.Tag {
+		case 0:
+			require.Zero(t, i, "[0] is not right after the key")
+		case 1:
+			// The element before [1] is the key itself or a [0].
+			require.True(t, i == 0 || i == 1 && elements[3].Tag == 0, "[1] is not right after the key or [0]")
+		}
 		if e.Tag != 1 {
 			require.True(t, e.IsCompound)
 			if e.Tag != 0 {
