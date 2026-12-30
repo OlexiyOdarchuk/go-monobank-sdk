@@ -79,8 +79,8 @@ func TestBankRequestHandler_Accounts(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusUnauthorized, post(other, b.sign([]byte(mine))), "the filter runs after the signature")
 
-	assert.Equal(t, []string{mine, callbackBody, notJSON, newType, newTypeAcc, noType}, got)
-	assert.Equal(t, []string{other, noAcc, nullData}, others)
+	assert.Equal(t, []string{mine, noAcc, callbackBody, nullData, notJSON, newType, newTypeAcc, noType}, got)
+	assert.Equal(t, []string{other}, others)
 }
 
 // OnRequest must finish when the request ends while it runs, keep the

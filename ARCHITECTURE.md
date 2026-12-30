@@ -522,14 +522,31 @@ Each API signs differently, so each verifier lives with its API:
 `webhook` and `acquiring` also ship an `http.Handler`. It reads a size-limited body,
 verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
 (unless the caller set `NoDedup`), and calls the caller's function. A personal event
-the bank signed that `Parse` refuses is answered 200 (500 when `OnUnparsed` fails), not
-400, which would only bring it back and switch the webhook off: it goes raw to
+the bank signed that `Parse` refuses, or one without an id, a time, an amount or a
+currency, which would look like an empty payment, is answered 200 (500 when `OnUnparsed`
+fails), not 400, which would only bring it back and switch the webhook off: it goes raw to
 `OnUnparsed` with a reason built from the decoder's expectations and the body's JSON kinds,
 never from the decoder's error text, which can quote a value. The deduper keys it by the
 body's SHA-256. With `Accounts`, its account is read from the body as the relay reads it
 (`internal/eventjson`); one that can be read and is not listed skips `OnUnparsed`, one that
 cannot be read reaches it. A body whose `type` is a string other than `StatementItem` is an
-unknown type whatever its `data`, and goes to `OnUnknownType`. The report fills the fields
+unknown type whatever its `data`, and goes to the function for unknown types; without one
+`OnError` hears of it. The final state of a payment, which the personal spec sends to the
+token's webhook when the payment has no `callbackUrl`, has a `paymentId` and no `type` and
+goes to `OnPayment`. The spec does not say whether that request is signed; without a valid
+`X-Sign` it is refused like any other. The deduper has the hash of both bodies as the key.
+
+The acquiring handler does the same with an invoice state it cannot read or that lacks
+`invoiceId`, `status`, `amount` or `ccy`: it goes to `OnUnparsed`, and without that function
+the answer is 400 and `OnError` gets the reason and the link. It is not 200, as nobody would
+have the event.
+
+In every handler what a signature covers is acted on only after it verified: until then no
+function but `OnError` is called, the deduper is not asked and the delivery takes no place in
+a queue. The monoKEP callback below is the one exception: it carries no signature, and only
+an id is passed on.
+
+The personal report fills the fields
 of the issue form `undocumented.yml` (shared with monobank-rs; kind `unparsed`, place
 `webhook:statement`, the title naming the field path): it replaces every value
 with its JSON type, keeps only keys that are JSON names of the SDK's own types (built from
@@ -559,7 +576,8 @@ handler stops calling it until one returns. Both handlers share this logic throu
 the same key cache and the same 503 rule below, but it does not parse or deduplicate: it
 passes the verified raw body to the caller. With `Accounts` set it reads only
 `data.account` of a body with `"type": "StatementItem"`, the event the spec describes;
-other bodies and event types added later pass unfiltered. The handler is not meant for a
+such an event without an account, other bodies and event types added later pass unfiltered,
+as only the raw body is passed on and the caller can judge it. The handler is not meant for a
 monoKEP callback, which has a handler of its own (below). Unlike the personal handler, `BankRequestHandler` requires `X-Key-Id`, as the
 corporate spec does, and accepts only the 64-byte `r||s` signature. Like the personal
 handler it answers an empty `POST` (the bank's test request when the webhook is set) with
@@ -695,7 +713,10 @@ process, so several replicas or a restart need a store of the caller's. `NoDedup
 deduplication off; together with a deduper it is `ErrDedupConflict`.
 
 Unless `NoDedup` is set, deliveries with the same dedup key are serialized within the
-process (`internal/keylock`): a repeat that arrives while the first is still in the
+process (`internal/keylock`), and in `acquiring` all states of one invoice are, with
+`NoDedup` too: the docs tell the shop to compare `modifiedDate` with what it stored, a read
+and a write that two states must not do at once. That orders nothing and does not reach other
+processes, so the comparison stays the shop's. A repeat that arrives while the first is still in the
 caller's function waits and then finds the event recorded. If its request ends while it
 waits, it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`

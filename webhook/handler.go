@@ -12,6 +12,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
 // DefaultMaxBodyBytes is the cap on webhook body size used when
@@ -108,11 +109,11 @@ type Options struct {
 	// (three failed deliveries switch the webhook off) unless relaying it
 	// fails, as for any event, without the deduper and without OnEvent,
 	// and is passed to OnOtherAccount. The check runs after the signature
-	// and before the deduper. A payload of an unknown type goes to
-	// OnUnknownType whatever its account.
+	// and before the deduper. An event of an unknown type is not filtered:
+	// see OnUnknownType.
 	//
-	// A signed event [Parse] refuses is filtered too when its account can
-	// be read from the body as the relay reads it (a single "type"
+	// A signed event for OnUnparsed is filtered too when its account can be
+	// read from the body as the relay reads it (a single "type"
 	// "StatementItem" and a non-empty string data.account, keys spelled
 	// exactly): one on another account is answered 200 without the
 	// deduper and without OnUnparsed, relayed by the relay's own rule, and
@@ -127,11 +128,11 @@ type Options struct {
 	Accounts []string
 
 	// OnOtherAccount is optional. It receives the events that Accounts
-	// leaves out, before the handler answers 200, on the request's
-	// context, like OnUnknownType; keep it quick. Without Accounts it is
-	// never called. A signed event [Parse] refuses that Accounts leaves out
-	// does not reach it, as there is no [Response] to give: it is reported
-	// to OnError ([ErrUnparsedOtherAccount]).
+	// leaves out, before the handler answers 200, on the request's context;
+	// keep it quick. Without Accounts it is never called. An event for
+	// OnUnparsed that Accounts leaves out does not reach it, as there is no
+	// whole [Response] to give: it is reported to OnError
+	// ([ErrUnparsedOtherAccount]).
 	OnOtherAccount func(ctx context.Context, event *Response)
 
 	// EventTimeout bounds the handling of a delivery once the handler
@@ -158,18 +159,54 @@ type Options struct {
 	// request and gets 503 when that ends.
 	EventTimeout time.Duration
 
-	// OnUnknownType is optional. It is invoked for payloads that
-	// pass signature verification but have an unknown "type" (not
-	// in the Type* constants). When nil, the handler silently acks
-	// with 200. The payload is authentic — its type just is not
-	// represented in the SDK yet.
+	// OnUnknownType is optional. It receives the raw body of a signed
+	// event whose "type" is not one of the Type* constants, or that has
+	// none: the event is authentic, the SDK just does not know it yet. The
+	// answer is 200 and the event does not come again: store it, or hand it
+	// to something that does.
+	//
+	// It runs as OnEvent does: on the context of EventTimeout, after the age
+	// check, the deduper and the relay. The deduper's key is "sha256:" and
+	// the hex SHA-256 of the body; a body without "data" has nothing that
+	// tells one event from another, so it is not deduplicated. Accounts does
+	// not apply to it.
+	//
+	// When OnUnknownType is not set, such an event is answered 200, because
+	// three failed deliveries switch the webhook off, and OnError receives an
+	// error wrapping [ErrUnknownType].
 	OnUnknownType func(ctx context.Context, raw []byte)
+
+	// OnPayment is optional. It receives the final state of a payment made
+	// with personal.Client.CreatePayment. The spec (v261218) says that the
+	// bank sends it to the token's webhook when the payment was created
+	// without a callbackUrl. The body is the one of /personal/payment/status
+	// and not an event: it has no "type". The handler recognises it by a
+	// "paymentId" and no "type".
+	//
+	// It is not known whether that request is signed: the spec does not say.
+	// The handler gives OnPayment only a body whose X-Sign verified, like
+	// every other body; an unsigned one is answered 401, and three failed
+	// deliveries can switch the webhook off. A payment with a callbackUrl of
+	// its own avoids that. Compare PaymentID with the ones you stored and
+	// read the state with personal.Client.PaymentStatus before acting on it.
+	//
+	// A nil error → 200; an error → 500, and Mono delivers the body again. It
+	// runs as OnEvent does; the deduper's key is "sha256:" and the hex
+	// SHA-256 of the body. The body has no time that MaxEventAge checks. One
+	// without a paymentId, status, amount or ccy that can be read goes to
+	// OnUnparsed. When OnPayment is not set, the body goes where an event of
+	// an unknown type goes.
+	OnPayment func(ctx context.Context, payment *personal.PaymentStatus) error
 
 	// OnUnparsed is optional. It receives a signed event that [Parse]
 	// refuses (a value of another JSON type than the SDK expects, such as
-	// a fractional amount, or a body that is not JSON): the raw body and
-	// the reason, with a ready report for the SDK's issue tracker (see
-	// [Unparsed]). A nil error → 200; an error → 500, and Mono delivers
+	// a fractional amount, or a body that is not JSON), and a statement
+	// event without its statementItem.id, time, amount or currencyCode, or,
+	// when Accounts is set, without data.account: OnEvent would get it with
+	// empty fields.
+	//
+	// It gets the raw body and the reason, with a ready report for the SDK's
+	// issue tracker (see [Unparsed]). A nil error → 200; an error → 500, and Mono delivers
 	// the event again, as with OnEvent.
 	//
 	// When OnUnparsed is not set, such an event is answered 200 and
@@ -183,9 +220,9 @@ type Options struct {
 	// "sha256:" and the hex SHA-256 of the body, as such a body has no
 	// transaction id that can be read. With Accounts, an event whose
 	// account can be read and is not listed does not reach OnUnparsed (see
-	// Accounts); one whose account cannot be read does. An event whose "type"
-	// is a string other than StatementItem goes to OnUnknownType instead,
-	// whatever the shape of its data.
+	// Accounts); one whose account cannot be read does. An event whose
+	// "type" is a string other than StatementItem goes where unknown types
+	// go, whatever the shape of its data.
 	OnUnparsed func(ctx context.Context, u *Unparsed) error
 
 	// OnError is optional. It is invoked for failures the handler
@@ -194,15 +231,16 @@ type Options struct {
 	// invalid X-Sign (wrapping [ErrBadSignature] or
 	// [ErrBadSignatureEncoding]) and an oversized body
 	// (*http.MaxBytesError), for a signed event the SDK cannot read when
-	// OnUnparsed is not set ([ErrUnparsed]), and for one whose account
+	// OnUnparsed is not set ([ErrUnparsed]), for one of an unknown type when
+	// no function takes it ([ErrUnknownType]), and for one whose account
 	// Accounts leaves out ([ErrUnparsedOtherAccount]). The errors never
 	// include the body or a value from it. Use for logging / metrics.
 	OnError func(err error)
 
 	// Relay is optional: relay.New in the webhook/relay package, which
 	// forwards events to other programs. When set, the handler passes
-	// every verified new event to it before OnEvent, OnUnknownType or
-	// OnOtherAccount; see [Relay] for when it is called and how its
+	// every verified new event to it before OnEvent or any other
+	// function of yours; see [Relay] for when it is called and how its
 	// errors are answered. Accounts does not limit what is relayed: the
 	// relay applies its own account rule. While the relay is stopping
 	// every POST is answered 503. Setting Relay turns the age check on:
@@ -347,9 +385,15 @@ type Options struct {
 //     cannot be refetched yet (below); key unavailable → 503;
 //     body too large → 413; a read timeout → 408, other read errors
 //     → 400; an account outside [Options.Accounts] → 200 without
-//     OnEvent or OnUnparsed; OnEvent returned an error → 500; otherwise 200. A signed body [Parse]
-//     refuses goes to [Options.OnUnparsed] in place of OnEvent: 200, or
-//     500 when it returns an error.
+//     OnEvent or OnUnparsed; OnEvent returned an error → 500;
+//     otherwise 200. A signed body [Parse] refuses, or one without an id, a
+//     time, an amount or a currency, goes to [Options.OnUnparsed] in place
+//     of OnEvent: 200, or 500 when it returns an error.
+//   - The final state of a payment goes to [Options.OnPayment], with the
+//     same answers, and an event of a type the SDK does not know to
+//     [Options.OnUnknownType].
+//   - Nothing but [Options.OnError] is called, asked or queued for before
+//     the signature is verified.
 //   - An event already processed → 200 without OnEvent, OnUnparsed or
 //     the relay. The handler deduplicates by default, in the memory of
 //     this process ([Options.Dedup]; [Options.NoDedup] turns it off). A
@@ -674,81 +718,134 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.handle(w, r, h.read(body), body, arrived)
+}
+
+// delivery is what a verified body turned out to be.
+type delivery struct {
+	// event is the body as Parse reads it, also when the handler finds it
+	// incomplete; nil for a body Parse refuses and for the other kinds.
+	event *Response
+	// unparsed is set for a body no typed function may get: Parse refused
+	// it, or it lacks a field that tells one payment from another.
+	unparsed *Unparsed
+	// payment is the final state of a payment, when OnPayment is set.
+	payment *personal.PaymentStatus
+}
+
+// read says what a verified body is. The zero delivery is an event of a type
+// the SDK does not know.
+func (h *Handler) read(body []byte) delivery {
 	event, err := Parse(body)
-	// A type the SDK does not know may carry data of any shape, which
-	// Parse refuses before it looks at the type.
-	unknown := errors.Is(err, ErrUnknownType) || (err != nil && otherType(body))
-	if err != nil {
-		event = nil
+	switch {
+	case err == nil:
+		if reason := missingField(body, h.accounts != nil); reason != "" {
+			return delivery{event: event, unparsed: &Unparsed{Body: body, Reason: reason}}
+		}
+
+		return delivery{event: event}
+	case h.opts.OnPayment != nil && isPayment(body):
+		payment, reason := readPayment(body)
+		if reason != "" {
+			return delivery{unparsed: &Unparsed{Body: body, Reason: reason}}
+		}
+
+		return delivery{payment: payment}
+	// A type the SDK does not know may carry data of any shape, which Parse
+	// refuses before it looks at the type.
+	case errors.Is(err, ErrUnknownType) || otherType(body):
+		return delivery{}
+	default:
+		return delivery{unparsed: newUnparsed(body)}
 	}
-	if h.tooOld(event, body) {
+}
+
+// handle answers a verified delivery.
+func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, body []byte, arrived time.Time) {
+	switch {
+	case h.tooOld(d.event, body):
 		// 200: an error answer would only make the bank deliver it
 		// again, and a replay is not the bank's.
 		h.reportRelayError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
 		w.WriteHeader(http.StatusOK)
-
-		return
-	}
-	if err != nil && !unknown && h.otherAccountUnparsed(body) {
-		// As for a parsed event of another account: relayed by the relay's
+	case d.unparsed != nil && h.otherAccountUnparsed(body):
+		// As for a whole event of another account: relayed by the relay's
 		// own rule, without the deduper, so it is not recorded as handled.
-		if !h.relayDetached(w, r, nil, body, arrived) {
+		if !h.relayDetached(w, r, d.event, body, arrived) {
 			return
 		}
-		h.reportError(fmt.Errorf("%w: %s", ErrUnparsedOtherAccount, unparsedReason(body)))
+		h.reportError(fmt.Errorf("%w: %s", ErrUnparsedOtherAccount, d.unparsed.Reason))
 		w.WriteHeader(http.StatusOK)
-
-		return
-	}
-	if err != nil && !unknown {
+	case d.unparsed != nil:
 		// The bank signed it: an error answer would only bring it back
 		// and, after three, switch the webhook off. The relay selects by
 		// the body, not by what Parse makes of it, so the targets whose
 		// filter does not test the broken key still get it. Its account is
 		// in Accounts, cannot be read, or Accounts is not set.
-		u := newUnparsed(body)
 		h.process(w, r, unparsedKey(body), "OnUnparsed", func(ctx context.Context) error {
 			if h.opts.OnUnparsed == nil {
-				h.reportError(u.err())
+				h.reportError(d.unparsed.err())
 
 				return nil
 			}
 
-			return h.opts.OnUnparsed(ctx, u)
+			return h.opts.OnUnparsed(ctx, d.unparsed)
+		}, d.event, body, arrived)
+	case d.payment != nil:
+		h.process(w, r, unparsedKey(body), "OnPayment", func(ctx context.Context) error {
+			return h.opts.OnPayment(ctx, d.payment)
 		}, nil, body, arrived)
-
-		return
-	}
-	if unknown {
-		if !h.relayDetached(w, r, nil, body, arrived) {
+	case d.event == nil:
+		// Without data nothing in the body tells one event from the next,
+		// and a repeat cannot be told from a new one.
+		id := ""
+		if hasData(body) || isPayment(body) {
+			id = unparsedKey(body)
+		}
+		h.process(w, r, id, "OnUnknownType", func(ctx context.Context) error {
+			return h.unknown(ctx, body)
+		}, nil, body, arrived)
+	case h.otherAccount(d.event):
+		// Accounts limits what OnEvent gets, not what the relay passes
+		// on: that has its own rule.
+		if !h.relayDetached(w, r, d.event, body, arrived) {
 			return
 		}
-		if h.opts.OnUnknownType != nil {
-			h.opts.OnUnknownType(r.Context(), body)
+		if h.opts.OnOtherAccount != nil {
+			h.opts.OnOtherAccount(r.Context(), d.event)
 		}
 		w.WriteHeader(http.StatusOK)
-		return
+	default:
+		h.deliver(w, r, d.event, body, arrived)
 	}
-	if h.accounts != nil {
-		if _, ok := h.accounts[event.Data.AccountID]; !ok {
-			// Accounts limits what OnEvent gets, not what the relay
-			// passes on: that has its own rule.
-			if !h.relayDetached(w, r, event, body, arrived) {
-				return
-			}
-			if h.opts.OnOtherAccount != nil {
-				h.opts.OnOtherAccount(r.Context(), event)
-			}
-			w.WriteHeader(http.StatusOK)
-
-			return
-		}
-	}
-
-	h.deliver(w, r, event, body, arrived)
 }
 
-// otherAccountUnparsed reports whether a body Parse refused has a
+// unknown gives an event of an unknown type to the function that takes it,
+// or reports that there is none.
+func (h *Handler) unknown(ctx context.Context, body []byte) error {
+	switch {
+	case h.opts.OnUnknownType != nil:
+		h.opts.OnUnknownType(ctx, body)
+	case isPayment(body):
+		h.reportError(fmt.Errorf("webhook: the final state of a payment was not handled, OnPayment is not set: %w", ErrUnknownType))
+	default:
+		h.reportError(fmt.Errorf("webhook: an event was not handled, OnUnknownType is not set: %w", ErrUnknownType))
+	}
+
+	return nil
+}
+
+// otherAccount reports whether Options.Accounts leaves event out.
+func (h *Handler) otherAccount(event *Response) bool {
+	if h.accounts == nil {
+		return false
+	}
+	_, mine := h.accounts[event.Data.AccountID]
+
+	return !mine
+}
+
+// otherAccountUnparsed reports whether a body for OnUnparsed has a
 // readable data.account that Options.Accounts leaves out. An account that
 // cannot be read gives false, so the application's own events are never
 // dropped.
@@ -792,17 +889,7 @@ func (h *Handler) relayDetached(w http.ResponseWriter, r *http.Request, event *R
 // eventContext: once a delivery holds the id, the bank hanging up
 // cannot leave it claimed but neither completed nor released.
 func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) {
-	id := event.Data.Transaction.ID
-	if id == "" {
-		// The spec gives every statement item an id, but nothing
-		// guarantees it is non-empty on the wire. Without an ID dedup
-		// is a no-op, so every Mono retry of the same body would fire
-		// OnEvent again. Warn the caller — they can decide whether to
-		// write to a fallback dedup key based on a hash of the body —
-		// and continue as for any other event.
-		h.reportError(errors.New("webhook: empty Transaction.ID, dedup skipped"))
-	}
-	h.process(w, r, id, "OnEvent", func(ctx context.Context) error {
+	h.process(w, r, event.Data.Transaction.ID, "OnEvent", func(ctx context.Context) error {
 		return h.opts.OnEvent(ctx, event)
 	}, event, body, arrived)
 }

@@ -31,6 +31,13 @@
   (`DefaultSignatureCallbackMaxBodyBytes`, 1 МіБ) його розмір. Без `OnRequestID` конструктор
   повертає `ErrNilOnRequestID`. `BankRequestHandler` і далі вимагає підпису.
 
+- **`webhook.Options.OnPayment`: кінцевий стан платежу (#604).** За специфікацією банк
+  надсилає його на вебхук токена, коли платіж створено без `callbackUrl`; раніше таке тіло
+  потрапляло в `OnUnknownType`. Чи підписаний цей запит, специфікація не каже: без дійсного
+  `X-Sign` відповідь 401, як і для решти.
+- **`acquiring.WebhookHandlerOptions.OnUnparsed` (#604)** отримує підписаний стан інвойсу,
+  який SDK не може прочитати (`acquiring.UnparsedWebhook`: тіло, причина й готовий звіт). Без
+  цієї функції відповідь 400, а `OnError` отримує `acquiring.ErrWebhookUnparsed`.
 - `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
   формі `YYYY-MM-DD` (#497).
 
@@ -1137,6 +1144,22 @@
   виклику (#382).** Раніше вона рахувалася від його початку, тож після повтору наступний
   запит міг піти раніше ніж за 60 с після останнього.
 
+- **Увага: підписана подія без обов'язкових полів більше не доходить до `OnEvent` (#604).**
+  - `webhook.Handler`: подія без `id`, `time`, `amount` чи `currencyCode` (а з `Accounts` і
+    без рахунку) йде в `OnUnparsed`. Без цієї функції відповідь 200, як і раніше, а
+    `OnError` отримує `ErrUnparsed`. Раніше `OnEvent` отримував порожні поля, а подія без
+    рахунку вважалася чужою.
+  - `acquiring.WebhookHandler`: стан без `invoiceId`, `status`, `amount` чи `ccy` йде в
+    `OnUnparsed`, а без неї отримує 400. Раніше `OnEvent` отримував порожні поля.
+  - `webhook.Handler`: тіло невідомого типу проходить дедуплікатор, а `OnUnknownType` працює
+    на контексті з `EventTimeout`. Без `OnUnknownType` `OnError` отримує `ErrUnknownType`;
+    раніше про таку подію ніхто не дізнавався.
+  - `corporate.BankRequestHandler`: подія `StatementItem` без рахунку за заданого `Accounts`
+    йде в `OnRequest`, а не в `OnOtherAccount`. Текст `ErrBankKeyIDMismatch` більше не містить
+    надісланого `X-Key-Id`.
+- **Увага: `acquiring.WebhookHandler` виконує стани одного інвойсу по черзі (#604),** також із
+  `NoDedup`. Інші інвойси не чекають. Доставка чекає, доки триває її запит, а тоді отримує
+  503. Черга діє в межах процесу й порядку не гарантує, тож `modifiedDate` звіряйте і далі.
 - **Увага: `webhook.Handler` і `acquiring.WebhookHandler` дедуплікують за замовчуванням,
   як і новий `installment.CallbackHandler` (#383).** Якщо не задано `Dedup`, `DedupContext`
   чи `DedupClaim`, обробник бере власний `MemoryDeduper`, як і `business`: повторна доставка

@@ -72,7 +72,7 @@ func VerifyBankSignature(key *bank.ServerKey, keyID string, body []byte, xSign s
 		return ErrBankPubKeyMissing
 	}
 	if keyID != key.ID {
-		return fmt.Errorf("%w: got %q, want %q", ErrBankKeyIDMismatch, keyID, key.ID)
+		return fmt.Errorf("%w (%q)", ErrBankKeyIDMismatch, key.ID)
 	}
 	if xSign == "" {
 		return ErrBankSignatureMissing
@@ -158,6 +158,10 @@ type BankRequestOptions struct {
 	// not extend across processes: with several replicas, two of them can
 	// run OnRequest for the same event at once.
 	//
+	// Nothing in the body is checked but the signature: an event can lack
+	// its id, amount or currency, so look at them before taking it for a
+	// payment.
+	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnRequest func(ctx context.Context, body []byte) error
 
@@ -186,10 +190,11 @@ type BankRequestOptions struct {
 	//
 	// The handler reads data.account after the signature is verified,
 	// and only from a body with "type": "StatementItem", the event the
-	// spec describes. Such an event on another account, or without
-	// data.account, is answered 200 without OnRequest and passed to
-	// OnOtherAccount. Other bodies, and event types the SDK does not
-	// know, reach OnRequest as without Accounts.
+	// spec describes. Such an event on another account is answered 200
+	// without OnRequest and passed to OnOtherAccount. One without a
+	// data.account that can be read, other bodies, and event types the SDK
+	// does not know reach OnRequest as without Accounts, so no event of
+	// yours is lost.
 	Accounts []string
 
 	// OnOtherAccount is optional. It receives the bodies of events that
@@ -265,6 +270,11 @@ var (
 //   - a retry of an event whose request ends while it waits for the
 //     first delivery's OnRequest → 503 without OnRequest;
 //   - OnRequest returned an error → 500; otherwise 200.
+//
+// Nothing but [BankRequestOptions.OnError] is called or queued for before
+// the signature is verified. After three failed attempts the bank gives the
+// event up; the spec says the corporate webhook is not switched off, so read
+// what was missed from the statement.
 //
 // A POST with an empty body gets 200 without a signature check and
 // without OnRequest: the spec says the bank sends such a request when
@@ -441,7 +451,7 @@ func (h *BankRequestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	account, id, isEvent := parseEvent(body)
-	if isEvent && h.otherAccount(account) {
+	if isEvent && account != "" && h.otherAccount(account) {
 		if h.opts.OnOtherAccount != nil {
 			h.opts.OnOtherAccount(r.Context(), body)
 		}

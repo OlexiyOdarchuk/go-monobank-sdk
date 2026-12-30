@@ -224,6 +224,10 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 // webhook is sent. This function does not filter by status: an
 // "expired" body decodes like any other.
 //
+// A field that is absent or null is left at its zero value, so check that
+// InvoiceID, Status, Amount and Currency came before acting on the state;
+// [WebhookHandler] does.
+//
 // Delivery order is not guaranteed: a success webhook may arrive
 // before the processing one. The docs advise relying on modifiedDate —
 // the webhook with the larger modifiedDate is the current one — so do

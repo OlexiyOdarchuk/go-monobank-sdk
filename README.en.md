@@ -311,7 +311,7 @@ To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an em
 - when `Accounts` is set, passes only events on those accounts and jars to
   `OnEvent`; the rest get 200 and go to `OnOtherAccount`,
 - gives a signed event the SDK cannot parse (a field of another type, or a
-  body that is not JSON) to `OnUnparsed` raw, with the reason and a ready
+  body that is not JSON), or one without an id, a time, an amount or a currency, to `OnUnparsed` raw, with the reason and a ready
   link to report it; without `OnUnparsed` it answers 200 and passes the
   reason and the link to `OnError` (read the report before you submit it),
 - skips repeated deliveries so monobank retries don't run your callback twice:
@@ -1246,8 +1246,14 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   other accounts get 200 without the deduper or `OnEvent` and go to
   `OnOtherAccount`; one that `Parse` refuses goes to `OnError` with
   `ErrUnparsedOtherAccount` instead.
-- `Options.OnUnparsed` receives a signed event that `Parse` refuses
-  (`*webhook.Unparsed`): the raw `Body` and the `Reason`, which names the
+- `Options.OnPayment` receives the final state of a payment made with
+  `personal.Client.CreatePayment` without a `callbackUrl`: the spec says the
+  bank sends it to the token's webhook. The spec does not say whether that
+  request is signed; without a valid signature the answer is 401, as for
+  everything else. An error of the function → 500 and another delivery.
+- `Options.OnUnparsed` receives a signed event that `Parse` refuses, or one
+  without `id`, `time`, `amount` or `currencyCode` (with `Accounts`, also
+  without an account) (`*webhook.Unparsed`): the raw `Body` and the `Reason`, which names the
   field path and the JSON types, never a value from the body. `nil` → 200,
   an error → 500 and Mono delivers the event again. Without `OnUnparsed`
   such an event gets 200 and `OnError` gets an error wrapping
@@ -1265,7 +1271,9 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   reads it) and is not listed gets 200 without `OnUnparsed`, and `OnError`
   gets an error wrapping `ErrUnparsedOtherAccount`; an event whose account
   cannot be read goes to `OnUnparsed`. An event of a type the SDK does not
-  know goes to `OnUnknownType`, whatever the shape of its `data`.
+  know goes to `OnUnknownType`, whatever the shape of its `data`, once per
+  body; without that function the answer is 200 and `OnError` gets
+  `ErrUnknownType`.
 - `Options.EventTimeout` (30 s by default) bounds the deduper's check and
   `OnEvent`. Their context keeps the request's values but is not
   cancelled with it. The handler answers after `OnEvent`, so
@@ -1481,9 +1489,12 @@ case acquiring.HealthActive:       // ok
 ```
 
 - `NewWebhookHandler` mirrors `webhook.NewHandler`: a shared, throttled key
-  fetch, one-at-a-time handling of concurrent deliveries of the same state,
-  `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the GET
-  subscription ping.
+  fetch, `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the
+  GET subscription ping. States of one invoice run one at a time within the
+  process, in no guaranteed order: compare `modifiedDate` yourself.
+- `OnUnparsed` receives a signed state the SDK cannot read, or one without
+  `invoiceId`, `status`, `amount` or `ccy` (`*acquiring.UnparsedWebhook`).
+  Without that function: 400, and `ErrWebhookUnparsed` in `OnError`.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; the handler keys a delivery
   as `invoiceId|sha256(body)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` is for code without
