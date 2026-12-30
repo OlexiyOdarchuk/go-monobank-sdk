@@ -63,6 +63,8 @@ func (c *Client) ContactsAll(ctx context.Context, pageSize int) iter.Seq2[Contac
 // The API takes the window in whole Unix seconds, so both bounds are
 // truncated to the second and both are inclusive: from == to returns
 // the operations of that second. A to before from yields nothing.
+// Otherwise [Client.Statement] rejects an empty or blank account with
+// [ErrInvalidRequest] before sending a request.
 //
 // Order: the iterator asks for direction=DOWN, which the spec
 // describes as "спочатку повертати старі операції" (oldest first), and

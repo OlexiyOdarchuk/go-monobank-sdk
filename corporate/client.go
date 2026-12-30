@@ -94,8 +94,8 @@ var ErrEmptyAuthMaker = errors.New("corporate: authMaker is nil")
 var ErrNilRequest = errors.New("corporate: request body is nil")
 
 // ErrEmptyID is returned by [Client.Transactions], [Client.TransactionsRange]
-// and [Client.TransactionsRangeIter] when the account id is empty. No request
-// is sent. The error text names the argument: "corporate: empty identifier:
+// and [Client.TransactionsRangeIter] when the account id is empty or blank.
+// No request is sent. The error text names the argument: "corporate: empty identifier:
 // accountID".
 // [Client.MonoID] returns the same error for a missing or whitespace-only
 // request ID. Its error text ends with ": requestID".

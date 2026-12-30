@@ -153,3 +153,18 @@ func TestGuaranteeLetter_checkOrder(t *testing.T) {
 		requireLetterSent(t, call, in)
 	})
 }
+
+func TestGuaranteeLetterInvoiceDate(t *testing.T) {
+	eachLetterCall(t, func(t *testing.T, call letterCall) {
+		in := validLetter()
+		for _, date := range []string{" ", "2025-02-29", "2024-2-01", "2024-01-23T00:00:00Z", "PRIVATE"} {
+			in.Invoice.Date = date
+			requireLetterRefused(t, call, in, installment.ErrInvalidInvoice, "installment: invalid invoice: invoice.date must be a date in the form YYYY-MM-DD")
+		}
+		in.Invoice.Number = " "
+		requireLetterRefused(t, call, in, installment.ErrInvalidInvoice, wantNumberError)
+		in.Invoice.Number = ""
+		in.Invoice.Date = "2024-02-29"
+		requireLetterSent(t, call, in)
+	})
+}

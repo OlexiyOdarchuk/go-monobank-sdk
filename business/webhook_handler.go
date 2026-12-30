@@ -76,7 +76,8 @@ type WebhookHandlerOptions struct {
 
 	// OnEvent is required. It receives a verified payment event. A nil error
 	// is answered 200. An error is answered 500, and the bank delivers the
-	// event again in about 5 minutes.
+	// event again: per bank support (2026-12-24) after 4 minutes, up to five
+	// attempts in all; the spec guarantees neither.
 	//
 	// Store the event or put it in a queue, and return: the bank waits 15 s
 	// for the whole response. Return nil only once the event is safe,
@@ -236,11 +237,16 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 // event is being processed elsewhere. An unusual Content-Type is only
 // reported to OnError.
 //
-// The bank delivers an event again, about every 5 minutes, after a timeout,
-// a connection error, a 3xx, 408, 429 or 5xx. Any other 4xx is final: the
-// event does not come again and has to be found in the statement. The body
-// of a refusal is {"error":"…"} with a fixed text, for the bank's support;
-// details go only to OnError.
+// Per bank support (2026-12-24), the bank makes up to five attempts four
+// minutes apart, ignores Retry-After and stops sending when the token
+// changes; support did not say which token. Only one signature version is
+// in use, and a new one would be announced in advance.
+//
+// The bank delivers an event again after a timeout, a connection error, a
+// 3xx, 408, 429 or 5xx. Any other 4xx is final: the event does not come
+// again and has to be found in the statement. The body of a refusal is
+// {"error":"…"} with a fixed text, for the bank's support; details go only
+// to OnError.
 //
 // # Amounts
 //
