@@ -103,7 +103,7 @@ func (f *recordFailure) serve() <-chan int {
 func TestCallbackHandler_onErrorPanicKeepsTheKey(t *testing.T) {
 	for name, f := range newRecordFailures(t, func(*recordFailure) { panic("OnError failed") }) {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, -1, recv(t, f.serve(), "the first answer"), "the panic goes on")
+			assert.Equal(t, http.StatusOK, recv(t, f.serve(), "the first answer"), "the panic does not change the answer")
 			assert.Equal(t, http.StatusOK, recv(t, f.serve(), "the repeat"), "the repeat")
 			assert.Equal(t, int32(1), f.runs.Load(), "the repeat ran the callback")
 			assert.Equal(t, int32(1), f.reports.Load())
@@ -122,11 +122,11 @@ func TestCallbackHandler_onErrorPanicKeepsTheKey(t *testing.T) {
 // A repeat that arrives while OnError still runs waits for it, then is
 // acknowledged without the callback, however OnError ends.
 func TestCallbackHandler_repeatDuringOnError(t *testing.T) {
-	for end, want := range map[string]int{"returns": http.StatusOK, "panics": -1} {
+	for _, end := range []string{"returns", "panics"} {
 		for name, f := range newRecordFailures(t, func(f *recordFailure) {
 			f.entered <- struct{}{}
 			<-f.release
-			if want == -1 {
+			if end == "panics" {
 				panic("OnError failed")
 			}
 		}) {
@@ -142,7 +142,7 @@ func TestCallbackHandler_repeatDuringOnError(t *testing.T) {
 				}
 				close(f.release)
 
-				assert.Equal(t, want, recv(t, first, "the first answer"))
+				assert.Equal(t, http.StatusOK, recv(t, first, "the first answer"))
 				assert.Equal(t, http.StatusOK, recv(t, repeat, "the repeat"))
 				assert.Equal(t, int32(1), f.runs.Load(), "the repeat ran the callback")
 				assert.Equal(t, int32(1), f.reports.Load())

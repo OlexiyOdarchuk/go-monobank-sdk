@@ -38,9 +38,11 @@ internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
+internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/useragent     the User-Agent of every request to the bank          -
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
+internal/webhookurltest  addresses for the tests of that check               -
 
 money, currency, mcc   value types, no I/O
 monobanktest           fake server and helpers for users' tests              monobank, bank
@@ -172,11 +174,25 @@ A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempt
 total, a backoff from 500 ms with jitter, at most 30 s per pause (`Default` in
 `internal/retry`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
 the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate option for
-that. Transport failures are returned without a retry. A `Retry-After` within the cap is
+that. After a failure of the network it is not known whether the server got the request, so
+only reads (`GET`, `HEAD`, `OPTIONS`, a `POST` marked read-only) and requests with an
+`Idempotency-Key` are retried, with the same numbers (decision of 2026-12-30, as in
+monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. An attempt that
+got no connection sent nothing, so it is retried whatever the request, one marked
+`internal/noretry` included: a call sent once is repeated only when no connection was made.
+What says so is not the error but `net/http/httptrace`: during the attempt a connection was
+asked for, none was got and nothing was written (`notsent.Connection`). A call that
+is sent once, and any other write, is repeated after a failed connection only with the
+standard transport, because another one may not report its connections: an `*http.Client`
+whose `Transport` is nil or an `*http.Transport` itself, without a `TLSNextProto` of the
+caller's (`notsent.Reports`; decision of 2026-12-30). A protocol added with
+`RegisterProtocol` cannot be seen from outside.
+Such an attempt does not count as sent (`notsent.Tracker.Sent`) where `business` and `openbanking` read a 4xx on a
+repeated `DELETE`. An answer that breaks off is an error without a retry. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
 (`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
 not begun either. That error, and the one of a context that ends or a rate limiter that
-fails before a retry, wraps both the reason and the last answer. `POST` and
+fails before a retry, wraps both the reason and the last failure. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
 second payment. Three POSTs only read and are retried like a `GET`:
@@ -185,7 +201,7 @@ second payment. Three POSTs only read and are retried like a `GET`:
 individual request so another call sharing its context cannot inherit retries. It never
 marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
-sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
+sends a marked request once (it may try again to connect), whatever the retry policy, `WithUnsafeRetries` or an
 `Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
 `GET` again by itself when a reused connection breaks before the first byte of the
 response, so a body-less marked `GET`, `HEAD`, `OPTIONS` or `DELETE` gets an empty body it
@@ -237,24 +253,18 @@ below).
 for the pause and the deadline (decision of 2026-12-30). All its requests are `POST`, so the
 method says nothing; the calls that only read are repeated (state, data, info, paid check,
 client validation, report, guarantee letters), and those that create or change something carry
-the `internal/noretry` mark and are sent once. It retries after a 429, 500, 502, 503 or 504 and,
-unlike the root client and `jar`, after a transport failure: repeating a read is safe even if the
-bank did get the first one. An answer with the expected status whose body cannot be used is not
+the `internal/noretry` mark and are sent once, also when they could not connect. It retries
+after a 429, 500, 502, 503 or 504 and after a transport failure: repeating a read is safe even
+if the bank did get the first one. An answer with the expected status whose body cannot be used is not
 asked for again. Each attempt has the timeout of the caller's HTTP client.
 `installment.WithRetry` has the arguments of `monobank.WithRetry`.
 
 `jar` retries both of its lookups, `ByLongID` (a `GET`) and `ByShortID` (a `POST`), by
-default, on 429 and 5xx, with the numbers and rules above: 3 attempts, 500 ms base, 30 s at
-most, a longer `Retry-After` ends the call at once, a pause that would reach the context's
-deadline is not begun, and an error that ends a wait wraps the reason and the last answer.
-`jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`, and
-`WithRetry(1, 0, 0)` turns retries off. The loop is a private
-copy in `jar/retry.go`, older than `internal/retry`, which it could use. The two are kept
-alike by hand; they share only `internal/retrywait`.
-The copy leaves out what `jar` has no use for: a limiter, corp-api's
-`X-Rate-Limit-Retry-After-Seconds`, and the wait in the error (`jar.APIError` has no
-`RetryAfter`). The retry goes by the HTTP status only: a 200 with `errCode` `TMR` is an
-answer and is returned as it is, as are a 404 and a transport failure. Only a 200 needs its
+default, on 429, 5xx and a failure of the network, through `internal/retry` with the numbers
+and rules above. `jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`.
+`jar.APIError` has no `RetryAfter`, so the wait is not in the error. Of the answers the retry
+goes by the HTTP status only: a 200 with `errCode` `TMR` is
+returned as it is, as is a 404. Only a 200 needs its
 body whole: for another status a body that breaks off does not hide the status, so a 503 with
 one is still retried, as in the root client. `ByShortID` is a `POST` with no idempotency
 key. The bank does not document that endpoint, and as far as the SDK has seen it only looks
@@ -588,12 +598,17 @@ three times in a row is `monobank.ErrEmptyResponse`.
 ## Webhooks and callbacks
 
 `internal/bodyread` applies one read deadline to the whole body (10 s by default) for the
-SDK handlers and the relay API; a body that does not arrive in time is answered 408 (in the
-relay API also one that breaks off, with the same text, as `relay/1` has it). It
-clears the deadline after a successful read and keeps it after a failed one, so it also
-bounds what net/http reads before it sends the answer. A deadline set by middleware is
-replaced. The handlers close the HTTP/1 connection after any body that was not read to the
-end. Where the deadline cannot be set, the body is read without it and the server's own
+SDK handlers and the relay API; a body that does not arrive in time or breaks off is
+answered 408 (in the relay API with one text for both, as `relay/1` has it). The receivers
+of the bank's requests set the limits before their first check: an answer given before the
+body is read closes the HTTP/1 connection (over HTTP/2 only the stream ends). The deadline
+is cleared once the body was read to its end and stays after a failed read, so it also
+bounds what net/http reads before it sends the answer. A `Content-Length` over the limit is
+refused without reading: 413, in the relay API its own answer for a body that is too large.
+A deadline set by middleware is replaced. A method a receiver does not take is answered 405
+with `Allow`; only the personal one takes `GET` and `HEAD`, as only its spec describes a
+check with `GET`. Where the deadline cannot be set, the body is read without it and the
+server's own
 timeouts apply. The routes of `laravelmonobank` have the same default, but Laravel reads a
 JSON body before the handler, so only Laravel's limit applies to it: `SERVER_BODY_TIMEOUT`,
 how long a body may go without new data. When the handler reads the body, the earlier of the
@@ -601,8 +616,18 @@ two ends the read.
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, with a host
-and a port that can exist, without whitespace, userinfo or a fragment. An empty one is refused too, because to the bank it means "remove
-the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text
+and a port that can exist, without whitespace, userinfo or a fragment. An address is sent as
+it was written or refused, never rewritten, so one that may be read as another address is
+refused: a backslash or invalid UTF-8 anywhere; a `%`, an invisible character (Unicode
+category Cf, `Variation_Selector`, `Other_Default_Ignorable_Code_Point`), a full-width one or
+any other outside ASCII that is not a letter, a decimal digit or a mark in the host, but for
+U+00B7, U+3007 and U+30FB, which names have; the digits U+1D7CE to U+1D7FF and U+1FBF0 to
+U+1FBF9 there, which are read as ASCII ones; a number that is not a whole IPv4 address as its
+last label; a segment `.` or `..` in the path, also as `%2e`. Letters that only the UTS #46
+table maps, such as U+2102, still pass; the `xn--` form of a name always does. The relay
+applies the same check to its targets and to `IngressURL`; a target already in its state file
+is held back with a report and does not stop the start. An empty address is refused too,
+because to the bank it means "remove the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text
 does not contain the address, because its path may hold a secret.
 
 `personal.Client.SetWebHookWithFilter` is the same request with a `filter` member, for a
@@ -678,8 +703,10 @@ with its JSON type, keeps only keys that are JSON names of the SDK's own types (
 their struct tags) and a `type` that is a known constant, and is cut so the prefilled link
 stays under 6 KiB. The public key
 comes from a provider the caller passes in; the handler caches it and throttles
-refetching (at most one call per 5 s, whatever the outcome), so forged requests cost at
-most one call to the bank per 5 s. The constructors do no I/O: the key is loaded on the
+refetching (the next call 30 s after a success, 5 s after a failure), so requests with a
+wrong signature cost at most one call to the bank per 30 s while the bank answers. A key
+fetch of a handler goes outside the client's rate limiter: `internal/keyfetch` marks that
+one request, retries included. A direct `ServerKey` or `PubKey` waits for a slot. The constructors do no I/O: the key is loaded on the
 first `POST` that needs it, or when the caller calls `Warm`, which is recommended at
 startup to fail early and to keep the fetch out of the first delivery. A `GET`, another
 method, an oversized body or a missing `X-Sign` is answered without the key; while it
@@ -690,12 +717,14 @@ the relay nor the caller's functions; the personal spec describes a `GET` check 
 and monobank support (December 2026) said no test request is sent when the personal
 address is set. A body of one space or `{}` is not empty and is verified as any
 other. Concurrent requests share one fetch, which is not tied to the request that
-started it. On the request path it is bounded by 3 s, inside
-monobank's 5 s budget for the whole response; `Warm` runs outside that budget and uses
-the caller's deadline or 10 s, but a request that joins its fetch still waits at most
-3 s. A provider that never returns is abandoned at the bound; after four such calls the
+started it. A request waits for it at most 3 s, inside monobank's 5 s budget for the whole
+response, and is then answered 503; `Warm` waits until the caller's deadline, or 10 s. The
+fetch itself goes on for up to 45 s (for `Warm`, until a later deadline of the caller), and
+its key serves the next delivery. A provider that never returns is abandoned at that
+bound; after four such calls the
 handler stops calling it until one returns. Both handlers share this logic through
-`internal/keycache`.
+`internal/keycache`. A signature that no key can verify (not base64, or not of the length
+or form its API uses) is refused with 401 before the key is needed.
 
 `corporate` has a third handler, `BankRequestHandler`, for corporate webhook events. It uses
 the same key cache and the same 503 rule below, but it does not parse: it passes the
@@ -744,7 +773,7 @@ application's own), and signs the `X-Bank-*` headers with the body. Who holds wh
 |---|---|---|
 | access tokens and their expiry | `Tokens`, asked on every delivery: `TokenHandler.Tokens` computes them, or the application stores them | 3 s per call |
 | signing secrets | the handler, a copy made by the constructor | - |
-| processed keys | the application's deduper, or the handler's `MemoryDeduper` | 10 000 keys |
+| processed keys | the application's deduper, or the handler's `MemoryDeduper` | 100 000 keys |
 | processed keys the store failed to record | the handler | 1024 keys |
 | payments being processed | `internal/keylock` | concurrent requests |
 
@@ -804,7 +833,7 @@ In the handlers that verify with the bank's public key (`webhook`, `acquiring` a
 the request arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check
 runs when `X-Key-Id` differs from the cached key). When the throttle allows no such fetch yet, or
 the fetch fails, the answer is 503, so monobank delivers the body again when a newer
-key can be fetched. This includes the first 5 s after `Warm`: a request with a wrong
+key can be fetched. This includes the first 30 s after `Warm`: a request with a wrong
 signature then gets 503, not 401. Every rejected `POST` is reported to `OnError`, without
 the body.
 
@@ -832,7 +861,7 @@ delivery id, and a redelivery repeats the signed body, so the acquiring handler 
 delivery by the invoice id and the SHA-256 of the verified body.
 
 `webhook`, `acquiring`, `corporate` and `installment` deduplicate by default: when none of `Dedup`,
-`DedupContext` and `DedupClaim` is set, the constructor gives the handler its own
+`DedupContext`, `DedupClaim` and `DedupToken` is set, the constructor gives the handler its own
 `MemoryDeduper`, because every receiver has to expect a repeat. It is per handler and per
 process, so several replicas or a restart need a store of the caller's. `NoDedup` turns
 deduplication off; together with a deduper it is `ErrDedupConflict`.
@@ -851,12 +880,20 @@ a function that returns an error releases the claim and is answered 500, one tha
 releases it and the panic goes on as a panic of the handler (`net/http` aborts the
 response: the connection on HTTP/1.x, the stream on HTTP/2), a successful one completes
 it. A claim that is never completed or released is the store's to expire after a lease.
-Internally every deduper goes through the same claim path; `Dedup` and `DedupContext` are
-adapted to it.
-`MemoryDeduper` (in `webhook`, `acquiring`, `installment` and `business`) is a fixed-size LRU whose
-zero value is ready to use, with a capacity of 10 000 (as in monobank-rs); it forgets its least recently used
-key at capacity and everything on restart, so a repeat whose key was forgotten runs the
-function again.
+`DedupToken` (`TokenDeduper`) is the same with a token: `Claim` returns it and `Complete`
+and `Release` get it back, so a store can refuse a holder whose lease ran out and whose key
+another replica has now. Internally every deduper goes through that path; the other three
+are adapted to it.
+
+`MemoryDeduper` (in `webhook`, `acquiring`, `installment` and `business`; `corporate` uses
+that of `webhook`) is a thin type over `internal/memdedup`: an LRU set whose zero value is
+ready to use, with a capacity of 100 000 (about 13 to 25 MB when full, by the length of the keys;
+it grows as keys come). It forgets its least recently used key at capacity and everything on
+restart, so a repeat whose key was forgotten runs the function again. When a key used within
+the time in which the bank repeats a delivery is forgotten (11 minutes for `webhook` and
+`corporate`, 20 for the others), the handler tells `OnError`, at most once in that time and
+without the key. It implements `TokenDeduper`; its claims are kept apart from the keys, have
+no lease and are never forgotten.
 
 A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
 answered with 503 without calling the caller's function, because a
@@ -865,9 +902,11 @@ temporary. The same goes for an error from `Claim`; an unknown claim state, a mi
 the implementation, is answered 500. An error when recording after the function succeeded is
 still answered with 200; the handler remembers the key in memory and then reports the
 error to `OnError`, so this process does not run the function for it again, while other
-processes and a restarted one only see the store. When `OnError` panics, the panic goes on
-as a panic of the handler and that delivery gets no 200, but the key is already remembered,
-so a repeat to this process is answered 200 without the function.
+processes and a restarted one only see the store.
+
+`internal/apphook` calls `OnError`: a panic in it is recovered and changes no answer, as in
+the relay. A panic of any other function of the application is reported to `OnError`,
+without its value, and goes on to net/http.
 
 The relay escapes the host of a target with `internal/banktext` in error reports and keeps the
 original value for addressing. The ids and owners in the state file are checked when it is
@@ -1073,7 +1112,8 @@ attempt got as far as the transport (an option error, an invalid request, the au
 the rate limiter, also when the context ends in it), and the address and filter checks of
 `personal.SetWebHook` and `SetWebHookWithFilter`. The line is the call of the transport:
 every error after it stays unknown, a failed DNS lookup or a refused connection included, as
-in monobank-rs. The same tracker holds whether an attempt that asks for a change (not a
+in monobank-rs. An attempt that got no connection leaves nothing to undo, though, so it does
+not make a later refusal uncertain. The same tracker holds whether an attempt that asks for a change (not a
 `GET`, `HEAD` or `OPTIONS`) ended without such a refusal: `Client.Do` marks it right after
 the transport returns, for each attempt, because the retry loop returns only the last
 outcome. With `WithUnsafeRetries` a 4xx on a retry after a 5xx or a 429 is then an unknown
@@ -1169,8 +1209,8 @@ The SDK starts goroutines in four packages, at seven `go` statements.
   stop channel. Stopping eviction leaves the limiter usable.
 - In `internal/keycache`, `Cache.startLocked` starts `run` to coordinate a shared key
   fetch. It records the result or timeout, wakes the waiters and returns. Each waiter
-  can leave independently. The fetch has its own deadline (normally 3 s, or for
-  `Warm` the caller's deadline with a 10 s fallback).
+  can leave independently, a request after 3 s. The fetch has its own deadline: 45 s, or
+  for `Warm` the caller's when that is later.
 - `Cache.run` calls the key provider in a separate goroutine. It can send a late
   result to a buffered channel and exit even after the coordinator has returned.
   The cache has no stop method. `run` ends when the fetch returns or its deadline

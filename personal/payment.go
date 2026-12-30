@@ -14,6 +14,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
@@ -43,7 +44,8 @@ var ErrInvalidPurpose = errors.New("personal: purpose must have 3 to 420 charact
 // ErrInvalidCallback is returned by [Client.CreatePayment] when a
 // non-empty CallbackURL cannot be parsed, is not an absolute http(s) URL
 // with a host, contains whitespace, userinfo, a fragment, or a host or port
-// that cannot be, or is longer than 2000 characters. No request was sent.
+// that cannot be, may be read as another address (see [Client.SetWebHook]),
+// or is longer than 2000 characters. No request was sent.
 // The error text does not contain the address.
 var ErrInvalidCallback = errors.New("personal: invalid payment callback address")
 
@@ -118,7 +120,8 @@ type PaymentCreateRequest struct {
 	// CallbackURL receives the final PaymentStatus as a POST; see
 	// [Client.CreatePayment] on how to treat it. It must be https, or
 	// http on localhost or a loopback IP, without userinfo, a fragment or
-	// whitespace, and at most 2000 characters. When it is empty, the bank
+	// whitespace, at most 2000 characters, and not one that may be read as
+	// another address (see [Client.SetWebHook]). When it is empty, the bank
 	// uses the token's statement webhook if one is set.
 	CallbackURL string `json:"callbackUrl,omitempty"`
 	// Account is the AccountID from [Client.ClientInfo] to debit. It must
@@ -433,7 +436,7 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 		return nil, outcomeUnknown(monobank.ErrEmptyResponse)
 	}
 	var out PaymentCreateResponse
-	if err := json.Unmarshal(answer.body.Bytes(), &out); err != nil {
+	if err := jsonfield.Unmarshal(answer.body.Bytes(), &out); err != nil {
 		return nil, outcomeUnknown(fmt.Errorf("decode response: %w", err))
 	}
 	if strings.TrimSpace(out.PaymentID) == "" {
@@ -587,7 +590,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 		return nil, maybeCancelled(monobank.ErrEmptyResponse)
 	}
 	var out PaymentStatus
-	if err := json.Unmarshal(answer.body.Bytes(), &out); err != nil {
+	if err := jsonfield.Unmarshal(answer.body.Bytes(), &out); err != nil {
 		return nil, maybeCancelled(fmt.Errorf("decode response: %w", err))
 	}
 	if err := checkStatus(&out); err != nil {

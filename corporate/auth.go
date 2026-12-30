@@ -15,6 +15,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -31,9 +32,9 @@ var ErrInsecureCallback = errors.New("corporate: X-Callback must be https for no
 // ErrInvalidCallback is returned by [Client.Auth] when a non-empty
 // callbackURL fails to parse, is not an absolute http(s) URL with a
 // host, or contains whitespace, userinfo, a fragment, characters outside
-// ASCII or a port that cannot be. The error text does not contain the
-// address. An empty callbackURL is valid: it means "no callback, I will
-// poll".
+// ASCII or a port that cannot be, or may be read as another address (see
+// [Client.SetWebHook]). The error text does not contain the address. An
+// empty callbackURL is valid: it means "no callback, I will poll".
 var ErrInvalidCallback = errors.New("corporate: invalid X-Callback")
 
 // ErrInvalidPermissions is returned by [Client.Auth] and
@@ -369,12 +370,12 @@ func readAccessStatus(body []byte) (out AccessStatus, err error) {
 		ValidUntil    json.RawMessage `json:"validUntil"`
 		ProlongStatus json.RawMessage `json:"prolongStatus"`
 	}
-	if err := json.Unmarshal(body, &sent); err != nil {
+	if err := jsonfield.Unmarshal(body, &sent); err != nil {
 		return out, err
 	}
 	var problems []error
 	if len(sent.ProlongStatus) > 0 {
-		if err := json.Unmarshal(sent.ProlongStatus, &out.ProlongStatus); err != nil {
+		if err := jsonfield.Unmarshal(sent.ProlongStatus, &out.ProlongStatus); err != nil {
 			problems = append(problems, fmt.Errorf("prolongStatus: %w", err))
 		}
 	}

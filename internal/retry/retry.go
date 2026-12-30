@@ -1,7 +1,7 @@
 // Package retry repeats a request after a temporary failure: the number of
 // attempts, the pauses between them and the server's hint for a pause. The
-// root client and installment use it, so that they load the bank alike and
-// there is one copy of the rules. Which request may be repeated, and which
+// root client, installment and jar use it, so that they load the bank alike
+// and there is one copy of the rules. Which request may be repeated, and which
 // failure is temporary, is for the client to decide: it returns a
 // [Transient] for one that is.
 package retry
@@ -93,13 +93,16 @@ func (rp Policy) With(attempts int, baseDelay, maxDelay time.Duration) Policy {
 // to retry: with the reason alone the caller would not learn what the
 // bank answered. A pause that cannot end before the deadline is not
 // begun, since waiting would only delay the same error.
+//
+// A [Transient] is a word between fn and Run: what Run returns holds its
+// Cause.
 func (rp Policy) Run(ctx context.Context, fn func() error) error {
 	attempts := rp.MaxAttempts
 	if attempts < 1 {
 		attempts = 1
 	}
 
-	var lastErr error
+	var lastErr error // of the attempt before, without its Transient
 	for i := 0; i < attempts; i++ {
 		err := fn()
 		if err == nil {
@@ -109,14 +112,13 @@ func (rp Policy) Run(ctx context.Context, fn func() error) error {
 		if errors.As(err, &limited) {
 			return givenUp(limited.Err, lastErr)
 		}
-		lastErr = err
+		ts, ok := err.(*Transient) //nolint:errorlint // fn returns it unwrapped
+		if !ok {
+			return err
+		}
+		lastErr = ts.Cause
 		if i == attempts-1 {
 			break
-		}
-
-		var ts *Transient
-		if !errors.As(lastErr, &ts) {
-			return lastErr
 		}
 
 		var delay time.Duration
@@ -236,24 +238,15 @@ func Backoff(base, ceiling time.Duration, attempt int) time.Duration {
 	return jitter
 }
 
-// Transient is the error type wrapped around responses that look
-// retryable. It carries a Retry-After hint (in nanoseconds) when the server
-// supplied one.
+// Transient marks a failure of an attempt that may pass by itself, for
+// [Policy.Run] to repeat. RetryAfter is the pause the server asked for, or
+// [NoHint]. It never leaves Run.
 type Transient struct {
-	Code       int // 0 when there was no answer
 	RetryAfter time.Duration
 	Cause      error
 }
 
-func (e *Transient) Error() string {
-	if e.Code == 0 {
-		return e.Cause.Error()
-	}
-	if e.RetryAfter > 0 {
-		return fmt.Sprintf("transient HTTP %d (retry-after %s): %v", e.Code, e.RetryAfter, e.Cause)
-	}
-	return fmt.Sprintf("transient HTTP %d: %v", e.Code, e.Cause)
-}
+func (e *Transient) Error() string { return e.Cause.Error() }
 
 func (e *Transient) Unwrap() error { return e.Cause }
 

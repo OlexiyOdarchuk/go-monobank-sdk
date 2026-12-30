@@ -178,14 +178,14 @@ func (h *Handler) relay(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	case err == nil:
 		return true
 	case errors.Is(err, ErrShuttingDown):
-		h.reportRelayError(fmt.Errorf("webhook: rejected delivery: %w", err))
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", err))
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 	case isTemporary(err):
 		// A store that cannot answer now: the bank's repeat can succeed.
-		h.reportRelayError(fmt.Errorf("webhook: relay: %w", err))
+		h.reportError(fmt.Errorf("webhook: relay: %w", err))
 		http.Error(w, "relay failed", http.StatusServiceUnavailable)
 	default:
-		h.reportRelayError(fmt.Errorf("webhook: relay: %w", err))
+		h.reportError(fmt.Errorf("webhook: relay: %w", err))
 		http.Error(w, "relay failed", http.StatusInternalServerError)
 	}
 
@@ -198,12 +198,4 @@ func isTemporary(err error) bool {
 	_, ok := errors.AsType[*relayseal.Temporary](err)
 
 	return ok
-}
-
-// reportRelayError is reportError for the paths a relay adds: a panic in
-// OnError is recovered, so the answer to the bank stays what it would
-// have been.
-func (h *Handler) reportRelayError(err error) {
-	defer func() { _ = recover() }()
-	h.reportError(err)
 }

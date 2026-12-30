@@ -291,3 +291,18 @@ func TestWithTracer_errorTextKeepsEndpointName(t *testing.T) {
 type doerFunc func(*http.Request) (*http.Response, error)
 
 func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The base URL of a reverse proxy has a path of its own.
+func TestWithTracer_routeBehindABasePath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	tr := &recordingTracer{}
+	c := personal.New("tok", monobank.WithBaseURL(srv.URL+"/mono"), monobank.WithHTTPClient(srv.Client()), otelmonobank.WithTracer(tr))
+	_, err := c.Transactions(context.Background(), "lowercaseid", from, to)
+	require.Error(t, err)
+	spans := tr.recorded()
+	require.Len(t, spans, 1)
+	assert.Equal(t, "/mono/personal/statement/{account}/{from}/{to}", attr(spans[0], "http.target"))
+}

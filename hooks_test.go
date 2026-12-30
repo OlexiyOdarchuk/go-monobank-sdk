@@ -44,6 +44,7 @@ func TestWithLogger_logsTransportError(t *testing.T) {
 	c := New(
 		WithBaseURL("http://127.0.0.1:1"), // closed port — Do will fail
 		WithHTTPClient(&http.Client{Timeout: 100 * time.Millisecond}),
+		WithRetry(3, time.Millisecond, time.Millisecond),
 		WithLogger(logger),
 	)
 	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
@@ -157,6 +158,7 @@ func TestWithResponseHook_transportErrorBranch(t *testing.T) {
 	c := New(
 		WithBaseURL("http://127.0.0.1:1"),
 		WithHTTPClient(&http.Client{Timeout: 100 * time.Millisecond}),
+		WithRetry(3, time.Millisecond, time.Millisecond),
 		WithResponseHook(hook),
 	)
 	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
@@ -222,8 +224,7 @@ var (
 )
 
 // On a transport failure the response hook can tell which request
-// failed; the error Do returns and the retry decision stay as they
-// are.
+// failed; the error Do returns stays as it is.
 func TestWithResponseHook_transportErrorCarriesRequest(t *testing.T) {
 	cause := errors.New("boom")
 	var sent *http.Request
@@ -236,7 +237,7 @@ func TestWithResponseHook_transportErrorCarriesRequest(t *testing.T) {
 
 			return nil, cause
 		})),
-		WithRetry(3, 0, 0),
+		WithRetry(3, time.Millisecond, time.Millisecond),
 		WithRequestHook(func(r *http.Request) { sent = r }),
 		WithResponseHook(func(_ *http.Response, err error) { hookErr = err }),
 	)
@@ -247,7 +248,7 @@ func TestWithResponseHook_transportErrorCarriesRequest(t *testing.T) {
 	assert.ErrorIs(t, err, cause)
 	var withReq interface{ Request() *http.Request }
 	assert.False(t, errors.As(err, &withReq), "Do returns the error without the hook's wrapper")
-	assert.Equal(t, 1, calls, "a plain error is not retried, as before")
+	assert.Equal(t, 3, calls, "the hook gets the failure of each attempt")
 
 	require.Error(t, hookErr)
 	require.True(t, errors.As(hookErr, &withReq))

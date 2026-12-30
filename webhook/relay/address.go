@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
@@ -116,15 +117,12 @@ func checkTargetURL(raw, ingress string, allowPrivate bool) error {
 	if _, err := targetHost(u, allowPrivate); err != nil {
 		return err
 	}
-	// What every address of the SDK must meet, whitespace for example.
-	if err := webhookurl.Check(raw, errBadURL, errBadURL); err != nil {
-		return err
-	}
 	if ingress != "" && reachesIngress(u, ingress) {
 		return fmt.Errorf("%w: it is the relay's own ingress", errAddressForbidden)
 	}
-
-	return nil
+	// What every address of the SDK must meet: no whitespace, no path segment
+	// "..". Last, so that the ingress has one answer however it is spelled.
+	return webhookurl.Check(raw, errBadURL, errBadURL)
 }
 
 func checkPort(u *url.URL) error {
@@ -149,6 +147,11 @@ func checkPort(u *url.URL) error {
 func targetHost(u *url.URL, allowPrivate bool) (netip.Addr, error) {
 	if strings.ContainsRune(u.Host, '%') {
 		return netip.Addr{}, fmt.Errorf("%w: the host must not be escaped", errAddressForbidden)
+	}
+	// Before ToLower, which makes two characters ASCII: U+212A is k and U+0130
+	// is i in lower case.
+	if strings.ContainsFunc(u.Host, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		return netip.Addr{}, fmt.Errorf("%w: the host must be ASCII, a name in its xn-- form", errAddressForbidden)
 	}
 	host := strings.ToLower(u.Hostname())
 	if strings.HasPrefix(u.Host, "[") {

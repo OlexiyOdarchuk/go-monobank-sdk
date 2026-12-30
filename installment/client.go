@@ -786,13 +786,8 @@ func (c *Client) post(ctx context.Context, path, accept string, in any, wantStat
 	if noretry.Is(ctx) {
 		policy = retry.Policy{} // one attempt
 	}
-	err = policy.Run(ctx, func() error { return c.attempt(ctx, path, accept, body, wantStatus, read) })
-	// The mark is for Run only; the caller gets the failure itself.
-	if t, ok := err.(*retry.Transient); ok { //nolint:errorlint // Run returns it unwrapped
-		return t.Cause
-	}
 
-	return err
+	return policy.Run(ctx, func() error { return c.attempt(ctx, path, accept, body, wantStatus, read) })
 }
 
 // attempt is one request of post. A failure that may pass by itself is a

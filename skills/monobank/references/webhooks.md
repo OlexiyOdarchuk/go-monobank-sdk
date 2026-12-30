@@ -219,7 +219,7 @@ incoming payment with status `DONE` that is not a reversal.
 
 Delivery is at least once. The default deduper is in memory and a restart clears it, so make
 the work for an event safe to run twice and set a deduper that lasts in production; with
-several instances use `DedupClaim`. The bank waits 15 seconds for the answer: queue the work
+several instances use `DedupClaim` or `DedupToken`. The bank waits 15 seconds for the answer: queue the work
 and return. It repeats a delivery only after a timeout, a connection error, a 3xx, 408, 429
 or 5xx; any other 4xx is final. Bank support (2026-12-24) says it makes up to five attempts,
 4 minutes apart; the spec guarantees neither. A signed event the SDK cannot read goes to

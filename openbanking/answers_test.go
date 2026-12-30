@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 )
 
 // field is a member of a JSON object of the spec, with a valid value.
@@ -658,20 +658,20 @@ func TestReads_decodingErrorHasNoValue(t *testing.T) {
 	}
 }
 
-// encoding/json names the field itself for some errors and in some versions
-// of Go; this is for the others.
-func TestOddField(t *testing.T) {
+// The error names the first field that cannot be read, whichever way
+// encoding/json words it in this version of Go.
+func TestAnswer_namesTheField(t *testing.T) {
 	for body, want := range map[string]string{
-		`{"validTo":"x"}`: "validTo",
-		`{"consentStatus":"valid","access":{"cards":[],"loans":5},"validTo":"x"}`: "access.loans",
-		`{"access":[],"validTo":"x"}`: "access",
-		`{"validTo":"2024-12-31"}`:    "",
-		`[]`:                          "",
+		`{"validTo":"x"}`: `field "validTo" `,
+		`{"consentStatus":"valid","access":{"cards":[],"loans":5},"validTo":"x"}`: `field "access.loans" `,
+		`{"access":[],"validTo":"x"}`: `field "access" `,
+		`[]`:                          "not a JSON object",
 	} {
-		assert.Equal(t, want, oddField(json.RawMessage(body), reflect.TypeFor[Consent]()), body)
+		assert.ErrorContains(t, jsonfield.Unmarshal([]byte(body), new(Consent)), want, body)
 	}
-	assert.Equal(t, "transactions.booked",
-		oddField(json.RawMessage(`{"transactions":{"booked":[null]}}`), reflect.TypeFor[statementWire]()), "through a pointer")
+	assert.NoError(t, jsonfield.Unmarshal([]byte(`{"validTo":"2024-12-31"}`), new(Consent)))
+	assert.ErrorContains(t, jsonfield.Unmarshal([]byte(`{"transactions":{"booked":[null]}}`), new(statementWire)),
+		`"transactions.booked[0]"`, "through a pointer")
 }
 
 // brokenBody is an answer whose body gives text and then err.

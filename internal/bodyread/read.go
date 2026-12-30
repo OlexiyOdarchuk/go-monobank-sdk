@@ -3,6 +3,7 @@ package bodyread
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -12,45 +13,100 @@ import (
 // defaultTimeout is the limit when the application sets none.
 const defaultTimeout = 10 * time.Second
 
-// Read reads the body of r, at most maxBytes of it, within timeout: 0 means
-// defaultTimeout, a negative one no limit of its own. Where the deadline
-// cannot be set, such as behind a ResponseWriter without Unwrap, only the
-// server's own timeouts apply.
-func Read(w http.ResponseWriter, r *http.Request, maxBytes int64, timeout time.Duration) ([]byte, error) {
+// Body is the body of one request, with its limits already in force.
+type Body struct {
+	w          http.ResponseWriter
+	r          *http.Request
+	ctl        *http.ResponseController
+	limited    bool     // this package set the read deadline
+	closing    bool     // this package set Connection
+	connection []string // Connection before that
+}
+
+// Begin sets the limits of r's body: call it before the first answer.
+// timeout is for the whole body, counted from here: 0 means defaultTimeout,
+// a negative one no limit of its own. Where the deadline cannot be set, such
+// as behind a ResponseWriter without Unwrap, only the server's own timeouts
+// apply.
+//
+// Until [Body.Read] has read the body to its end, an answer closes an
+// HTTP/1 connection. Over HTTP/2 only the stream ends, and a Connection
+// header would close the connection the other requests use.
+func Begin(w http.ResponseWriter, r *http.Request, timeout time.Duration) *Body {
+	b := &Body{w: w, r: r, ctl: http.NewResponseController(w)}
+	if r.ContentLength == 0 || r.Body == nil || r.Body == http.NoBody {
+		// A deadline would end the request's context while the handler works.
+		return b
+	}
 	if timeout == 0 {
 		timeout = defaultTimeout
 	}
-	ctl := http.NewResponseController(w)
-	limited := false
 	// SetReadDeadline replaces the server deadline. Preserve a shorter
 	// or equal server timeout, which may already include header read time.
 	srv, _ := r.Context().Value(http.ServerContextKey).(*http.Server)
 	if timeout > 0 && (srv == nil || srv.ReadTimeout <= 0 || srv.ReadTimeout > timeout) {
 		// An error is no reason to refuse the request.
-		limited = ctl.SetReadDeadline(time.Now().Add(timeout)) == nil
-	}
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
-	if err == nil {
-		if limited {
-			// The server may already be waiting for another request. Leaving
-			// this deadline in place could cancel the current handler's
-			// context. After an error it stays: net/http may read the rest of
-			// the body before it sends the answer.
-			_ = ctl.SetReadDeadline(time.Time{})
-		}
-
-		return b, nil
+		b.limited = b.ctl.SetReadDeadline(time.Now().Add(timeout)) == nil
 	}
 	if r.ProtoMajor == 1 {
-		// Close the HTTP/1 connection after any body that was not read to
-		// the end.
+		b.closing, b.connection = true, w.Header()["Connection"]
 		w.Header().Set("Connection", "close")
 	}
 
-	return b, err
+	return b
 }
 
-// Status distinguishes a read deadline from another body read failure.
+// Read reads the body, at most maxBytes of it. A Content-Length over
+// maxBytes is an *http.MaxBytesError without reading anything. The text of
+// another error does not quote the request.
+func (b *Body) Read(maxBytes int64) ([]byte, error) {
+	if b.r.ContentLength > maxBytes {
+		return nil, &http.MaxBytesError{Limit: maxBytes}
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(b.w, b.r.Body, maxBytes))
+	if err != nil {
+		// The deadline and Connection stay.
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return data, err
+		}
+
+		return data, &readError{err}
+	}
+	if b.limited {
+		// The server may already be waiting for another request. Leaving
+		// this deadline in place could cancel the current handler's
+		// context.
+		_ = b.ctl.SetReadDeadline(time.Time{})
+	}
+	if b.closing {
+		delete(b.w.Header(), "Connection")
+		if b.connection != nil {
+			b.w.Header()["Connection"] = b.connection
+		}
+	}
+
+	return data, nil
+}
+
+// Read is [Begin] and [Body.Read] for a handler that reads the body first.
+func Read(w http.ResponseWriter, r *http.Request, maxBytes int64, timeout time.Duration) ([]byte, error) {
+	return Begin(w, r, timeout).Read(maxBytes)
+}
+
+// readError hides the text of a failed read, in which net/http can quote a
+// part of the request, and keeps the cause for errors.Is and errors.As.
+type readError struct{ cause error }
+
+func (*readError) Error() string { return "the body did not arrive whole" }
+
+func (e *readError) Unwrap() error { return e.cause }
+
+// Format prints the text of Error for every verb: %#v and %d would show the
+// cause.
+func (e *readError) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, e.Error()) }
+
+// Status distinguishes a read deadline from another body read failure, for
+// the relay's API. The receivers of the bank's requests answer 408 to both.
 func Status(err error) int {
 	if e, ok := errors.AsType[net.Error](err); ok && e.Timeout() {
 		return http.StatusRequestTimeout

@@ -13,6 +13,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -146,11 +147,15 @@ func readPayslipAnswer[T any, P payslipResult[T]](body []byte) (*T, error) {
 		Result *T `json:"result"`
 	}
 	// A Decoder, as in monobank.Client.Do.
-	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&wrap); err != nil {
+	var answer json.RawMessage
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&answer); err != nil {
 		if errors.Is(err, io.EOF) {
 			err = monobank.ErrEmptyResponse
 		}
 
+		return nil, fmt.Errorf("decode response: %w", jsonfield.NotJSON(err))
+	}
+	if err := jsonfield.Unmarshal(answer, &wrap); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 	if wrap.Result == nil {

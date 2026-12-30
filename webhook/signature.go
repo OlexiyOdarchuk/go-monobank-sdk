@@ -87,9 +87,9 @@ func Verify(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	if pub == nil {
 		return ErrMissingPubKey
 	}
-	sig, err := base64.StdEncoding.DecodeString(xSign)
+	sig, err := decodeSignature(xSign)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBadSignatureEncoding, err)
+		return err
 	}
 	digest := sha256.Sum256(body)
 
@@ -110,6 +110,24 @@ func Verify(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	}
 
 	return ErrBadSignature
+}
+
+// decodeSignature decodes X-Sign and refuses what no key can verify: not
+// base64, or neither 64 bytes nor an ASN.1 sequence of two integers.
+func decodeSignature(xSign string) ([]byte, error) {
+	sig, err := base64.StdEncoding.DecodeString(xSign)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadSignatureEncoding, err)
+	}
+	if len(sig) == rawSigLen {
+		return sig, nil
+	}
+	var der struct{ R, S *big.Int }
+	if rest, err := asn1.Unmarshal(sig, &der); err != nil || len(rest) > 0 {
+		return nil, fmt.Errorf("%w: X-Sign is neither 64 bytes nor DER", ErrBadSignature)
+	}
+
+	return sig, nil
 }
 
 // marshalRawSigToDER converts a 64-byte r||s big-endian signature
