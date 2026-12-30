@@ -396,6 +396,32 @@ func (l SubmerchantList) LogValue() slog.Value {
 // [SubmerchantList.LogValue] gives slog.
 func (l SubmerchantList) Format(f fmt.State, verb rune) { redact.Format(f, verb, l.LogValue()) }
 
+// LogValue implements [slog.LogValuer]. The name can be that of a person,
+// so it is hidden.
+func (t Terminal) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("code", t.Code),
+		slog.String("name", redact.Secret(t.Name)),
+		slog.String("terminal", t.Terminal),
+	)
+}
+
+// Format prints, for every verb that formats the value (not %p or a
+// misplaced %w, which fmt handles itself), the masked view that
+// [Terminal.LogValue] gives slog.
+func (t Terminal) Format(f fmt.State, verb rune) { redact.Format(f, verb, t.LogValue()) }
+
+// LogValue implements [slog.LogValuer]. It shows the length of the
+// list.
+func (l TerminalListResponse) LogValue() slog.Value {
+	return slog.GroupValue(slog.Int("list", len(l.List)))
+}
+
+// Format prints, for every verb that formats the value (not %p or a
+// misplaced %w, which fmt handles itself), the masked view that
+// [TerminalListResponse.LogValue] gives slog.
+func (l TerminalListResponse) Format(f fmt.State, verb rune) { redact.Format(f, verb, l.LogValue()) }
+
 // LogValue implements [slog.LogValuer]. A receiver can be a person,
 // so the tax number and the name are hidden.
 func (r SplitReceiver) LogValue() slog.Value {

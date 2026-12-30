@@ -594,16 +594,8 @@ type PartialCancelRequest struct {
 type FinalizeRequest struct {
 	InvoiceID string `json:"invoiceId"`
 	// Amount is the amount to capture, in minor units. The current spec
-	// (v2412, monobank.ua/api-docs) marks it required, so an explicit
-	// amount is the safe form. The older ReDoc page (v2410) makes it
-	// optional but does not say what the bank does without it; this SDK
-	// has assumed that the whole hold is finalized. A zero Amount is
-	// still accepted by the SDK and left off the wire: that is the
-	// existing documented behavior of this published v2 API, refusing it
-	// would break callers, and whether to refuse it is the maintainer's
-	// decision. A negative value is rejected with [ErrInvalidAmount]
-	// before sending. For a partial capture prefer
-	// [Client.FinalizeInvoicePartial], which rejects zero too.
+	// (v2412, monobank.ua/api-docs) marks it required, so zero or a
+	// negative value is rejected with [ErrInvalidAmount] before sending.
 	Amount int64        `json:"amount,omitempty"`
 	Items  []CancelItem `json:"items,omitempty"`
 }

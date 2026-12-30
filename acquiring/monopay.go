@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // MonoPayKey is the merchant's public key used to sign requests to
@@ -48,16 +51,24 @@ type MonoPayKeyListResponse struct {
 }
 
 // MonoPayKeyImport imports the merchant's public key used to sign
-// requests to the monopay widget.
+// requests to the monopay widget. A blank KeyValue returns
+// [ErrInvalidRequest] before the request.
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries]: a
+// repeat could add the key a second time. After a lost response look for
+// the key in [Client.MonoPayKeyList].
 func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportRequest) (string, error) {
 	if in == nil {
 		return "", ErrNilRequest
+	}
+	if strings.TrimSpace(in.KeyValue) == "" {
+		return "", invalid("MonoPayKeyImportRequest.KeyValue is required")
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return "", fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/monopay/pubkey-import", bytes.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)
@@ -75,6 +86,10 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 
 // MonoPayKeyDelete removes a previously imported key by its keyId.
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries]: a
+// repeat could report a deletion that worked as a failure. After a lost
+// response [Client.MonoPayKeyList] shows whether the key is still there.
+//
 // An empty or blank keyID returns [ErrEmptyID] before the request.
 func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 	if blankID(keyID) {
@@ -84,7 +99,7 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/monopay/pubkey-delete", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)

@@ -206,6 +206,7 @@ type Client struct {
 	// mode is empty in a zero Client; read it through [Client.Mode].
 	mode             Mode
 	splitOnTestToken bool
+	invalidCMS       bool
 }
 
 // New returns a [Client] authorized with the given X-Token. Extra
@@ -222,6 +223,7 @@ func New(token string, opts ...monobank.Option) *Client {
 	cli := &Client{c: monobank.New(append(base, opts...)...), mode: ModeProduction}
 
 	set := *acquiringopt.Of(&cli.c)
+	cli.invalidCMS = set.InvalidCMS
 	if set.Mode != "" && Mode(set.Mode) != ModeProduction {
 		cli.mode = ModeTest
 		cli.splitOnTestToken = set.SplitOnTestToken
@@ -271,7 +273,9 @@ var cmsPaths = []string{
 // headers, which the docs ask for when you build a payment module for
 // a CMS. They are added only to the endpoints that document them:
 // invoice create, payment-direct, wallet/payment and sync-payment
-// ([Client.SyncPayment]). Empty values are not sent.
+// ([Client.SyncPayment]). Empty values are not sent. A version without a
+// name, or a value of whitespace only, is wrong; [New] returns no error, so
+// these four calls then return [ErrInvalidRequest] and send nothing.
 //
 //	cli := acquiring.New(token, acquiring.WithCMS("WooCommerce", "8.9"))
 //
@@ -280,6 +284,9 @@ var cmsPaths = []string{
 // hook chain.
 func WithCMS(name, version string) monobank.Option {
 	return func(c *monobank.Client) {
+		invalidName := name != "" && strings.TrimSpace(name) == ""
+		invalidVersion := version != "" && (name == "" || strings.TrimSpace(version) == "")
+		acquiringopt.Of(c).InvalidCMS = invalidName || invalidVersion
 		if name == "" && version == "" {
 			return
 		}
@@ -295,6 +302,16 @@ func WithCMS(name, version string) monobank.Option {
 			}
 		})
 	}
+}
+
+// checkCMS refuses a call that would carry the headers of a [WithCMS] with
+// wrong values.
+func (c *Client) checkCMS() error {
+	if c.invalidCMS {
+		return invalid("WithCMS needs a name, and neither value may have only whitespace")
+	}
+
+	return nil
 }
 
 func isCMSPath(path string) bool {

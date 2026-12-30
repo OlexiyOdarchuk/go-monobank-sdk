@@ -73,9 +73,9 @@ type SubscriptionWebHookURLs struct {
 //	"1m"  — monthly
 //	"1y"  — yearly
 //
-// The docs give only these examples and no further rules (whether N
-// may be 0 or how large it may be is not stated). The SDK does not
-// pre-validate the format — stick to the documented shape.
+// The docs give only these examples and no further rules. Another form, and
+// an N of 0, which names no interval, returns [ErrInvalidRequest] before
+// the request; how large N may be is left to the bank.
 type SubscriptionCreateRequest struct {
 	Amount      int64                    `json:"amount"`
 	Currency    currency.Code            `json:"ccy,omitempty"`
@@ -269,6 +269,9 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 	if err := requirePositiveAmount("SubscriptionCreateRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
+	if err := checkInterval(in.Interval); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
@@ -301,8 +304,8 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // not prove that the refund was made. Do not refund again until the bank
 // confirms the outcome.
 //
-// An empty or blank SubscriptionID returns [ErrEmptyID] and nothing is
-// sent.
+// An empty or blank SubscriptionID returns [ErrEmptyID], an Action other
+// than cancel [ErrInvalidRequest], and nothing is sent.
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
 	if in == nil {
 		return ErrNilRequest
@@ -312,6 +315,9 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 	}
 	if in.RefundAmount < 0 {
 		return fmt.Errorf("%w: SubscriptionEditRequest.RefundAmount must not be negative", ErrInvalidAmount)
+	}
+	if in.Action != SubscriptionCancel {
+		return invalid("SubscriptionEditRequest.Action must be cancel")
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -375,13 +381,18 @@ func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) 
 
 // SubscriptionList returns a page of the merchant's subscriptions
 // for the given period. opts.DateFrom is required. Limit/Page drive
-// pagination (API defaults: limit=20, page=1).
+// pagination (API defaults: limit=20, page=1); zero leaves it to the
+// default. A DateTo before DateFrom returns [ErrInvalidPeriod] and a
+// negative Limit or Page [ErrInvalidRequest], before the request.
 //
 // A row whose ID, status or amount cannot be read is left out and named in
 // the error, which comes together with the rest of the page.
 func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOptions) (*SubscriptionsListResponse, error) {
 	if opts.DateFrom.IsZero() {
 		return nil, fmt.Errorf("SubscriptionList: DateFrom is required")
+	}
+	if err := checkPage(opts.DateFrom, opts.DateTo, opts.Limit, opts.Page); err != nil {
+		return nil, err
 	}
 	q := url.Values{}
 	// The docs ask for RFC 3339 and their example carries an offset
@@ -425,7 +436,8 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 
 // SubscriptionPayments returns a page of charges for a specific
 // subscription. opts.SubscriptionID and opts.DateFrom are required. An
-// empty or blank SubscriptionID returns [ErrEmptyID] before the request.
+// empty or blank SubscriptionID returns [ErrEmptyID] before the request. The
+// period and the page are checked as in [Client.SubscriptionList].
 //
 // A missing charge in this list does not establish that the buyer was
 // never charged. Reconcile before initiating another payment. If the list
@@ -445,6 +457,9 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	}
 	if opts.DateFrom.IsZero() {
 		return nil, fmt.Errorf("SubscriptionPayments: DateFrom is required")
+	}
+	if err := checkPage(opts.DateFrom, opts.DateTo, opts.Limit, opts.Page); err != nil {
+		return nil, err
 	}
 	q := url.Values{}
 	q.Set("subscriptionId", opts.SubscriptionID)
@@ -498,7 +513,7 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListOptions) iter.Seq2[SubscriptionListItem, error] {
 	return func(yield func(SubscriptionListItem, error) bool) {
 		page := opts.Page
-		if page < 1 {
+		if page == 0 {
 			page = 1
 		}
 		for {
@@ -543,7 +558,7 @@ func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListO
 func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionPaymentsOptions) iter.Seq2[SubscriptionPayment, error] {
 	return func(yield func(SubscriptionPayment, error) bool) {
 		page := opts.Page
-		if page < 1 {
+		if page == 0 {
 			page = 1
 		}
 		for {

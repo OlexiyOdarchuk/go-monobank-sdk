@@ -73,7 +73,10 @@ const (
 	// documented "*_not_completed" values).
 	T2PStatusTransactionNotCompleted T2PStatus = "transaction_not_completed"
 	// T2PStatusFailed is named only in the callback table's prose. It
-	// is in no enum and no sample; kept for compatibility.
+	// is in no enum and no sample.
+	//
+	// Deprecated: a failed payment has [T2PStatusRejected] or another
+	// status that is not [T2PStatusSuccess].
 	T2PStatusFailed T2PStatus = "failed"
 )
 

@@ -1,11 +1,14 @@
 package acquiring
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -160,4 +163,114 @@ func decimalsOf(v float64) int {
 	_, fraction, _ := strings.Cut(strconv.FormatFloat(v, 'f', -1, 64), ".")
 
 	return len(fraction)
+}
+
+// invalid is [ErrInvalidRequest] with the rule, which names the field and
+// never its value.
+func invalid(rule string) error { return fmt.Errorf("%w: %s", ErrInvalidRequest, rule) }
+
+// oneOf reports whether exactly one of set is true.
+func oneOf(set ...bool) bool {
+	n := 0
+	for _, s := range set {
+		if s {
+			n++
+		}
+	}
+
+	return n == 1
+}
+
+// checkWalletPayment checks what the schema of wallet/payment requires. An
+// InitiationKind this SDK does not know is left to the bank.
+func checkWalletPayment(in *WalletPaymentRequest) error {
+	switch {
+	case !oneOf(in.CardToken != "", in.GToken != "", in.AToken != ""):
+		return invalid("WalletPaymentRequest needs exactly one of CardToken, GToken and AToken")
+	case in.Currency <= 0:
+		return invalid("WalletPaymentRequest.Currency is required")
+	case strings.TrimSpace(string(in.InitiationKind)) == "":
+		return invalid("WalletPaymentRequest.InitiationKind is required")
+	}
+
+	return nil
+}
+
+// checkSyncPayment does the same for invoice/sync-payment, whose schema
+// has no initiationKind.
+func checkSyncPayment(in *SyncPaymentRequest) error {
+	switch {
+	case !oneOf(in.CardData != nil, in.ApplePay != nil, in.GooglePay != nil):
+		return invalid("SyncPaymentRequest needs exactly one of CardData, ApplePay and GooglePay")
+	case in.Currency <= 0:
+		return invalid("SyncPaymentRequest.Currency is required")
+	}
+
+	return nil
+}
+
+// checkInterval accepts the form the spec gives, {number}{unit}, with the
+// units of its examples. A number of 0 names no interval.
+func checkInterval(interval string) error {
+	number := strings.TrimRight(interval, "dwmy")
+	digits := strings.Trim(number, "0123456789") == ""
+	if len(interval)-len(number) != 1 || !digits || strings.Trim(number, "0") == "" {
+		return invalid("SubscriptionCreateRequest.Interval must be a number above 0 and one of d, w, m, y, such as 1m")
+	}
+
+	return nil
+}
+
+// checkPage checks the period and the page of a subscription list. The
+// query has whole seconds, so they are what is compared.
+func checkPage(from, to time.Time, limit, page int) error {
+	switch {
+	case !to.IsZero() && to.Unix() < from.Unix():
+		return fmt.Errorf("%w: DateFrom is after DateTo", ErrInvalidPeriod)
+	case limit < 0:
+		return invalid("Limit must not be negative")
+	case page < 0:
+		return invalid("Page must not be negative")
+	}
+
+	return nil
+}
+
+// marshalOrder returns the JSON of in, a request with order data info. A
+// basket line that costs nothing gets "total":0, which omitempty of
+// [BasketItem.Total] drops. Any other request is what encoding/json makes
+// of in.
+func marshalOrder(in any, info *MerchantPaymInfo) ([]byte, error) {
+	body, err := json.Marshal(in)
+	if err != nil || info == nil || !slices.ContainsFunc(info.BasketOrder, isFreeLine) {
+		return body, err
+	}
+	var req, order object
+	var lines []object
+	if err := errors.Join(
+		json.Unmarshal(body, &req),
+		json.Unmarshal(req["merchantPaymInfo"], &order),
+		json.Unmarshal(order["basketOrder"], &lines),
+	); err != nil {
+		return nil, err
+	}
+	for i, line := range info.BasketOrder {
+		if isFreeLine(line) {
+			lines[i]["total"] = json.RawMessage("0")
+		}
+	}
+	if order["basketOrder"], err = json.Marshal(lines); err != nil {
+		return nil, err
+	}
+	if req["merchantPaymInfo"], err = json.Marshal(order); err != nil {
+		return nil, err
+	}
+
+	return json.Marshal(req)
+}
+
+func isFreeLine(line BasketItem) bool {
+	_, _, total, ok := lineTotal(line.Qty, line.Sum)
+
+	return ok && total == 0 && line.Total == 0
 }

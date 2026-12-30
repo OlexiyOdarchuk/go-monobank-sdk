@@ -32,8 +32,10 @@ type POSTransactionCancelRequest struct {
 	RRN    string `json:"rrn"`
 	Amount int64  `json:"amount"`
 	// Language goes out as the Accept-Language header, which the docs
-	// mark as required: the language of the response, "uk" or "en".
-	// Empty means [DefaultPOSLanguage]. It is not part of the body.
+	// mark as required: the language of the response,
+	// [POSLanguageUkrainian] or [POSLanguageEnglish]; the docs allow no
+	// other, and one returns [ErrInvalidRequest] before the request. Empty
+	// means [DefaultPOSLanguage]. It is not part of the body.
 	Language string `json:"-"`
 }
 
@@ -145,6 +147,11 @@ func (c *Client) posTransactionCancel(
 	}
 	if err := requirePositiveAmount("POSTransactionCancelRequest.Amount", in.Amount); err != nil {
 		return nil, err
+	}
+	switch in.Language {
+	case "", POSLanguageUkrainian, POSLanguageEnglish:
+	default:
+		return nil, invalid("POSTransactionCancelRequest.Language must be uk or en")
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

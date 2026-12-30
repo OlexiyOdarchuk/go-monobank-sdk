@@ -15,9 +15,9 @@ import (
 // be personal data, and a caller who holds the numbers has no use for
 // them in a log.
 var (
-	// ErrBasketName indicates a basket line with an empty Name.
+	// ErrBasketName indicates a basket line with an empty or blank Name.
 	ErrBasketName = errors.New("acquiring: basket item name is required")
-	// ErrBasketCode indicates a basket line with an empty Code. This
+	// ErrBasketCode indicates a basket line with an empty or blank Code. This
 	// is the single most common acquiring mistake: fiscalization
 	// silently fails downstream when code is missing, so it is
 	// rejected up front.
@@ -84,10 +84,10 @@ func lineTotal(qty float64, sum int64) (lo, hi, rounded int64, ok bool) {
 // own has no position, so the error is the sentinel, or the sentinel
 // with the reason; [Basket.Add] and [Basket.AddItem] add the position.
 func (it BasketItem) Validate() error {
-	if it.Name == "" {
+	if blankID(it.Name) {
 		return ErrBasketName
 	}
-	if it.Code == "" {
+	if blankID(it.Code) {
 		return ErrBasketCode
 	}
 	if math.IsNaN(it.Qty) || math.IsInf(it.Qty, 0) {
@@ -298,7 +298,8 @@ func (b *Basket) Items() ([]BasketItem, error) {
 
 // Build checks that the basket's line totals add up to wantTotal (the
 // invoice Amount) and returns the items. Pass wantTotal = 0 to skip
-// the cross-check and just return the items.
+// the cross-check and just return the items. A basket without lines is
+// [ErrBasketEmpty].
 //
 // The cross-check is a local sanity check, not a rule the docs state:
 // the docs only show amount = total in their single-item example. It
@@ -316,5 +317,9 @@ func (b *Basket) Build(wantTotal int64) ([]BasketItem, error) {
 			return nil, fmt.Errorf("%w: the line totals do not add up to the invoice amount", ErrBasketTotal)
 		}
 	}
+	if len(b.items) == 0 {
+		return nil, ErrBasketEmpty
+	}
+
 	return b.Items()
 }
