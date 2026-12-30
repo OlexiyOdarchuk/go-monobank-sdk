@@ -178,4 +178,6 @@ func TestReconcileStatement_refundsWithoutACurrency(t *testing.T) {
 
 	row.CancelList = []acquiring.StatementRefund{refundOf(200, currency.UAH), refundOf(300, currency.UAH)}
 	assert.True(t, reconcileOne(local, row).Clean())
+	local.Refunded = &money.Money{Minor: 500, Code: currency.UAH}
+	assert.True(t, reconcileOne(local, row).Clean())
 }
