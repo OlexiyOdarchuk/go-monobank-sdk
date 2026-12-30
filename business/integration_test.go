@@ -79,8 +79,6 @@ func TestIntegration_Statement_ultimateDebit(t *testing.T) {
 	for _, it := range items {
 		if it.UltimateDebit != nil {
 			seen++
-			t.Logf("ultimateDebit on %s: name=%q idCode=%q",
-				it.ID, it.UltimateDebit.Name, it.UltimateDebit.IDCode)
 		}
 	}
 	t.Logf("%d of %d statement entries carried ultimateDebit", seen, len(items))

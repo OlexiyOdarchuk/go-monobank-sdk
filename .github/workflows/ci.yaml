@@ -42,6 +42,9 @@ jobs:
             exit 1
           fi
       - run: go vet ./...
+      - name: vet the live tests
+        # Compiles them, runs none: nothing else in pull request CI does.
+        run: go vet -tags=integration ./...
       - name: Check Agent Skill examples and SDK names
         run: python3 scripts/check-skill.py
       - name: build examples
