@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
 // The address rules of relay/1 for targets registered over HTTP and for
@@ -112,6 +114,10 @@ func checkTargetURL(raw, ingress string, allowPrivate bool) error {
 		return err
 	}
 	if _, err := targetHost(u, allowPrivate); err != nil {
+		return err
+	}
+	// What every address of the SDK must meet, whitespace for example.
+	if err := webhookurl.Check(raw, errBadURL, errBadURL); err != nil {
 		return err
 	}
 	if ingress != "" && reachesIngress(u, ingress) {

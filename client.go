@@ -47,7 +47,9 @@ var (
 	// Content-Length: 0 body and an empty chunked one both give it. The
 	// calls of package business that return the id of what they made, or
 	// the state of a payment or a salary registry, wrap it for a body
-	// without that field too.
+	// without that field too. So do the calls of personal, corporate and
+	// bank that say so in their godoc, for a body without the field or the
+	// list they read.
 	ErrEmptyResponse = errors.New("monobank: empty response body")
 	// ErrResponseTooLarge indicates that a response body with an
 	// expected status was longer than the limit set by
@@ -460,7 +462,8 @@ func (c Client) StatementPacing() time.Duration {
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
 // turns retries off): GET, HEAD, PUT, DELETE and OPTIONS requests,
-// the read-only salary registry recipient search, and other POST and
+// the read-only POST of the salary registry recipient search and of
+// personal.Client.PaymentStatus, and other POST and
 // PATCH as [WithUnsafeRetries] describes. An SDK method whose endpoint
 // is not safe to repeat sends its request once and says so in its
 // godoc. Context cancellation exits immediately.
@@ -594,7 +597,12 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// context for a different endpoint. Explicit caller keys still follow it.
 	routeKey := limitkey.From(req.Context())
 	if routeKey != "" {
+		read := readpost.Is(req)
 		req = req.WithContext(limitkey.With(req.Context(), ""))
+		if read {
+			// The mark holds for one *http.Request, and this is a new one.
+			readpost.Mark(req)
+		}
 	}
 
 	// limiter.Wait is called inside attemptFn so retries also consume
