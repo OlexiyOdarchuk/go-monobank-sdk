@@ -185,6 +185,10 @@ func (e *endpoint) send(t *testing.T, srv *httptest.Server, h2 bool, body io.Rea
 	// Shorter than the default limit: a handler that ignores its own fails.
 	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 	defer cancel()
+	// Do waits for a read of the body in progress, also when ctx has ended.
+	if c, ok := body.(io.Closer); ok {
+		defer context.AfterFunc(ctx, func() { _ = c.Close() })()
+	}
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) { got.reused = info.Reused },
 	})
