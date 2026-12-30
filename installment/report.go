@@ -13,7 +13,7 @@ import (
 //
 // A day without operations is expected as "orders":[] and is an empty
 // list; the SDK has not seen the bank's answer for such a day. A response without the
-// list, or with an operation that has no order_id, is
+// list, or with a missing or blank order_id in any operation, is
 // [ErrIncompleteResponse], and no operations are returned: a report cut
 // short would not add up. The error names the operation by its position,
 // counting from 1. Any other field of an operation may be missing and is
@@ -33,7 +33,7 @@ func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, e
 		return nil, fmt.Errorf("%w: no orders", ErrIncompleteResponse)
 	}
 	for i := range out.Orders {
-		if out.Orders[i].OrderID == "" {
+		if isBlank(out.Orders[i].OrderID) {
 			return nil, fmt.Errorf("%w: operation %d: no order_id", ErrIncompleteResponse, i+1)
 		}
 	}

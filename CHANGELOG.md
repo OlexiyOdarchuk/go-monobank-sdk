@@ -1850,6 +1850,16 @@
   повертає наявну `business.ErrEmptyRegistryReference`, запит не надсилається; ця перевірка
   остання, після ключа, розміру пакета й сум. Код і тестові заглушки, що покладалися на
   відповідь `{}` або на пакет без `RegistryReference`, тепер отримають помилку. Нових експортованих імен немає.
+- **`business`, `installment`: значення з самих пробільних символів у відповіді тепер вважається
+  відсутнім (#420).** `{"id":"  "}` чи `{"state":" "}` дає ту саму помилку, що й відповідь
+  без цього поля: `monobank.ErrEmptyResponse` для `id`, `state` і `status` у викликах
+  `business` (`PreparePayment`, `PaymentState`, `PaymentStateByReference`,
+  `CreateSalaryRegistry`, `SalaryRegistryStatus`, `SubmitSalaryRegistryBatch`) і
+  `installment.ErrIncompleteResponse` для `order_id` (`CreateOrder`, `DailyReport`), `id`
+  (`CreateQRCartWithResponse`), `state` (`OrderState`, `ConfirmOrder`, `RejectOrder`) і
+  для `OrderData` та `OrderInfo`, якщо інших полів заявки немає. Раніше таке значення
+  поверталося як справжнє. Значення з пробілами навколо тексту повертається без змін. Нових
+  експортованих імен немає.
 - **`acquiring.AsAPIError` і `openbanking.Messages`: текст помилки не губиться, коли поле
   коду в тілі не рядок (#388).** В `acquiring` число в `errCode` потрапляє в `Code` як текст,
   яким його записано (`1001` дає `"1001"`, тож `acquiring.Code` повертає
