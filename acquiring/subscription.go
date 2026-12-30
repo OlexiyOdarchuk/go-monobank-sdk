@@ -495,7 +495,8 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 // the page; a caller that does not stop at it gets the next page. Any other
 // error is the last item. That includes a page with rows if no page said
 // what TotalPages is, since there may be more rows. An empty page before the
-// last one does not end the walk.
+// last one does not end the walk, but three of them in a row do, with an
+// error that matches [monobank.ErrEmptyResponse].
 func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListOptions) iter.Seq2[SubscriptionListItem, error] {
 	return func(yield func(SubscriptionListItem, error) bool) {
 		walkPages(ctx, opts.Page, yield, func(page int) ([]SubscriptionListItem, int, bool, error) {

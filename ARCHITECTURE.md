@@ -408,7 +408,7 @@ three times in a row is `monobank.ErrEmptyResponse`.
   `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
   done and comes with what was read; so does that of a body that broke off, unless a whole
   JSON value came before that. A write without a body in the spec fails only on an `errCode`
-  in it. A bad row of `Statement`, `SubscriptionList`,
+  in it or on a body that broke off, which could have held one. A bad row of `Statement`, `SubscriptionList`,
   `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
   others are returned next to an error, so that the answer is not taken for a complete one.
   `PollInvoice` waits out a 408, a 429, a 5xx and a request without a whole answer until its deadline;

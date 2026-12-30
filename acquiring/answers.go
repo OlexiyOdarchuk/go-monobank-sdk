@@ -102,12 +102,12 @@ func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
 	return b.Buffer.ReadFrom(r)
 }
 
-// send sends req. err is for a request without a 200, as the client returns
-// it. cut says why the body of the 200 did not come whole; body is then what
-// did come.
-func (c *Client) send(req *http.Request) (body []byte, cut, err error) {
+// send sends req. err is for a request without a 200 or one of the statuses
+// in also, as the client returns it. cut says why the body did not come
+// whole; body is then what did come.
+func (c *Client) send(req *http.Request, also ...int) (body []byte, cut, err error) {
 	var b answerBody
-	err = c.c.Do(req, &b, http.StatusOK)
+	err = c.c.Do(req, &b, append(also, http.StatusOK)...)
 	if b.arrived {
 		return b.Bytes(), err, nil
 	}
@@ -115,17 +115,24 @@ func (c *Client) send(req *http.Request) (body []byte, cut, err error) {
 	return nil, nil, err
 }
 
-// sendWrite sends a write whose 200 has no body in the spec. id is the id
-// of the operation, "" if the request has none. Whatever the body is, the
-// write is done, unless there is an errCode in it.
+// sendWrite sends a write whose 200 has no body in the spec; a 204 says the
+// same. id is the id of the operation, "" if the request has none. Whatever
+// the body is, the write is done, unless there is an errCode in it, or there
+// may have been one in the part that was cut off.
 func (c *Client) sendWrite(req *http.Request, id string) error {
-	body, cut, err := c.send(req)
+	body, cut, err := c.send(req, http.StatusNoContent)
 	if err != nil {
 		return err
 	}
+	if json.Valid(body) {
+		cut = nil
+	}
 	o, _ := parseAnswer(body, cut)
 	if code := o.errCode(); code != "" {
-		return mayBeDone(id, incomplete("the answer has errCode "+code))
+		return mayBeDone(id, both(incomplete("the answer has errCode "+code), cut))
+	}
+	if cut != nil {
+		return mayBeDone(id, cut)
 	}
 
 	return nil
@@ -184,8 +191,11 @@ func firstFields(body []byte) object {
 			return o // the closing brace
 		}
 		var raw json.RawMessage
+		if dec.Decode(&raw) != nil {
+			return o
+		}
 		// A number at the very end may lack its last digits.
-		if dec.Decode(&raw) != nil || dec.InputOffset() == int64(len(body)) {
+		if last := raw[len(raw)-1]; last >= '0' && last <= '9' && dec.InputOffset() == int64(len(body)) {
 			return o
 		}
 		if o == nil {
@@ -618,14 +628,18 @@ func readWalletCard(o object) (WalletCard, error) {
 	return out, o.need(bad, "cardToken", "maskedPan")
 }
 
+const maxEmptyPages = 3
+
 // walkPages yields the rows of every page from the given one on. fetch
 // returns the rows of a page and the number of pages, below 1 if the answer
-// does not say; ok is false if there is no page to go on from.
+// does not say; ok is false if there is no page to go on from. After
+// maxEmptyPages in a row it ends with an error: the number of pages is then
+// hardly right.
 func walkPages[T any](
 	ctx context.Context, page int, yield func(T, error) bool, fetch func(page int) (rows []T, pages int, ok bool, err error),
 ) {
 	var none T
-	last := 0
+	last, empty := 0, 0
 	for page = max(page, 1); ; page++ {
 		if err := ctx.Err(); err != nil {
 			_ = yield(none, err)
@@ -657,6 +671,13 @@ func walkPages[T any](
 			return
 		}
 		if page >= last {
+			return
+		}
+		if len(rows) > 0 || err != nil {
+			empty = 0
+		} else if empty++; empty == maxEmptyPages {
+			_ = yield(none, incomplete(fmt.Sprintf("%d empty pages in a row, up to page %d of %d", empty, page, last)))
+
 			return
 		}
 	}

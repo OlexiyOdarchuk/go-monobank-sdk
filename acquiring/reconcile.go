@@ -304,7 +304,7 @@ type LocalPayment struct {
 //   - "refund": LocalRefunded and RemoteRefunded (the sum of
 //     CancelList) differ. RemoteRefunded has only the refunds in the
 //     currency of the invoice; one in another currency, or a sum over
-//     int64, is always a mismatch, even if the two look equal.
+//     int64, or one that no compared row has, is always a mismatch, even if the two look equal.
 type Mismatch struct {
 	InvoiceID      string
 	Reason         string
@@ -367,6 +367,9 @@ func (r *Reconciliation) Clean() bool {
 // rows is not found. OnlyRemote has all the rows. A local Status of
 // "reversed" ([InvoiceReversed]) matches a [StatusSuccess] row whose refunds
 // add up to its amount.
+// A refund that only a row left out has is a "refund" mismatch, even if the
+// sum is that of the local record. Two different rows with [StatusHold] that
+// match the local record are read as clean.
 //
 // No status of a row shows a refund. A refunded row with [StatusSuccess]
 // therefore matches a local record without Refunded, and
@@ -399,7 +402,8 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 		rows[row.InvoiceID] = append(rows[row.InvoiceID], row)
 	}
 	for _, id := range order {
-		rec.Mismatches = append(rec.Mismatches, compareRows(unexplained(rows[id]), local[id])...)
+		compared, explained := splitExplained(rows[id])
+		rec.Mismatches = append(rec.Mismatches, compareRows(compared, explained, local[id])...)
 	}
 
 	for id := range local {
@@ -414,34 +418,52 @@ func ReconcileStatement(statement []StatementInvoice, local map[string]LocalPaym
 	return rec
 }
 
-// unexplained returns the rows of one invoice without the repeated ones and
-// without those that a paid row explains: an attempt that failed, and a
-// hold or a processing from before it.
-func unexplained(rows []*StatementInvoice) []*StatementInvoice {
+// splitExplained returns the rows of one invoice without the repeated ones.
+// explained are those that a paid row explains: an attempt that failed, and
+// a hold or a processing from before it.
+func splitExplained(rows []*StatementInvoice) (compared, explained []*StatementInvoice) {
 	if len(rows) < 2 {
-		return rows
+		return rows, nil
 	}
-	var once, out []*StatementInvoice
+	var once []*StatementInvoice
 	for _, row := range rows {
 		if !slices.ContainsFunc(once, func(r *StatementInvoice) bool { return reflect.DeepEqual(r, row) }) {
 			once = append(once, row)
 		}
 	}
 	for i, row := range once {
-		explained := false
+		byPaid := false
 		for j, paid := range once {
 			if paid.Status != StatusSuccess {
 				continue
 			}
 			switch row.Status {
 			case StatusFailure:
-				explained = true
+				byPaid = true
 			case StatusHold, StatusProcessing:
-				explained = explained || older(row, paid, i > j)
+				byPaid = byPaid || older(row, paid, i > j)
 			}
 		}
-		if !explained {
-			out = append(out, row)
+		if byPaid {
+			explained = append(explained, row)
+		} else {
+			compared = append(compared, row)
+		}
+	}
+
+	return compared, explained
+}
+
+// missingRefunds returns the refunds of row that known does not have, each
+// as many times as it is missing.
+func missingRefunds(row *StatementInvoice, known []StatementRefund) []StatementRefund {
+	var out []StatementRefund
+	left := slices.Clone(known)
+	for _, r := range row.CancelList {
+		if i := slices.Index(left, r); i >= 0 {
+			left = slices.Delete(left, i, i+1)
+		} else {
+			out = append(out, r)
 		}
 	}
 
@@ -463,8 +485,9 @@ func older(row, other *StatementInvoice, below bool) bool {
 
 // compareRows returns the differences between the rows of one invoice and
 // its local record, which stands for one payment: any paid row beside the
-// one that fits it best is a difference.
-func compareRows(rows []*StatementInvoice, lp LocalPayment) []Mismatch {
+// one that fits it best is a difference. So is a refund that only the
+// explained rows have.
+func compareRows(rows, explained []*StatementInvoice, lp LocalPayment) []Mismatch {
 	var paid *StatementInvoice
 	for _, row := range rows {
 		if row.Status != StatusSuccess {
@@ -504,11 +527,16 @@ func compareRows(rows []*StatementInvoice, lp LocalPayment) []Mismatch {
 		}
 	}
 
+	inCompared := len(refunds)
+	for _, row := range explained {
+		refunds = append(refunds, missingRefunds(row, refunds)...)
+	}
+
 	main := cmp.Or(paid, rows[0])
 	remoteCcy := rowAmount(main).Code
 	invoiceCcy := cmp.Or(remoteCcy, lp.Amount.Code)
 	refunded, whole := sumRefunds(refunds, invoiceCcy)
-	if lp.Refunded != nil && (!whole || !sameRefund(*lp.Refunded, refunded, invoiceCcy)) {
+	if lp.Refunded != nil && (len(refunds) > inCompared || !whole || !sameRefund(*lp.Refunded, refunded, invoiceCcy)) {
 		out = append(out, Mismatch{
 			InvoiceID:      main.InvoiceID,
 			Reason:         "refund",

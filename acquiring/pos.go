@@ -167,13 +167,16 @@ func (c *Client) posTransactionCancel(
 		return &POSTransactionCancelResponse{}, nil
 	}
 	o, err := parseAnswer(resp, cut)
-	if err != nil {
+	if len(o) == 0 && err != nil {
 		return nil, mayBeDone(in.RRN, err)
 	}
 	o.asText("tranId")
 	out, bad := decode[POSTransactionCancelResponse](o)
+	if err == nil {
+		err = o.need(bad, fieldStatus)
+	}
 
-	return &out, mayBeDone(in.RRN, o.need(bad, fieldStatus))
+	return &out, mayBeDone(in.RRN, err)
 }
 
 // POSTransactionCancelStatus returns a refund created by
