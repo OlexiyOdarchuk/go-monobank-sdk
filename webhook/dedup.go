@@ -1,10 +1,14 @@
 package webhook
 
 import (
-	"container/list"
 	"context"
-	"sync"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 )
+
+func init() {
+	memdedup.WebhookSet = func(d any) *memdedup.Set { return memorySet(d) }
+}
 
 // Deduper is the memory of transaction IDs the handler has already
 // processed successfully, so duplicate deliveries from Mono can be
@@ -94,9 +98,8 @@ const (
 // The handler calls Complete or Release only for an id it acquired,
 // once, on a context that the request ending does not cancel, bounded
 // by 2 s. Within one handler an id is held by one request at a time,
-// so an implementation that must not complete or drop a claim that
-// expired and was acquired by someone else can keep a per-id token
-// from Claim until Complete or Release.
+// and a claim that expired and was acquired by someone else cannot be told
+// from it here: see [TokenDeduper].
 //
 // Keep the lease under a minute: while it runs, redeliveries of
 // an id whose holder stopped get 503, and each counts toward Mono
@@ -123,26 +126,63 @@ type ClaimDeduper interface {
 	Release(ctx context.Context, id string) error
 }
 
-// recordOnly adapts a [ContextDeduper] to [ClaimDeduper] so the
-// handler has a single code path: an id it has not recorded is always
-// acquired, and there is nothing to release.
+// TokenDeduper is a [ClaimDeduper] that tells one claim of an id from another.
+// Set it as [Options.DedupToken]; the ids, the lease and the answers
+// are those of ClaimDeduper.
+//
+// Claim returns, with ClaimAcquired, a token that no other claim has, and the
+// handler gives it back to Complete or Release. A replica whose lease ran out
+// while OnEvent was still running can find the id taken by another one; the
+// token shows the store that the claim is no longer the caller's, so Complete
+// and Release then change nothing and return an error. Compare the token and
+// write in one step: a script in Redis, WHERE id = … AND token = … in SQL.
+//
+// The handler treats that error as any other of Complete or Release: the event
+// is handled, the answer stays 200, and OnError gets the error.
+type TokenDeduper interface {
+	// Claim acquires id, or reports that it is done or held by someone
+	// else. The token counts only with ClaimAcquired.
+	Claim(ctx context.Context, id string) (state ClaimState, token string, err error)
+	// Complete marks id as processed if it is still held with token.
+	Complete(ctx context.Context, id, token string) error
+	// Release drops id without marking it processed if it is still held
+	// with token.
+	Release(ctx context.Context, id, token string) error
+}
+
+// recordOnly adapts a [ContextDeduper] to [TokenDeduper] so the handler has a
+// single code path: an id it has not recorded is always acquired, and there
+// is nothing to release.
 type recordOnly struct{ d ContextDeduper }
 
-func (r recordOnly) Claim(ctx context.Context, id string) (ClaimState, error) {
+func (r recordOnly) Claim(ctx context.Context, id string) (ClaimState, string, error) {
 	seen, err := r.d.Has(ctx, id)
 	switch {
 	case err != nil:
-		return 0, err
+		return 0, "", err
 	case seen:
-		return ClaimDone, nil
+		return ClaimDone, "", nil
 	default:
-		return ClaimAcquired, nil
+		return ClaimAcquired, "", nil
 	}
 }
 
-func (r recordOnly) Complete(ctx context.Context, id string) error { return r.d.Add(ctx, id) }
+func (r recordOnly) Complete(ctx context.Context, id, _ string) error { return r.d.Add(ctx, id) }
 
-func (recordOnly) Release(context.Context, string) error { return nil }
+func (recordOnly) Release(context.Context, string, string) error { return nil }
+
+// untokened adapts a [ClaimDeduper] to [TokenDeduper].
+type untokened struct{ d ClaimDeduper }
+
+func (u untokened) Claim(ctx context.Context, id string) (ClaimState, string, error) {
+	state, err := u.d.Claim(ctx, id)
+
+	return state, "", err
+}
+
+func (u untokened) Complete(ctx context.Context, id, _ string) error { return u.d.Complete(ctx, id) }
+
+func (u untokened) Release(ctx context.Context, id, _ string) error { return u.d.Release(ctx, id) }
 
 // legacyDeduper adapts a [Deduper] to [ContextDeduper] so the handler
 // has a single code path.
@@ -156,95 +196,64 @@ func (l legacyDeduper) Add(_ context.Context, key string) error {
 	return nil
 }
 
-// defaultMemoryCapacity is the capacity of a [MemoryDeduper] built with
-// a capacity ≤ 0, or used as a zero value, and so of the deduper a
-// handler uses by default. The same as in the business package and in
-// monobank-rs.
-const defaultMemoryCapacity = 10000
-
 // NewMemoryDeduper returns an in-memory LRU [Deduper] with the given
-// capacity. A capacity of ≤ 0 means 10 000.
+// capacity. A capacity ≤ 0 means 100 000.
 func NewMemoryDeduper(capacity int) *MemoryDeduper {
 	d := &MemoryDeduper{}
-	d.init(capacity)
+	d.set.Init(capacity)
 
 	return d
 }
 
-// MemoryDeduper is an LRU set of strings with a fixed size; safe for
-// concurrent use. The zero value is ready to use, with a capacity of
-// 10 000. Once more ids are recorded than the capacity, the least recently
-// used one is forgotten (as is everything after a restart), and a
-// redelivery with that id runs OnEvent again.
-type MemoryDeduper struct {
-	mu       sync.Mutex
-	capacity int
-	order    *list.List
-	index    map[string]*list.Element
+// MemoryDeduper is a set of the last ids used, safe for concurrent use. The
+// zero value is ready to use, with a capacity of 100 000. A set grows as ids
+// come; a full one of that capacity takes about 10 MB with the ids of
+// transactions.
+//
+// Once more ids are recorded than the capacity, the least recently used one
+// is forgotten, as is everything after a restart, and a delivery with that id
+// runs OnEvent again. When an id used less than 11 minutes ago is forgotten,
+// the handler says so to OnError, at most once in that time; the text names no
+// id. The 11 minutes are as the bank delivers an event again for that long
+// (60 and 600 s after a failure).
+//
+// It is a [TokenDeduper] too: set as [Options.DedupToken] of several
+// handlers of one process, it lets only one of them run an event at a time. A
+// claim in it has no lease and stays until Complete or Release.
+type MemoryDeduper struct{ set memdedup.Set }
+
+// Has reports whether id is in the set. A lookup counts as a use.
+func (d *MemoryDeduper) Has(id string) bool { return d.set.Has(id) }
+
+// Add records id, in place of the least recently used one when the set is
+// full. An empty id is ignored.
+func (d *MemoryDeduper) Add(id string) { d.set.Add(id) }
+
+// Claim implements [TokenDeduper]. It never returns an error.
+func (d *MemoryDeduper) Claim(_ context.Context, id string) (ClaimState, string, error) {
+	state, token := d.set.Claim(id)
+
+	return ClaimState(state), token, nil
 }
 
-// init sets the deduper up once, so a zero value records ids instead of
-// panicking in Add after OnEvent has run. Called with mu held, or before
-// d is shared.
-func (d *MemoryDeduper) init(capacity int) {
-	if d.order != nil {
-		return
-	}
-	if capacity <= 0 {
-		capacity = defaultMemoryCapacity
-	}
-	d.capacity = capacity
-	d.order = list.New()
-	d.index = make(map[string]*list.Element)
+// Complete implements [TokenDeduper].
+func (d *MemoryDeduper) Complete(_ context.Context, id, token string) error {
+	return d.set.Complete(id, token)
 }
 
-// Has reports whether id is currently in the set. As a side effect
-// it refreshes its recency (making it MRU), because a lookup counts
-// as "use".
-func (d *MemoryDeduper) Has(id string) bool {
-	if id == "" {
-		return false
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	_, ok := d.index[id]
-	if ok {
-		d.order.MoveToFront(d.index[id])
-	}
-	return ok
+// Release implements [TokenDeduper].
+func (d *MemoryDeduper) Release(_ context.Context, id, token string) error {
+	return d.set.Release(id, token)
 }
 
-// Add records id as seen. A no-op for an empty id. When capacity is
-// reached, evicts the least recently used entry.
-func (d *MemoryDeduper) Add(id string) {
-	if id == "" {
-		return
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.init(d.capacity)
+// Len returns the number of ids recorded, for diagnostics and metrics.
+func (d *MemoryDeduper) Len() int { return d.set.Len() }
 
-	if el, ok := d.index[id]; ok {
-		d.order.MoveToFront(el)
-		return
-	}
-	if d.order.Len() == d.capacity {
-		if oldest := d.order.Back(); oldest != nil {
-			delete(d.index, oldest.Value.(string))
-			d.order.Remove(oldest)
-		}
-	}
-	d.index[id] = d.order.PushFront(id)
-}
-
-// Len returns the current number of ids. Useful for diagnostics
-// (metrics, debugging).
-func (d *MemoryDeduper) Len() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.order == nil {
-		return 0
+// memorySet returns the set of d when d is a [MemoryDeduper], else nil.
+func memorySet(d any) *memdedup.Set {
+	if m, ok := d.(*MemoryDeduper); ok && m != nil {
+		return &m.set
 	}
 
-	return d.order.Len()
+	return nil
 }

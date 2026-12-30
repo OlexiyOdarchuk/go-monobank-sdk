@@ -16,6 +16,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -48,6 +49,10 @@ const unrecordedCapacity = 1024
 // The error text names the field and the rule that failed (for example
 // "SigningSecrets: the list is empty") and never includes a value.
 var ErrInvalidWebhookHandler = errors.New("business: invalid webhook handler options")
+
+// repeatWindow is how long a repeat of an event can come: up to 4 repeats, 4
+// minutes apart, per bank support (2026-12-24).
+const repeatWindow = 20 * time.Minute
 
 // WebhookHandlerOptions configures [NewWebhookHandler].
 //
@@ -148,9 +153,10 @@ type WebhookHandlerOptions struct {
 
 	// Dedup recognises an event that was already processed, which is then
 	// answered 200 without running OnEvent or OnUnparsed: the bank delivers
-	// at least once. Set at most one of Dedup, DedupContext and DedupClaim.
+	// at least once. Set at most one of Dedup, DedupContext,
+	// DedupClaim and DedupToken.
 	// With none, the handler uses [NewMemoryDeduper] with its default
-	// capacity of 10000 keys. Its memory is empty after a restart and is not
+	// capacity of 100 000 keys. Its memory is empty after a restart and is not
 	// shared between instances, so for production set a store that lasts
 	// (see [Deduper]), and make OnEvent safe to run twice.
 	//
@@ -188,6 +194,13 @@ type WebhookHandlerOptions struct {
 	// the key as busy. A Release that fails is reported to OnError; the key
 	// is busy until its lease ends.
 	DedupClaim ClaimDeduper
+
+	// DedupToken is DedupClaim for a store that can tell one claim of a key
+	// from another: Complete and Release get the token that Claim returned, so
+	// a claim that expired and now belongs to another replica stays as it is
+	// (see [TokenDeduper]). The answers are those of DedupClaim. Set at most
+	// one of the four.
+	DedupToken TokenDeduper
 }
 
 // LogValue implements [slog.LogValuer]: the limits and which options are
@@ -304,15 +317,18 @@ type webhookReceiver struct {
 	eventTimeout time.Duration
 	maxBodyBytes int64
 
-	dedup ClaimDeduper // from Dedup, DedupContext or DedupClaim
+	dedup TokenDeduper // from one of the Dedup options
 	// unrecorded holds keys whose event was processed but whose
-	// DedupContext.Add or DedupClaim.Complete failed, so this process does
-	// not process them again. Nil with Dedup, which cannot fail.
+	// DedupContext.Add, DedupClaim.Complete or DedupToken.Complete failed, so
+	// this process does not process them again. Nil with Dedup, which cannot
+	// fail.
 	unrecorded *MemoryDeduper
 	// inflight serializes the events of one payment, so the deduper's check,
 	// the function and the record run as a unit, and PENDING and DONE of one
 	// payment do not run at once.
 	inflight keylock.Map
+	// memory is the set of the deduper when that is a MemoryDeduper.
+	memory *memdedup.Set
 }
 
 // NewWebhookHandler validates opts and returns a handler. It does no I/O. A
@@ -369,12 +385,22 @@ func newWebhookReceiver(opts *WebhookHandlerOptions) (*webhookReceiver, error) {
 		rc.dedup = recordOnly{opts.DedupContext}
 		rc.unrecorded = NewMemoryDeduper(unrecordedCapacity)
 	case opts.DedupClaim != nil:
-		rc.dedup = opts.DedupClaim
+		rc.dedup = untokened{opts.DedupClaim}
+		rc.unrecorded = NewMemoryDeduper(unrecordedCapacity)
+	case opts.DedupToken != nil:
+		rc.dedup = opts.DedupToken
+		rc.memory = memorySet(opts.DedupToken)
 		rc.unrecorded = NewMemoryDeduper(unrecordedCapacity)
 	case opts.Dedup != nil:
 		rc.dedup = recordOnly{legacyDeduper{opts.Dedup}}
+		rc.memory = memorySet(opts.Dedup)
 	default:
-		rc.dedup = recordOnly{legacyDeduper{NewMemoryDeduper(0)}}
+		own := NewMemoryDeduper(0)
+		rc.dedup = recordOnly{legacyDeduper{own}}
+		rc.memory = memorySet(own)
+	}
+	if rc.memory != nil {
+		rc.memory.Watch(repeatWindow)
 	}
 
 	return rc, nil
@@ -405,13 +431,13 @@ func checkWebhookHandlerOptions(opts *WebhookHandlerOptions) error {
 		return invalid("OnUnparsed", "it is required")
 	}
 	set := 0
-	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil} {
+	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil, opts.DedupToken != nil} {
 		if ok {
 			set++
 		}
 	}
 	if set > 1 {
-		return invalid("Dedup, DedupContext, DedupClaim", "set at most one of them")
+		return invalid("Dedup, DedupContext, DedupClaim, DedupToken", "set at most one of them")
 	}
 
 	return nil
@@ -615,7 +641,8 @@ func (rc *webhookReceiver) deliver(
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), rc.eventTimeout)
 	defer cancel()
-	if acquired, problem := rc.claim(ctx, key); !acquired {
+	token, acquired, problem := rc.claim(ctx, key)
+	if !acquired {
 		return problem
 	}
 
@@ -626,7 +653,7 @@ func (rc *webhookReceiver) deliver(
 		if succeeded {
 			return
 		}
-		if err := rc.record(ctx, rc.dedup.Release, key); err != nil {
+		if err := rc.record(ctx, rc.dedup.Release, key, token); err != nil {
 			rc.report(fmt.Errorf("business: webhook dedup release: %w", err))
 		}
 	}()
@@ -637,7 +664,7 @@ func (rc *webhookReceiver) deliver(
 		}
 	}
 	succeeded = true
-	if err = rc.record(ctx, rc.dedup.Complete, key); err != nil {
+	if err = rc.record(ctx, rc.dedup.Complete, key, token); err != nil {
 		// The event is processed; an error answer would only bring it back.
 		// The key is kept before the report, in case OnError panics.
 		if rc.unrecorded != nil {
@@ -645,34 +672,35 @@ func (rc *webhookReceiver) deliver(
 		}
 		rc.report(fmt.Errorf("business: webhook dedup record: %w", err))
 	}
+	rc.reportForgotten()
 
 	return nil
 }
 
 // claim reports whether this delivery now holds key and runs the function.
 // If not, problem is the answer, nil for an event already processed.
-func (rc *webhookReceiver) claim(ctx context.Context, key string) (acquired bool, problem *webhookProblem) {
+func (rc *webhookReceiver) claim(ctx context.Context, key string) (token string, acquired bool, problem *webhookProblem) {
 	const failed = "the event could not be checked for a repeat"
-	state, err := rc.dedup.Claim(ctx, key)
+	state, token, err := rc.dedup.Claim(ctx, key)
 	if err != nil {
 		// A later delivery is better than handling a payment twice. 503,
 		// because a store that cannot answer now is a temporary failure.
-		return false, &webhookProblem{
+		return "", false, &webhookProblem{
 			http.StatusServiceUnavailable, failed, fmt.Errorf("business: webhook dedup check: %w", err),
 		}
 	}
 	switch state {
 	case ClaimAcquired:
-		return true, nil
+		return token, true, nil
 	case ClaimDone:
-		return false, nil
+		return "", false, nil
 	case ClaimBusy:
-		return false, &webhookProblem{
+		return "", false, &webhookProblem{
 			http.StatusServiceUnavailable, "the event is being processed",
 			errors.New("business: the webhook event is being processed elsewhere"),
 		}
 	default:
-		return false, &webhookProblem{
+		return "", false, &webhookProblem{
 			http.StatusInternalServerError, failed,
 			fmt.Errorf("business: webhook dedup check: unknown claim state %d", state),
 		}
@@ -681,13 +709,23 @@ func (rc *webhookReceiver) claim(ctx context.Context, key string) (acquired bool
 
 // record calls Complete or Release with a time limit of its own, not what is
 // left of EventTimeout, so a function that used it up is still recorded.
-func (rc *webhookReceiver) record(ctx context.Context, call func(context.Context, string) error, key string) error {
+func (rc *webhookReceiver) record(ctx context.Context, call func(context.Context, string, string) error, key, token string,
+) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dedupRecordTimeout)
 	defer cancel()
 
-	return call(ctx, key)
+	return call(ctx, key, token)
 }
 
 func (rc *webhookReceiver) report(err error) {
 	apphook.Report(rc.onError, err)
+}
+
+// reportForgotten tells OnError when the MemoryDeduper forgot a key that a
+// repeat may still need.
+func (rc *webhookReceiver) reportForgotten() {
+	if rc.memory != nil && rc.memory.ForgotTooEarly() {
+		rc.report(errors.New("business: the in-memory deduper is full and forgot a key used less than 20 minutes ago, " +
+			"so a repeat of that event would run again: raise the capacity of NewMemoryDeduper or use a store"))
+	}
 }

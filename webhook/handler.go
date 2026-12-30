@@ -13,6 +13,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
@@ -37,11 +38,15 @@ const defaultEventTimeout = 30 * time.Second
 
 // unrecordedCapacity bounds the in-memory set of keys of events that
 // were handled (OnEvent or OnUnparsed succeeded, or OnUnparsed is not
-// set) but whose DedupContext.Add or DedupClaim.Complete failed. This
-// process does not try to record such a key again while it is in the
-// set: a repeat is answered from memory, without asking the store. A
-// full set forgets the least recently used key.
+// set) but whose DedupContext.Add, DedupClaim.Complete or DedupToken.Complete
+// failed. This process does not try to record such a key again while it is in
+// the set: a repeat is answered from memory, without asking the store. A full
+// set forgets the least recently used key.
 const unrecordedCapacity = 1024
+
+// repeatWindow is how long a repeat of a delivery can come: the spec
+// names retries after 60 and 600 s.
+const repeatWindow = 11 * time.Minute
 
 // KeyProvider is anything that knows how to return the bank's current
 // public key. [bank.Client] implements it; in tests, plug in a fake.
@@ -65,8 +70,8 @@ type Options struct {
 	// call at most 3 s, or until its own context ends, and is then
 	// answered 503; the call goes on, for up to 60 s, and its key serves
 	// the next delivery. These calls do not wait for a slot of the
-	// client's rate limiter (monobank.WithRateLimiter) and do not take one, their retries
-	// included; a direct call of the client does.
+	// client's rate limiter (monobank.WithRateLimiter) and do not take one,
+	// their retries included; a direct call of the client does.
 	Keys KeyProvider
 
 	// OnEvent is required. It receives the verified and parsed
@@ -216,8 +221,8 @@ type Options struct {
 	// empty fields.
 	//
 	// It gets the raw body and the reason, with a ready report for the SDK's
-	// issue tracker (see [Unparsed]). A nil error → 200; an error → 500, and Mono delivers
-	// the event again, as with OnEvent.
+	// issue tracker (see [Unparsed]). A nil error → 200; an error → 500, and
+	// Mono delivers the event again, as with OnEvent.
 	//
 	// When OnUnparsed is not set, such an event is answered 200 and
 	// OnError receives an error wrapping [ErrUnparsed] whose text is
@@ -278,11 +283,11 @@ type Options struct {
 	// Dedup is optional. The handler consults it before OnEvent and
 	// skips duplicates (responding 200 so Mono stops retrying): Mono
 	// delivers an event again when it did not get the 200 in time, even
-	// if OnEvent processed it. Set at most one of Dedup, DedupContext
-	// and DedupClaim.
+	// if OnEvent processed it. Set at most one of Dedup, DedupContext,
+	// DedupClaim and DedupToken.
 	//
 	// With none of them the handler uses its own [NewMemoryDeduper] with
-	// the default capacity of 10 000 ids. That memory belongs to this
+	// the default capacity of 100 000 ids. That memory belongs to this
 	// handler in this process: it is empty after a restart, and other
 	// processes do not see it. NoDedup turns it off.
 	//
@@ -354,6 +359,13 @@ type Options struct {
 	// other replicas see the id as busy. A failed Release is reported to
 	// OnError; the id is then busy until its lease runs out.
 	DedupClaim ClaimDeduper
+
+	// DedupToken is DedupClaim for a store that can tell one claim of an id
+	// from another: Complete and Release get the token that Claim returned, so
+	// a claim that expired and now belongs to another replica stays as it is
+	// (see [TokenDeduper]). The answers are those of DedupClaim. Set at most
+	// one of the four.
+	DedupToken TokenDeduper
 
 	// NoDedup turns deduplication off, for an application whose OnEvent
 	// recognises repeats itself: every delivery that verifies runs
@@ -455,12 +467,12 @@ type Options struct {
 type Handler struct {
 	opts         Options
 	maxBodyBytes int64
-	dedup        ClaimDeduper // from the options or the default; nil with NoDedup
+	dedup        TokenDeduper // from the options or the default; nil with NoDedup
 	// unrecorded holds keys of events that were handled (OnEvent or
 	// OnUnparsed succeeded, or OnUnparsed is not set) but whose
-	// DedupContext.Add or DedupClaim.Complete failed, so this process does
-	// not handle them again. Nil with Dedup, the default deduper and
-	// NoDedup, which cannot fail.
+	// DedupContext.Add, DedupClaim.Complete or DedupToken.Complete failed, so
+	// this process does not handle them again. Nil with Dedup, the default
+	// deduper and NoDedup, which cannot fail.
 	unrecorded *MemoryDeduper
 	// accounts is the set from Options.Accounts; nil delivers every event.
 	accounts     map[string]struct{}
@@ -472,6 +484,8 @@ type Handler struct {
 	// inflight serializes deliveries that share a transaction id, so
 	// the Dedup check, OnEvent and the Dedup record run as a unit.
 	inflight keylock.Map
+	// memory is the set of the deduper when that is a MemoryDeduper.
+	memory *memdedup.Set
 }
 
 // Handler configuration errors.
@@ -481,8 +495,9 @@ var (
 	// ErrNilOnEvent indicates that Options.OnEvent is not set.
 	ErrNilOnEvent = errors.New("webhook.Options.OnEvent is required")
 	// ErrDedupConflict indicates that more than one of Options.Dedup,
-	// Options.DedupContext, Options.DedupClaim and Options.NoDedup is set.
-	ErrDedupConflict = errors.New("webhook.Options: set at most one of Dedup, DedupContext, DedupClaim and NoDedup")
+	// Options.DedupContext, Options.DedupClaim, Options.DedupToken and
+	// Options.NoDedup is set.
+	ErrDedupConflict = errors.New("webhook.Options: set at most one of Dedup, DedupContext, DedupClaim, DedupToken and NoDedup")
 	// ErrUnknownTypeConflict indicates that both Options.OnUnknownEvent and
 	// Options.OnUnknownType are set.
 	ErrUnknownTypeConflict = errors.New("webhook.Options: set at most one of OnUnknownEvent and OnUnknownType")
@@ -514,7 +529,7 @@ func NewHandler(_ context.Context, opts Options) (*Handler, error) {
 		return nil, ErrNilOnEvent
 	}
 	set := 0
-	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil, opts.NoDedup} {
+	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil, opts.DedupToken != nil, opts.NoDedup} {
 		if ok {
 			set++
 		}
@@ -548,14 +563,24 @@ func NewHandler(_ context.Context, opts Options) (*Handler, error) {
 	switch {
 	case opts.Dedup != nil:
 		h.dedup = recordOnly{legacyDeduper{opts.Dedup}}
+		h.memory = memorySet(opts.Dedup)
 	case opts.DedupContext != nil:
 		h.dedup = recordOnly{opts.DedupContext}
 		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
 	case opts.DedupClaim != nil:
-		h.dedup = opts.DedupClaim
+		h.dedup = untokened{opts.DedupClaim}
+		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
+	case opts.DedupToken != nil:
+		h.dedup = opts.DedupToken
+		h.memory = memorySet(opts.DedupToken)
 		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
 	case !opts.NoDedup:
-		h.dedup = recordOnly{legacyDeduper{NewMemoryDeduper(0)}}
+		own := NewMemoryDeduper(0)
+		h.dedup = recordOnly{legacyDeduper{own}}
+		h.memory = memorySet(own)
+	}
+	if h.memory != nil {
+		h.memory.Watch(repeatWindow)
 	}
 
 	return h, nil
@@ -978,7 +1003,8 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 	}
 	ctx, cancel := h.eventContext(r)
 	defer cancel()
-	if !h.claim(ctx, w, dedup, id) {
+	token, acquired := h.claim(ctx, w, dedup, id)
+	if !acquired {
 		return
 	}
 
@@ -987,7 +1013,7 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 	// after unlock, so it runs first and a waiter here sees it released.
 	defer func() {
 		if !completed {
-			h.releaseClaim(ctx, dedup, id)
+			h.releaseClaim(ctx, dedup, id, token)
 		}
 	}()
 	// After the claim, so a delivery already processed is not passed on;
@@ -1010,7 +1036,7 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 	// deliver the event again. Complete gets its own bound, not what is
 	// left of EventTimeout, so an OnEvent that used it up is recorded.
 	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), dedupAddTimeout)
-	err = dedup.Complete(rctx, id)
+	err = dedup.Complete(rctx, id, token)
 	rcancel()
 	if err != nil {
 		// The id is kept before the report, in case OnError panics.
@@ -1019,13 +1045,15 @@ func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name strin
 		}
 		h.reportError(fmt.Errorf("webhook: dedup record: %w", err))
 	}
+	h.reportForgotten()
 	w.WriteHeader(http.StatusOK)
 }
 
-// claim claims id in dedup. It returns true when the caller now holds
+// claim claims id in dedup. acquired is true when the caller now holds
 // the id and runs OnEvent; otherwise it has answered the request.
-func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup ClaimDeduper, id string) bool {
-	st, err := dedup.Claim(ctx, id)
+func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup TokenDeduper, id string,
+) (token string, acquired bool) {
+	st, token, err := dedup.Claim(ctx, id)
 	if err != nil {
 		// Fail closed: a retry from Mono later is better than a second run of a
 		// payment event. 503, because a store that cannot answer now is a
@@ -1033,11 +1061,11 @@ func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup ClaimD
 		h.reportError(fmt.Errorf("webhook: dedup check: %w", err))
 		http.Error(w, "dedup check failed", http.StatusServiceUnavailable)
 
-		return false
+		return "", false
 	}
 	switch st {
 	case ClaimAcquired:
-		return true
+		return token, true
 	case ClaimDone:
 		w.WriteHeader(http.StatusOK)
 	case ClaimBusy:
@@ -1048,19 +1076,28 @@ func (h *Handler) claim(ctx context.Context, w http.ResponseWriter, dedup ClaimD
 		http.Error(w, "dedup check failed", http.StatusInternalServerError)
 	}
 
-	return false
+	return "", false
 }
 
 // releaseClaim drops a claim whose OnEvent did not succeed, with its
 // own bound like Complete, so a timed-out OnEvent is still released.
-func (h *Handler) releaseClaim(ctx context.Context, dedup ClaimDeduper, id string) {
+func (h *Handler) releaseClaim(ctx context.Context, dedup TokenDeduper, id, token string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dedupAddTimeout)
 	defer cancel()
-	if err := dedup.Release(ctx, id); err != nil {
+	if err := dedup.Release(ctx, id, token); err != nil {
 		h.reportError(fmt.Errorf("webhook: dedup release: %w", err))
 	}
 }
 
 func (h *Handler) reportError(err error) {
 	apphook.Report(h.opts.OnError, err)
+}
+
+// reportForgotten tells OnError when the MemoryDeduper forgot a key that a
+// repeat may still need.
+func (h *Handler) reportForgotten() {
+	if h.memory != nil && h.memory.ForgotTooEarly() {
+		h.reportError(errors.New("webhook: the in-memory deduper is full and forgot a key used less than 11 minutes ago, " +
+			"so a repeat of that event would run again: raise the capacity of NewMemoryDeduper or use a store"))
+	}
 }

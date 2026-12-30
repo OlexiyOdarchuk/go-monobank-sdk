@@ -694,7 +694,7 @@ application's own), and signs the `X-Bank-*` headers with the body. Who holds wh
 |---|---|---|
 | access tokens and their expiry | `Tokens`, asked on every delivery: `TokenHandler.Tokens` computes them, or the application stores them | 3 s per call |
 | signing secrets | the handler, a copy made by the constructor | - |
-| processed keys | the application's deduper, or the handler's `MemoryDeduper` | 10 000 keys |
+| processed keys | the application's deduper, or the handler's `MemoryDeduper` | 100 000 keys |
 | processed keys the store failed to record | the handler | 1024 keys |
 | payments being processed | `internal/keylock` | concurrent requests |
 
@@ -782,7 +782,7 @@ delivery id, and a redelivery repeats the signed body, so the acquiring handler 
 delivery by the invoice id and the SHA-256 of the verified body.
 
 `webhook`, `acquiring`, `corporate` and `installment` deduplicate by default: when none of `Dedup`,
-`DedupContext` and `DedupClaim` is set, the constructor gives the handler its own
+`DedupContext`, `DedupClaim` and `DedupToken` is set, the constructor gives the handler its own
 `MemoryDeduper`, because every receiver has to expect a repeat. It is per handler and per
 process, so several replicas or a restart need a store of the caller's. `NoDedup` turns
 deduplication off; together with a deduper it is `ErrDedupConflict`.
@@ -801,12 +801,20 @@ a function that returns an error releases the claim and is answered 500, one tha
 releases it and the panic goes on as a panic of the handler (`net/http` aborts the
 response: the connection on HTTP/1.x, the stream on HTTP/2), a successful one completes
 it. A claim that is never completed or released is the store's to expire after a lease.
-Internally every deduper goes through the same claim path; `Dedup` and `DedupContext` are
-adapted to it.
-`MemoryDeduper` (in `webhook`, `acquiring`, `installment` and `business`) is a fixed-size LRU whose
-zero value is ready to use, with a capacity of 10 000 (as in monobank-rs); it forgets its least recently used
-key at capacity and everything on restart, so a repeat whose key was forgotten runs the
-function again.
+`DedupToken` (`TokenDeduper`) is the same with a token: `Claim` returns it and `Complete`
+and `Release` get it back, so a store can refuse a holder whose lease ran out and whose key
+another replica has now. Internally every deduper goes through that path; the other three
+are adapted to it.
+
+`MemoryDeduper` (in `webhook`, `acquiring`, `installment` and `business`; `corporate` uses
+that of `webhook`) is a thin type over `internal/memdedup`: an LRU set whose zero value is
+ready to use, with a capacity of 100 000 (10 to 20 MB when full, by the length of the keys;
+it grows as keys come). It forgets its least recently used key at capacity and everything on
+restart, so a repeat whose key was forgotten runs the function again. When a key used within
+the time in which the bank repeats a delivery is forgotten (11 minutes for `webhook` and
+`corporate`, 20 for the others), the handler tells `OnError`, at most once in that time and
+without the key. It implements `TokenDeduper`; its claims are kept apart from the keys, have
+no lease and are never forgotten.
 
 A deduper whose store can fail (`DedupContext`) fails closed: an error from its check is
 answered with 503 without calling the caller's function, because a
