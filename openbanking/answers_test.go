@@ -693,8 +693,31 @@ func TestReads_bodyBreaksOff(t *testing.T) {
 	for _, tc := range readAnswers {
 		cause := errors.New("broken")
 		full := object(tc.required, nil)
-		assert.ErrorIs(t, tc.call(t.Context(), New(brokenBody(http.StatusOK, full[:len(full)-1], cause))), cause, tc.name)
+		once := monobank.WithRetry(1, 0, 0)
+		assert.ErrorIs(t, tc.call(t.Context(), New(brokenBody(http.StatusOK, full[:len(full)-1], cause), once)), cause, tc.name)
 		assert.NoError(t, tc.call(t.Context(), New(brokenBody(http.StatusOK, full, cause))), tc.name)
+	}
+}
+
+// A read whose answer broke off is repeated, and what came first is not in the
+// result.
+func TestReads_brokenAnswerIsRepeated(t *testing.T) {
+	for _, tc := range readAnswers {
+		full, calls := object(tc.required, nil), 0
+		opts := []monobank.Option{
+			monobank.WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				body := io.Reader(strings.NewReader(full))
+				if calls < 3 {
+					body = io.MultiReader(strings.NewReader(full[:calls]), iotest.ErrReader(io.ErrUnexpectedEOF))
+				}
+
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r, Body: io.NopCloser(body)}, nil
+			})}),
+			monobank.WithRetry(3, time.Nanosecond, time.Nanosecond),
+		}
+		assert.NoError(t, tc.call(t.Context(), New(opts...)), tc.name)
+		assert.Equal(t, 3, calls, tc.name)
 	}
 }
 

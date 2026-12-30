@@ -139,6 +139,15 @@ func TestBrokenAnswer_wholeJSONBeforeTheBreak(t *testing.T) {
 		require.NoError(t, c.Do(post.request(t, t.Context()), &raw))
 		assert.JSONEq(t, `{"a":1}`, string(raw))
 	}
+
+	// A read is asked for again: bytes may be more than their JSON.
+	base, calls := brokenBank(t, 1, `{"a":1}`, true)
+	get := callClass{method: http.MethodGet}
+	c := get.client(base)
+	var raw []byte
+	require.NoError(t, c.Do(get.request(t, t.Context()), &raw))
+	assert.JSONEq(t, `{"a":2}`, string(raw))
+	assert.EqualValues(t, 2, calls.Load())
 }
 
 // An answer over the limit is not asked for again: it would be as long.
