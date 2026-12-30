@@ -134,6 +134,11 @@ func TestRange_otherFieldsTellRowsApart(t *testing.T) {
 		assert.Equal(t, []bank.Transaction{one, two}, secondPage(t, one, two, one), "id %q", id)
 		assert.Equal(t, []bank.Transaction{one, one}, secondPage(t, one, one, one), "id %q: equal rows", id)
 	}
+	hold := bank.Transaction{ID: "X", Time: at, Amount: money.Money{Minor: -100}, Hold: true}
+	settled := hold
+	settled.Hold = false
+	assert.Equal(t, []bank.Transaction{hold, settled}, secondPage(t, hold, settled, settled), "two settled holds, one given before")
+
 	one := bank.Transaction{Time: at, Amount: money.Money{Minor: -100}, Description: "one"}
 	two := one
 	two.Description = "two"

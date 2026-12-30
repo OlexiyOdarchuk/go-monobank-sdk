@@ -50,7 +50,7 @@ func TestCreatePayment_receiver(t *testing.T) {
 		{}, {Phone: "0501234567"}, {Type: "wallet", Phone: "0501234567"}, {Type: "IBAN", IBAN: specIBAN},
 		{Type: personal.PaymentReceiverIBAN}, {Type: personal.PaymentReceiverCard}, {Type: personal.PaymentReceiverPhone},
 
-		iban("UA12"), iban(specIBAN[:28]), iban(specIBAN + "1"), iban("ua" + specIBAN[2:]), iban("PL" + specIBAN[2:]),
+		iban("UA12"), iban(specIBAN[2:]), iban(specIBAN[:28]), iban(specIBAN + "1"), iban("ua" + specIBAN[2:]), iban("PL" + specIBAN[2:]),
 		iban(specIBAN[:28] + "A"), iban(specIBAN[:28] + "١"), iban(specIBAN[:27] + "١"), iban(" " + specIBAN), iban(specIBAN[:28] + " "),
 		code(strings.Repeat("9", 21)), code("1234567a"), code(" 12345678"), code("1234 5678"), code("١٢٣"),
 

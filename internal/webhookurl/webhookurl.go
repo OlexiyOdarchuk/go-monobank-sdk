@@ -46,7 +46,8 @@ func Check(raw string, invalid, insecure error) error {
 	if host == "" {
 		return fmt.Errorf("%w: it has no host", invalid)
 	}
-	if !validHost(host, strings.HasPrefix(u.Host, "[")) {
+	// url.Parse has checked an IPv6 address in brackets.
+	if !strings.HasPrefix(u.Host, "[") && !validHost(host) {
 		return fmt.Errorf("%w: the host is not valid", invalid)
 	}
 	if p := u.Port(); p != "" {
@@ -74,16 +75,10 @@ const (
 	maxLabelLength = 63
 )
 
-// validHost reports whether host, without the brackets of an IPv6 address,
-// can be an address or a DNS name. A name whose last label is all digits is
+// validHost reports whether host can be an IPv4 address or a DNS name. A name whose last label is all digits is
 // read as an IPv4 address (WHATWG URL), so it must be a whole one. The underscore is not of a host name but occurs in
 // the names of containers; characters outside ASCII are left to the bank.
-func validHost(host string, bracketed bool) bool {
-	if bracketed {
-		addr, err := netip.ParseAddr(host)
-
-		return err == nil && addr.Is6()
-	}
+func validHost(host string) bool {
 	host = strings.TrimSuffix(host, ".")
 	if utf8.RuneCountInString(host) > maxHostLength {
 		return false
