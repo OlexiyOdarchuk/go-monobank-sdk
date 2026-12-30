@@ -28,6 +28,15 @@ func ExampleClient_ByLongID() {
 	fmt.Printf("%s — %s/%s\n", info.Title, info.Money(), info.GoalMoney())
 }
 
+func ExampleParseShareLink() {
+	id, err := jar.ParseShareLink("https://send.monobank.ua/jar/AAAAAAAAAA?a=500")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(id)
+	// Output: AAAAAAAAAA
+}
+
 // ByShortID returns short jar info plus a LongJarID — use ByLongID
 // for subsequent reads because send.monobank.ua has stricter limits.
 func ExampleClient_ByShortID() {

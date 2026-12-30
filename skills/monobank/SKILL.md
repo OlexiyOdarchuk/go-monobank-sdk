@@ -39,6 +39,8 @@ Handle unknown status strings without treating them as success.
   Check payment state before considering another attempt.
 - [Payments and webhooks](references/webhooks.md) covers checkout, signature verification,
   duplicate deliveries and business payment webhooks. Never fulfill an order based on a redirect alone.
+- [Open Banking](references/openbanking.md) covers test certificates, consents, statements and
+  accepted requests with an unusable answer.
 
 ## Test without bank access
 

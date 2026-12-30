@@ -34,7 +34,7 @@ func TestBankPaymentIDIsForwarded(t *testing.T) {
 		if r.URL.Path != "/ext/v2/payments/credit-transfers/"+id {
 			t.Error("payment id changed")
 		}
-		jsonHandler(http.StatusOK, `{}`)(w, r)
+		jsonHandler(http.StatusOK, everyRequiredField)(w, r)
 	})
 	_, err := c.Payment(t.Context(), CreditTransfers, id)
 	require.NoError(t, err)

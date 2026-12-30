@@ -22,7 +22,7 @@ func TestClient_doesNotFollowRedirects(t *testing.T) {
 			return err
 		},
 		"ByShortID": func(c *jar.Client) error {
-			_, err := c.ByShortID(context.Background(), "client-id")
+			_, err := c.ByShortID(context.Background(), "clientid")
 			return err
 		},
 	}

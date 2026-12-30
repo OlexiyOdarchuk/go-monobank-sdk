@@ -79,7 +79,7 @@ func TestParseMajor_int64Boundaries(t *testing.T) {
 func TestParseMajor_invalidIsNotOverflow(t *testing.T) {
 	inputs := []string{
 		"", "+", "-", ".", "-.", "+.", "--1", "+-1", " 1", "1 ", "1,5", "1e3", "1_000",
-		"1.230", "92233720368547758.070", "99999999999999999999.999",
+		"1.231", "92233720368547758.071", "99999999999999999999.999",
 		// Too large and malformed at once: the syntax error wins.
 		"99999999999999999999x", "99999999999999999999.x",
 	}
@@ -116,6 +116,10 @@ func TestParseMajor_matchesBigInt(t *testing.T) {
 			in := sign + intPart
 			if fracPart != "" || rng.IntN(2) == 0 {
 				in += "." + fracPart
+				// Zeros past the decimals leave the value as it is.
+				if len(fracPart) == decimals {
+					in += strings.Repeat("0", rng.IntN(4))
+				}
 			}
 
 			want, ok := new(big.Int).SetString(intPart+fracPart+strings.Repeat("0", decimals-len(fracPart)), 10)

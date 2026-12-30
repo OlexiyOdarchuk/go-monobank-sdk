@@ -74,33 +74,12 @@ func TestResponse200WithoutJarFields(t *testing.T) {
 	}
 }
 
-// One field of the jar is enough, and a zero amount is a value.
-func TestResponse200WithOneJarField(t *testing.T) {
-	for _, body := range []string{`{"jarId":"abc123"}`, `{"amount":0}`, `{"goal":0}`} {
-		_, err := clientFor(t, body).ByLongID(context.Background(), "abc123")
-		assert.NoError(t, err, body)
-	}
+// One field of the jar is enough for ByShortID, and a zero amount is a
+// value. What ByLongID needs is in incomplete_answer_test.go.
+func TestByShortID_oneJarField(t *testing.T) {
 	for _, body := range []string{`{"extJarId":"ext"}`, `{"longJarId":"long"}`, `{"jarAmount":0}`, `{"jarGoal":0}`} {
 		_, err := clientFor(t, body).ByShortID(context.Background(), "shortXY")
 		assert.NoError(t, err, body)
-	}
-}
-
-// No successful /bank/jar body has been seen live, so its descriptive
-// fields mark a jar too.
-func TestByLongID_descriptiveFieldMarksJar(t *testing.T) {
-	for _, tc := range []struct {
-		body string
-		want jar.Info
-	}{
-		{`{"title":"Збір"}`, jar.Info{Title: "Збір"}},
-		{`{"ownerName":"Власник"}`, jar.Info{OwnerName: "Власник"}},
-		{`{"currency":980}`, jar.Info{Currency: 980}},
-	} {
-		info, err := clientFor(t, tc.body).ByLongID(context.Background(), "abc123")
-		if assert.NoError(t, err, tc.body) {
-			assert.Equal(t, &tc.want, info, tc.body)
-		}
 	}
 }
 
@@ -117,13 +96,16 @@ func TestByShortID_realResponseShape(t *testing.T) {
 	info, err := clientFor(t, body).ByShortID(context.Background(), "shortXY")
 	require.NoError(t, err)
 	assert.Equal(t, &jar.SendInfo{
-		Name:        "Збір",
-		Description: "опис",
-		Avatar:      "https://example.com/a.png",
-		JarAmount:   4242,
-		JarGoal:     100000,
-		JarStatus:   "ACTIVE",
-		IsTrusted:   true,
-		LongJarID:   "extABC123",
+		Name:         "Збір",
+		Description:  "опис",
+		Avatar:       "https://example.com/a.png",
+		JarAmount:    4242,
+		JarGoal:      100000,
+		JarStatus:    "ACTIVE",
+		IsTrusted:    true,
+		LongJarID:    "extABC123",
+		OwnerName:    "Власник",
+		Currency:     980,
+		HasJarAmount: true,
 	}, info)
 }

@@ -832,16 +832,22 @@ if err != nil { return err }
 // 1) Якщо знаєш longJarId (з URL віджета; тут умовний) — одразу /bank/jar/{id}:
 info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 if err != nil { return err }
-fmt.Println(info.Title, info.Amount, "/", info.Goal)
+fmt.Println(info.Title, info.Money(), "/", info.GoalMoney())
 
-// 2) Якщо є тільки коротке share-посилання send.monobank.ua/<id>:
-short, err := cli.ByShortID(ctx, "clientIdFromShareLink")
+// 2) Якщо є тільки share-посилання:
+id, err := jar.ParseShareLink("https://send.monobank.ua/jar/AAAAAAAAAA")
+if err != nil { return err }
+short, err := cli.ByShortID(ctx, id)
 if err != nil { return err }
 // → short.LongJarID можна закешувати й далі ходити в ByLongID
 ```
 
 Обидва ендпоінти без авторизації, read-only. Ліміти на `send.monobank.ua`
 суворіші — кешуй `LongJarID` і ходи лише в `ByLongID` для регулярних оновлень.
+
+`ByLongID` повертає помилку, якщо у відповіді немає `jarId`, `amount` чи `currency`.
+`ByShortID` повертає й відповідь без балансу: тоді `HasJarAmount` дорівнює `false`, а
+`JarAmount` — 0.
 
 `ByLongID` і `ByShortID` самі повторюють відповідь 429 або 5xx: 3 спроби разом із
 першою, базова пауза 500 мс, щонайбільше 30 с, з повагою до `Retry-After`, як і в решти
@@ -891,9 +897,10 @@ if err != nil { return err }
   POST/PATCH (наприклад, адрес вебхуків чи контактів), крім тих, чий godoc каже,
   що запит надсилається один раз. Виклики, що рухають гроші
   або створюють те, що можна оплатити (рахунки, повернення, платежі, підписки),
-  надсилаються один раз і з нею. Винятки —
-  `business.SearchSalaryRegistryRecipients` і `personal.PaymentStatus`: вони лише читають
-  і повторюються без `WithUnsafeRetries`.
+  і згоди Open Banking надсилаються один раз і з нею. Винятки —
+  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus` і
+  `openbanking.TestCertificateStatus`: вони лише читають і повторюються без
+  `WithUnsafeRetries`.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
   статусом, розпарсеними `ErrorDescription` і `ErrorCode` (його шлють
   corp-api як `errorCode`, acquiring і relay як `errCode`) та сирим body. Реалізує
@@ -1094,7 +1101,8 @@ cli := personal.New(token,
 для всіх його викликів виписки, незалежно від рахунку. `KeyedLimiter` створює
 окрему корзину на кожен ключ. Без явного ключа персональний клієнт задає
 типовий ключ маршруту: одна корзина на всі виписки клієнта, окрема на кожен
-маршрут платежів, а `ClientInfo` та решта викликів ділять порожній ключ. Явний
+маршрут платежів, а `ClientInfo` та решта викликів ділять порожній ключ. Для рахунків,
+балансів і виписки `openbanking` типовий ключ — ID згоди. Явний
 `monobank.WithLimiterKey` має пріоритет над ключем маршруту. Тому, якщо один
 `KeyedLimiter` обслуговує кілька токенів, задавайте явний ключ на кожен токен.
 За `idleTTL > 0` корзини, до яких не зверталися довше, видаляє фоновий
@@ -1131,6 +1139,13 @@ if errors.As(err, &apiErr) {
 }
 ```
 
+Open Banking повертає список повідомлень. Код і текст першого стоять у `ErrorCode` і
+`ErrorDescription` та в тексті помилки, усі дає `openbanking.Messages(err)`. Якщо банк
+прийняв запит на створення (201), а відповідь неповна, помилка — `*openbanking.AcceptedError`:
+не повторюйте виклик, прочитане лежить у результаті, який метод повертає разом із нею.
+Перевіряйте її першою, до `context.DeadlineExceeded` та інших причин для повтору: така
+причина може бути всередині неї.
+
 `installment` має власний формат і власний `installment.APIError` з полями
 `Message`, `TraceID`, `RetryAfter`, `Route`. Підпис callback порівнюється або з
 `installment.ErrCallbackBadLength` (для wrong-length header), або з
@@ -1147,14 +1162,14 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
 Порожні ідентифікатори в шляху, query чи тілі та ті, що складаються лише з пробільних
 символів, SDK відхиляє до відправлення. Перевіряйте `ErrEmptyID` у `acquiring`,
 `personal`, `corporate` і `openbanking`, `business.ErrInvalidRequest` (для `Operation` —
-`business.ErrOperationRefRequired`) або `jar.ErrEmptyJarID` через `errors.Is`.
+`business.ErrOperationRefRequired`), `jar.ErrEmptyJarID` або `jar.ErrEmptyClientID` через `errors.Is`.
 
 Пробільний `Consent-ID` дає `openbanking.ErrMissingConsentID`. У гарантійному листі дату
 рахунку можна пропустити. Некоректна дата (потрібно `YYYY-MM-DD`) дає
@@ -1516,6 +1531,9 @@ fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 знаків після коми
 ```
 
+`ParseMajor` не приймає знаків, яких валюта не має (`"1.505"` у гривнях — помилка), крім
+зайвих нулів у кінці: `"1.500"` — це 1.50 UAH. Крапка завжди відділяє дробову частину.
+
 `Money` серіалізується в JSON як ціле число мінорних одиниць — wire-сумісно
 з форматом Mono. `Money.Major` / `String` поважають
 `currency.Code.Decimals()` за ISO 4217 — UAH/USD/EUR/... (2 знаки),
@@ -1547,12 +1565,29 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
 - `currency.Code(980).String()` → `"UAH"`; `currency.FromAlpha3("USD")` → `840`.
 - `currency.Parse("UAH")` і `currency.Parse("980")` обидва → `980` — приймає
   alpha-3 або числовий код рядком (corp-api шле формат непослідовно).
+- Відомі й коди, вилучені з ISO 4217 від 2017 року, які лишилися в старих виписках: `BYR`,
+  `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
+  `ANG` читається як 532, тепер це `XCG`.
 - `currency.UAH.Decimals()` → `2`; `currency.JPY.Decimals()` → `0`;
   `currency.BHD.Decimals()` → `3`.
 - `mcc.Code(5411).Category()` → `mcc.CategoryGroceries`.
 - `mcc.Code(3500).Category()` → `mcc.CategoryHotels` (3000-3299 авіакомпанії,
   3300-3499 оренда авто, 3500-3999 готелі).
 - `mcc.Code(5912).Category()` → `mcc.CategoryHealth` (аптека-override).
+
+### `openbanking` — статуси, суми й тестовий сертифікат
+
+- Після старту авторизації опитуйте `ConsentStatus`, доки `ConsentStatus.IsValid` (згодою
+  можна користуватися) або `ConsentStatus.IsFinal` (вона вже не стане дійсною) не дасть `true`.
+- `CreatePayment` і старти авторизації повертають `SCAApproach`, спосіб підтвердження, який
+  обрав банк, а `CreateConsent` і старти авторизації — `Location`, адресу створеного. Обидва
+  поля SDK читає із заголовків відповіді там, де їх описує специфікація; без заголовка вони
+  порожні.
+- `Amount.Money` перетворює текстову суму на `money.Money` точно або повертає `false`, якщо
+  вона туди не вміщується (наприклад, має третій знак після крапки).
+- `NewSandbox` — клієнт без сертифіката для `RequestTestCertificate` і
+  `TestCertificateStatus`. CSR можна передати як PEM або як його base64; приймається лише запит
+  на сертифікат, на все інше повертається `ErrInvalidRequest`.
 
 ### Пагінатори
 
@@ -1574,9 +1609,13 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
   контакти.
 - `business.Client.StatementAll` — виписка з курсором по часу від
   старих операцій до нових (`direction=DOWN`, як у специфікації);
-  секунду, що не вмістилась у сторінку, дочитує однією сторінкою на 500,
+  `pageSize` 0 означає 500; секунду, що не вмістилась у сторінку,
+  дочитує однією сторінкою на 500,
   а про секунду з 500 операціями й більше повідомляє помилкою
   `business.ErrStatementOverflow`.
+- `openbanking.Client.TransactionsAll` — виписка за курсором `pageId`: на кожній сторінці
+  спершу проведені записи, потім ті, що в обробці. Курсор, що повторився, — помилка
+  `openbanking.ErrRepeatedPage`, посилання без курсора — `openbanking.ErrUnreadablePageLink`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
   списки підписок та їх платежів.
 

@@ -8,7 +8,7 @@ import (
 )
 
 func TestRequestCapture(t *testing.T) {
-	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 	before := last()
 	_, err := cli.ConsentStatus(t.Context(), "first")
 	require.NoError(t, err)
@@ -21,7 +21,7 @@ func TestRequestCapture(t *testing.T) {
 }
 
 func TestConcurrentRequestCapture(t *testing.T) {
-	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+	cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 	start := make(chan struct{})
 	done := make(chan error, 2)
 	for _, id := range []string{"a", "b"} {

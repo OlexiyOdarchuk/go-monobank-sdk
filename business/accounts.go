@@ -11,16 +11,29 @@ import (
 
 // Accounts returns every account of the company, one row per account
 // (a company may hold several accounts in the same currency).
+//
+// A row without an iban or a balance, or with null for it, is an error
+// wrapping [monobank.ErrEmptyResponse] that names the row, counting from
+// 1: a balance nobody sent is not returned as 0.
 // https://corp-api.monobank.ua/docs/#operation/get-all-accounts
 func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/ext/v1/accounts", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out Accounts
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	var rows []accountAnswer
+	if err := c.c.Do(req, &rows, http.StatusOK); err != nil {
 		return nil, err
 	}
+	out := make(Accounts, len(rows))
+	for i, row := range rows {
+		acc, missing := row.account()
+		if missing != "" {
+			return nil, noFieldError(inRow(missing, i))
+		}
+		out[i] = acc
+	}
+
 	return out, nil
 }
 
@@ -28,6 +41,9 @@ func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 // the current balance for a specific account without fetching the
 // full list via [Client.Accounts].
 // An empty or blank IBAN returns [ErrInvalidRequest] before sending.
+//
+// An answer without the iban or the balance, or with null for it, is an
+// error wrapping [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/get-account
 func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 	if err := checkPathID("iban", iban); err != nil {
@@ -38,10 +54,15 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out Account
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	var answer accountAnswer
+	if err := c.c.Do(req, &answer, http.StatusOK); err != nil {
 		return nil, err
 	}
+	out, missing := answer.account()
+	if missing != "" {
+		return nil, noFieldError(missing)
+	}
+
 	return &out, nil
 }
 
@@ -50,10 +71,18 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 // inclusive. The IsFinal field in the response indicates whether the
 // balance for that date may still change (for the last date within
 // the business day it is false).
-// An empty or blank IBAN returns [ErrInvalidRequest] before sending.
+// An empty or blank IBAN returns [ErrInvalidRequest] before sending, and so
+// does a date that is not YYYY-MM-DD or does not exist, or a dateTo before
+// dateFrom.
+//
+// A day without a balance, or with null for it, is an error wrapping
+// [monobank.ErrEmptyResponse] that names the row, counting from 1.
 // https://corp-api.monobank.ua/docs/#operation/get-account-balances
 func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo string) ([]BalancePoint, error) {
 	if err := checkPathID("iban", iban); err != nil {
+		return nil, err
+	}
+	if err := checkPeriod("dateFrom", dateFrom, "dateTo", dateTo); err != nil {
 		return nil, err
 	}
 	q := url.Values{}
@@ -65,10 +94,19 @@ func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo str
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out []BalancePoint
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	var rows []balancePointAnswer
+	if err := c.c.Do(req, &rows, http.StatusOK); err != nil {
 		return nil, err
 	}
+	out := make([]BalancePoint, len(rows))
+	for i, row := range rows {
+		if !row.Balance.set {
+			return nil, noFieldError(inRow("balance", i))
+		}
+		out[i] = row.BalancePoint
+		out[i].Balance = row.Balance.value
+	}
+
 	return out, nil
 }
 

@@ -86,8 +86,10 @@ func checkWebhookURL(field, raw string) error {
 //
 // Both addresses are required and must be https (no loopback http
 // exception, unlike the personal and corporate SetWebHook), without
-// userinfo or a fragment. A refusal matches [ErrInvalidWebhook] and
-// names the field and the rule, never the value.
+// whitespace, userinfo or a fragment, with a port from 1 to 65535, if any,
+// and a host that can exist. The credentials must not be blank. A refusal
+// matches [ErrInvalidWebhook] and names the field and the rule, never the
+// value.
 // https://corp-api.monobank.ua/docs/#operation/save-webhook
 func (c *Client) SaveWebhook(ctx context.Context, in *WebhookRequest) error {
 	if in == nil {
@@ -108,6 +110,9 @@ func (c *Client) SaveWebhook(ctx context.Context, in *WebhookRequest) error {
 	for _, f := range fields[:3] {
 		if f.value == "" {
 			return webhookRefusal(f.name, "it is empty")
+		}
+		if blank(f.value) {
+			return webhookRefusal(f.name, "it is blank")
 		}
 	}
 	if in.TokenSecret == in.SigningSecret {

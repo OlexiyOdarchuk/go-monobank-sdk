@@ -111,9 +111,9 @@ func TestResponseWithOnlyAStateIsAccepted(t *testing.T) {
 func TestBlankRegistryReferenceIsRefused(t *testing.T) {
 	calls := map[string]func(t *testing.T, c *Client, reference string) error{
 		"SubmitSalaryRegistryBatch": func(t *testing.T, c *Client, reference string) error {
-			_, err := c.SubmitSalaryRegistryBatch(t.Context(), testSalaryKey, &SubmitSalaryRegistryBatchRequest{
-				RegistryReference: reference, Recipients: SalaryRecipients{{Amount: 1}},
-			})
+			in := validBatch()
+			in.RegistryReference = reference
+			_, err := c.SubmitSalaryRegistryBatch(t.Context(), testSalaryKey, &in)
 
 			return err
 		},
