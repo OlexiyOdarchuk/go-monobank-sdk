@@ -62,9 +62,9 @@ func (a *api) checkURL(owner, raw string) *apiError {
 	case err == nil:
 		return nil
 	case errors.Is(err, errBadURL):
-		return badRequest(err.Error())
+		return badRequest(answerText(err))
 	default:
-		return addressForbidden(err.Error())
+		return addressForbidden(answerText(err))
 	}
 }
 

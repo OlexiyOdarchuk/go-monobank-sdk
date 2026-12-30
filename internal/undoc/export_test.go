@@ -1,12 +1,15 @@
 package undoc
 
-import "reflect"
+import (
+	"reflect"
+	"slices"
+)
 
 // Test hooks: the endpoint table and the walks that make hits come
 // later, so tests build these parts directly.
 
 var (
-	Endpoint       = endpoint
+	WhereOf        = endpoint
 	NewEnumHit     = newEnumHit
 	NewFieldHit    = newFieldHit
 	EnumValueShown = enumValueShown
@@ -83,3 +86,25 @@ func VocabOf(where WhereSet, names Names) Vocab { return Vocab{where: where, nam
 
 // Names are the vocabulary's names.
 func (v Vocab) Names() Names { return v.names }
+
+// EndpointList is every endpoint of the table, as a report names it.
+func EndpointList() []string {
+	out := make([]string, 0, len(endpointRows))
+	for i := range endpointRows {
+		out = append(out, endpointRows[i].where())
+	}
+
+	return out
+}
+
+// SharedWhere and SharedFields are the lists of the report server.
+func SharedWhere() []string  { return sharedWhere }
+func SharedFields() []string { return sharedFields }
+
+// ReverseEndpoints reverses the rows of the endpoint table.
+func ReverseEndpoints() { slices.Reverse(endpointRows) }
+
+// EndpointWith is an endpoint outside the table whose spec lists statuses.
+func EndpointWith(statuses ...int) Endpoint {
+	return Endpoint{&endpointRow{method: "GET", path: "/test/only", statuses: statuses}}
+}

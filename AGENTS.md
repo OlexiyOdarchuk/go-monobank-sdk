@@ -39,6 +39,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `examples/` | Runnable programs, part of the root module. |
 | `skills/monobank/` | Agent Skill for this SDK (`SKILL.md`, `references/`). Its Go blocks are copies of the tests in `examples/skill/`. The release workflow packs it as `monobank-skill.zip`. |
 | `scripts/check-spec-drift.py` | Compares monobank's published specs with the hashes in `testdata/spec-checksums.json`. |
+| `scripts/check-undocumented.py` | Writes (`--update`) and checks the endpoint table of `internal/undoc`: the documented statuses from the published specs, and the lists shared with monobank-rs. CI runs the offline check, a weekly workflow `--upstream`. |
 | `scripts/check-skill.py` | Checks that the skill's Go blocks match `examples/skill/` and that the SDK names in its prose exist (`--write` refreshes the copies). CI runs it. |
 
 ### Goroutines started by the SDK
@@ -76,6 +77,10 @@ A pull (`GET /relay/v1/events/next`) starts none: it waits on its request's goro
    keeps its old pin, and the script exits 1; run it again once that source loads. The
    script's own tests are offline and run in CI:
    `python3 scripts/test_check_spec_drift.py`.
+5. After new pins, run `python3 scripts/check-undocumented.py --update` (it needs
+   PyYAML) and read the diff: the table of documented statuses is read from the pinned
+   specs, and CI fails while it is not. A new route of a client must be in that table,
+   and in `where.json` of monobank-rs to be sent in a report.
 
 ## Rules
 
@@ -155,6 +160,7 @@ your branch (the first pull request from a fork waits for approval), run it all:
 
 ```sh
 python3 scripts/test_check_spec_drift.py   # step "test check-spec-drift.py"
+python3 scripts/test_check_undocumented.py && python3 scripts/check-undocumented.py   # step "check the endpoint table"
 gofmt -l .   # must print nothing
 GOWORK=off go vet ./...
 GOWORK=off go vet -tags=integration ./...   # step "vet the live tests"; runs none
