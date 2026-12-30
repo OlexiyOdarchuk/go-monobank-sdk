@@ -552,9 +552,11 @@ func TestWebhookEvent_Masked(t *testing.T) {
 		out := whLogged(v)
 		assert.NotContains(t, out, "PRIVATE")
 		assert.NotContains(t, out, fmt.Sprintf("%x", "PRIVATE"))
+		assert.NotContains(t, out, "1111")
+		assert.NotContains(t, out, "2222")
 		// What tells one event from another stays readable.
 		for _, shown := range []string{"payment_123", "external_ref_456", "1500.00", "UAH", "DONE",
-			"UA***1111", "UA***2222", "P******", "ultimateDebitSet"} {
+			"companyIban:***", "counterIban:***", "counterName:***", "ultimateDebitSet"} {
 			assert.Contains(t, out, shown)
 		}
 	}
