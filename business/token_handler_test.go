@@ -312,8 +312,8 @@ func TestNewTokenHandler_refuses(t *testing.T) {
 	}{
 		"nil list":     {nil, "Credentials: the list is empty"},
 		"empty list":   {[]TokenCredentials{}, "Credentials: the list is empty"},
-		"empty login":  {[]TokenCredentials{{TokenSecret: good.TokenSecret}}, "Credentials[0].Login: it is empty"},
-		"empty secret": {[]TokenCredentials{good, {Login: "PRIVATE"}}, "Credentials[1].TokenSecret: it is empty"},
+		"empty login":  {[]TokenCredentials{{TokenSecret: good.TokenSecret}}, "Credentials[0].Login: it is empty or blank"},
+		"empty secret": {[]TokenCredentials{good, {Login: "PRIVATE"}}, "Credentials[1].TokenSecret: it is empty or blank"},
 		"login not UTF-8": {
 			[]TokenCredentials{{Login: "PRIVATE\xff", TokenSecret: good.TokenSecret}},
 			"Credentials[0].Login: it is not valid UTF-8",
