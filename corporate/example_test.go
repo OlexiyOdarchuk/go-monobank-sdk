@@ -97,9 +97,9 @@ func ExampleClient_SignatureCreate() {
 			Type:     corporate.DocTypePDF,
 			Link:     "https://yourapp.example.com/agreement.pdf",
 		}},
-		// Mount corporate.NewSignatureCallbackHandler here. Check the ID
-		// against your own requests before calling SignatureStatus.
-		CallbackURL: "https://yourapp.example.com/sign-cb",
+		// Serve it with corporate.NewSignatureCallbackHandler. The last
+		// segment is random.
+		CallbackURL: "https://yourapp.example.com/sign-cb/some_random_data_for_security",
 	})
 	if err != nil {
 		log.Fatal(err)

@@ -7,18 +7,54 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 )
 
+// DefaultSignatureCallbackMaxBodyBytes is the cap on the body of a monoKEP
+// callback used when [SignatureCallbackOptions.MaxBodyBytes] is not set.
+const DefaultSignatureCallbackMaxBodyBytes = 1 << 20
+
+// defaultSignatureCallbackEventTimeout is
+// [SignatureCallbackOptions.EventTimeout] when it is not set.
+const defaultSignatureCallbackEventTimeout = 30 * time.Second
+
+// maxCallbackRequestIDLen is the longest requestId passed on, in bytes. The
+// spec sets no length; its example has 23 characters.
+const maxCallbackRequestIDLen = 1 << 10
+
+// ErrNilOnRequestID indicates that SignatureCallbackOptions.OnRequestID is
+// not set.
+var ErrNilOnRequestID = errors.New("corporate: SignatureCallbackOptions.OnRequestID is required")
+
 // SignatureCallbackOptions configures [NewSignatureCallbackHandler].
 type SignatureCallbackOptions struct {
-	// OnRequestID is required. It receives only the untrusted requestId.
-	// Ignore IDs you did not get from [Client.SignatureCreate]. For known
-	// IDs confirm the state through [Client.SignatureStatus] before acting.
-	// Limit repeated lookups. An error makes the handler answer 500.
+	// OnRequestID is required. It receives the requestId of the callback
+	// and nothing else from it. An error makes the handler answer 500; nil
+	// answers 200.
+	//
+	// The id is unverified. Ignore one that you did not get from
+	// [Client.SignatureCreate]; for your own request read the state with
+	// [Client.SignatureStatus] before acting on it, and limit how often you
+	// do so for one id.
+	//
+	// The handler does not merge repeats: OnRequestID runs for every
+	// callback, and callbacks with the same id can run at the same time.
+	//
+	// Its context does not end when the request does; see EventTimeout.
 	OnRequestID func(ctx context.Context, requestID string) error
+
+	// EventTimeout bounds OnRequestID. 0 or a negative value means 30 s.
+	//
+	// OnRequestID's context keeps the request's values but does not end
+	// when the request does, so a write in progress still finishes when the
+	// sender stops waiting. The timeout only ends the context: an
+	// OnRequestID that ignores ctx runs on. The handler answers after
+	// OnRequestID returns, and http.Server.Shutdown waits for it, so give
+	// Shutdown's context more than EventTimeout.
+	EventTimeout time.Duration
 
 	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
 	// it ends first the answer is 408. A negative value means no limit of
@@ -30,60 +66,150 @@ type SignatureCallbackOptions struct {
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
 	BodyTimeout time.Duration
 
-	// OnError is optional. It receives every refused POST and the errors
-	// of OnRequestID. The handler's own errors never include the body.
+	// MaxBodyBytes caps the request body; 0 or less means
+	// [DefaultSignatureCallbackMaxBodyBytes]. A larger body is answered
+	// 413. The body holds up to 10 documents with their signers'
+	// signatures, so leave room for them.
+	MaxBodyBytes int64
+
+	// OnError is optional. It receives the error of every refused POST
+	// (*http.MaxBytesError for a body over the limit) and the errors of
+	// OnRequestID, wrapped. The handler adds neither the requestId nor the
+	// body to them.
 	OnError func(err error)
 }
 
-// NewSignatureCallbackHandler serves POSTs to [SignatureCreateRequest.CallbackURL].
-// Mount it separately from [BankRequestHandler]. Anyone can send a callback.
-// This handler does not authenticate the sender, even when X-Sign is present.
+// SignatureCallbackHandler is an http.Handler for the requests the bank
+// sends to a monoKEP callbackUrl ([SignatureCreateRequest.CallbackURL]).
+// It passes only the requestId to
+// [SignatureCallbackOptions.OnRequestID]; read the state itself with
+// [Client.SignatureStatus].
 //
-// A nil [SignatureCallbackOptions.OnRequestID] is a configuration error. The
-// handler answers 200 on success, 500 on callback error, 405 for other
-// methods, 413 above 1 MiB, 408 for a body not read within
-// [SignatureCallbackOptions.BodyTimeout], and 400 for another read error,
-// unreadable JSON or a missing, repeated, non-string or blank requestId.
-func NewSignatureCallbackHandler(opts SignatureCallbackOptions) (http.Handler, error) {
+// The spec (v261113) does not mention a signature; monobank staff said in
+// the developer chat on 2026-12-14 that the callback carries no X-Key-Id
+// or X-Sign. The handler therefore checks no signature, does not look at
+// these headers, and does not pass on the documents and their status.
+//
+// Mount it on a path of its own, not on the one of [BankRequestHandler],
+// and put a random segment in it, as the spec's example of callbackUrl
+// does (https://example.com/some_random_data_for_security).
+//
+// A callback may never arrive. Poll [Client.SignatureStatus] as well, until
+// the request is finished or its 72 h ([SignatureRequestTTL]) are over.
+//
+// For a POST it reads the body and answers:
+//
+//   - body over the limit → 413;
+//   - body not read within [SignatureCallbackOptions.BodyTimeout] → 408,
+//     another read error → 400;
+//   - not one JSON object with a single string requestId, or an id that is
+//     blank, has a control character or is longer than 1 KiB → 400;
+//   - OnRequestID returned an error → 500; otherwise 200.
+//
+// Other methods get 405.
+type SignatureCallbackHandler struct {
+	opts    SignatureCallbackOptions
+	maxBody int64
+}
+
+// NewSignatureCallbackHandler validates opts and returns a handler. A nil
+// [SignatureCallbackOptions.OnRequestID] is [ErrNilOnRequestID].
+//
+//	h, err := corporate.NewSignatureCallbackHandler(corporate.SignatureCallbackOptions{
+//		OnRequestID: func(ctx context.Context, requestID string) error {
+//			if !requests.Has(ctx, requestID) {
+//				return nil
+//			}
+//			return queue.Put(ctx, requestID) // a worker calls SignatureStatus
+//		},
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	http.Handle("/mono/kep/"+randomSegment, h)
+func NewSignatureCallbackHandler(opts SignatureCallbackOptions) (*SignatureCallbackHandler, error) {
 	if opts.OnRequestID == nil {
-		return nil, errors.New("corporate: SignatureCallbackOptions.OnRequestID is required")
+		return nil, ErrNilOnRequestID
 	}
-	report := func(err error) {
-		if opts.OnError != nil {
-			opts.OnError(err)
-		}
+	maxBody := opts.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = DefaultSignatureCallbackMaxBodyBytes
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
+
+	return &SignatureCallbackHandler{opts: opts, maxBody: maxBody}, nil
+}
+
+// ServeHTTP implements http.Handler.
+func (h *SignatureCallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+
+		return
+	}
+	if h.opts.OnRequestID == nil {
+		h.reportError(errors.New("corporate: SignatureCallbackHandler not initialized, use NewSignatureCallbackHandler"))
+		http.Error(w, "not ready", http.StatusServiceUnavailable)
+
+		return
+	}
+
+	body, err := bodyread.Read(w, r, h.maxBody, h.opts.BodyTimeout)
+	if err != nil {
+		h.reportError(fmt.Errorf("corporate: rejected signature callback: read body: %w", err))
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "read body", bodyread.Status(err))
 		}
-		body, err := bodyread.Read(w, r, DefaultBankRequestMaxBodyBytes, opts.BodyTimeout)
-		if err != nil {
-			report(fmt.Errorf("corporate: rejected signature callback: read body: %w", err))
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				w.WriteHeader(http.StatusRequestEntityTooLarge)
-			} else {
-				w.WriteHeader(bodyread.Status(err))
-			}
-			return
-		}
-		// The documents are untrusted and may change shape. Read only the
-		// exact key and refuse ambiguous IDs, including escaped duplicates.
-		root, ok := eventjson.Read(body)
-		id, _ := eventjson.Once(root, "requestId").(string)
-		if !ok || strings.TrimSpace(id) == "" {
-			report(errors.New("corporate: rejected signature callback: no single requestId in a JSON object"))
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		if err := opts.OnRequestID(r.Context(), id); err != nil {
-			report(fmt.Errorf("corporate: signature callback: %w", err))
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}), nil
+
+		return
+	}
+	id, err := callbackRequestID(body)
+	if err != nil {
+		h.reportError(fmt.Errorf("corporate: rejected signature callback: %w", err))
+		http.Error(w, "malformed callback", http.StatusBadRequest)
+
+		return
+	}
+
+	timeout := h.opts.EventTimeout
+	if timeout <= 0 {
+		timeout = defaultSignatureCallbackEventTimeout
+	}
+	// Not cancelled with the request: the sender hanging up must not stop
+	// OnRequestID halfway through a write.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
+	defer cancel()
+	if err := h.opts.OnRequestID(ctx, id); err != nil {
+		h.reportError(fmt.Errorf("corporate: OnRequestID: %w", err))
+		http.Error(w, "callback failed", http.StatusInternalServerError)
+
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// callbackRequestID reads the requestId of a callback body. Only the exact
+// key is read, a repeated one is refused, and the documents may have any
+// shape. The errors never include the body.
+func callbackRequestID(body []byte) (string, error) {
+	root, ok := eventjson.Read(body)
+	id, _ := eventjson.Once(root, "requestId").(string)
+	switch {
+	case !ok || strings.TrimSpace(id) == "":
+		return "", errors.New("no single requestId in a JSON object")
+	case len(id) > maxCallbackRequestIDLen:
+		return "", fmt.Errorf("requestId is longer than %d bytes", maxCallbackRequestIDLen)
+	case strings.ContainsFunc(id, unicode.IsControl):
+		return "", errors.New("requestId has a control character")
+	}
+
+	return id, nil
+}
+
+func (h *SignatureCallbackHandler) reportError(err error) {
+	if h.opts.OnError != nil {
+		h.opts.OnError(err)
+	}
 }

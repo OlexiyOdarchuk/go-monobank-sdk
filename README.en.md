@@ -421,10 +421,14 @@ returns `corporate.ErrNoMonoIDData`. `MonoIDInfo` masks its fields in
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
-Mount `corporate.NewSignatureCallbackHandler` on a separate path for `CallbackURL`.
-It passes only an untrusted `requestId`. Ignore unknown IDs. For requests you
-created with `SignatureCreate`, confirm the state with `SignatureStatus` before
-acting. Rate-limit repeated checks.
+For `CallbackURL` mount `corporate.NewSignatureCallbackHandler` on a separate path
+with a random segment. The spec (v261113) does not mention a signature; monobank
+staff said in the developer chat on 2026-12-14 that the callback carries no
+`X-Key-Id` or `X-Sign`. The handler passes on only the unverified `requestId` and
+does not merge repeats or parallel calls. Ignore IDs you did not get from
+`SignatureCreate`; for your own, read the state with `SignatureStatus` before
+acting. A callback may never arrive, so also poll the state while the request is
+valid (72 hours).
 
 ## Quick start: Business API (legal entities)
 

@@ -59,12 +59,13 @@
 //     deprecated and the bank reads an omitted hashType as Gost.
 //   - Webhook events the bank sends to you carry the bank's X-Key-Id
 //     and X-Sign: check them with [VerifyBankSignature] or serve them
-//     with [BankRequestHandler]. The spec (v261113) does not say
-//     whether the request to a monoKEP callbackUrl is signed, so
-//     [BankRequestHandler] is not meant for it (it answers 401 without
-//     X-Sign): use [NewSignatureCallbackHandler] for the hint and
-//     confirm the state with [Client.SignatureStatus]
-//     ([SignatureCreateRequest.CallbackURL]).
+//     with [BankRequestHandler].
+//   - The request to a monoKEP callbackUrl
+//     ([SignatureCreateRequest.CallbackURL]) goes to
+//     [SignatureCallbackHandler]. The spec (v261113) does not mention a
+//     signature; monobank staff said in the developer chat on 2026-12-14
+//     that the callback carries no X-Key-Id or X-Sign. The handler passes
+//     on only the request id; read the state with [Client.SignatureStatus].
 //
 // [AuthOptions.DisableDeeplink] of [Client.AuthWithOptions] stops the
 // bank from sending the client back to your app after the client
