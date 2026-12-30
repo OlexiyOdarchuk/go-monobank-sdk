@@ -34,6 +34,7 @@ func TestClientMasks(t *testing.T) {
 		{V: *bank.New(opts...), Want: "{type:bank.Client http:" + shared + "}"},
 		{V: *business.New(token, opts...), Want: "{type:business.Client http:" + shared + "}"},
 		{V: *acquiring.New(token, opts...), Want: "{type:acquiring.Client mode:production http:" + shared + "}"},
+		{V: acquiring.Client{}, Want: "{type:acquiring.Client mode:production http:{type:monobank.Client baseURL:}}"},
 		{V: *openbanking.New(opts...), Want: "{type:openbanking.Client http:" + shared + "}"},
 	})
 }

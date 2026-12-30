@@ -117,11 +117,17 @@ func checkNested(t *testing.T, v any, want string) {
 }
 
 // checkZero checks that a zero value shows no mask and no flag, so that a
-// missing field differs from a hidden one.
+// missing field differs from a hidden one, and that its methods do not
+// panic.
 func checkZero(t *testing.T, v any) {
 	t.Helper()
-	out := fmt.Sprintf("%+v", reflect.Zero(reflect.TypeOf(v)).Interface())
-	for _, s := range []string{"***", "true"} {
+	zero := reflect.Zero(reflect.TypeOf(v)).Interface()
+	// Called directly: fmt and slog recover from a panic of the method.
+	if lv, ok := zero.(slog.LogValuer); ok {
+		lv.LogValue()
+	}
+	out := fmt.Sprintf("%+v", zero)
+	for _, s := range []string{"***", "true", "PANIC"} {
 		if strings.Contains(out, s) {
 			t.Errorf("zero %T shows %q: %s", v, s, out)
 		}
