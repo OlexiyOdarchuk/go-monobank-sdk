@@ -205,7 +205,7 @@ func TestAnswerValues_TheTypeItCameAs(t *testing.T) {
 		// The rows in v may be fewer than in the body.
 		{"a later row", `{"rows":[{"type":7}]}`, `{"rows":[5,{},{"type":"black"},{"type":7}]}`, "integer"},
 		{"the last of repeated keys", `{"rows":[{"type":7}]}`, `{"rows":[{"type":"7","type":7}]}`, "integer"},
-		{"not in the body", `{"rows":[{"type":7}]}`, `{"rows":{"type":7}}`, "string"},
+		{"not in the body", `{"rows":[{"type":7}]}`, `{"rows":{"a":{"type":7}}}`, "string"},
 		{"not an object", `{"rows":[{"type":7}]}`, `[7]`, "string"},
 		{"not JSON", `{"rows":[{"type":7}]}`, `{"rows":[{"type":7}`, "string"},
 		{"no body", `{"rows":[{"type":7}]}`, " ", "string"},
@@ -226,6 +226,26 @@ func TestAnswerValues_TheTypeItCameAs(t *testing.T) {
 			assert.Contains(t, string(got[0].JSON()), `"type":"`+tt.want+`"},"action"`)
 		})
 	}
+}
+
+// The same value in the answer of another endpoint is another report.
+func TestAnswerValues_AnotherWhere(t *testing.T) {
+	fresh(t)
+	body := accounts("newCard")
+	c := answerOf(registry(), 200, clientInfo{}, body)
+	assert.Len(t, c.look(t, new(clientInfo), body), 1)
+	c.Where = whereStatement
+	assert.Len(t, c.look(t, new(clientInfo), body), 1)
+}
+
+func TestAnswerValues_EnumRegisteredLater(t *testing.T) {
+	fresh(t)
+	r := registry()
+	const body = `{"gender":"x"}`
+	c := answerOf(r, 200, person{}, body)
+	assert.Empty(t, c.look(t, new(person), body))
+	undoc.Enum[gender](r, "man")
+	assert.Len(t, c.look(t, new(person), body), 1)
 }
 
 // All unknown values of a sensitive enum are one behaviour.
@@ -385,6 +405,8 @@ func TestAnswerUnparsed(t *testing.T) {
 	assert.Empty(t, got)
 	assert.Zero(t, built, "the same field and types")
 	for _, body := range []string{
+		`{"accounts":[{"id":5}]}`,
+		`{"accounts":[{"iban":5}]}`,           // another field of the same type
 		`{"accounts":[{"balance":[]}]}`,       // another type
 		`{"accounts":[{"currencyCode":"x"}]}`, // another field
 		`{"accounts":{}}`,
@@ -395,6 +417,8 @@ func TestAnswerUnparsed(t *testing.T) {
 		got, _ = try(body)
 		assert.Len(t, got, 1, body)
 	}
+	_, built = try(`{"accounts":[{"iban":67}]}`)
+	assert.Zero(t, built, "another number")
 	_, built = try(`{"accoun`)
 	assert.Zero(t, built)
 

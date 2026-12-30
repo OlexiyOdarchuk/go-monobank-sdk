@@ -75,7 +75,7 @@ func (a Answer) values(p process, v any) {
 		s    *SeenParts
 		here map[[2]string]struct{}
 	)
-	plan.walk(reflect.ValueOf(v), nil, func(enum reflect.Type, segs []string, value string) bool {
+	plan.walk(reflect.ValueOf(v), make([]string, 0, 16), func(enum reflect.Type, segs []string, value string) bool {
 		path := Path{segs}.String()
 		if a.Models.withheld(enum, path) {
 			value = "" // all of them give one report

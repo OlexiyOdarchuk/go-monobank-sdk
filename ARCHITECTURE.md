@@ -39,6 +39,7 @@ internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
+internal/undocopt      gives the root client a package's models, for undoc   internal
 internal/useragent     the User-Agent of every request to the bank          -
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 
@@ -1252,7 +1253,20 @@ given to `OnReport` (each at most 1024, under one mutex that is never held aroun
 call), the count of deliveries in the current hour, and a flag that stops detection after a
 panic in report code or when a set is full.
 
-A hook gives its report to `undoc.Publish`, inside `undoc.Guard`, and that is all it does.
+A hook fills an `undoc.Answer` and calls `Values`, `Unparsed` or `Status`, and that is all it
+does: the method runs inside `undoc.Guard`, builds the report if there is one, and gives it
+to `undoc.Publish`. `Values` walks the decoded answer along a plan of its type that is built
+once and leads only to registered enums, so an answer without enums costs one lookup. It
+reports at most four unknown values at once, not counting those the process is done with, and
+does not report an empty string, which is also what an absent field decodes to. "Done with"
+is a set of hashes (at most 1024, forgotten by `Configure`): a behaviour enters it when its
+warn was given and nothing is left to send or to call, and is then passed over before a
+report is built. What a limit dropped does not enter it.
+
+What an API's package knows of its answers (the registry of its models and how its errors
+look) is an `undocopt.Package`, for example `undocumented` in `acquiring`. A test there checks
+that every enum and decoder its response types reach is described.
+
 `held` in `sender.go` has every condition that keeps a report from being sent: a test binary,
 `go run`, a debug build, an SDK version that is not a release, a changed base URL or HTTP
 client, a webhook receiver whose keys do not come from the SDK's own client, a part outside

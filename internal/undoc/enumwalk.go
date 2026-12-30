@@ -106,9 +106,13 @@ func (p *enumPlan) walk(v reflect.Value, path []string, f func(enum reflect.Type
 		}
 	default:
 		for _, fl := range p.fields {
-			// An error is a nil pointer to an embedded struct.
-			sub, err := v.FieldByIndexErr(fl.index)
-			if err == nil && !fl.plan.walk(sub, append(path, fl.name), f) {
+			var sub reflect.Value // stays invalid behind a nil embedded struct
+			if len(fl.index) == 1 {
+				sub = v.Field(fl.index[0])
+			} else {
+				sub, _ = v.FieldByIndexErr(fl.index)
+			}
+			if !fl.plan.walk(sub, append(path, fl.name), f) {
 				return false
 			}
 		}
@@ -122,7 +126,7 @@ func (p *enumPlan) walk(v reflect.Value, path []string, f func(enum reflect.Type
 // the model's own reads as text. A body longer than a report reads is not
 // searched.
 func typeAt(raw []byte, path []string, value string) JSONType {
-	if len(raw) > maxScan || !json.Valid(raw) {
+	if len(raw) > maxScan {
 		return String
 	}
 	if jt := findType(raw, path, value); jt != 0 {
@@ -143,10 +147,6 @@ func findType(raw []byte, path []string, value string) (jt JSONType) {
 		return 0
 	}
 	if path[0] != elemSeg {
-		if firstByte(raw) != '{' {
-			return 0
-		}
-
 		return findType(member(raw, path[0]), path[1:], value)
 	}
 	if firstByte(raw) != '[' {
