@@ -110,10 +110,18 @@ the token secret and not stored, so instances with the same secret accept each o
 tokens, also after a restart. The token secret has to be at least 32 bytes long. The bank
 calls the token endpoint while `business.Client.SaveWebhook` runs, so the order is: serve
 both handlers, then call `business.Client.SaveWebhook` with the same login and secrets. To
-replace the token secret, list the new and the old pair in `Credentials`, call
-`business.Client.SaveWebhook`, and remove the old pair 12 minutes later or more. An
-application with its own token endpoint returns from `Tokens` every access token it issued
-that has not expired.
+replace the token secret, first list the new pair beside the old one in `Credentials` of
+every instance. Call `business.Client.SaveWebhook` with the new pair when no delivery waits
+for a repeat, and keep the old pair for at least 30 minutes: the repeats of a delivery take
+16 to 20 minutes, longer than a token lasts, and one answered 401 does not come again. Then
+compare the statement with the payments received. An application with its own token endpoint
+returns from `Tokens` every access token it issued that has not expired.
+
+Stop a server that receives webhooks on SIGTERM with the HTTP server's `Shutdown` and a
+timeout longer than `EventTimeout` (30 s by default). With a relay call its `Shutdown` first,
+with a timeout of its own. After the first signal call the `stop` function that
+signal.NotifyContext returned, so that a second one ends the process at once. The container's grace period has to be longer than the
+sum of both timeouts: Docker gives 10 s by default, Kubernetes 30 s.
 
 In the statement `amount` is an integer in kopiykas with a sign. In the webhook it is a
 decimal in hryvnias, and the event's `Type` tells the direction: convert with

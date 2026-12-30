@@ -160,9 +160,21 @@ func (o TokenHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f, v
 //
 // # Replacing the secret
 //
-// List the new pair beside the old one in every instance, call SaveWebhook
-// with the new pair, and remove the old pair 12 minutes later or more. Until
-// then tokens issued for it can still arrive.
+// The 12 minutes a token can last do not cover the repeats of a delivery.
+// Per bank support (2026-12-24) the bank makes up to five attempts four
+// minutes apart, and the specification says about every five minutes, so the
+// last one comes 16 to 20 minutes after the first; the specification
+// guarantees neither number. The docs do not say whether a repeat carries a
+// new token, and support said that the bank stops sending when the token
+// changes, not which token. A repeat answered 401 does not come again. So:
+//
+//  1. List the new pair beside the old one in every instance.
+//  2. Call SaveWebhook with the new pair when no delivery waits for a repeat:
+//     for the last 30 minutes none got an answer that the bank repeats after
+//     (see [WebhookHandler]) and no instance was down.
+//  3. Keep the old pair for at least 30 minutes more, then remove it.
+//  4. Compare the statement ([Client.Statement]) with the payments received
+//     since before the change: an event the bank gave up on is only there.
 //
 // # Answers
 //

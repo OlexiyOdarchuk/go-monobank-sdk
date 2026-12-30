@@ -27,6 +27,11 @@
 //	    log.Print(err)
 //	}
 //
+// Give Relay.Shutdown and http.Server.Shutdown a context with a timeout
+// each. The grace period of a container has to be longer than the sum of
+// the two: Docker gives 10 s by default, Kubernetes 30 s. The example of
+// [New] stops on SIGTERM this way.
+//
 // # What a target gets
 //
 // The bank's request as it came: the body byte for byte, with the bank's

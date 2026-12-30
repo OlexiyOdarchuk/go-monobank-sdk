@@ -573,7 +573,9 @@ same secret computes the same tokens, also after a restart. `expires_in` is 600 
 returns, for each pair, the tokens of the current minute, the 11 before it and the next one:
 a token issued at any second of a minute lasts over its `expires_in` and at most 12 minutes,
 and an instance whose clock is up to a minute behind accepts it. Several pairs are for
-replacing the secret; a new number in the label is for a change of the rule.
+replacing the secret; the old one stays for at least 30 minutes, because the repeats of a
+delivery take longer than a token lasts (see the godoc). A new number in the label is for a
+change of the rule.
 
 A request is read by `internal/eventjson`, which sees a repeated name and does not ignore the
 case of one. The answers are 405 (method), 413 and 408 (body, at most 64 KiB), 400 (not an
@@ -923,7 +925,8 @@ The SDK starts goroutines in three packages, at six `go` statements.
   the answer to be written; `http.Server.Shutdown` does.
 
 Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
-relay work. The relay sets its stop flag under a lock that `Forward` holds for
+relay work. Give each a context with a timeout, and a container a grace period longer than
+the sum of the two (Docker gives 10 s by default, Kubernetes 30 s). The relay sets its stop flag under a lock that `Forward` holds for
 reading from its stop check through its last enqueue; a full queue is reported to
 `OnError` after that lock is released, so `Shutdown` does not wait for the callback.
 A delivery is either queued before draining starts or refused with 503. If the

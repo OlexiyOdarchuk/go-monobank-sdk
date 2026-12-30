@@ -10,6 +10,10 @@
 //	if err := personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret); err != nil {
 //		log.Fatal(err)
 //	}
+//
+// On SIGTERM or an interrupt the program waits up to 40 s for the events in
+// progress; a second signal ends it at once. In a container set a grace
+// period longer than 40 s: Docker gives 10 s by default, Kubernetes 30 s.
 package main
 
 import (
@@ -17,8 +21,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
@@ -82,6 +88,31 @@ func main() {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	log.Printf("listening on %s", srv.Addr)
-	log.Fatal(srv.ListenAndServe())
+	if err := serve(srv); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// serve runs srv until SIGTERM or an interrupt, then lets the events in
+// progress finish.
+func serve(srv *http.Server) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	failed := make(chan error, 1)
+	go func() {
+		log.Printf("listening on %s", srv.Addr)
+		failed <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	stop() // a second signal ends the process at once
+
+	// The handler answers after OnEvent returns, so Shutdown waits for the
+	// events in progress: give it more than the default EventTimeout of 30 s.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
 }

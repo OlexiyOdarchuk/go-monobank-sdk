@@ -267,6 +267,18 @@ func main() {
 }
 ```
 
+This short program stops at once on SIGTERM. In production let the events in
+progress finish, as [`examples/webhook`](examples/webhook) does:
+
+- on SIGTERM call `http.Server.Shutdown` with a timeout longer than
+  `EventTimeout` (30 s by default); with a relay call `Relay.Shutdown` with a
+  timeout of its own before it;
+- after the first signal call the `stop` of `signal.NotifyContext`, so that a
+  second signal ends the process at once;
+- set the container's grace period longer than the sum of both timeouts: Docker
+  gives 10 s by default (`docker stop --time`, `stop_grace_period`), Kubernetes
+  30 s (`terminationGracePeriodSeconds`).
+
 Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
 To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an empty URL.
 
@@ -495,9 +507,20 @@ reading a request.
 Tokens are not stored but computed from `TokenSecret` and the current minute,
 so an issued token is accepted after a restart and by other instances with the
 same secret. Keep the clocks of the instances synchronised. To replace the
-secret, add the new pair to `Credentials` beside the old one in every instance,
-call `SaveWebhook` with the new one and remove the old one 12 minutes later or
-more. If you have your own token endpoint, give `Tokens` a function that
+secret:
+
+1. Add the new pair to `Credentials` beside the old one in every instance.
+2. Call `SaveWebhook` with the new pair when no delivery waits for a repeat:
+   for the last 30 minutes none got an answer that the bank repeats after, and
+   no instance was down.
+3. Keep the old pair for at least 30 minutes more. The 12 minutes a token can
+   last are not enough: five attempts 4–5 minutes apart take 16–20 minutes, and
+   a repeat answered 401 does not come again. The docs do not say whether a
+   repeat carries a new token.
+4. Then compare the statement with the payments received: an event the bank
+   gave up on is only there.
+
+If you have your own token endpoint, give `Tokens` a function that
 returns every token it issued that has not expired; it runs for every delivery.
 
 The amount: in the statement `amount` is an integer in kopiykas with a sign,
@@ -1169,6 +1192,8 @@ h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onE
 if err != nil { return err }
 // When stopping, before http.Server.Shutdown:
 if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
+// Then srv.Shutdown with a timeout of its own. The container's grace period
+// has to be longer than the sum of both.
 ```
 
 - A target gets the bank's request unchanged: the body byte for byte,
