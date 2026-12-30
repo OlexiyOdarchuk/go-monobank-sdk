@@ -97,7 +97,7 @@ decode. A `business` answer without the `id` of what the call made, or without t
 the payment or salary registry it asks about, is the same error, and an `installment` answer
 without the field the call is made for is `ErrIncompleteResponse`: the specs mark no field of
 these answers as required, but an empty id, an empty state or a `false` nobody sent would
-look like a result. The details of an installment order are refused only when they have no
+look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 
 ## Retries and rate limits
@@ -338,10 +338,13 @@ wait between their own requests, because the bank allows one statement call a mi
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
-  struct with `LogValue` has `Format` and that none inherits one by embedding. slog does
+  type with `LogValue` has `Format`, that no struct inherits one by embedding, and that a
+  named list of a masked type has both: its `Format` (`redact.FormatList`) prints
+  `[a b]`, because fmt does not reach the elements of a list behind a nested pointer for
+  `%s` and `%q`. slog does
   not consult the `LogValue` of a nested field, so a type that holds such data masks
   itself as a whole; for the API packages with nested types (`acquiring`, `installment`,
-  `openbanking`, `corporate`, `business`) the same test checks that a struct with a field
+  `openbanking`, `corporate`, `business`, `bank`) the same test checks that a struct with a field
   of a masked type has `LogValue` too. JSON is the wire format and is not masked, except for the types
   that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
   unexported fields, and for a verb that does not fit it dereferences a pointer to a
