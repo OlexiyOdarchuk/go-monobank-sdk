@@ -244,6 +244,9 @@ func (m middleware) Unwrap() http.ResponseWriter { return m.ResponseWriter }
 
 // Not parallel: it measures time.
 func TestEveryHandlerClosesTheConnectionAfterAnOversizedBody(t *testing.T) {
+	// net/http lingers for 500 ms on a connection it closes with input
+	// unread, and Close waits for it: once at the end, not per handler.
+	atTheEnd := t.Cleanup
 	for _, e := range endpoints(t, 5*time.Second) {
 		t.Run(e.name, func(t *testing.T) {
 			// One byte more than the handler reads, and less than announced:
@@ -260,8 +263,8 @@ func TestEveryHandlerClosesTheConnectionAfterAnOversizedBody(t *testing.T) {
 			}))
 			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
 			require.NoError(t, err)
-			// Before the server's Close, which waits for the connection.
-			defer func() { conn.Close(); srv.Close() }()
+			atTheEnd(srv.Close)
+			defer conn.Close()
 			require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
 			start := time.Now()
 			var head strings.Builder

@@ -109,6 +109,9 @@ func (w wrappedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter 
 // The server does not wait for the rest of an oversized body, whichever
 // deadline applies.
 func TestOversizeBehindMiddleware(t *testing.T) {
+	// net/http lingers for 500 ms on a connection it closes with input
+	// unread, and Close waits for it: once at the end, not per case.
+	atTheEnd := t.Cleanup
 	for _, tt := range []struct{ own, server time.Duration }{
 		{own: 5 * time.Second},
 		{own: -1},
@@ -128,8 +131,8 @@ func TestOversizeBehindMiddleware(t *testing.T) {
 			srv.Start()
 			c, err := net.DialTimeout("tcp", srv.Listener.Addr().String(), time.Second)
 			require.NoError(t, err)
-			// Before the server's Close, which waits for the connection.
-			defer func() { c.Close(); srv.Close() }()
+			atTheEnd(srv.Close)
+			defer c.Close()
 			require.NoError(t, c.SetDeadline(time.Now().Add(10*time.Second)))
 			start := time.Now()
 			// Leave unread bytes so net/http would have to wait to reuse the connection.
