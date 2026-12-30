@@ -579,12 +579,15 @@ function still finishes and is recorded.
 `business.TokenHandler` is that token endpoint. It holds only an immutable copy of the
 `Login` and `TokenSecret` pairs, behind a function value as above: no store, lock or
 goroutine. A token is HMAC-SHA256 with `TokenSecret` as the key over the label
-`monobank/business/token/1`, the number of the minute and `Login`, so every instance with the
-same secret computes the same tokens, also after a restart. `expires_in` is 600 s. `Tokens`
-returns, for each pair, the tokens of the current minute, the 11 before it and the next one:
-a token issued at any second of a minute lasts over its `expires_in` and at most 12 minutes,
-and an instance whose clock is up to a minute behind accepts it. Several pairs are for
-replacing the secret; a new number in the label is for a change of the rule.
+`monobank/business/token/1`, the number of the minute and `Login`, so every instance with
+the same secret computes the same tokens, also after a restart. `expires_in` is 600 s.
+`Tokens` returns, for each pair, the tokens of the current minute, the 11 before it and the
+next one: a token issued at any second of a minute lasts over its `expires_in` and at most
+12 minutes, and an instance whose clock is up to a minute behind accepts it. Several pairs
+are for replacing the secret: the old one stays because the bank may still ask for a token
+with it. It does not extend an issued token, so the godoc says to call `SaveWebhook` when no
+delivery waits for a repeat, and to remove the old pair at least 30 minutes after that call
+succeeded. A new number in the label is for a change of the rule.
 
 A request is read by `internal/eventjson`, which sees a repeated name and does not ignore the
 case of one. The answers are 405 (method), 413 and 408 (body, at most 64 KiB), 400 (not an
@@ -950,17 +953,18 @@ The SDK starts goroutines in three packages, at six `go` statements.
   serves its request, at most 25 s. `Relay.Shutdown` ends the wait but does not wait for
   the answer to be written; `http.Server.Shutdown` does.
 
-Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
-relay work. The relay sets its stop flag under a lock that `Forward` holds for
-reading from its stop check through its last enqueue; a full queue is reported to
-`OnError` after that lock is released, so `Shutdown` does not wait for the callback.
-A delivery is either queued before draining starts or refused with 503. If the
-shutdown context ends first, the relay cancels in-flight attempts and still waits
-for the workers and attempts to exit. It closes idle HTTP connections and counts
-unsent jobs as dropped. When `Shutdown` returns, no goroutine of the relay is left
-(nor an idle connection of its HTTP client). The one exception is a concurrent
-call: a second `Shutdown` whose own context ends while it waits for the first
-returns at once with that error.
+Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for relay
+work. Give each a context with a timeout, and a container a grace period longer than the
+sum of the two. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
+relay sets its stop flag under a lock that `Forward` holds for reading from its stop
+check through its last enqueue; a full queue is reported to `OnError` after that lock is
+released, so `Shutdown` does not wait for the callback. A delivery is either queued
+before draining starts or refused with 503. If the shutdown context ends first, the
+relay cancels in-flight attempts and still waits for the workers and attempts to exit.
+It closes idle HTTP connections and counts unsent jobs as dropped. When `Shutdown`
+returns, no goroutine of the relay is left (nor an idle connection of its HTTP client).
+The one exception is a concurrent call: a second `Shutdown` whose own context ends while
+it waits for the first returns at once with that error.
 
 `OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, a retry
 that overflows the full queue, or, when it saves the target's health or removes a failing

@@ -57,8 +57,10 @@ type WebhookHandlerOptions struct {
 	// to [Client.SaveWebhook], exactly the same text. Normally it is one
 	// secret. While you replace it, list both the new and the old one: the
 	// bank and this program do not switch at the same moment, and a delivery
-	// refused for its signature is not repeated. Each secret has to be
-	// non-empty and valid UTF-8. NewWebhookHandler copies the list.
+	// refused for its signature is not repeated. For how long to
+	// keep the old one, see "Replacing the secret" of [TokenHandler]. Each
+	// secret has to be non-empty and valid UTF-8. NewWebhookHandler copies
+	// the list.
 	SigningSecrets []string
 
 	// Tokens is required. It returns every access_token your token endpoint
@@ -272,7 +274,9 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // The handler starts no goroutines and answers after the function returned,
 // so http.Server.Shutdown waits for it: give Shutdown's context more than
-// EventTimeout. See [WebhookHandlerOptions.BodyTimeout] for the read deadline.
+// EventTimeout, and a container's grace period more than that: see the
+// program examples/business-webhook. See
+// [WebhookHandlerOptions.BodyTimeout] for the read deadline.
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type WebhookHandler struct {
