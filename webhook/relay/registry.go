@@ -551,9 +551,10 @@ func (g *registration) stored() storedTarget {
 }
 
 // restoreTargets puts the targets of the state file in memory; a.keys is
-// loaded already. One that the options no longer allow is held back, not
-// dropped, with a warning: a wrong option must not lose somebody's
-// registration, nor keep the relay from starting.
+// loaded already. One that the options, or the rules for a URL, no longer
+// allow is held back, not dropped, with a warning: a wrong option or a newer
+// version must not lose somebody's registration, nor keep the relay from
+// starting.
 func (a *api) restoreTargets(rows []storedTarget) error {
 	ids := make(map[string]bool, len(rows))
 	for i := range rows {
@@ -574,14 +575,14 @@ func (a *api) restoreTargets(rows []storedTarget) error {
 				return invalid("the owner is not a key in the file")
 			}
 		}
-		t, aerr := a.newDynamicTarget(s.Owner, s.URL)
-		if aerr != nil {
-			return invalid(aerr.text)
-		}
 		u, err := url.Parse(s.URL)
-		if err != nil {
-			return invalid("the URL cannot be parsed")
+		if err != nil || u.Host == "" {
+			return invalid("the URL cannot be parsed or has no host")
 		}
+		// Not newDynamicTarget, which refuses a URL that an earlier version
+		// took: notAllowed below refuses it too, and holds the target back.
+		t := targetAt(u, Target{URL: s.URL})
+		a.asDynamic(t, s.Owner)
 		for j := range a.targets {
 			if g := &a.targets[j]; g.owner == s.Owner && g.slot == s.Slot && sameURL(u, g.target.url) {
 				return invalid("its owner has the URL twice")

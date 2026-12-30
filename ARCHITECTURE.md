@@ -156,8 +156,9 @@ not begun either. That error, and the one of a context that ends or a rate limit
 fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. One read-only POST is explicitly safe per bank support (2026-12-24):
-`business.SearchSalaryRegistryRecipients`. Its `internal/readpost` mark belongs to the
+second payment. Two POSTs only read and are retried like a `GET`:
+`business.SearchSalaryRegistryRecipients` (bank support, 2026-12-24) and
+`personal.PaymentStatus`. Their `internal/readpost` mark belongs to the
 individual request so another call sharing its context cannot inherit retries. It never
 marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
@@ -249,11 +250,14 @@ Personal payments are three POST requests through the shared client. `CreatePaym
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
 unknown the caller repeats the call with the same `externalId`, which the bank refuses for
-24 hours. The optional `account` is an opaque debit account ID. The bank checks
+24 hours. The receiver and the purpose are checked before the request, only by what the
+spec states (one kind of receiver, its format, 3 to 420 characters). The optional `account` is an opaque debit account ID. The bank checks
 account eligibility, ownership and the stricter purpose rule for `fop` payments.
-The client makes no extra lookup. Of the responses only `paymentId` and `status` are decoded strictly; any other
-field that does not fit is left at its zero value, so it cannot cost the caller the
-`paymentId`. Status and cancellation use the same model, with the response currency applied
+The client makes no extra lookup. In the answer to a create any field that does not fit is
+left at its zero value, so it cannot cost the caller the `paymentId`; without a `paymentId`
+the error says that the outcome is unknown. A status needs `paymentId` and `status`. A
+cancel is sent once, and any error after its 200 says that the payment may be cancelled.
+What could be read of an incomplete answer comes beside the error. Status and cancellation use the same model, with the response currency applied
 to the total and to each card debit. The bank sends the final status to `callbackUrl`, or to
 the token's statement webhook when none is given; that body is a payment status, not a
 `StatementItem`, and has no documented signature, so the status call is what confirms it.
@@ -270,11 +274,17 @@ hour past the client's clock is cut to that hour, because the walk starts there 
 bank refuses a window that starts in the future. Each
 window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in
 an order the corporate spec says not to rely on, so a full page moves `to` to its oldest
-row by `time`, and repeats of that one second are dropped by id. When a full page lies
+row by `time`. That one second comes again on the next page, and the drain skips one
+row for each it has given: an equal one, else one with the same id and amount (a hold may
+have settled), else one with the same id and an amount of the same sign (it may have settled
+at another amount), unless more such rows are left than were given. A payment and its reversal under one id are two rows in any order; rows
+without an id are compared whole, so a hold without one can come twice. When a full page lies
 within one second, the rest of that second cannot be fetched, and the drain stops with
 `bank.ErrStatementOverflow` rather than lose rows without saying so. A row without a time
 (`time` missing or `null`, read as the zero time) cannot be placed in the window, so it
-stops the drain with an error too. An open-ended `to` is
+stops the drain with an error too. The statement calls themselves refuse a `null` answer and
+a row without `id`, `time` or `amount` (`internal/statement.Page`); `bank.Transaction` does
+not, because webhooks decode it as well. An open-ended `to` is
 fixed when a call, or each range over an iterator, starts. The `personal` helpers also
 wait between their own requests, because the bank allows one statement call a minute.
 
@@ -315,6 +325,12 @@ three times in a row is `monobank.ErrEmptyResponse`.
   tagged with the operation's currency. `SetAccountCurrency` sets `Amount`, `Balance`
   and commission from the account in either case, and cashback only if decoding
   tagged it.
+- `Rates.Convert` goes through the hryvnia when the table has no row for the pair. That is
+  an estimate, not a rate of the bank, as its godoc says; it is rounded once.
+- A 200 without what the call was made for is an error wrapping
+  `monobank.ErrEmptyResponse` (`internal/nofield`): client info without `clientId`
+  (personal only, the corporate API leaves it out under some permissions), a payment status
+  without id or status, `null` rates or statement, a bank key without id.
 - Values the bank may extend (statuses, types) are string types, so a new value from the
   bank is not a decoding error.
 - A date of an Open Banking statement row that does not parse is left empty, so it does not
@@ -489,8 +505,8 @@ how long a body may go without new data. When the handler reads the body, the ea
 two ends the read.
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
-they send it (`internal/webhookurl`): it has to be https, or http on loopback, without
-userinfo or a fragment. An empty one is refused too, because to the bank it means "remove
+they send it (`internal/webhookurl`): it has to be https, or http on loopback, with a host
+and a port that can exist, without whitespace, userinfo or a fragment. An empty one is refused too, because to the bank it means "remove
 the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text
 does not contain the address, because its path may hold a secret.
 
