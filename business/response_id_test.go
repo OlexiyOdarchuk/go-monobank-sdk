@@ -29,7 +29,10 @@ func idCalls() []idCall {
 	return []idCall{
 		{"PreparePayment", func(t *testing.T, c *Client) (string, bool, error) {
 			out, err := c.PreparePayment(t.Context(), testSalaryKey,
-				&PaymentRequest{Destination: "test payment", Amount: 100})
+				&PaymentRequest{
+					SenderIBAN: "UA-from", Receiver: PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
+					Destination: "test payment", Amount: 100,
+				})
 			if out == nil {
 				return "", false, err
 			}

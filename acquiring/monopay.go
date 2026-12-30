@@ -70,9 +70,11 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 }
 
 // MonoPayKeyDelete removes a previously imported key by its keyId.
+//
+// An empty or blank keyID returns [ErrEmptyID] before the request.
 func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
-	if keyID == "" {
-		return ErrEmptyID
+	if blankID(keyID) {
+		return emptyID("keyID")
 	}
 	body, err := json.Marshal(MonoPayKeyDeleteRequest{KeyID: keyID})
 	if err != nil {

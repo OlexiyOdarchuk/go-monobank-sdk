@@ -12,8 +12,8 @@ import (
 )
 
 // Wallet returns the list of cards stored under the given walletID.
-// The docs mark walletId as optional but do not say what an empty one
-// returns; the SDK then omits the parameter.
+// The published specs do not mark walletId as required and do not say what
+// the bank answers without it; the SDK omits an empty one.
 //
 // Pass the walletId the bank returned in [WalletData] once its status
 // is "created", not the one you sent: if the card was already
@@ -51,9 +51,11 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 // report a deletion that worked as a failure. After a timeout or a 5xx
 // the card may already be gone; [Client.Wallet] shows whether it is.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/delete--api--merchant--wallet--card
+//
+// An empty or blank cardToken returns [ErrEmptyID] before the request.
 func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
-	if cardToken == "" {
-		return ErrEmptyID
+	if blankID(cardToken) {
+		return emptyID("cardToken")
 	}
 	q := url.Values{}
 	q.Set("cardToken", cardToken)
@@ -63,6 +65,21 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 	return c.c.Do(req, nil, http.StatusOK)
+}
+
+// checkWalletTokens refuses a token of whitespace only. An empty one is
+// left out of the request.
+func checkWalletTokens(in *WalletPaymentRequest) error {
+	switch {
+	case in.CardToken != "" && blankID(in.CardToken):
+		return emptyID("CardToken")
+	case in.GToken != "" && blankID(in.GToken):
+		return emptyID("GToken")
+	case in.AToken != "" && blankID(in.AToken):
+		return emptyID("AToken")
+	}
+
+	return nil
 }
 
 // WalletPayment charges a previously tokenized card (CardToken), or a
@@ -79,7 +96,9 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 // The limits that the spec states are checked after those three errors, and
 // the first fault gives the error, in this order: [ErrDestinationTooLong],
 // [ErrCommentTooLong], [ErrTooManyMetadata], [ErrInvalidDiscount], as for
-// [Client.CreateInvoice]. RedirectURL may be empty for "client" too: the
+// [Client.CreateInvoice]. After them, a CardToken, GToken or AToken of
+// whitespace only returns [ErrEmptyID]; an empty one is left out of the
+// request. RedirectURL may be empty for "client" too: the
 // spec describes it only as the return address after 3DS.
 //
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
@@ -105,6 +124,9 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 		return nil, err
 	}
 	if err := checkOrderData(in.MerchantPaymInfo); err != nil {
+		return nil, err
+	}
+	if err := checkWalletTokens(in); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
