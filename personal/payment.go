@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -302,7 +303,8 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // first. Creation does not mean the money has been transferred.
 //
 // [ErrInvalidPaymentAmount], [ErrInvalidExternalID], [ErrInvalidCallback]
-// and [ErrInsecureCallback] are returned before anything is sent. The
+// and [ErrInsecureCallback] are returned before anything is sent. A nonempty
+// Account containing only whitespace returns [ErrEmptyID] locally. The
 // bank validates the account, recipient and purpose, including the
 // restrictions on payments from a fop account. The SDK does not fetch
 // [Client.ClientInfo] to determine the account type.
@@ -354,6 +356,9 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	}
 	if p.Amount.Minor < minPaymentAmount || (p.Currency != 0 && p.Currency != currency.UAH) || (p.Amount.Code != 0 && p.Amount.Code != p.Currency) {
 		return nil, ErrInvalidPaymentAmount
+	}
+	if p.Account != "" && strings.TrimSpace(p.Account) == "" {
+		return nil, errEmptyAccountID
 	}
 	if utf8.RuneCountInString(p.ExternalID) > maxExternalIDLength {
 		return nil, ErrInvalidExternalID

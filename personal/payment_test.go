@@ -448,3 +448,15 @@ func TestPaymentLegs_LogValueUnderEveryHandler(t *testing.T) {
 	assert.Contains(t, buf.String(), "v.0.status=success v.1.status=failed")
 	assert.NotContains(t, buf.String(), "444111")
 }
+
+func TestCreatePaymentRejectsBlankAccount(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("blank account reached the bank") }))
+	defer srv.Close()
+	c := personal.New("test-token", monobank.WithBaseURL(srv.URL))
+	defer c.Close()
+	p := paymentRequest()
+	p.Account = " \t\u00a0"
+	out, err := c.CreatePayment(t.Context(), p)
+	require.ErrorIs(t, err, personal.ErrEmptyID)
+	assert.Nil(t, out)
+}
