@@ -10,40 +10,80 @@ import (
 )
 
 func ExampleClient_CancelInvoicePartial() {
+	ctx := context.Background()
 	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
-	// Load the original refund record. Only the worker that atomically
-	// marked it as attempted for the first time may send the request.
-	refund := &acquiring.PartialCancelRequest{
-		InvoiceID: "p2_4Lq8sXv2mT", ExtRef: "refund-order-42-1", Amount: 1_500,
+
+	// Load every attempt of this refund, not only the last. Only one worker
+	// at a time may do this for an invoice. Check the other refunds of the
+	// invoice in the same way: an unknown attempt of any of them blocks
+	// this one too.
+	attempts := []refundAttempt{
+		{ExtRef: "refund-7-1", Refused: true}, // its own answer was a 400
+		{ExtRef: "refund-7-2"},                // its answer was lost
 	}
-	firstAttempt := false // a previous attempt lost its response
-	statuses, err := sendOrCheckRefund(context.Background(), cli, refund, firstAttempt)
-	if err != nil || len(statuses) == 0 {
+	invoice, err := cli.InvoiceStatus(ctx, "p2_4Lq8sXv2mT")
+	if err != nil {
 		log.Print("refund outcome unknown, check again later")
 		return
 	}
-	// An earlier failure can coexist with a later success. Even if all
-	// visible entries failed, an attempt may still be missing.
-	fmt.Println(statuses)
+	state := refundState(attempts, invoice.CancelList)
+	if state != refundFailed {
+		// Done, in progress, or unknown: send nothing. A person checks a
+		// refund that stays unknown.
+		fmt.Println(state)
+		return
+	}
+
+	// Every earlier attempt failed. Store the new ExtRef with your ID of the
+	// refund (7 here) before sending.
+	out, err := cli.CancelInvoicePartial(ctx, &acquiring.PartialCancelRequest{
+		InvoiceID: "p2_4Lq8sXv2mT", ExtRef: "refund-7-3", Amount: 1_500,
+	})
+	if err != nil {
+		log.Print("store a 4xx other than 408 and 429 as refused, anything else as unknown")
+		return
+	}
+	fmt.Println(out.Status)
 }
 
-func sendOrCheckRefund(ctx context.Context, cli *acquiring.Client, refund *acquiring.PartialCancelRequest, firstAttempt bool) ([]acquiring.ProcessingStatus, error) {
-	if firstAttempt {
-		out, err := cli.CancelInvoicePartial(ctx, refund)
-		if err != nil {
-			return nil, err
+// refundAttempt is your record of one request. Refused is set only by the
+// attempt's own 4xx other than 408 and 429.
+type refundAttempt struct {
+	ExtRef  string
+	Refused bool
+}
+
+const (
+	refundDone    = "done"
+	refundWait    = "in progress"
+	refundFailed  = "failed" // a new attempt is allowed
+	refundUnknown = "unknown"
+)
+
+// refundState tells what the attempts of one refund came to.
+func refundState(attempts []refundAttempt, cancelList []acquiring.CancelOp) string {
+	state := refundFailed
+	for _, attempt := range attempts {
+		entries, failures := 0, 0
+		for _, op := range cancelList {
+			if op.ExtRef != attempt.ExtRef {
+				continue
+			}
+			entries++
+			switch op.Status {
+			case acquiring.StatusSuccess:
+				return refundDone
+			case acquiring.StatusProcessing:
+				state = refundWait
+			case acquiring.StatusFailure:
+				failures++
+			}
 		}
-		return []acquiring.ProcessingStatus{out.Status}, nil
-	}
-	invoice, err := cli.InvoiceStatus(ctx, refund.InvoiceID)
-	if err != nil {
-		return nil, err
-	}
-	var statuses []acquiring.ProcessingStatus
-	for _, op := range invoice.CancelList {
-		if op.ExtRef == refund.ExtRef {
-			statuses = append(statuses, op.Status)
+		failed := entries == failures && (entries > 0 || attempt.Refused)
+		if !failed && state == refundFailed {
+			state = refundUnknown
 		}
 	}
-	return statuses, nil
+
+	return state
 }

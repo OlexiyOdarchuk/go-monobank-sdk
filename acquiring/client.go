@@ -84,12 +84,16 @@
 //     closes the attempt only if its Reference was sent once. Nothing
 //     found, or a failed read, is still unknown: do not charge again, look
 //     later, then rule 4.
-//  3. Refunds. One ExtRef per refund, every attempt recorded before
-//     sending. [StatusSuccess] with it in CancelList of
-//     [Client.InvoiceStatus]: never send it again; [StatusProcessing]:
-//     wait. Otherwise send again only when every attempt has failed: by
-//     its own 4xx other than 408 and 429, or by a [StatusFailure] entry,
-//     one entry for one attempt.
+//  3. Refunds. Give every attempt of a refund its own new ExtRef, stored
+//     before sending together with your own ID of that refund. Look up all
+//     its attempts in CancelList of [Client.InvoiceStatus], not only the
+//     last. A [StatusSuccess] entry for any of them: the refund is done,
+//     send nothing more. [StatusProcessing]: wait. Send a new attempt only
+//     when every earlier one has failed: by its own 4xx other than 408 and
+//     429, or by a [StatusFailure] entry with its ExtRef. A new ExtRef
+//     does not make a repeat safe: the bank documents no deduplication by
+//     it. An attempt that none of this explains blocks every new refund of
+//     that invoice, partial ones included: look later, then rule 4.
 //  4. Way out. A person checks an attempt that stays unknown in the
 //     merchant cabinet or with the bank's support. Exception: after a lost
 //     [Client.CreateInvoice] without QrID you can create a new invoice,

@@ -145,12 +145,13 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // it stays off the wire, which the docs define as a full refund. For a
 // partial refund use [Client.CancelInvoicePartial], which refuses a
 // zero amount; here a bug that computes a partial amount of 0 refunds
-// everything. Use your own stable ID as ExtRef, one per refund: two
-// partial refunds of one order need different IDs. Never derive it from
-// the length of CancelList or generate a new random ID per attempt.
-// Keep it on every retry: the bank documents no deduplication by ExtRef, so
-// sending the same request twice can refund twice. When to retry: "Unknown
-// outcomes" in the package documentation.
+// everything.
+//
+// Give every attempt its own new ExtRef, stored before sending together
+// with your own ID of the refund. A new ExtRef does not make a repeat safe:
+// the bank documents no deduplication by it, so a second request can refund
+// twice. When a new attempt is allowed: "Unknown outcomes" in the package
+// documentation.
 //
 // Whether the bank reverses or refunds depends on the state of the
 // invoice, the amount and the day; no field of the request selects it.
@@ -265,16 +266,14 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 	return &out, nil
 }
 
-// CancelInvoicePartial refunds part of a paid invoice: exactly
-// in.Amount, in minor units. Unlike [Client.CancelInvoice], it never
-// leaves the amount off the wire, so it cannot turn into a full refund:
-// a zero or negative Amount returns [ErrInvalidAmount] and nothing is
-// sent. It calls the same endpoint as CancelInvoice, and the same rules
-// apply. Use your own stable ID as ExtRef, one per refund: two partial
-// refunds of one order need different IDs. Send that ID on every
-// attempt, never one derived from the length of CancelList or generated
-// per retry, and retry only as described for CancelInvoice. For a
-// split-scheme invoice give Items with SplitReceiverID (see [CancelItem]).
+// CancelInvoicePartial refunds part of a paid invoice: exactly in.Amount,
+// in minor units. Unlike [Client.CancelInvoice], it never leaves the
+// amount off the wire, so it cannot turn into a full refund: a zero or
+// negative Amount returns [ErrInvalidAmount] and nothing is sent. It
+// calls the same endpoint as CancelInvoice, and the same rules apply: a
+// new ExtRef for every attempt, and a new attempt only as described for
+// CancelInvoice. For a split-scheme invoice give Items with
+// SplitReceiverID (see [CancelItem]).
 //
 // The request is sent once, also with [monobank.WithUnsafeRetries].
 //

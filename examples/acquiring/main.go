@@ -47,7 +47,7 @@ func main() {
 		Amount:   100,
 		Currency: 980,
 		MerchantPaymInfo: &acquiring.MerchantPaymInfo{
-			Reference:   fmt.Sprintf("demo-%d", time.Now().Unix()),
+			Reference:   fmt.Sprintf("demo-%d", time.Now().Unix()), // new for every payment attempt
 			Destination: "go-monobank-sdk example invoice",
 		},
 		Validity:    600, // 10 minutes
@@ -75,6 +75,9 @@ func main() {
 		fmt.Printf("  status=%s amount=%s finalAmount=%s\n",
 			st.Status, st.Amount, st.FinalAmount)
 
+		// These statuses end the polling. A shop does not charge again for
+		// the order yet: see "Unknown outcomes" in the package
+		// documentation of acquiring.
 		switch st.Status {
 		case acquiring.InvoiceSuccess, acquiring.InvoiceFailure,
 			acquiring.InvoiceReversed, acquiring.InvoiceExpired:

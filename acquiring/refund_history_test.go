@@ -1,55 +1,48 @@
 package acquiring_test
 
 import (
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 )
 
+// The expected states are rule 3 of "Unknown outcomes" in the package
+// documentation.
 func TestRefundExample(t *testing.T) {
-	refund := &acquiring.PartialCancelRequest{InvoiceID: "inv", ExtRef: "ref", Amount: 1500}
+	op := func(ref string, status acquiring.ProcessingStatus) acquiring.CancelOp {
+		return acquiring.CancelOp{ExtRef: ref, Status: status}
+	}
+	const (
+		success    = acquiring.StatusSuccess
+		processing = acquiring.StatusProcessing
+		failure    = acquiring.StatusFailure
+	)
+	refused, lost := refundAttempt{ExtRef: "r-1", Refused: true}, refundAttempt{ExtRef: "r-2"}
 	for _, tc := range []struct {
-		name  string
-		first bool
-		body  string
-		want  []acquiring.ProcessingStatus
+		name     string
+		attempts []refundAttempt
+		list     []acquiring.CancelOp
+		want     string
 	}{
-		{"first attempt", true, `{"status":"processing"}`, []acquiring.ProcessingStatus{acquiring.StatusProcessing}},
-		{"missing", false, `{"cancelList":[{"extRef":"other","status":"success"}]}`, nil},
-		{"repeated reference", false, `{"cancelList":[{"extRef":"ref","status":"failure"},{"extRef":"other","status":"processing"},{"extRef":"ref","status":"success"}]}`,
-			[]acquiring.ProcessingStatus{acquiring.StatusFailure, acquiring.StatusSuccess}},
+		{"no attempt yet", nil, nil, refundFailed},
+		{"refused", []refundAttempt{refused}, nil, refundFailed},
+		{"lost, not listed", []refundAttempt{lost}, nil, refundUnknown},
+		{"lost, another refund listed", []refundAttempt{lost}, []acquiring.CancelOp{op("other", success)}, refundUnknown},
+		{"lost, then listed as failed", []refundAttempt{lost}, []acquiring.CancelOp{op("r-2", failure)}, refundFailed},
+		// The failed entry is of the refused attempt and says nothing about
+		// the lost one.
+		{"refused and listed, then lost", []refundAttempt{refused, lost}, []acquiring.CancelOp{op("r-1", failure)}, refundUnknown},
+		{"refused, then listed as failed", []refundAttempt{refused, lost}, []acquiring.CancelOp{op("r-2", failure)}, refundFailed},
+		{"earlier attempt done", []refundAttempt{{ExtRef: "r-0"}, lost}, []acquiring.CancelOp{op("r-2", failure), op("r-0", success)}, refundDone},
+		{"later attempt done", []refundAttempt{refused, lost}, []acquiring.CancelOp{op("r-2", success)}, refundDone},
+		{"in progress", []refundAttempt{refused, lost}, []acquiring.CancelOp{op("r-2", processing)}, refundWait},
+		{"one in progress, one lost", []refundAttempt{{ExtRef: "r-0"}, lost}, []acquiring.CancelOp{op("r-2", processing)}, refundWait},
+		{"a status the SDK does not know", []refundAttempt{lost}, []acquiring.CancelOp{op("r-2", "new-status")}, refundUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var calls atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				if tc.first {
-					assert.Equal(t, "POST", r.Method)
-					assert.Equal(t, "/api/merchant/invoice/cancel", r.URL.Path)
-					var sent acquiring.PartialCancelRequest
-					assert.NoError(t, json.NewDecoder(r.Body).Decode(&sent))
-					assert.Equal(t, refund, &sent)
-				} else {
-					assert.Equal(t, "GET", r.Method)
-					assert.Equal(t, "/api/merchant/invoice/status?invoiceId=inv", r.RequestURI)
-				}
-				_, _ = fmt.Fprint(w, tc.body)
-			}))
-			defer srv.Close()
-			cli := acquiring.New("token", monobank.WithBaseURL(srv.URL))
-			got, err := sendOrCheckRefund(t.Context(), cli, refund, tc.first)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
-			assert.Equal(t, int32(1), calls.Load())
+			assert.Equal(t, tc.want, refundState(tc.attempts, tc.list))
 		})
 	}
 }
