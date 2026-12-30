@@ -51,15 +51,6 @@ var (
 
 // CallbackHandlerOptions configures [NewCallbackHandler].
 type CallbackHandlerOptions struct {
-	// BodyTimeout bounds the whole body read (default 10 s). A timeout
-	// returns 408. A negative value disables the handler deadline.
-	// A positive server ReadTimeout no longer than this limit is kept.
-	// Otherwise the handler sets a fresh deadline when reading starts.
-	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
-	// latter bounds the body if a wrapper hides SetReadDeadline and
-	// does not implement Unwrap() http.ResponseWriter.
-	BodyTimeout time.Duration
-
 	// Client is required: a client built by [New] with the store's
 	// secret. The handler checks each callback with
 	// [Client.VerifyCallback] and makes no requests with it.
@@ -106,6 +97,15 @@ type CallbackHandlerOptions struct {
 	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, info *OrderStateInfo) error
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
+	// too: only the latter bounds the body behind a ResponseWriter that has
+	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// EventTimeout bounds the handling of a callback once the handler
 	// has taken it up: the deduper's check (Has or Claim) and OnEvent.
@@ -231,6 +231,8 @@ type CallbackHandlerOptions struct {
 //
 //   - no signature header, or a bad signature → 401;
 //   - body over the limit → 413;
+//   - body not read within [CallbackHandlerOptions.BodyTimeout] → 408,
+//     another read error → 400;
 //   - a signed body that is not a callback (no order_id or state) → 400;
 //   - a callback whose request ends while it waits for another of its
 //     order → 503 without OnEvent;

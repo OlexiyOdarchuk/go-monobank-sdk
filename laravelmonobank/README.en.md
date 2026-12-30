@@ -3,7 +3,7 @@
 [🇺🇦 Українська](README.md) · 🇬🇧 English
 
 monobank for [Laravel Go](https://github.com/laravel/go-framework) (`go.laravel.com`
-v0.4): SDK clients from environment variables, webhook routes outside CSRF, startup
+v0.7): SDK clients from environment variables, webhook routes outside CSRF, startup
 checks and 502 for the bank's errors. Needs Go 1.27, as Laravel Go does.
 
 ```go
@@ -52,6 +52,10 @@ name show `{secret}`, not the secret. The full address still appears in Laravel'
 outside local development), in a trace's `url.path`, in the platform's access logs, in
 error reports sent to a third-party service and in log lines written while a request is
 handled: keep all of them as private as `.env`.
+
+How long a request body may take is Laravel's own limit (`SERVER_BODY_TIMEOUT`). The SDK's
+default of 10 s does not apply to these routes; set `BodyTimeout` in a webhook's options to
+add a limit for the whole body.
 
 `laravelmonobank.From(ctx).PersonalWebhookPath()` and `AcquiringWebhookPath()` return the
 path to give to the bank for `personal.Client.SetWebHook` or an invoice's `WebHookURL`,

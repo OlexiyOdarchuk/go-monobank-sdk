@@ -50,19 +50,19 @@ var ErrInvalidAPIOptions = errors.New("relay: invalid API options")
 // path, the admin secret and the client id, and show only whether a
 // state file is set.
 type APIOptions struct {
-	// BodyTimeout bounds the whole body read (default 10 s). A timeout
-	// returns 408. A negative value disables the handler deadline.
-	// A positive server ReadTimeout no longer than this limit is kept.
-	// Otherwise the handler sets a fresh deadline when reading starts.
-	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
-	// latter bounds the body if a wrapper hides SetReadDeadline and
-	// does not implement Unwrap() http.ResponseWriter.
-	BodyTimeout time.Duration
-
 	// IngressURL is where the bank posts events to this relay: the URL
 	// of the webhook.Handler the relay is set on. Required. The relay
 	// refuses it as a target.
 	IngressURL string
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
+	// too: only the latter bounds the body behind a ResponseWriter that has
+	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// AdminSecret is the operator's credential: everything over
 	// /relay/v1 without the bank token. Optional; at least 32 characters
@@ -150,6 +150,7 @@ func (o APIOptions) LogValue() slog.Value {
 		slog.Int("maxTargets", o.MaxTargets),
 		slog.Duration("failureTTL", o.FailureTTL),
 		slog.Int64("maxPullBytes", o.MaxPullBytes),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
 	}
 	if o.AccountCheck != nil {
 		attrs = append(attrs, slog.Any("accountCheck", *o.AccountCheck))
@@ -586,6 +587,7 @@ var errShuttingDown = &apiError{
 func (r *Relay) bodyError(err error) *apiError {
 	if bodyread.Status(err) == http.StatusRequestTimeout {
 		r.reportError(errors.New("relay: request body read timed out"))
+
 		return &apiError{status: http.StatusRequestTimeout, code: "BAD_REQUEST", text: "request body read timed out"}
 	}
 

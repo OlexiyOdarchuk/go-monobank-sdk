@@ -46,15 +46,6 @@ type PubKeyProvider interface {
 
 // WebhookHandlerOptions configures [NewWebhookHandler].
 type WebhookHandlerOptions struct {
-	// BodyTimeout bounds the whole body read (default 10 s). A timeout
-	// returns 408. A negative value disables the handler deadline.
-	// A positive server ReadTimeout no longer than this limit is kept.
-	// Otherwise the handler sets a fresh deadline when reading starts.
-	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
-	// latter bounds the body if a wrapper hides SetReadDeadline and
-	// does not implement Unwrap() http.ResponseWriter.
-	BodyTimeout time.Duration
-
 	// Keys is required. The handler calls Keys.PubKey on the first
 	// POST that needs the key (or in [WebhookHandler.Warm]) to load and
 	// parse the current key, and again (throttled) whenever a signature
@@ -80,6 +71,15 @@ type WebhookHandlerOptions struct {
 	// that invoice.
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, inv *InvoiceStatusResponse) error
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
+	// too: only the latter bounds the body behind a ResponseWriter that has
+	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// EventTimeout bounds the handling of a delivery once the handler
 	// has taken it up: the deduper's check (Has or Claim) and OnEvent.
@@ -226,8 +226,8 @@ type WebhookHandlerOptions struct {
 //     state, filters duplicates via the deduper, and runs OnEvent.
 //     Missing signature → 401; bad signature → 401, or 503 when the
 //     key cannot be refetched yet (below); stale → 401; key
-//     unavailable → 503; read timeout → 408, malformed body → 400; oversized body → 413;
-//     OnEvent error → 500; otherwise 200.
+//     unavailable → 503; read timeout → 408; malformed body → 400;
+//     oversized body → 413; OnEvent error → 500; otherwise 200.
 //   - A delivery already processed → 200 without OnEvent. The handler
 //     deduplicates by default, in the memory of this process
 //     ([WebhookHandlerOptions.Dedup]; [WebhookHandlerOptions.NoDedup]

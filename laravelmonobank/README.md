@@ -3,7 +3,7 @@
 🇺🇦 Українська · [🇬🇧 English](README.en.md)
 
 monobank для [Laravel Go](https://github.com/laravel/go-framework) (`go.laravel.com`
-v0.4): клієнти SDK зі змінних середовища, маршрути вебхуків поза CSRF, перевірки на
+v0.7): клієнти SDK зі змінних середовища, маршрути вебхуків поза CSRF, перевірки на
 старті й 502 на помилку банку. Потрібен Go 1.27, як і Laravel Go.
 
 ```sh
@@ -93,6 +93,10 @@ laravelmonobank.New(func(cfg *laravelmonobank.Config) {
 помилки, що надсилаються сторонньому сервісу, і в рядки журналу, які пишуться під час
 запиту: тримайте їх закритими, як `.env`.
 
+Час читання тіла запиту обмежує сам Laravel (`SERVER_BODY_TIMEOUT`). Типові 10 с SDK на
+цих маршрутах не діють; щоб додати межу для всього тіла, задайте `BodyTimeout` в опціях
+вебхука.
+
 Шлях для `personal.Client.SetWebHook` чи `WebHookURL` рахунку дають
 `laravelmonobank.From(ctx).PersonalWebhookPath()` і `AcquiringWebhookPath()`. Вони
 повертають `laravelmonobank.WebhookPath`. `fmt` і текстовий обробник `slog` друкують його
@@ -156,8 +160,8 @@ callback підписано секретом самого магазину, то
 
 ## Версії
 
-Тег `laravelmonobank/v0.Y.Z`, де `Y` — мінорна версія Laravel Go: `v0.4.x` працює з
-Laravel Go v0.4.
+Тег `laravelmonobank/v0.Y.Z`, де `Y` — мінорна версія Laravel Go: `v0.7.x` працює з
+Laravel Go v0.7.
 
 Частина [go-monobank-sdk](https://github.com/OlexiyOdarchuk/go-monobank-sdk),
 неофіційного Go SDK для API monobank.

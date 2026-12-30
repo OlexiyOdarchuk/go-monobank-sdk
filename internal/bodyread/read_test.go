@@ -43,10 +43,45 @@ func TestDeadline(t *testing.T) {
 	})
 }
 
-func TestUnsupportedWriter(t *testing.T) {
-	b, err := Read(httptest.NewRecorder(), httptest.NewRequest("POST", "/", strings.NewReader("ok")), 2, 0)
-	require.NoError(t, err)
-	require.Equal(t, "ok", string(b))
+type failingWriter struct{ *httptest.ResponseRecorder }
+
+func (failingWriter) SetReadDeadline(time.Time) error { return errors.New("no deadline now") }
+
+// Whatever the error of SetReadDeadline, the request is served.
+func TestDeadlineThatCannotBeSet(t *testing.T) {
+	for _, w := range []http.ResponseWriter{httptest.NewRecorder(), failingWriter{httptest.NewRecorder()}} {
+		b, err := Read(w, httptest.NewRequest("POST", "/", strings.NewReader("ok")), 2, 0)
+		require.NoError(t, err)
+		require.Equal(t, "ok", string(b))
+	}
+}
+
+// After the body is read the limit no longer applies to the handler.
+func TestDeadlineIsRemovedAfterTheRead(t *testing.T) {
+	const limit = 250 * time.Millisecond
+	for _, h2 := range []bool{false, true} {
+		t.Run(fmt.Sprint("h2=", h2), func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, err := Read(w, r, 2, limit)
+				if err != nil {
+					t.Errorf("read: %v", err)
+				}
+				select {
+				case <-r.Context().Done():
+					t.Error("the request's context ended with the limit")
+				case <-time.After(2 * limit):
+				}
+			}))
+			srv.EnableHTTP2 = h2
+			srv.StartTLS()
+			defer srv.Close()
+			resp, err := srv.Client().Post(srv.URL, "", strings.NewReader("ok"))
+			require.NoError(t, err)
+			resp.Body.Close()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+		})
+	}
 }
 
 func TestStalledBody(t *testing.T) {
@@ -71,27 +106,43 @@ type wrappedResponse struct{ http.ResponseWriter }
 
 func (w wrappedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// The server does not wait for the rest of an oversized body, whichever
+// deadline applies.
 func TestOversizeBehindMiddleware(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, err := Read(wrappedResponse{w}, r, 2, 50*time.Millisecond)
-		var tooLarge *http.MaxBytesError
-		if !errors.As(err, &tooLarge) {
-			t.Errorf("expected body limit error, got %v", err)
-		}
-		w.WriteHeader(http.StatusRequestEntityTooLarge)
-	}))
-	defer srv.Close()
-	c, err := net.DialTimeout("tcp", srv.Listener.Addr().String(), time.Second)
-	require.NoError(t, err)
-	defer c.Close()
-	require.NoError(t, c.SetDeadline(time.Now().Add(2*time.Second)))
-	// Leave unread bytes so net/http would have to wait to reuse the connection.
-	_, err = fmt.Fprint(c, "POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\nabc")
-	require.NoError(t, err)
-	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
-	require.NoError(t, err)
-	resp.Body.Close()
-	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	for _, tt := range []struct{ own, server time.Duration }{
+		{own: 5 * time.Second},
+		{own: -1},
+		{own: 5 * time.Second, server: 3 * time.Second},
+		{own: -1, server: 3 * time.Second},
+	} {
+		t.Run(fmt.Sprintf("own %v server %v", tt.own, tt.server), func(t *testing.T) {
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, err := Read(wrappedResponse{w}, r, 2, tt.own)
+				var tooLarge *http.MaxBytesError
+				if !errors.As(err, &tooLarge) {
+					t.Errorf("expected body limit error, got %v", err)
+				}
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+			}))
+			srv.Config.ReadTimeout = tt.server
+			srv.Start()
+			c, err := net.DialTimeout("tcp", srv.Listener.Addr().String(), time.Second)
+			require.NoError(t, err)
+			// Before the server's Close, which waits for the connection.
+			defer func() { c.Close(); srv.Close() }()
+			require.NoError(t, c.SetDeadline(time.Now().Add(10*time.Second)))
+			start := time.Now()
+			// Leave unread bytes so net/http would have to wait to reuse the connection.
+			_, err = fmt.Fprint(c, "POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 5\r\n\r\nabc")
+			require.NoError(t, err)
+			resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+			require.NoError(t, err)
+			resp.Body.Close()
+			require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+			require.True(t, resp.Close)
+			require.Less(t, time.Since(start), time.Second)
+		})
+	}
 }
 
 func TestServerReadTimeout(t *testing.T) {
