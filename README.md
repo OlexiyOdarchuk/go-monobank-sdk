@@ -389,6 +389,11 @@ func main() {
 Збережіть повний `RequestID` під час авторизації. Для відкликання доступу
 через `RevokeGrant` маски зі списку недостатньо.
 
+Для доступу з правом `auth.PermMonoID` викличте `cli.MonoID(ctx, requestID)`.
+Банк погоджує це право окремо. Якщо доступ його не має, метод повертає
+`corporate.ErrNoMonoIDData`. Повернений `MonoIDInfo` приховує дані у `fmt`
+та `slog`. JSON містить відкриті персональні дані, тому не записуйте його в логи.
+
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
@@ -1261,7 +1266,9 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
 }
 
 // 5. Subscription lifecycle: класифікатор, що драйвить grace-логіку.
-switch acquiring.ClassifyCharge(payment.Status, sub.WalletData.Status) {
+// Зберігайте доступ на пільговий період лише після хоча б одного успішного списання.
+switch acquiring.ClassifyChargeWithPaid(payment.Status, sub.WalletData.Status, sub.Summary.TotalPaid) {
+case acquiring.HealthAwaitingFirstPayment: // дочекайтеся першого платежу
 case acquiring.HealthChargeFailed: // тимчасово — тримати доступ у grace-вікні
 case acquiring.HealthWalletDead:   // токен мертвий — попросити перепривʼязку картки
 case acquiring.HealthActive:       // ок

@@ -34,6 +34,7 @@ type API interface {
 
 	// Client data.
 	ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error)
+	MonoID(ctx context.Context, requestID string) (*MonoIDInfo, error)
 	Transactions(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error)
 	TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error)
 	TransactionsRangeIter(ctx context.Context, requestID, accountID string, from, to time.Time) iter.Seq2[bank.Transaction, error]

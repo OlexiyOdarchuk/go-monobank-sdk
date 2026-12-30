@@ -9,6 +9,11 @@
 
 ### Added
 
+- `acquiring.ClassifyChargeWithPaid` і `acquiring.HealthAwaitingFirstPayment` (#515)
+  враховують кількість успішних списань для рішення про доступ. Відповідь без `summary`
+  декодується як 0 оплат, тож результат — `HealthAwaitingFirstPayment`; `totalPaid`, не більший
+  за нуль, означає, що оплат не було.
+
 - Методи `LogValue` і `Format` для `monobank.Client`, `jar.Client`,
   `personal.Client`, `corporate.Client`, `business.Client`, `acquiring.Client`,
   `openbanking.Client` і `bank.Client` показують тип і замасковані базові
@@ -54,6 +59,12 @@
   На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
   рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
   Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
+
+- `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
+  приховує всі поля у `fmt` та `slog`. Якщо у відповіді немає жодного поля monoID
+  (сам `clientId` не рахується), метод повертає нову помилку `corporate.ErrNoMonoIDData`:
+  перевірте права доступу. Метод `ClientInfo` не змінився. Реалізаціям `corporate.API`
+  і мокам треба додати метод `MonoID`.
 
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
@@ -447,6 +458,13 @@
 
 ### Changed
 
+- **Увага: `acquiring.ClassifySubscription` для активної підписки без оплат повертає
+  `HealthAwaitingFirstPayment` (#515).** Доступ і пільговий період ще не діють. Так само й
+  для відповіді без `summary`: вона декодується як 0 оплат.
+
+- **Увага: `acquiring.ClassifyCharge` для успішного списання з гаманцем `WalletFailed`
+  повертає `HealthActive` (#515).** Раніше було `HealthWalletDead`.
+
 - Увага: клієнти інакше друкуються у `fmt` і slog (#523). Весь вивід `fmt` — тепер лише
   маскований вигляд; наприклад, у текстовому slog режим `acquiring.Client` — це
   `client.mode=test`. Типізований nil-вказівник на клієнт у slog дає значення
@@ -516,6 +534,23 @@
   задано» й у запит не потрапляє, тож рахунок лише з `Date` надсилається, як і раніше. Якщо
   виклик тепер відхиляється: передайте id заявки, який повернув `CreateOrder`, і справжній
   номер рахунку або лишіть номер порожнім. Нових експортованих імен немає.
+
+- **Увага: `acquiring`: тексти помилок про суму, тип платежу, період і кошик більше не містять
+  значень (#454).** Раніше текст цитував значення, яке передав виклик: `got -5`,
+  `PaymentType "verification"`, дати `from` і `to`, а в кошику назву товару (`item "Кава"`),
+  кількість, ціну й суми. Тепер він називає поле запиту й правило, наприклад
+  `CancelRequest.Amount must not be negative`, а в кошику ще й позицію рядка, від 0, як у
+  `BasketOrder[i]`: `acquiring: basket item code is required (item 2)`. Позицію додають
+  `Basket.Add` і `AddItem`; `BasketItem.Validate` і `NewBasketItem` самі її не знають і
+  повертають сентинел, а для кількості, що не є скінченним числом, добутку, що не вміщується,
+  та підсумку з округленням — сентинел з коротким поясненням без значень. Зачеплено
+  `ErrInvalidAmount` (`CancelInvoice`, `FinalizeInvoice`, обидва `*Partial`, `CreateInvoice`,
+  `PaymentDirect`, `WalletPayment`, `SyncPayment`, `POSTransactionCancel`,
+  `SubscriptionCreate`, `SubscriptionEdit`), `ErrInvalidPaymentType`, `ErrInvalidPeriod` у
+  `Statement` і `ErrBasketCode`, `ErrBasketQty`, `ErrBasketSum`, `ErrBasketOverflow`,
+  `ErrBasketTotal`. Сентинели, `errors.Is`, умови відмови й запити не змінилися. Якщо код
+  порівнює чи розбирає текст цих помилок, переведіть його на `errors.Is`. Нових експортованих
+  імен немає.
 
 - **Увага: `acquiring`: наявна маска в логах і `fmt` стала суворішою (#463).** `CardData` і
   `SyncCardData` показують лише останні 4 цифри номера картки, `ApplePayPayload` і

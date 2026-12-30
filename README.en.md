@@ -390,6 +390,11 @@ While `page.NextCursor != nil`, fetch the next page with
 Save the full `RequestID` during authorization. The mask in the list cannot be
 used with `RevokeGrant`.
 
+For a grant with `auth.PermMonoID`, call `cli.MonoID(ctx, requestID)`.
+The bank approves this permission separately. For a grant without it the method
+returns `corporate.ErrNoMonoIDData`. `MonoIDInfo` masks its fields in
+`fmt` and `slog`. Keep the JSON out of logs because it contains personal data.
+
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
@@ -1288,7 +1293,9 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
 }
 
 // 5. Subscription lifecycle classifier that drives grace logic.
-switch acquiring.ClassifyCharge(payment.Status, sub.WalletData.Status) {
+// Keep access during grace only for subscribers who have paid at least once.
+switch acquiring.ClassifyChargeWithPaid(payment.Status, sub.WalletData.Status, sub.Summary.TotalPaid) {
+case acquiring.HealthAwaitingFirstPayment: // wait for the first payment
 case acquiring.HealthChargeFailed: // transient — keep access in a grace window
 case acquiring.HealthWalletDead:   // token dead — prompt the customer to re-link
 case acquiring.HealthActive:       // ok
