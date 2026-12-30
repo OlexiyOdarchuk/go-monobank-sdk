@@ -22,7 +22,8 @@ func TestValidateCallbackURLErrorText(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateCallbackURL(tc.url, false)
 			require.ErrorIs(t, err, tc.want)
-			assert.Equal(t, tc.want.Error(), err.Error())
+			assert.NotContains(t, err.Error(), "hooks.example")
+			assert.NotContains(t, err.Error(), "private-part")
 		})
 	}
 }

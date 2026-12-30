@@ -45,6 +45,11 @@ type Data struct {
 // the parsed type) along with [ErrUnknownType]. The caller can then
 // either ignore such events or handle them with generic code.
 //
+// A field that is absent or null is left at its zero value, so check that
+// the id, the time, the amount and the currency came before acting on the
+// event; [Handler] does. The final state of a payment, which has no "type",
+// gives ErrUnknownType too: see [Options.OnPayment].
+//
 // Body-size: Parse does NOT enforce a maximum body size — it expects
 // the caller to wrap r.Body in [http.MaxBytesReader] (or use
 // [Handler], which sets a default of 1 MiB via

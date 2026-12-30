@@ -1,10 +1,13 @@
 package auth
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,4 +27,20 @@ func TestCorpAuthMakerFormatMasksKey(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCorpMasksTheRequestID(t *testing.T) {
+	m, err := NewCorpAuthMaker(secKey)
+	require.NoError(t, err)
+	const id = "uLkwh3NzFAfEkj7urj5C7AU_"
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d"} {
+		assert.Equal(t, "{KeyID:"+m.KeyID+" requestId:***}", fmt.Sprintf(verb, m.New(id)))
+		assert.Equal(t, "{KeyID:"+m.KeyID+" permissions:sp}", fmt.Sprintf(verb, m.NewPermissions(PermSt, PermPI)))
+	}
+	assert.Equal(t, "{}", fmt.Sprint(Corp{}))
+
+	var log bytes.Buffer
+	slog.New(slog.NewJSONHandler(&log, nil)).Info("x", "auth", m.New(id))
+	assert.Contains(t, log.String(), m.KeyID)
+	assert.NotContains(t, log.String(), id)
 }
