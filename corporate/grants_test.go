@@ -71,3 +71,10 @@ func TestGrantsErrors(t *testing.T) {
 	var apiErr *monobank.APIError
 	require.ErrorAs(t, err, &apiErr)
 }
+
+func TestGrantsRejectsBlankCursor(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { t.Error("blank cursor reached the bank") })
+	out, err := c.Grants(t.Context(), 0, " \t\u00a0")
+	require.ErrorIs(t, err, ErrInvalidGrantCursor)
+	assert.Nil(t, out)
+}
