@@ -337,6 +337,21 @@ func TestAnswerValues_Held(t *testing.T) {
 	assert.Equal(t, built+2, undoc.Built())
 }
 
+// The version of a test binary is never sent, so this looks at the last step
+// alone.
+func TestFinish(t *testing.T) {
+	fresh(t)
+	rep := snapshotReports()["unknown-value"]
+	assert.False(t, undoc.Finish(rep, ""), "no warn yet")
+	autoreport(nil)
+	undoc.Notice(silent, rep)
+	assert.False(t, undoc.Finish(rep, ""), "still to be sent")
+	assert.True(t, undoc.Finish(rep, "a reason"))
+	autoreport(nil)
+	require.True(t, undoc.Process{Now: sendDay}.Begin(rep))
+	assert.True(t, undoc.Finish(rep, ""))
+}
+
 func TestAnswerValues_NewSettings(t *testing.T) {
 	fresh(t)
 	body := accounts("newCard")
@@ -419,6 +434,10 @@ func TestAnswerUnparsed(t *testing.T) {
 	}
 	_, built = try(`{"accounts":[{"iban":67}]}`)
 	assert.Zero(t, built, "another number")
+	got, _ = try(`{"accounts":[{"currencyCode":1.5}]}`)
+	assert.Len(t, got, 1)
+	_, built = try(`{"accounts":[{"currencyCode":2.5}]}`)
+	assert.Zero(t, built, "the error quotes the number")
 	_, built = try(`{"accoun`)
 	assert.Zero(t, built)
 
@@ -458,7 +477,8 @@ func TestAnswerStatus(t *testing.T) {
 		{409, true, `<html>`, 0, 0},
 		{409, true, `{"errCode":"x"}`, 1, 1},
 		{409, true, `{"errCode":"y"}`, 0, 0},
-		{400, false, `["x"]`, 1, 1}, // another type of body
+		{409, true, `["x"]`, 1, 1},  // another type of body
+		{400, false, `["x"]`, 0, 1}, // the signature has no status
 		{400, false, `["y"]`, 0, 0},
 	} {
 		warns, built := try(tt.status, tt.known, tt.body)

@@ -184,10 +184,6 @@ func finish(key answerKey, rep *Report, heldBy string) {
 	switch _, warned := st.warned[warnKey(sig, rep.value)]; {
 	case !warned, len(st.done) >= maxSeen:
 		return
-	case capturing != nil:
-		if !has(st.called, sig) {
-			return
-		}
 	case s != nil && (s.OnReport != nil && !has(st.called, sig) || s.Autoreport && heldBy == "" && !has(st.sent, sig)):
 		return
 	}

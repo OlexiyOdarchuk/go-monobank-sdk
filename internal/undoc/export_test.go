@@ -1,6 +1,7 @@
 package undoc
 
 import (
+	"crypto/sha256"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -210,6 +211,15 @@ func (p Process) Status(a Answer, e Endpoint, known bool) { a.status(p.process()
 
 func (p Process) process() process {
 	return process{program: p.Program.program(), url: p.URL, now: p.Now, timeout: p.Timeout}
+}
+
+// Finish is what [Answer] does after it published rep, and reports whether
+// rep will be passed over from now on.
+func Finish(rep *Report, heldBy string) bool {
+	key := answerKey(sha256.Sum256(rep.payload))
+	finish(key, rep, heldBy)
+
+	return isDone(key)
 }
 
 // Built counts the reports that [Answer] built.
