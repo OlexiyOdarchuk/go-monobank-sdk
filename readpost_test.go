@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/stretchr/testify/assert"
@@ -50,4 +51,32 @@ func TestReadPostMarkNotInherited(t *testing.T) {
 	assert.EqualValues(t, 1, reads.Load())
 	assert.EqualValues(t, 1, writes.Load())
 	assert.True(t, tracker.Unsettled())
+}
+
+// A route key makes the client send a new *http.Request. The read mark must
+// survive that, and a POST without it must not get one.
+func TestRoutedPostIsRetriedOnlyWithTheMark(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mark bool
+		want int32
+	}{{"marked", true, 3}, {"not marked", false, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(srv.Close)
+			c := New(WithBaseURL(srv.URL), WithRetry(3, time.Millisecond, time.Millisecond))
+			req, err := http.NewRequestWithContext(limitkey.With(t.Context(), "route"), http.MethodPost, "/x", nil)
+			require.NoError(t, err)
+			if tc.mark {
+				readpost.Mark(req)
+			}
+
+			require.Error(t, c.Do(req, nil))
+			assert.Equal(t, tc.want, calls.Load())
+		})
+	}
 }

@@ -314,7 +314,7 @@ func (c *Client) PaymentAuthorisations(
 	}
 
 	if slices.ContainsFunc(out.AuthorisationIDs, isBlank) {
-		return nil, noFieldError("authorisationIds")
+		return nil, noField("authorisationIds")
 	}
 
 	return out.AuthorisationIDs, nil
