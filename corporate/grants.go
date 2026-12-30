@@ -22,7 +22,8 @@ var ErrInvalidGrantCursor = errors.New("corporate: blank grant cursor")
 
 // GrantInfo describes an active grant. RequestIDMask contains only the first
 // and last four characters. Keep the original request ID for [Client.RevokeGrant].
-// A nil ExpiresAt means no expiry. An ExpiresAt that is not RFC 3339 is a
+// ExpiresAt is nil when the bank sends null (no expiry) or leaves the field
+// out; the two are not told apart. An ExpiresAt that is not RFC 3339 is a
 // decode error of the whole page. GrantedAt is zero when the bank did not send
 // it or it could not be read; check it with IsZero.
 type GrantInfo struct {
@@ -38,18 +39,22 @@ type GrantInfo struct {
 // page is decoded as a whole, so an error would cost the caller every grant of
 // it. ExpiresAt stays strict, because an application decides by it.
 func (g *GrantInfo) UnmarshalJSON(data []byte) error {
-	type raw GrantInfo
-	r := struct {
-		raw
-		// Shallower than the same-named field of raw, so encoding/json
-		// fills this one.
-		GrantedAt lenientTime `json:"grantedAt"`
-	}{raw(*g), lenientTime(g.GrantedAt)}
+	// encoding/json puts the name of the type into its errors, which are
+	// read by the user of the SDK, so the local type takes the public one.
+	type GrantInfo struct {
+		RequestIDMask string      `json:"requestIdMask"`
+		Name          string      `json:"name"`
+		Permissions   string      `json:"permissions"`
+		SendIDs       []string    `json:"sendIds"`
+		GrantedAt     lenientTime `json:"grantedAt"`
+		ExpiresAt     *time.Time  `json:"expiresAt"`
+	}
+	r := GrantInfo{g.RequestIDMask, g.Name, g.Permissions, g.SendIDs, lenientTime(g.GrantedAt), g.ExpiresAt}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*g = GrantInfo(r.raw)
-	g.GrantedAt = time.Time(r.GrantedAt)
+	g.RequestIDMask, g.Name, g.Permissions, g.SendIDs = r.RequestIDMask, r.Name, r.Permissions, r.SendIDs
+	g.GrantedAt, g.ExpiresAt = time.Time(r.GrantedAt), r.ExpiresAt
 
 	return nil
 }
@@ -110,8 +115,8 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 // retry policy one call makes up to three attempts (see [monobank.WithRetry]).
 // A limiter set with [monobank.WithRateLimiter] is waited on before each
 // attempt, so it counts attempts rather than calls. A request that net/http's
-// transport sends again by itself within an attempt, after a reused connection
-// breaks, does not pass through the limiter.
+// transport sends again by itself within an attempt, for example after a
+// reused connection breaks, does not pass through the limiter.
 //
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants/get
 func (c *Client) Grants(ctx context.Context, limit int, cursor string) (*GrantsListResponse, error) {

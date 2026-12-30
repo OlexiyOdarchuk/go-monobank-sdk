@@ -93,6 +93,12 @@ func TestGrantsDates(t *testing.T) {
 		require.Len(t, page.Grants, 1)
 		assert.Nil(t, page.Grants[0].ExpiresAt)
 	})
+	t.Run("missing", func(t *testing.T) {
+		page, err := grants(t, `"grantedAt":"2026-05-01T09:00:00Z"`)
+		require.NoError(t, err)
+		require.Len(t, page.Grants, 1)
+		assert.Nil(t, page.Grants[0].ExpiresAt)
+	})
 	for name, dates := range map[string]string{
 		"malformed expiresAt": `"grantedAt":"2026-05-01T09:00:00Z","expiresAt":"2026-11-01"`,
 		"empty expiresAt":     `"grantedAt":"2026-05-01T09:00:00Z","expiresAt":""`,
@@ -161,6 +167,20 @@ func TestGrantInfoOtherFieldsStayStrict(t *testing.T) {
 			var g GrantInfo
 			assert.Error(t, json.Unmarshal([]byte(body), &g))
 		})
+	}
+}
+
+// A decode error is read by the user of the SDK, so it names only what they
+// can see.
+func TestGrantInfoDecodeErrorNames(t *testing.T) {
+	var g GrantInfo
+	err := json.Unmarshal([]byte(`{"name":1}`), &g)
+	var typeErr *json.UnmarshalTypeError
+	require.ErrorAs(t, err, &typeErr)
+	assert.Equal(t, "GrantInfo", typeErr.Struct)
+	assert.Equal(t, "name", typeErr.Field)
+	for _, private := range []string{"raw", "struct {", "lenient"} {
+		assert.NotContains(t, err.Error(), private)
 	}
 }
 
