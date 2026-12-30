@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -444,12 +445,12 @@ func TestTransactions_oddFieldKeepsThePage(t *testing.T) {
 		})
 	}
 	t.Run("account of the page", func(t *testing.T) {
-		cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"account":{"iban":"UA41","currency":980,"product":[]}}`))
+		cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"account":{"iban":[],"currency":980,"product":"Card"}}`))
 		page, err := cli.Transactions(t.Context(), "a1", TransactionsOptions{
 			AccountOptions: AccountOptions{ConsentID: "c1"}, BookingStatus: BookingBooked,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, AccountReference{IBAN: "UA41", Currency: "980"}, page.Account)
+		assert.Equal(t, AccountReference{Currency: "980", Product: "Card"}, page.Account)
 	})
 	t.Run("list of another type", func(t *testing.T) {
 		// Rows are lost here, so it stays an error.
@@ -650,11 +651,27 @@ func TestReads_decodingErrorHasNoValue(t *testing.T) {
 		})
 	}
 	var d Date
-	for _, bad := range []string{`"` + marker + `"`, marker} {
+	for _, bad := range []string{`"` + marker + `"`, marker, marker + "e999"} {
 		err := json.Unmarshal([]byte(bad), &d)
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), marker)
 	}
+}
+
+// encoding/json names the field itself for some errors and in some versions
+// of Go; this is for the others.
+func TestOddField(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"validTo":"x"}`: "validTo",
+		`{"consentStatus":"valid","access":{"cards":[],"loans":5},"validTo":"x"}`: "access.loans",
+		`{"access":[],"validTo":"x"}`: "access",
+		`{"validTo":"2024-12-31"}`:    "",
+		`[]`:                          "",
+	} {
+		assert.Equal(t, want, oddField(json.RawMessage(body), reflect.TypeFor[Consent]()), body)
+	}
+	assert.Equal(t, "transactions.booked",
+		oddField(json.RawMessage(`{"transactions":{"booked":[null]}}`), reflect.TypeFor[statementWire]()), "through a pointer")
 }
 
 // brokenBody is an answer whose body gives text and then err.

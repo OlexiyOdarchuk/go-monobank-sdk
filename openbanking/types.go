@@ -113,7 +113,7 @@ func (d Date) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
 func (d *Date) UnmarshalJSON(data []byte) error {
 	var s string
 	if err := json.Unmarshal(data, &s); err != nil {
-		return withoutValue(err)
+		return err
 	}
 	if s == "" {
 		*d = Date(time.Time{})
