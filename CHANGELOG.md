@@ -50,6 +50,11 @@
   `jar.WithUserAgentPrefix`, `jar.ErrInvalidUserAgent`, `installment.WithUserAgentPrefix`,
   `installment.ErrInvalidUserAgent`. Докладніше — у розділі Changed.
 
+- `corporate.Client.Grants` повертає сторінку чинних доступів компанії з курсором.
+  На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
+  рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
+  Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
+
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
   `CancelItem`, `Basket`, `CreateInvoiceRequest`, `CreateInvoiceResponse`, `PaymentInfo`,

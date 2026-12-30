@@ -121,6 +121,11 @@ these answers as required, but an empty id, an empty state or a `false` nobody s
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 
+`corporate.Grants` reads one page per call. The company signs the time and path.
+The limit and opaque cursor go in the query, outside the signature. A null or
+blank next cursor ends the list. Only a mask of each request ID comes back, so callers
+retain the original ID for revocation.
+
 ## Retries and rate limits
 
 A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in
