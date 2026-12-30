@@ -68,7 +68,10 @@ go mod download
 make ci          # fmt-check + vet + test-race
 ```
 
-Потрібен Go 1.26+ — для кореневого модуля і для `otelmonobank`.
+Потрібен Go 1.26+ — для кореневого модуля і для `otelmonobank`. CI тестує
+обидва на 1.26 і 1.27 (`test (1.26.x)` і `test (1.27.x)`); тести на 1.27 локально:
+`GOTOOLCHAIN=go1.27.5 GOWORK=off go test ./...`. Не покладайтеся в тестах на точний
+текст помилок стандартної бібліотеки: він різниться між версіями.
 `otelmonobank` — окремий модуль зі своїм `go.mod`: `go test ./...` з
 кореня і `make ci` його не тестують, для обох модулів разом є
 `make test-all` (без `laravelmonobank`).
