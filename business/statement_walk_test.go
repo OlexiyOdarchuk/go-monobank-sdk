@@ -126,6 +126,43 @@ func TestStatementAll_sameIDTwice(t *testing.T) {
 	}
 }
 
+// Random statements whose seconds hold rows with the same id, with an empty
+// or blank one, and rows that are the same to the letter. Each row must come
+// as many times as the bank has it, wherever a page is cut. The fake bank
+// shuffles the rows of a second on each request.
+func TestStatementAll_propertyRepeatedIDs(t *testing.T) {
+	rng := rand.New(rand.NewPCG(13, 17))
+	wireIDs := []string{`"id":"X"`, `"id":"Y"`, `"id":""`, `"id":"  "`, `"id":null`, `"currencyCode":"980"`}
+	cut := 0 // cases with a page cut inside a second
+	for n := range 400 {
+		var rows []fakeRow
+		for s := range int64(1 + rng.IntN(6)) {
+			for range rng.IntN(6) {
+				id, amount := rng.IntN(len(wireIDs)), 1-2*rng.IntN(2)
+				rows = append(rows, fakeRow{
+					id: fmt.Sprintf("%d/%d/%d", s, id, amount), ts: t0 + s,
+					fields: fmt.Sprintf(`%s,"amount":%d,"reverse":%t`, wireIDs[id], amount, amount > 0),
+				})
+			}
+		}
+		pageSize := 2 + rng.IntN(6)
+		if pageSize < len(rows) && rows[pageSize-1].ts == rows[pageSize].ts {
+			cut++
+		}
+		bank := newFakeBank(t, rows)
+		bank.rng = rand.New(rand.NewPCG(uint64(n), 5))
+		bank.excludesFrom, bank.excludesTo = n&1 != 0, n&2 != 0
+		got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc",
+			time.Unix(t0, 0), time.Unix(t0+9, 0), pageSize), false)
+		require.Empty(t, got.errs, "case %d", n)
+		want := ids(rows)
+		slices.Sort(want)
+		slices.Sort(got.ids)
+		require.Equal(t, want, append([]string{}, got.ids...), "case %d, page %d", n, pageSize)
+	}
+	assert.Greater(t, cut, 100, "the cases do cut a second")
+}
+
 // A row can disappear between two requests. That must not hide the same id
 // at a later second.
 func TestStatementAll_rowGoneAtTheCut(t *testing.T) {

@@ -44,6 +44,9 @@ type fakeStatementBank struct {
 type fakeRow struct {
 	id string
 	ts int64
+	// fields, when set, are the row's JSON members but time, and id is then
+	// only its name in the test, sent as the description.
+	fields string
 }
 
 func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +110,11 @@ func (b *fakeStatementBank) handler(w http.ResponseWriter, r *http.Request) {
 	for i, row := range in {
 		if i > 0 {
 			out = append(out, ',')
+		}
+		if row.fields != "" {
+			out = fmt.Appendf(out, `{"description":%q,"time":%d,%s}`, row.id, row.ts, row.fields)
+
+			continue
 		}
 		out = append(out, `{"description":`...)
 		out = strconv.AppendQuote(out, row.id)
