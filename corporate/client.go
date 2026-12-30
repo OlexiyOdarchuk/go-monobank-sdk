@@ -49,6 +49,7 @@
 //     reviews; [Client.RenameCancel] withdraws that request.
 //   - [Client.RegistrationCancel] cancels an application that is not
 //     approved yet.
+//   - [Client.Grants] lists active grants with masked request IDs.
 //   - [Client.RevokeGrant] takes back a client's access by its
 //     request-id.
 //   - monoKEP: [Client.SignatureCreate] / [Client.SignatureStatus] /
@@ -126,9 +127,18 @@ func (c *Client) clock() time.Time {
 // outgoing request. authMaker is usually built via
 // [auth.NewCorpAuthMaker].
 //
-//	maker, _ := auth.NewCorpAuthMaker(privPEM)
-//	cli, _ := corporate.New(maker)
+//	maker, err := auth.NewCorpAuthMaker(privPEM)
+//	if err != nil {
+//		return err
+//	}
+//	cli, err := corporate.New(maker)
+//	if err != nil {
+//		return err
+//	}
 //	tok, err := cli.Auth(ctx, "https://yourapp/cb", auth.PermSt)
+//	if err != nil {
+//		return err
+//	}
 func New(authMaker auth.CorpAuthMakerAPI, opts ...monobank.Option) (*Client, error) {
 	if authMaker == nil {
 		return nil, ErrEmptyAuthMaker

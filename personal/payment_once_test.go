@@ -162,18 +162,23 @@ func TestCreatePayment_sentOnceOverHTTP2(t *testing.T) {
 // client can be given.
 func TestCreatePayment_sentOnce(t *testing.T) {
 	var requests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		assert.Equal(t, "/personal/payment/create", r.RequestURI)
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
 	c := personal.New("test-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
 		monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 
-	_, err := c.CreatePayment(t.Context(), paymentRequest())
-
-	assert.Error(t, err)
-	assert.EqualValues(t, 1, requests.Load())
+	for _, account := range []string{"", "kKGVoZuHWzqVoZuH"} {
+		requests.Store(0)
+		req := paymentRequest()
+		req.Account = account
+		_, err := c.CreatePayment(t.Context(), req)
+		assert.Error(t, err)
+		assert.EqualValues(t, 1, requests.Load())
+	}
 }
 
 // net/http repeats a request with an Idempotency-Key when a reused

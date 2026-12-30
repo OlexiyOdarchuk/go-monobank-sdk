@@ -1,13 +1,33 @@
 package redact_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook/relay"
 )
 
 // maskedPackages are the packages whose types hold secrets or personal
@@ -23,6 +43,7 @@ type pkgTypes struct {
 	lists     map[string]string // a named slice, array or map type and its element type
 	logValue  map[string]bool
 	formatter map[string]bool
+	pointer   map[string][]string // LogValue and Format declared on a pointer
 }
 
 func parsePackage(t *testing.T, dir string) pkgTypes {
@@ -32,6 +53,7 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 		lists:     map[string]string{},
 		logValue:  map[string]bool{},
 		formatter: map[string]bool{},
+		pointer:   map[string][]string{},
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -69,6 +91,10 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 					continue
 				}
 				recv := typeName(d.Recv.List[0].Type)
+				_, star := d.Recv.List[0].Type.(*ast.StarExpr)
+				if star && (d.Name.Name == "LogValue" || d.Name.Name == "Format") {
+					p.pointer[recv] = append(p.pointer[recv], d.Name.Name)
+				}
 				switch d.Name.Name {
 				case "LogValue":
 					p.logValue[recv] = true
@@ -103,6 +129,34 @@ func TestMaskedTypesFormat(t *testing.T) {
 				t.Errorf("%s.%s has LogValue but no Format", pkg, name)
 			}
 		}
+	}
+}
+
+// pointerMasks are the masked types whose methods are declared on a
+// pointer: each is only handed out as a pointer.
+var pointerMasks = map[string]bool{
+	"auth.CorpAuthMaker":  true,
+	"webhook/relay.Relay": true,
+}
+
+// TestMasksHaveValueReceivers keeps a value masked as well as a pointer:
+// a method declared on a pointer is not in the method set of a value.
+func TestMasksHaveValueReceivers(t *testing.T) {
+	listed := 0
+	for _, pkg := range maskedPackages {
+		p := parsePackage(t, filepath.Join("..", "..", pkg))
+		for name, methods := range p.pointer {
+			switch {
+			case !p.logValue[name]: // not a masked type, such as an error
+			case pointerMasks[pkg+"."+name]:
+				listed++
+			default:
+				t.Errorf("%s.%s has a pointer receiver on %v", pkg, name, methods)
+			}
+		}
+	}
+	if listed != len(pointerMasks) {
+		t.Errorf("%d of %d listed exceptions found", listed, len(pointerMasks))
 	}
 }
 
@@ -204,4 +258,56 @@ func isOpaque(st *ast.StructType) bool {
 	}
 
 	return true
+}
+
+// Value receivers protect values and pointers. A nil pointer cannot
+// enter a value receiver, so pass its fmt representation to slog.
+func TestNilMaskBoundary(t *testing.T) {
+	cases := map[string]slog.LogValuer{
+		".":              (*monobank.Client)(nil),
+		"auth":           (*auth.Personal)(nil),
+		"bank":           (*bank.ClientInfo)(nil),
+		"personal":       (*personal.PaymentReceiver)(nil),
+		"business":       (*business.WebhookHandlerOptions)(nil),
+		"acquiring":      (*acquiring.CreateInvoiceResponse)(nil),
+		"openbanking":    (*openbanking.ConsentLinks)(nil),
+		"installment":    (*installment.ClientInfo)(nil),
+		"corporate":      (*corporate.AuthOptions)(nil),
+		"jar":            (*jar.Info)(nil),
+		"webhook":        (*webhook.RelayDelivery)(nil),
+		"webhook/relay":  (*relay.Target)(nil),
+		"monobanktest":   (*monobanktest.BusinessWebhookSigner)(nil),
+		"internal/undoc": (*undoc.SeenParts)(nil),
+		"undocumented":   (*undocumented.Report)(nil),
+	}
+	for _, pkg := range maskedPackages {
+		t.Run(pkg, func(t *testing.T) {
+			v := cases[pkg]
+			if v == nil {
+				t.Fatal("missing typed nil sample")
+			}
+			for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%f"} {
+				if got := fmt.Sprintf(verb, v); got != "<nil>" {
+					t.Errorf("%s: %q", verb, got)
+				}
+			}
+			var out bytes.Buffer
+			opts := &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+				if a.Key != "value" {
+					return slog.Attr{}
+				}
+				return a
+			}}
+			slog.New(slog.NewTextHandler(&out, opts)).Info("", "value", fmt.Sprint(v))
+			if out.String() != "value=<nil>\n" {
+				t.Errorf("text: %q", out.String())
+			}
+			out.Reset()
+			slog.New(slog.NewJSONHandler(&out, opts)).Info("", "value", fmt.Sprint(v))
+			var got map[string]string
+			if json.Unmarshal(out.Bytes(), &got) != nil || got["value"] != "<nil>" {
+				t.Errorf("JSON: %q", out.String())
+			}
+		})
+	}
 }
