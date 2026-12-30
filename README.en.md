@@ -555,9 +555,13 @@ The length of `CancelList` can miss a pending refund, and a fresh random
 ID on each retry prevents lookup. After losing a response, check
 every entry in `CancelList` with the original `ExtRef`. An earlier failure
 can hide a later success if you stop at the first match. Retry only after
-confirming that every attempt failed. The bank does not guarantee
-deduplication by this field. A missing list or statement entry leaves
+confirming that every attempt failed. The bank documents no
+deduplication by ExtRef. A missing list or statement entry leaves
 the outcome unknown. Confirm it before repeating any payment or refund.
+
+The same applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
+lost response the outcome is unknown. Do not resend automatically; check
+the subscription first.
 
 Covered scenarios: one-shot debit, auth-then-capture (hold +
 `FinalizeInvoice`; a partial capture with `FinalizeInvoicePartial`),

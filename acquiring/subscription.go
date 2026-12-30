@@ -290,6 +290,10 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // along with the cancellation. A zero RefundAmount stays off the wire,
 // which the docs define as no refund; a negative one returns
 // [ErrInvalidAmount] and nothing is sent.
+//
+// With RefundAmount > 0, the outcome is unknown after a lost response.
+// Do not resend automatically; check the subscription first
+// ([Client.SubscriptionStatus]).
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
 	if in == nil {
 		return ErrNilRequest

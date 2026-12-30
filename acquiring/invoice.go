@@ -141,11 +141,12 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // it stays off the wire, which the docs define as a full refund. For a
 // partial refund use [Client.CancelInvoicePartial], which refuses a
 // zero amount; here a bug that computes a partial amount of 0 refunds
-// everything. Use your own stable refund ID as ExtRef, never the
-// length of CancelList or a new random ID per attempt. Keep it on
-// every retry and check CancelList for it first. The bank documents no
-// deduplication by ExtRef, so sending the same request twice can
-// refund twice.
+// everything. Use your own stable ID as ExtRef, one per refund: two
+// partial refunds of one order need different IDs. Never derive it from
+// the length of CancelList or generate a new random ID per attempt.
+// Keep it on every retry and check CancelList for it first. The bank
+// documents no deduplication by ExtRef, so sending the same request
+// twice can refund twice.
 //
 // Whether the bank reverses or refunds depends on the state of the
 // invoice, the amount and the day; no field of the request selects it.
@@ -261,10 +262,11 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 // leaves the amount off the wire, so it cannot turn into a full refund:
 // a zero or negative Amount returns [ErrInvalidAmount] and nothing is
 // sent. It calls the same endpoint as CancelInvoice, and the same rules
-// apply. Use your own stable refund ID as ExtRef on every attempt,
-// never the length of CancelList or a fresh ID per retry. Check
-// CancelList for that ID first. A missing entry leaves the outcome
-// unknown. For a split-scheme invoice give Items with
+// apply. Use your own stable ID as ExtRef, one per refund: two partial
+// refunds of one order need different IDs. Send that ID on every
+// attempt, never one derived from the length of CancelList or generated
+// per retry. Check CancelList for it first. A missing entry leaves the
+// outcome unknown. For a split-scheme invoice give Items with
 // SplitReceiverID (see [CancelItem]).
 //
 // What each outcome means:
