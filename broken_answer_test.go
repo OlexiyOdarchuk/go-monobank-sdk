@@ -194,6 +194,7 @@ func TestIdempotencyKey_refusalAfterAnAttempt(t *testing.T) {
 		{keyed, []int{429, 403}, false},
 		{keyed, []int{429, 502, 502}, false}, // says itself that it is open
 		{callClass{method: http.MethodGet}, []int{502, 404}, false},
+		{callClass{method: http.MethodDelete}, []int{502, 404}, false}, // has no key to repeat it with
 	} {
 		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

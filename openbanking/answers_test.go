@@ -718,6 +718,17 @@ func TestReads_brokenAnswerIsRepeated(t *testing.T) {
 		}
 		assert.NoError(t, tc.call(t.Context(), New(opts...)), tc.name)
 		assert.Equal(t, 3, calls, tc.name)
+
+		// JSON that came whole before the break needs no other answer.
+		calls = 0
+		opts[0] = monobank.WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			body := io.MultiReader(strings.NewReader(full), iotest.ErrReader(io.ErrUnexpectedEOF))
+
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r, Body: io.NopCloser(body)}, nil
+		})})
+		assert.NoError(t, tc.call(t.Context(), New(opts...)), tc.name)
+		assert.Equal(t, 1, calls, tc.name)
 	}
 }
 
