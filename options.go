@@ -242,6 +242,11 @@ func WithResponseHook(fn func(*http.Response, error)) Option {
 // staging config that sends X-Token in cleartext. Opt out
 // deliberately via [WithInsecureBaseURL].
 //
+// uri needs a scheme and a host. One without them, or with user info, a
+// query, a fragment or a port outside 1..65535, is refused in the same way,
+// with [ErrInvalidURL]. Give the login of a proxy in the Transport of the
+// client of [WithHTTPClient].
+//
 // The path of uri, if any, is put in front of every request path:
 // WithBaseURL("https://proxy.example/mono") sends client-info to
 // https://proxy.example/mono/personal/client-info. This is for a reverse

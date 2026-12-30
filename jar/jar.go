@@ -81,6 +81,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -135,6 +136,12 @@ var ErrInvalidUserAgent = errors.New("jar: invalid User-Agent")
 // balances and owner names. Use [WithInsecureBaseURL] to opt in for
 // debugging through a recorded proxy.
 var ErrInsecureBaseURL = errors.New("jar: base URL must be https for non-loopback hosts")
+
+// ErrInvalidBaseURL is returned by [New] when [WithAPIBaseURL] or
+// [WithSendBaseURL] was given something other than an absolute URL with a
+// host, or one with user info, a query, a fragment or a port outside
+// 1..65535. The error text does not repeat the value.
+var ErrInvalidBaseURL = errors.New("jar: invalid base URL")
 
 // MaxResponseBytes is the cap on response size. Jar-endpoint bodies
 // are tiny (<10 KiB); 1 MiB leaves plenty of headroom.
@@ -428,7 +435,8 @@ type Client struct {
 // does not follow redirects, and that retries [Client.ByLongID] and
 // [Client.ByShortID] by default (see [WithRetry]). It returns an error
 // when [WithAPIBaseURL] / [WithSendBaseURL] were given an http:// URL on
-// a non-loopback host (override with [WithInsecureBaseURL]), or when
+// a non-loopback host (override with [WithInsecureBaseURL]) or one that is
+// not a plain absolute URL ([ErrInvalidBaseURL]), or when
 // [WithUserAgentPrefix] was given a value that cannot be sent.
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
@@ -448,6 +456,12 @@ func New(opts ...Option) (*Client, error) {
 		if isInsecureBaseURL(c.sendBase) {
 			return nil, fmt.Errorf("%w: sendBase=%q", ErrInsecureBaseURL, redact.URL(c.sendBase))
 		}
+	}
+	if problem := baseurl.Problem(c.apiBase); problem != "" {
+		return nil, fmt.Errorf("%w: apiBase: %s", ErrInvalidBaseURL, problem)
+	}
+	if problem := baseurl.Problem(c.sendBase); problem != "" {
+		return nil, fmt.Errorf("%w: sendBase: %s", ErrInvalidBaseURL, problem)
 	}
 	if c.userAgentErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)

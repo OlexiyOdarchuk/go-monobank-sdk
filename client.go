@@ -14,13 +14,13 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/answerheader"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
@@ -98,37 +98,30 @@ type HTTPDoer interface {
 }
 
 // APIError is returned when a monobank HTTP response does not match
-// any of the statuses the caller expected. It captures the method,
-// full URL, received and expected status codes, plus the first 256
-// characters of the body for diagnostics.
+// any of the statuses the caller expected.
 //
-// [APIError.Error] shows the route template of the URL, for example
-// /personal/statement/{account}/{from}/{to}, without the query: the
-// string often ends up in logs. The URL field keeps the request URL as
-// sent, path values and query included.
+// [APIError.Error] shows the status, the method, the route template of the
+// URL, for example /personal/statement/{account}/{from}/{to}, and the code
+// and the description of the bank, as "code: description". It does not show
+// the values in the path, the query or the body, because the string often
+// ends up in logs. fmt with every verb and slog print the same text, and
+// encoding/json writes the same data. The fields hold everything as it was
+// sent.
 //
 // What the bank sent is printed so that the text stays on one line and
 // readable in logs: control characters, the line and paragraph separators
 // U+2028 and U+2029 and characters that are not drawn (zero-width ones,
 // bidirectional controls) are written as \n, \r, \t or \u{202e}, a
 // backslash as \\, and bytes that are not UTF-8 as U+FFFD; other text,
-// Ukrainian included, is printed as it is. A description is cut to its
-// first 512 characters, a body to its first 256 bytes, with an ellipsis.
-// The escapes are those of monobank-rs. The fields are not escaped, and
-// ErrorDescription and Body are not cut to these limits.
+// Ukrainian included, is printed as it is. A code and a description are cut
+// to their first 512 characters, with an ellipsis. The escapes are those of
+// monobank-rs. The fields are not escaped.
 //
-// If the response body is JSON of the shape {"errorDescription": "..."}
-// (the Mono error format for the personal, corporate and business
-// APIs), the [APIError.ErrorDescription] field holds the parsed message;
-// otherwise it is empty. [APIError.ErrorCode] holds the code where the
-// API sends one: corp-api as errorCode, acquiring and a webhook relay as
-// errCode, in a body {"errCode", "errText"}. The errText is not copied to
-// ErrorDescription, so [APIError.Error] shows such a body itself, with
-// the code and the text; the acquiring package parses it into its own
-// APIError. The original bytes remain in [APIError.Body].
-//
-// Package openbanking fills ErrorCode and ErrorDescription from the first
-// message of the body, and its errors show these two only, as "code: text".
+// [APIError.ErrorDescription] is the first of errorDescription (personal,
+// corporate and business APIs), errText (acquiring, a webhook relay) and
+// message that the body has as a text. Package openbanking fills it and
+// ErrorCode from the first message of the body. The original bytes remain
+// in [APIError.Body].
 type APIError struct {
 	Method string
 	// URL is the request URL as sent, with the values in its path and
@@ -136,9 +129,8 @@ type APIError struct {
 	URL                 string
 	StatusCode          int
 	ExpectedStatusCodes []int
-	// ErrorDescription is the value of the errorDescription field from
-	// the JSON body of the Mono response, when the body could be
-	// parsed; otherwise empty.
+	// ErrorDescription is what the bank says about the error, when the body
+	// could be parsed; otherwise empty.
 	ErrorDescription string
 	// ErrorCode is the machine-readable code from the same JSON body:
 	// the errorCode field, or errCode when errorCode is absent or gives
@@ -151,8 +143,7 @@ type APIError struct {
 	//
 	// A code longer than 512 characters (not bytes) is cut to its first
 	// 512, as in monobank-rs; its form is not checked, so it may hold
-	// control characters. Error() does not use this field, except in
-	// package openbanking.
+	// control characters.
 	//
 	// Differences from monobank-rs: the names of the fields match in any
 	// letter case (ERRCODE too), as encoding/json does, where monobank-rs
@@ -173,9 +164,12 @@ type APIError struct {
 	// RetryAfter.
 	RetryAfter time.Duration
 
-	// messageOnly makes Error() show the code and the description and
-	// never the body: see package errmessage.
-	messageOnly bool
+	// TraceID is the Trace-Id header of the response, or empty: quote it to
+	// the support of the bank. Error() does not show it.
+	TraceID string
+
+	// page says that the response was HTML by its Content-Type.
+	page bool
 }
 
 // maxErrorBodySize bounds the body read for an [APIError]. monobank's
@@ -188,24 +182,85 @@ const maxErrorBodySize = 64 << 10
 const maxErrorCodeCharacters = banktext.MaxCodeCharacters
 
 func (e *APIError) Error() string {
-	detail := banktext.Line(e.ErrorDescription)
+	code, detail := banktext.Line(e.ErrorCode), banktext.Line(e.ErrorDescription)
 	switch {
-	case e.messageOnly:
-		code := banktext.Line(e.ErrorCode)
-		switch {
-		case code == "" && detail == "":
-			detail = "no readable message"
-		case detail == "":
-			detail = code
-		case code != "":
-			detail = code + ": " + detail
-		}
+	case code == "" && detail == "":
+		detail = "no readable message"
 	case detail == "":
-		// ErrorCode is left out here.
-		detail = banktext.Escape(truncate(e.Body, 256))
+		detail = code
+	case code != "":
+		detail = code + ": " + detail
 	}
+
 	return fmt.Sprintf("%s %s: HTTP %d (expected %v): %s",
 		e.Method, templateURLString(e.URL), e.StatusCode, e.ExpectedStatusCodes, detail)
+}
+
+// LogValue implements [slog.LogValuer] with the text of Error.
+func (e APIError) LogValue() slog.Value { return slog.StringValue(e.Error()) }
+
+// Format prints the text of Error for every verb, %#v included.
+func (e APIError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
+
+// MarshalJSON writes the fields under their Go names, without the body, the
+// trace id and the values in the URL.
+func (e APIError) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Method              string
+		URL                 string
+		StatusCode          int
+		ExpectedStatusCodes []int
+		ErrorDescription    string
+		ErrorCode           string
+		RetryAfter          time.Duration
+	}{
+		e.Method, templateURLString(e.URL), e.StatusCode, e.ExpectedStatusCodes,
+		e.ErrorDescription, e.ErrorCode, e.RetryAfter,
+	})
+}
+
+// IsEdgeBlock reports whether e is a 403 with a page instead of an answer of
+// the API: its Content-Type is text/html, or its body is neither blank nor
+// JSON. It can mean that the bank's edge has blocked the address after too
+// many requests, typically for about a day; stop calling from it. A 403 with
+// JSON or without a body is the bank refusing the request, see
+// [ErrForbidden]. The bank does not document this; the rule is that of
+// monobank-rs.
+func (e *APIError) IsEdgeBlock() bool {
+	body := bytes.TrimSpace(e.Body)
+
+	return e.StatusCode == http.StatusForbidden && (e.page || (len(body) > 0 && !json.Valid(body)))
+}
+
+// IsVPNBlocked reports whether e is a 400 with VPN_BLOCKED, which developers
+// got when the bank took their address for a VPN, a proxy or a hosting
+// provider. The bank does not document it, nor which field carries it, so
+// the code and the description are both looked at. Try another network.
+func (e *APIError) IsVPNBlocked() bool {
+	const blocked = "VPN_BLOCKED"
+
+	return e.StatusCode == http.StatusBadRequest && (e.ErrorCode == blocked || e.ErrorDescription == blocked)
+}
+
+// isHTML reports whether h has the type text/html, with any parameters.
+func isHTML(h http.Header) bool {
+	media, _, _ := strings.Cut(h.Get("Content-Type"), ";")
+
+	return strings.EqualFold(strings.TrimSpace(media), "text/html")
+}
+
+// text is a JSON string; a value of another type leaves it empty and does
+// not make the rest of the body unreadable.
+type text string
+
+// UnmarshalJSON never fails.
+func (t *text) UnmarshalJSON(data []byte) error {
+	var s string
+	if json.Unmarshal(data, &s) == nil {
+		*t = text(s)
+	}
+
+	return nil
 }
 
 // Is enables errors.Is(apiErr, monobank.ErrUnauthorized) and similar
@@ -249,7 +304,9 @@ func parseErrorBody(body []byte) errorBody {
 		return errorBody{}
 	}
 	var wire struct {
-		ErrorDescription string       `json:"errorDescription"`
+		ErrorDescription text         `json:"errorDescription"`
+		ErrText          text         `json:"errText"`
+		Message          text         `json:"message"`
 		ErrorCode        lenient.Text `json:"errorCode"`
 		ErrCode          lenient.Text `json:"errCode"`
 	}
@@ -264,28 +321,9 @@ func parseErrorBody(body []byte) errorBody {
 	}
 
 	return errorBody{
-		ErrorDescription: wire.ErrorDescription,
+		ErrorDescription: string(cmp.Or(wire.ErrorDescription, wire.ErrText, wire.Message)),
 		ErrorCode:        banktext.First(string(cmp.Or(wire.ErrorCode, wire.ErrCode)), maxErrorCodeCharacters),
 	}
-}
-
-func truncate(b []byte, n int) string {
-	if len(b) <= n {
-		return string(b)
-	}
-	// A character that the cut would split is left out whole.
-	for i := n - 1; i >= 0 && i > n-utf8.UTFMax; i-- {
-		if !utf8.RuneStart(b[i]) {
-			continue
-		}
-		if _, size := utf8.DecodeRune(b[i:]); i+size > n {
-			n = i
-		}
-
-		break
-	}
-
-	return string(b[:n]) + "…"
 }
 
 // Client is the base HTTP transport for every monobank surface. Each
@@ -392,7 +430,7 @@ func (c *Client) ChainResponseHook(fn func(*http.Response, error)) {
 }
 
 // SetBaseURL overrides the base URL of an already-constructed client.
-// On a parse failure it records the error in c.optErr (which surfaces
+// If uri is not a base URL (see [WithBaseURL]) it records the error in c.optErr (which surfaces
 // from the very first [Client.Do]) and leaves the previous value in
 // place. For routine code use [WithBaseURL] when constructing
 // through [New]; this method exists for sub-packages that assemble
@@ -404,21 +442,12 @@ func (c *Client) ChainResponseHook(fn func(*http.Response, error)) {
 // machine" bug for staging configs.
 func (c *Client) SetBaseURL(uri string) {
 	u, err := url.Parse(uri)
-	if err != nil || u == nil {
+	problem := baseurl.Problem(uri)
+	if err != nil || problem != "" {
 		// Preserve the first option error; subsequent failures are
 		// silenced so a later good SetBaseURL can recover state.
 		if c.optErr == nil {
-			// The parse error quotes uri, which may hold userinfo or a
-			// secret path; only its scheme and host are shown. The
-			// *url.Error may quote it in another form than uri.
-			var pairs []string
-			for _, raw := range append([]string{uri}, redact.URLErrorURLs(err)...) {
-				if raw != "" {
-					pairs = append(pairs, raw, redact.URL(raw))
-				}
-			}
-			scrubbed := redact.Error(err, strings.NewReplacer(pairs...).Replace)
-			c.optErr = fmt.Errorf("%w: %v", ErrInvalidURL, scrubbed)
+			c.optErr = fmt.Errorf("%w: base URL: %s", ErrInvalidURL, problem)
 		}
 		return
 	}
@@ -587,12 +616,11 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	if err != nil {
 		return fmt.Errorf("parse request URL: %w", err)
 	}
-	// Reject an absolute URL in req.URL — otherwise [url.URL.ResolveReference]
-	// would silently let the caller bypass c.baseURL and send the
-	// request to any host. Sub-packages always construct path-only
+	// A target is a path on the base URL: one with a scheme or a host of its
+	// own is refused, since [url.URL.ResolveReference] would take it. Sub-packages always construct path-only
 	// requests (NewRequestWithContext + "/personal/..."), so this guard
 	// catches a misuse not a normal flow.
-	if target.IsAbs() {
+	if target.IsAbs() || target.Host != "" || target.User != nil {
 		return fmt.Errorf("%w: req.URL must be path-only, got %q", ErrInvalidURL, templateURL(target))
 	}
 	// Resolve against scheme and host only: the base URL's path is a
@@ -601,8 +629,11 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	host.Path, host.RawPath = "", ""
 	route := host.ResolveReference(target)
 	req.URL = route
-	if req.Header.Get("Content-Type") == "" && req.Body != nil {
+	if req.Header.Get("Content-Type") == "" && req.Body != nil && req.Body != http.NoBody {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "application/json")
 	}
 	if req.Header.Get("User-Agent") == "" {
 		ua := c.userAgent
@@ -881,9 +912,10 @@ func (c *Client) attempt(
 			ErrorDescription:    parsed.ErrorDescription,
 			ErrorCode:           parsed.ErrorCode,
 			Body:                body,
+			TraceID:             resp.Header.Get("Trace-Id"),
+			page:                isHTML(resp.Header),
 		}
 		if read := p.errorMessage; read != nil {
-			apiErr.messageOnly = true
 			if code, text := read(body); code != "" || text != "" {
 				apiErr.ErrorCode = banktext.First(code, maxErrorCodeCharacters)
 				apiErr.ErrorDescription = text
@@ -902,13 +934,25 @@ func (c *Client) attempt(
 		*p.header = resp.Header.Clone()
 	}
 
-	return c.readBody(req, resp, v)
+	if err := c.readBody(req, resp, v); err != nil {
+		// The answer had an expected status, so the text says which it was.
+		return fmt.Errorf("%s of %s %s (HTTP %d): %w", err.doing, req.Method, templateURL(req.URL), resp.StatusCode, err.cause)
+	}
+
+	return nil
+}
+
+// answerError is a failure to read an answer: what was being done, and why
+// it failed.
+type answerError struct {
+	doing string
+	cause error
 }
 
 // readBody reads the body of a response with an expected status into v
 // (see [Client.Do] for the modes). Its errors go through [redactError],
 // as transport errors do.
-func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
+func (c *Client) readBody(req *http.Request, resp *http.Response, v any) *answerError {
 	limit := c.maxResponseSize()
 	body := &limitedReader{r: resp.Body, left: limit, limit: limit}
 	// Draining lets net/http reuse the connection. It goes through the
@@ -928,33 +972,56 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 	case *[]byte:
 		b, err := io.ReadAll(body)
 		if err != nil {
-			return fmt.Errorf("read response body: %w", redactError(err, req.URL))
+			return &answerError{"read response body", redactError(err, req.URL)}
 		}
 		*out = b
 		return nil
 	case io.Writer:
 		if _, err := io.Copy(out, body); err != nil {
-			return fmt.Errorf("copy response body: %w", redactError(err, req.URL))
+			return &answerError{"copy response body", redactError(err, req.URL)}
 		}
 		return nil
 	default:
 		// Decode gives io.EOF only when the body has no JSON value at
 		// all; a value cut short is io.ErrUnexpectedEOF. Content-Length:
 		// 0 and an empty chunked body thus end up here alike.
+		const doing = "decode response"
 		var value json.RawMessage
-		if err := json.NewDecoder(body).Decode(&value); err != nil {
+		dec := json.NewDecoder(body)
+		if err := dec.Decode(&value); err != nil {
 			if errors.Is(err, io.EOF) {
-				return fmt.Errorf("decode response: %w", ErrEmptyResponse)
+				return &answerError{doing, ErrEmptyResponse}
 			}
-			return fmt.Errorf("decode response: %w", redactError(err, req.URL))
+
+			return &answerError{doing, redactError(err, req.URL)}
+		}
+		if string(value) == "null" {
+			if _, raw := v.(*json.RawMessage); !raw {
+				return &answerError{doing, errNullAnswer}
+			}
+		}
+		// The value is whole here. What ends the body after it, a broken
+		// connection included, does not take it back.
+		var more json.RawMessage
+		var syntax *json.SyntaxError
+		if err := dec.Decode(&more); err == nil || errors.As(err, &syntax) {
+			return &answerError{doing, errDataAfterJSON}
 		}
 		drain()
 		if err := jsonfield.Unmarshal(value, v); err != nil {
-			return fmt.Errorf("decode response: %w", err)
+			return &answerError{doing, err}
 		}
+
 		return nil
 	}
 }
+
+// errNullAnswer and errDataAfterJSON are answers with an expected status
+// that do not hold the one JSON value the call was made for.
+var (
+	errNullAnswer    = fmt.Errorf("%w: the answer is null", ErrEmptyResponse)
+	errDataAfterJSON = errors.New("data after the JSON value")
+)
 
 // defaultMaxResponseSize is the limit of [WithMaxResponseSize] when the
 // option is not used. It is far above any statement page or PDF the

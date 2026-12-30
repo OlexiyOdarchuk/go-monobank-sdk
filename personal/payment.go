@@ -434,7 +434,7 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	}
 	var out PaymentCreateResponse
 	if err := jsonfield.Unmarshal(answer.body.Bytes(), &out); err != nil {
-		return nil, outcomeUnknown(fmt.Errorf("decode response: %w", err))
+		return nil, outcomeUnknown(fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err))
 	}
 	if strings.TrimSpace(out.PaymentID) == "" {
 		return &out, outcomeUnknown(nofield.Error("the response has no paymentId"))
@@ -588,7 +588,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 	}
 	var out PaymentStatus
 	if err := json.Unmarshal(answer.body.Bytes(), &out); err != nil {
-		return nil, maybeCancelled(fmt.Errorf("decode response: %w", err))
+		return nil, maybeCancelled(fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err))
 	}
 	if err := checkStatus(&out); err != nil {
 		return &out, maybeCancelled(err)

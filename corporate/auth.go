@@ -339,7 +339,7 @@ func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*Access
 		return &out, nil
 	}
 	if err := jsonfield.Unmarshal(body, &out); err != nil {
-		return &AccessStatus{}, fmt.Errorf("%w: %w", ErrAccessStatusUnreadable, err)
+		return &AccessStatus{}, fmt.Errorf("%w: decode response of GET %s (HTTP 200): %w", ErrAccessStatusUnreadable, urlPathAuth, err)
 	}
 
 	return &out, nil

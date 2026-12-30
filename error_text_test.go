@@ -39,44 +39,7 @@ func TestAPIError_ErrorEscapes(t *testing.T) {
 		{"not UTF-8", "a\xff\nb", "a\ufffd" + `\nb`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, errorTextPrefix+tc.want, errorWith(tc.sent, []byte("{}")).Error(), "description")
-			assert.Equal(t, errorTextPrefix+tc.want, errorWith("", []byte(tc.sent)).Error(), "body")
-		})
-	}
-}
-
-// A JSON body is shown with its own escapes, so their backslashes double.
-func TestAPIError_ErrorOfAJSONBody(t *testing.T) {
-	assert.Equal(t, errorTextPrefix+`{"errCode":"A","errText":"a\\nb"}`,
-		errorWith("", []byte(`{"errCode":"A","errText":"a\nb"}`)).Error())
-	assert.Equal(t, errorTextPrefix+`{\n\t"errCode": "A"\n}`,
-		errorWith("", []byte("{\n\t\"errCode\": \"A\"\n}")).Error())
-}
-
-func TestAPIError_ErrorCutsTheBody(t *testing.T) {
-	a := func(n int) string { return strings.Repeat("a", n) }
-	for _, tc := range []struct{ name, body, want string }{
-		{"255", a(255), a(255)},
-		{"256", a(256), a(256)},
-		{"257", a(257), a(256) + "…"},
-		{"rune ends at the cut", a(254) + "їb", a(254) + "ї…"},
-		{"two bytes across the cut", a(255) + "їb", a(255) + "…"},
-		{"three bytes, one kept", a(255) + "€b", a(255) + "…"},
-		{"three bytes, two kept", a(254) + "€b", a(254) + "…"},
-		{"four bytes, one kept", a(255) + "🐈b", a(255) + "…"},
-		{"four bytes, three kept", a(253) + "🐈b", a(253) + "…"},
-		{"four bytes, all kept", a(252) + "🐈b", a(252) + "🐈…"},
-		{"rune is the end of the body", a(255) + "ї", a(255) + "…"},
-		{"escape is the last one kept", a(255) + "\nb", a(255) + `\n…`},
-		{"long escape across the cut", a(255) + "\u202eb", a(255) + "…"},
-		{"long escape before the cut", a(253) + "\u202eb", a(253) + `\u{202e}…`},
-		{"only escapes", strings.Repeat("\x00", 300), strings.Repeat(`\u{0}`, 256) + "…"},
-		{"not UTF-8 at the cut", a(255) + "\xff\xffb", a(255) + "\ufffd…"},
-		{"continuation bytes only", strings.Repeat("\x80", 300), strings.Repeat("\ufffd", 256) + "…"},
-		{"unfinished rune before the cut", a(254) + "\xd1ab", a(254) + "\ufffda…"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, errorTextPrefix+tc.want, errorWith("", []byte(tc.body)).Error())
+			assert.Equal(t, errorTextPrefix+tc.want, errorWith(tc.sent, []byte("{}")).Error())
 		})
 	}
 }
@@ -112,7 +75,7 @@ func TestAPIError_escapingThroughClient(t *testing.T) {
 	assert.Equal(t, sent, apiErr.ErrorDescription)
 	assert.Equal(t, "A\nB", apiErr.ErrorCode)
 	assert.Equal(t, body, apiErr.Body)
-	assert.True(t, strings.HasSuffix(err.Error(), `: перший\nдругий\u{202e} \\ третій`), err.Error())
+	assert.True(t, strings.HasSuffix(err.Error(), `: A\nB: перший\nдругий\u{202e} \\ третій`), err.Error())
 }
 
 // fmt and slog print an error through Error, so they show the same text.

@@ -879,6 +879,8 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   `.../mono/personal/client-info`), for a reverse proxy that routes by
   the prefix and removes it. The `corporate` signature covers the path
   without the prefix. For the APIs themselves pass scheme and host only.
+  A URL without a scheme or a host, or with a login, a query, a fragment or a
+  port outside 1–65535, gives `ErrInvalidURL` from the first request.
 - `WithMaxResponseSize(n)` — the largest response body (64 MiB by
   default); a longer one gives `ErrResponseTooLarge`. `APIError.Body`
   keeps the first 64 KiB of an error body. An empty body where JSON is
@@ -914,8 +916,10 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
   parsed `ErrorDescription` and `ErrorCode` (sent by corp-api as `errorCode`,
-  by acquiring and a relay as `errCode`), and the raw body. Implements
-  `errors.Is` against the package sentinels (see below).
+  by acquiring and a relay as `errCode`), `TraceID` and the raw body. Implements
+  `errors.Is` against the package sentinels (see below). Its text has the
+  status, the method, the route template, the code and the description, and
+  neither the body nor the values in the path.
 - `WithRequestHook` / `WithResponseHook` — plug in metrics or tracing
   without replacing the transport. These options overwrite each other —
   to ADD a hook on top of an existing one (e.g. application hook +
@@ -1087,8 +1091,8 @@ separate calls and clients are not coordinated.
 > Under sustained abuse Mono's edge (AWS) may return `403` with an HTML
 > body (not a JSON `errorDescription`) and block the IP for roughly a
 > day — distinct from a token-permission `403`. The `ErrForbidden`
-> sentinel still matches on status, but `APIError.ErrorDescription` is
-> empty and `Body` holds HTML. Don't retry that `403` aggressively.
+> sentinel still matches on status, and `APIError.IsEdgeBlock()` is true.
+> Don't retry that `403` aggressively.
 > (Undocumented officially; described by the
 > [community docs](https://github.com/andrew-demb/monobank-api-community-docs).)
 
@@ -1132,8 +1136,9 @@ waits on it, so eviction never lets a request skip the limit.
 
 ### Structured errors
 
-Personal/corporate/business/acquiring APIs all return errors as
-`{"errorDescription": "..."}`. The SDK parses that into
+The personal, corporate and business APIs return errors as
+`{"errorDescription": "..."}`, acquiring as `{"errCode": "...", "errText": "..."}`.
+The description (`errorDescription`, `errText` or `message`) is in
 `APIError.ErrorDescription`:
 
 ```go
@@ -1158,6 +1163,10 @@ if errors.As(err, &apiErr) {
 }
 ```
 
+`apiErr.IsEdgeBlock()` tells a block of your address at the bank's edge (a 403 with a page)
+from a refusal of the API, and `apiErr.IsVPNBlocked()` a refusal because of a VPN or a proxy.
+Quote `apiErr.TraceID` to the bank's support.
+
 Open Banking returns a list of messages. The code and the text of the first are in
 `ErrorCode` and `ErrorDescription` and in the text of the error; `openbanking.Messages(err)`
 gives them all. When the bank accepted a create (201) and the answer is incomplete, the error
@@ -1174,14 +1183,14 @@ security telemetry can tell "malformed" from "forgery attempt".
 Other useful sentinel errors:
 
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
-- `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
+- `auth.{ErrEmptyToken, ErrInvalidToken}` — an X-Token that is empty, starts or ends with a space, or has a character a header cannot carry is refused before the first request.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
 The SDK refuses empty or blank IDs in the path, the query or the body before sending.

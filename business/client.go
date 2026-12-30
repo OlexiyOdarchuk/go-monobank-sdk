@@ -56,6 +56,7 @@ import (
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -103,12 +104,15 @@ type TokenAuth struct {
 }
 
 // SetAuth adds X-Token and Accept to the request. A nil request is a
-// no-op.
+// no-op. An empty token is [auth.ErrEmptyToken], one that cannot be sent
+// [auth.ErrInvalidToken].
 func (a TokenAuth) SetAuth(r *http.Request) error {
 	if r == nil {
 		return nil
 	}
-	r.Header.Set("X-Token", a.Token)
+	if err := auth.NewPersonal(a.Token).SetAuth(r); err != nil {
+		return err
+	}
 	if r.Header.Get("Accept") == "" {
 		r.Header.Set("Accept", "application/json")
 	}

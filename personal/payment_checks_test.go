@@ -178,10 +178,14 @@ func TestPayment_incompleteStatus(t *testing.T) {
 
 			got, err := c.PaymentStatus(t.Context(), "001")
 			require.ErrorIs(t, err, monobank.ErrEmptyResponse)
-			assert.ErrorContains(t, err, "no "+tc.missing)
 			assert.NotContains(t, err.Error(), cancelled)
-			require.NotNil(t, got)
-			assert.Equal(t, tc.want, *got)
+			if tc.body == "null" {
+				assert.ErrorContains(t, err, "the answer is null")
+			} else {
+				assert.ErrorContains(t, err, "no "+tc.missing)
+				require.NotNil(t, got)
+				assert.Equal(t, tc.want, *got)
+			}
 
 			got, err = c.CancelPayment(t.Context(), "001")
 			require.ErrorIs(t, err, monobank.ErrEmptyResponse)
