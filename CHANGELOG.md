@@ -497,6 +497,18 @@
   логах за `reference`, записуйте його окремим полем:
   `slog.String("reference", inv.Reference)`. JSON не змінився.
 
+- **Увага: `installment.DailyReport` і `openbanking` відхиляють значення, які не можуть бути
+  правильними (#497).** Запит не надсилається, помилка не повторює значення; раніше такі запити
+  йшли до банку.
+  - `installment.DailyReport`: дата із самих пробільних символів дає `ErrEmptyDate`, як і порожня,
+    а та, що не є справжньою датою у формі `YYYY-MM-DD` (`2024-1-15`, `2024-02-30`, дата з часом
+    чи з пробілами навколо), — нову `installment.ErrInvalidDate`. Беріть
+    `t.Format(time.DateOnly)`.
+  - `openbanking`: id згоди, рахунку, платежу й авторизації із самих пробільних символів дає
+    `ErrEmptyID`, як і порожній. Передавайте id таким, як його повернув банк.
+
+  Нове експортоване ім'я: `installment.ErrInvalidDate`. Інтерфейси `API` не змінено.
+
 - **Увага: `Error()` помилок банку екранує невидимі й керівні символи (#472).** Стосується
   `monobank.APIError`, `acquiring.APIError` і `jar.APIError`: текст помилки лишається в одному
   рядку й читабельним у логах. Перенесення рядка, повернення каретки й табуляція пишуться як
@@ -1897,6 +1909,16 @@
   повертає наявну `business.ErrEmptyRegistryReference`, запит не надсилається; ця перевірка
   остання, після ключа, розміру пакета й сум. Код і тестові заглушки, що покладалися на
   відповідь `{}` або на пакет без `RegistryReference`, тепер отримають помилку. Нових експортованих імен немає.
+- **`business`, `installment`: значення з самих пробільних символів у відповіді тепер вважається
+  відсутнім (#420).** `{"id":"  "}` чи `{"state":" "}` дає ту саму помилку, що й відповідь
+  без цього поля: `monobank.ErrEmptyResponse` для `id`, `state` і `status` у викликах
+  `business` (`PreparePayment`, `PaymentState`, `PaymentStateByReference`,
+  `CreateSalaryRegistry`, `SalaryRegistryStatus`, `SubmitSalaryRegistryBatch`) і
+  `installment.ErrIncompleteResponse` для `order_id` (`CreateOrder`, `DailyReport`), `id`
+  (`CreateQRCartWithResponse`), `state` (`OrderState`, `ConfirmOrder`, `RejectOrder`) і
+  для `OrderData` та `OrderInfo`, якщо інших полів заявки немає. Раніше таке значення
+  поверталося як справжнє. Значення з пробілами навколо тексту повертається без змін. Нових
+  експортованих імен немає.
 - **`acquiring.AsAPIError` і `openbanking.Messages`: текст помилки не губиться, коли поле
   коду в тілі не рядок (#388).** В `acquiring` число в `errCode` потрапляє в `Code` як текст,
   яким його записано (`1001` дає `"1001"`, тож `acquiring.Code` повертає

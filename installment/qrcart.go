@@ -45,7 +45,7 @@ type QRCartIdentifierResponse struct {
 // An [*APIError] with a 4xx status means the bank refused this
 // request. After any other error from the request the outcome is
 // unknown, and the cart may be attached to the QR code. That includes
-// a timeout, [ErrIncompleteResponse] (a 201 without an id is one) and
+// a timeout, [ErrIncompleteResponse] (a 201 with a missing or blank id) and
 // an *APIError with a 5xx status, which a gateway can return after the
 // bank has done the work. Do not repeat the call: if the cart exists,
 // the repeat gets 409, and there is no request that looks its id up.
@@ -81,7 +81,7 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 	if err := c.doJSON(ctx, "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
-	if out.ID == "" {
+	if isBlank(out.ID) {
 		return nil, fmt.Errorf("%w: no id", ErrIncompleteResponse)
 	}
 

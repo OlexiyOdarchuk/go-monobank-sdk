@@ -188,6 +188,18 @@ func checkReturn(in *ReturnRequest) error {
 	return nil
 }
 
+// checkReportDate drops the error of time.Parse, which quotes the value.
+func checkReportDate(date string) error {
+	if isBlank(date) {
+		return ErrEmptyDate
+	}
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return ErrInvalidDate
+	}
+
+	return nil
+}
+
 // checkLetter holds the limits of the three guarantee letter calls in the
 // order that the godoc of [Client.GuaranteeLetterPDF] promises, the one of
 // monobank-rs.
