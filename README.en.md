@@ -532,13 +532,21 @@ if err != nil { return err }
 // → hand inv.PageURL (web) or inv.AppURL (monobank app) to the customer; track
 //   status via webhook or InvoiceStatus. Redirect is an unreliable payment
 //   signal — treat webHookUrl as the source of truth.
+```
 
+```go
 // Verify acquiring webhook (ECDSA-SHA256, ASN.1 DER).
 // /api/merchant/pubkey returns base64(PEM(SPKI)).
 keyResp, err := cli.PubKey(ctx)
-if err != nil { return err }
+if err != nil {
+    http.Error(w, "key unavailable", 500)
+    return
+}
 pub, err := keyResp.Public() // or acquiring.ParsePubKey([]byte(keyResp.Key))
-if err != nil { return err }
+if err != nil {
+    http.Error(w, "bad key", 500)
+    return
+}
 if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil {
     http.Error(w, "bad signature", 400)
     return
@@ -549,7 +557,10 @@ if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil
 // repeats the body byte for byte), and order states by modifiedDate.
 // acquiring.DedupKey(event) is for code that has only the parsed state.
 event, err := acquiring.ParseWebhook(body)
-if err != nil { return err }
+if err != nil {
+    http.Error(w, "bad body", 400)
+    return
+}
 sum := sha256.Sum256(body) // crypto/sha256, encoding/hex
 dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // VerifyWebhookFresh adds an age check on modifiedDate; better leave it

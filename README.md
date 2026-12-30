@@ -524,13 +524,21 @@ if err != nil { return err }
 // → клієнту віддаєте inv.PageURL (веб) або inv.AppURL (застосунок monobank);
 //   статус — через webhook або InvoiceStatus. Редірект — ненадійний індикатор
 //   оплати; істину беріть з webHookUrl.
+```
 
+```go
 // Верифікація acquiring webhook (ECDSA-SHA256, ASN.1 DER).
 // Поле `key` із /api/merchant/pubkey — це base64(PEM(SPKI)).
 keyResp, err := cli.PubKey(ctx)
-if err != nil { return err }
+if err != nil {
+    http.Error(w, "key unavailable", 500)
+    return
+}
 pub, err := keyResp.Public() // або acquiring.ParsePubKey([]byte(keyResp.Key))
-if err != nil { return err }
+if err != nil {
+    http.Error(w, "bad key", 500)
+    return
+}
 if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil {
     http.Error(w, "bad signature", 400)
     return
@@ -541,7 +549,10 @@ if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil
 // байт), а стани впорядковуйте за modifiedDate. acquiring.DedupKey(event) —
 // для коду, що має лише розібраний стан.
 event, err := acquiring.ParseWebhook(body)
-if err != nil { return err }
+if err != nil {
+    http.Error(w, "bad body", 400)
+    return
+}
 sum := sha256.Sum256(body) // crypto/sha256, encoding/hex
 dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // VerifyWebhookFresh додає перевірку віку modifiedDate; краще її не
