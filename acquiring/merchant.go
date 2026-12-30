@@ -110,6 +110,9 @@ var ErrInvalidPeriod = errors.New("acquiring: invalid statement period")
 // was paid. No status shows a refund: refunds are only in the row's
 // CancelList, so check it before you ship. A missing row proves nothing.
 //
+// To look for a payment whose response was lost, see "Unknown outcomes" in
+// the package documentation.
+//
 // The endpoint is not paginated: a very large range may need a higher
 // [monobank.WithMaxResponseSize] than the default 64 MiB and a longer
 // timeout than the default 60 s, through [monobank.WithHTTPClient].
