@@ -277,6 +277,18 @@ func main() {
 }
 ```
 
+This short program stops at once on SIGTERM. In production let the events in
+progress finish, as [`examples/webhook`](examples/webhook) does:
+
+- on SIGTERM call `http.Server.Shutdown` with a timeout longer than
+  `EventTimeout` (30 s by default); with a relay call `Relay.Shutdown` with a
+  timeout of its own before it;
+- after the first signal call the `stop` of `signal.NotifyContext`, so that a
+  second signal ends the process at once;
+- set the container's grace period longer than the sum of both timeouts. The
+  defaults are too short: Docker gives 10 s (`docker stop --timeout`,
+  `stop_grace_period`), Kubernetes 30 s (`terminationGracePeriodSeconds`).
+
 Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
 To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an empty URL.
 
@@ -505,9 +517,34 @@ and `ReadTimeout` on the `http.Server`.
 Tokens are not stored but computed from `TokenSecret` and the current minute,
 so an issued token is accepted after a restart and by other instances with the
 same secret. Keep the clocks of the instances synchronised. To replace the
-secret, add the new pair to `Credentials` beside the old one in every instance,
-call `SaveWebhook` with the new one and remove the old one 12 minutes later or
-more. If you have your own token endpoint, give `Tokens` a function that
+secret:
+
+1. Add the new pair to `Credentials` beside the old one in every instance. If
+   the signing secret changes too, add the new one to `SigningSecrets` beside
+   the old one.
+2. Wait until no delivery waits for a repeat: for 30 minutes after that rollout
+   no instance was down, and every delivery was answered within 15 s and not
+   with a 3xx, 408, 429 or 5xx. Then call `SaveWebhook` with the new values. If
+   the signing secret stays, pass the current one.
+3. If `SaveWebhook` returned an error, keep the old values and call it again:
+   the old settings may still be in force. After it succeeds, wait at least 30
+   minutes more, then remove the old pair and the old signing secret from every
+   instance.
+4. Compare the statement with the payments received since before the change: an
+   event the bank gave up on is only there.
+
+Keeping the old pair does not extend a token that was already issued: it is
+refused after at most 12 minutes, and a repeat answered 401 does not come again.
+The old pair stays because the bank may still ask for a token with it.
+
+The 30 minutes are a margin, not a number from the bank: five attempts (bank
+support) 4–5 minutes apart take 16–20 minutes, and the specification guarantees
+neither number. The docs do not say whether a repeat carries a new token, so
+step 2 matters. For a leaked secret do not wait in either step: call
+`SaveWebhook` as soon as every instance has the new values, remove the old ones
+as soon as it succeeds, and rely on the statement.
+
+If you have your own token endpoint, give `Tokens` a function that
 returns every token it issued that has not expired; it runs for every delivery.
 
 The amount: in the statement `amount` is an integer in kopiykas with a sign,
@@ -542,7 +579,9 @@ so the bank repeats the delivery. For tests without the bank,
 `monobanktest.NewBusinessWebhookSigner` signs a request the way the bank does,
 and `monobanktest.BusinessTokenRequest` builds a request to the token
 endpoint. A runnable program is
-[`examples/business-webhook`](examples/business-webhook).
+[`examples/business-webhook`](examples/business-webhook); it also shows how to
+stop the server on SIGTERM. Set the container's grace period longer than its
+40 s: the defaults of Docker (10 s) and Kubernetes (30 s) are too short.
 
 ## Quick start: Acquiring
 
@@ -1220,6 +1259,9 @@ h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onE
 if err != nil { return err }
 // When stopping, before http.Server.Shutdown:
 if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
+// Then srv.Shutdown with a timeout of its own. The container's grace period
+// has to be longer than the sum of both; the defaults of Docker (10 s) and
+// Kubernetes (30 s) are too short.
 ```
 
 - A target gets the bank's request unchanged: the body byte for byte,

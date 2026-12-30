@@ -149,10 +149,13 @@ type Options struct {
 	//
 	// The handler answers after OnEvent returns. http.Server.Shutdown
 	// waits for it, so give Shutdown's context more than EventTimeout to
-	// let deliveries finish; a server WriteTimeout or the bank hanging up
-	// only means the answer does not arrive. A delivery still waiting
-	// for a concurrent duplicate (see Dedup) waits on its own request and
-	// gets 503 when that ends.
+	// let deliveries finish, and a container a grace period longer than
+	// that. The defaults are too short: Docker gives 10 s (docker stop
+	// --timeout, stop_grace_period), Kubernetes 30 s
+	// (terminationGracePeriodSeconds). A server WriteTimeout or the bank
+	// hanging up only means the answer does not arrive. A delivery still
+	// waiting for a concurrent duplicate (see Dedup) waits on its own
+	// request and gets 503 when that ends.
 	EventTimeout time.Duration
 
 	// OnUnknownType is optional. It is invoked for payloads that

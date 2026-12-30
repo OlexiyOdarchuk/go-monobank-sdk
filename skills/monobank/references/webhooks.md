@@ -142,15 +142,37 @@ relay key instead: `GET /relay/v1/events/next?after=<cursor>&wait=<0..25>`, the 
 Business (corp-api) payment webhooks need two addresses. `business.NewTokenHandler` serves
 the token endpoint: it checks the login and the token secret the bank sends and issues an
 access token for 10 minutes. `business.NewWebhookHandler` receives the events; set its
-`Tokens` to `business.TokenHandler.Tokens` of the first handler. The tokens are computed from
-the token secret and not stored, so instances with the same secret accept each other's
+`Tokens` to `business.TokenHandler.Tokens` of the first handler. The tokens are computed
+from the token secret and not stored, so instances with the same secret accept each other's
 tokens, also after a restart. The token secret has to be at least 32 bytes long. The bank
 calls the token endpoint while `business.Client.SaveWebhook` runs, so the order is: serve
-both handlers, then call `business.Client.SaveWebhook` with the same login and secrets. To
-replace the token secret, list the new and the old pair in `Credentials`, call
-`business.Client.SaveWebhook`, and remove the old pair 12 minutes later or more. An
-application with its own token endpoint returns from `Tokens` every access token it issued
-that has not expired.
+both handlers, then call `business.Client.SaveWebhook` with the same login and secrets.
+
+To replace the token secret, first list the new pair beside the old one in `Credentials` of
+every instance. If the signing secret changes too, list the new one beside the old one in
+`SigningSecrets`. Wait until no delivery waits for a repeat: for 30 minutes after that
+rollout no instance was down, and every delivery was answered within 15 s and not with a
+3xx, 408, 429 or 5xx. Then call `business.Client.SaveWebhook` with the new values, and with
+the current signing secret if it stays. On an error keep the old values and call it again; wait until SaveWebhook succeeds.
+Wait at least 30 minutes more, then remove the old pair and the old signing secret. Last,
+compare the statement with the payments received since before the change. The old pair does
+not extend an issued token, which is refused after at most 12 minutes, and a repeat answered
+401 does not come again; the bank may still ask for a token with the old pair. The 30
+minutes are a margin: five attempts 4 to 5 minutes apart take 16 to 20 minutes, and the spec
+guarantees neither number. The docs do not say whether a repeat carries a new token. For a
+leaked secret skip both waits: call `business.Client.SaveWebhook` as soon as every instance
+has the new values, remove the old ones as soon as it succeeds, and rely on the statement.
+
+An application with its own token endpoint returns from `Tokens` every access token it
+issued that has not expired.
+
+Stop a server that receives webhooks on SIGTERM with the HTTP server's `Shutdown` and a
+timeout longer than `EventTimeout` (30 s by default). With a relay call its `Shutdown`
+first, with a timeout of its own. After the first signal call the `stop` function that
+signal.NotifyContext returned, so that a second one ends the process at once. The
+container's grace period has to be longer than the sum of both timeouts. The defaults are
+too short: Docker gives 10 s (`docker stop --timeout`, `stop_grace_period`), Kubernetes 30 s
+(`terminationGracePeriodSeconds`).
 
 In the statement `amount` is an integer in kopiykas with a sign. In the webhook it is a
 decimal in hryvnias, and the event's `Type` tells the direction: convert with
