@@ -419,8 +419,9 @@ While `page.NextCursor != nil`, fetch the next page with
 `cli.Grants(ctx, 0, *page.NextCursor)`. The bank allows 10 requests per minute per key.
 Every HTTP request counts, the SDK's automatic retries included. To read all pages use
 `for grant, err := range cli.GrantsIter(ctx)`, which waits as needed to keep to the limit.
-A grant whose `ExpiresAt` is not `nil` but `IsZero()` has a date that could not be read;
-`ExpiresAtText` holds its text.
+Only a `nil` `ExpiresAt` means no expiry. One that is not `nil` but `IsZero()` means that the
+end is not known: `ExpiresAtText` holds the text that could not be read, or is empty when the
+bank did not send the field.
 `ErrGrantsUnreadable` says that a row was left out; the other grants are read.
 Save the full `RequestID` during authorization. The mask in the list cannot be
 used with `RevokeGrant`.
