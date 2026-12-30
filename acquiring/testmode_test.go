@@ -420,12 +420,12 @@ func TestTestModeInFmt(t *testing.T) {
 	}
 	assert.Contains(t, fmt.Sprintf("%+v", test), "mode:test")
 	assert.Contains(t, fmt.Sprintf("%+v", *test), "mode:test")
-	assert.Contains(t, fmt.Sprintf("%#v", test), `mode:"test"`)
+	assert.Contains(t, fmt.Sprintf("%#v", test), "mode:test")
 	assert.Contains(t, fmt.Sprintf("%+v", production), "mode:production")
 
 	var buf bytes.Buffer
 	slog.New(slog.NewTextHandler(&buf, noTime)).Info("x", "client", test)
-	assert.Contains(t, buf.String(), "mode:test")
+	assert.Contains(t, buf.String(), "client.mode=test")
 	assert.NotContains(t, buf.String(), testModeToken)
 }
 
