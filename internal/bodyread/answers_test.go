@@ -103,28 +103,36 @@ func TestEveryReceiverAnswersOtherMethods(t *testing.T) {
 	}
 }
 
-// An answer given before the body is read closes the connection.
+// An answer given before the body is read closes the connection. The server
+// ends each one only when its limit is over, so the test waits for all of
+// them together.
 func TestEveryReceiverAnswersBeforeAnUnreadBody(t *testing.T) {
 	const limit = 1500 * time.Millisecond
+	type waiting struct {
+		*raw
+		name  string
+		start time.Time
+	}
+	var conns []waiting
 	for _, e := range receivers(t, limit) {
 		for _, method := range []string{"GET", "HEAD", "PUT"} {
 			for _, framing := range []string{"Content-Length: 100\r\n", "Transfer-Encoding: chunked\r\n"} {
-				t.Run(e.name+" "+method+" "+framing[:8], func(t *testing.T) {
-					t.Parallel()
-					c := dial(t, e.handler)
-					start := time.Now()
-					c.ask(method, &e, nil, framing, "1")
-					resp := c.answer(method)
-					status, _ := want(e.name, method)
-					assert.Equal(t, status, resp.StatusCode)
-					assert.True(t, resp.Close, "Connection: close")
-					assert.Less(t, time.Since(start), limit)
-					_, err := c.r.ReadByte()
-					require.ErrorIs(t, err, io.EOF)
-					assert.Less(t, time.Since(start), 3*limit, "the connection ends")
-				})
+				c := waiting{dial(t, e.handler), e.name + " " + method + " " + framing[:8], time.Now()}
+				c.ask(method, &e, nil, framing, "1")
+				resp := c.answer(method)
+				status, _ := want(e.name, method)
+				assert.Equal(t, status, resp.StatusCode, c.name)
+				assert.True(t, resp.Close, "Connection: close, "+c.name)
+				assert.Less(t, time.Since(c.start), limit, c.name)
+				conns = append(conns, c)
 			}
 		}
+	}
+	require.Len(t, conns, 42)
+	for _, c := range conns {
+		_, err := c.r.ReadByte()
+		require.ErrorIs(t, err, io.EOF, c.name)
+		assert.Less(t, time.Since(c.start), 3*limit, "the connection ends, "+c.name)
 	}
 }
 
