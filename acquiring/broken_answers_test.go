@@ -32,6 +32,25 @@ func breakingOff(t *testing.T, body string) *acquiring.Client {
 	return acquiring.New("tok", monobank.WithBaseURL(srv.URL))
 }
 
+// bothProtocols returns clients of a server with handler over HTTP/1.1 and
+// over HTTP/2.
+func bothProtocols(t *testing.T, handler http.HandlerFunc) map[string]*acquiring.Client {
+	t.Helper()
+	out := map[string]*acquiring.Client{}
+	for proto, major := range map[string]int{"HTTP/1.1": 1, "HTTP/2": 2} {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, major, r.ProtoMajor)
+			handler(w, r)
+		}))
+		srv.EnableHTTP2 = major == 2
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		out[proto] = acquiring.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPDoer(srv.Client()))
+	}
+
+	return out
+}
+
 func paymentDirect(ctx context.Context, c *acquiring.Client) (*acquiring.PaymentDirectResponse, error) {
 	return c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 1, InitiationKind: acquiring.InitMerchant})
 }
@@ -87,6 +106,18 @@ func TestWriteAnswers_cutOffKeepTheID(t *testing.T) {
 	out, err := paymentDirect(t.Context(), breakingOff(t, `{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980}`))
 	require.NoError(t, err)
 	assert.Equal(t, acquiring.StatusSuccess, out.Status)
+
+	for _, body := range []string{`{"invoiceId":"p2_x"`, `{"invoiceId":"p2_x",`} {
+		out, err = paymentDirect(t.Context(), breakingOff(t, body))
+		require.ErrorContains(t, err, "p2_x", "the closing quote says that the id is whole")
+		require.NotNil(t, out)
+		assert.Equal(t, "p2_x", out.InvoiceID)
+	}
+	pos, err := breakingOff(t, `{"tranId":"555","status":"pro`).POSTransactionCancelWithResponse(t.Context(),
+		&acquiring.POSTransactionCancelRequest{RRN: "601891", Amount: 5})
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.ErrorContains(t, err, "601891")
+	assert.Equal(t, &acquiring.POSTransactionCancelResponse{TranID: "555"}, pos)
 
 	// Half an id is not an id.
 	for _, body := range []string{`{"invoiceId":"p2_`, `{"invoiceId":123`} {
@@ -173,13 +204,56 @@ func TestWritesWithoutAnAnswer(t *testing.T) {
 				`{"errCode":{}}`, `{"status":`,
 			} {
 				require.NoError(t, tc.call(t.Context(), answering(body)), body)
-				require.NoError(t, tc.call(t.Context(), breakingOff(t, body)), "broken off: %s", body)
+			}
+			for _, body := range []string{`{}`, `null`, `[]`, `"ok"`, `{"status":"ok"} `, `{"errCode":""}`} {
+				require.NoError(t, tc.call(t.Context(), breakingOff(t, body)), "a whole value came: %s", body)
+			}
+			// What was cut off may have been an errCode.
+			for _, body := range []string{
+				``, ` \n`, `{`, `<html>`, `{"status":`, `{"status":"ok"`, `{"errCode":59`, `{"errCode":"INTERNAL_ER`, `{"errCode":"INTERNAL_ERROR"`,
+			} {
+				err := tc.call(t.Context(), breakingOff(t, body))
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF, body)
+				require.ErrorContains(t, err, mayHaveBeenDone, body)
+				assert.Contains(t, err.Error(), tc.id)
+				assert.NotContains(t, err.Error(), "card-token-y")
+				assert.Equal(t, strings.HasSuffix(body, `ERROR"`), strings.Contains(err.Error(), "INTERNAL_ERROR"), "%s: %v", body, err)
+				assert.NotContains(t, err.Error(), "errCode 59")
+			}
+			for name, answer := range map[string]http.HandlerFunc{
+				"no body":            func(http.ResponseWriter, *http.Request) {},
+				"content length 0":   func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Content-Length", "0") },
+				"finished empty one": func(w http.ResponseWriter, _ *http.Request) { _ = http.NewResponseController(w).Flush() },
+				"204":                func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
+			} {
+				for proto, c := range bothProtocols(t, answer) {
+					require.NoError(t, tc.call(t.Context(), c), "%s, %s", name, proto)
+				}
+			}
+			for name, answer := range map[string]http.HandlerFunc{
+				"content length": func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Length", "42")
+					_ = http.NewResponseController(w).Flush()
+					panic(http.ErrAbortHandler)
+				},
+				"no length": func(w http.ResponseWriter, _ *http.Request) {
+					_ = http.NewResponseController(w).Flush()
+					panic(http.ErrAbortHandler)
+				},
+			} {
+				for proto, c := range bothProtocols(t, answer) {
+					err := tc.call(t.Context(), c)
+					require.ErrorContains(t, err, mayHaveBeenDone, "%s, %s", name, proto)
+					assert.Contains(t, err.Error(), tc.id)
+				}
 			}
 			tooLong := acquiring.New("tok", monobank.WithMaxResponseSize(1), monobank.WithHTTPDoer(doerFunc(
 				func(*http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"a":1}`))}, nil
 				})))
-			require.NoError(t, tc.call(t.Context(), tooLong))
+			err := tc.call(t.Context(), tooLong)
+			require.ErrorIs(t, err, monobank.ErrResponseTooLarge)
+			require.ErrorContains(t, err, mayHaveBeenDone)
 
 			const refusal = `{"errCode":"INTERNAL_ERROR","errText":"x"}`
 			for form, c := range map[string]*acquiring.Client{

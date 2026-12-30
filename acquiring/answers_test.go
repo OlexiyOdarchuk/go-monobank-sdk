@@ -710,6 +710,66 @@ func TestSubscriptionsAll_emptyPageBeforeTheLast(t *testing.T) {
 	}
 }
 
+// A count of pages that is wrong must not keep the walk going.
+func TestSubscriptionsAll_emptyPagesInARow(t *testing.T) {
+	const (
+		row   = `{"subscriptionId":"s","status":"success","amount":2,"ccy":980}`
+		empty = `{"payments":[],"list":[],"pagination":{"totalPages":100}}`
+		full  = `{"payments":[` + row + `],"list":[` + row + `],"pagination":{"totalPages":100}}`
+		last  = `{"payments":[],"list":[],"pagination":{"totalPages":3}}`
+	)
+	from := time.Unix(statementFrom, 0)
+	for name, tc := range map[string]struct {
+		bodies []string
+		want   [2]int // rows and errors
+	}{
+		"three":                     {[]string{full, empty, empty, empty}, [2]int{1, 1}},
+		"a page with a row between": {[]string{empty, empty, full, empty, empty, empty}, [2]int{1, 1}},
+		"the third is the last":     {[]string{last, last, last}, [2]int{0, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got [2]int
+			count := func(err error) {
+				if err == nil {
+					got[0]++
+
+					return
+				}
+				require.ErrorContains(t, err, "empty pages")
+				require.ErrorIs(t, err, monobank.ErrEmptyResponse)
+				got[1]++
+			}
+			cli, asked := countedPages(t, tc.bodies...)
+			for _, err := range cli.SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: from}) {
+				count(err)
+			}
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, len(tc.bodies), *asked)
+
+			got = [2]int{}
+			cli, asked = countedPages(t, tc.bodies...)
+			for _, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: from}) {
+				count(err)
+			}
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, len(tc.bodies), *asked)
+		})
+	}
+}
+
+// A page of rows that cannot be read is not an empty one.
+func TestSubscriptionsAll_badPagesInARow(t *testing.T) {
+	bad := `{"list":[{}],"pagination":{"totalPages":5}}`
+	cli, asked := countedPages(t, bad, bad, bad, bad, bad)
+	errs := 0
+	for _, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}) {
+		require.ErrorContains(t, err, "list[0]")
+		errs++
+	}
+	assert.Equal(t, 5, errs)
+	assert.Equal(t, 5, *asked)
+}
+
 func TestWallet_badRowKeepsTheOthers(t *testing.T) {
 	const good = `{"cardToken":"tok-good","maskedPan":"424242******4242"}`
 	for _, row := range []string{

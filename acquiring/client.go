@@ -118,8 +118,10 @@
 //     [monobank.WithMaxResponseSize], unless a whole JSON value came before
 //     that.
 //   - A write whose 200 has no body in the docs, such as
-//     [Client.RemoveInvoice], needs nothing. Only an errCode in the body is
-//     an error, with the same text and sentinel.
+//     [Client.RemoveInvoice], needs nothing, and an empty body or a 204 is a
+//     success. An errCode in the body is an error with the same text and
+//     sentinel. So is a body that broke off, even before its first byte,
+//     since it could have held one; that error matches the cause.
 //   - A row with money needs its ID, status, amount and currency, as far as
 //     the docs require them there. [Client.Statement],
 //     [Client.SubscriptionList], [Client.SubscriptionPayments],

@@ -251,6 +251,31 @@ func TestBasket_freeLineHasATotal(t *testing.T) {
 	assert.Zero(t, items[1].Total)
 }
 
+// A total that the caller set is not replaced by the 0 of a free line.
+func TestBasket_ownTotalIsKept(t *testing.T) {
+	cli, body := captureBody(t, "/api/merchant/invoice/create", anyAnswer)
+	_, err := cli.CreateInvoice(t.Context(), &acquiring.CreateInvoiceRequest{Amount: 100, MerchantPaymInfo: &acquiring.MerchantPaymInfo{
+		Reference: "r", BasketOrder: []acquiring.BasketItem{
+			{Name: "own", Code: "c1", Qty: 1, Sum: 0, Total: 7},
+			{Name: "free", Code: "c2", Qty: 1, Sum: 0},
+		},
+	}})
+	require.NoError(t, err)
+	var got struct {
+		Info struct {
+			Basket []struct {
+				Total *int64 `json:"total"`
+			} `json:"basketOrder"`
+		} `json:"merchantPaymInfo"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(*body), &got))
+	require.Len(t, got.Info.Basket, 2)
+	require.NotNil(t, got.Info.Basket[0].Total)
+	assert.Equal(t, int64(7), *got.Info.Basket[0].Total)
+	require.NotNil(t, got.Info.Basket[1].Total)
+	assert.Zero(t, *got.Info.Basket[1].Total)
+}
+
 // A request without a free line goes out byte for byte as encoding/json
 // writes the exported type.
 func TestBasket_otherRequestsUnchanged(t *testing.T) {

@@ -81,9 +81,9 @@ type eventData struct {
 var testEnv = undoc.Env{Version: "v2.4.0", OS: "linux", Arch: "amd64", GoVersion: "go1.26.2", Date: "2026-12-18"}
 
 var (
-	whereClientInfo = undoc.Endpoint("GET", "/personal/client-info")
-	whereStatement  = undoc.Endpoint("GET", "/personal/statement/{account}/{from}/{to}")
-	whereInvoice    = undoc.Endpoint("POST", "/api/merchant/invoice/create")
+	whereClientInfo = undoc.WhereOf("GET", "/personal/client-info")
+	whereStatement  = undoc.WhereOf("GET", "/personal/statement/{account}/{from}/{to}")
+	whereInvoice    = undoc.WhereOf("POST", "/api/merchant/invoice/create")
 	allowed         = undoc.NewWhereSet(whereClientInfo.String(), whereStatement.String(), whereInvoice.String(),
 		"webhook:statement", "webhook:acquiring", "webhook:installment", "webhook:business")
 )
