@@ -53,6 +53,10 @@ type APIOptions struct {
 	// IngressURL is where the bank posts events to this relay: the URL
 	// of the webhook.Handler the relay is set on. Required. The relay
 	// refuses it as a target.
+	//
+	// [New] refuses one that may be read as another address: with an
+	// invisible or full-width character, a dot that is not ASCII or a % in
+	// the host, or with a path segment "." or "..".
 	IngressURL string
 
 	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
