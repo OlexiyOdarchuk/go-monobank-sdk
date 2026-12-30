@@ -95,7 +95,8 @@ func callByName(t *testing.T, call string, status int, body string) error {
 		_, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{RegistryID: testRegistryID, INN: "1234567890"})
 		return err
 	case "CreateSalaryRegistry":
-		_, err := c.CreateSalaryRegistry(ctx, testSalaryKey, &CreateSalaryRegistryRequest{})
+		in := validRegistry()
+		_, err := c.CreateSalaryRegistry(ctx, testSalaryKey, &in)
 		return err
 	}
 	t.Fatalf("unknown call %q", call)

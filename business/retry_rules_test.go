@@ -55,7 +55,7 @@ func TestIdempotencyKeyCallsAreRetried(t *testing.T) {
 		"PreparePayment": func(c *Client) error {
 			_, err := c.PreparePayment(ctx, testSalaryKey, &PaymentRequest{
 				SenderIBAN: "UA-from", Receiver: PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
-				Destination: "test payment", Amount: 100, Currency: "UAH",
+				Destination: "test payment", Amount: 100, Currency: "980",
 			})
 
 			return err
