@@ -149,7 +149,9 @@
 //     for monobank-rs compatibility. An event without an id, or one the
 //     SDK could not parse, is keyed by "relay|sha256:<hex of the body>".
 //     The record is kept in memory (the last 10 000), and in
-//     [Options.Record] when set.
+//     [Options.Record] when set. An event that nobody needs any more when it
+//     is to be queued, because the targets or keys changed meanwhile, is not
+//     recorded.
 //   - A handler with a relay ignores events older than
 //     [webhook.Options.MaxEventAge] (24 h unless set): answered 200, not
 //     processed, not relayed. So someone who captured a signed event
@@ -317,8 +319,9 @@
 //
 //   - With one slot, a new URL takes the place of the old one, as at the
 //     bank; the old one gets the events until the change is saved, and
-//     what it still has queued then is dropped. With more, it takes a free
-//     slot.
+//     what it still has queued then is dropped. An event that comes
+//     meanwhile is queued for exactly one of the two. With more, it takes a
+//     free slot.
 //   - The same URL again without a filter keeps the filter it has, so a
 //     program that sets its webhook at each start does not widen it.
 //   - An empty URL empties the credential's slots.
@@ -368,7 +371,9 @@
 // matching events still enter the queues, under the usual limits, but no
 // new send starts; a delivery taken for a send that did not start goes back
 // to its place in the queue. Once the change is saved, alone or together
-// with another, the queues are dropped. If it cannot be saved, also because
+// with another, the queues are dropped, with one report to
+// [Options.OnError] for each that had events: the target's id and their
+// number. If it cannot be saved, also because
 // Shutdown was called, the target stays, a revoked key works again, and the
 // deliveries go on. See [Relay.RevokeKey].
 //

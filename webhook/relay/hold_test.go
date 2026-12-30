@@ -526,6 +526,7 @@ func TestShutdownWhileHeld(t *testing.T) {
 				r, _, id, w := heldKeyTarget(t, 1)
 				var log errs
 				r.onError = log.add
+				target := r.Targets()[0].ID
 				sends := countDeliveries(r)
 				revoked := make(chan error, 1)
 				go func() { revoked <- r.RevokeKey(context.Background(), id) }()
@@ -544,7 +545,7 @@ func TestShutdownWhileHeld(t *testing.T) {
 				require.ErrorIs(t, <-revoked, result)
 				require.ErrorIs(t, <-stopped, context.DeadlineExceeded)
 				assert.Zero(t, sends.Load())
-				want := ""
+				want := "relay: events dropped from the queue of target " + target + ": 1 (the key was revoked or expired)\n"
 				if result != nil {
 					want = "relay: 1 deliveries to tickets.example not sent before Shutdown ended were dropped\n"
 				}

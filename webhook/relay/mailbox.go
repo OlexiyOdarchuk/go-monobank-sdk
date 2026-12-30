@@ -220,6 +220,14 @@ func losses(n map[string]int, why string) []mailLoss {
 	return out
 }
 
+// dropIdle is tidy without m.mu held.
+func (m *mailboxes) dropIdle(now time.Time) []mailLoss {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.tidy(now)
+}
+
 // tidy removes the mailboxes without a pull for mailboxIdle. m.mu is held.
 func (m *mailboxes) tidy(now time.Time) []mailLoss {
 	var lost []mailLoss

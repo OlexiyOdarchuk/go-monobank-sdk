@@ -695,7 +695,14 @@ monobank support (December 2026) said a transaction id is unique across the clie
 accounts, so the id alone identifies a transaction, and the account stays in the key
 for monobank-rs compatibility; the body's SHA-256 for an event without an id; in memory
 and optionally in a `ContextDeduper`), serialized per key with `internal/keylock`, and
-queues the event. A repeat of an event already queued, such as the bank's redelivery after a failed
+queues the event. The targets are chosen twice. The first choice only ends `Forward` early
+when nobody needs the event. The final one, in `enqueueAll`, is made under the hold of
+`api.mu` under which the event is queued, with no wait between, so a change of the targets
+comes before both or after both: while another URL takes a slot, the event is queued for
+exactly one of the two. `Match` is the caller's function and is never called under a lock:
+its answers are kept from the first choice, and a target that a changed filter brings in
+later is asked with the locks released, before the choice is made again. If nobody needs the
+event by then, it is not recorded, so a later delivery of it can still be relayed. A repeat of an event already queued, such as the bank's redelivery after a failed
 `OnEvent`, is not queued again.
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
@@ -778,7 +785,8 @@ under the usual limits, but no new attempt starts, also for a target whose regis
 published during the revocation; an attempt in flight may finish. A job taken for an attempt
 that did not start goes back to its place in the queue; past 1024 the oldest job is dropped
 and counted, as always. Once the change is saved, by its own write or by another change's,
-the queues are dropped and nothing comes back; if the save fails, the store panics or
+the queues are dropped, each with one report (the target's id and the number of events), and
+nothing comes back; if the save fails, the store panics or
 Shutdown comes before it, the target stays, a revoked key works again, and its workers and
 pull are woken.
 A pull that waited when the revocation began goes on waiting and gets no events during the save:
@@ -842,16 +850,16 @@ documentation has it under "Pulling events".
   the time and the source of epochs are arguments, so all of its rules run without a
   server. `pull.go` reads the query, waits and writes the answer. Both queues and mailboxes
   hold the same `*forward`: an event is copied once.
-- **Lock order.** `Relay.gate`, then `api.mu`, then the lock of the mailboxes, which is
-  the innermost: nothing is called under it but the filter of a key's scope. A pull begins
+- **Lock order.** `Relay.gate`, then `api.mu`, then the lock of a target or of the
+  mailboxes, which are the innermost: nothing is called under it but the filter of a key's scope. A pull begins
   with `api.mu` held for reading, from the check that the key is still there to the
   mailbox it makes, and a key's mailbox is removed with `api.mu` held for writing, so no
   mailbox outlives its key. While a pull waits it holds no lock, only its key's turn (a
   flag of the mailbox: a second pull is `409`).
 - **How an event gets there.** `Forward` goes on when a target or a mailbox wants the
   event, and the account rule, the hop limit and the record of relayed events then apply
-  to both. `enqueueAll` puts it in the mailboxes under the same hold of `gate` as the
-  queues of the targets, so an event is either taken before `Shutdown` or refused with 503.
+  to both. `enqueueAll` puts it in the mailboxes under the same hold of `gate` and `api.mu`
+  as the queues of the targets, so an event is either taken before `Shutdown` or refused with 503.
   Which mailboxes want it (the key is held, has not expired, and its scope lets the event
   through) is asked again there, because the wait for client-info or the record may have
   taken seconds. A push signals the mailbox's channel, which has room for one signal, so
@@ -954,12 +962,12 @@ returns at once with that error.
 `OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, a retry
 that overflows the full queue, or, when it saves the target's health or removes a failing
 target, what that change has to report: a state file directory that could not be synced,
-the mailbox events of a key that is gone), `Forward` (a full queue, events a mailbox
+the queue of a removed target, the queues and mailbox events of a key that is gone), `Forward` (a full queue, events a mailbox
 dropped, client-info that could not be read, a failed `Record.Add`), the goroutine serving
 a request to `APIHandler` (a failed key change or account-token check, events a mailbox
-dropped), the caller of `IssueKey`, `UpdateKey`, `RevokeKey` or `AdoptExisting` (a state
-file directory that could not be synced, the mailbox events of a key that is gone), the
-caller of `New` (a stored target the options no longer allow; the Relay is not returned
+dropped, the queue of a removed target), the caller of `IssueKey`, `UpdateKey`, `RevokeKey` or `AdoptExisting` (a state
+file directory that could not be synced, the queues and mailbox events of a key that is
+gone, the queue of a removed target), the caller of `New` (a stored target the options no longer allow; the Relay is not returned
 yet), or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but a
 callback that blocks inside an `attempt` keeps that goroutine alive, so `Shutdown` keeps
 waiting for it even after its context has ended; a callback there that itself waits for

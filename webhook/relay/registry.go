@@ -177,29 +177,36 @@ func (r *Relay) registrations(live bool) []registration {
 	return out
 }
 
-// matching returns the targets that get e.
-func (r *Relay) matching(e *event) []*target {
-	var out []*target
+// choose returns the targets that get e, and apart from them those whose
+// filter lets it through but whose Match has no answer in asked. With the
+// API a.mu is held.
+func (r *Relay) choose(e *event, asked matchAnswers, now time.Time) (wanted, unasked []*target) {
+	add := func(t *target) {
+		yes, known := asked[t]
+		switch {
+		case t.match == nil || yes:
+			wanted = append(wanted, t)
+		case !known:
+			unasked = append(unasked, t)
+		}
+	}
 	a := r.api
 	if a == nil {
 		for _, t := range r.targets {
 			if t.filter.matches(e) {
-				out = append(out, t)
+				add(t)
 			}
 		}
 
-		return out
+		return wanted, unasked
 	}
-	now := time.Now()
-	a.mu.RLock()
-	defer a.mu.RUnlock()
 	for i := range a.targets {
 		if a.passes(&a.targets[i], e, now) {
-			out = append(out, a.targets[i].target)
+			add(a.targets[i].target)
 		}
 	}
 
-	return out
+	return wanted, unasked
 }
 
 // stillGets reports whether t gets e now: it is asked before each
@@ -221,16 +228,32 @@ func (r *Relay) stillGets(t *target, e *event) bool {
 	return false
 }
 
-// close drops what t has queued. A target that is removed gets nothing
-// more; a paused one does after reopen.
-func (t *target) close(removed bool) {
+// close drops what t has queued, and returns how many events that was. A
+// target that is removed gets nothing more; a paused one does after reopen.
+func (t *target) close(removed bool) int {
 	t.mu.Lock()
 	t.removed = t.removed || removed
 	t.paused = true
-	t.dropped += uint64(len(t.waiting))
+	n := len(t.waiting)
+	t.dropped += uint64(n)
 	t.waiting = nil
 	t.mu.Unlock()
 	t.signal() // the worker ends once nothing is in flight
+
+	return n
+}
+
+// whyRemoved is why the queue of a removed target was dropped; with its key
+// gone it is whyKeyGone.
+const whyRemoved = "the target was removed"
+
+// discard closes t for good. What it had queued is one report, made with
+// the other warnings of the change. a.changing is held.
+func (a *api) discard(t *target, why string) {
+	if n := t.close(true); n > 0 {
+		a.warnings = append(a.warnings,
+			fmt.Errorf("relay: events dropped from the queue of target %s: %d (%s)", banktext.Line(t.id), n, why))
+	}
 }
 
 // forgive forgets since when t has failed.
@@ -256,7 +279,7 @@ func (a *api) forgetTargets(owner string) {
 		if g.owner != owner {
 			return false
 		}
-		g.target.close(true)
+		a.discard(g.target, whyKeyGone)
 
 		return true
 	})
@@ -330,7 +353,7 @@ func (a *api) publish(next []registration, kept map[*target]bool) {
 	for _, g := range a.targets {
 		was[g.target] = g.off()
 		if !kept[g.target] {
-			g.target.close(true)
+			a.discard(g.target, whyRemoved)
 		}
 	}
 	for i := range next {

@@ -146,15 +146,16 @@ func (t *target) insert(j *job) bool {
 }
 
 // enqueue queues j for t and starts t's worker if it is not running. It
-// reports whether t's oldest delivery was dropped for it.
-func (r *Relay) enqueue(t *target, j *job) bool {
+// reports whether t took j, and whether t's oldest delivery was dropped for
+// it.
+func (r *Relay) enqueue(t *target, j *job) (taken, dropped bool) {
 	t.mu.Lock()
 	if t.removed || t.paused {
 		t.mu.Unlock()
 
-		return false
+		return false, false
 	}
-	dropped := t.push(j)
+	dropped = t.push(j)
 	if !t.running {
 		t.running = true
 		r.wg.Add(1)
@@ -163,7 +164,7 @@ func (r *Relay) enqueue(t *target, j *job) bool {
 	t.mu.Unlock()
 	t.signal()
 
-	return dropped
+	return true, dropped
 }
 
 func queueFullError(t *target) error {
