@@ -197,7 +197,7 @@ func (r *Relay) nextEvent(ctx context.Context, key string, q pullQuery) (_ pulle
 	}
 	defer turn.end()
 	for last := false; ; {
-		got, skipped := r.api.pullStep(turn, q.after, last)
+		got, skipped := r.api.pullStep(turn, q.after)
 		lost = append(lost, skipped...)
 		switch got.kind {
 		case pullEvent:
@@ -251,24 +251,25 @@ func (r *Relay) beginPull(key string) (*pullTurn, []mailLoss, *apiError) {
 	return turn, lost, nil
 }
 
-// pullStep checks access and reads the mailbox under the same lock,
-// so a hold cannot start in between. A pending revocation must not
-// acknowledge or consume queued events. The original wait still bounds
-// the request and shutdown takes precedence.
-func (a *api) pullStep(turn *pullTurn, after cursor, last bool) (pulled, []mailLoss) {
+// pullStep checks access and reads the mailbox under the same lock, so a
+// revocation cannot begin in between. While the revocation of the key is
+// being saved the pull finds nothing: it waits on, and gets the events if
+// the save fails.
+func (a *api) pullStep(turn *pullTurn, after cursor) (pulled, []mailLoss) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if a.stopping() {
 		return pulled{kind: pullStopped}, nil
 	}
-	k := a.keys[turn.key]
-	if k == nil && a.revoked[turn.key] != nil && !last {
-		return pulled{kind: pullEmpty}, nil
-	}
 	now := time.Now()
+	k := a.queueKey(turn.key)
 	if k == nil || k.expired(now) {
 		return pulled{kind: pullGone}, nil
 	}
+	if a.keys[turn.key] == nil {
+		return turn.withhold(after, now), nil
+	}
+
 	return turn.step(after, now, func(f *forward) bool { return k.meta.scope.matches(&f.event) })
 }
 

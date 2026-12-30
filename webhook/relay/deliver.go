@@ -68,11 +68,12 @@ type target struct {
 	mu sync.Mutex
 	// removed and paused keep an event chosen just before the change out
 	// of the queue.
-	// Removal and revocation can overlap. Neither discards queued
-	// jobs until the state store commits.
+	removed bool
+	paused  bool
+	// holds counts the removal and the revocation being saved, which can
+	// overlap: no attempt starts while there is one, and the queue is
+	// dropped only once the state file has it.
 	holds     int
-	removed   bool
-	paused    bool
 	waiting   []*job // oldest first
 	inFlight  int
 	delivered uint64
@@ -285,6 +286,7 @@ func (r *Relay) attempt(t *target, j *job) {
 		if full {
 			r.reportError(queueFullError(t))
 		}
+
 		return
 	}
 	t.mu.Unlock()

@@ -714,13 +714,21 @@ Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
 `account`, `admin`, `adopted` or `static`. The list changes under the same lock as the
 keys: a copy is edited and written to the state file, and only then takes the list's
 place, so a failed write leaves nothing. Revoking a key stops its targets at once; they
-are removed when the file has the revocation. During a revocation or target removal,
-the old scope and filters still admit events to the bounded queues. No new attempt
-starts while held, including for a registration published during revocation. Existing
-pulls wait within their original deadline. Commit discards the queues. Failure restores
-access and wakes workers and pulls. An in-flight send may finish. Targets of an expired key get nothing and
-are dropped with it. The validation GET runs without a lock, and slots, scope and key are
-checked again when the target is added. An event goes to a target if it passes the
+are removed when the file has the revocation. While a revocation or the removal of a
+target is being saved, events that pass the scope and the filters still enter the queues,
+under the usual limits, but no new attempt starts, also for a target whose registration is
+published during the revocation; an attempt in flight may finish. Once the change is saved
+the queues are dropped; if the save fails, or the store panics, the key works again and its
+workers and pull are woken. A pull that waited when the revocation began goes on waiting
+and gets no events during the save: 403 once it is saved, an answer as usual, with the
+events queued meanwhile, if the save fails, and 204 if its own wait ends first, with a
+cursor that does not acknowledge those events. A pull that arrives during the save is
+answered 403 at once. monobank-rs answers pulls the same way.
+A target that another URL replaces in its slot is not held: the new one gets no events
+before the save, so the old one gets them until then, and what it still has queued after the
+save is dropped. Targets of an expired key get nothing and are dropped with it. The
+validation GET runs without a lock, and slots, scope and key are checked again when the
+target is added. An event goes to a target if it passes the
 relay's account rule, the key's scope and the target's filter; that is asked again before
 each attempt, so a retry due after a change follows the change. Targets of keys and
 adopted ones share an HTTP client whose dialer refuses addresses that are not globally

@@ -544,15 +544,15 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 // refused and its targets get nothing, at once, even while the state file
 // is being written. The change is then saved in the state file, whether or
 // not ctx has ended, and the key's targets are removed with their queued
-// deliveries. A pull of the key that waits then ends with 403, and the
-// events waiting to be pulled are dropped and reported to
-// [Options.OnError].
+// deliveries. A pull of the key that waits then ends with 403 (with 204
+// if its own wait ends before the save), and the events waiting to be
+// pulled are dropped and reported to [Options.OnError].
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], [webhook.ErrShuttingDown]
 // once Shutdown was called, or the error of the state file; then the key
 // works again, with its targets, as the file still has it. During
-// the write, matching events queue under the usual limits. A failed
-// write releases them. Deliveries already sending may finish.
+// the write, matching events queue under the usual limits, and are sent
+// only if it fails. Deliveries already being sent may finish.
 func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	a := r.api
 	if a == nil {

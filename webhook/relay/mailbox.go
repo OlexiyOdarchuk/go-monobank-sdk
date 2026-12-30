@@ -324,20 +324,8 @@ func (p *pullTurn) step(after cursor, now time.Time, passes func(*forward) bool)
 	m, b := p.m, p.box
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.stopped {
-		return pulled{kind: pullStopped}, nil
-	}
-	if m.boxes[p.key] != b {
-		return pulled{kind: pullGone}, nil
-	}
-	b.lastPull = now
-	if after.epoch == b.epoch {
-		if after.seq > b.last {
-			return pulled{kind: pullAhead}, nil
-		}
-		for len(b.events) > 0 && b.events[0].seq <= after.seq {
-			m.dropOldest(b)
-		}
+	if ended := p.acknowledge(after, now); ended != 0 {
+		return pulled{kind: ended}, nil
 	}
 	skipped := 0
 	for len(b.events) > 0 && !passes(b.events[0].fwd) {
@@ -351,6 +339,47 @@ func (p *pullTurn) step(after cursor, now time.Time, passes func(*forward) bool)
 	e := b.events[0]
 
 	return pulled{kind: pullEvent, cursor: cursor{epoch: b.epoch, seq: e.seq}, fwd: e.fwd}, lost
+}
+
+// withhold is step while the events are held back: it finds none. The
+// cursor of the result is below the first of them, so that a later pull
+// with it still gets them.
+func (p *pullTurn) withhold(after cursor, now time.Time) pulled {
+	b := p.box
+	p.m.mu.Lock()
+	defer p.m.mu.Unlock()
+	if ended := p.acknowledge(after, now); ended != 0 {
+		return pulled{kind: ended}
+	}
+	seq := b.last
+	if len(b.events) > 0 {
+		seq = b.events[0].seq - 1
+	}
+
+	return pulled{kind: pullEmpty, cursor: cursor{epoch: b.epoch, seq: seq}}
+}
+
+// acknowledge drops the events up to after. It returns why the pull ends
+// without looking for the next one, or 0. m.mu is held.
+func (p *pullTurn) acknowledge(after cursor, now time.Time) pullKind {
+	m, b := p.m, p.box
+	if m.stopped {
+		return pullStopped
+	}
+	if m.boxes[p.key] != b {
+		return pullGone
+	}
+	b.lastPull = now
+	if after.epoch == b.epoch {
+		if after.seq > b.last {
+			return pullAhead
+		}
+		for len(b.events) > 0 && b.events[0].seq <= after.seq {
+			m.dropOldest(b)
+		}
+	}
+
+	return 0
 }
 
 // forget removes the mailbox of a key that is gone, which ends its pull.

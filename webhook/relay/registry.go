@@ -118,12 +118,14 @@ func (a *api) live(g *registration, now time.Time) bool {
 	return k != nil && !k.expired(now)
 }
 
-// queueKey includes a pending revocation for filtering only. Access
-// checks and new pulls must continue to use a.keys alone. a.mu is held.
+// queueKey is the key id, also while its revocation is being saved: its
+// events are still queued then. Access checks and new pulls use a.keys
+// alone. a.mu is held.
 func (a *api) queueKey(id string) *apiKey {
 	if k := a.keys[id]; k != nil {
 		return k
 	}
+
 	return a.revoked[id]
 }
 
@@ -136,6 +138,7 @@ func (a *api) passes(g *registration, e *event, now time.Time) bool {
 		return true
 	}
 	k := a.queueKey(g.owner)
+
 	return k != nil && !k.expired(now) && k.meta.scope.matches(e)
 }
 
@@ -278,16 +281,26 @@ func (a *api) applyTargets(edit func([]registration) ([]registration, error)) er
 	next, err := edit(slices.Clone(a.targets))
 	if err != nil {
 		a.mu.Unlock()
+
 		return err
 	}
-	// A slot replacement also removes its previous destination.
-
+	known := make(map[*target]bool, len(a.targets))
+	for _, g := range a.targets {
+		known[g.target] = true
+	}
 	kept := make(map[*target]bool, len(next))
+	refilled := make(map[string]bool) // owners whose slot gets a new target
 	for _, g := range next {
 		kept[g.target] = true
+		if g.slot && !known[g.target] {
+			refilled[g.owner] = true
+		}
 	}
 	for _, g := range a.targets {
-		if !kept[g.target] {
+		// A target that another URL replaces is not held: the new one gets
+		// no events before the save, and what the old one held would be
+		// lost with it.
+		if !kept[g.target] && !(g.slot && refilled[g.owner]) {
 			g.target.hold()
 			defer g.target.release()
 		}
