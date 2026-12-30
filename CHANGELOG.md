@@ -596,8 +596,7 @@
   - `CreateContact` і `CreateSalaryRegistry`: `INN`, `DocumentType` чи `DocumentNumber` із самих
     пробілів або, без `INN`, документ без типу чи номера.
   - `AccountBalances`: справжні дати `YYYY-MM-DD`, `dateTo` не раніше за `dateFrom`.
-  - `SaveWebhook` (`ErrInvalidWebhook`): пробіл в адресі, порт поза 1–65535, `Login` чи секрет із
-    самих пробілів.
+  - `SaveWebhook` (`ErrInvalidWebhook`): `Login` чи секрет із самих пробілів.
   - Рік `0000` у датах і в періоді розрахункових листів.
 
   Решта помилок — `business.ErrInvalidRequest`. Нових експортованих імен немає.

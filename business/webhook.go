@@ -9,9 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
-	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -68,19 +65,8 @@ func checkWebhookURL(field, raw string) error {
 	}
 	// Check has parsed raw, so the error cannot happen; it is not
 	// reported because it would quote raw.
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" {
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "https" {
 		return insecure
-	}
-	// url.Parse takes a space in a path or a query; a URI has none.
-	if strings.ContainsFunc(raw, unicode.IsSpace) {
-		return webhookRefusal(field, "it has a space")
-	}
-	// An empty port, as in "https://host:/", is the default one.
-	if port := u.Port(); port != "" {
-		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
-			return webhookRefusal(field, "the port must be 1 to 65535")
-		}
 	}
 	return nil
 }
@@ -100,9 +86,10 @@ func checkWebhookURL(field, raw string) error {
 //
 // Both addresses are required and must be https (no loopback http
 // exception, unlike the personal and corporate SetWebHook), without
-// userinfo, a fragment or a space, and with a port of 1 to 65535 if they
-// name one. The credentials must not be blank. A refusal matches [ErrInvalidWebhook] and
-// names the field and the rule, never the value.
+// whitespace, userinfo or a fragment, with a port from 1 to 65535, if any,
+// and a host that can exist. The credentials must not be blank. A refusal
+// matches [ErrInvalidWebhook] and names the field and the rule, never the
+// value.
 // https://corp-api.monobank.ua/docs/#operation/save-webhook
 func (c *Client) SaveWebhook(ctx context.Context, in *WebhookRequest) error {
 	if in == nil {

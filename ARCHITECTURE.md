@@ -528,7 +528,7 @@ rules are too: a `POST` without an idempotency key is sent once.
 
 `business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but
 stricter, as corp-api asks: both are required and https only, loopback included. It also
-refuses a space in an address, a port outside 1 to 65535, and a `Login` or secret that is blank or not UTF-8 (`encoding/json` would replace the
+refuses a `Login` or secret that is blank or not UTF-8 (`encoding/json` would replace the
 bad bytes and register a different secret) and a `SigningSecret` equal to `TokenSecret`.
 Every local refusal matches `business.ErrInvalidWebhook` and names the field and the rule
 (for example `TokenURL: the scheme must be https`), never the value.

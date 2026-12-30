@@ -419,10 +419,13 @@ func TestSaveWebhook_spacesPortsAndBlankCredentials(t *testing.T) {
 			"https://mark.example/MARK ", "https://mark.example/MA RK", "https://mark.example/?q=MA RK", "https://mark.example/MARK\u00a0",
 			"https://mark.example/MARK\u2003x",
 		} {
-			requireNotSent(t, ErrInvalidWebhook, field+": it has a space", send(func(w *WebhookRequest) { set(w, v) }))
+			requireNotSent(t, ErrInvalidWebhook, field+": it contains whitespace", send(func(w *WebhookRequest) { set(w, v) }))
+		}
+		for _, host := range []string{"mark..example", "ma!rk.example", "300.1.1.1", strings.Repeat("a", 64) + ".example"} {
+			requireNotSent(t, ErrInvalidWebhook, field+": the host is not valid", send(func(w *WebhookRequest) { set(w, "https://"+host+"/MARK") }))
 		}
 		for _, port := range []string{"0", "00", "65536", "99999", "4294967739", "99999999999999999999"} {
-			requireNotSent(t, ErrInvalidWebhook, field+": the port must be 1 to 65535",
+			requireNotSent(t, ErrInvalidWebhook, field+": the port is not between 1 and 65535",
 				send(func(w *WebhookRequest) { set(w, "https://mark.example:"+port+"/MARK") }))
 		}
 		for _, v := range []string{
