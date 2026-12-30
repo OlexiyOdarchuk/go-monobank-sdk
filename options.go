@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
@@ -338,10 +339,17 @@ func isInsecureBaseURL(uri string) bool {
 // returned. A request that could not connect at all (a failed lookup, a
 // refused connection, a failed TLS handshake) was not sent, so it is retried
 // whatever it is. A request that is sent once is retried only then: when no
-// connection was made. With an [HTTPDoer] that does not report its
-// connections through net/http/httptrace this is not known, and the rule
-// before this one applies. An answer that breaks off is returned as
+// connection was made. This last rule holds only with the standard transport:
+// the default client, or an *http.Client whose Transport is nil or an
+// *http.Transport itself. Another one, a wrapper that adds tracing for
+// example, or an [HTTPDoer] may not report its connections, so with it a call
+// that is sent once, and any other write without a key, is not repeated after
+// a failed connection. An *http.Transport with TLSNextProto filled counts as
+// another one; so should one with RegisterProtocol for https, but the SDK
+// cannot see that. An answer that breaks off is returned as
 // an error, and nothing is retried once the caller's context has ended.
+//
+// When the attempts are used up, the error is that of the last one.
 //
 // Each attempt has its own timeout, takes its own token from
 // [WithRateLimiter] and runs the hooks again, so bound the whole call with
@@ -597,5 +605,7 @@ func New(opts ...Option) Client {
 	for _, opt := range opts {
 		opt(&c)
 	}
+	c.connections = notsent.Reports(c.http)
+
 	return c
 }

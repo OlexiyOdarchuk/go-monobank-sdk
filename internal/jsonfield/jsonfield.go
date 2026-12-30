@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -77,12 +78,26 @@ func Explain(err error, data []byte, t reflect.Type) error {
 	if pe, ok := errors.AsType[*time.ParseError](cause); ok {
 		return &decodeError{msg: name + " is not a date", err: withoutValue(pe)}
 	}
+	if namesField(cause) && path == "" {
+		return cause
+	}
 	cause = redact.Error(cause, maskOf(value))
 	if path == "" {
 		return cause
 	}
 
 	return fmt.Errorf("%s: %w", name, cause)
+}
+
+// namesField reports whether the type that decodes itself says in its error
+// where the fault is, by a method NamesField, and so without a value.
+func namesField(err error) bool {
+	_, ok := errors.AsType[interface {
+		error
+		NamesField()
+	}](err)
+
+	return ok
 }
 
 // withoutValue returns a copy of the first error in err's chain that keeps
@@ -216,74 +231,130 @@ func unreadable(data json.RawMessage, t reflect.Type) (path string, value json.R
 	}
 	decode := func(data json.RawMessage) error { return json.Unmarshal(data, reflect.New(t).Interface()) }
 	err = decode(data)
-	if err != nil && leaf && len(data) <= maxProbed {
-		path, data = probe(data, err.Error(), decode)
+	if err == nil || !leaf {
+		return "", data, err
 	}
+	if namesField(err) {
+		return "", data, err
+	}
+	p := prober{refused: err.Error(), left: maxProbes}
+	path, data = p.probe(data, decode)
 
 	return path, data, err
 }
 
-// maxProbed bounds what [probe] decodes again and again.
-const maxProbed = 64 << 10
+// maxProbes is how many times [prober] decodes a value at most. Each time
+// may cost as much as the whole answer.
+const maxProbes = 200
 
-// probe finds the part of data that decode refuses with the text refused: the
-// one without which the error is another or none. It is for a type that
-// decodes itself, whose fields cannot be read from the type: what
-// encoding/json says of the field in it depends on the Go version.
-func probe(data json.RawMessage, refused string, decode func(json.RawMessage) error) (path string, value json.RawMessage) {
-	guilty := func(without any, with func(json.RawMessage) any, name string, part json.RawMessage) bool {
-		rest, err := json.Marshal(without)
-		if err != nil {
-			return false
-		}
-		if err := decode(rest); err != nil && err.Error() == refused {
-			return false
-		}
-		path, value = probe(part, refused, func(part json.RawMessage) error {
-			whole, err := json.Marshal(with(part))
-			if err != nil {
-				return err
-			}
+// prober finds the part of a value that decoding refuses with the text
+// refused. It is for a type that decodes itself, whose fields cannot be read
+// from the type: what encoding/json says of the field in it depends on the Go
+// version. When left runs out, it stops at what it has found.
+type prober struct {
+	refused string
+	left    int
+}
 
-			return decode(whole)
-		})
-		path = joinPath(name, path)
-
-		return true
+// refuses reports whether decode gives the error looked for.
+func (p *prober) refuses(decode func(json.RawMessage) error, whole any) bool {
+	if p.left <= 0 {
+		return false
 	}
+	p.left--
+	data, err := json.Marshal(whole)
+	if err != nil {
+		return false
+	}
+	err = decode(data)
+
+	return err != nil && err.Error() == p.refused
+}
+
+// probe returns the path of the guilty part of data and its JSON, or no path
+// and data when no part can be told.
+func (p *prober) probe(data json.RawMessage, decode func(json.RawMessage) error) (path string, value json.RawMessage) {
+	var name string
+	var with func(json.RawMessage) any
+	var part json.RawMessage
 	var fields map[string]json.RawMessage
 	var items []json.RawMessage
 	switch {
 	case json.Unmarshal(data, &fields) == nil:
-		for _, key := range slices.Sorted(maps.Keys(fields)) {
-			without := maps.Clone(fields)
-			delete(without, key)
-			with := func(part json.RawMessage) any {
-				whole := maps.Clone(fields)
-				whole[key] = part
-
-				return whole
-			}
-			if guilty(without, with, key, fields[key]) {
-				return path, value
-			}
-		}
+		name, with = p.field(fields, decode)
+		part = fields[name]
 	case json.Unmarshal(data, &items) == nil:
-		for i := range items {
-			with := func(part json.RawMessage) any {
-				whole := slices.Clone(items)
-				whole[i] = part
+		var i int
+		i, with = p.item(items, decode)
+		if with != nil {
+			name, part = "["+strconv.Itoa(i)+"]", items[i]
+		}
+	}
+	if with == nil {
+		return "", data
+	}
+	path, value = p.probe(part, func(part json.RawMessage) error {
+		whole, err := json.Marshal(with(part))
+		if err != nil {
+			return err
+		}
 
-				return whole
-			}
-			// null and not without it: Go 1.27 has the index in the text.
-			if guilty(with(json.RawMessage("null")), with, "["+strconv.Itoa(i)+"]", items[i]) {
-				return path, value
-			}
+		return decode(whole)
+	})
+
+	return joinPath(name, path), value
+}
+
+// field finds the key without which the error is another one or none, and
+// returns how to put another value there. The function is nil if there is no
+// such key.
+func (p *prober) field(fields map[string]json.RawMessage, decode func(json.RawMessage) error) (string, func(json.RawMessage) any) {
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		if p.left <= 0 {
+			break
+		}
+		without := maps.Clone(fields)
+		delete(without, key)
+		if p.refuses(decode, without) {
+			continue
+		}
+
+		return key, func(part json.RawMessage) any {
+			whole := maps.Clone(fields)
+			whole[key] = part
+
+			return whole
 		}
 	}
 
-	return "", data
+	return "", nil
+}
+
+// item finds the first guilty item by halves: the error comes from it as soon
+// as it is among the items that are left as they are, with null for the rest.
+// null and not a shorter list, because Go 1.27 has the index in the text.
+func (p *prober) item(items []json.RawMessage, decode func(json.RawMessage) error) (int, func(json.RawMessage) any) {
+	nulls := make([]json.RawMessage, len(items))
+	for i := range nulls {
+		nulls[i] = json.RawMessage("null")
+	}
+	i := sort.Search(len(items), func(i int) bool {
+		return p.refuses(decode, slices.Concat(items[:i+1], nulls[i+1:]))
+	})
+	if i == len(items) {
+		return 0, nil
+	}
+	// The items before it are left out from here on, unless null is no better.
+	for _, before := range [][]json.RawMessage{nulls[:i], items[:i]} {
+		with := func(part json.RawMessage) any {
+			return slices.Concat(before, []json.RawMessage{part}, nulls[i+1:])
+		}
+		if p.refuses(decode, with(items[i])) && !p.refuses(decode, with(nulls[i])) {
+			return i, with
+		}
+	}
+
+	return 0, nil
 }
 
 func joinPath(first, rest string) string {

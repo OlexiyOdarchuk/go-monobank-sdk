@@ -39,10 +39,10 @@ type key struct{}
 // Tracker collects what the calls made with its context report. It is safe
 // for concurrent use.
 type Tracker struct {
-	reached     atomic.Bool
-	unsettled   atomic.Bool
-	unconnected atomic.Int32
-	last        atomic.Pointer[report] // nil until something is reported
+	reached   atomic.Bool
+	unsettled atomic.Bool
+	sent      atomic.Int32
+	last      atomic.Pointer[report] // nil until something is reported
 }
 
 // report is one call that ended with err.
@@ -58,6 +58,15 @@ func Track(ctx context.Context) (context.Context, *Tracker) {
 
 	return context.WithValue(ctx, key{}, t), t
 }
+
+// Untrack returns a copy of ctx without the tracker, for code of the caller's
+// that may use it for a call of its own.
+func Untrack(ctx context.Context) context.Context {
+	return context.WithValue(ctx, key{}, (*Tracker)(nil))
+}
+
+// Tracked reports whether ctx has a tracker.
+func Tracked(ctx context.Context) bool { return from(ctx) != nil }
 
 // from returns the tracker of ctx, nil if there is none. A nil ctx is
 // allowed, because the checks that report come before anything uses it.
@@ -87,6 +96,7 @@ func Report(ctx context.Context, err error, why string) {
 func Reached(ctx context.Context) {
 	if t := from(ctx); t != nil {
 		t.reached.Store(true)
+		t.sent.Add(1)
 	}
 }
 
@@ -111,18 +121,18 @@ func Unsettled(ctx context.Context) {
 // effect. false says nothing of attempts that nobody told the tracker of.
 func (t *Tracker) Unsettled() bool { return t.unsettled.Load() }
 
-// Unconnected says that an attempt got no connection, so the server has not
-// seen it (see [Connection]).
+// Unconnected says that the attempt [Reached] was called for got no
+// connection, so the server has not seen it (see [Connection]).
 func Unconnected(ctx context.Context) {
 	if t := from(ctx); t != nil {
-		t.unconnected.Add(1)
+		t.sent.Add(-1)
 	}
 }
 
-// Unconnected returns how many attempts of the tracked call got no
-// connection. A caller that counts attempts to tell whether an earlier one
-// may have taken effect leaves these out.
-func (t *Tracker) Unconnected() int { return int(t.unconnected.Load()) }
+// Sent returns how many attempts of the tracked call may have reached the
+// server: those given to the transport, without the [Unconnected] ones. A
+// repeat that the transport makes by itself is not counted.
+func (t *Tracker) Sent() int { return int(t.sent.Load()) }
 
 // NotSent reports whether err, which the tracked call returned, is or wraps
 // the error reported last, and the transport was never reached; why is the

@@ -185,9 +185,13 @@ monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. An 
 got no connection sent nothing, so it is retried whatever the request, one marked
 `internal/noretry` included: a call sent once is repeated only when no connection was made.
 What says so is not the error but `net/http/httptrace`: during the attempt a connection was
-asked for, none was got and nothing was written (`notsent.Connection`). A transport that
-reports nothing leaves it unknown, and then the call is not repeated.
-Such an attempt does not count as sent where `business` and `openbanking` read a 4xx on a
+asked for, none was got and nothing was written (`notsent.Connection`). A call that
+is sent once, and any other write, is repeated after a failed connection only with the
+standard transport, because another one may not report its connections: an `*http.Client`
+whose `Transport` is nil or an `*http.Transport` itself, without a `TLSNextProto` of the
+caller's (`notsent.Reports`; decision of 2026-12-30). A protocol added with
+`RegisterProtocol` cannot be seen from outside.
+Such an attempt does not count as sent (`notsent.Tracker.Sent`) where `business` and `openbanking` read a 4xx on a
 repeated `DELETE`. An answer that breaks off is an error without a retry. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
 (`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is

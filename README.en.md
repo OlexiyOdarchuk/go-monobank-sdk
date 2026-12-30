@@ -910,7 +910,10 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
   example, when your own `*http.Client` already retries). After a network
   failure only reads and requests with an `Idempotency-Key` are repeated; if
-  no connection could be made, nothing was sent, so any request is.
+  no connection could be made, nothing was sent, so any request is. For
+  writes the last part holds only with the standard transport
+  (`*http.Transport`): another one, a wrapper included, may not report its
+  connections.
   `installment` has its own client and `installment.WithRetry` with the same
   numbers: it repeats only the calls that read and sends those that create or
   change something once; `jar` retries `ByLongID` and
