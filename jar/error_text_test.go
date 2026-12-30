@@ -95,7 +95,7 @@ var refuseConn = roundTripFunc(func(*http.Request) (*http.Response, error) {
 func TestTransportErrorOmitsJarID(t *testing.T) {
 	c, err := jar.New(
 		jar.WithAPIBaseURL("https://jar.example"),
-		jar.WithHTTPClient(&http.Client{Transport: refuseConn}),
+		jar.WithHTTPClient(&http.Client{Transport: refuseConn}), jar.WithRetry(3, time.Millisecond, time.Millisecond),
 	)
 	require.NoError(t, err)
 	_, err = c.ByLongID(context.Background(), longJarID)
@@ -181,7 +181,7 @@ func TestTransportErrorMasksBaseURL(t *testing.T) {
 
 	c, err := jar.New(
 		jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base),
-		jar.WithHTTPClient(&http.Client{Transport: refuseConn}),
+		jar.WithHTTPClient(&http.Client{Transport: refuseConn}), jar.WithRetry(3, time.Millisecond, time.Millisecond),
 	)
 	require.NoError(t, err)
 
@@ -226,7 +226,7 @@ func TestTransportErrorTextMasksURL(t *testing.T) {
 	})
 	c, err := jar.New(
 		jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base),
-		jar.WithHTTPClient(&http.Client{Transport: rt}),
+		jar.WithHTTPClient(&http.Client{Transport: rt}), jar.WithRetry(3, time.Millisecond, time.Millisecond),
 	)
 	require.NoError(t, err)
 
@@ -261,7 +261,7 @@ func TestNestedURLErrorMasksURL(t *testing.T) {
 	base := "http://" + baseUser + ":" + basePass + "@127.0.0.1:1"
 	c, err := jar.New(
 		jar.WithAPIBaseURL(base), jar.WithSendBaseURL(base),
-		jar.WithHTTPClient(&http.Client{Transport: rt}),
+		jar.WithHTTPClient(&http.Client{Transport: rt}), jar.WithRetry(3, time.Millisecond, time.Millisecond),
 	)
 	require.NoError(t, err)
 
@@ -298,7 +298,7 @@ func TestTransportErrorThatPanicsPrintsEveryLevel(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rt := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, transportErr })
-			c, err := jar.New(jar.WithAPIBaseURL("https://jar.example"), jar.WithHTTPClient(&http.Client{Transport: rt}))
+			c, err := jar.New(jar.WithAPIBaseURL("https://jar.example"), jar.WithHTTPClient(&http.Client{Transport: rt}), jar.WithRetry(3, time.Millisecond, time.Millisecond))
 			require.NoError(t, err)
 			require.NotPanics(t, func() { _, err = c.ByLongID(context.Background(), longJarID) })
 			require.Error(t, err)

@@ -136,6 +136,7 @@ func TestWithTracer_recordsTransportError(t *testing.T) {
 	c := monobank.New(
 		monobank.WithBaseURL("http://127.0.0.1:1"),
 		monobank.WithHTTPClient(&http.Client{}),
+		monobank.WithRetry(1, 0, 0),
 		otelmonobank.WithTracer(tr),
 	)
 	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)

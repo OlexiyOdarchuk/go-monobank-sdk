@@ -82,8 +82,10 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -467,7 +469,7 @@ type Client struct {
 	apiBase              string
 	sendBase             string
 	allowInsecureBaseURL bool
-	retry                retryPolicy
+	retry                retry.Policy
 	// userAgent is the header of every request. userAgentErr is why the
 	// last WithUserAgentPrefix was refused, for New to return.
 	userAgent    string
@@ -485,7 +487,7 @@ func New(opts ...Option) (*Client, error) {
 		h:         &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
 		apiBase:   defaultAPIBaseURL,
 		sendBase:  defaultSendBaseURL,
-		retry:     defaultRetry,
+		retry:     retry.Default,
 		userAgent: useragent.Default(),
 	}
 	for _, o := range opts {
@@ -530,11 +532,12 @@ func isInsecureBaseURL(u string) bool {
 // or obtain it from [Client.ByShortID]. An empty or blank ID returns
 // [ErrEmptyJarID] without sending a request.
 //
-// A 429 or a 5xx answer is retried by default, up to 3 attempts in total
-// (see [WithRetry] for the numbers, and to turn that off). What comes back
-// after the last attempt is the error of the last answer. A 404, any other
-// status, a 200 that reports an error and a failure of the transport are
-// returned at once.
+// A 429, a 5xx answer and a failure of the network (a refused connection, a
+// timeout) are retried by default, up to 3 attempts in total (see
+// [WithRetry] for the numbers, and to turn that off). What comes back after
+// the last attempt is the error of that attempt. A 404, any other status, a
+// 200 that reports an error and an answer that breaks off are returned at
+// once.
 //
 // A 200 answer with a non-empty errCode, or with an errCode that is
 // neither a string nor null, or without jarId, amount or currency (null
@@ -551,7 +554,7 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 		return nil, ErrEmptyJarID
 	}
 	var info *Info
-	err := c.retry.run(ctx, func() (err error) {
+	err := c.retry.Run(ctx, func() (err error) {
 		info, err = c.byLongID(ctx, longJarID)
 
 		return err
@@ -564,7 +567,7 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 }
 
 // byLongID is one attempt of [Client.ByLongID]. It returns a
-// [*transientError] for the answers worth another attempt, and the
+// [*retry.Transient] for the failures worth another attempt, and the
 // bank's answer as it is for the rest.
 func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) {
 	u := c.apiBase + "/bank/jar/" + url.PathEscape(longJarID)
@@ -577,7 +580,7 @@ func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) 
 	req.Header.Set("User-Agent", c.userAgent)
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jar: do request: %w", scrubURL(err, u, safeURL, longJarID))
+		return nil, networkFailure(ctx, scrubURL(err, u, safeURL, longJarID))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
@@ -594,7 +597,7 @@ func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) 
 	if resp.StatusCode != http.StatusOK {
 		apiErr := decodeAPIError(resp.StatusCode, body)
 		if isTransientStatus(resp.StatusCode) {
-			return nil, &transientError{err: apiErr, retryAfter: parseRetryAfter(resp.Header)}
+			return nil, &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: apiErr}
 		}
 
 		return nil, apiErr
@@ -643,7 +646,7 @@ func decodeInfo(body []byte) (Info, error) {
 		Description optional[string] `json:"description"`
 		Closed      optional[bool]   `json:"closed"`
 	}
-	if err := json.Unmarshal(body, &aux); err != nil {
+	if err := jsonfield.Unmarshal(body, &aux); err != nil {
 		return Info{}, err
 	}
 	out := Info(aux.raw)
@@ -699,13 +702,13 @@ type shortIDRequest struct {
 //
 // The lookup is a POST. The bank does not document this endpoint. As far
 // as the SDK has seen it only looks a jar up, so the SDK treats it as safe
-// to repeat, and it may be sent more than once. A 429 or a 5xx answer is
-// retried by default, up to 3 attempts in total, exactly as in
-// [Client.ByLongID] (see [WithRetry] for the numbers, and to turn that
-// off). A 429 can cost up to two more requests to this host, which has
-// stricter limits; WithRetry(1, 0, 0) switches that off. What comes back
-// after the last attempt is the error of the last answer. A 404, any other
-// status, a 200 that reports an error and a failure of the transport are
+// to repeat, and it may be sent more than once. A 429, a 5xx answer and a
+// failure of the network are retried by default, up to 3 attempts in total,
+// exactly as in [Client.ByLongID] (see [WithRetry] for the numbers, and to
+// turn that off). A 429 can cost up to two more requests to this host, which
+// has stricter limits; WithRetry(1, 0, 0) switches that off. What comes back
+// after the last attempt is the error of that attempt. A 404, any other
+// status, a 200 that reports an error and an answer that breaks off are
 // returned at once.
 //
 // A 200 answer with a non-empty errCode, or with an errCode that is
@@ -733,7 +736,7 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 		return nil, fmt.Errorf("jar: marshal: %w", err)
 	}
 	var info *SendInfo
-	err = c.retry.run(ctx, func() (err error) {
+	err = c.retry.Run(ctx, func() (err error) {
 		info, err = c.byShortID(ctx, body)
 
 		return err
@@ -747,7 +750,7 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 
 // byShortID is one attempt of [Client.ByShortID]. It builds the request
 // and its body reader anew: a reader that an earlier attempt consumed
-// would send an empty body. It returns a [*transientError] for the answers
+// would send an empty body. It returns a [*retry.Transient] for the failures
 // worth another attempt, and the bank's answer as it is for the rest.
 func (c *Client) byShortID(ctx context.Context, body []byte) (*SendInfo, error) {
 	u := c.sendBase + "/api/handler"
@@ -761,7 +764,7 @@ func (c *Client) byShortID(ctx context.Context, body []byte) (*SendInfo, error) 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("jar: do request: %w", scrubURL(err, u, safeURL))
+		return nil, networkFailure(ctx, scrubURL(err, u, safeURL))
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
@@ -776,7 +779,7 @@ func (c *Client) byShortID(ctx context.Context, body []byte) (*SendInfo, error) 
 	if resp.StatusCode != http.StatusOK {
 		apiErr := decodeAPIError(resp.StatusCode, respBody)
 		if isTransientStatus(resp.StatusCode) {
-			return nil, &transientError{err: apiErr, retryAfter: parseRetryAfter(resp.Header)}
+			return nil, &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: apiErr}
 		}
 
 		return nil, apiErr
@@ -785,7 +788,7 @@ func (c *Client) byShortID(ctx context.Context, body []byte) (*SendInfo, error) 
 		return nil, err
 	}
 	var out SendInfo
-	if err := json.Unmarshal(respBody, &out); err != nil {
+	if err := jsonfield.Unmarshal(respBody, &out); err != nil {
 		return nil, fmt.Errorf("jar: decode response: %w", err)
 	}
 	if err := requireJarField(respBody, "extJarId", "longJarId", "jarAmount", "jarGoal"); err != nil {

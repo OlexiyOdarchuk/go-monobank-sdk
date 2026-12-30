@@ -65,13 +65,25 @@ var word = regexp.MustCompile(`^([a-z]+(-[a-z]+)*|v\d+)$`)
 // and replacing everything else with "{id}". A path the SDK does not
 // know (a new endpoint, a request built by hand for Client.Do) thus
 // still carries no identifier.
+//
+// The base URL of a reverse proxy may have a path of its own in front of the
+// route, so a route is looked for at the end of the path too. The longest
+// match wins.
 func routeTemplate(path string) string {
 	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	for _, r := range routes {
-		if matchRoute(r, segs) {
-			return "/" + strings.Join(r, "/")
+	for i := range segs {
+		for _, r := range routes {
+			if matchRoute(r, segs[i:]) {
+				return "/" + strings.Join(append(words(segs[:i]), r...), "/")
+			}
 		}
 	}
+
+	return "/" + strings.Join(words(segs), "/")
+}
+
+// words returns segs with "{id}" for what does not read as a fixed part.
+func words(segs []string) []string {
 	out := make([]string, len(segs))
 	for i, s := range segs {
 		if s == "" || word.MatchString(s) {
@@ -81,7 +93,7 @@ func routeTemplate(path string) string {
 		}
 	}
 
-	return "/" + strings.Join(out, "/")
+	return out
 }
 
 func matchRoute(route, segs []string) bool {
@@ -123,11 +135,6 @@ func templateURLString(raw string) string {
 	}
 
 	return templateURL(u)
-}
-
-// withoutQuery is u with neither query nor user info, for Debug records.
-func withoutQuery(u *url.URL) string {
-	return singleLine(u.Scheme + "://" + u.Host + u.EscapedPath())
 }
 
 // redactedPart replaces a query that appears on its own in an error.

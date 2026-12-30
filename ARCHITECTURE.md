@@ -38,6 +38,7 @@ internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
+internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/undocopt      gives the root client a package's models, for undoc   internal
 internal/useragent     the User-Agent of every request to the bank          -
@@ -173,11 +174,25 @@ A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempt
 total, a backoff from 500 ms with jitter, at most 30 s per pause (`Default` in
 `internal/retry`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
 the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate option for
-that. Transport failures are returned without a retry. A `Retry-After` within the cap is
+that. After a failure of the network it is not known whether the server got the request, so
+only reads (`GET`, `HEAD`, `OPTIONS`, a `POST` marked read-only) and requests with an
+`Idempotency-Key` are retried, with the same numbers (decision of 2026-12-30, as in
+monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. An attempt that
+got no connection sent nothing, so it is retried whatever the request, one marked
+`internal/noretry` included: a call sent once is repeated only when no connection was made.
+What says so is not the error but `net/http/httptrace`: during the attempt a connection was
+asked for, none was got and nothing was written (`notsent.Connection`). A call that
+is sent once, and any other write, is repeated after a failed connection only with the
+standard transport, because another one may not report its connections: an `*http.Client`
+whose `Transport` is nil or an `*http.Transport` itself, without a `TLSNextProto` of the
+caller's (`notsent.Reports`; decision of 2026-12-30). A protocol added with
+`RegisterProtocol` cannot be seen from outside.
+Such an attempt does not count as sent (`notsent.Tracker.Sent`) where `business` and `openbanking` read a 4xx on a
+repeated `DELETE`. An answer that breaks off is an error without a retry. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
 (`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
 not begun either. That error, and the one of a context that ends or a rate limiter that
-fails before a retry, wraps both the reason and the last answer. `POST` and
+fails before a retry, wraps both the reason and the last failure. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
 second payment. Three POSTs only read and are retried like a `GET`:
@@ -186,7 +201,7 @@ second payment. Three POSTs only read and are retried like a `GET`:
 individual request so another call sharing its context cannot inherit retries. It never
 marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
-sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
+sends a marked request once (it may try again to connect), whatever the retry policy, `WithUnsafeRetries` or an
 `Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
 `GET` again by itself when a reused connection breaks before the first byte of the
 response, so a body-less marked `GET`, `HEAD`, `OPTIONS` or `DELETE` gets an empty body it
@@ -238,24 +253,18 @@ below).
 for the pause and the deadline (decision of 2026-12-30). All its requests are `POST`, so the
 method says nothing; the calls that only read are repeated (state, data, info, paid check,
 client validation, report, guarantee letters), and those that create or change something carry
-the `internal/noretry` mark and are sent once. It retries after a 429, 500, 502, 503 or 504 and,
-unlike the root client and `jar`, after a transport failure: repeating a read is safe even if the
-bank did get the first one. An answer with the expected status whose body cannot be used is not
+the `internal/noretry` mark and are sent once, also when they could not connect. It retries
+after a 429, 500, 502, 503 or 504 and after a transport failure: repeating a read is safe even
+if the bank did get the first one. An answer with the expected status whose body cannot be used is not
 asked for again. Each attempt has the timeout of the caller's HTTP client.
 `installment.WithRetry` has the arguments of `monobank.WithRetry`.
 
 `jar` retries both of its lookups, `ByLongID` (a `GET`) and `ByShortID` (a `POST`), by
-default, on 429 and 5xx, with the numbers and rules above: 3 attempts, 500 ms base, 30 s at
-most, a longer `Retry-After` ends the call at once, a pause that would reach the context's
-deadline is not begun, and an error that ends a wait wraps the reason and the last answer.
-`jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`, and
-`WithRetry(1, 0, 0)` turns retries off. The loop is a private
-copy in `jar/retry.go`, older than `internal/retry`, which it could use. The two are kept
-alike by hand; they share only `internal/retrywait`.
-The copy leaves out what `jar` has no use for: a limiter, corp-api's
-`X-Rate-Limit-Retry-After-Seconds`, and the wait in the error (`jar.APIError` has no
-`RetryAfter`). The retry goes by the HTTP status only: a 200 with `errCode` `TMR` is an
-answer and is returned as it is, as are a 404 and a transport failure. Only a 200 needs its
+default, on 429, 5xx and a failure of the network, through `internal/retry` with the numbers
+and rules above. `jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`.
+`jar.APIError` has no `RetryAfter`, so the wait is not in the error. Of the answers the retry
+goes by the HTTP status only: a 200 with `errCode` `TMR` is
+returned as it is, as is a 404. Only a 200 needs its
 body whole: for another status a body that breaks off does not hide the status, so a 503 with
 one is still retried, as in the root client. `ByShortID` is a `POST` with no idempotency
 key. The bank does not document that endpoint, and as far as the SDK has seen it only looks
@@ -1093,7 +1102,8 @@ attempt got as far as the transport (an option error, an invalid request, the au
 the rate limiter, also when the context ends in it), and the address and filter checks of
 `personal.SetWebHook` and `SetWebHookWithFilter`. The line is the call of the transport:
 every error after it stays unknown, a failed DNS lookup or a refused connection included, as
-in monobank-rs. The same tracker holds whether an attempt that asks for a change (not a
+in monobank-rs. An attempt that got no connection leaves nothing to undo, though, so it does
+not make a later refusal uncertain. The same tracker holds whether an attempt that asks for a change (not a
 `GET`, `HEAD` or `OPTIONS`) ended without such a refusal: `Client.Do` marks it right after
 the transport returns, for each attempt, because the retry loop returns only the last
 outcome. With `WithUnsafeRetries` a 4xx on a retry after a 5xx or a 429 is then an unknown
