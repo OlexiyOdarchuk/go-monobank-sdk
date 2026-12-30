@@ -101,9 +101,9 @@ look like a result. A string of whitespace only counts as missing. The details o
 known field at all, because an order not made through the API may lack `store_order_id`.
 
 `corporate.Grants` reads one page per call. The company signs the time and path.
-The limit and opaque cursor go in the query, outside the signature. A null cursor
-ends the list. Only a mask of each request ID comes back, so callers retain the
-original ID for revocation.
+The limit and opaque cursor go in the query, outside the signature. A null or
+blank next cursor ends the list. Only a mask of each request ID comes back, so callers
+retain the original ID for revocation.
 
 `corporate.MonoID` and `corporate.ClientInfo` send the same signed client-info
 request. The caller chooses the response type according to the grant. Only

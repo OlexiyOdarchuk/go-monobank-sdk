@@ -38,6 +38,8 @@
   `installment.ErrInvalidUserAgent`. Докладніше — у розділі Changed.
 
 - `corporate.Client.Grants` повертає сторінку чинних доступів компанії з курсором.
+  На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
+  рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
   Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
 
 - `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`

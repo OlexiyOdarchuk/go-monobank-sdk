@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -20,14 +21,15 @@ var ErrInvalidGrantCursor = errors.New("corporate: blank grant cursor")
 
 // GrantInfo describes an active grant. RequestIDMask contains only the first
 // and last four characters. Keep the original request ID for [Client.RevokeGrant].
-// GrantedAt and ExpiresAt are RFC 3339 strings. A nil ExpiresAt means no expiry.
+// A nil ExpiresAt means no expiry. A date that is not RFC 3339 is a decode
+// error of the whole page.
 type GrantInfo struct {
-	RequestIDMask string   `json:"requestIdMask"`
-	Name          string   `json:"name"`
-	Permissions   string   `json:"permissions"`
-	SendIDs       []string `json:"sendIds"` // Only with permission j.
-	GrantedAt     string   `json:"grantedAt"`
-	ExpiresAt     *string  `json:"expiresAt"`
+	RequestIDMask string     `json:"requestIdMask"`
+	Name          string     `json:"name"`
+	Permissions   string     `json:"permissions"`
+	SendIDs       []string   `json:"sendIds"` // Only with permission j.
+	GrantedAt     time.Time  `json:"grantedAt,omitzero"`
+	ExpiresAt     *time.Time `json:"expiresAt"`
 }
 
 // LogValue omits names, identifiers and grant details.
@@ -48,7 +50,8 @@ func (l GrantList) LogValue() slog.Value { return slog.GroupValue(slog.Int("coun
 func (l GrantList) Format(f fmt.State, verb rune) { redact.Format(f, verb, l.LogValue()) }
 
 // GrantsListResponse is one page, newest grants first. NextCursor is nil
-// on the last page. Pass a non-nil cursor unchanged to [Client.Grants].
+// on the last page; [Client.Grants] also turns a blank one into nil. Pass a
+// non-nil cursor unchanged to [Client.Grants].
 type GrantsListResponse struct {
 	Grants     GrantList `json:"grants"`
 	NextCursor *string   `json:"nextCursor"`
@@ -90,6 +93,11 @@ func (c *Client) Grants(ctx context.Context, limit int, cursor string) (*GrantsL
 	var out GrantsListResponse
 	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
 		return nil, err
+	}
+	// An empty cursor asks for the first page, so a caller that loops until
+	// NextCursor is nil would start over instead of stopping.
+	if out.NextCursor != nil && strings.TrimSpace(*out.NextCursor) == "" {
+		out.NextCursor = nil
 	}
 	return &out, nil
 }
