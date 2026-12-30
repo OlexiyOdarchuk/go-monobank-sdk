@@ -63,7 +63,7 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // characters, not bytes:
 //
 //   - idempotencyKey: 3 to 256, when not empty
-//   - Destination: 6 to 420
+//   - Destination: 6 to 420 and not blank
 //   - Amount: 1 to 10000000000 minor units
 //   - PayCode: exactly 3, when set
 //   - AdditionalInfo: 6 to 130 without a line break, when set
@@ -139,6 +139,9 @@ const lineTerminators = "\n\r\u2028\u2029"
 // needs it depends on its kind, which the bank decides.
 func checkPaymentRequest(in *PaymentRequest) error {
 	if err := checkLength("destination", in.Destination, 6, 420); err != nil {
+		return err
+	}
+	if err := checkNotBlank("destination", in.Destination); err != nil {
 		return err
 	}
 	if in.Amount < minPaymentAmount || in.Amount > maxPaymentAmount {

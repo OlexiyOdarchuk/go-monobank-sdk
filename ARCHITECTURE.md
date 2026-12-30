@@ -302,7 +302,7 @@ wait between their own requests, because the bank allows one statement call a mi
   `acquiring`, `personal` and `corporate`, `ErrInvalidRequest` in `business`
   (`ErrOperationRefRequired` for `Operation`). `corporate.RevokeGrant` also refuses a
   request ID with spaces at its ends or control characters, and `business.PreparePayment`
-  blank IBANs, receiver code and name, payer id and reference. `business.StatementAll` with
+  blank IBANs, receiver code and name, payer id, destination and reference. `business.StatementAll` with
   `to` before `from` yields one error matching `bank.ErrInvalidTimeRange` and
   `business.ErrInvalidTimeRange`. `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after

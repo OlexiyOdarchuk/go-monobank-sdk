@@ -515,14 +515,16 @@ type StatementUltimateDebit struct {
 
 // PaymentRequest is the body of POST /ext/v1/payment/prepare.
 type PaymentRequest struct {
-	SenderIBAN        string          `json:"senderIban"`
-	Receiver          PaymentReceiver `json:"receiver"`
-	Destination       string          `json:"destination"`
-	Amount            int64           `json:"amount"` // minor units
-	Currency          string          `json:"currency"`
-	PayCode           string          `json:"payCode,omitempty"`
-	AdditionalInfo    string          `json:"additionalInfo,omitempty"`
-	ExternalReference string          `json:"externalReference,omitempty"`
+	SenderIBAN string          `json:"senderIban"`
+	Receiver   PaymentReceiver `json:"receiver"`
+	// Destination is the purpose of the payment: 6 to 420 characters, not
+	// only whitespace.
+	Destination       string `json:"destination"`
+	Amount            int64  `json:"amount"` // minor units
+	Currency          string `json:"currency"`
+	PayCode           string `json:"payCode,omitempty"`
+	AdditionalInfo    string `json:"additionalInfo,omitempty"`
+	ExternalReference string `json:"externalReference,omitempty"`
 	// UltimateDebit is required for budget payments and ignored for
 	// every other kind. A pointer so that an unset value stays out of
 	// the payload — the bank requires both of its fields whenever the

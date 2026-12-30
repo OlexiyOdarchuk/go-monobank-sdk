@@ -492,7 +492,7 @@
   `from` = остання операція + 1 с).
 - **Увага:** `business.PreparePayment` відхиляє `ErrInvalidRequest` порожні або з самих
   пробілів `SenderIBAN`, `Receiver.IBAN`, `Receiver.EDRPOU`, `Receiver.Name`,
-  `UltimateDebit.ID`, а також непорожній `ExternalReference` з самих пробілів.
+  `UltimateDebit.ID`, а також `Destination` і непорожній `ExternalReference` з самих пробілів.
 - **Увага:** `acquiring.WalletPayment` відхиляє `ErrEmptyID` непорожні `CardToken`, `GToken` і
   `AToken` з самих пробілів.
 - **Увага:** `corporate.RevokeGrant` відхиляє `ErrEmptyID` також `requestID` з пробілами на

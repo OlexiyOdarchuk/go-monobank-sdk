@@ -117,8 +117,8 @@ func TestPreparePayment_textLimits(t *testing.T) {
 					t.Run(name+" at a limit", func(t *testing.T) {
 						in := limitsRequest()
 						f.set(&in, strings.Repeat(ch, n))
-						// A reference of whitespace only is not one.
-						if f.name == "externalReference" && name == "space" {
+						// A purpose or a reference of whitespace only is none.
+						if name == "space" && (f.name == "destination" || f.name == "externalReference") {
 							assertRefused(t, in, f.name)
 							return
 						}
