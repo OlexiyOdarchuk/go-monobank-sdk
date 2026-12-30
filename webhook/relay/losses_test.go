@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -101,13 +102,23 @@ func TestAttemptInFlightOfATargetPausedForAMoment(t *testing.T) {
 
 var lostCount = regexp.MustCompile(`^relay: events (?:dropped from the queue of|lost in flight to) target [a-z2-7]{16}: (\d+) \(`)
 
+// seedVar is the environment variable that makes the next test choose as in
+// a run that logged it.
+const seedVar = "RELAY_TEST_SEED"
+
 // Whatever happens to the targets, an event queued for one is delivered or
 // reported as lost, and never both or twice.
 func TestEveryQueuedEventIsDeliveredOrReported(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const events = 4000
+		// Of the choices only: the scheduling is not repeatable.
 		seed := rand.Uint64()
-		t.Logf("seed %d", seed) // of the choices; the scheduling is not repeatable
+		if s := os.Getenv(seedVar); s != "" {
+			var err error
+			seed, err = strconv.ParseUint(s, 10, 64)
+			require.NoError(t, err)
+		}
+		t.Logf("%s=%d", seedVar, seed)
 		var mu sync.Mutex
 		random := rand.New(rand.NewPCG(seed, 575))
 		intN := func(n int) int {

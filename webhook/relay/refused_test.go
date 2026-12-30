@@ -112,8 +112,8 @@ func TestEventsDroppedByAFilterAndByAScope(t *testing.T) {
 	})
 }
 
-// A filter widened again before a retry is due saves the event, and what was
-// dropped until then is reported with the next attempt.
+// A filter widened again before a retry is due saves the event. What was
+// dropped until then is reported once the target has nothing left to do.
 func TestFilterWidenedBeforeTheRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, tg, key, _, ok, log := spreadQueue(t, 3)
@@ -125,7 +125,8 @@ func TestFilterWidenedBeforeTheRetry(t *testing.T) {
 		assert.Empty(t, log.text())
 		time.Sleep(5 * time.Second)
 		synctest.Wait()
-		assert.Equal(t, droppedFrom(tg, "1")+noLongerFilter, log.text())
+		assert.Equal(t, queue{waiting: 1, delivered: 1, dropped: 1, running: true}, queueOf(tg))
+		assert.Empty(t, log.text(), "one is still waiting")
 		time.Sleep(time.Hour)
 		synctest.Wait()
 		assert.Equal(t, queue{delivered: 2, dropped: 1}, queueOf(tg))
@@ -220,8 +221,8 @@ func TestSumIsReportedWhenTheTargetCloses(t *testing.T) {
 	}
 }
 
-// Changes that keep coming may leave something to drop all the time: a sum
-// does not wait longer than the retries of one change take.
+// A target may never be idle: a sum does not wait longer than the retries of
+// one change take.
 func TestSumDoesNotWaitForEver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, tg, key, _, ok, log := spreadQueue(t, 1)

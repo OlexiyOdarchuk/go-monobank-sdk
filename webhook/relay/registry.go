@@ -157,23 +157,6 @@ func (a *api) refusal(g *registration, e *event) string {
 	return ""
 }
 
-// refusesMore reports whether t has a job, waiting or in flight, whose event
-// it no longer gets for its filter or scope. a.mu and t.mu are held.
-func (a *api) refusesMore(t *target) bool {
-	for i := range a.targets {
-		g := &a.targets[i]
-		if g.target != t {
-			continue
-		}
-		refused := func(j *job) bool { return a.refusal(g, &j.fwd.event) != "" }
-
-		return slices.ContainsFunc(t.waiting, refused) ||
-			slices.ContainsFunc(t.starting, refused) || slices.ContainsFunc(t.sending, refused)
-	}
-
-	return false
-}
-
 // slotsUsed is how many slots owner has taken. a.mu is held.
 func (a *api) slotsUsed(owner string) int {
 	n := 0
