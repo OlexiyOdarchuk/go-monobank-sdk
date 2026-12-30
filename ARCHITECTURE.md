@@ -1056,6 +1056,16 @@ because a warn is given once per process: the settings from `undocumented.Config
 that stops detection after a panic in report code or when a set is full. No goroutine
 is started for them.
 
+A report names an endpoint by the row of a generated table (`endpoints_gen.go`), never by
+the path of the request. `scripts/check-undocumented.py` writes the table from the pinned
+specs, with the statuses each lists for a route, and from the two lists that monobank-rs
+owns and the report server checks reports against: the endpoints and webhooks, and the JSON
+names. The copies are in `testdata/undocumented/shared/`. CI checks offline that the table is
+what these files give and that its specs are the pinned ones, and a test reads the clients'
+sources for a route the table does not have. A weekly workflow compares the copies with
+monobank-rs. An endpoint outside the shared list (today the two of `jar`) gives the warn and
+is never sent.
+
 ## Staying true to the API
 
 The SDK is written against monobank's published specs. Their hashes are pinned in
