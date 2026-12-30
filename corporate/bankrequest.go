@@ -17,6 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
@@ -140,8 +141,12 @@ type BankRequestOptions struct {
 	// Keys is required. The handler calls Keys.ServerKey on the first
 	// request that needs the key (or in [BankRequestHandler.Warm]), and
 	// again when a request's X-Key-Id differs from the cached key's id.
-	// Calls are shared by concurrent requests, bounded by 3 s each and
-	// started at most once per 5 s.
+	// Concurrent requests share a call. The next one may start 30 s after a
+	// successful call and 5 s after a failed one. A request waits for it at
+	// most 3 s and is then answered 503; the call goes on, for up to 60 s,
+	// and its key serves the next delivery. These calls do not wait for a
+	// slot of the client's rate limiter (monobank.WithRateLimiter) and do not take one; a
+	// direct call of the client does.
 	Keys BankKeyProvider
 
 	// OnRequest is required. It receives the body of a request whose
@@ -546,17 +551,21 @@ func (h *BankRequestHandler) otherAccount(account string) bool {
 }
 
 // Warm loads the bank key if it is not loaded yet and returns the
-// fetch error, if any. Its fetch is bounded by ctx's deadline, or by
-// 10 s when ctx has none.
+// fetch error, if any. It waits until ctx's deadline, or 10 s when
+// ctx has none; the fetch goes on after that, for up to 60 s.
 func (h *BankRequestHandler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
 		return ErrNilBankKeyProvider
 	}
-	if err := h.keys.Warm(ctx, h.opts.Keys.ServerKey); err != nil {
+	if err := h.keys.Warm(ctx, h.fetchKey); err != nil {
 		return fmt.Errorf("corporate: fetch ServerKey: %w", err)
 	}
 
 	return nil
+}
+
+func (h *BankRequestHandler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
+	return h.opts.Keys.ServerKey(keyfetch.With(ctx))
 }
 
 // KeyID returns the id of the cached bank key, or "" before it is
@@ -780,7 +789,7 @@ func (h *BankRequestHandler) verify(r *http.Request, mark uint64, body []byte) (
 		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w", err)
 	}
 
-	key, err := h.keys.Load(r.Context(), h.opts.Keys.ServerKey)
+	key, err := h.keys.Load(r.Context(), h.fetchKey)
 	if err != nil {
 		return http.StatusServiceUnavailable, fmt.Errorf("corporate: load ServerKey: %w", err)
 	}
@@ -788,7 +797,7 @@ func (h *BankRequestHandler) verify(r *http.Request, mark uint64, body []byte) (
 	if keyID != key.ID {
 		// The bank may have rotated its key. A key fetched after mark,
 		// including one loaded just above, is not fetched again.
-		rerr = h.keys.Refresh(r.Context(), mark, h.opts.Keys.ServerKey)
+		rerr = h.keys.Refresh(r.Context(), mark, h.fetchKey)
 		if rerr != nil && !errors.Is(rerr, keycache.ErrThrottled) {
 			h.reportError(fmt.Errorf("corporate: refresh ServerKey on X-Key-Id mismatch: %w", rerr))
 		}

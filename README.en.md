@@ -1239,9 +1239,11 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   `DefaultMaxBodyBytes`). Protects a publicly-exposed webhook URL from
   OOM by a hostile POST.
 - ServerKey fetches are shared by concurrent requests and throttled:
-  the next one starts no sooner than 5 s after the previous one,
-  successful or not, and each is bounded by 3 s. POSTs with random
-  `X-Key-Id` cost at most one call to `/bank/sync` per 5 s.
+  the next one starts no sooner than 30 s after a successful one and 5 s
+  after a failed one. A delivery waits for it up to 3 s and then gets 503,
+  while the fetch goes on (up to 60 s), so the next delivery has the key.
+  The client's limiter (`WithRateLimiter`) does not hold these fetches back;
+  a direct `ServerKey` or `PubKey` call waits for it.
 - Unless deduplication is off, concurrent deliveries of the same
   transaction run one after another within the process, so `OnEvent`
   does not run twice. For several replicas use `DedupClaim`
@@ -1292,7 +1294,7 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   `EventTimeout`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
-  While that is not possible (5 s after any key fetch, including right
+  While that is not possible (30 s after any key fetch, including right
   after `Warm`, or while the key provider fails) the answer is 503 and
   Mono retries. Every rejected POST is reported to `OnError`, without
   the body.
@@ -1523,7 +1525,7 @@ case acquiring.HealthActive:       // ok
 - `EventTimeout` (30 s by default) works as in `webhook`: a dropped
   connection does not interrupt `OnEvent`, only this timeout does.
 - A bad signature is answered 503, not 401, while the key cannot be
-  fetched again: 5 s after any key fetch (including right after `Warm`)
+  fetched again: 30 s after any key fetch (including right after `Warm`)
   or while the key provider fails. Mono delivers it again.
 - `MaxAge` is off by default and best left off: it measures
   `modifiedDate`, so a delivery that arrives late gets 200 without `OnEvent`,

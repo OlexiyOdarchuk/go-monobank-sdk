@@ -11,6 +11,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
@@ -59,11 +60,13 @@ type Options struct {
 	// checking.
 	//
 	// Fetches are coalesced (one call for a burst of concurrent
-	// requests) and throttled: the next refresh may start 5 s after the
-	// last call, whether it succeeded or failed. Each call is bounded
-	// by 3 s and is not cancelled when the request that started it goes
-	// away; a request stops waiting for it when the request's own
-	// context ends.
+	// requests) and throttled: the next refresh may start 30 s after a
+	// successful call and 5 s after a failed one. A request waits for a
+	// call at most 3 s, or until its own context ends, and is then
+	// answered 503; the call goes on, for up to 60 s, and its key serves
+	// the next delivery. These calls do not wait for a slot of the
+	// client's rate limiter (monobank.WithRateLimiter) and do not take one, their retries
+	// included; a direct call of the client does.
 	Keys KeyProvider
 
 	// OnEvent is required. It receives the verified and parsed
@@ -422,8 +425,8 @@ type Options struct {
 //
 // The key is loaded lazily: [NewHandler] does no network I/O, and the
 // first POST that needs the key fetches it (one fetch for concurrent
-// first requests, bounded by 3 s, retried no sooner than 5 s after a
-// failure). Calling [Handler.Warm] at startup is recommended: it fails
+// first requests, each waiting at most 3 s, retried no sooner than 5 s
+// after a failure). Calling [Handler.Warm] at startup is recommended: it fails
 // early when the bank is unreachable, and it keeps the key fetch out of
 // the first delivery's 5 s.
 //
@@ -431,7 +434,7 @@ type Options struct {
 // not verify, the answer is 401 only after the key was fetched after the
 // request arrived; the request that loads the key lazily gets 401
 // straight away. Otherwise the handler refetches the key, at most once
-// per 5 s. Within 5 s after any key fetch, including [Handler.Warm] and
+// per 30 s. Within 30 s after a key was fetched, including [Handler.Warm] and
 // a lazy load by an earlier request, and while the key provider fails,
 // it cannot, and the answer is 503: Mono delivers the event again after
 // 60 s, when a newer key can be fetched. So right after Warm, a request
@@ -594,10 +597,10 @@ func (h *Handler) eventContext(r *http.Request) (context.Context, context.Cancel
 // fetch error, if any. It is a no-op once a key is cached. Unlike the
 // request path, Warm is not held back by the 5 s pause after a failed
 // fetch: it is an explicit call and always tries. Warm usually runs
-// at startup, outside any webhook's 5 s budget, so its fetch is bounded
-// by ctx's deadline, or by 10 s when ctx has none. A webhook request
-// that arrives meanwhile shares the fetch but waits for it no longer
-// than 3 s.
+// at startup, outside any webhook's 5 s budget, so it waits
+// until ctx's deadline, or 10 s when ctx has none. The fetch goes on after
+// that, for up to 60 s, and still loads the key. A webhook request that
+// arrives meanwhile shares the fetch but waits for it no longer than 3 s.
 func (h *Handler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
 		return ErrNilKeyProvider
@@ -622,7 +625,7 @@ func (h *Handler) KeyID() string {
 }
 
 func (h *Handler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
-	return h.opts.Keys.ServerKey(ctx)
+	return h.opts.Keys.ServerKey(keyfetch.With(ctx))
 }
 
 // ServeHTTP implements http.Handler — the full webhook-ingest logic:

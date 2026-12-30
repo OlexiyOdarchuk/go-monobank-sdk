@@ -471,7 +471,10 @@ func WithUnsafeRetries(enabled bool) Option {
 // WithRateLimiter sets a client-side throttle. [RateLimiter.Wait]
 // is called on EVERY attempt, including each retry — so a burst of
 // retries after a 502/429 cannot blow past the limiter the moment
-// the upstream recovers. nil is ignored.
+// the upstream recovers. nil is ignored. So with a limiter of one call per
+// minute a retry waits a minute: with such an interval set WithRetry(1, 0, 0),
+// or a deadline on the context. The key a webhook handler loads through the
+// client is fetched outside the limiter.
 //
 // Mono has strict limits (for example, /personal/client-info is one
 // call per 60 s); without a limiter the SDK relies solely on

@@ -625,8 +625,10 @@ with its JSON type, keeps only keys that are JSON names of the SDK's own types (
 their struct tags) and a `type` that is a known constant, and is cut so the prefilled link
 stays under 6 KiB. The public key
 comes from a provider the caller passes in; the handler caches it and throttles
-refetching (at most one call per 5 s, whatever the outcome), so forged requests cost at
-most one call to the bank per 5 s. The constructors do no I/O: the key is loaded on the
+refetching (the next call 30 s after a success, 5 s after a failure), so requests with a
+wrong signature cost at most one call to the bank per 30 s while the bank answers. A key
+fetch of a handler goes outside the client's rate limiter: `internal/keyfetch` marks that
+one request, retries included. A direct `ServerKey` or `PubKey` waits for a slot. The constructors do no I/O: the key is loaded on the
 first `POST` that needs it, or when the caller calls `Warm`, which is recommended at
 startup to fail early and to keep the fetch out of the first delivery. A `GET`, another
 method, an oversized body or a missing `X-Sign` is answered without the key; while it
@@ -637,10 +639,11 @@ the relay nor the caller's functions; the personal spec describes a `GET` check 
 and monobank support (December 2026) said no test request is sent when the personal
 address is set. A body of one space or `{}` is not empty and is verified as any
 other. Concurrent requests share one fetch, which is not tied to the request that
-started it. On the request path it is bounded by 3 s, inside
-monobank's 5 s budget for the whole response; `Warm` runs outside that budget and uses
-the caller's deadline or 10 s, but a request that joins its fetch still waits at most
-3 s. A provider that never returns is abandoned at the bound; after four such calls the
+started it. A request waits for it at most 3 s, inside monobank's 5 s budget for the whole
+response, and is then answered 503; `Warm` waits until the caller's deadline, or 10 s. The
+fetch itself goes on for up to 60 s (for `Warm`, until a later deadline of the caller), and
+its key serves the next delivery. A provider that never returns is abandoned at that
+bound; after four such calls the
 handler stops calling it until one returns. Both handlers share this logic through
 `internal/keycache`. A signature that no key can verify (not base64, or not of the length
 or form its API uses) is refused with 401 before the key is needed.
@@ -751,7 +754,7 @@ In the handlers that verify with the bank's public key (`webhook`, `acquiring` a
 the request arrived (`keycache.Cache.Mark` and `Refresh`; for personal webhooks this check
 runs when `X-Key-Id` differs from the cached key). When the throttle allows no such fetch yet, or
 the fetch fails, the answer is 503, so monobank delivers the body again when a newer
-key can be fetched. This includes the first 5 s after `Warm`: a request with a wrong
+key can be fetched. This includes the first 30 s after `Warm`: a request with a wrong
 signature then gets 503, not 401. Every rejected `POST` is reported to `OnError`, without
 the body.
 
@@ -1107,8 +1110,8 @@ The SDK starts goroutines in three packages, at six `go` statements.
   stop channel. Stopping eviction leaves the limiter usable.
 - In `internal/keycache`, `Cache.startLocked` starts `run` to coordinate a shared key
   fetch. It records the result or timeout, wakes the waiters and returns. Each waiter
-  can leave independently. The fetch has its own deadline (normally 3 s, or for
-  `Warm` the caller's deadline with a 10 s fallback).
+  can leave independently, a request after 3 s. The fetch has its own deadline: 60 s, or
+  for `Warm` the caller's when that is later.
 - `Cache.run` calls the key provider in a separate goroutine. It can send a late
   result to a buffered channel and exit even after the coordinator has returned.
   The cache has no stop method. `run` ends when the fetch returns or its deadline

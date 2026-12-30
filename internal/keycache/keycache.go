@@ -2,12 +2,10 @@
 // fetching it for the webhook handlers in this module.
 //
 // All fetches go through one shared call at a time. The call runs on
-// a context detached from the cancellation of whoever started it and
-// bounded by [FetchTimeout] (or, for [Cache.Warm], by the caller's
-// deadline or [DefaultWarmTimeout]), so one client disconnecting does not fail
-// the fetch for the others, and a provider that never returns cannot
-// hold requests for longer than that bound. Each waiter stops waiting
-// when its own context ends.
+// a context detached from the cancellation of whoever started it, with a
+// bound of its own ([FetchLimit]). A request waits for it no longer than
+// [RequestWait]; the fetch goes on without it, and its key serves the next
+// delivery. Each waiter also stops when its own context ends.
 //
 // Throttled refreshes ([Cache.Refresh]) start at most one fetch per
 // [RefreshInterval] after a success and per [FailureBackoff] after a
@@ -32,29 +30,33 @@ import (
 
 const (
 	// RefreshInterval is the minimum pause after a successful fetch
-	// before a throttled refresh may fetch again. Only a request whose
-	// key is older than its arrival asks for a refresh, and anyone can
-	// send such a request, so this caps what they cost: one call to the
-	// bank per interval. It is short because a key rotated right after
-	// a fetch is not picked up before the interval ends.
-	RefreshInterval = 5 * time.Second
+	// before a throttled refresh may fetch again: requests that ask for a
+	// newer key cost one call to the bank per interval. A key changed right
+	// after a fetch is not picked up before the interval ends, so it is
+	// shorter than the 60 s after which the bank repeats a delivery.
+	RefreshInterval = 30 * time.Second
 
 	// FailureBackoff is the minimum pause after a failed fetch, so a
 	// long upstream failure costs one call per interval instead of one
 	// per request.
 	FailureBackoff = 5 * time.Second
 
-	// FetchTimeout bounds a single fetch. Mono gives the receiver 5 s
-	// to answer a personal webhook; a fetch made inside a request has
-	// to leave time for verification and the callback.
-	FetchTimeout = 3 * time.Second
+	// RequestWait bounds how long a request waits for a fetch. Mono gives
+	// the receiver 5 s to answer a personal webhook; the wait has to leave
+	// time for verification and the callback.
+	RequestWait = 3 * time.Second
 
-	// DefaultWarmTimeout bounds a fetch started by [Cache.Warm] when the
-	// caller's context has no deadline. Warm runs at startup, outside
-	// any webhook's 5 s budget, so it may wait longer than a request.
-	DefaultWarmTimeout = 10 * time.Second
+	// FetchLimit bounds the fetch itself. A fetch slower than
+	// [RequestWait] would otherwise never load a key, however often the
+	// bank repeats.
+	FetchLimit = time.Minute
 
-	// MaxHungFetches caps provider calls that outlived their timeout and
+	// DefaultWarmWait bounds how long [Cache.Warm] waits when the caller's
+	// context has no deadline. Warm runs at startup, outside any webhook's
+	// 5 s budget, so it may wait longer than a request.
+	DefaultWarmWait = 10 * time.Second
+
+	// MaxHungFetches caps provider calls that outlived their limit and
 	// are still running. Each one holds a goroutine the cache cannot
 	// stop; at the cap the cache fails fetches without calling the
 	// provider until one of them returns.
@@ -79,7 +81,7 @@ var (
 )
 
 // Fetcher loads the current key. It should honor ctx, but the cache
-// does not rely on it: a fetch that outlives [FetchTimeout] is
+// does not rely on it: a fetch that outlives [FetchLimit] is
 // abandoned and its result discarded. Abandoned calls that never
 // return are capped by [MaxHungFetches].
 type Fetcher[T any] func(ctx context.Context) (*T, error)
@@ -87,15 +89,15 @@ type Fetcher[T any] func(ctx context.Context) (*T, error)
 // Cache holds the latest key of type T. The zero value is ready to use
 // and holds no key. A Cache must not be copied after first use.
 type Cache[T any] struct {
-	// Now, Timeout, WarmTimeout, OnWait and OnHungReturn exist for
+	// Now, Wait, FetchLimit, OnWait and OnHungReturn exist for
 	// tests. Set them before the cache is shared between goroutines.
 
 	// Now replaces time.Now when non-nil.
 	Now func() time.Time
-	// Timeout replaces FetchTimeout when > 0.
-	Timeout time.Duration
-	// WarmTimeout replaces DefaultWarmTimeout when > 0.
-	WarmTimeout time.Duration
+	// Wait replaces RequestWait when > 0.
+	Wait time.Duration
+	// FetchLimit replaces the constant when > 0.
+	FetchLimit time.Duration
 	// OnWait, when non-nil, is called each time a caller starts
 	// waiting for an unfinished fetch.
 	OnWait func()
@@ -116,9 +118,6 @@ type call struct {
 	done chan struct{}
 	err  error  // written before done is closed
 	seq  uint64 // 0 for a call that never reached the provider
-	// warm marks a fetch started by Warm, whose bound can exceed a
-	// request's.
-	warm bool
 
 	// Guarded by Cache.mu. A provider call is counted as hung only if
 	// it was abandoned before it returned.
@@ -153,7 +152,8 @@ func (c *Cache[T]) Mark() uint64 {
 // fetch in progress, or starts one unless the throttle says it is too
 // soon. It returns [ErrThrottled] when no fetch started after mark can
 // be had now (including when the only one to join had started before
-// mark), the fetch error, or ctx's error if ctx ended first. Whatever
+// mark), the fetch error, ctx's error if ctx ended first, or
+// [context.DeadlineExceeded] after [RequestWait]. Whatever
 // it returns, [Cache.Get] holds the newest key there is.
 func (c *Cache[T]) Refresh(ctx context.Context, mark uint64, fetch Fetcher[T]) error {
 	c.mu.Lock()
@@ -169,11 +169,11 @@ func (c *Cache[T]) Refresh(ctx context.Context, mark uint64, fetch Fetcher[T]) e
 
 			return ErrThrottled
 		}
-		cl = c.startLocked(ctx, fetch, time.Now().Add(c.requestTimeout()), false)
+		cl = c.startLocked(ctx, fetch, time.Now().Add(c.fetchLimit()))
 	}
 	c.mu.Unlock()
 
-	if err := c.wait(ctx, cl, c.requestTimeout()); err != nil {
+	if err := c.wait(ctx, cl, c.requestWait()); err != nil {
 		return err
 	}
 	if cl.seq <= mark {
@@ -205,10 +205,10 @@ func (c *Cache[T]) Load(ctx context.Context, fetch Fetcher[T]) (*T, error) {
 
 			return nil, ErrBackoff
 		}
-		cl = c.startLocked(ctx, fetch, time.Now().Add(c.requestTimeout()), false)
+		cl = c.startLocked(ctx, fetch, time.Now().Add(c.fetchLimit()))
 	}
 	c.mu.Unlock()
-	if err := c.wait(ctx, cl, c.requestTimeout()); err != nil {
+	if err := c.wait(ctx, cl, c.requestWait()); err != nil {
 		return nil, err
 	}
 	if v := c.Get(); v != nil {
@@ -220,9 +220,9 @@ func (c *Cache[T]) Load(ctx context.Context, fetch Fetcher[T]) (*T, error) {
 
 // Warm loads a key if none is cached, ignoring the throttle; it is a
 // no-op when a key is already cached. It joins a fetch already in
-// progress. A fetch Warm starts is bounded by ctx's deadline, or by
-// [DefaultWarmTimeout] when ctx has none; request-path callers that
-// join it still stop waiting after [FetchTimeout].
+// progress. Warm waits until ctx's deadline, or [DefaultWarmWait] when ctx
+// has none; the fetch goes on after that, until [FetchLimit] or ctx's
+// deadline, whichever is later.
 func (c *Cache[T]) Warm(ctx context.Context, fetch Fetcher[T]) error {
 	c.mu.Lock()
 	if c.val != nil {
@@ -230,29 +230,37 @@ func (c *Cache[T]) Warm(ctx context.Context, fetch Fetcher[T]) error {
 
 		return nil
 	}
+	limit := time.Now().Add(c.fetchLimit())
+	wait := DefaultWarmWait
+	if own, ok := ctx.Deadline(); ok {
+		wait = 0
+		if own.After(limit) {
+			limit = own
+		}
+	}
 	cl := c.inflight
 	if cl == nil {
-		deadline, ok := ctx.Deadline()
-		if !ok {
-			wt := c.WarmTimeout
-			if wt <= 0 {
-				wt = DefaultWarmTimeout
-			}
-			deadline = time.Now().Add(wt)
-		}
-		cl = c.startLocked(ctx, fetch, deadline, true)
+		cl = c.startLocked(ctx, fetch, limit)
 	}
 	c.mu.Unlock()
 
-	return c.wait(ctx, cl, 0)
+	return c.wait(ctx, cl, wait)
 }
 
-func (c *Cache[T]) requestTimeout() time.Duration {
-	if c.Timeout > 0 {
-		return c.Timeout
+func (c *Cache[T]) requestWait() time.Duration {
+	if c.Wait > 0 {
+		return c.Wait
 	}
 
-	return FetchTimeout
+	return RequestWait
+}
+
+func (c *Cache[T]) fetchLimit() time.Duration {
+	if c.FetchLimit > 0 {
+		return c.FetchLimit
+	}
+
+	return FetchLimit
 }
 
 func (c *Cache[T]) now() time.Time {
@@ -263,10 +271,10 @@ func (c *Cache[T]) now() time.Time {
 	return time.Now()
 }
 
-// startLocked starts the shared fetch, bounded by deadline; warm marks
-// a fetch started by Warm. The caller holds c.mu.
-func (c *Cache[T]) startLocked(ctx context.Context, fetch Fetcher[T], deadline time.Time, warm bool) *call {
-	cl := &call{done: make(chan struct{}), warm: warm}
+// startLocked starts the shared fetch, bounded by deadline. The caller
+// holds c.mu.
+func (c *Cache[T]) startLocked(ctx context.Context, fetch Fetcher[T], deadline time.Time) *call {
+	cl := &call{done: make(chan struct{})}
 	if c.hung >= MaxHungFetches {
 		// Calling the provider again would only park another goroutine
 		// next to the ones that never came back.
@@ -291,7 +299,7 @@ func (c *Cache[T]) run(ctx context.Context, cancel context.CancelFunc, cl *call,
 	defer cancel()
 
 	// The provider runs in its own goroutine so that one ignoring ctx
-	// cannot keep the call open past the timeout. Buffered: a late
+	// cannot keep the call open past the limit. Buffered: a late
 	// result is dropped without blocking the goroutine forever.
 	res := make(chan result[T], 1)
 	go func() {
@@ -345,11 +353,8 @@ func (c *Cache[T]) run(ctx context.Context, cancel context.CancelFunc, cl *call,
 	close(cl.done)
 }
 
-// wait waits for cl or for ctx to end. When cl was started by Warm and
-// limit > 0, it also stops after limit: that keeps a request from
-// waiting past its budget on a fetch with a longer bound. A fetch
-// started by a request is already bounded by the same limit, so its
-// outcome is always awaited.
+// wait waits for cl, for ctx to end and, when limit > 0, no longer than
+// limit.
 func (c *Cache[T]) wait(ctx context.Context, cl *call, limit time.Duration) error {
 	select {
 	case <-cl.done:
@@ -360,7 +365,7 @@ func (c *Cache[T]) wait(ctx context.Context, cl *call, limit time.Duration) erro
 		c.OnWait()
 	}
 	var expired <-chan time.Time
-	if limit > 0 && cl.warm {
+	if limit > 0 {
 		t := time.NewTimer(limit)
 		defer t.Stop()
 		expired = t.C
@@ -371,6 +376,6 @@ func (c *Cache[T]) wait(ctx context.Context, cl *call, limit time.Duration) erro
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-expired:
-		return fmt.Errorf("key fetch: %w", context.DeadlineExceeded)
+		return fmt.Errorf("key fetch is not finished yet: %w", context.DeadlineExceeded)
 	}
 }

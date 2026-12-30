@@ -11,6 +11,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 )
 
@@ -53,11 +54,13 @@ type WebhookHandlerOptions struct {
 	// fails to verify — the documented way to pick up a rotated key.
 	//
 	// Fetches are coalesced (one call for a burst of concurrent
-	// requests) and throttled: the next refresh may start 5 s after the
-	// last call, whether it succeeded or failed. Each call is bounded
-	// by 3 s and is not cancelled when the request that started it goes
-	// away; a request stops waiting for it when the request's own
-	// context ends.
+	// requests) and throttled: the next refresh may start 30 s after a
+	// successful call and 5 s after a failed one. A request waits for a
+	// call at most 3 s, or until its own context ends, and is then
+	// answered 503; the call goes on, for up to 60 s, and its key serves
+	// the next delivery. These calls do not wait for a slot of the
+	// client's rate limiter (monobank.WithRateLimiter) and do not take one, their retries
+	// included; a direct call of the client does.
 	Keys PubKeyProvider
 
 	// OnEvent is required. It receives the verified, parsed invoice
@@ -284,7 +287,7 @@ type WebhookHandlerOptions struct {
 // A bad signature is answered 401 only after it failed against a key
 // fetched after the request arrived; the request that loads the key
 // lazily gets 401 straight away. Otherwise the handler refetches the
-// key, at most once per 5 s. Within 5 s after any key fetch, including
+// key, at most once per 30 s. Within 30 s after a key was fetched, including
 // [WebhookHandler.Warm] and a lazy load by an earlier request, and
 // while the key provider fails, it cannot, and a bad signature is
 // answered 503: Mono delivers the body again later, when a newer key
@@ -293,7 +296,7 @@ type WebhookHandlerOptions struct {
 //
 // The key is loaded lazily: [NewWebhookHandler] does no network I/O,
 // and the first POST that needs the key fetches it (one fetch for
-// concurrent first requests, bounded by 3 s, retried no sooner than
+// concurrent first requests, each waiting at most 3 s, retried no sooner than
 // 5 s after a failure). Calling [WebhookHandler.Warm] at startup is
 // recommended: it fails early when the key cannot be fetched, and it
 // keeps the key fetch out of the first delivery.
@@ -407,10 +410,10 @@ func (h *WebhookHandler) eventContext(r *http.Request) (context.Context, context
 // fetch error, if any. It is a no-op once a key is cached. Unlike the
 // request path, Warm is not held back by the 5 s pause after a failed
 // fetch: it is an explicit call and always tries. Warm usually runs
-// at startup, outside any webhook request, so its fetch is bounded
-// by ctx's deadline, or by 10 s when ctx has none. A webhook request
-// that arrives meanwhile shares the fetch but waits for it no longer
-// than 3 s.
+// at startup, outside any webhook request, so it waits
+// until ctx's deadline, or 10 s when ctx has none. The fetch goes on after
+// that, for up to 60 s, and still loads the key. A webhook request that
+// arrives meanwhile shares the fetch but waits for it no longer than 3 s.
 func (h *WebhookHandler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
 		return ErrNilKeyProvider
@@ -423,7 +426,7 @@ func (h *WebhookHandler) Warm(ctx context.Context) error {
 }
 
 func (h *WebhookHandler) fetchKey(ctx context.Context) (*ecdsa.PublicKey, error) {
-	sk, err := h.opts.Keys.PubKey(ctx)
+	sk, err := h.opts.Keys.PubKey(keyfetch.With(ctx))
 	if err != nil {
 		return nil, err
 	}

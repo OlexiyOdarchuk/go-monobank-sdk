@@ -71,7 +71,7 @@ func TestHandler_failedRecheckAnswers503(t *testing.T) {
 
 // recheck is the longest a delivery signed with a rotated key may have
 // to wait for a key fetch.
-const recheck = 5 * time.Second
+const recheck = 30 * time.Second
 
 // warmWithClock installs a fake clock at the current time before Warm,
 // so the key fetched by Warm opens a real refresh window.
