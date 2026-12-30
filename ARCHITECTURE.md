@@ -132,7 +132,30 @@ known field at all, because an order not made through the API may lack `store_or
 After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
 bank may have done the work and that the order has to be read before a repeat.
 
-`corporate.Grants` reads one page per call. The company signs the time and path.
+A `corporate` answer without the id, link or status the call is made for is an error that
+wraps `ErrEmptyResponse`; after `Auth`, `Register` and `SignatureCreate` any 200 that cannot
+be used says that the request may have been created. `RegistrationStatus` requires `keyId`
+only with `Approved`: the spec promises it after the approval. The registration calls
+take the public key from the maker when none is given and refuse another one, because the
+bank checks the signature with the key from the body; they go without `X-Key-Id`.
+
+A date that decides access never reads as "without end" when it cannot be read. In
+`GrantInfo` such an `expiresAt` is a pointer to the zero time with the text beside it, and
+the rest of the page is kept; `CheckAuthStatus` returns `ErrAccessStatusUnreadable` with what
+could be read, and takes only a JSON object for an answer. A missing `expiresAt` is nil, like
+null (agreed with monobank-rs).
+
+A page of grants is read row by row. A number in a text field is kept as text
+and a value of another type is left empty; a row that is
+not an object, null included, is left out and reported by `ErrGrantsUnreadable` beside the rest
+of the page, and `GrantsIter` goes on and reports it last. The lenient decoding of `GrantInfo`,
+`MonoIDInfo` and `Signer` is in unexported types: a public `UnmarshalJSON` would be promoted
+into a struct that embeds the type and drop the struct's other fields.
+
+`corporate.Grants` reads one page per call. `GrantsIter` reads them all, ends with an error on
+a cursor it has already used, and keeps to the documented 10 requests a minute: the client
+remembers when its last ten requests for grants were sent, retries and `Grants` included,
+and the iterator waits before each attempt, ahead of the signature. The company signs the time and path.
 The limit and opaque cursor go in the query, outside the signature. A null or
 blank next cursor ends the list. Only a mask of each request ID comes back, so callers
 retain the original ID for revocation.
@@ -156,9 +179,9 @@ not begun either. That error, and the one of a context that ends or a rate limit
 fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. Two POSTs only read and are retried like a `GET`:
-`business.SearchSalaryRegistryRecipients` (bank support, 2026-12-24) and
-`personal.PaymentStatus`. Their `internal/readpost` mark belongs to the
+second payment. Three POSTs only read and are retried like a `GET`:
+`business.SearchSalaryRegistryRecipients` (bank support, 2026-12-24),
+`personal.PaymentStatus` and `corporate.RegistrationStatus`. Their `internal/readpost` mark belongs to the
 individual request so another call sharing its context cannot inherit retries. It never
 marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
@@ -188,7 +211,9 @@ their retries. Also marked are
 letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
 a grant or file a name change, where a repeat after a lost answer could report work
-that was done as a failure; `WithUnsafeRetries` does not turn these back on. So are
+that was done as a failure, and the three that create something, `Auth`, `Register` and
+`SignatureCreate`, where it could create a second one; `WithUnsafeRetries` does not turn
+these back on. So are
 `openbanking.Client.CreateConsent` and `StartConsentAuthorisation` (decision of 2026-12-30,
 parity with monobank-rs): a second consent may replace the first, and the spec does not say
 how. The `DELETE`s
@@ -238,6 +263,11 @@ apply to it: it goes through the same loop, with the request and its body reader
 attempt, and it may be sent more than once. `PayLink` sends nothing. What a
 caller gets after the last attempt has the shape it had without retries: the `*APIError`,
 with `ErrRateLimited` wrapped around it for a 429.
+
+The jar endpoints are in no published spec, so an answer is checked only for what a jar
+cannot do without: `ByLongID` returns an error for one without `jarId`, `amount` or
+`currency`, `ByShortID` for one with none of its jar fields, and a missing `jarAmount` shows
+in `SendInfo.HasJarAmount`.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
@@ -410,8 +440,15 @@ three times in a row is `monobank.ErrEmptyResponse`.
   before they look at the range. An empty or blank id in a query or a body is refused before
   the request too; it is trimmed only to decide, never in what is sent: `ErrEmptyID` in
   `acquiring`, `personal` and `corporate`, `ErrInvalidRequest` in `business`
-  (`ErrOperationRefRequired` for `Operation`). `corporate.RevokeGrant` also refuses a
-  request ID with spaces at its ends or control characters, and `business.PreparePayment`
+  (`ErrOperationRefRequired` for `Operation`). Every `corporate` call with a request ID
+  also refuses one with spaces at its ends or control characters. `corporate.Transactions`
+  refuses a period in reverse order or over 2 682 000 s (`bank.ErrInvalidTimeRange`),
+  `SignatureCreate` what the schema does not allow and an empty hash type
+  (`ErrInvalidSignatureRequest`), `Auth` permissions that are not letters and `sendIds` that are
+  not `jar/…` (`ErrInvalidPermissions`, `ErrInvalidSendID`), `Rename` a name that is blank or
+  over 200 characters (`ErrInvalidCompanyName`). `X-Callback` and the monoKEP `callbackUrl`
+  are checked like a webhook address and must be ASCII. `AllowInsecureCallback`, for tests and
+  debugging, lets http through for both; monobank-rs has no such switch. `business.PreparePayment`
   blank IBANs, receiver code and name, payer id, destination and reference, a currency other
   than `980` and an idempotency key with whitespace at its ends or control characters (the
   spec leaves the rest of the key to the client). The salary registry calls of `business`

@@ -9,6 +9,16 @@
 
 ### Added
 
+- `corporate.Client.GrantsIter` читає всі чинні доступи й тримається 10 запитів на хвилину
+  разом із повторами; повторений банком курсор завершує його помилкою
+  `ErrGrantCursorRepeated`. Власним реалізаціям інтерфейсу `corporate.API` і мокам треба
+  додати метод `GrantsIter` (#596).
+- `corporate.SignatureStatusResponse.IsSigned` та `IsFinished`; `corporate.KeyReasonOf` з типом
+  `KeyReason` називає причину 403 (`KeyReasonUnknown`, `KeyReasonNotActive`,
+  `KeyReasonInvalidSign`) (#596).
+- `corporate` читає `inn` (`MonoID`) і `tin` підписанта також як число; `auth.Corp` маскується у
+  `fmt` і `slog`, як інші типи (#596).
+
 - **`openbanking`: виписка всіма сторінками й зручніші відповіді (#590).** Інтерфейс `API` не
   змінився.
   - `Client.TransactionsAll` — ітератор за всіма сторінками виписки; курсор, що повторився, —
@@ -43,6 +53,17 @@
   10 с, після нього 408) читання тіла, `MaxBodyBytes`
   (`DefaultSignatureCallbackMaxBodyBytes`, 1 МіБ) його розмір. Без `OnRequestID` конструктор
   повертає `ErrNilOnRequestID`. `BankRequestHandler` і далі вимагає підпису.
+
+- `jar.ParseShareLink` дістає короткий id з посилання на банку (#594):
+  `https://send.monobank.ua/jar/<id>` або старішого без `/jar/`, зі схемою чи без неї, з
+  параметрами чи без них. Усе інше — `jar.ErrInvalidShareLink`.
+- Нові поля `jar` (#594): `Info.Description`, `Info.Closed` і `Info.HasClosed`, за яким видно, чи
+  відомо, що банку закрито; `SendInfo.OwnerName`, `SendInfo.Currency` і `SendInfo.HasJarAmount`,
+  за яким відсутній `jarAmount` відрізняється від нуля. У логах опис та імʼя власника
+  замасковано. Якщо ви створюєте `Info` чи `SendInfo` без назв полів, додайте назви.
+- `currency` знає коди, вилучені з ISO 4217 від 2017 року, які лишилися в старих виписках
+  (#594): `BYR`, `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`. `ANG` читається як 532, номер
+  його наступника `XCG`, тож друкується як `XCG`.
 
 - `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
   формі `YYYY-MM-DD` (#497).
@@ -97,13 +118,18 @@
   На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
   рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
   `GrantedAt` нульовий, якщо банк не надіслав дати або її не вдалося прочитати;
-  `expiresAt`, що не є RFC 3339, лишається помилкою всієї сторінки.
+  `expiresAt`, що не є RFC 3339, не ламає сторінки: `ExpiresAt` вказує на нульовий час
+  (доступ читається як завершений, а не безстроковий), текст банку лежить у новому полі
+  `ExpiresAtText` (#596). У решті полів рядка число читається
+  як текст, а значення іншого типу лишається порожнім. Рядок, що не є об'єктом, зокрема `null`, не потрапляє на сторінку, а разом із нею повертається
+  `ErrGrantsUnreadable`; `GrantsIter` читає далі й повідомляє про це наприкінці. Відповідь без
+  `grants` є помилкою, що обгортає `monobank.ErrEmptyResponse`.
   Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
 
 - `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
   приховує всі поля у `fmt` та `slog`. Якщо у відповіді немає жодного поля monoID
   (сам `clientId` не рахується), метод повертає нову помилку `corporate.ErrNoMonoIDData`:
-  перевірте права доступу. Метод `ClientInfo` не змінився. Реалізаціям `corporate.API`
+  перевірте права доступу. Реалізаціям `corporate.API`
   і мокам треба додати метод `MonoID`.
 
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
@@ -520,6 +546,39 @@
 
 ### Changed
 
+- **Увага: `corporate` перевіряє запити до надсилання (#596).** Нічого не надсилається, а помилка
+  називає поле, якщо:
+  - `requestID` у `ClientInfo`, `MonoID`, `Transactions`, `TransactionsRange(Iter)`, `CheckAuth`,
+    `CheckAuthStatus`, `SignatureStatus` чи `SignatureCancel` порожній, має пробіли на краях або
+    керівні символи (`ErrEmptyID`);
+  - у `SignatureCreate` не від 1 до 10 документів, немає назви чи типу, геш не з
+    шістнадцяткових цифр (для `Dstu256` і `Gost` їх має бути 64), не задано `HashType`
+    (банк узяв би застарілий Gost) або `CallbackURL` не є адресою, придатною для вебхука (`ErrInvalidSignatureRequest`). Адресу `http` поза
+    localhost, яку раніше SDK надсилав, тепер пропускає лише `AllowInsecureCallback(true)`,
+    призначений для тестів і налагодження; для `X-Callback` він діє, як і раніше;
+  - період `Transactions` не йде від меншого до більшого або довший за 2 682 000 с
+    (`bank.ErrInvalidTimeRange`);
+  - право не є латинською літерою (`ErrInvalidPermissions`), `SendIDs` не мають вигляду `jar/…`
+    (`ErrInvalidSendID`), `X-Callback` містить пробіли, логін, фрагмент, не-ASCII символи чи
+    неможливий порт (`ErrInvalidCallback`, її текст тепер «corporate: invalid X-Callback»);
+  - назва в `Rename` порожня або довша за 200 символів (`ErrInvalidCompanyName`).
+- **Увага: неповна відповідь у `corporate` стала помилкою (#596).** Вона обгортає
+  `monobank.ErrEmptyResponse`, коли бракує `id` у `GetSettings`, `permissions` у `ClientInfo`,
+  `status` у `RegistrationStatus` і `RegistrationCancel` (а для `Approved` і `keyId`), `requestId`
+  чи статусу документа в `SignatureStatus`; `ClientInfo` і `SignatureStatus` разом із помилкою
+  повертають те, що вдалося прочитати. Після `Auth`, `Register` і `SignatureCreate`
+  помилка каже, що запит міг бути створений; `SignatureCreate` разом із нею повертає відповідь,
+  якщо в ній є `requestId`. `CheckAuthStatus` вважає доступ безстроковим лише за `{}`: порожнє
+  тіло дає `ErrAccessStatusUnreadable`, а те, що вдалося прочитати, повертається з помилкою.
+  `MonoID` із самими пробілами в полях повертає `ErrNoMonoIDData`.
+- **Увага: `corporate.Auth`, `AuthWithOptions`, `Register` і `SignatureCreate` надсилаються один раз
+  і з `WithUnsafeRetries` (#596).** `RegistrationStatus` лише читає, тож повторюється, як `GET`.
+- **Увага: `corporate.Register`, `RegistrationStatus` і `RegistrationCancel` звіряють відкритий ключ
+  (#596).** Без ключа береться ключ, яким клієнт підписує запити; інший ключ відхиляється
+  (`ErrPublicKeyMismatch`). Якщо власна реалізація `auth.CorpAuthMakerAPI` не має `PublicKeyPEM`,
+  переданий ключ надсилається як є, а без ключа повертається `ErrNoPublicKey`. `X-Key-Id` у цих
+  запитах більше не надсилається: за специфікацією він не потрібен.
+
 - **Увага:** `openbanking.RequestTestCertificate` на продакшн-адресі (типова для `New`)
   повертає `ErrInvalidRequest`, нічого не надсилаючи (#590). Створюйте клієнт через
   `NewSandbox`.
@@ -654,6 +713,18 @@
   а не `==`. `business`: `ErrInvalidRequest` для
   `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips` і `DeletePayslips`;
   `ErrOperationRefRequired` для значення з самих пробілів у `Operation`.
+- **Увага: `jar.Client.ByLongID` повертає помилку, якщо у відповіді немає `jarId`, `amount` чи
+  `currency` (#594).** Раніше такі поля ставали нулем або порожнім рядком.
+- **Увага: `jar.Client.ByShortID` перевіряє id до запиту (#594).** Id із самих пробілів —
+  `ErrEmptyClientID`, а не з латинських літер і цифр (наприклад, ціле посилання) — новий
+  `ErrInvalidClientID`.
+- **Увага: вилучені валюти тепер мають назву й свою кількість знаків (#594).**
+  `currency.Code(191).String()` повертає `HRK` замість `191`; `BYR` не має дробових знаків, тож
+  125 — це `125 BYR`, а не 1.25. `business.Account.BalanceMoneyChecked`,
+  `business.BalancePoint.MoneyChecked` і `business.WebhookPayment.AmountMoney` перераховують
+  такі валюти замість `ErrUnknownCurrency`.
+- `money.ParseMajor` приймає зайві нулі в кінці дробової частини (#594): `"1.500"` у гривнях —
+  це 1.50. Інші зайві знаки, як і раніше, помилка.
 - **Увага: `business` відхиляє до надсилання запити, що не можуть бути правильними (#581).**
   Помилка називає поле, а для отримувача й номер рядка, і ніколи не повторює значення.
   - `PreparePayment`: `Currency` має бути `980`, єдина валюта за специфікацією. **Якщо ви
@@ -708,7 +779,7 @@
 - **Увага:** `acquiring.WalletPayment` відхиляє `ErrEmptyID` непорожні `CardToken`, `GToken` і
   `AToken` з самих пробілів.
 - **Увага:** `corporate.RevokeGrant` відхиляє `ErrEmptyID` також `requestID` з пробілами на
-  краях або керівними символами.
+  краях або керівними символами. Так само роблять решта викликів `corporate` з `requestID` (#596).
 - **Увага.** `bank.DrainWindow` повертає `ErrInvalidTimeRange` для `to < from` замість порожнього успішного результату. Запитів немає (#392).
 
 - **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту (#524).**
