@@ -753,7 +753,7 @@ cli := personal.New(token,
 ```go
 slog.Info("auth", "creds", auth.NewPersonal(token))
 // → ... creds=auth.Personal{token:***}
-fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
+fmt.Printf("%+v\n", account) // {id:*** … iban:UA***6001 cardMasks:[****1234] …}
 ```
 
 Що покрито:
@@ -761,7 +761,7 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - **Секрети.** `auth.Personal`, `auth.CorpAuthMaker`,
   `business.TokenAuth`, `business.WebhookHandlerOptions` (підписні секрети),
   `business.TokenCredentials`, `business.TokenHandlerOptions`,
-  `acquiring.TokenAuth`, `*installment.Client`,
+  `acquiring.TokenAuth`, `installment.Client` (значення й вказівник),
   `openbanking.MTLSConfig`: у slog і в `fmt` з будь-яким дієсловом
   (`%v`, `%+v`, `%#v`, `%s`…). `json.Marshal` дає `{"Token":"***"}` для
   обох `TokenAuth`, маскує обидва поля `business.TokenCredentials`, а для
@@ -772,11 +772,15 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - **Персональні й карткові дані.** Типи з `LogValue` у `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
   `jar`, `webhook`: IBAN → країна й останні 4, номер картки →
-  останні 4, імʼя → перша літера, РНОКПП/ЄДРПОУ, номери документів,
-  `clientId`, CVV, термін дії й токени карток → `***`, `sendId` і id
-  квитанцій не показуються, вільний текст (призначення, коментарі), а в
-  `jar` і назва банки, імʼя власника та зображення → лише ознака
-  наявності. `acquiring` маскує запити, відповіді, позиції кошика, рядки
+  останні 4, імʼя → перша літера й `***` (довжини не видно), РНОКПП/ЄДРПОУ,
+  номери документів, `clientId`, id рахунків і банок у `bank`, CVV, термін
+  дії й токени карток → `***`, `sendId` і id квитанцій не показуються,
+  вільний текст (призначення, коментарі), зарплата й `leClientID` у
+  `business`, а в `jar` і назва банки, імʼя власника та зображення → лише
+  ознака наявності. IBAN до 8 символів, маска картки до 6 або значення з
+  не-ASCII символом приховується цілком. Імʼя контрагента в
+  `bank.Transaction` і `business.WebhookPayment`, а в останньому й обидва
+  IBAN → `***`. `acquiring` маскує запити, відповіді, позиції кошика, рядки
   виписки, дані мерчанта, співробітників, субмерчантів і отримувачів
   спліту: імена, IBAN і маски карток (`maskedPan`) → `***` цілком, тексти
   замовлення (`reference`, `destination`, `comment`, `extRef`), назви
@@ -790,7 +794,8 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
   `LogValue` у godoc.
 - **Адреси.** У тих самих типах від URL лишаються схема, хост і порт,
   від адреси власної схеми застосунку — лише схема (`myapp://***`), а без
-  `//` після двокрапки (`myapp:done`) — `***`. Посилання `openbanking`
+  `//` після двокрапки (`myapp:done`) або з невидимим чи керівним символом
+  або хибним UTF-8 у хості — `***`. Посилання `openbanking`
   (`_links`) показуються лише ознакою наявності. Так само, як адреси,
   показуються посилання `acquiring` на сторінки оплати, QR, 3-D Secure і
   чека. Де адреса сама є
@@ -807,6 +812,16 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - `fmt` не викликає методів у неекспортованих полях. DTO в
   неекспортованому полі вашої структури друкується як є. Токени й
   ключі SDK зберігає так, що їх не видно й там.
+- Решта клієнтів (`personal`, `corporate`, `business`, `acquiring`,
+  `openbanking`, `bank`, `jar` і сам `monobank.Client`) не мають
+  `LogValue`: при друку токена й ключа не видно, а базова адреса може
+  друкуватися як є (`jar` — з будь-яким дієсловом, решта — з `%s` і `%q`).
+- Вказівник на звичайний зріз, map чи власну структуру з DTO
+  (`*[]installment.Product`), який лежить у структурі, зрізі чи map,
+  `fmt` з `%s` і `%q` друкує без маски: дієслово вказівнику не підходить,
+  і методи елементів не викликаються. Беріть `%v` або іменований тип
+  списку з SDK (`bank.Accounts`, `business.Contacts`,
+  `openbanking.AccountList`), який маскує себе сам.
 - `%p` і `%w` зі значенням, яке не є помилкою, `fmt` обробляє сам, без
   `Format`, тож маска не діє. Це стосується всіх типів SDK.
 - Маскування працює для `fmt` і slog. Інструменти, що читають поля
