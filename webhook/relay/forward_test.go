@@ -188,6 +188,7 @@ func TestWhichAnswersAreRetried(t *testing.T) {
 		200: delivered, 202: delivered, 204: delivered, 299: delivered,
 		408: retry, 429: retry, 500: retry, 502: retry, 503: retry, 599: retry,
 		300: refused, 302: refused, 304: refused, 400: refused, 401: refused, 403: refused, 404: refused,
+		600: refused, 700: refused, 999: refused, // no class of RFC 9110, so not a 5xx
 	} {
 		assert.Equal(t, want, classify(status).kind, "status %d", status)
 	}
@@ -698,4 +699,17 @@ func TestBrokenValuesElsewhereDoNotHideTheEvent(t *testing.T) {
 		synctest.Wait()
 		assert.Equal(t, 5, l.count())
 	})
+}
+
+// A hop count is a decimal number of at most 9 digits.
+func TestHopCountHasAtMostNineDigits(t *testing.T) {
+	for v, want := range map[string]int{"0": 0, "000000001": 1, "999999999": 999999999} {
+		n, ok := incomingHops(http.Header{HopsHeader: {v}})
+		assert.True(t, ok, v)
+		assert.Equal(t, want, n, v)
+	}
+	for _, v := range []string{"0000000001", "1000000000", "0000000000"} {
+		_, ok := incomingHops(http.Header{HopsHeader: {v}})
+		assert.False(t, ok, v)
+	}
 }
