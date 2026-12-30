@@ -277,8 +277,9 @@ type webhookRequest struct {
 // answer "строго HTTP статус-кодом 200"; only then do POST events
 // start. Each event must be answered with 200 within 5 s, otherwise
 // Mono retries after 60 and 600 s, and if the third attempt also gets
-// no answer the webhook is switched off — after which it has to be set
-// again with this call.
+// no answer the webhook is switched off. Bank support confirmed it
+// (2026-12-30): after three failed deliveries it has to be registered
+// again with this call to receive later transactions.
 //
 // monobank support (December 2026) said a 200 answer to
 // POST /personal/webhook means the address was accepted and saved, and
