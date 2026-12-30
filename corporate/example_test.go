@@ -97,9 +97,9 @@ func ExampleClient_SignatureCreate() {
 			Type:     corporate.DocTypePDF,
 			Link:     "https://yourapp.example.com/agreement.pdf",
 		}},
-		// The bank POSTs status changes here. Treat the body as a hint and
-		// confirm the state with SignatureStatus.
-		CallbackURL: "https://yourapp.example.com/sign-cb",
+		// Serve it with corporate.NewSignatureCallbackHandler. The last
+		// segment is random.
+		CallbackURL: "https://yourapp.example.com/sign-cb/some_random_data_for_security",
 	})
 	if err != nil {
 		log.Fatal(err)

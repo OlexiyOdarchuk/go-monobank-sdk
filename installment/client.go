@@ -289,9 +289,10 @@ type APIError struct {
 	Message    string `json:"message"`
 	TraceID    string
 	// RetryAfter is the wait the bank asked for in Retry-After, or without
-	// it in X-Rate-Limit-Retry-After-Seconds, or 0 if it asked for none. A wait longer than the maxDelay of [WithRetry] is not
-	// slept, and a call that changes something is not repeated: the caller
-	// decides whether to come back after it.
+	// it in X-Rate-Limit-Retry-After-Seconds, or 0 if it asked for none. A
+	// wait longer than the maxDelay of [WithRetry] is not slept, and a call
+	// that changes something is not repeated: the caller decides whether to
+	// come back after it.
 	RetryAfter time.Duration
 	// Route is the path of the call in the API, "/api/order/state" for
 	// example, without the base URL. Error does not print it.
@@ -389,9 +390,9 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // [Client.GuaranteeLetterData] and [Client.GuaranteeLetterDataV2], after a
 // 429, 500, 502, 503 or 504 and after a transport failure: a refused
 // connection or a timeout, and also one that will not pass by itself, such as
-// a certificate that is not trusted. Any other answer is returned as it is, and so is
-// [ErrIncompleteResponse]. The calls that create or change something are sent
-// once, whatever this option says.
+// a certificate that is not trusted. Any other answer is returned as it is,
+// and so is [ErrIncompleteResponse]. The calls that create or change something
+// are sent once, whatever this option says.
 //
 // Each attempt has its own timeout (that of the client of [WithHTTPClient],
 // 30 s by default), so bound the whole call with a context deadline. Without
@@ -405,10 +406,10 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // the failure in the same way.
 //
 // When the bank asks for a wait in Retry-After, or without it in
-// X-Rate-Limit-Retry-After-Seconds, that wait is slept if it is at
-// most maxDelay; a longer one ends the retries and the error is returned at
-// once, with the wait in [APIError.RetryAfter]. "Retry-After: 0" or a past
-// date still waits 50 ms, or maxDelay if it is shorter.
+// X-Rate-Limit-Retry-After-Seconds, that wait is slept if it is at most
+// maxDelay; a longer one ends the retries and the error is returned at once,
+// with the wait in [APIError.RetryAfter]. "Retry-After: 0" or a past date
+// still waits 50 ms, or maxDelay if it is shorter.
 func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 	return func(c *Client) { c.retry = c.retry.With(attempts, baseDelay, maxDelay) }
 }
@@ -459,11 +460,11 @@ type Client struct {
 //
 // New returns an error when storeID is empty, only whitespace
 // ([ErrEmptyStoreID]) or cannot be sent in a header ([ErrInvalidStoreID]),
-// when secret is empty or only whitespace ([ErrEmptySecret]), when the configured base URL has
-// an http:// scheme on a non-loopback host ([ErrInsecureBaseURL], opt out
-// with [WithInsecureBaseURL]) or is not a plain absolute URL
-// ([ErrInvalidBaseURL]), or when [WithUserAgentPrefix] was given a value
-// that cannot be sent ([ErrInvalidUserAgent]).
+// when secret is empty or only whitespace ([ErrEmptySecret]), when the
+// configured base URL has an http:// scheme on a non-loopback host
+// ([ErrInsecureBaseURL], opt out with [WithInsecureBaseURL]) or is not a
+// plain absolute URL ([ErrInvalidBaseURL]), or when [WithUserAgentPrefix]
+// was given a value that cannot be sent ([ErrInvalidUserAgent]).
 //
 // CAUTION: the default is production. Forgetting [WithBaseURL] in a
 // test environment makes the first call hit the live API. Sandbox

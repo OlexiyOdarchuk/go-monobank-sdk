@@ -156,18 +156,16 @@ func TestCreateOrder_200WithAnIDIsAnOrder(t *testing.T) {
 	require.EqualError(t, err, "installment: incomplete response: no order_id")
 }
 
-func TestCreateQRCart_200WithAnIDIsACart(t *testing.T) {
-	const id = "fa4a8249-336e-4e6d-9b85-79bc8be62377"
-	for _, status := range []int{http.StatusOK, http.StatusCreated} {
-		cart, err := clientReturning(t, status, `{"id":"`+id+`"}`).CreateQRCartWithResponse(t.Context(), validCart())
-		require.NoError(t, err)
-		assert.Equal(t, id, cart.ID)
-		require.NoError(t, clientReturning(t, status, `{"id":"`+id+`"}`).CreateQRCart(t.Context(), validCart())) //nolint:staticcheck // deprecated
-	}
-	for _, body := range []string{`{}`, ``, `{"id":" "}`, `<html>`} {
-		c := clientReturning(t, http.StatusOK, body)
-		require.ErrorIs(t, errOf(c.CreateQRCartWithResponse(t.Context(), validCart())), installment.ErrIncompleteResponse, body)
-		require.ErrorIs(t, c.CreateQRCart(t.Context(), validCart()), installment.ErrIncompleteResponse, body) //nolint:staticcheck // deprecated
+// Only for an order: the spec makes a 201 with an id the proof of a cart.
+func TestCreateQRCart_200IsNotACart(t *testing.T) {
+	c := clientReturning(t, http.StatusOK, `{"id":"fa4a8249-336e-4e6d-9b85-79bc8be62377"}`)
+	for _, err := range []error{
+		errOf(c.CreateQRCartWithResponse(t.Context(), validCart())),
+		c.CreateQRCart(t.Context(), validCart()), //nolint:staticcheck // deprecated
+	} {
+		var apiErr *installment.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusOK, apiErr.StatusCode)
 	}
 }
 
@@ -414,6 +412,7 @@ func TestDailyReport_commissionPercent(t *testing.T) {
 func TestDecodeErrorsNameTheField(t *testing.T) {
 	report := func(c *installment.Client) error { return errOf(c.DailyReport(context.Background(), "2026-05-13")) }
 	data := func(c *installment.Client) error { return errOf(c.OrderData(context.Background(), "o")) }
+	order := func(c *installment.Client) error { return errOf(c.CreateOrder(context.Background(), minimumsOrder())) }
 	const pre = "installment: incomplete response: decode response: "
 	for _, c := range []struct {
 		body string
@@ -432,6 +431,10 @@ func TestDecodeErrorsNameTheField(t *testing.T) {
 		{`{"orders":[{"order_id":"o"},null,{"order_id":4149}]}`, report, pre + `field "orders[2].order_id" is not text`},
 		// The first in the order of the type, whatever encoding/json met first.
 		{`{"orders":[{"commission_percent":true,"pay_parts":"4149"}]}`, report, pre + `field "orders[0].pay_parts" is not a whole number`},
+		{`{"order_id":4149}`, order, pre + `field "order_id" is not text`},
+		// Only the last value of a repeated key is looked at.
+		{`{"iban":4149,"iban":"i"}`, data, pre + "a field has a value of another type"},
+		{`["4149"]`, order, pre + "not a JSON object"},
 		{`["4149"]`, data, pre + "not a JSON object"},
 		{`{"total_sum":4149,Ж`, data, pre + "not JSON (offset "},
 	} {

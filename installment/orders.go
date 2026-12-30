@@ -98,7 +98,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 		body.FinancialCompanyMerchantInfo = nil
 	}
 	var out struct {
-		CreateOrderResponse
+		OrderID string       `json:"order_id"`
 		Message lenient.Text `json:"message"` // says why there is no order_id
 	}
 	if err := c.doJSON(noretry.With(ctx), "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
@@ -112,7 +112,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
 	}
 
-	return &out.CreateOrderResponse, nil
+	return &CreateOrderResponse{OrderID: out.OrderID}, nil
 }
 
 // OrderState returns the order's current state.

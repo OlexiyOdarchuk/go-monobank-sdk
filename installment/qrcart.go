@@ -51,7 +51,7 @@ type QRCartIdentifierResponse struct {
 // An [*APIError] with a 4xx status means the bank refused this
 // request. After any other error from the request the outcome is
 // unknown, and the cart may be attached to the QR code. That includes
-// a timeout, [ErrIncompleteResponse] (a success with a missing or blank id) and
+// a timeout, [ErrIncompleteResponse] (a 201 with a missing or blank id) and
 // an *APIError with a 5xx status, which a gateway can return after the
 // bank has done the work. Do not repeat the call: if the cart exists,
 // the repeat gets 409, and there is no request that looks its id up.
@@ -78,15 +78,13 @@ type QRCartIdentifierResponse struct {
 //     largest int32 ([ErrInvalidProductCount]), or a Sum below 0.01
 //     UAH ([ErrBelowMinimum]).
 //
-// The spec documents 201; a 200 with an id is a success too.
-//
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {
 	if err := checkQRCart(in); err != nil {
 		return nil, err
 	}
 	var out QRCartIdentifierResponse
-	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated, http.StatusOK); err != nil {
+	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
 	if isBlank(out.ID) {
@@ -107,25 +105,9 @@ func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) erro
 	if err := checkQRCart(in); err != nil {
 		return err
 	}
-	const path = "/api/v1/qr/cart"
-	want := []int{http.StatusCreated, http.StatusOK}
-
-	return c.post(noretry.With(ctx), path, "application/json", in, want, func(resp *http.Response) error {
-		// The body of a 201 is not decoded, so one the SDK cannot parse
-		// still counts as success here, as it always has.
-		if resp.StatusCode == http.StatusCreated {
-			return c.readJSON(resp.Body, path, nil, MaxJSONResponseBytes)
-		}
-		var out QRCartIdentifierResponse
-		if err := c.readJSON(resp.Body, path, &out, MaxJSONResponseBytes); err != nil {
-			return err
-		}
-		if isBlank(out.ID) {
-			return fmt.Errorf("%w: no id", ErrIncompleteResponse)
-		}
-
-		return nil
-	})
+	// The body is not decoded, so a 201 the SDK cannot parse still
+	// counts as success here, as it always has.
+	return c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, nil, http.StatusCreated)
 }
 
 // CancelQRCart clears the cart currently attached to the QR code and

@@ -56,10 +56,15 @@ func decodeJSON(data []byte, out any) error {
 	// Value is "number 3.5" for a number that does not fit the type.
 	clean := *te
 	clean.Value, _, _ = strings.Cut(te.Value, " ")
-	clean.Field = listIndex.ReplaceAllString(path, "") // as encoding/json writes it
-	msg := "not a JSON object"
-	if path != "" {
+	var msg string
+	switch {
+	case cause == nil: // in a repeated key, of which unreadable sees one value
+		msg = "a field has a value of another type"
+	case path == "":
+		msg = "not a JSON object"
+	default:
 		msg = fmt.Sprintf("field %q is not %s", path, wanted(te.Type))
+		clean.Field = listIndex.ReplaceAllString(path, "") // as encoding/json writes it
 	}
 
 	return &decodeError{msg: msg, err: &clean}
