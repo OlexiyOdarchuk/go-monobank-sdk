@@ -155,7 +155,10 @@ type APIError struct {
 	StatusCode int
 	// ErrCode is the errCode field. A string is kept as it is and a
 	// number as the text it was written with (5 is "5", 5.0 is "5.0",
-	// 1e3 is "1e3"), as in acquiring and monobank.APIError. It is empty
+	// 1e3 is "1e3"), as in acquiring and monobank.APIError. The Rust SDK
+	// formats serde_json numbers, so 1e3 becomes "1000.0" there and
+	// very large integers may lose precision. Go keeps the original
+	// spelling because the code is an identifier. ErrCode is empty
 	// when the body has none, or when it is null, a boolean, an object or
 	// an array; the raw value is then only in Body. The name of the field
 	// matches in any letter case (ERRCODE too), and when the key is
@@ -593,9 +596,9 @@ type shortIDRequest struct {
 // including zero. TMR means [ErrRateLimited]. A boolean, array or object
 // gives an error with empty ErrCode, neither [ErrRateLimited] nor
 // [ErrNotFound]. A null or empty errCode is no code. A clientId
-// with no jar currently returns ErrCode "7014", not
-// as [ErrNotFound]: the bank words 7014 as a temporary error ("try
-// again later"), so it cannot be told from a real failure.
+// with no jar currently returns ErrCode "7014". The bank describes this
+// as a temporary error ("try again later"), so the SDK cannot distinguish
+// it from a real failure and does not return [ErrNotFound].
 func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, error) {
 	if clientID == "" {
 		return nil, ErrEmptyClientID

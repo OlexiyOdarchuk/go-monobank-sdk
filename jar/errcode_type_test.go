@@ -48,6 +48,7 @@ func TestErrCodeNumber(t *testing.T) {
 		{"integer starting with 9", `{"errCode":9001,%q:"x"}`, "9001", "jar: 200 9001", false},
 		{"fraction", `{"errCode":404.5,%q:"x"}`, "404.5", "jar: 200 404.5", false},
 		{"zero fraction", `{"errCode":5.0,%q:"x"}`, "5.0", "jar: 200 5.0", false},
+		{"beyond uint64", `{"errCode":18446744073709551617,%q:"x"}`, "18446744073709551617", "jar: 200 18446744073709551617", false},
 		{"exponent", `{"errCode":1e3,%q:"x"}`, "1e3", "jar: 200 1e3", false},
 		{"key in another case", `{"ErrCode":7014,%q:"x"}`, "7014", "jar: 200 7014", false},
 		{"with errText", `{"errCode":404,"errText":"not found",%q:"x"}`, "404", "jar: 200 404: not found", false},
