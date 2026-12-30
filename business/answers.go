@@ -178,9 +178,9 @@ func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
 	return b.Buffer.ReadFrom(r)
 }
 
-// writePayslips sends a payslip write and reads its answer. Any error after
-// a 200 has come is a payslipOutcomeError.
-func writePayslips[T any, P payslipResult[T]](c *Client, req *http.Request) (*T, error) {
+// writePayslips sends a payslip write and returns the body of its answer. Any
+// error after a 200 has come is a payslipOutcomeError.
+func (c *Client) writePayslips(req *http.Request) ([]byte, error) {
 	var body answerBody
 	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
 		if body.received {
@@ -189,12 +189,8 @@ func writePayslips[T any, P payslipResult[T]](c *Client, req *http.Request) (*T,
 
 		return nil, err
 	}
-	out, err := readPayslipAnswer[T, P](body.Bytes())
-	if err != nil {
-		return nil, payslipOutcomeError{err}
-	}
 
-	return out, nil
+	return body.Bytes(), nil
 }
 
 // payslipOutcomeError is the error of a payslip write that the bank
