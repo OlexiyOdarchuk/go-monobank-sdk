@@ -15,7 +15,7 @@ import (
 )
 
 func TestMonoID(t *testing.T) {
-	const body = `{"clientId":"private-id","fName":"private-first","lName":"private-last","mName":"private-middle","birthDay":"31.12.1990","gender":"woman","inn":"0012345678","documentType":"idpassport","passportSeries":"","passportNumber":"000123456","addressOfBirth":"","addressOfRegistration":"private-address","phoneNumber":"private-phone","email":"private-email"}`
+	const body = `{"clientId":"private-id","fName":"private-first","lName":"private-last","mName":"private-middle","birthDay":"31.12.1990","gender":"woman","inn":"0012345678","documentType":"idpassport","passportSeries":"private-series","passportNumber":"000123456","addressOfBirth":"","addressOfRegistration":"private-address","phoneNumber":"private-phone","email":"private-email"}`
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, "/personal/client-info", r.RequestURI)
@@ -24,10 +24,23 @@ func TestMonoID(t *testing.T) {
 	out, err := c.MonoID(t.Context(), "request")
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, MonoIDCard, out.DocumentType)
-	assert.Equal(t, MonoIDWoman, out.Gender)
-	assert.Equal(t, "private-first", out.FirstName)
-	assert.Equal(t, "private-last", out.LastName)
+	// The addressOfBirth is empty here, as the spec says it always is; a
+	// value in it is checked by TestMonoIDNoData.
+	assert.Equal(t, MonoIDInfo{
+		ClientID:              "private-id",
+		FirstName:             "private-first",
+		LastName:              "private-last",
+		MiddleName:            "private-middle",
+		BirthDay:              "31.12.1990",
+		Gender:                MonoIDWoman,
+		INN:                   "0012345678",
+		DocumentType:          MonoIDCard,
+		PassportNumber:        "000123456",
+		PassportSeries:        "private-series",
+		AddressOfRegistration: "private-address",
+		PhoneNumber:           "private-phone",
+		Email:                 "private-email",
+	}, *out)
 	b, err := json.Marshal(out)
 	require.NoError(t, err)
 	assert.JSONEq(t, body, string(b))
@@ -51,6 +64,66 @@ func TestMonoIDWithoutPayments(t *testing.T) {
 	assert.Empty(t, out.ClientID)
 	assert.Equal(t, MonoIDDocumentType("future-doc"), out.DocumentType)
 	assert.Equal(t, MonoIDGender("future-gender"), out.Gender)
+}
+
+// The strings are the enums of documentType and gender in the spec.
+func TestMonoIDConstants(t *testing.T) {
+	for got, want := range map[MonoIDDocumentType]string{
+		MonoIDPassport:        "passport",
+		MonoIDForeignPassport: "zpassport",
+		MonoIDCard:            "idpassport",
+		MonoIDResidencePermit: "ident",
+	} {
+		assert.Equal(t, want, string(got))
+	}
+	for got, want := range map[MonoIDGender]string{
+		MonoIDMan:   "man",
+		MonoIDWoman: "woman",
+	} {
+		assert.Equal(t, want, string(got))
+	}
+}
+
+func TestMonoIDNoData(t *testing.T) {
+	read := func(t *testing.T, body string) (*MonoIDInfo, error) {
+		t.Helper()
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+		return c.MonoID(t.Context(), "request")
+	}
+	for name, body := range map[string]string{
+		"empty object":   `{}`,
+		"clientId alone": `{"clientId":"private-id"}`,
+		"ordinary grant": `{"clientId":"private-id","name":"private-name","isAdult":true,"permissions":"psf","webHookUrl":"","accounts":[{"id":"private-account"}],"jars":[]}`,
+		"empty fields":   `{"clientId":"private-id","fName":"","lName":"","mName":"","birthDay":"","gender":"","inn":"","documentType":"","passportNumber":"","passportSeries":"","addressOfBirth":"","addressOfRegistration":"","phoneNumber":"","email":null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := read(t, body)
+			require.ErrorIs(t, err, ErrNoMonoIDData)
+			assert.NotContains(t, err.Error(), "private-")
+			assert.Nil(t, out)
+		})
+	}
+	for field, want := range map[string]MonoIDInfo{
+		"fName":                 {FirstName: "x"},
+		"lName":                 {LastName: "x"},
+		"mName":                 {MiddleName: "x"},
+		"birthDay":              {BirthDay: "x"},
+		"gender":                {Gender: "x"},
+		"inn":                   {INN: "x"},
+		"documentType":          {DocumentType: "x"},
+		"passportNumber":        {PassportNumber: "x"},
+		"passportSeries":        {PassportSeries: "x"},
+		"addressOfBirth":        {AddressOfBirth: "x"},
+		"addressOfRegistration": {AddressOfRegistration: "x"},
+		"phoneNumber":           {PhoneNumber: "x"},
+		"email":                 {Email: "x"},
+	} {
+		t.Run(field+" alone", func(t *testing.T) {
+			out, err := read(t, `{"`+field+`":"x"}`)
+			require.NoError(t, err)
+			assert.Equal(t, want, *out)
+		})
+	}
 }
 
 func TestMonoIDMissingAddress(t *testing.T) {

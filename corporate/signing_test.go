@@ -107,6 +107,9 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/personal/statement/") {
 			return `[]`
 		}
+		if r.URL.Path == "/personal/client-info" {
+			return `{"fName":"test"}` // MonoID refuses a response without monoID data.
+		}
 
 		return `{}`
 	})

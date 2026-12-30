@@ -43,8 +43,10 @@
   Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
 
 - `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
-  приховує всі поля у `fmt` та `slog`. Метод `ClientInfo` не змінився. Реалізаціям
-  `corporate.API` і мокам треба додати метод `MonoID`.
+  приховує всі поля у `fmt` та `slog`. Якщо у відповіді немає жодного поля monoID
+  (сам `clientId` не рахується), метод повертає нову помилку `corporate.ErrNoMonoIDData`:
+  перевірте права доступу. Метод `ClientInfo` не змінився. Реалізаціям `corporate.API`
+  і мокам треба додати метод `MonoID`.
 
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,

@@ -48,8 +48,8 @@ import (
 type Permission string
 
 // Constants for the letters the corporate spec defines (see
-// [Permission]). The ones it mentions without defining, i, m and c, have
-// none: use Permission("m") and so on. A lower-case and an upper-case
+// [Permission]). The ones it mentions without defining, i, m, g and c,
+// have none: use Permission("m") and so on. A lower-case and an upper-case
 // letter are different permissions.
 //
 // The personal spec says only that the permissions field has one letter
