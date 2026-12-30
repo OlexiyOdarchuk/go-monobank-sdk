@@ -532,6 +532,34 @@ func TestAnswerUnparsed_WithoutAPlace(t *testing.T) {
 	}
 }
 
+// Go 1.27 has the position in a list and the key of a map in the error's
+// Field, and Go 1.26 has not. The first are data and make no key of their own.
+func TestAnswerUnparsed_FieldOfTheError(t *testing.T) {
+	const body = `{"accounts":[{"id":5}]}`
+	at := func(field string) error {
+		return &json.UnmarshalTypeError{Value: "number", Field: field, Type: reflect.TypeFor[string]()}
+	}
+	fresh(t)
+	for i, field := range []string{"accounts.id", "accounts.0.id", "accounts.17.id", "ACCOUNTS.1.Id"} {
+		_, built := unparsedAt(t, body, time.Duration(i)*time.Hour, at(field))
+		assert.Equal(t, i == 0, built == 1, field)
+	}
+	for _, field := range []string{"", "0", "accounts", "accounts.id.x", "accounts.x.id", "accounts.0.", "metadata.IvanPetrenko"} {
+		fresh(t)
+		_, built := unparsedAt(t, body, 0, at(field))
+		assert.Equal(t, 1, built, field)
+		_, built = unparsedAt(t, body, time.Second, at(field))
+		assert.Zero(t, built, field)
+		_, built = unparsedAt(t, body, time.Minute, at(field))
+		assert.Equal(t, 1, built, field)
+	}
+	fresh(t)
+	for n := range 5 { // another key each time
+		_, built := unparsedAt(t, body, time.Second, at(fmt.Sprintf("metadata.%d.x", n)))
+		assert.Equal(t, n == 0, built == 1)
+	}
+}
+
 // The key is that of the error, and the report may be about something else.
 func TestAnswerUnparsed_ReportOfAnotherPlace(t *testing.T) {
 	const both, one = `{"accounts":[{"iban":5,"id":5}]}`, `{"accounts":[{"iban":5}]}`

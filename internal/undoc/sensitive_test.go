@@ -189,6 +189,9 @@ func TestSensitiveField_AlwaysAString(t *testing.T) {
 			assert.Equal(t, 2, strings.Count(string(rep.JSON()), `{"list":[{"gender":"string","type":"string"}]}`),
 				"%s: %s", kind, rep.JSON())
 			require.NoError(t, rep.Validate(undoc.SharedVocab()), "%s: %s", kind, rep.JSON())
+			if kind == undoc.Unparsed {
+				assert.Contains(t, rep.Reason(), "list[].gender was a value, which the SDK could not read;")
+			}
 		}
 		assert.Len(t, outputs, 1, kind.String())
 	}

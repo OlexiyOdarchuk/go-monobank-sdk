@@ -103,7 +103,7 @@ func (a Answer) values(p process, v any) {
 
 func (a Answer) unparsed(p process, err error) {
 	s := a.Seen()
-	at := placeOf(err)
+	at := a.Models.placeOf(err, s.BodyType)
 	key, unplaced := a.key(Unparsed, &s, at.parts...), a.key(Unparsed, &s)
 	if at.parts != nil && passOver(p, key) {
 		return
@@ -112,7 +112,7 @@ func (a Answer) unparsed(p process, err error) {
 		return
 	}
 	rep := a.Models.Unparsed(a.Where, a.Action, s.Seen())
-	if at.parts != nil && (rep.got == 0 || rep.path.fields() != at.field) {
+	if at.parts != nil && rep.path.fields() != at.field {
 		// The report is about another field than the error. The next one with
 		// this error may be about the error's own.
 		remember(key, behaviour{elsewhere: true})
@@ -152,16 +152,36 @@ type place struct {
 	parts []string
 }
 
-// placeOf reads the place out of an error of encoding/json. Only the type in
-// Value is taken: a number may follow it.
-func placeOf(err error) place {
+// placeOf reads the place out of an error of encoding/json that decoded into
+// t. Its Field may have more than names: since Go 1.27 the position in a list
+// and the key in a map, which are data, so only a path of the model's own
+// fields is a place. Only the type in Value is taken: a number may follow it.
+func (r *Registry) placeOf(err error, t reflect.Type) place {
 	te, ok := errors.AsType[*json.UnmarshalTypeError](err)
-	if !ok || te.Field == "" || te.Type == nil {
+	if !ok || te.Type == nil || t == nil {
 		return place{}
 	}
+	var names []string
+	n := r.schema(t)
+	for seg := range strings.SplitSeq(te.Field, ".") {
+		if n.kind == listNode && strings.Trim(seg, "0123456789") == "" {
+			n = n.elem
+
+			continue
+		}
+		for n.kind == listNode { // Go 1.26 leaves the position out
+			n = n.elem
+		}
+		i, ok := n.lookup(seg)
+		if !ok {
+			return place{}
+		}
+		names, n = append(names, n.fields[i].name), n.fields[i].node
+	}
+	field := strings.Join(names, ".")
 	got, _, _ := strings.Cut(te.Value, " ")
 
-	return place{te.Field, []string{te.Struct, te.Field, te.Type.String(), got}}
+	return place{field, []string{field, te.Type.String(), got}}
 }
 
 // fields is the path without its lists, as encoding/json names a field.
@@ -239,7 +259,7 @@ func recall(key answerKey) (behaviour, bool) {
 // again when it can go.
 func passOver(p process, key answerKey) bool {
 	b, ok := recall(key)
-	if !ok || b.elsewhere {
+	if !ok {
 		return false
 	}
 	todo := pending(b.sig, b.value, p.now, Current())
