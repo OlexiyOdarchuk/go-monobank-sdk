@@ -278,15 +278,19 @@ func (r *Relay) dropExpiredKey(t *target) {
 	}
 }
 
-// close drops what t has queued, and returns how many events that was. A
-// target that is removed gets nothing more; a paused one does after reopen.
-func (t *target) close(removed bool) int {
+// close drops what t has queued, and returns how many events that was, with
+// those taken from the queue whose attempt has not begun to send. A target
+// that is removed gets nothing more; a paused one does after reopen.
+func (t *target) close(removed bool, why string) int {
 	t.mu.Lock()
 	t.removed = t.removed || removed
-	t.paused = true
-	n := len(t.waiting)
+	t.paused, t.why = true, why
+	n := len(t.waiting) + len(t.starting)
 	t.dropped += uint64(n)
-	t.waiting = nil
+	for _, j := range t.starting {
+		j.lost = true
+	}
+	t.waiting, t.starting = nil, nil
 	t.mu.Unlock()
 	t.signal() // the worker ends once nothing is in flight
 
@@ -303,7 +307,7 @@ const (
 // closeQueue closes t, for good if it is removed. What it had queued is one
 // report, made with the other warnings of the change. a.changing is held.
 func (a *api) closeQueue(t *target, removed bool, why string) {
-	if n := t.close(removed); n > 0 {
+	if n := t.close(removed, why); n > 0 {
 		a.warnings = append(a.warnings,
 			fmt.Errorf("relay: events dropped from the queue of target %s: %d (%s)", banktext.Line(t.id), n, why))
 	}
@@ -342,10 +346,18 @@ func (a *api) forgetTargets(owner string) {
 // list, under a.mu, and returns it changed; the change is in memory only
 // once the state file has it, and an error leaves everything as it was.
 func (a *api) changeTargets(ctx context.Context, edit func([]registration) ([]registration, error)) error {
+	return a.changeTargetsThen(ctx, a.reportAll, edit)
+}
+
+// changeTargetsThen is changeTargets that gives the warnings of the change,
+// once it has ended, to report.
+func (a *api) changeTargetsThen(ctx context.Context, report func([]error),
+	edit func([]registration) ([]registration, error),
+) error {
 	if err := a.startChange(ctx); err != nil {
 		return err
 	}
-	defer a.unlockChanges()
+	defer func() { report(a.endChange()) }()
 
 	return a.applyTargets(edit)
 }

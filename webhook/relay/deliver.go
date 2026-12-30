@@ -55,6 +55,9 @@ type job struct {
 	notBefore time.Time
 	// place orders the jobs of a target: push gives it, a retry a new one.
 	place uint64
+	// lost is set when the target closed before the attempt began to send:
+	// the job is counted with the queue then. The target's mu guards it.
+	lost bool
 }
 
 // target is a destination with its queue.
@@ -73,6 +76,8 @@ type target struct {
 	// of the queue.
 	removed bool
 	paused  bool
+	// why is why the target closed last.
+	why string
 	// holds counts the removal and the revocation being saved, which can
 	// overlap: no attempt starts while there is one, and the queue is
 	// dropped only once the state file has it.
@@ -82,7 +87,7 @@ type target struct {
 	inFlight int
 	// starting are those of inFlight whose attempt has not yet decided
 	// whether to send.
-	starting  int
+	starting  []*job
 	delivered uint64
 	dropped   uint64
 	// lastSuccess is when a delivery last succeeded, and failingSince when
@@ -121,7 +126,7 @@ func (t *target) take(i int) *job {
 	j := t.waiting[i]
 	t.waiting = append(t.waiting[:i], t.waiting[i+1:]...)
 	t.inFlight++
-	t.starting++
+	t.starting = append(t.starting, j)
 
 	return j
 }
@@ -224,9 +229,7 @@ func (r *Relay) run(t *target) {
 
 			return
 		}
-		if expired && t.holds == 0 && t.starting == 0 && len(t.waiting) > 0 {
-			// With an attempt still starting it would be too early: that one
-			// puts its job back, and the report is to count it.
+		if expired && t.holds == 0 && len(t.waiting) > 0 {
 			t.mu.Unlock()
 			r.dropExpiredKey(t)
 
@@ -307,10 +310,12 @@ func (r *Relay) attempt(t *target, j *job) {
 	// A worker can take a job just before the hold. Recheck at
 	// dispatch, without taking api.mu under t.mu.
 	t.mu.Lock()
-	t.starting--
-	if t.removed || t.paused || !eligible && !expired {
+	t.starting = slices.DeleteFunc(t.starting, func(s *job) bool { return s == j })
+	if j.lost || !eligible && !expired {
 		t.inFlight--
-		t.dropped++
+		if !j.lost {
+			t.dropped++
+		}
 		t.mu.Unlock()
 		t.signal()
 
@@ -330,7 +335,6 @@ func (r *Relay) attempt(t *target, j *job) {
 		return
 	}
 	t.mu.Unlock()
-	t.signal() // the worker may wait for the attempts that were starting
 	j.attempts++
 	o := r.send(r.ctx, t, j.fwd)
 	r.finish(t, j, o)
@@ -347,12 +351,15 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	says := o.kind == delivered || r.ctx.Err() == nil
 	healthChanged := says && t.noteHealth(o.kind == delivered, time.Now())
 	remove := registered && says && t.failingLongerThan(r.api.failureTTL, time.Now())
+	again := o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil
 	switch {
 	case o.kind == delivered:
 		t.delivered++
-	case t.removed || t.paused:
+	case again && (t.removed || t.paused):
+		// Not in the report of the queue: it might have been delivered.
 		t.dropped++
-	case o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil:
+		report = fmt.Errorf("relay: events lost in flight to target %s: 1 (%s)", banktext.Line(t.id), t.why)
+	case again:
 		j.notBefore = time.Now().Add(retryDelays[j.attempts-1])
 		if t.push(j) {
 			report = queueFullError(t)

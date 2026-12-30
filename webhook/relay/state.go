@@ -221,11 +221,20 @@ func (a *api) waitForChange() {
 
 // unlockChanges ends the change and then reports its warnings: OnError
 // may change keys itself.
-func (a *api) unlockChanges() {
+func (a *api) unlockChanges() { a.reportAll(a.endChange()) }
+
+// endChange ends the change and returns its warnings, for the caller to
+// report.
+func (a *api) endChange() []error {
 	warnings := a.warnings
 	a.warnings = nil
 	<-a.changing
-	for _, err := range warnings {
+
+	return warnings
+}
+
+func (a *api) reportAll(errs []error) {
+	for _, err := range errs {
 		a.report(err)
 	}
 }

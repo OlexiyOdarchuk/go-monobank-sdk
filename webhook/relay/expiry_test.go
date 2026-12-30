@@ -149,8 +149,8 @@ func TestDueDeliveryOfAnExpiredKeyWaitsForTheChange(t *testing.T) {
 	}
 }
 
-// The queue is not dropped while a delivery taken from it has not looked at
-// the key yet: the report would miss that one.
+// A delivery taken from the queue whose attempt has not begun to send is
+// counted with the queue, once.
 func TestReportOfAnExpiredKeyCountsADeliveryJustTaken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, tg, _, _, l, log := expiringQueue(t)
@@ -160,10 +160,11 @@ func TestReportOfAnExpiredKeyCountsADeliveryJustTaken(t *testing.T) {
 		r.wg.Add(1)
 		time.Sleep(2 * time.Minute)
 		synctest.Wait()
-		assert.Empty(t, log.text())
+		assert.Equal(t, expiredQueue(tg), log.text())
 		r.attempt(tg, j)
 		synctest.Wait()
 		assert.Equal(t, expiredQueue(tg), log.text())
+		assert.Equal(t, queue{dropped: 3}, queueOf(tg))
 		assert.Equal(t, 3, l.count())
 		shutdownNow(t, r)
 	})

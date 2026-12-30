@@ -317,10 +317,14 @@ func TestTakenJobOfAClosedTargetIsDropped(t *testing.T) {
 			r, _, _, _ := heldKeyTarget(t, 1)
 			sends := countDeliveries(r)
 			tg := r.registrations(false)[0].target
-			tg.close(removed)
-			tg.inFlight = 1
+			tg.push(&job{fwd: &forward{event: readEvent([]byte(stmt("jar", "x", 5)))}})
+			j := tg.take(0)
+			assert.Equal(t, 1, tg.close(removed, ""), "it is counted with the queue")
+			if !removed {
+				tg.reopen() // the report cannot be taken back
+			}
 			r.wg.Add(1)
-			r.attempt(tg, &job{fwd: &forward{event: readEvent([]byte(stmt("jar", "x", 5)))}})
+			r.attempt(tg, j)
 			assert.Zero(t, sends.Load())
 			assert.Zero(t, tg.inFlight)
 			assert.Empty(t, tg.waiting)

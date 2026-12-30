@@ -320,9 +320,11 @@
 //
 //   - With one slot, a new URL takes the place of the old one, as at the
 //     bank; the old one gets the events until the change is saved, and
-//     what it still has queued then is dropped. An event that comes
-//     meanwhile is queued for exactly one of the two. With more, it takes a
-//     free slot.
+//     what it still has queued then is dropped and reported. An event that
+//     comes meanwhile is queued for exactly one of the two, which does not
+//     mean delivered: one queued for the old URL and not sent before the
+//     save is dropped with its queue, not moved to the new URL. With more,
+//     it takes a free slot.
 //   - The same URL again without a filter keeps the filter it has, so a
 //     program that sets its webhook at each start does not widen it.
 //   - An empty URL empties the credential's slots.
@@ -381,8 +383,8 @@
 // [Options.OnError] if it had events: the target's id, their number and the
 // reason. For an expired key that is at the next change of a key or target,
 // or when the next delivery to the target is due. Deliveries in flight at
-// that moment are not in the number: they may still succeed, and one that
-// fails is lost without a retry or a report.
+// that moment are not in the number, because they may still succeed; one
+// that fails is not tried again, and is a report of its own.
 //
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and

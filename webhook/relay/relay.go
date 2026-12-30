@@ -141,14 +141,15 @@ type Options struct {
 	// OnError is optional. It receives what the relay cannot answer the
 	// bank with: an event dropped for a target, the queue dropped when a
 	// target was removed or paused or its key was revoked or expired (once
-	// per queue, with the target's id and the number of events), events
-	// dropped before a relay key pulled them (with the key's id),
-	// deliveries lost at Shutdown, client-info that could not be read, a
-	// Record.Add that failed; and from the HTTP API, a state file that
-	// could not be written and a bank that could not check an account
-	// token. The errors name a target by its host or its id only, and hold
-	// no credential, path or client address. A panic in it is recovered.
-	// It may be called from several goroutines at once.
+	// per queue, with the target's id and the number of events), an event
+	// in flight then that failed and is not tried again, events dropped
+	// before a relay key pulled them (with the key's id), deliveries lost
+	// at Shutdown, client-info that could not be read, a Record.Add that
+	// failed; and from the HTTP API, a state file that could not be written
+	// and a bank that could not check an account token. The errors name a
+	// target by its host or its id only, and hold no credential, path or
+	// client address. A panic in it is recovered. It may be called from
+	// several goroutines at once.
 	//
 	// It runs on the goroutine that met the problem, so it should return
 	// soon and must not wait for [Relay.Shutdown]: Shutdown waits for the
@@ -410,7 +411,8 @@ func (r *Relay) Stopping() bool { return r.stopping.Load() }
 //
 // Who gets the event is decided when it is queued, after these waits: while
 // another URL takes the place of a target's, the event is queued for
-// exactly one of the two.
+// exactly one of the two. What the old one has not sent by then is dropped
+// and reported to [Options.OnError].
 //
 // It returns nil, without queuing anything, for an event nobody wants,
 // one at the hop limit, one of an account whose events are not relayed,
@@ -775,7 +777,8 @@ type TargetStatus struct {
 	Delivered uint64
 	// Dropped counts the events dropped for the target: failed three
 	// times, refused with an answer that is not retried, pushed out of a
-	// full queue, or not sent before Shutdown ended.
+	// full queue, dropped when the target was paused, or not sent before
+	// Shutdown ended.
 	Dropped uint64
 }
 
