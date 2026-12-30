@@ -77,13 +77,13 @@ func TestWebhookHandler_expiredDelivered(t *testing.T) {
 	assert.Equal(t, acquiring.InvoiceExpired, got.Status)
 }
 
-func TestWebhookHandler_getPing(t *testing.T) {
+func TestWebhookHandler_getIsNotAllowed(t *testing.T) {
 	h, _ := newSignedHandler(t, acquiring.WebhookHandlerOptions{
 		OnEvent: func(context.Context, *acquiring.InvoiceStatusResponse) error { return nil },
 	})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/webhook", nil))
-	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, http.StatusMethodNotAllowed, rec.Code)
 }
 
 func TestWebhookHandler_badSignature(t *testing.T) {

@@ -8,9 +8,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 )
 
 // DefaultMaxBodyBytes caps the webhook body when
@@ -31,11 +34,15 @@ const dedupAddTimeout = 2 * time.Second
 const defaultEventTimeout = 30 * time.Second
 
 // unrecordedCapacity bounds the in-memory set of keys whose OnEvent
-// succeeded but whose DedupContext.Add or DedupClaim.Complete failed.
-// This process does not try to record such a key again while it is in
-// the set: a repeat is answered from memory, without asking the store.
-// A full set forgets the least recently used key.
+// succeeded but whose DedupContext.Add, DedupClaim.Complete or
+// DedupToken.Complete failed. This process does not try to record such a key
+// again while it is in the set: a repeat is answered from memory, without
+// asking the store. A full set forgets the least recently used key.
 const unrecordedCapacity = 1024
+
+// repeatWindow is how long a repeat of a delivery is expected at most. The docs
+// name no time.
+const repeatWindow = 20 * time.Minute
 
 // PubKeyProvider is anything that can return the merchant's current
 // acquiring public key (the response of GET /api/merchant/pubkey).
@@ -52,11 +59,13 @@ type WebhookHandlerOptions struct {
 	// fails to verify — the documented way to pick up a rotated key.
 	//
 	// Fetches are coalesced (one call for a burst of concurrent
-	// requests) and throttled: the next refresh may start 5 s after the
-	// last call, whether it succeeded or failed. Each call is bounded
-	// by 3 s and is not cancelled when the request that started it goes
-	// away; a request stops waiting for it when the request's own
-	// context ends.
+	// requests) and throttled: the next refresh may start 30 s after a
+	// successful call and 5 s after a failed one. A request waits for a
+	// call at most 3 s, or until its own context ends, and is then
+	// answered 503; the call goes on, for up to 45 s, and its key serves
+	// the next delivery. These calls do not wait for a slot of the
+	// client's rate limiter (monobank.WithRateLimiter) and do not take one,
+	// their retries included; a direct call of the client does.
 	Keys PubKeyProvider
 
 	// OnEvent is required. It receives the verified, parsed invoice
@@ -107,7 +116,7 @@ type WebhookHandlerOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts; a deadline set by middleware is replaced. Set
+	// it gets the request; a deadline set by middleware is replaced. Set
 	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
 	// bounds the body behind a ResponseWriter that has neither
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
@@ -141,10 +150,10 @@ type WebhookHandlerOptions struct {
 	// Dedup is optional. The handler skips deliveries whose body was
 	// already processed for the same invoice (see [Deduper] for the
 	// key), acking 200 so Mono stops retrying. Set at most one of
-	// Dedup, DedupContext and DedupClaim.
+	// Dedup, DedupContext, DedupClaim and DedupToken.
 	//
 	// With none of them the handler uses its own [NewMemoryDeduper] with
-	// the default capacity of 10 000 keys. That memory belongs to this
+	// the default capacity of 100 000 keys. That memory belongs to this
 	// handler in this process: other processes do not see it, and it
 	// loses state on restart, which re-opens the replay window. Use a
 	// PERSISTENT deduper in production. NoDedup turns deduplication off.
@@ -209,6 +218,13 @@ type WebhookHandlerOptions struct {
 	// OnError; the key is then busy until its lease runs out.
 	DedupClaim ClaimDeduper
 
+	// DedupToken is DedupClaim for a store that can tell one claim of a key
+	// from another: Complete and Release get the token that Claim returned, so
+	// a claim that expired and now belongs to another replica stays as it is
+	// (see [TokenDeduper]). The answers are those of DedupClaim. Set at most
+	// one of the four.
+	DedupToken TokenDeduper
+
 	// NoDedup turns deduplication off, for an application whose OnEvent
 	// recognises repeats itself: every delivery that verifies runs
 	// OnEvent, and none is remembered. Events of one invoice still run one
@@ -241,6 +257,10 @@ type WebhookHandlerOptions struct {
 	// OnUnparsed is not set ([ErrWebhookUnparsed]), and a stale or undated
 	// event when MaxAge is set ([ErrWebhookStale], [ErrWebhookNoTimestamp]).
 	// The errors never include the body. Use for logging and metrics.
+	//
+	// It also hears when a function of the application panics; the panic then
+	// goes on to net/http, which gives no answer, so the delivery counts as
+	// failed. A panic of OnError itself is swallowed and changes no answer.
 	OnError func(err error)
 
 	// MaxBodyBytes bounds the request body. 0 or negative falls back
@@ -250,18 +270,18 @@ type WebhookHandlerOptions struct {
 
 // WebhookHandler is a ready http.Handler for acquiring webhooks.
 //
-//   - GET returns 200. The acquiring docs describe no GET request to
-//     the webhook URL; this is a harmless convenience for health
-//     checks. Other methods than GET and POST get 405. Neither needs
-//     the merchant key.
+//   - Other methods than POST get 405 with Allow, GET included: the
+//     acquiring docs describe no check of the webhook URL.
 //   - POST reads the body (size-capped), rejects a missing X-Sign,
 //     loads the merchant key if it is not cached yet, verifies X-Sign
 //     (refetching the key once, throttled, if the first verify
 //     fails), optionally checks the age, parses the invoice
 //     state, filters duplicates via the deduper, and runs OnEvent.
-//     Missing signature → 401; bad signature → 401, or 503 when the
-//     key cannot be refetched yet (below); key unavailable → 503; read
-//     timeout → 408; oversized body → 413; older than
+//     Missing signature → 401; bad signature → 401 (without a key fetch
+//     for one that is not base64 of DER), or 503 when the
+//     key cannot be refetched yet (below); key unavailable → 503; a
+//     body that did not arrive whole or in time → 408; oversized body →
+//     413, at once when Content-Length says so; older than
 //     [WebhookHandlerOptions.MaxAge] → 200 without OnEvent; OnEvent
 //     error → 500; otherwise 200.
 //   - A signed event that cannot be read, or without an invoiceId, a
@@ -279,7 +299,7 @@ type WebhookHandlerOptions struct {
 // A bad signature is answered 401 only after it failed against a key
 // fetched after the request arrived; the request that loads the key
 // lazily gets 401 straight away. Otherwise the handler refetches the
-// key, at most once per 5 s. Within 5 s after any key fetch, including
+// key, at most once per 30 s. Within 30 s after a key was fetched, including
 // [WebhookHandler.Warm] and a lazy load by an earlier request, and
 // while the key provider fails, it cannot, and a bad signature is
 // answered 503: Mono delivers the body again later, when a newer key
@@ -288,7 +308,7 @@ type WebhookHandlerOptions struct {
 //
 // The key is loaded lazily: [NewWebhookHandler] does no network I/O,
 // and the first POST that needs the key fetches it (one fetch for
-// concurrent first requests, bounded by 3 s, retried no sooner than
+// concurrent first requests, each waiting at most 3 s, retried no sooner than
 // 5 s after a failure). Calling [WebhookHandler.Warm] at startup is
 // recommended: it fails early when the key cannot be fetched, and it
 // keeps the key fetch out of the first delivery.
@@ -303,11 +323,11 @@ type WebhookHandlerOptions struct {
 type WebhookHandler struct {
 	opts         WebhookHandlerOptions
 	maxBodyBytes int64
-	dedup        ClaimDeduper // from the options or the default; nil with NoDedup
+	dedup        TokenDeduper // from the options or the default; nil with NoDedup
 	// unrecorded holds keys whose OnEvent succeeded but whose
-	// DedupContext.Add or DedupClaim.Complete failed, so this process does
-	// not run OnEvent for them again. Nil with Dedup, the default deduper
-	// and NoDedup, which cannot fail.
+	// DedupContext.Add, DedupClaim.Complete or DedupToken.Complete failed, so
+	// this process does not run OnEvent for them again. Nil with Dedup, the
+	// default deduper and NoDedup, which cannot fail.
 	unrecorded   *MemoryDeduper
 	eventTimeout time.Duration
 
@@ -316,6 +336,8 @@ type WebhookHandler struct {
 	// OnEvent and the Dedup record run as a unit, and two states of an
 	// invoice do not run at once.
 	inflight keylock.Map
+	// memory is the set of the deduper when that is a MemoryDeduper.
+	memory *memdedup.Set
 }
 
 // errNotRechecked marks a signature that failed against the cached key
@@ -330,8 +352,9 @@ var (
 	// ErrNilOnEvent indicates that Options.OnEvent is not set.
 	ErrNilOnEvent = errors.New("acquiring: WebhookHandlerOptions.OnEvent is required")
 	// ErrDedupConflict indicates that more than one of Options.Dedup,
-	// Options.DedupContext, Options.DedupClaim and Options.NoDedup is set.
-	ErrDedupConflict = errors.New("acquiring: WebhookHandlerOptions: set at most one of Dedup, DedupContext, DedupClaim and NoDedup")
+	// Options.DedupContext, Options.DedupClaim, Options.DedupToken and
+	// Options.NoDedup is set.
+	ErrDedupConflict = errors.New("acquiring: WebhookHandlerOptions: set at most one of Dedup, DedupContext, DedupClaim, DedupToken and NoDedup")
 )
 
 // NewWebhookHandler validates opts and returns a WebhookHandler. It
@@ -357,7 +380,7 @@ func NewWebhookHandler(_ context.Context, opts WebhookHandlerOptions) (*WebhookH
 		return nil, ErrNilOnEvent
 	}
 	set := 0
-	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil, opts.NoDedup} {
+	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil, opts.DedupToken != nil, opts.NoDedup} {
 		if ok {
 			set++
 		}
@@ -373,14 +396,24 @@ func NewWebhookHandler(_ context.Context, opts WebhookHandlerOptions) (*WebhookH
 	switch {
 	case opts.Dedup != nil:
 		h.dedup = recordOnly{legacyDeduper{opts.Dedup}}
+		h.memory = memorySet(opts.Dedup)
 	case opts.DedupContext != nil:
 		h.dedup = recordOnly{opts.DedupContext}
 		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
 	case opts.DedupClaim != nil:
-		h.dedup = opts.DedupClaim
+		h.dedup = untokened{opts.DedupClaim}
+		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
+	case opts.DedupToken != nil:
+		h.dedup = opts.DedupToken
+		h.memory = memorySet(opts.DedupToken)
 		h.unrecorded = NewMemoryDeduper(unrecordedCapacity)
 	case !opts.NoDedup:
-		h.dedup = recordOnly{legacyDeduper{NewMemoryDeduper(0)}}
+		own := NewMemoryDeduper(0)
+		h.dedup = recordOnly{legacyDeduper{own}}
+		h.memory = memorySet(own)
+	}
+	if h.memory != nil {
+		h.memory.Watch(repeatWindow)
 	}
 
 	return h, nil
@@ -402,10 +435,10 @@ func (h *WebhookHandler) eventContext(r *http.Request) (context.Context, context
 // fetch error, if any. It is a no-op once a key is cached. Unlike the
 // request path, Warm is not held back by the 5 s pause after a failed
 // fetch: it is an explicit call and always tries. Warm usually runs
-// at startup, outside any webhook request, so its fetch is bounded
-// by ctx's deadline, or by 10 s when ctx has none. A webhook request
-// that arrives meanwhile shares the fetch but waits for it no longer
-// than 3 s.
+// at startup, outside any webhook request, so it waits
+// until ctx's deadline, or 10 s when ctx has none. The fetch goes on after
+// that, for up to 45 s, and still loads the key. A webhook request that
+// arrives meanwhile shares the fetch but waits for it no longer than 3 s.
 func (h *WebhookHandler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
 		return ErrNilKeyProvider
@@ -418,7 +451,7 @@ func (h *WebhookHandler) Warm(ctx context.Context) error {
 }
 
 func (h *WebhookHandler) fetchKey(ctx context.Context) (*ecdsa.PublicKey, error) {
-	sk, err := h.opts.Keys.PubKey(ctx)
+	sk, err := h.opts.Keys.PubKey(keyfetch.With(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -432,14 +465,15 @@ func (h *WebhookHandler) currentKey() *ecdsa.PublicKey {
 
 // ServeHTTP implements http.Handler.
 func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		w.WriteHeader(http.StatusOK)
-		return
-	case http.MethodPost:
-		// fall through
-	default:
+	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
+	apphook.Serve(h.opts.OnError, "acquiring", func() { h.serve(w, r, reader) })
+}
+
+func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+
 		return
 	}
 
@@ -456,15 +490,16 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := bodyread.Read(w, r, h.maxBodyBytes, h.opts.BodyTimeout)
+	body, err := reader.Read(h.maxBodyBytes)
 	if err != nil {
-		h.reportError(fmt.Errorf("acquiring: rejected delivery: read body: %w", err))
+		h.reportError(fmt.Errorf("acquiring: rejected delivery: %w", err))
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		http.Error(w, "read body", bodyread.Status(err))
+		// 408, and not 400: the body can arrive whole the next time.
+		http.Error(w, "read body", http.StatusRequestTimeout)
 		return
 	}
 
@@ -474,6 +509,13 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if xSign == "" {
 		h.reportError(errors.New("acquiring: rejected delivery: missing X-Sign"))
 		http.Error(w, "missing signature", http.StatusUnauthorized)
+
+		return
+	}
+	// The same for one that no key can verify.
+	if _, serr := decodeSignature(xSign); serr != nil {
+		h.reportError(fmt.Errorf("rejected delivery: %w", serr))
+		http.Error(w, "bad signature", http.StatusUnauthorized)
 
 		return
 	}
@@ -606,7 +648,8 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey
 	}
 	ctx, cancel := h.eventContext(r)
 	defer cancel()
-	if !h.claim(ctx, w, dedup, dkey) {
+	token, acquired := h.claim(ctx, w, dedup, dkey)
+	if !acquired {
 		return
 	}
 
@@ -615,7 +658,7 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey
 	// after unlock, so it runs first and a waiter here sees it released.
 	defer func() {
 		if !completed {
-			h.releaseClaim(ctx, dedup, dkey)
+			h.releaseClaim(ctx, dedup, dkey, token)
 		}
 	}()
 	if err = run(ctx); err != nil {
@@ -631,7 +674,7 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey
 	// deliver the event again. Complete gets its own bound, not what is
 	// left of EventTimeout, so an OnEvent that used it up is recorded.
 	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), dedupAddTimeout)
-	err = dedup.Complete(rctx, dkey)
+	err = dedup.Complete(rctx, dkey, token)
 	rcancel()
 	if err != nil {
 		// The key is kept before the report, in case OnError panics.
@@ -640,13 +683,15 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey
 		}
 		h.reportError(fmt.Errorf("acquiring: dedup record: %w", err))
 	}
+	h.reportForgotten()
 	w.WriteHeader(http.StatusOK)
 }
 
-// claim claims key in dedup. It returns true when the caller now holds
+// claim claims key in dedup. acquired is true when the caller now holds
 // the key and runs OnEvent; otherwise it has answered the request.
-func (h *WebhookHandler) claim(ctx context.Context, w http.ResponseWriter, dedup ClaimDeduper, key string) bool {
-	st, err := dedup.Claim(ctx, key)
+func (h *WebhookHandler) claim(ctx context.Context, w http.ResponseWriter, dedup TokenDeduper, key string,
+) (token string, acquired bool) {
+	st, token, err := dedup.Claim(ctx, key)
 	if err != nil {
 		// Fail closed: a retry from Mono later is better than a second run of a
 		// payment event. 503, because a store that cannot answer now is a
@@ -654,11 +699,11 @@ func (h *WebhookHandler) claim(ctx context.Context, w http.ResponseWriter, dedup
 		h.reportError(fmt.Errorf("acquiring: dedup check: %w", err))
 		http.Error(w, "dedup check failed", http.StatusServiceUnavailable)
 
-		return false
+		return "", false
 	}
 	switch st {
 	case ClaimAcquired:
-		return true
+		return token, true
 	case ClaimDone:
 		w.WriteHeader(http.StatusOK)
 	case ClaimBusy:
@@ -669,15 +714,15 @@ func (h *WebhookHandler) claim(ctx context.Context, w http.ResponseWriter, dedup
 		http.Error(w, "dedup check failed", http.StatusInternalServerError)
 	}
 
-	return false
+	return "", false
 }
 
 // releaseClaim drops a claim whose OnEvent did not succeed, with its
 // own bound like Complete, so a timed-out OnEvent is still released.
-func (h *WebhookHandler) releaseClaim(ctx context.Context, dedup ClaimDeduper, key string) {
+func (h *WebhookHandler) releaseClaim(ctx context.Context, dedup TokenDeduper, key, token string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dedupAddTimeout)
 	defer cancel()
-	if err := dedup.Release(ctx, key); err != nil {
+	if err := dedup.Release(ctx, key, token); err != nil {
 		h.reportError(fmt.Errorf("acquiring: dedup release: %w", err))
 	}
 }
@@ -709,7 +754,14 @@ func (h *WebhookHandler) verify(ctx context.Context, mark uint64, key *ecdsa.Pub
 }
 
 func (h *WebhookHandler) reportError(err error) {
-	if h.opts.OnError != nil {
-		h.opts.OnError(err)
+	apphook.Report(h.opts.OnError, err)
+}
+
+// reportForgotten tells OnError when the MemoryDeduper forgot a key that a
+// repeat may still need.
+func (h *WebhookHandler) reportForgotten() {
+	if h.memory != nil && h.memory.ForgotTooEarly() {
+		h.reportError(errors.New("acquiring: the in-memory deduper is full and forgot a key used less than 20 minutes ago, " +
+			"so a repeat of that event would run again: raise the capacity of NewMemoryDeduper or use a store"))
 	}
 }

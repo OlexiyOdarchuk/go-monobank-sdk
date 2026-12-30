@@ -23,6 +23,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -648,6 +649,12 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	routeKey := limitkey.From(req.Context())
 	p.errorMessage = errmessage.From(req.Context())
 	p.header = answerheader.From(req.Context())
+	// A handler's key fetch neither waits for a slot nor takes one of the
+	// caller's: the bank waits only seconds for the handler's answer.
+	limiter := c.limiter
+	if keyfetch.Is(req) {
+		limiter = nil
+	}
 	if routeKey != "" || p.errorMessage != nil || p.header != nil || r.marked ||
 		basecheck.From(req.Context()) != nil || notsent.Tracked(req.Context()) {
 		ctx := errmessage.With(limitkey.With(req.Context(), ""), nil)
@@ -665,12 +672,12 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// blow past the limiter the moment the upstream comes back —
 	// exactly the situation a client-side throttle should smooth out.
 	attemptFn := func() error {
-		if c.limiter != nil {
+		if limiter != nil {
 			ctx := req.Context()
 			if routeKey != "" {
 				ctx = limitkey.With(ctx, routeKey)
 			}
-			if err := c.limiter.Wait(ctx); err != nil {
+			if err := limiter.Wait(ctx); err != nil {
 				p.stage = "the client's rate limiter failed"
 
 				return &retry.Final{Err: err}

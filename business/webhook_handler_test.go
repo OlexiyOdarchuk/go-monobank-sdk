@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,7 +82,7 @@ func newRun(t testing.TB, change func(*WebhookHandlerOptions)) *whRun {
 	rc, err := newWebhookReceiver(&opts)
 	require.NoError(t, err)
 	run.webhookReceiver = rc
-	run.WebhookHandler = &WebhookHandler{receive: rc.receive}
+	run.WebhookHandler = &WebhookHandler{receiver: func() *webhookReceiver { return rc }}
 	return run
 }
 
@@ -510,9 +511,13 @@ func TestWebhookHandler_Body(t *testing.T) {
 		r.Body = raw.Body
 		run.wantRefusal(t, run.send(r), 408, nil)
 		reported := run.errs[0]
-		require.Contains(t, errors.Unwrap(reported).Error(), "PRIVATE", "the cause does not quote the trailer any more")
+		cause, ok := errors.AsType[textproto.ProtocolError](reported)
+		require.True(t, ok)
+		require.Contains(t, cause.Error(), "PRIVATE", "the cause does not quote the trailer any more")
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%q", "%x"} {
-			assert.Equal(t, reported.Error(), fmt.Sprintf(verb, reported), verb)
+			printed := fmt.Sprintf(verb, reported)
+			assert.NotContains(t, printed, "PRIVATE", verb)
+			assert.NotContains(t, printed, "50524956415445", verb) // in hex
 		}
 		assert.NotContains(t, whLogged(reported), "PRIVATE")
 	})
@@ -677,7 +682,7 @@ func TestWebhookHandler_Dedup(t *testing.T) {
 			assert.Equal(t, int32(3), runs.Load())
 			assert.Equal(t, 200, run.post(t, whStatusBody("p", "DONE")), "another event of the payment")
 			assert.Equal(t, int32(4), runs.Load())
-			assert.Len(t, run.errs, 1)
+			assert.Len(t, run.errs, 2, "the error and the panic")
 			assert.Zero(t, run.inflight.Len())
 		})
 	}
@@ -879,7 +884,7 @@ func TestWebhookHandler_OnErrorPanicKeepsTheKey(t *testing.T) {
 				claims, _ = o.DedupClaim.(*whClaims)
 				o.OnError = func(err error) { panic(err) }
 			})
-			assert.Panics(t, func() { run.post(t, whSpecEvent) })
+			assert.Equal(t, 200, run.post(t, whSpecEvent), "the panic does not change the answer")
 			assert.Equal(t, 200, run.post(t, whSpecEvent))
 			assert.Len(t, run.events, 1)
 			if claims != nil {

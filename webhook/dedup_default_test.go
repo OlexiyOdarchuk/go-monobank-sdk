@@ -53,16 +53,16 @@ func TestHandler_defaultDeduperDoesNotRecordAFailure(t *testing.T) {
 	assert.Equal(t, int32(2), runs.Load())
 }
 
-// The default deduper keeps 10 000 events and forgets the oldest first.
+// The default deduper keeps 100 000 events and forgets the oldest first.
 func TestHandler_defaultDeduperCapacity(t *testing.T) {
-	for _, tc := range []struct{ others, runs int }{{9999, 1}, {10000, 2}} {
+	for _, tc := range []struct{ others, runs int }{{99_999, 1}, {100_000, 2}} {
 		t.Run(strconv.Itoa(tc.others)+" other events", func(t *testing.T) {
 			var runs atomic.Int32
 			h, _ := newTestHandler(t, countRuns(&runs))
 			require.Equal(t, http.StatusOK, serve(h, validPOST()))
 			require.NotNil(t, h.dedup)
 			for i := range tc.others {
-				require.NoError(t, h.dedup.Complete(context.Background(), "other"+strconv.Itoa(i)))
+				require.NoError(t, h.dedup.Complete(context.Background(), "other"+strconv.Itoa(i), ""))
 			}
 			assert.Equal(t, http.StatusOK, serve(h, validPOST()))
 			assert.Equal(t, int32(tc.runs), runs.Load())
@@ -74,7 +74,7 @@ func TestHandler_callersDeduperWins(t *testing.T) {
 	for name, set := range map[string]func(*Options){
 		"Dedup":        func(o *Options) { o.Dedup = neverSeen{} },
 		"DedupContext": func(o *Options) { o.DedupContext = legacyDeduper{neverSeen{}} },
-		"DedupClaim":   func(o *Options) { o.DedupClaim = recordOnly{legacyDeduper{neverSeen{}}} },
+		"DedupClaim":   func(o *Options) { o.DedupClaim = alwaysAcquired{} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			var runs atomic.Int32
@@ -117,21 +117,27 @@ func TestNewHandler_NoDedupConflictsWithADeduper(t *testing.T) {
 	}
 }
 
-// The default capacity is 10 000, for a capacity ≤ 0 and the zero value.
+// The default capacity is 100 000, for a capacity ≤ 0 and the zero value.
 func TestMemoryDeduper_defaultCapacity(t *testing.T) {
 	for name, d := range map[string]*MemoryDeduper{
 		"zero value": {}, "zero": NewMemoryDeduper(0), "negative": NewMemoryDeduper(-1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			for i := range 10000 {
+			for i := range 100_000 {
 				d.Add("k" + strconv.Itoa(i))
 			}
-			assert.Equal(t, 10000, d.Len())
+			assert.Equal(t, 100_000, d.Len())
 			d.Add("one more")
-			assert.Equal(t, 10000, d.Len())
+			assert.Equal(t, 100_000, d.Len())
 			assert.False(t, d.Has("k0"), "the oldest key was evicted")
 			assert.True(t, d.Has("k1"))
 			assert.True(t, d.Has("one more"))
 		})
 	}
 }
+
+type alwaysAcquired struct{}
+
+func (alwaysAcquired) Claim(context.Context, string) (ClaimState, error) { return ClaimAcquired, nil }
+func (alwaysAcquired) Complete(context.Context, string) error            { return nil }
+func (alwaysAcquired) Release(context.Context, string) error             { return nil }
