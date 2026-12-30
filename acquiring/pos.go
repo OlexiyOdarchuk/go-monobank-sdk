@@ -114,7 +114,9 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // repeat it either.
 //
 // After a lost response, check [Client.POSTransactionCancelStatus].
-// A missing record alone cannot justify another refund.
+// A missing record alone cannot justify another refund. If you have no
+// cancelRef, or it finds nothing, a person checks with the bank before
+// another refund.
 //
 // An empty or blank RRN returns [ErrEmptyID] before the request.
 func (c *Client) POSTransactionCancelWithResponse(

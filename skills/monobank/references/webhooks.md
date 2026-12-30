@@ -1,20 +1,21 @@
 # Payments and verified deliveries
 
-For a checkout store the order reference, expected amount and currency. Create an
-invoice with `acquiring.Client.CreateInvoice`, save the invoice ID and direct the
-buyer to PageURL. A hold still needs capture with `acquiring.Client.FinalizeInvoice`.
-Before fulfillment check the verified event or `acquiring.Client.InvoiceStatus`
-against the saved order and payment state. Events may arrive out of order: the one
-with the larger `modifiedDate` is current. Compare `modifiedDate` with what you
-stored, and never let an event with an older `modifiedDate` overwrite a newer state.
+For a checkout store the order with its expected amount and currency, and a new `Reference`
+for every payment attempt, such as `order-42-1`. Create an invoice with
+`acquiring.Client.CreateInvoice`, save the invoice ID and direct the buyer to PageURL. A
+hold still needs capture with `acquiring.Client.FinalizeInvoice`. Before fulfillment check
+the verified event or `acquiring.Client.InvoiceStatus` against the saved order and payment
+state. Events may arrive out of order: the one with the larger `modifiedDate` is current.
+Compare `modifiedDate` with what you stored, and never let an event with an older
+`modifiedDate` overwrite a newer state.
 
 Acquiring payments and refunds with an unknown outcome:
 
 The client sends the calls that charge, refund, capture, create or close an invoice once,
 whatever the retry options. Only a retry layer of your own (a round tripper,
 `monobank.WithHTTPDoer`, a proxy) can repeat one. If you have such a layer, any error after
-sending means unknown, and neither a 4xx nor a `failure` entry closes an attempt: go to rule
-4.
+sending means unknown, and neither a 4xx, a `failure` answer nor a `failure` entry closes an
+attempt: go to rule 4.
 
 1. One open attempt. Before a new charge for an order, every earlier invoice whose ID you
    know must be closed: `failure`, `expired`, `reversed` with the whole amount returned (add
@@ -31,14 +32,20 @@ sending means unknown, and neither a 4xx nor a `failure` entry closes an attempt
    neither. `success` proves a payment, `hold` and `processing` are followed by invoice ID,
    `failure` closes the attempt only if its `Reference` was sent once. Nothing found, or a
    failed read, is still unknown: do not charge again, look later, then rule 4.
-3. Refunds. One `ExtRef` per refund, every attempt recorded before sending. `success` with
-   it in `CancelList` of `acquiring.Client.InvoiceStatus`: never send it again;
-   `processing`: wait. Otherwise send again only when every attempt has failed: by its own
-   4xx other than 408 and 429, or by a `failure` entry, one entry for one attempt.
+3. Refunds. Give every attempt of a refund its own new `ExtRef`, stored before sending
+   together with your own ID of that refund. Look up all its attempts in `CancelList` of
+   `acquiring.Client.InvoiceStatus`. A `success` entry for any of them: the refund is done,
+   send nothing more for it. `processing`: wait. Send a new attempt only when every earlier
+   one has failed: by its own answer (status `failure`, or a 4xx other than 408 and 429), or
+   by a `failure` entry with its `ExtRef`, if that `ExtRef` was sent once. The bank
+   documents no deduplication by `ExtRef`. An attempt in `processing`, or one that none of
+   this explains, blocks every new refund of that invoice, partial ones included: look
+   later; if it stays unknown, rule 4.
 4. Way out. A person checks an attempt that stays unknown in the merchant cabinet or with
-   the bank's support. Exception: after a lost `acquiring.Client.CreateInvoice` without
-   `QrID` you can create a new invoice, since the buyer never got the lost `PageURL`. This
-   does not apply to `acquiring.Client.PaymentDirect`, `acquiring.Client.WalletPayment` or
+   the bank's support. Record the answer: the attempt then counts as done or failed.
+   Exception: after a lost `acquiring.Client.CreateInvoice` without `QrID` you can create a
+   new invoice, since the buyer never got the lost `PageURL`. This does not apply to
+   `acquiring.Client.PaymentDirect`, `acquiring.Client.WalletPayment` or
    `acquiring.Client.SyncPayment`: they charge at once.
 
 Also:
