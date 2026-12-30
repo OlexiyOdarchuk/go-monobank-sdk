@@ -9,6 +9,8 @@
 
 ### Added
 
+- `openbanking.AcceptedError` і `openbanking.ErrUnreadablePageLink` (#589), див. «Changed».
+
 - `bank.Rates.Pair` знаходить рядок курсу пари; `bank.Jar.HasBalance` показує, чи був у відповіді
   баланс банки; `personal.ErrInvalidReceiver` і `personal.ErrInvalidPurpose` (#593).
 
@@ -506,6 +508,34 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: `openbanking` повідомляє про неповні відповіді (#589).** Раніше відсутнє поле
+  читалося як порожнє значення.
+  - Відсутнє, `null` або порожнє обов'язкове поле (ID, статус, `accounts`, `balances`,
+    `account`, поля згоди) — помилка, сумісна з `monobank.ErrEmptyResponse`.
+  - Якщо `CreateConsent`, `StartConsentAuthorisation`, `CreatePayment` чи
+    `StartPaymentAuthorisation` отримав 201, а відповіддю не можна скористатися, помилка —
+    `*AcceptedError`. Не повторюйте виклик: об'єкт може існувати. Прочитане (зокрема ID)
+    метод повертає разом із помилкою, тіло — в `AcceptedError.Body`. Перевіряйте цю помилку
+    першою: причиною в ній може бути тайм-аут, але як `net.Error` вона тайм-аутом не є.
+  - `_links.next` з адресою, у якій не читається `pageId`, — `ErrUnreadablePageLink` від
+    `Transactions` разом зі сторінкою. Раніше така сторінка вважалася останньою. Посилання без
+    адреси й далі означає останню сторінку, `Links.Next` тоді `nil`. `NextPageID` тепер читає
+    `pageId` і з адреси, шлях якої не розбирається.
+  - `PSU.IDType` без `ID` і `CorporateIDType` без `CorporateID` — `ErrInvalidRequest`.
+- **Увага:** `openbanking.CreateConsent` і `StartConsentAuthorisation` надсилаються один раз і з
+  `WithUnsafeRetries` (#589): друга згода може замінити першу.
+- **Увага:** текст помилки API в `openbanking` — код і текст першого повідомлення банку (#589).
+  Вони ж у `APIError.ErrorCode` і `ErrorDescription`, які досі були порожніми. Якщо
+  повідомлення нема, текст так і каже; тіло лишається в `APIError.Body`.
+- `openbanking`: поле рядка виписки з іншим типом, ніж у специфікації, більше не є помилкою
+  всієї сторінки (#589). Число замість тексту зберігається як записане, призначення текстом
+  стає списком з одного елемента, решта лишається порожньою. Так само читається рахунок
+  сторінки. Рядок `null` — помилка, як і будь-який рядок, що не є об'єктом.
+- `openbanking`: помилка розбору відповіді називає поле, але не його значення (#589). Для дати
+  це тепер `*json.UnmarshalTypeError`, а не `*time.ParseError`.
+- `openbanking.RevokeConsent` і `CancelPayment` читають статус із власним `X-Request-ID`, а не з
+  тим, що заданий через `ContextWithRequestID` (#589).
 
 - **Увага: неповні відповіді `personal`, `corporate` і `bank` тепер є помилкою (#593).** `null`
   замість виписки чи курсів, дані клієнта без `clientId` (лише `personal`), статус або скасування

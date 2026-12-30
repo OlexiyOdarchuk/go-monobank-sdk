@@ -905,8 +905,8 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   a duplicate). The option turns retries on for the other POST/PATCH calls
   (webhook addresses or contacts, for example), except those whose godoc says
   they are sent once. Calls that move money or create
-  something that can be paid (invoices, refunds, payments, subscriptions) are
-  sent once with it too. The read-only
+  something that can be paid (invoices, refunds, payments, subscriptions), and
+  Open Banking consents, are sent once with it too. The read-only
   `business.SearchSalaryRegistryRecipients` and `personal.PaymentStatus` are the
   exceptions: they are retried without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
@@ -1154,6 +1154,13 @@ if errors.As(err, &apiErr) {
 }
 ```
 
+Open Banking returns a list of messages. The code and the text of the first are in
+`ErrorCode` and `ErrorDescription` and in the text of the error; `openbanking.Messages(err)`
+gives them all. When the bank accepted a create (201) and the answer is incomplete, the error
+is `*openbanking.AcceptedError`: do not repeat the call, what could be read is in the result
+returned with it. Check for it first, before `context.DeadlineExceeded` and other reasons to
+try again: such a reason may be inside it.
+
 `installment` has its own format and its own `installment.APIError` with
 `Message`, `TraceID`, `RetryAfter` and `Route` fields. Callback failures expose two sentinels:
 `installment.ErrCallbackBadLength` (wrong-length header) and
@@ -1169,7 +1176,7 @@ Other useful sentinel errors:
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrUnreadablePageLink}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // accountsPath is the account-information collection.
@@ -58,8 +59,8 @@ func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountLis
 	}
 	opts.apply(req.Header)
 
-	var out AccountsResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	out, err := read[AccountsResponse](c, req, "accounts")
+	if err != nil {
 		return nil, err
 	}
 
@@ -91,12 +92,7 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 	}
 	opts.apply(req.Header)
 
-	var out BalancesResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return read[BalancesResponse](c, req, "account", "balances")
 }
 
 // Transactions returns one page of an account's statement. The
@@ -106,12 +102,15 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 // a value other than the three constants is [ErrInvalidRequest], nothing
 // sent. Settled entries come in Transactions.Booked. Pending ones are read
 // from the list the Berlin Group standard names, which the bank does not
-// document: see [AccountReport.Pending]. A date of an entry that does not
-// parse is left zero, and the page is still returned.
+// document: see [AccountReport.Pending]. A field of an entry that does not
+// have the form of the spec is left empty, and the page is still returned:
+// see [Transaction.UnmarshalJSON].
 //
 // Paging is cursor-based: when Transactions.Links.Next is set, pull its
 // pageId query parameter (see [NextPageID]) into opts.PageID and repeat
-// the call.
+// the call. When the address of that link gives no pageId, Transactions
+// returns the page together with [ErrUnreadablePageLink]: its entries are good, and the
+// entries of the pages after it are missing.
 func (c *Client) Transactions(
 	ctx context.Context, accountID string, opts TransactionsOptions,
 ) (*TransactionsResponse, error) {
@@ -152,12 +151,16 @@ func (c *Client) Transactions(
 	}
 	opts.apply(req.Header)
 
-	var out TransactionsResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	wire, err := read[statementWire](c, req, "account")
+	if err != nil {
 		return nil, err
 	}
+	page := wire.page()
+	if _, ok := NextPageID(page); !ok && hasNextLink(page) {
+		return page, ErrUnreadablePageLink
+	}
 
-	return &out, nil
+	return page, nil
 }
 
 // NextPageID extracts the pageId cursor from a statement's next-page
@@ -176,18 +179,27 @@ func (c *Client) Transactions(
 //		opts.PageID = next
 //	}
 //
-// It reports false when the page is the last one, when the link is
-// missing, or when the href is not parsable — all of which mean
-// "stop", never "retry".
+// It reports false when the page has no such link, which makes it the last
+// one, and also when the address of the link gives no pageId. The two differ in the error of
+// [Client.Transactions]: the second is [ErrUnreadablePageLink]. The href may be
+// absolute or relative; only its query is read.
 func NextPageID(page *TransactionsResponse) (string, bool) {
-	if page == nil || page.Transactions == nil || page.Transactions.Links.Next == nil {
+	if !hasNextLink(page) {
 		return "", false
 	}
-	u, err := url.Parse(page.Transactions.Links.Next.Href)
-	if err != nil {
+	href, _, _ := strings.Cut(page.Transactions.Links.Next.Href, "#")
+	_, query, _ := strings.Cut(href, "?")
+	// The error is about other parameters, or leaves the pageId out.
+	values, _ := url.ParseQuery(query)
+	id := values.Get("pageId")
+	if isBlank(id) {
 		return "", false
 	}
-	id := u.Query().Get("pageId")
 
-	return id, id != ""
+	return id, true
+}
+
+// hasNextLink reports whether the bank says that there is a next page.
+func hasNextLink(page *TransactionsResponse) bool {
+	return page != nil && page.Transactions != nil && page.Transactions.Links.Next != nil
 }

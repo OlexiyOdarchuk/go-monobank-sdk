@@ -33,6 +33,18 @@
 // [ContextWithRequestID] to pin a specific value when correlating
 // with your own tracing or with a support ticket.
 //
+// # Answers and errors
+//
+// An answer without a field the spec requires (an id, a status, the list of
+// accounts or balances, the account they belong to) is an error wrapping
+// [monobank.ErrEmptyResponse], not an empty value. Not checked are _links,
+// which the SDK does not need, and the fields of the entries of a list. When
+// a call that creates or starts something was accepted with 201 and its
+// answer cannot be used, the error is an [AcceptedError].
+//
+// The text of a [monobank.APIError] is the code and the text of the bank's
+// first message; see [Messages] for all of them.
+//
 // # Typical scenarios
 //
 //   - Account information: [Client.CreateConsent] listing the exact
@@ -299,6 +311,13 @@ func ContextWithRequestID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, requestIDKey{}, id)
 }
 
+// ownRequestID returns ctx without the id of [ContextWithRequestID]: the spec
+// makes the id unique to one call, so a second request of the same method
+// needs another.
+func ownRequestID(ctx context.Context) context.Context {
+	return ContextWithRequestID(ctx, "")
+}
+
 // requestIDFromContext returns the pinned id, if any.
 func requestIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey{}).(string)
@@ -405,12 +424,12 @@ func countAttempt(r *http.Request) {
 	}
 }
 
-// sendCounted sends req through c.c.Do and reports whether it was sent
+// sendCounted sends req through c.do and reports whether it was sent
 // more than once.
-func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
+func (c *Client) sendCounted(req *http.Request, expected int) (repeated bool, err error) {
 	var attempts atomic.Int32
 	req = req.WithContext(context.WithValue(req.Context(), attemptsKey{}, &attempts))
-	err = c.c.Do(req, nil, expected...)
+	err = c.do(req, nil, expected)
 
 	return attempts.Load() > 1, err
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -107,7 +108,8 @@ func (d Date) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
 
 // UnmarshalJSON implements json.Unmarshaler. An empty string decodes
 // to the zero Date rather than an error, so an unset optional date
-// cannot fail the decoding of the whole response.
+// cannot fail the decoding of the whole response. The error for any other
+// text that is not a date does not repeat it.
 func (d *Date) UnmarshalJSON(data []byte) error {
 	var s string
 	if err := json.Unmarshal(data, &s); err != nil {
@@ -120,7 +122,8 @@ func (d *Date) UnmarshalJSON(data []byte) error {
 	}
 	t, err := time.Parse(dateLayout, s)
 	if err != nil {
-		return err
+		// Not err, which quotes the value.
+		return &json.UnmarshalTypeError{Value: "string", Type: reflect.TypeFor[Date]()}
 	}
 	*d = Date(t)
 
@@ -459,21 +462,22 @@ type CardTransactionDetails struct {
 	MerchantCategoryCode string `json:"merchantCategoryCode,omitempty"`
 }
 
-// UnmarshalJSON implements json.Unmarshaler. TransactionDateTime is read
-// leniently: see [Transaction.UnmarshalJSON].
+// UnmarshalJSON implements json.Unmarshaler. The fields are read leniently:
+// see [Transaction.UnmarshalJSON].
 func (d *CardTransactionDetails) UnmarshalJSON(data []byte) error {
-	type raw CardTransactionDetails
 	r := struct {
-		raw
-		// Shallower than the same-named field of raw, so encoding/json
-		// fills this one.
-		TransactionDateTime lenientTime `json:"transactionDateTime"`
-	}{raw(*d), lenientTime(d.TransactionDateTime)}
+		TransactionDateTime  lenientTime  `json:"transactionDateTime"`
+		TradeName            lenient.Text `json:"tradeName"`
+		MerchantCategoryCode lenient.Text `json:"merchantCategoryCode"`
+	}{lenientTime(d.TransactionDateTime), lenient.Text(d.TradeName), lenient.Text(d.MerchantCategoryCode)}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*d = CardTransactionDetails(r.raw)
-	d.TransactionDateTime = time.Time(r.TransactionDateTime)
+	*d = CardTransactionDetails{
+		TransactionDateTime:  time.Time(r.TransactionDateTime),
+		TradeName:            string(r.TradeName),
+		MerchantCategoryCode: string(r.MerchantCategoryCode),
+	}
 
 	return nil
 }
@@ -495,51 +499,38 @@ type Transaction struct {
 	RemittanceInformationUnstructured []string `json:"remittanceInformationUnstructured,omitempty"`
 }
 
-// UnmarshalJSON implements json.Unmarshaler. A BookingDate that does not
-// parse is left zero: a page is decoded as a whole, so an error would cost
-// the caller every other row of it. The other fields are read as usual.
+// UnmarshalJSON implements json.Unmarshaler. A page is decoded as a whole, so
+// an error in one field would cost the caller every other row of it. So a
+// field of another type than the spec's is read as far as it can be: a number
+// in place of a text is kept as it was written, a purpose that is a text
+// becomes a list of that text, and anything else, like a BookingDate that does
+// not parse, leaves the field empty. An empty TransactionAmount.Value is an
+// amount that could not be read, never a zero. A row that is not an object,
+// null included, is an error.
 func (t *Transaction) UnmarshalJSON(data []byte) error {
-	type raw Transaction
-	r := struct {
-		raw
-		// Shallower than the same-named field of raw, so encoding/json
-		// fills this one.
-		BookingDate lenientDate `json:"bookingDate"`
-	}{raw(*t), lenientDate(t.BookingDate)}
+	if string(data) == "null" {
+		return &json.UnmarshalTypeError{Value: "null", Type: reflect.TypeFor[Transaction]()}
+	}
+	r := transactionWire{
+		TransactionID: lenient.Text(t.TransactionID), BookingDate: lenientDate(t.BookingDate),
+		TransactionAmount: lenientObject[amountWire]{&amountWire{
+			lenient.Text(t.TransactionAmount.Currency), lenient.Text(t.TransactionAmount.Value),
+		}},
+		Creditor: partyToWire(t.Creditor), Debtor: partyToWire(t.Debtor),
+		CardTransaction: lenientObject[CardTransactionDetails]{t.CardTransaction},
+		Remittance:      t.RemittanceInformationUnstructured,
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*t = Transaction(r.raw)
-	t.BookingDate = Date(r.BookingDate)
-
-	return nil
-}
-
-// lenientDate is a [Date] of a statement row. Date itself refuses a
-// malformed value, which is right for the end of a consent.
-type lenientDate Date
-
-// UnmarshalJSON never fails: what is not a date leaves the zero value.
-func (d *lenientDate) UnmarshalJSON(data []byte) error {
-	var v Date
-	if json.Unmarshal(data, &v) != nil {
-		v = Date{}
+	*t = Transaction{
+		TransactionID: string(r.TransactionID), BookingDate: Date(r.BookingDate),
+		Creditor: r.Creditor.party(), Debtor: r.Debtor.party(), CardTransaction: r.CardTransaction.value,
+		RemittanceInformationUnstructured: r.Remittance,
 	}
-	*d = lenientDate(v)
-
-	return nil
-}
-
-// lenientTime is a time of a statement row, read as [lenientDate] is.
-type lenientTime time.Time
-
-// UnmarshalJSON never fails: what is not a time leaves the zero value.
-func (t *lenientTime) UnmarshalJSON(data []byte) error {
-	var v time.Time
-	if json.Unmarshal(data, &v) != nil {
-		v = time.Time{}
+	if amount := r.TransactionAmount.value; amount != nil {
+		t.TransactionAmount = Amount{Currency: string(amount.Currency), Value: string(amount.Value)}
 	}
-	*t = lenientTime(v)
 
 	return nil
 }
@@ -550,7 +541,8 @@ type AccountReportLinks struct {
 	First *Href `json:"first,omitempty"`
 	// Next is present only while further pages exist; its href
 	// carries the pageId to feed back into
-	// [TransactionsOptions.PageID].
+	// [TransactionsOptions.PageID]. [Client.Transactions] leaves it nil when
+	// the bank sends a link without an address.
 	Next *Href `json:"next,omitempty"`
 }
 
@@ -640,8 +632,12 @@ func messagesOf(field json.RawMessage) []ClientMessage {
 //		log.Println(msgs[0].Code, msgs[0].Text)
 //	}
 //
-// The envelope is not the {"errorDescription": ...} of the bank's other
-// APIs, so [monobank.APIError.ErrorDescription] stays empty here.
+// The first message, whatever its category, is also in
+// [monobank.APIError.ErrorCode] (cut to 512 characters) and
+// [monobank.APIError.ErrorDescription], and the text of the error is made of
+// these two: "CURRENCY_MISMATCH: Currency mismatch: expected UAH, got USD".
+// When the body has no message, the text says so; the body itself stays in
+// [monobank.APIError.Body].
 //
 // The spec gives the bodies of 400, 401 and 500 one list,
 // apiClientMessages, and never mentions tppMessages, the name of the same
@@ -664,11 +660,17 @@ func messagesOf(field json.RawMessage) []ClientMessage {
 // [monobank.ErrTooManyRequests] — still match via errors.Is.
 func Messages(err error) []ClientMessage {
 	var apiErr *monobank.APIError
-	if !errors.As(err, &apiErr) || len(apiErr.Body) == 0 {
+	if !errors.As(err, &apiErr) {
 		return nil
 	}
+
+	return messagesIn(apiErr.Body)
+}
+
+// messagesIn is [Messages] for the body itself.
+func messagesIn(body []byte) []ClientMessage {
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(apiErr.Body, &fields) != nil {
+	if json.Unmarshal(body, &fields) != nil {
 		return nil
 	}
 	msgs := messagesOf(fields["apiClientMessages"])
@@ -703,7 +705,8 @@ func Messages(err error) []ClientMessage {
 // not match [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, or a type other than
 // [PSUIDTypeIBAN], is [ErrInvalidRequest] too. All four may be empty; the
 // header is then left out. An id without its type is sent with
-// [PSUIDTypeIBAN], so the type need not be set.
+// [PSUIDTypeIBAN], so the type need not be set; a type without its id names
+// nobody and is [ErrInvalidRequest].
 type PSU struct {
 	ID              string
 	IDType          PSUIDType
