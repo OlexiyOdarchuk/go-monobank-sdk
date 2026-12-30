@@ -37,8 +37,8 @@ func sensitiveRegistry() *undoc.Registry {
 
 var whereContacts = undoc.WhereOf("GET", "/ext/v1/salary-contacts")
 
-func sensitiveReport(r *undoc.Registry, path undoc.Path, t reflect.Type, value string) *undoc.Report {
-	hit := r.EnumHit(t, path, value)
+func sensitiveReport(r *undoc.Registry, path undoc.Path, t reflect.Type, value string, got undoc.JSONType) *undoc.Report {
+	hit := r.EnumHit(t, path, value, got)
 	s := undoc.SeenParts{
 		Client: undoc.ClientBusiness, Attempt: 1, Status: 200, Header: header("Content-Type", "application/json"),
 		BodyType: reflect.TypeFor[contacts](),
@@ -52,7 +52,7 @@ func TestSensitiveEnum(t *testing.T) {
 	r := sensitiveRegistry()
 	path := undoc.PathOf("list", "[]", "documentType")
 	docs := reflect.TypeFor[documentType]()
-	rep := sensitiveReport(r, path, docs, "newCard")
+	rep := sensitiveReport(r, path, docs, "newCard", undoc.String)
 	assert.Contains(t, string(rep.JSON()), `"expected":{"enum":true,"path":"list[].documentType","type":"string"},"got":{"type":"string"},`)
 	require.NoError(t, rep.Validate(undoc.SharedVocab()))
 	sum := sha256.Sum256([]byte(`v1|unknown-value|GET /ext/v1/salary-contacts|{"enum":true,"path":"list[].documentType","type":"string"}|` +
@@ -91,14 +91,17 @@ func TestSensitiveEnum_NothingOfTheValue(t *testing.T) {
 			var log strings.Builder
 			l := slog.New(slog.NewTextHandler(&log, noTime))
 			for _, value := range append([]string{"", "x", "newCard", "SCREAMING_CASE", "12", strings.Repeat("a", 70), "а б"}, markers...) {
-				rep := sensitiveReport(r, tt.path, tt.typ, value)
+				rep := sensitiveReport(r, tt.path, tt.typ, value, undoc.String)
 				out := string(rep.JSON()) + rep.Warn() + rep.IssueURL() + rep.Title() + rep.Signature()
 				outputs[out] = true
+				// Not even that it came as a number.
+				number := sensitiveReport(r, tt.path, tt.typ, value, undoc.Integer)
+				outputs[string(number.JSON())+number.Warn()+number.IssueURL()+number.Title()+number.Signature()] = true
 				assert.NotContains(t, rep.Warn(), "newCard")
 				assert.NotContains(t, string(rep.JSON()), `"class"`)
 				assert.NotContains(t, string(rep.JSON()), `"length"`)
 				assertNoMarker(t, "report", out)
-				hit := r.EnumHit(tt.typ, tt.path, value)
+				hit := r.EnumHit(tt.typ, tt.path, value, undoc.String)
 				assert.Empty(t, hit.Value(), "the value is not even kept")
 				undoc.Notice(l, rep)
 			}
@@ -107,7 +110,7 @@ func TestSensitiveEnum_NothingOfTheValue(t *testing.T) {
 		})
 	}
 	// Any other field is told as before.
-	other := sensitiveReport(r, undoc.PathOf("list", "[]", "type"), reflect.TypeFor[accountType](), "newCard")
+	other := sensitiveReport(r, undoc.PathOf("list", "[]", "type"), reflect.TypeFor[accountType](), "newCard", undoc.String)
 	assert.Contains(t, string(other.JSON()), `"got":{"class":"camelCase","length":7,"type":"string"}`)
 	assert.Contains(t, other.Warn(), `"newCard"`)
 }

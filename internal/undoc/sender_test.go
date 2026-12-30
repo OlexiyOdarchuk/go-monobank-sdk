@@ -628,7 +628,7 @@ func FuzzSent(f *testing.F) {
 			Query: url.Values{value: {value}, "from": {value}}, Header: http.Header{value: {value}, "Content-Type": {value}},
 			RequestType: rt, RequestBody: body, BodyType: rt, Body: body,
 		}
-		hit, field := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), value), undoc.NewFieldHit(undoc.PathOf(value), undoc.Object)
+		hit, field := undoc.NewEnumHitAs(undoc.PathOf("accounts", "[]", "type"), value, []undoc.JSONType{undoc.String, undoc.Integer}[n%2]), undoc.NewFieldHit(undoc.PathOf(value), undoc.Object)
 		rep := r.Build(testEnv, k, where, actions[k], s, &hit, &field)
 		if undoc.Held(rep, undoc.Via{}, undoc.Program{}) != "" {
 			return

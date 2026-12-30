@@ -96,7 +96,9 @@ type Via struct {
 	Options Options
 	// KeysFromBank is set by a webhook receiver whose bodies are known to
 	// be the bank's: it takes its keys from the SDK's own client, or checks
-	// a secret that only the bank has. With a key provider of the
+	// a secret that only the bank has. Options must then have what that
+	// client was built with, since a changed base URL or HTTP client holds
+	// the report back in both cases. With a key provider of the
 	// application it stays false, since anyone may be behind that. A
 	// webhook's report without it is not sent.
 	KeysFromBank bool

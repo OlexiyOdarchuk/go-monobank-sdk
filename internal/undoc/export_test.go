@@ -14,10 +14,13 @@ import (
 
 var (
 	WhereOf        = endpoint
-	NewEnumHit     = newEnumHit
+	NewEnumHitAs   = newEnumHit
 	NewFieldHit    = newFieldHit
 	EnumValueShown = enumValueShown
 )
+
+// NewEnumHit is a hit of a value that came as a JSON string.
+func NewEnumHit(path Path, value string) EnumHit { return newEnumHit(path, value, String) }
 
 const (
 	MaxPayload = maxPayload

@@ -159,7 +159,7 @@ func snapshotReports() map[string]*undoc.Report {
 	hidden := personal
 	hidden.BodyType = reflect.TypeFor[person]()
 	hidden.Body = []byte(`{"clientId":"kKGVoZuHWzqVoZuH","fName":"Іван","lName":"Петренко","gender":"IvanPetrenko","inn":"3096889974"}`)
-	hiddenHit := r.EnumHit(reflect.TypeFor[gender](), undoc.PathOf("gender"), "IvanPetrenko")
+	hiddenHit := r.EnumHit(reflect.TypeFor[gender](), undoc.PathOf("gender"), "IvanPetrenko", undoc.String)
 
 	return map[string]*undoc.Report{
 		// A value the report says nothing about.
@@ -213,6 +213,74 @@ func TestSnapshots(t *testing.T) {
 			require.NoError(t, err, "run go test -run TestSnapshots -update")
 			assert.Equal(t, string(want), string(got), "run go test -run TestSnapshots -update and read the diff")
 		})
+	}
+}
+
+// A value that came as a number, not a string. The payload parts and the
+// signature are those monobank-rs gives for the same answer.
+func TestUnknownValue_Integer(t *testing.T) {
+	type grant struct {
+		RequestIDMask string `json:"requestIdMask"`
+		Name          string `json:"name"`
+		GrantedAt     string `json:"grantedAt"`
+	}
+	type grants struct {
+		Grants []grant `json:"grants"`
+	}
+	r := registry()
+	s := undoc.SeenParts{
+		Client: undoc.ClientCorporate, Options: undoc.OptRateLimiter | undoc.OptRetry, Attempt: 1, Status: 200,
+		Header:   header("Content-Type", "application/json", "Date", "x", "X-Request-Id", "x"),
+		BodyType: reflect.TypeFor[grants](),
+		Body:     []byte(`{"grants":[{"requestIdMask":"a***b","name":"Іван","grantedAt":1700000123}]}`),
+	}
+	hit := r.EnumHit(nil, undoc.PathOf("grants", "[]", "grantedAt"), "1700000123", undoc.Integer)
+	rep := r.Build(testEnv, undoc.UnknownValue, undoc.WhereOf("GET", "/personal/corp/grants"), undoc.DecodedAsUnknown, s, &hit, nil)
+	require.NoError(t, rep.Validate(undoc.SharedVocab()))
+	assert.Contains(t, string(rep.JSON()), `"body":{"grants":[{"requestIdMask":"string","name":"string","grantedAt":"integer"}]}`)
+	assert.Contains(t, string(rep.JSON()), `"expected":{"enum":true,"path":"grants[].grantedAt","type":"string"},`+
+		`"got":{"class":"digits","length":10,"type":"integer"},`)
+	assert.Equal(t, "0bd88896bb9e5fdf2fa1d707ac5ccd01f997f100e9bd32d4912e8cde159da086", rep.Signature())
+	assert.Equal(t, "GET /personal/corp/grants answered 200, and grants[].grantedAt was a value, "+
+		"which the SDK does not know; decoded as unknown.", rep.Reason())
+	link, err := url.Parse(rep.IssueURL())
+	require.NoError(t, err)
+	assert.Contains(t, link.Query().Get("shape"), `  "got": {"type":"integer","value":"?"}`+"\n}")
+	assert.NotContains(t, string(rep.JSON())+rep.Warn(), "1700000123")
+}
+
+// Only a string can be a name, so a value of another type is not shown,
+// however short.
+func TestUnknownValue_OtherTypesAreNotShown(t *testing.T) {
+	r := registry()
+	path := undoc.PathOf("accounts", "[]", "type")
+	s := undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}
+	signatures := map[string]bool{}
+	for _, tt := range []struct {
+		got           undoc.JSONType
+		value, facts  string
+		valueInTheURL string
+	}{
+		{undoc.String, "777", `{"class":"digits","length":3,"type":"string"}`, `"value":"777"`},
+		{undoc.Integer, "777", `{"class":"digits","length":3,"type":"integer"}`, `"value":"?"`},
+		{undoc.Integer, "-77", `{"class":"other","length":3,"type":"integer"}`, `"value":"?"`},
+		{undoc.Number, "7.7", `{"class":"other","length":3,"type":"number"}`, `"value":"?"`},
+	} {
+		hit := r.EnumHit(nil, path, tt.value, tt.got)
+		rep := r.Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, s, &hit, nil)
+		require.NoError(t, rep.Validate(vocab))
+		assert.Contains(t, string(rep.JSON()), `"got":`+tt.facts)
+		link, err := url.Parse(rep.IssueURL())
+		require.NoError(t, err)
+		assert.Contains(t, link.Query().Get("shape"), tt.valueInTheURL)
+		assert.Equal(t, tt.got == undoc.String, strings.Contains(rep.Warn(), tt.value), tt.facts)
+		signatures[rep.Signature()] = true
+	}
+	assert.Len(t, signatures, 4, "the type is part of the signature")
+	for _, got := range []undoc.JSONType{0, undoc.String | undoc.Integer} {
+		hit := r.EnumHit(nil, path, "777", got)
+		rep := r.Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown, s, &hit, nil)
+		require.ErrorIs(t, rep.Validate(vocab), undoc.ErrInvalid, "a value has one type")
 	}
 }
 

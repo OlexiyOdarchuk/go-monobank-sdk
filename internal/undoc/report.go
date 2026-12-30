@@ -158,16 +158,19 @@ func (s Seen) Format(f fmt.State, verb rune) { redact.Format(f, verb, s.LogValue
 func (s Seen) MarshalJSON() ([]byte, error) { return s.parts().MarshalJSON() }
 
 // EnumHit is a value of a registered enum that the registry does not
-// know, at a path. The payload carries only the value's length and
-// character class. The local link and warn show the value itself when
-// it is a plain word: at most 32 ASCII letters, digits and underscores,
-// fewer than 5 of them digits. Any other value is "?" there.
+// know, at a path. The payload carries only the value's JSON type, length
+// and character class. The local link and warn show the value itself when
+// it came as a string and is a plain word: at most 32 ASCII letters, digits
+// and underscores, fewer than 5 of them digits. Any other value is "?"
+// there.
 type EnumHit struct {
 	path   Path
+	got    JSONType
 	value  string
 	length int
 	class  string
-	// withheld is set for a sensitive enum: the other fields are empty.
+	// withheld is set for a sensitive enum: the other fields are empty, and
+	// a report gives the type as a string whatever came.
 	withheld bool
 }
 
@@ -181,13 +184,15 @@ var enumClasses = []string{
 	"digits", "other",
 }
 
-func newEnumHit(path Path, value string) EnumHit {
+func withheldHit(path Path) EnumHit { return EnumHit{path: path, got: String, withheld: true} }
+
+func newEnumHit(path Path, value string, got JSONType) EnumHit {
 	if sensitivePath(path.String()) {
-		return EnumHit{path: path, withheld: true}
+		return withheldHit(path)
 	}
-	h := EnumHit{path: path, value: value}
+	h := EnumHit{path: path, got: got, value: value}
 	h.class, h.length = ValueFacts(value)
-	if !enumValueShown(value) {
+	if got != String || !enumValueShown(value) {
 		h.value = unknownSeg
 	}
 
@@ -391,7 +396,7 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, seen See
 		}
 	case UnknownValue:
 		rep.path, rep.expected, rep.enum = eh.path, String, true
-		rep.got, rep.value, rep.length, rep.class = String, eh.value, eh.length, eh.class
+		rep.got, rep.value, rep.length, rep.class = eh.got, eh.value, eh.length, eh.class
 		rep.withheld = eh.withheld
 	case NewField:
 		rep.path, rep.expected, rep.got = fh.path, Object, fh.got

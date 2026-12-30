@@ -76,14 +76,17 @@ func SensitiveEnum[T ~string](r *Registry, values ...T) {
 }
 
 // EnumHit is the value of the enum t at path, which [Registry.EnumKnown]
-// does not know. Nothing of the value is kept when t is a [SensitiveEnum],
-// or when the field has a name in sensitiveNames, marked or not.
-func (r *Registry) EnumHit(t reflect.Type, path Path, value string) EnumHit {
+// does not know. got is the one JSON type the value came as: [String], or
+// [Integer] when the model reads a number as text, with value then the
+// number as it was written. Nothing of the value is kept, nor its type,
+// when t is a [SensitiveEnum], or when the field has a name in
+// sensitiveNames, marked or not.
+func (r *Registry) EnumHit(t reflect.Type, path Path, value string, got JSONType) EnumHit {
 	if _, ok := r.sensitive[t]; ok {
-		return EnumHit{path: path, withheld: true}
+		return withheldHit(path)
 	}
 
-	return newEnumHit(path, value)
+	return newEnumHit(path, value, got)
 }
 
 // EnumTypes lists the registered enum types.
