@@ -780,7 +780,8 @@ that did not start goes back to its place in the queue; past 1024 the oldest job
 and counted, as always. Once the change is saved, by its own write or by another change's,
 the queues are dropped and nothing comes back; if the save fails, the store panics or
 Shutdown comes before it, the target stays, a revoked key works again, and its workers and
-pull are woken. A pull that waited when the revocation began goes on waiting and gets no events during the save:
+pull are woken.
+A pull that waited when the revocation began goes on waiting and gets no events during the save:
 403 once it is saved, an answer as usual, with the events queued meanwhile, if the save
 fails, and 204 if its own wait ends first, with the cursor of its last look before the save,
 so those events are not acknowledged and a dropped one leaves a gap in the numbers. A pull
