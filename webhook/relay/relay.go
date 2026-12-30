@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
@@ -672,7 +673,7 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 		t.mu.Unlock()
 		if lost > 0 {
 			r.reportError(fmt.Errorf("relay: %d deliveries to %s not sent before Shutdown ended were dropped",
-				lost, t.host))
+				lost, banktext.Line(t.host)))
 		}
 	}
 	r.reportLosses(lostMail)

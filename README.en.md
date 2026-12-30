@@ -514,14 +514,25 @@ For production set `Dedup`, `DedupContext` or `DedupClaim` to a store that
 lasts. With several instances use `DedupClaim`: with the other two, two
 instances can still process one event at the same time.
 
-The bank delivers an event again (about every 5 minutes) only after a timeout,
-a connection error, a 3xx, 408, 429 or 5xx; any other 4xx is final: the event
-does not come again and has to be found in the statement. The bank promises
-neither the interval nor the number of attempts. An error from `OnEvent` is
-answered 500, so the bank repeats the delivery. For tests without the bank,
+Per bank support (2026-12-24), the bank makes up to five attempts four
+minutes apart, ignores `Retry-After` and stops sending when the token
+changes; support did not say which token. Each attempt has its own
+`X-Bank-Delivery-Id`. A transfer between accounts of one company produces
+two events. The answer about `reverse` was ambiguous, so handle reversals
+separately. Only one signature version is in use. Support said a new one
+would be announced in advance and advised avoiding newlines in the payment
+purpose. Length units and whether an empty purpose is accepted remain
+unclear.
+
+The bank delivers an event again only after a timeout, a connection error, a
+3xx, 408, 429 or 5xx; any other 4xx is final: the event does not come again
+and has to be found in the statement. The specification guarantees neither the
+interval nor the number of attempts. An error from `OnEvent` is answered 500,
+so the bank repeats the delivery. For tests without the bank,
 `monobanktest.NewBusinessWebhookSigner` signs a request the way the bank does,
-and `monobanktest.BusinessTokenRequest` builds a request to the token endpoint.
-A runnable program is [`examples/business-webhook`](examples/business-webhook).
+and `monobanktest.BusinessTokenRequest` builds a request to the token
+endpoint. A runnable program is
+[`examples/business-webhook`](examples/business-webhook).
 
 ## Quick start: Acquiring
 
@@ -1073,7 +1084,9 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   calling `OnEvent`; an `Add` error after `OnEvent` succeeded → 200 and
   `OnError`. Mono retries after 60 s and 600 s and then disables the
   webhook, so a store outage of about 11 minutes or more can switch it
-  off. Cannot be combined with `Dedup` (`ErrDedupConflict`).
+  off. Bank support confirmed (2026-12-30) that after three failed
+  deliveries it has to be registered again, with `SetWebHook`, to receive
+  later transactions. Cannot be combined with `Dedup` (`ErrDedupConflict`).
 - `NewMemoryDeduper(n)` — LRU set keyed on `Data.Transaction.ID` (the
   transaction id inside the payload). Swap in your own `Deduper` for
   Redis/SQL — the in-memory variant loses state on restart, which makes
