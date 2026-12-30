@@ -465,11 +465,14 @@ wait between their own requests, because the bank allows one statement call a mi
 ## Webhooks and callbacks
 
 `internal/bodyread` applies one read deadline to the whole body (10 s by default) for the
-SDK handlers and the relay API; a body that does not arrive in time is answered 408. It
-clears the deadline after a successful read and keeps it after a failed one, so it also
-bounds what net/http reads before it sends the answer. A deadline set by middleware is
-replaced. The handlers close the HTTP/1 connection after any body that was not read to the
-end. Where the deadline cannot be set, the body is read without it and the server's own
+SDK handlers and the relay API; a body that does not arrive in time is answered 408, and
+the receivers of the bank's requests answer 408 to one that breaks off too. They set the
+limits before their first check: an answer given before the body is read closes the HTTP/1
+connection (over HTTP/2 only the stream ends). The deadline is cleared once the body was
+read to its end. A `Content-Length`
+over the limit is refused with 413 without reading. A deadline set by middleware is
+replaced. A method a receiver does not take is answered 405 with `Allow`; only the personal
+one takes `GET` and `HEAD`, as only its spec describes a check with `GET`. Where the deadline cannot be set, the body is read without it and the server's own
 timeouts apply. The routes of `laravelmonobank` have the same default, but Laravel reads a
 JSON body before the handler, so only Laravel's limit applies to it: `SERVER_BODY_TIMEOUT`,
 how long a body may go without new data. When the handler reads the body, the earlier of the
@@ -571,7 +574,8 @@ monobank's 5 s budget for the whole response; `Warm` runs outside that budget an
 the caller's deadline or 10 s, but a request that joins its fetch still waits at most
 3 s. A provider that never returns is abandoned at the bound; after four such calls the
 handler stops calling it until one returns. Both handlers share this logic through
-`internal/keycache`.
+`internal/keycache`. A signature that no key can verify (not base64, or not of the length
+or form its API uses) is refused with 401 before the key is needed.
 
 `corporate` has a third handler, `BankRequestHandler`, for corporate webhook events. It uses
 the same key cache and the same 503 rule below, but it does not parse: it passes the
@@ -740,9 +744,11 @@ temporary. The same goes for an error from `Claim`; an unknown claim state, a mi
 the implementation, is answered 500. An error when recording after the function succeeded is
 still answered with 200; the handler remembers the key in memory and then reports the
 error to `OnError`, so this process does not run the function for it again, while other
-processes and a restarted one only see the store. When `OnError` panics, the panic goes on
-as a panic of the handler and that delivery gets no 200, but the key is already remembered,
-so a repeat to this process is answered 200 without the function.
+processes and a restarted one only see the store.
+
+`internal/apphook` calls `OnError`: a panic in it is recovered and changes no answer, as in
+the relay. A panic of any other function of the application is reported to `OnError`,
+without its value, and goes on to net/http.
 
 The relay escapes the host of a target with `internal/banktext` in error reports and keeps the
 original value for addressing. The ids and owners in the state file are checked when it is

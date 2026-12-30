@@ -70,7 +70,7 @@ func TestNewWebhookHandler_doesNoIO(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/webhook", http.NoBody))
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/webhook", http.NoBody))
@@ -211,7 +211,7 @@ func TestWebhookHandler_zeroValue(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/webhook", http.NoBody))
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, signer.Request(t, http.MethodPost, "/webhook", testBody(t, signer)))

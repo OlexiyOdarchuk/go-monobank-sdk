@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -100,7 +101,7 @@ type WebhookHandlerOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts; a deadline set by middleware is replaced. Set
+	// it gets the request; a deadline set by middleware is replaced. Set
 	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
 	// bounds the body behind a ResponseWriter that has neither
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
@@ -123,6 +124,10 @@ type WebhookHandlerOptions struct {
 	// key or value from the body. Errors of Tokens, OnEvent, OnUnparsed and
 	// the deduper are passed on, wrapped, with their own text. Use it for
 	// logging and metrics.
+	//
+	// It also hears when a function of the application panics; the panic then
+	// goes on to net/http, which gives no answer, so the delivery counts as
+	// failed. A panic of OnError itself is swallowed and changes no answer.
 	OnError func(err error)
 
 	// EventTimeout bounds the handling of a verified event: the deduper's
@@ -280,11 +285,11 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type WebhookHandler struct {
-	// receive is a method of webhookReceiver, which holds the signing secrets
+	// receiver returns the webhookReceiver, which holds the signing secrets
 	// and the keys of payments. It is behind a function and not in a field,
 	// because fmt prints the fields of a struct, those of a nested one
 	// without asking its Format; of a function it prints the address.
-	receive func(w http.ResponseWriter, r *http.Request) *webhookProblem
+	receiver func() *webhookReceiver
 }
 
 // webhookReceiver is what a [WebhookHandler] does and holds.
@@ -336,7 +341,7 @@ func NewWebhookHandler(opts WebhookHandlerOptions) (*WebhookHandler, error) {
 		return nil, err
 	}
 
-	return &WebhookHandler{receive: rc.receive}, nil
+	return &WebhookHandler{receiver: func() *webhookReceiver { return rc }}, nil
 }
 
 func newWebhookReceiver(opts *WebhookHandlerOptions) (*webhookReceiver, error) {
@@ -384,8 +389,8 @@ func checkWebhookHandlerOptions(opts *WebhookHandlerOptions) error {
 	}
 	for i, secret := range opts.SigningSecrets {
 		field := fmt.Sprintf("SigningSecrets[%d]", i)
-		if secret == "" {
-			return invalid(field, "it is empty")
+		if strings.TrimSpace(secret) == "" {
+			return invalid(field, "it is empty or blank")
 		}
 		if !utf8.ValidString(secret) {
 			return invalid(field, "it is not valid UTF-8")
@@ -434,16 +439,26 @@ func webhookRefused(err error) *webhookProblem {
 
 // ServeHTTP implements http.Handler.
 func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var bodyTimeout time.Duration
+	var onError func(error)
+	if h.receiver != nil {
+		bodyTimeout, onError = h.receiver().bodyTimeout, h.receiver().onError
+	}
+	reader := bodyread.Begin(w, r, bodyTimeout)
+	apphook.Serve(onError, "business", func() { h.serve(w, r, reader) })
+}
+
+func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
 	var problem *webhookProblem
 	switch {
 	case r.Method != http.MethodPost:
 		w.Header().Set("Allow", http.MethodPost)
 		problem = &webhookProblem{http.StatusMethodNotAllowed, "method not allowed", nil}
-	case h.receive == nil:
+	case h.receiver == nil:
 		// A WebhookHandler{} has nothing to verify with, and no OnError.
 		problem = &webhookProblem{http.StatusServiceUnavailable, "webhook handler is not ready", nil}
 	default:
-		problem = h.receive(w, r)
+		problem = h.receiver().receive(r, reader)
 	}
 	if problem == nil {
 		w.WriteHeader(http.StatusOK)
@@ -464,8 +479,8 @@ func writeWebhookProblem(w http.ResponseWriter, problem *webhookProblem) {
 }
 
 // receive answers a POST; nil means 200.
-func (rc *webhookReceiver) receive(w http.ResponseWriter, r *http.Request) *webhookProblem {
-	event, unparsed, problem := rc.accept(w, r)
+func (rc *webhookReceiver) receive(r *http.Request, reader *bodyread.Body) *webhookProblem {
+	event, unparsed, problem := rc.accept(r, reader)
 	switch {
 	case problem != nil:
 	case unparsed != nil:
@@ -489,7 +504,7 @@ func (rc *webhookReceiver) receive(w http.ResponseWriter, r *http.Request) *webh
 // UnparsedWebhook. The cheap checks come before the body is buffered. The
 // time comes after the signature: its 503 asks the bank to repeat, which
 // only makes sense for a genuine delivery.
-func (rc *webhookReceiver) accept(w http.ResponseWriter, r *http.Request) (*WebhookEvent, *UnparsedWebhook, *webhookProblem) {
+func (rc *webhookReceiver) accept(r *http.Request, reader *bodyread.Body) (*WebhookEvent, *UnparsedWebhook, *webhookProblem) {
 	bearer, err := webhookBearer(r.Header)
 	if err != nil {
 		return nil, nil, webhookRefused(err)
@@ -508,7 +523,7 @@ func (rc *webhookReceiver) accept(w http.ResponseWriter, r *http.Request) (*Webh
 	if err != nil {
 		return nil, nil, webhookRefused(err)
 	}
-	body, problem := rc.readWebhookBody(w, r)
+	body, problem := rc.readWebhookBody(reader)
 	if problem != nil {
 		return nil, nil, problem
 	}
@@ -543,8 +558,8 @@ func (rc *webhookReceiver) tokensInForce(ctx context.Context) ([]string, *webhoo
 
 // readWebhookBody reads the body into a buffer of its own, never a shared
 // one: UnparsedWebhook.Body is that buffer and the application may keep it.
-func (rc *webhookReceiver) readWebhookBody(w http.ResponseWriter, r *http.Request) ([]byte, *webhookProblem) {
-	body, err := bodyread.Read(w, r, rc.maxBodyBytes, rc.bodyTimeout)
+func (rc *webhookReceiver) readWebhookBody(reader *bodyread.Body) ([]byte, *webhookProblem) {
+	body, err := reader.Read(rc.maxBodyBytes)
 	if err == nil {
 		return body, nil
 	}
@@ -674,7 +689,5 @@ func (rc *webhookReceiver) record(ctx context.Context, call func(context.Context
 }
 
 func (rc *webhookReceiver) report(err error) {
-	if rc.onError != nil {
-		rc.onError(err)
-	}
+	apphook.Report(rc.onError, err)
 }

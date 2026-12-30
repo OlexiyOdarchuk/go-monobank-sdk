@@ -853,6 +853,23 @@
   Порядок перевірок `ReturnOrder`: `nil`, `OrderID`, `StoreReturnID`, `Sum`, `NDS`. Нове
   експортоване ім'я одне: `installment.ErrEmptyStoreReturnID`.
 
+- **Увага: приймачі вебхуків і callback-ів однаково відповідають на хибні запити (#605).**
+  Стосується `webhook.Handler`, `acquiring.WebhookHandler`, `corporate.BankRequestHandler`,
+  `corporate.SignatureCallbackHandler`, `installment.CallbackHandler`,
+  `business.WebhookHandler` і `business.TokenHandler`.
+  - `acquiring.WebhookHandler` відповідає на `GET` 405, а не 200; `webhook.Handler` на `HEAD`
+    відповідає 200, а не 405. Кожна відповідь 405 має `Allow`.
+  - Обірване тіло отримує 408; раніше `webhook`, `acquiring`, `corporate` та `installment`
+    відповідали 400.
+  - `Content-Length`, більший за ліміт, отримує 413 одразу.
+  - Відповідь, дана до читання тіла, закриває зʼєднання HTTP/1. `BodyTimeout` рахується
+    відтоді, як обробник отримав запит.
+  - Підпис, який не може бути підписом (не base64, не та довжина чи форма), отримує 401 без
+    запиту ключа; раніше міг отримати 503.
+- **Увага: паніка `OnError` більше не змінює відповіді банку (#605).** Про паніку іншої функції
+  застосунку `OnError` дізнається до того, як вона піде далі в `net/http`.
+- **Увага: `business.NewWebhookHandler` і `NewTokenHandler` відхиляють секрети й логін із самих
+  пробілів (#605).**
 - **Увага: `BodyTimeout` типово обмежує читання тіла запиту 10 с (#521).** Від’ємне значення
   вимикає власну межу. На таймаут читання обробники personal, acquiring, corporate,
   installment і relay тепер відповідають 408, раніше 400. Це стосується й таймауту від

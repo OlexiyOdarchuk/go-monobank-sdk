@@ -81,7 +81,7 @@ func newRun(t testing.TB, change func(*WebhookHandlerOptions)) *whRun {
 	rc, err := newWebhookReceiver(&opts)
 	require.NoError(t, err)
 	run.webhookReceiver = rc
-	run.WebhookHandler = &WebhookHandler{receive: rc.receive}
+	run.WebhookHandler = &WebhookHandler{receiver: func() *webhookReceiver { return rc }}
 	return run
 }
 
@@ -677,7 +677,7 @@ func TestWebhookHandler_Dedup(t *testing.T) {
 			assert.Equal(t, int32(3), runs.Load())
 			assert.Equal(t, 200, run.post(t, whStatusBody("p", "DONE")), "another event of the payment")
 			assert.Equal(t, int32(4), runs.Load())
-			assert.Len(t, run.errs, 1)
+			assert.Len(t, run.errs, 2, "the error and the panic")
 			assert.Zero(t, run.inflight.Len())
 		})
 	}
@@ -879,7 +879,7 @@ func TestWebhookHandler_OnErrorPanicKeepsTheKey(t *testing.T) {
 				claims, _ = o.DedupClaim.(*whClaims)
 				o.OnError = func(err error) { panic(err) }
 			})
-			assert.Panics(t, func() { run.post(t, whSpecEvent) })
+			assert.Equal(t, 200, run.post(t, whSpecEvent), "the panic does not change the answer")
 			assert.Equal(t, 200, run.post(t, whSpecEvent))
 			assert.Len(t, run.events, 1)
 			if claims != nil {

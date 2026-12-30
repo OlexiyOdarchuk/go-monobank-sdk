@@ -13,9 +13,11 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -110,7 +112,7 @@ type TokenHandlerOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts; a deadline set by middleware is replaced. Set
+	// it gets the request; a deadline set by middleware is replaced. Set
 	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
 	// bounds the body behind a ResponseWriter that has neither
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
@@ -121,7 +123,8 @@ type TokenHandlerOptions struct {
 	// application/json, which refuses nothing. Refusals match
 	// [ErrTokenRequest], also *http.MaxBytesError for a body that is too
 	// large, or [ErrTokenCredentials]. The texts contain no client_id,
-	// secret, token or other value from the request.
+	// secret, token or other value from the request. A panic of OnError is
+	// swallowed and changes no answer.
 	OnError func(err error)
 }
 
@@ -279,8 +282,8 @@ func checkTokenCredentials(list []TokenCredentials) error {
 	for i, c := range list {
 		for _, f := range []struct{ name, value string }{{"Login", c.Login}, {"TokenSecret", c.TokenSecret}} {
 			field := fmt.Sprintf("Credentials[%d].%s", i, f.name)
-			if f.value == "" {
-				return invalid(field, "it is empty")
+			if strings.TrimSpace(f.value) == "" {
+				return invalid(field, "it is empty or blank")
 			}
 			// The bank sends the pair in JSON, which cannot carry such a value.
 			if !utf8.ValidString(f.value) {
@@ -322,6 +325,16 @@ func (h *TokenHandler) Tokens(_ context.Context) ([]string, error) {
 
 // ServeHTTP implements http.Handler.
 func (h *TokenHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var bodyTimeout time.Duration
+	var onError func(error)
+	if h.issuer != nil {
+		bodyTimeout, onError = h.issuer().bodyTimeout, h.issuer().onError
+	}
+	reader := bodyread.Begin(w, r, bodyTimeout)
+	apphook.Serve(onError, "business", func() { h.serve(w, r, reader) })
+}
+
+func (h *TokenHandler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
 	switch {
 	case r.Method != http.MethodPost:
 		w.Header().Set("Allow", http.MethodPost)
@@ -330,16 +343,16 @@ func (h *TokenHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A TokenHandler{} has no credentials, and no OnError.
 		writeWebhookProblem(w, &webhookProblem{http.StatusServiceUnavailable, "token handler is not ready", nil})
 	default:
-		h.issuer().serve(w, r)
+		h.issuer().serve(w, r, reader)
 	}
 }
 
 // serve answers a POST.
-func (is *tokenIssuer) serve(w http.ResponseWriter, r *http.Request) {
+func (is *tokenIssuer) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
 	if text := webhookContentTypeProblem(r.Header); text != "" {
 		is.report(errors.New("business: unusual token request, not refused for it: " + text))
 	}
-	accessToken, problem := is.issue(w, r)
+	accessToken, problem := is.issue(reader)
 	if problem != nil {
 		is.report(problem.err)
 		writeWebhookProblem(w, problem)
@@ -356,8 +369,8 @@ func (is *tokenIssuer) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // issue reads a request and returns the token of the pair it presents.
-func (is *tokenIssuer) issue(w http.ResponseWriter, r *http.Request) (string, *webhookProblem) {
-	body, err := bodyread.Read(w, r, maxTokenRequestBytes, is.bodyTimeout)
+func (is *tokenIssuer) issue(reader *bodyread.Body) (string, *webhookProblem) {
+	body, err := reader.Read(maxTokenRequestBytes)
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return "", &webhookProblem{
@@ -382,9 +395,7 @@ func (is *tokenIssuer) issue(w http.ResponseWriter, r *http.Request) (string, *w
 }
 
 func (is *tokenIssuer) report(err error) {
-	if is.onError != nil {
-		is.onError(err)
-	}
+	apphook.Report(is.onError, err)
 }
 
 // tokenReadError hides the text of a failed read, as webhookReadError does,

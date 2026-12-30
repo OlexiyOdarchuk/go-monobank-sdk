@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
@@ -106,7 +107,7 @@ type WebhookHandlerOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts; a deadline set by middleware is replaced. Set
+	// it gets the request; a deadline set by middleware is replaced. Set
 	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
 	// bounds the body behind a ResponseWriter that has neither
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
@@ -241,6 +242,10 @@ type WebhookHandlerOptions struct {
 	// OnUnparsed is not set ([ErrWebhookUnparsed]), and a stale or undated
 	// event when MaxAge is set ([ErrWebhookStale], [ErrWebhookNoTimestamp]).
 	// The errors never include the body. Use for logging and metrics.
+	//
+	// It also hears when a function of the application panics; the panic then
+	// goes on to net/http, which gives no answer, so the delivery counts as
+	// failed. A panic of OnError itself is swallowed and changes no answer.
 	OnError func(err error)
 
 	// MaxBodyBytes bounds the request body. 0 or negative falls back
@@ -250,18 +255,18 @@ type WebhookHandlerOptions struct {
 
 // WebhookHandler is a ready http.Handler for acquiring webhooks.
 //
-//   - GET returns 200. The acquiring docs describe no GET request to
-//     the webhook URL; this is a harmless convenience for health
-//     checks. Other methods than GET and POST get 405. Neither needs
-//     the merchant key.
+//   - Other methods than POST get 405 with Allow, GET included: the
+//     acquiring docs describe no check of the webhook URL.
 //   - POST reads the body (size-capped), rejects a missing X-Sign,
 //     loads the merchant key if it is not cached yet, verifies X-Sign
 //     (refetching the key once, throttled, if the first verify
 //     fails), optionally checks the age, parses the invoice
 //     state, filters duplicates via the deduper, and runs OnEvent.
-//     Missing signature → 401; bad signature → 401, or 503 when the
-//     key cannot be refetched yet (below); key unavailable → 503; read
-//     timeout → 408; oversized body → 413; older than
+//     Missing signature → 401; bad signature → 401 (without a key fetch
+//     for one that is not base64 of DER), or 503 when the
+//     key cannot be refetched yet (below); key unavailable → 503; a
+//     body that did not arrive whole or in time → 408; oversized body →
+//     413, at once when Content-Length says so; older than
 //     [WebhookHandlerOptions.MaxAge] → 200 without OnEvent; OnEvent
 //     error → 500; otherwise 200.
 //   - A signed event that cannot be read, or without an invoiceId, a
@@ -432,14 +437,15 @@ func (h *WebhookHandler) currentKey() *ecdsa.PublicKey {
 
 // ServeHTTP implements http.Handler.
 func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		w.WriteHeader(http.StatusOK)
-		return
-	case http.MethodPost:
-		// fall through
-	default:
+	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
+	apphook.Serve(h.opts.OnError, "acquiring", func() { h.serve(w, r, reader) })
+}
+
+func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+
 		return
 	}
 
@@ -456,7 +462,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := bodyread.Read(w, r, h.maxBodyBytes, h.opts.BodyTimeout)
+	body, err := reader.Read(h.maxBodyBytes)
 	if err != nil {
 		h.reportError(fmt.Errorf("acquiring: rejected delivery: read body: %w", err))
 		var mbe *http.MaxBytesError
@@ -464,7 +470,8 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		http.Error(w, "read body", bodyread.Status(err))
+		// 408, and not 400: the body can arrive whole the next time.
+		http.Error(w, "read body", http.StatusRequestTimeout)
 		return
 	}
 
@@ -474,6 +481,13 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if xSign == "" {
 		h.reportError(errors.New("acquiring: rejected delivery: missing X-Sign"))
 		http.Error(w, "missing signature", http.StatusUnauthorized)
+
+		return
+	}
+	// The same for one that no key can verify.
+	if _, serr := decodeSignature(xSign); serr != nil {
+		h.reportError(fmt.Errorf("rejected delivery: %w", serr))
+		http.Error(w, "bad signature", http.StatusUnauthorized)
 
 		return
 	}
@@ -709,7 +723,5 @@ func (h *WebhookHandler) verify(ctx context.Context, mark uint64, key *ecdsa.Pub
 }
 
 func (h *WebhookHandler) reportError(err error) {
-	if h.opts.OnError != nil {
-		h.opts.OnError(err)
-	}
+	apphook.Report(h.opts.OnError, err)
 }

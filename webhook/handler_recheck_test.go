@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -116,11 +117,12 @@ func TestHandler_atMostOneKeyFetchPerInterval(t *testing.T) {
 	h, err := NewHandler(context.Background(), Options{Keys: prov, OnEvent: nopOnEvent})
 	require.NoError(t, err)
 	clk := warmWithClock(t, h)
+	forged := base64.StdEncoding.EncodeToString(make([]byte, 64))
 
 	for round := 1; round <= 3; round++ {
 		clk.Advance(recheck)
 		for i := range 50 {
-			h.ServeHTTP(httptest.NewRecorder(), signedPOST(testWebhookBody, "AAAA", fmt.Sprintf("random-%d", i)))
+			h.ServeHTTP(httptest.NewRecorder(), signedPOST(testWebhookBody, forged, fmt.Sprintf("random-%d", i)))
 		}
 		assert.Equal(t, int32(1+round), prov.calls.Load(), "round %d", round)
 	}

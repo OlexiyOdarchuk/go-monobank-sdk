@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 )
@@ -101,7 +102,7 @@ type CallbackHandlerOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts; a deadline set by middleware is replaced. Set
+	// it gets the request; a deadline set by middleware is replaced. Set
 	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
 	// bounds the body behind a ResponseWriter that has neither
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
@@ -214,6 +215,10 @@ type CallbackHandlerOptions struct {
 	// dedup key nor values from the body to the errors it makes; errors
 	// of OnEvent and of the deduper are passed on as they are. Use it
 	// for logging and metrics.
+	//
+	// It also hears when a function of the application panics; the panic then
+	// goes on to net/http, which gives no answer, so the delivery counts as
+	// failed. A panic of OnError itself is swallowed and changes no answer.
 	OnError func(err error)
 
 	// MaxBodyBytes caps the request body; 0 or less means
@@ -230,9 +235,9 @@ type CallbackHandlerOptions struct {
 // passes it to [CallbackHandlerOptions.OnEvent]:
 //
 //   - no signature header, or a bad signature → 401;
-//   - body over the limit → 413;
-//   - body not read within [CallbackHandlerOptions.BodyTimeout] → 408,
-//     another read error → 400;
+//   - body over the limit → 413, at once when Content-Length says so;
+//   - body that did not arrive whole within
+//     [CallbackHandlerOptions.BodyTimeout] → 408;
 //   - a signed body that is not a callback (no order_id or state) → 400;
 //   - a callback whose request ends while it waits for another of its
 //     order → 503 without OnEvent;
@@ -244,7 +249,7 @@ type CallbackHandlerOptions struct {
 //     that cannot be asked → 503 without OnEvent;
 //   - OnEvent returned an error → 500; otherwise 200.
 //
-// Other methods get 405: the spec describes only the POST.
+// Other methods get 405 with Allow: the spec describes only the POST.
 //
 // The spec does not say how long the bank waits for the answer, nor
 // whether it sends a callback again after an answer other than 200. The
@@ -341,6 +346,11 @@ func NewCallbackHandler(opts CallbackHandlerOptions) (*CallbackHandler, error) {
 
 // ServeHTTP implements http.Handler.
 func (h *CallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
+	apphook.Serve(h.opts.OnError, "installment", func() { h.serve(w, r, reader) })
+}
+
+func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -354,13 +364,13 @@ func (h *CallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := bodyread.Read(w, r, h.maxBody, h.opts.BodyTimeout)
+	body, err := reader.Read(h.maxBody)
 	if err != nil {
 		h.reportError(fmt.Errorf("installment: rejected callback: read body: %w", err))
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 		} else {
-			http.Error(w, "read body", bodyread.Status(err))
+			http.Error(w, "read body", http.StatusRequestTimeout)
 		}
 
 		return
@@ -519,7 +529,5 @@ func (h *CallbackHandler) releaseClaim(ctx context.Context, key string) {
 }
 
 func (h *CallbackHandler) reportError(err error) {
-	if h.opts.OnError != nil {
-		h.opts.OnError(err)
-	}
+	apphook.Report(h.opts.OnError, err)
 }

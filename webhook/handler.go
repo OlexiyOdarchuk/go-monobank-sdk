@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
@@ -87,7 +88,7 @@ type Options struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts; a deadline set by middleware is replaced. Set
+	// it gets the request; a deadline set by middleware is replaced. Set
 	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
 	// bounds the body behind a ResponseWriter that has neither
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
@@ -241,6 +242,10 @@ type Options struct {
 	// no function takes it ([ErrUnknownType]), and for one whose account
 	// Accounts leaves out ([ErrUnparsedOtherAccount]). The errors never
 	// include the body or a value from it. Use for logging / metrics.
+	//
+	// It also hears when a function of the application panics; the panic then
+	// goes on to net/http, which gives no answer, so the delivery counts as
+	// failed. A panic of OnError itself is swallowed and changes no answer.
 	OnError func(err error)
 
 	// Relay is optional: relay.New in the webhook/relay package, which
@@ -370,8 +375,9 @@ type Options struct {
 //     pings the URL with a GET on subscription to verify it, requiring
 //     "строго HTTP статус-кодом 200". monobank support (December 2026)
 //     said no test request is sent when the personal address is set; the
-//     handler still answers a GET with 200, which is harmless. Other
-//     methods than GET and POST get 405. Neither needs the bank key.
+//     handler still answers a GET, and a HEAD, with 200, which is
+//     harmless. Other methods get 405 with Allow. Neither needs the bank
+//     key.
 //   - A POST with an empty body (zero bytes) gets 200 before the
 //     signature is checked, and does not reach the deduper, the relay, any
 //     function of the caller or OnError. The corporate spec (v261113)
@@ -386,11 +392,12 @@ type Options struct {
 //   - POST reads the body, rejects a missing X-Sign, loads the bank
 //     key if it is not cached yet, verifies X-Sign (calling
 //     [KeyProvider.ServerKey] again if X-Key-Id changed), parses the
-//     payload and runs OnEvent. Missing or bad signature → 401, but
+//     payload and runs OnEvent. Missing or bad signature → 401, without
+//     a key fetch for one that is not base64, or neither 64 bytes nor DER;
 //     503 for a bad signature under a changed X-Key-Id when the key
 //     cannot be refetched yet (below); key unavailable → 503;
-//     body too large → 413; a read timeout → 408, other read errors
-//     → 400; an account outside [Options.Accounts] → 200 without
+//     body too large → 413, at once when Content-Length says so; a body
+//     that did not arrive whole or in time → 408; an account outside [Options.Accounts] → 200 without
 //     OnEvent or OnUnparsed; OnEvent returned an error → 500;
 //     otherwise 200. A signed body [Parse] refuses, or one without an id, a
 //     time, an amount or a currency, goes to [Options.OnUnparsed] in place
@@ -622,14 +629,20 @@ func (h *Handler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
 // GET confirmation, POST with verification + parsing + dedup +
 // OnEvent.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
+	apphook.Serve(h.opts.OnError, "webhook", func() { h.serve(w, r, reader) })
+}
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		// Mono pings the URL with GET to verify the subscription.
 		w.WriteHeader(http.StatusOK)
 		return
 	case http.MethodPost:
 		// fall through
 	default:
+		w.Header().Set("Allow", "GET, HEAD, POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -642,7 +655,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.opts.Relay != nil && h.opts.Relay.Stopping() {
 		// The process is stopping: the bank delivers the event again,
 		// to the next instance, after 60 s.
-		h.reportRelayError(fmt.Errorf("webhook: rejected delivery: %w", ErrShuttingDown))
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", ErrShuttingDown))
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 
 		return
@@ -657,7 +670,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := bodyread.Read(w, r, h.maxBodyBytes, h.opts.BodyTimeout)
+	body, err := reader.Read(h.maxBodyBytes)
 	if err != nil {
 		h.reportError(fmt.Errorf("webhook: rejected delivery: read body: %w", err))
 		// MaxBytesReader returns *http.MaxBytesError on overflow.
@@ -666,7 +679,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		http.Error(w, "read body", bodyread.Status(err))
+		// 408, and not 400: the body can arrive whole the next time.
+		http.Error(w, "read body", http.StatusRequestTimeout)
 		return
 	}
 
@@ -691,6 +705,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if sign == "" {
 		h.reportError(errors.New("webhook: rejected delivery: missing X-Sign"))
 		http.Error(w, "missing signature", http.StatusUnauthorized)
+
+		return
+	}
+	// The same for one that no key can verify.
+	if _, serr := decodeSignature(sign); serr != nil {
+		h.reportError(fmt.Errorf("webhook: rejected delivery: %w", serr))
+		http.Error(w, "bad signature", http.StatusUnauthorized)
 
 		return
 	}
@@ -778,7 +799,7 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 	case h.tooOld(d.event, body):
 		// 200: an error answer would only make the bank deliver it
 		// again, and a replay is not the bank's.
-		h.reportRelayError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
+		h.reportError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
 		w.WriteHeader(http.StatusOK)
 	case d.unparsed != nil && h.otherAccountUnparsed(body):
 		// As for a whole event of another account: relayed by the relay's
@@ -1038,7 +1059,5 @@ func (h *Handler) releaseClaim(ctx context.Context, dedup ClaimDeduper, id strin
 }
 
 func (h *Handler) reportError(err error) {
-	if h.opts.OnError != nil {
-		h.opts.OnError(err)
-	}
+	apphook.Report(h.opts.OnError, err)
 }

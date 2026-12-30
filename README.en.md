@@ -228,7 +228,8 @@ and `WithPaymentCancel` to test without real payments. Each accepts a
 
 Webhook, callback, token and relay API handlers use `BodyTimeout` for the
 whole body read. Zero is the default of 10 s, a negative value disables the
-handler deadline, and a timeout returns 408. Set the server's `ReadHeaderTimeout`
+handler deadline, and a timeout returns 408; the receivers of the bank's
+requests answer a body that broke off the same. Set the server's `ReadHeaderTimeout`
 and `ReadTimeout`. The deadline from `ReadTimeout` is never extended only when
 `ReadTimeout` is no longer than the handler limit. Otherwise the handler starts a
 fresh deadline at the body read, and a deadline set by middleware is replaced.
@@ -320,7 +321,7 @@ To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an em
 - runs `OnEvent` on a context that is not cancelled when the bank hangs up
   after 5 s, bounded by `EventTimeout` (30 s by default), so a database write
   finishes and is recorded by the deduper,
-- returns 200/400/401/405/413/500/503 according to the result.
+- returns 200/401/405/408/413/500/503 according to the result.
 
 A valid signature means the event comes from monobank, not that it is meant for
 your server. So give the bank an address that cannot be guessed: one with a
@@ -1490,8 +1491,8 @@ case acquiring.HealthActive:       // ok
 ```
 
 - `NewWebhookHandler` mirrors `webhook.NewHandler`: a shared, throttled key
-  fetch, `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the
-  GET subscription ping. States of one invoice run one at a time within the
+  fetch, `MaxBodyBytes` (default 1 MiB), an `OnError` hook. It takes
+  only POST. States of one invoice run one at a time within the
   process, in no guaranteed order: compare `modifiedDate` yourself.
 - `OnUnparsed` receives a signed state the SDK cannot read, or one without
   `invoiceId`, `status`, `amount` or `ccy` (`*acquiring.UnparsedWebhook`).

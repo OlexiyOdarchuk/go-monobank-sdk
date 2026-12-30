@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 )
@@ -60,7 +61,7 @@ type SignatureCallbackOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts; a deadline set by middleware is replaced. Set
+	// it gets the request; a deadline set by middleware is replaced. Set
 	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
 	// bounds the body behind a ResponseWriter that has neither
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
@@ -76,6 +77,10 @@ type SignatureCallbackOptions struct {
 	// (*http.MaxBytesError for a body over the limit) and the errors of
 	// OnRequestID, wrapped. The handler adds neither the requestId nor the
 	// body to them.
+	//
+	// It also hears when a function of the application panics; the panic then
+	// goes on to net/http, which gives no answer, so the delivery counts as
+	// failed. A panic of OnError itself is swallowed and changes no answer.
 	OnError func(err error)
 }
 
@@ -99,14 +104,14 @@ type SignatureCallbackOptions struct {
 //
 // For a POST it reads the body and answers:
 //
-//   - body over the limit → 413;
-//   - body not read within [SignatureCallbackOptions.BodyTimeout] → 408,
-//     another read error → 400;
+//   - body over the limit → 413, at once when Content-Length says so;
+//   - body that did not arrive whole within
+//     [SignatureCallbackOptions.BodyTimeout] → 408;
 //   - not one JSON object with a single string requestId, or an id that is
 //     blank, has a control character or is longer than 1 KiB → 400;
 //   - OnRequestID returned an error → 500; otherwise 200.
 //
-// Other methods get 405.
+// Other methods get 405 with Allow.
 type SignatureCallbackHandler struct {
 	opts    SignatureCallbackOptions
 	maxBody int64
@@ -141,6 +146,11 @@ func NewSignatureCallbackHandler(opts SignatureCallbackOptions) (*SignatureCallb
 
 // ServeHTTP implements http.Handler.
 func (h *SignatureCallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
+	apphook.Serve(h.opts.OnError, "corporate", func() { h.serve(w, r, reader) })
+}
+
+func (h *SignatureCallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -154,13 +164,13 @@ func (h *SignatureCallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	body, err := bodyread.Read(w, r, h.maxBody, h.opts.BodyTimeout)
+	body, err := reader.Read(h.maxBody)
 	if err != nil {
 		h.reportError(fmt.Errorf("corporate: rejected signature callback: read body: %w", err))
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 		} else {
-			http.Error(w, "read body", bodyread.Status(err))
+			http.Error(w, "read body", http.StatusRequestTimeout)
 		}
 
 		return
@@ -209,7 +219,5 @@ func callbackRequestID(body []byte) (string, error) {
 }
 
 func (h *SignatureCallbackHandler) reportError(err error) {
-	if h.opts.OnError != nil {
-		h.opts.OnError(err)
-	}
+	apphook.Report(h.opts.OnError, err)
 }
