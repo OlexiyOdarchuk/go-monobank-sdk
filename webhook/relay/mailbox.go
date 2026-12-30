@@ -55,7 +55,8 @@ const (
 	pullEmpty
 	// pullAhead is a cursor above the last number the mailbox gave out.
 	pullAhead
-	// pullGone is a mailbox that was removed since the pull began.
+	// pullGone is a mailbox that was removed since the pull began, or a key
+	// whose revocation began before the pull looked.
 	pullGone
 	// pullStopped is a relay that is shutting down.
 	pullStopped
@@ -282,6 +283,9 @@ type pullTurn struct {
 	// box is the mailbox the pull began on: one made for the key after its
 	// removal is not this pull's.
 	box *mailbox
+	// empty is the cursor of the last look that found nothing, zero before
+	// one. Every event since then is above it, also one dropped meanwhile.
+	empty cursor
 }
 
 // begin starts a pull of key, making its mailbox if it has none;
@@ -334,7 +338,9 @@ func (p *pullTurn) step(after cursor, now time.Time, passes func(*forward) bool)
 	}
 	lost := losses(map[string]int{p.key: skipped}, whyScope)
 	if len(b.events) == 0 {
-		return pulled{kind: pullEmpty, cursor: cursor{epoch: b.epoch, seq: b.last}}, lost
+		p.empty = cursor{epoch: b.epoch, seq: b.last}
+
+		return pulled{kind: pullEmpty, cursor: p.empty}, lost
 	}
 	e := b.events[0]
 
@@ -342,21 +348,21 @@ func (p *pullTurn) step(after cursor, now time.Time, passes func(*forward) bool)
 }
 
 // withhold is step while the events are held back: it finds none. The
-// cursor of the result is below the first of them, so that a later pull
-// with it still gets them.
-func (p *pullTurn) withhold(after cursor, now time.Time) pulled {
-	b := p.box
+// cursor of the result is that of the last look before, so a later pull
+// with it gets the events that came since, and sees a gap in the numbers
+// if some of them were dropped. A pull that has not looked yet ends, as a
+// new one does.
+func (p *pullTurn) withhold(now time.Time) pulled {
 	p.m.mu.Lock()
 	defer p.m.mu.Unlock()
-	if ended := p.acknowledge(after, now); ended != 0 {
+	if ended := p.acknowledge(cursor{}, now); ended != 0 {
 		return pulled{kind: ended}
 	}
-	seq := b.last
-	if len(b.events) > 0 {
-		seq = b.events[0].seq - 1
+	if p.empty == (cursor{}) {
+		return pulled{kind: pullGone}
 	}
 
-	return pulled{kind: pullEmpty, cursor: cursor{epoch: b.epoch, seq: seq}}
+	return pulled{kind: pullEmpty, cursor: p.empty}
 }
 
 // acknowledge drops the events up to after. It returns why the pull ends

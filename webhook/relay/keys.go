@@ -562,6 +562,13 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 		return err
 	}
 	a.mu.Lock()
+	// Nothing would be saved: the key and its deliveries are not
+	// interrupted for it. Asked again below, once it is this change's turn.
+	if a.stopping() {
+		a.mu.Unlock()
+
+		return webhook.ErrShuttingDown
+	}
 	k := a.keys[id]
 	if k == nil {
 		a.mu.Unlock()

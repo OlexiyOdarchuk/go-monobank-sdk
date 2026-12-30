@@ -253,8 +253,8 @@ func (r *Relay) beginPull(key string) (*pullTurn, []mailLoss, *apiError) {
 
 // pullStep checks access and reads the mailbox under the same lock, so a
 // revocation cannot begin in between. While the revocation of the key is
-// being saved the pull finds nothing: it waits on, and gets the events if
-// the save fails.
+// being saved a pull that has looked before finds nothing: it waits on, and
+// gets the events if the save fails. One that has not is refused.
 func (a *api) pullStep(turn *pullTurn, after cursor) (pulled, []mailLoss) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -267,7 +267,7 @@ func (a *api) pullStep(turn *pullTurn, after cursor) (pulled, []mailLoss) {
 		return pulled{kind: pullGone}, nil
 	}
 	if a.keys[turn.key] == nil {
-		return turn.withhold(after, now), nil
+		return turn.withhold(now), nil
 	}
 
 	return turn.step(after, now, func(f *forward) bool { return k.meta.scope.matches(&f.event) })

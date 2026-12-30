@@ -369,8 +369,8 @@
 // new send starts; a delivery taken for a send that did not start goes back
 // to its place in the queue. Once the change is saved, alone or together
 // with another, the queues are dropped. If it cannot be saved, also because
-// Shutdown was called, the key works again and the deliveries go on. See
-// [Relay.RevokeKey].
+// Shutdown was called, the target stays, a revoked key works again, and the
+// deliveries go on. See [Relay.RevokeKey].
 //
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and
@@ -434,11 +434,13 @@
 //     one waits. When the client of a waiting request goes away, the next
 //     may come.
 //   - While the revocation of a key is being saved, a new request with it
-//     gets 403 FORBIDDEN at once. One that waited already waits on without
-//     events, and ends with 403 once the revocation is saved. If it cannot
-//     be saved, the request is answered as usual, with the events that came
-//     meanwhile. If its wait ends before the save does, the answer is 204,
-//     with a cursor that does not acknowledge those events.
+//     gets 403 FORBIDDEN at once, and so does one that has not looked for
+//     events yet. One that waited already waits on without events, and ends
+//     with 403 once the revocation is saved. If it cannot be saved, the
+//     request is answered as usual, with the events that came meanwhile. If
+//     its wait ends before the save does, the answer is 204, with a cursor
+//     that does not acknowledge those events; if some of them are dropped,
+//     the numbers after it have a gap.
 //   - A waiting request ends with 403 FORBIDDEN at the end of its wait at
 //     the latest when its key expires, and with 503 SHUTTING_DOWN when
 //     Shutdown is called.

@@ -779,12 +779,13 @@ published during the revocation; an attempt in flight may finish. A job taken fo
 that did not start goes back to its place in the queue; past 1024 the oldest job is dropped
 and counted, as always. Once the change is saved, by its own write or by another change's,
 the queues are dropped and nothing comes back; if the save fails, the store panics or
-Shutdown comes before it, the key works again and its workers and pull are woken. A pull
-that waited when the revocation began goes on waiting and gets no events during the save:
+Shutdown comes before it, the target stays, a revoked key works again, and its workers and
+pull are woken. A pull that waited when the revocation began goes on waiting and gets no events during the save:
 403 once it is saved, an answer as usual, with the events queued meanwhile, if the save
-fails, and 204 if its own wait ends first, with a cursor that does not acknowledge those
-events. A pull that arrives during the save is answered 403 at once. monobank-rs answers
-pulls the same way.
+fails, and 204 if its own wait ends first, with the cursor of its last look before the save,
+so those events are not acknowledged and a dropped one leaves a gap in the numbers. A pull
+that arrives during the save, or has its turn but has not looked yet, is answered 403 at
+once. monobank-rs answers pulls the same way.
 A target that another URL replaces in its slot is not held: the new one gets no events
 before the save, so the old one gets them until then, and what it still has queued after the
 save is dropped. Targets of an expired key get nothing and are dropped with it. The
@@ -824,8 +825,8 @@ leaves a target to delete by id, or it gets events once the bank sends them to t
 Set a `StateFile` when adopting: without one a restart loses the old URL. Its errors have
 the bank's status and error code, never the bank's text, which may repeat a webhook's URL.
 Changes of keys and targets are refused once `Shutdown` was called, checked under the change
-lock, and `Shutdown` waits for the one that has the lock, so the state file is not written
-after it returns.
+lock (a revocation also before it holds anything), and `Shutdown` waits for the one that has
+the lock, so the state file is not written after it returns.
 
 Pull mode (`GET /relay/v1/events/next`, a feature of `relay/1` that `GET /relay/v1/info`
 names in `"features":["pull"]`) lets a program that cannot accept connections ask for its
@@ -920,8 +921,8 @@ The SDK starts goroutines in three packages, at six `go` statements.
 - In `webhook/relay`, `Relay.enqueue` starts one `run` worker per active target. It
   schedules deliveries and waits for retries, up to 600 s per wait. It exits on
   cancellation or when no attempts are in flight and the queue is empty or holds
-  only retries due after the shutdown deadline. A target with nothing queued or in
-  flight has no goroutines, so an idle relay has none of its own; the next delivery
+  only retries due after the shutdown deadline; a nonempty queue held during a save
+  otherwise keeps it alive. A target with nothing queued or in flight has no goroutines, so an idle relay has none of its own; the next delivery
   starts a worker again. Idle keep-alive connections of its HTTP client have
   `net/http` goroutines of their own until `Shutdown` closes them.
 - `Relay.run` starts an `attempt` for each due delivery, up to four in flight per
