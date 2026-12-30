@@ -188,7 +188,10 @@ their retries. Also marked are
 letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
 a grant or file a name change, where a repeat after a lost answer could report work
-that was done as a failure; `WithUnsafeRetries` does not turn these back on. The `DELETE`s
+that was done as a failure; `WithUnsafeRetries` does not turn these back on. So are
+`openbanking.Client.CreateConsent` and `StartConsentAuthorisation` (decision of 2026-12-30,
+parity with monobank-rs): a second consent may replace the first, and the spec does not say
+how. The `DELETE`s
 in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
@@ -244,7 +247,9 @@ evicted only when it is full again and has no waiter, so eviction does not reset
 
 The personal client supplies one default limiter key for all statement calls
 and one per payment route. Explicit caller keys take precedence. Client info
-and webhook calls still share the empty default key.
+and webhook calls still share the empty default key. The account calls of `openbanking`
+(accounts, balances, transactions) use the consent id, because `frequencyPerDay` is a field of
+the consent.
 
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
@@ -333,9 +338,38 @@ three times in a row is `monobank.ErrEmptyResponse`.
   without id or status, `null` rates or statement, a bank key without id.
 - Values the bank may extend (statuses, types) are string types, so a new value from the
   bank is not a decoding error.
-- A date of an Open Banking statement row that does not parse is left empty, so it does not
-  cost the caller the rest of the page. `openbanking.Date` itself, and with it the end of a
-  consent, refuses a malformed value.
+- A field of an Open Banking statement row that is not of the spec's form does not cost the
+  caller the rest of the page: a date that does not parse is left empty, a number in place of a
+  text is kept as written, a purpose that is a text becomes a list of one, anything else is left
+  empty. The account of the page is read the same way. A list that is not a list and a row that
+  is not an object, null included, are errors, as they would lose rows. Private types do this
+  (`openbanking/statement_wire.go`), so the same `Amount` in a balance or a payment stays
+  strict, and so does `openbanking.Date`, the end of a consent. A decoding error names the
+  field, not its value.
+- `openbanking` reports a field the spec requires that is missing, null or blank
+  (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
+  `balances`, `account`, and all six of a consent. The spec has no such list for the 201 of a
+  consent; there only the id is required. `_links` is not checked, since the SDK builds its
+  paths itself, nor are the entries of a list. After a 201 the error is an
+  `openbanking.AcceptedError`, returned together with what could be read, because the object may
+  exist and the call must not be repeated; as a `net.Error` it is not a timeout, whatever its
+  cause. `_links.next` whose address has no readable `pageId` is `ErrUnreadablePageLink`,
+  returned with the page: the spec sends that link only when there is a next page. A link
+  without an address is no next page. (Decision of 2026-12-30, the same in monobank-rs.)
+- `openbanking.Client.TransactionsAll` follows the `pageId` cursors, gives the rows of a page
+  before any error about its link, and ends with `ErrRepeatedPage` at a cursor it has followed,
+  as nothing else would end it. It and `NewSandbox` are not in the `API` interface, so
+  implementations of it keep compiling.
+- `ASPSP-SCA-Approach` and `Location` are fields of the results where the spec lists them, outside
+  the JSON. They reach the call through its context (`internal/answerheader`), not a hook of the
+  client, so concurrent calls do not mix. The root client takes this and the
+  other values for one call (`basecheck`, `errmessage`, `limitkey`) out of the context before any
+  hook runs, so they do not apply to a request that a hook makes with it.
+- The test-certificate desk has its own server in the spec, so `RequestTestCertificate` refuses the
+  production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
+  no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
+  (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
+  parses, or its base64. The block alone is sent, as base64.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),
@@ -354,7 +388,10 @@ three times in a row is `monobank.ErrEmptyResponse`.
   is any 429 or `TMR` at any status: `TMR` is documented only under 429, but the jar endpoints
   send it with a 200 too. `openbanking.Messages` returns the entries of the body's
   `apiClientMessages` or, when none of them is an object, of `tppMessages`, the name the
-  Berlin Group standard gives the list; the spec states only the first.
+  Berlin Group standard gives the list; the spec states only the first. The first of them
+  fills `ErrorCode` and `ErrorDescription`, and `Error()` shows these two; when there is none
+  it says so. The root client learns the form from the context of the call
+  (`internal/errmessage`).
 - A request that is refused before it is built returns a sentinel of the package that
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
   never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
@@ -457,7 +494,9 @@ three times in a row is `monobank.ErrEmptyResponse`.
   (`ErrMissingConsentID`). An id in a path and the CSR of `TestCertificateStatus` are refused when
   blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the body's
   fields, then the redirect address and the PSU. A PSU id without its type goes out with `IBAN`, the
-  only value of that enum.
+  only value of that enum; a type without its id is refused. An id set with
+  `ContextWithRequestID` goes with one request: the status read inside `RevokeConsent` and
+  `CancelPayment` has its own.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
   the rules look at the text and not at what `url.Parse` makes of it, in the order of the
   Rust SDK, and the error names the first one broken: ASCII; no whitespace or control

@@ -103,7 +103,8 @@ type limiterKeyType struct{}
 // [KeyedLimiter] uses to pick the matching per-key bucket. If the
 // key is absent from the context, KeyedLimiter uses the default of the
 // route: all personal statement calls share one key, each personal
-// payment route has its own, and the other calls share "". An explicit
+// payment route has its own, the Open Banking account calls use the
+// consent id, and the other calls share "". An explicit
 // key, including "", overrides these defaults, so one KeyedLimiter used
 // for several tokens needs an explicit key per token.
 //

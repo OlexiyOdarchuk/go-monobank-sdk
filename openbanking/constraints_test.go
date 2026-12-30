@@ -295,13 +295,12 @@ func TestInitiation_psuIDTypeIsSent(t *testing.T) {
 		psu                                      PSU
 		id, idType, corporateID, corporateIDType []string
 	}{
-		"person":             {PSU{ID: person}, []string{person}, []string{"IBAN"}, nil, nil},
-		"person with type":   {PSU{ID: person, IDType: "IBAN"}, []string{person}, []string{"IBAN"}, nil, nil},
-		"company":            {PSU{CorporateID: company}, nil, nil, []string{company}, []string{"IBAN"}},
-		"company with type":  {PSU{CorporateID: company, CorporateIDType: "IBAN"}, nil, nil, []string{company}, []string{"IBAN"}},
-		"both":               {PSU{ID: person, CorporateID: company}, []string{person}, []string{"IBAN"}, []string{company}, []string{"IBAN"}},
-		"none":               {PSU{}, nil, nil, nil, nil},
-		"type without an id": {PSU{IDType: "IBAN"}, nil, []string{"IBAN"}, nil, nil},
+		"person":            {PSU{ID: person}, []string{person}, []string{"IBAN"}, nil, nil},
+		"person with type":  {PSU{ID: person, IDType: "IBAN"}, []string{person}, []string{"IBAN"}, nil, nil},
+		"company":           {PSU{CorporateID: company}, nil, nil, []string{company}, []string{"IBAN"}},
+		"company with type": {PSU{CorporateID: company, CorporateIDType: "IBAN"}, nil, nil, []string{company}, []string{"IBAN"}},
+		"both":              {PSU{ID: person, CorporateID: company}, []string{person}, []string{"IBAN"}, []string{company}, []string{"IBAN"}},
+		"none":              {PSU{}, nil, nil, nil, nil},
 	}
 	for name, call := range calls {
 		for test, tc := range tests {
@@ -550,7 +549,7 @@ func TestPaymentProduct_everyCall(t *testing.T) {
 		if s, ok := statuses[name]; ok {
 			status = s
 		}
-		body := `{}`
+		body := everyRequiredField
 		if status == http.StatusNoContent {
 			body = ""
 		}
@@ -583,7 +582,7 @@ func TestPaymentProduct_everyCall(t *testing.T) {
 // The spec's enum of the query parameter: booked, pending, both.
 func TestTransactions_bookingStatus(t *testing.T) {
 	read := func(t *testing.T, status BookingStatus) (*capture, error) {
-		cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+		cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 		_, err := cli.Transactions(context.Background(), "a1", TransactionsOptions{
 			AccountOptions: AccountOptions{ConsentID: "c1"}, BookingStatus: status,
 		})
@@ -619,13 +618,13 @@ func TestRequestID_isUUID(t *testing.T) {
 	}
 	ways := map[string]func(t *testing.T, id string) (*capture, error){
 		"pinned": func(t *testing.T, id string) (*capture, error) {
-			cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{}`))
+			cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField))
 			_, err := cli.ConsentStatus(ContextWithRequestID(context.Background(), id), "c1")
 
 			return last(), err
 		},
 		"generated": func(t *testing.T, id string) (*capture, error) {
-			cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{}`),
+			cli, last := newTestClient(t, jsonHandler(http.StatusOK, everyRequiredField),
 				monobank.WithAuth(RequestIDAuth{NewRequestID: func() string { return id }}))
 			_, err := cli.ConsentStatus(context.Background(), "c1")
 
@@ -674,7 +673,7 @@ func validCertificateRequest() *CertificateRequest {
 		Email:         "test@example.com",
 		Description:   "Інтеграція з Open Banking API для надання послуг агрегації рахунків",
 		EDRPOU:        "12345678",
-		CSRPEM:        "LS0tLS1CRUdJTi...",
+		CSRPEM:        testCSR(),
 	}
 }
 
@@ -712,7 +711,7 @@ func TestRequestTestCertificate_limits(t *testing.T) {
 		if f.most == 0 {
 			t.Run(f.name+"/no limit", func(t *testing.T) {
 				in := validCertificateRequest()
-				*f.of(in) = strings.Repeat("a", 5000)
+				*f.of(in) += strings.Repeat("\n", 5000)
 				_, err := request(t, in)
 				require.NoError(t, err)
 			})
@@ -750,7 +749,7 @@ func TestTestCertificateStatus_blankCSR(t *testing.T) {
 		require.ErrorIs(t, err, ErrEmptyID, "%q", blank)
 		require.Empty(t, got.Method, "nothing may be sent")
 	}
-	for _, csr := range []string{"x", " x ", "LS0tLS1CRUdJTi...\n"} {
+	for _, csr := range []string{testCSR(), testCSR() + "\n"} {
 		got, err := status(t, csr)
 		require.NoError(t, err)
 		var sent map[string]string
@@ -866,7 +865,7 @@ func TestConstraints_fieldOrder(t *testing.T) {
 			{"email", func() { in.Email = "x" }},
 			{"description", func() { in.Description = "x" }},
 			{"edrpou", func() { in.EDRPOU = "x" }},
-			{"csrPem", func() { in.CSRPEM = "x" }},
+			{"csrPem", func() { in.CSRPEM = testCSR() }},
 		}, func() (*capture, error) {
 			cli, last := newTestClient(t, jsonHandler(http.StatusCreated, `{"status":"pending"}`))
 			_, err := cli.RequestTestCertificate(context.Background(), in)
