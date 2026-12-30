@@ -578,6 +578,28 @@
   а не `==`. `business`: `ErrInvalidRequest` для
   `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips` і `DeletePayslips`;
   `ErrOperationRefRequired` для значення з самих пробілів у `Operation`.
+- **Увага: `business` відхиляє до надсилання запити, що не можуть бути правильними (#581).**
+  Помилка називає поле, а для отримувача й номер рядка, і ніколи не повторює значення.
+  - `PreparePayment`: `Currency` має бути `980`, єдина валюта за специфікацією. **Якщо ви
+    передавали `"UAH"`, як у попередньому прикладі в документації пакета, замініть на `"980"`.**
+    Ключ ідемпотентності — без пробілів на краях і без керівних символів; решта ключів
+    надсилається без змін.
+  - `CreateSalaryRegistry` і `SubmitSalaryRegistryBatch`: обов'язкові `SenderIBAN`,
+    `SalaryRegistryType`, `From` і `To` (`YYYY-MM-DD`, `To` не раніше за `From`), `IBAN` кожного
+    отримувача; для `CreateSalaryRegistry` ще `RegistryName`, `FullName` і щонайменше один
+    отримувач. **Один неправильний рядок зупиняє весь реєстр чи пакет до надсилання**; помилка
+    називає перший такий рядок.
+  - `SubmitSalaryRegistryBatch` і `SearchSalaryRegistryRecipients`: людину визначає або `INN`, або
+    `DocumentType` з `DocumentNumber`. Обидва разом чи жодного — помилка: за специфікацією
+    рядок пакета з обома зберігається з помилкою і не оплачується, а пошук відповідає 400.
+    Пошук без `RegistryID` і без `RegistryReference` теж відхиляється (400 за специфікацією).
+  - `CreateContact` і `CreateSalaryRegistry`: `INN`, `DocumentType` чи `DocumentNumber` із самих
+    пробілів або, без `INN`, документ без типу чи номера.
+  - `AccountBalances`: справжні дати `YYYY-MM-DD`, `dateTo` не раніше за `dateFrom`.
+  - `SaveWebhook` (`ErrInvalidWebhook`): `Login` чи секрет із самих пробілів.
+  - Рік `0000` у датах і в періоді розрахункових листів.
+
+  Решта помилок — `business.ErrInvalidRequest`. Нових експортованих імен немає.
 - **Увага: `business`: відповідь, якою не можна скористатися, тепер помилка (#580).** Помилка
   відповідає `monobank.ErrEmptyResponse` і називає поле, а в списку й номер рядка; раніше на
   місці відсутнього був нуль або порожня структура.

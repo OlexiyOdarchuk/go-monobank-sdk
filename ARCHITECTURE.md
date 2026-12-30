@@ -364,7 +364,16 @@ three times in a row is `monobank.ErrEmptyResponse`.
   `acquiring`, `personal` and `corporate`, `ErrInvalidRequest` in `business`
   (`ErrOperationRefRequired` for `Operation`). `corporate.RevokeGrant` also refuses a
   request ID with spaces at its ends or control characters, and `business.PreparePayment`
-  blank IBANs, receiver code and name, payer id, destination and reference. `business.StatementAll` with
+  blank IBANs, receiver code and name, payer id, destination and reference, a currency other
+  than `980` and an idempotency key with whitespace at its ends or control characters (the
+  spec leaves the rest of the key to the client). The salary registry calls of `business`
+  refuse a missing required field. `SubmitSalaryRegistryBatch` and the recipient search refuse
+  a person with both a tax number and a document, or with neither: by the spec the batch
+  stores a row with both with an error and does not pay it, and the search answers 400, as it
+  does without a registry. The spec has no such rule for `CreateSalaryRegistry` and
+  `CreateContact`, so there only a blank value or half a document is refused. One bad row
+  stops the whole registry or batch before it is sent.
+  `business.StatementAll` with
   `to` before `from` yields one error matching `bank.ErrInvalidTimeRange` and
   `business.ErrInvalidTimeRange`. `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after
@@ -519,7 +528,7 @@ rules are too: a `POST` without an idempotency key is sent once.
 
 `business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but
 stricter, as corp-api asks: both are required and https only, loopback included. It also
-refuses a `Login` or secret that is empty or not UTF-8 (`encoding/json` would replace the
+refuses a `Login` or secret that is blank or not UTF-8 (`encoding/json` would replace the
 bad bytes and register a different secret) and a `SigningSecret` equal to `TokenSecret`.
 Every local refusal matches `business.ErrInvalidWebhook` and names the field and the rule
 (for example `TokenURL: the scheme must be https`), never the value.

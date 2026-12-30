@@ -151,7 +151,7 @@ type ContactsPage struct {
 }
 
 // CreateContactRequest is the body of POST /ext/v1/salary-contacts.
-// Either INN or (DocumentType + DocumentNumber) must be provided.
+// Either INN or (DocumentType + DocumentNumber) identifies the person; see [Client.CreateContact].
 type CreateContactRequest struct {
 	FirstName      string       `json:"firstName,omitempty"`
 	LastName       string       `json:"lastName,omitempty"`
@@ -171,8 +171,10 @@ type CreateContactRequest struct {
 // Identify the recipient either by INN or by the document fields, not by
 // both. Per the spec a batch recipient that has both is stored with an
 // error and is not paid, and [Client.SearchSalaryRegistryRecipients]
-// finds it neither by the INN nor by the document. The SDK does not check
-// this.
+// finds it neither by the INN nor by the document.
+// [Client.SubmitSalaryRegistryBatch] refuses both, and neither, with
+// [ErrInvalidRequest] before any request is made. The spec has no such rule
+// for [Client.CreateSalaryRegistry], which sends them.
 type SalaryRecipient struct {
 	FullName       string       `json:"fullName,omitempty"`
 	INN            string       `json:"inn,omitempty"`
@@ -507,8 +509,8 @@ type PaymentRequest struct {
 	// Destination is the purpose of the payment: 6 to 420 characters, not
 	// only whitespace.
 	Destination       string `json:"destination"`
-	Amount            int64  `json:"amount"` // minor units
-	Currency          string `json:"currency"`
+	Amount            int64  `json:"amount"`   // minor units
+	Currency          string `json:"currency"` // "980", the only one the spec allows
 	PayCode           string `json:"payCode,omitempty"`
 	AdditionalInfo    string `json:"additionalInfo,omitempty"`
 	ExternalReference string `json:"externalReference,omitempty"`

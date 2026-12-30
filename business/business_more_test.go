@@ -102,7 +102,7 @@ func TestCreateSalaryRegistry_setsIdempotencyKey(t *testing.T) {
 			From:               "2026-08-01",
 			To:                 "2026-08-31",
 			Recipients: []SalaryRecipient{
-				{FullName: "Петренко П.", IBAN: "UA2", Amount: 50000},
+				{FullName: "Петренко П.", INN: "3096889974", IBAN: "UA2", Amount: 50000},
 			},
 		})
 	require.NoError(t, err)

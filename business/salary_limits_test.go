@@ -82,6 +82,22 @@ func salaryRecipient(amount int64) business.SalaryRecipient {
 	}
 }
 
+// salaryRegistry and salaryBatch are complete requests with the examples of
+// the spec.
+func salaryRegistry(rs ...business.SalaryRecipient) business.CreateSalaryRegistryRequest {
+	return business.CreateSalaryRegistryRequest{
+		RegistryName: "Заробітна плата за серпень 2025", SenderIBAN: "UA293220010000026000000000001",
+		SalaryRegistryType: "salary", From: "2025-08-01", To: "2025-08-31", Recipients: rs,
+	}
+}
+
+func salaryBatch(rs ...business.SalaryRecipient) business.SubmitSalaryRegistryBatchRequest {
+	return business.SubmitSalaryRegistryBatchRequest{
+		RegistryReference: "salary-2026-09-001", SenderIBAN: "UA293220010000026000000000001",
+		SalaryRegistryType: "salary", From: "2026-09-01", To: "2026-09-30", Recipients: rs,
+	}
+}
+
 // salaryOp is one of the two registry calls that carry recipients.
 type salaryOp struct {
 	name string
@@ -189,14 +205,6 @@ func TestSalaryRecipientAmount_namesTheRecipient(t *testing.T) {
 			})
 		})
 	}
-}
-
-// The v1 spec gives recipients no minItems or maxItems, so an empty list is
-// not this check's business.
-func TestCreateSalaryRegistry_emptyRecipientsNotChecked(t *testing.T) {
-	op := salaryOps()[0]
-	assertSalarySent(t, op, nil)
-	assertSalarySent(t, op, business.SalaryRecipients{})
 }
 
 // The request is refused for the missing idempotency key before its amounts

@@ -266,11 +266,18 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 
 // CreateContact adds a new payroll contact to the directory. Either
 // INN or the pair (DocumentType + DocumentNumber) is enough to
-// identify the person.
+// identify the person. The spec requires neither and does not forbid both, so
+// such a request goes to the bank. An INN, DocumentType or DocumentNumber of
+// whitespace only, or a document without its type or number and without an
+// INN, is refused with [ErrInvalidRequest] before any request is made; the
+// error never repeats a value.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-contact
 func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) error {
 	if in == nil {
 		return ErrNilRequest
+	}
+	if err := checkPersonValues("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
+		return err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

@@ -26,7 +26,7 @@ func TestPreparePayment_ultimateDebitOmittedWhenUnset(t *testing.T) {
 		Receiver:    PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
 		Destination: "test payment",
 		Amount:      100,
-		Currency:    "UAH",
+		Currency:    "980",
 	})
 	require.NoError(t, err)
 	assert.NotContains(t, raw, "ultimateDebit")
@@ -45,7 +45,7 @@ func TestPreparePayment_sendsUltimateDebit(t *testing.T) {
 		Receiver:      PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
 		Destination:   "budget",
 		Amount:        100,
-		Currency:      "UAH",
+		Currency:      "980",
 		UltimateDebit: &UltimateDebit{ID: "3096889974", Name: "ТОВ ПРИКЛАД"},
 	})
 	require.NoError(t, err)

@@ -143,7 +143,7 @@ func TestRecipientSearchRetry(t *testing.T) {
 		_, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 			body, err := io.ReadAll(r.Body)
 			assert.NoError(t, err)
-			assert.JSONEq(t, `{"inn":"example"}`, string(body))
+			assert.JSONEq(t, `{"registryReference":"ref","inn":"example"}`, string(body))
 			assert.Empty(t, r.Header.Get("Idempotency-Key"))
 			if calls.Add(1) == 1 {
 				w.WriteHeader(status)
@@ -153,7 +153,7 @@ func TestRecipientSearchRetry(t *testing.T) {
 		})
 		c := New("test", monobank.WithBaseURL(srv.URL), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 		ctx, track := notsent.Track(t.Context())
-		result, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{INN: "example"})
+		result, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{RegistryReference: "ref", INN: "example"})
 		require.NoError(t, err)
 		assert.Equal(t, RegistryStateDone, result.RegistryState)
 		assert.EqualValues(t, 2, calls.Load())
@@ -166,7 +166,7 @@ func TestSearchRetryDoesNotApplyToWrites(t *testing.T) {
 	_, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(503) })
 	c := New("test", monobank.WithBaseURL(srv.URL), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 	ctx, track := notsent.Track(t.Context())
-	_, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{})
+	_, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{RegistryReference: "ref", INN: "example"})
 	require.Error(t, err)
 	assert.EqualValues(t, 3, calls.Load())
 	_, unsent := track.NotSent(err)
