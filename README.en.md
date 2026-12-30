@@ -836,7 +836,9 @@ What the mask does not do:
   number.
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
-  and keys so that they do not show there either.
+  and keys so that they do not show there either. Likewise, an SDK client
+  in an unexported field does not show its token or key, but its base
+  address and User-Agent may print as is.
 - A pointer to a plain slice, a map or a struct of your own with a DTO
   (`*[]installment.Product`) inside a struct, a slice or a map prints
   unmasked with `%s` and `%q`: the verb does not fit a pointer, and `fmt`

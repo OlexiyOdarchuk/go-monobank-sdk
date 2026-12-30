@@ -9,7 +9,7 @@ import (
 
 // LogValue shows the client type, mode and masked base address.
 func (c Client) LogValue() slog.Value {
-	return slog.GroupValue(slog.String("type", "acquiring.Client"), slog.String("mode", string(c.mode)), slog.Attr{Key: "http", Value: c.c.LogValue()})
+	return slog.GroupValue(slog.String("type", "acquiring.Client"), slog.String("mode", string(c.Mode())), slog.Attr{Key: "http", Value: c.c.LogValue()})
 }
 
 // Format writes the same masked view as LogValue for every verb.

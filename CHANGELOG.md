@@ -12,7 +12,7 @@
 - Методи `LogValue` і `Format` для `monobank.Client`, `jar.Client`,
   `personal.Client`, `corporate.Client`, `business.Client`, `acquiring.Client`,
   `openbanking.Client` і `bank.Client` показують тип і замасковані базові
-  адреси. `acquiring` зберігає режим у виводі. Токени, ключі та User-Agent приховано.
+  адреси, `acquiring` також режим. Токени, ключі та User-Agent приховано (#523).
 
 - **Списки з персональними даними маскують себе у `fmt` самі (#505).** Метод `Format` отримали:
   `bank.Accounts`, `bank.Jars`, `bank.ManagedClients`, `bank.Transactions`, `business.Accounts`,
@@ -415,6 +415,13 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- Увага: клієнти інакше друкуються у `fmt` і slog (#523). Весь вивід `fmt` — тепер лише
+  маскований вигляд; наприклад, у текстовому slog режим `acquiring.Client` — це
+  `client.mode=test`. Типізований nil-вказівник на клієнт у slog дає значення
+  «LogValue panicked» замість `<nil>`, тож перевіряйте на nil перед записом. Структура, що
+  вбудовує клієнта, успадковує його `Format` і `LogValue`: `fmt` друкує лише клієнта, без
+  решти полів структури.
 
 - **Увага: `installment.Client`, надрукований або записаний у slog як значення (`*cli`), тепер
   маскується, як і вказівник (#504).** Було: поля структури, зокрема базова адреса як є (ключ
