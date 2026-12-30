@@ -22,6 +22,9 @@ const (
 	escaped   = "%"
 	number    = "host is not valid"
 	dots      = `segment "." or ".."`
+	backslash = "backslash"
+	notUTF8   = "UTF-8"
+	other     = "not a letter, a digit or a mark"
 )
 
 // Refused are the addresses that may be read as another address. The
@@ -36,6 +39,21 @@ var Refused = []Case{
 	{"U+200E after the host, with a port", "https://example.com\u200e:8443/s3cret", invisible, false},
 	{"U+200D in an internationalized name", "https://при\u200dклад.укр/s3cret", invisible, false},
 	{"U+E0061 in the host", "https://exam\U000e0061ple.com/s3cret", invisible, false},
+
+	{"U+FE0F in the host", "https://exam\ufe0fple.com/s3cret", invisible, false},
+	{"U+180B in the host", "https://exam\u180bple.com/s3cret", invisible, false},
+	{"U+E0100 in the host", "https://exam\U000e0100ple.com/s3cret", invisible, false},
+	{"U+034F in the host", "https://exam\u034fple.com/s3cret", invisible, false},
+	{"U+3164, a letter that is not drawn", "https://exam\u3164ple.com/s3cret", invisible, false},
+
+	{"circled letter", "https://\u24d4xample.com/s3cret", other, false},
+	{"circled digit", "https://\u2460.example.com/s3cret", other, false},
+	{"superscript digit", "https://example\u00b2.com/s3cret", other, false},
+	{"Roman numeral", "https://example\u2163.com/s3cret", other, false},
+	{"one dot leader", "https://example\u2024com/s3cret", other, false},
+	{"fraction slash", "https://example.com\u2044a.example/s3cret", other, false},
+	{"emoji", "https://\U0001f4b3.example.com/s3cret", other, false},
+	{"replacement character", "https://exam\ufffdple.com/s3cret", other, false},
 
 	{"U+3002 as a dot", "https://example\u3002com/s3cret", lookalike, false},
 	{"U+FF0E as a dot", "https://example\uff0ecom/s3cret", lookalike, false},
@@ -68,6 +86,15 @@ var Refused = []Case{
 	{"%2e%2E", "https://example.com/a/%2e%2E/s3cret", dots, true},
 	{".%2e", "https://example.com/a/.%2e/s3cret", dots, true},
 	{"%2E. at the end", "https://example.com/s3cret/%2E.", dots, true},
+	{"backslash in the host", `https://example.com\a.example/s3cret`, backslash, false},
+	{"backslash after the scheme", `https:\\example.com/s3cret`, backslash, false},
+	{"backslash in the path", `https://example.com/a\..\s3cret`, backslash, true},
+	{"backslash in the query", `https://example.com/s3cret?a=\`, backslash, true},
+
+	{"not UTF-8 in the host", "https://exam\xffple.com/s3cret", notUTF8, false},
+	{"not UTF-8 in the path", "https://example.com/\xd0/s3cret", notUTF8, true},
+	{"not UTF-8 in the query", "https://example.com/s3cret?a=\xff", notUTF8, true},
+
 	{".. on loopback", "https://localhost/a/../s3cret", dots, true},
 }
 
@@ -93,5 +120,11 @@ var Allowed = []Case{
 var AllowedNonASCII = []Case{
 	{Name: "internationalized name", URL: "https://приклад.укр/s3cret"},
 	{Name: "internationalized name, letter case", URL: "https://Приклад.УКР/s3cret"},
-	{Name: "invisible and full-width characters in the path", URL: "https://example.com/a\u200b\uff0e/s3cret"},
+	{Name: "Hindi name, with marks", URL: "https://हिन्दी.भारत/s3cret"},
+	{Name: "Thai name, with marks", URL: "https://ที่นี่.ไทย/s3cret"},
+	{Name: "decomposed letter, as macOS copies it", URL: "https://и\u0306од.укр/s3cret"},
+	{Name: "ASCII letter and a combining mark", URL: "https://cafe\u0301.example/s3cret"},
+	{Name: "digits of another script", URL: "https://a\u0661\u0662.example/s3cret"},
+	{Name: "Japanese and Chinese names", URL: "https://例え.中国/s3cret"},
+	{Name: "invisible, full-width and other characters in the path", URL: "https://example.com/a\u200b\uff0e\ufe0f\u24d4/s3cret"},
 }

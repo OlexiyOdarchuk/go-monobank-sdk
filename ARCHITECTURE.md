@@ -586,9 +586,11 @@ two ends the read.
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, with a host
 and a port that can exist, without whitespace, userinfo or a fragment. An address is sent as
 it was written or refused, never rewritten, so one that may be read as another address is
-refused: an invisible character (Unicode category Cf), a full-width one, U+3002, U+FF61 or a
-`%` in the host, a number that is not a whole IPv4 address as its last label, a segment `.`
-or `..` in the path, also as `%2e`. The relay applies the same check to its targets and to
+refused: a backslash or invalid UTF-8 anywhere; a `%`, an invisible character (Unicode
+category Cf, `Variation_Selector`, `Other_Default_Ignorable_Code_Point`), a full-width one or
+any other outside ASCII that is not a letter, a decimal digit or a mark in the host; a number
+that is not a whole IPv4 address as its last label; a segment `.` or `..` in the path, also as
+`%2e`. Letters that only the UTS #46 table maps, such as U+2102, still pass. The relay applies the same check to its targets and to
 `IngressURL`; a target already in its state file is held back with a report and does not
 stop the start. An empty address is refused too, because to the bank it means "remove
 the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text

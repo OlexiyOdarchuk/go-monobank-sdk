@@ -25,10 +25,11 @@ import (
 // and invalid for everything else.
 //
 // An address that may be read as another address is refused too, never
-// rewritten: raw is sent as it was written. Of the host these are an
-// invisible character, a full-width one, a dot that is not ASCII, a percent
-// sign and a number that is not a whole IPv4 address; of the path, a segment
-// "." or "..", escaped or not.
+// rewritten: raw is sent as it was written. Anywhere these are a backslash,
+// which some clients read as a slash, and text that is not UTF-8, which JSON
+// cannot carry. Of the host they are those of misreadHost and a number that
+// is not a whole IPv4 address; of the path, a segment "." or "..", escaped or
+// not.
 //
 // The error never contains raw or a part of it, because the path of a
 // webhook address is often a secret. That is also why the error of
@@ -40,6 +41,12 @@ func Check(raw string, invalid, insecure error) error {
 	// url.Parse takes a space in the path or the query as it is.
 	if strings.ContainsFunc(raw, unicode.IsSpace) {
 		return fmt.Errorf("%w: it contains whitespace", invalid)
+	}
+	if !utf8.ValidString(raw) {
+		return fmt.Errorf("%w: it is not valid UTF-8", invalid)
+	}
+	if strings.Contains(raw, `\`) {
+		return fmt.Errorf("%w: it contains a backslash", invalid)
 	}
 	host, path := split(raw)
 	// Before url.Parse, which decodes some escapes in the host and refuses
@@ -102,16 +109,24 @@ func split(raw string) (host, path string) {
 // misreadHost returns the rule by which host may be read as another one, or
 // "". Before a lookup, clients map a name (UTS #46): they drop invisible
 // characters, turn full-width ones into ASCII and take three more characters
-// for a dot. Some decode escapes too.
+// for a dot. Some decode escapes too. Outside ASCII only letters, decimal
+// digits and marks pass, which names of every script are written with; the
+// mapping turns many of the others, circled letters for example, into ASCII.
+//
+// Letters that only the mapping table tells from the others still pass,
+// U+2102 (a double-struck C) for example: the standard library has no such
+// table. Marks are not composed either, so a decomposed letter passes.
 func misreadHost(host string) string {
 	for _, r := range host {
 		switch {
 		case r == '%':
 			return "the host has a %"
-		case unicode.Is(unicode.Cf, r):
+		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
 			return "the host has an invisible character"
 		case r >= '\uff01' && r <= '\uff5e', r == '\u3002', r == '\uff61':
 			return "the host has a full-width character or a dot that is not ASCII"
+		case r >= utf8.RuneSelf && !unicode.In(r, unicode.L, unicode.Nd, unicode.M):
+			return "the host has a character that is not a letter, a digit or a mark"
 		}
 	}
 

@@ -118,9 +118,10 @@ type webhookRequest struct {
 // the webhook", which is [Client.DeleteWebHook].
 //
 // uri is sent as it is written. One that may be read as another address is
-// an [ErrInvalidWebHook]: with an invisible or full-width character, a dot
-// that is not ASCII or a % in the host, or with a path segment "." or ".."
-// (also written with %2e).
+// an [ErrInvalidWebHook]: with a backslash or text that is not UTF-8; with a
+// % in the host, or a character outside ASCII there that is not a letter, a
+// digit or a mark, or is invisible or full-width; or with a path segment "."
+// or ".." (also written with %2e).
 //
 // Per the spec the bank first sends the address a test POST without a
 // body, with a timeout of 5 s. The call fails if that request cannot be

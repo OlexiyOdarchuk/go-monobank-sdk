@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,7 +27,7 @@ func TestCheckTargetURL_mayBeReadAsAnother(t *testing.T) {
 			if tc.Path {
 				require.ErrorIs(t, err, errBadURL)
 				assert.ErrorContains(t, err, tc.Rule)
-			} else if !strings.Contains(tc.URL, "%") {
+			} else if !strings.ContainsAny(tc.URL, `%\`) {
 				require.ErrorIs(t, err, errAddressForbidden)
 			}
 			require.Error(t, err)
@@ -66,8 +67,8 @@ func TestNew_addressMayBeReadAsAnother(t *testing.T) {
 // keeps the row.
 func TestStateFileKeepsAnAddressThatMayBeReadAsAnother(t *testing.T) {
 	for _, tc := range webhookurltest.Refused {
-		if u, err := url.Parse(tc.URL); err != nil || u.Host == "" {
-			continue // no version has saved it
+		if u, err := url.Parse(tc.URL); err != nil || u.Host == "" || !utf8.ValidString(tc.URL) {
+			continue // no version has saved it: JSON is UTF-8
 		}
 		t.Run(tc.Name, func(t *testing.T) {
 			opts := APIOptions{AdminSecret: NewSecret(adminSecret), StateFile: filepath.Join(t.TempDir(), "relay.json")}
