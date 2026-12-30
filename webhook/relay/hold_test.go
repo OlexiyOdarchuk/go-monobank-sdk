@@ -309,18 +309,129 @@ func TestTakenJobsGoBackToTheirPlaces(t *testing.T) {
 	}
 }
 
+// The target is closed after the attempt asked whether it still gets the
+// event: only its own flags can stop the send then.
 func TestTakenJobOfAClosedTargetIsDropped(t *testing.T) {
-	r, _, _, _ := heldKeyTarget(t, 1)
-	sends := countDeliveries(r)
-	tg := r.registrations(false)[0].target
-	tg.close(true)
-	tg.inFlight = 1
-	r.wg.Add(1)
-	r.attempt(tg, &job{fwd: &forward{event: readEvent([]byte(stmt("jar", "x", 5)))}})
-	assert.Zero(t, sends.Load())
-	assert.Zero(t, tg.inFlight)
-	assert.Empty(t, tg.waiting)
-	assert.EqualValues(t, 1, tg.dropped)
+	for name, removed := range map[string]bool{"removed": true, "paused": false} {
+		t.Run(name, func(t *testing.T) {
+			r, _, _, _ := heldKeyTarget(t, 1)
+			sends := countDeliveries(r)
+			tg := r.registrations(false)[0].target
+			tg.close(removed)
+			tg.inFlight = 1
+			r.wg.Add(1)
+			r.attempt(tg, &job{fwd: &forward{event: readEvent([]byte(stmt("jar", "x", 5)))}})
+			assert.Zero(t, sends.Load())
+			assert.Zero(t, tg.inFlight)
+			assert.Empty(t, tg.waiting)
+			assert.EqualValues(t, 1, tg.dropped)
+		})
+	}
+}
+
+// A revocation that begins while a removal of the same target is being
+// saved holds it on its own: the end of the removal does not release it.
+func TestOverlappingHolds(t *testing.T) {
+	for name, tt := range map[string]struct {
+		removal error
+		status  int
+		left    int // targets, and events sent, once the revocation fails too
+	}{
+		"the removal is saved":     {nil, http.StatusNoContent, 0},
+		"the removal is not saved": {errState, http.StatusInternalServerError, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, key, id, w := heldKeyTarget(t, 1)
+				sends := countDeliveries(r)
+				path := pathTargets + "/" + r.Targets()[0].ID
+				removed := make(chan int, 1)
+				go func() { removed <- call(t, r.APIHandler(), http.MethodDelete, path, key, "").Code }()
+				<-w.started
+				revoked := make(chan error, 1)
+				go func() { revoked <- r.RevokeKey(context.Background(), id) }()
+				synctest.Wait()
+				bankSends(t, r, "jar", "1")
+				synctest.Wait()
+				assert.Zero(t, sends.Load(), "both changes are being saved")
+				w.results <- tt.removal
+				assert.Equal(t, tt.status, <-removed)
+				<-w.started
+				synctest.Wait()
+				assert.Zero(t, sends.Load(), "the revocation is being saved")
+				w.results <- errState
+				require.ErrorIs(t, <-revoked, errState)
+				w.letGo()
+				synctest.Wait()
+				assert.EqualValues(t, tt.left, sends.Load())
+				assert.Len(t, r.Targets(), tt.left)
+				keys, err := r.Keys()
+				require.NoError(t, err)
+				assert.Len(t, keys, 1, "the key works again")
+			})
+		})
+	}
+}
+
+// A retry that falls due during the hold is sent when it ends; one due
+// later keeps its time.
+func TestRetriesAroundAHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, id, w := heldKeyTarget(t, 1)
+		l := &attemptLog{answer: func(_ context.Context, n int) outcome {
+			if n <= 2 {
+				return classify(http.StatusServiceUnavailable)
+			}
+
+			return ok200
+		}}
+		r.send = l.send
+		start := time.Now()
+		bankSends(t, r, "jar", "1") // its retry is due at 60 s
+		<-w.started                 // the first failure is saved
+		w.results <- nil
+		time.Sleep(30 * time.Second)
+		bankSends(t, r, "jar", "2") // its retry is due at 90 s
+		time.Sleep(20 * time.Second)
+		revoked := make(chan error, 1)
+		go func() { revoked <- r.RevokeKey(context.Background(), id) }()
+		<-w.started
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, 2, l.count(), "no retry during the hold")
+		w.results <- errState // at 70 s
+		require.ErrorIs(t, <-revoked, errState)
+		w.letGo()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		var at []time.Duration
+		for _, sent := range l.at {
+			at = append(at, sent.Sub(start))
+		}
+		require.Equal(t, []time.Duration{0, 30 * time.Second, 70 * time.Second, 90 * time.Second}, at)
+		assert.Same(t, l.forwards[0], l.forwards[2])
+		assert.Same(t, l.forwards[1], l.forwards[3])
+	})
+}
+
+// Once Shutdown was called a revocation is refused before it takes the
+// key's access or holds its targets, also while another change is saved.
+func TestRevocationAfterShutdownHoldsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, id, _ := heldKeyTarget(t, 1)
+		require.NoError(t, r.Shutdown(context.Background()))
+		r.api.changing <- struct{}{}
+		revoked := make(chan error, 1)
+		go func() { revoked <- r.RevokeKey(context.Background(), id) }()
+		synctest.Wait()
+		assert.Len(t, revoked, 1, "it does not wait for the change")
+		assert.Zero(t, r.registrations(false)[0].target.holds)
+		keys, err := r.Keys()
+		require.NoError(t, err)
+		assert.Len(t, keys, 1)
+		<-r.api.changing
+		require.ErrorIs(t, <-revoked, webhook.ErrShuttingDown)
+	})
 }
 
 // What the old address still has queued when another one is saved in its
@@ -523,6 +634,59 @@ func TestPullWhoseWaitEndsDuringARevocation(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Events pushed out of the mailbox during the save are a gap that the
+// program sees, also when its pull had no cursor.
+func TestPullWithoutACursorSeesAGapAfterARevocation(t *testing.T) {
+	for name, limit := range map[string]func(*mailboxes){
+		"events": func(m *mailboxes) { m.maxEvents = 1 },
+		"bytes":  func(m *mailboxes) { m.maxBytes = int64(len(stmt("jar", "1", 100))) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, key, id := pullRelay(t, APIOptions{StateFile: filepath.Join(t.TempDir(), "relay.json")}, nil)
+				limit(r.api.mail)
+				w := holdWrites(r)
+				waiting := begin(r, http.MethodGet, pathNext+"?wait=2", key)
+				revoked := make(chan error, 1)
+				go func() { revoked <- r.RevokeKey(context.Background(), id) }()
+				<-w.started
+				bankSends(t, r, "jar", "1")
+				second := bankSends(t, r, "jar", "2")
+				<-waiting.done
+				assert.Equal(t, http.StatusNoContent, waiting.rec.Code)
+				empty, ok := parseCursor(cursorOf(waiting.rec))
+				require.True(t, ok)
+				assert.Zero(t, empty.seq)
+				w.results <- errState
+				require.ErrorIs(t, <-revoked, errState)
+				next := pullNow(t, r, key, "after="+empty.String())
+				assert.Equal(t, second, next.Body.String())
+				assert.Equal(t, cursor{empty.epoch, 2}.String(), cursorOf(next), "1 is missing")
+			})
+		})
+	}
+}
+
+// A pull that has its turn but has not looked at the mailbox when a
+// revocation begins is refused like a new one.
+func TestPullThatHasNotLookedIsRefusedDuringARevocation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, key, id := pullRelay(t, APIOptions{StateFile: filepath.Join(t.TempDir(), "relay.json")}, nil)
+		w := holdWrites(r)
+		turn, _, aerr := r.beginPull(id)
+		require.Nil(t, aerr)
+		revoked := make(chan error, 1)
+		go func() { revoked <- r.RevokeKey(context.Background(), id) }()
+		<-w.started
+		got, _ := r.api.pullStep(turn, cursor{})
+		assert.Equal(t, pullGone, got.kind)
+		turn.end()
+		w.results <- errState
+		require.ErrorIs(t, <-revoked, errState)
+		assert.Equal(t, http.StatusNoContent, pullNow(t, r, key, "").Code, "the key works again")
+	})
 }
 
 func TestPullWaitsOnAfterAFailedRevocation(t *testing.T) {
