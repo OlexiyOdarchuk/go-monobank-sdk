@@ -41,7 +41,8 @@ import (
 // [Client.Account], [Client.AccountBalances], [Client.PaymentState],
 // [Client.Statement] and [Client.StatementAll]; for an empty or blank id in
 // a query or a body in [Client.PaymentStateByReference],
-// [Client.PayslipPDF], [Client.UploadPayslips] and [Client.DeletePayslips].
+// [Client.PayslipPDF], [Client.UploadPayslips] and [Client.DeletePayslips];
+// and for a blank value in [Client.PreparePayment], which lists the fields.
 var ErrInvalidRequest = errors.New("business: invalid request")
 
 // PreparePayment creates a payment draft and sends it into the
@@ -66,8 +67,11 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 //   - Amount: 1 to 10000000000 minor units
 //   - PayCode: exactly 3, when set
 //   - AdditionalInfo: 6 to 130 without a line break, when set
-//   - ExternalReference: 3 to 256, when set
+//   - ExternalReference: 3 to 256 and not blank, when set
 //   - UltimateDebit.Name: 3 to 240, when UltimateDebit is set
+//
+// SenderIBAN, Receiver.IBAN, Receiver.EDRPOU, Receiver.Name and, when
+// UltimateDebit is set, its ID must not be empty or blank either.
 //
 // https://corp-api.monobank.ua/docs/#operation/prepare-payment
 func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
@@ -141,6 +145,9 @@ func checkPaymentRequest(in *PaymentRequest) error {
 		return fmt.Errorf("%w: amount must be %d to %d minor units",
 			ErrInvalidRequest, minPaymentAmount, int64(maxPaymentAmount))
 	}
+	if err := checkPaymentNames(in); err != nil {
+		return err
+	}
 	if in.PayCode != "" {
 		if err := checkLength("payCode", in.PayCode, 3, 3); err != nil {
 			return err
@@ -158,9 +165,41 @@ func checkPaymentRequest(in *PaymentRequest) error {
 		if err := checkLength("externalReference", in.ExternalReference, 3, 256); err != nil {
 			return err
 		}
+		if err := checkNotBlank("externalReference", in.ExternalReference); err != nil {
+			return err
+		}
 	}
 	if in.UltimateDebit != nil {
+		if err := checkNotBlank("ultimateDebit.id", in.UltimateDebit.ID); err != nil {
+			return err
+		}
+
 		return checkLength("ultimateDebit.name", in.UltimateDebit.Name, 3, 240)
+	}
+
+	return nil
+}
+
+// checkPaymentNames refuses a blank value in the fields that the spec marks
+// as required and that say who pays whom.
+func checkPaymentNames(in *PaymentRequest) error {
+	for _, f := range []struct{ name, value string }{
+		{"senderIban", in.SenderIBAN},
+		{"receiver.iban", in.Receiver.IBAN},
+		{"receiver.edrpou", in.Receiver.EDRPOU},
+		{"receiver.name", in.Receiver.Name},
+	} {
+		if err := checkNotBlank(f.name, f.value); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func checkNotBlank(field, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%w: %s is empty or blank", ErrInvalidRequest, field)
 	}
 
 	return nil

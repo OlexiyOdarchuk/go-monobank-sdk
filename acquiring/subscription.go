@@ -302,7 +302,7 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 		return ErrNilRequest
 	}
 	if blankID(in.SubscriptionID) {
-		return ErrEmptyID
+		return emptyID("SubscriptionID")
 	}
 	if in.RefundAmount < 0 {
 		return fmt.Errorf("%w: SubscriptionEditRequest.RefundAmount must not be negative", ErrInvalidAmount)
@@ -328,7 +328,7 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 // An empty or blank subscriptionID returns [ErrEmptyID] before the request.
 func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) error {
 	if blankID(subscriptionID) {
-		return ErrEmptyID
+		return emptyID("subscriptionID")
 	}
 	body, err := json.Marshal(SubscriptionRemoveRequest{SubscriptionID: subscriptionID})
 	if err != nil {
@@ -349,7 +349,7 @@ func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) 
 // An empty or blank subscriptionID returns [ErrEmptyID] before the request.
 func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) (*SubscriptionStatusResponse, error) {
 	if blankID(subscriptionID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("subscriptionID")
 	}
 	q := url.Values{}
 	q.Set("subscriptionId", subscriptionID)

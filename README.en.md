@@ -1044,9 +1044,10 @@ Other useful sentinel errors:
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
-The SDK refuses empty or blank path IDs before sending. Use `errors.Is` with
-`ErrEmptyID` in `personal`, `corporate` and `openbanking`, `business.ErrInvalidRequest`
-or `jar.ErrEmptyJarID`.
+The SDK refuses empty or blank IDs in the path, the query or the body before sending.
+Use `errors.Is` with `ErrEmptyID` in `acquiring`, `personal`, `corporate` and
+`openbanking`, `business.ErrInvalidRequest` (`business.ErrOperationRefRequired` for
+`Operation`) or `jar.ErrEmptyJarID`.
 
 A whitespace-only `Consent-ID` gives `openbanking.ErrMissingConsentID`. The invoice date on a
 guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives

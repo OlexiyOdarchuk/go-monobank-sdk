@@ -466,12 +466,22 @@
   `SubscriptionEdit`, який ID не перевіряв, тепер теж; помилка `SubscriptionPayments` без
   `SubscriptionID` відповідає `ErrEmptyID`. `personal`: `ErrEmptyID` для `PaymentStatus`,
   `CancelPayment` і `ExternalID` у `CreatePayment`. `corporate`: `ErrEmptyID` для `RevokeGrant`,
-  `SignatureStatus` і `SignatureCancel`. `business`: `ErrInvalidRequest` для
+  `SignatureStatus` і `SignatureCancel`. Помилка в `acquiring` і `personal.PaymentStatus` /
+  `CancelPayment` тепер обгорнута й називає аргумент або поле: порівнюйте її через `errors.Is`,
+  а не `==`. `business`: `ErrInvalidRequest` для
   `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips` і `DeletePayslips`;
   `ErrOperationRefRequired` для значення з самих пробілів у `Operation`.
 - **Увага:** `business.StatementAll` з `to` раніше за `from` повертає одну помилку
   `bank.ErrInvalidTimeRange` (також `business.ErrInvalidTimeRange`) замість порожнього
-  результату.
+  результату, також із нульовим `to`, коли `from` у майбутньому (наприклад, опитування з
+  `from` = остання операція + 1 с).
+- **Увага:** `business.PreparePayment` відхиляє `ErrInvalidRequest` порожні або з самих
+  пробілів `SenderIBAN`, `Receiver.IBAN`, `Receiver.EDRPOU`, `Receiver.Name`,
+  `UltimateDebit.ID`, а також непорожній `ExternalReference` з самих пробілів.
+- **Увага:** `acquiring.WalletPayment` відхиляє `ErrEmptyID` непорожні `CardToken`, `GToken` і
+  `AToken` з самих пробілів.
+- **Увага:** `corporate.RevokeGrant` відхиляє `ErrEmptyID` також `requestID` з пробілами на
+  краях або керівними символами.
 - **Увага.** `bank.DrainWindow` повертає `ErrInvalidTimeRange` для `to < from` замість порожнього успішного результату. Запитів немає (#392).
 
 - **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту (#524).**

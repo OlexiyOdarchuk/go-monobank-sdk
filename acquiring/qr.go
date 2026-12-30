@@ -36,7 +36,7 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 // An empty or blank qrID returns [ErrEmptyID] before the request.
 func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error) {
 	if blankID(qrID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("qrID")
 	}
 	q := url.Values{}
 	q.Set("qrId", qrID)
@@ -62,7 +62,7 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 // An empty or blank qrID returns [ErrEmptyID] before the request.
 func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
 	if blankID(qrID) {
-		return ErrEmptyID
+		return emptyID("qrID")
 	}
 	body, err := json.Marshal(ResetAmountRequest{QrID: qrID})
 	if err != nil {

@@ -88,7 +88,7 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 // An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOptions) (*InvoiceStatusResponse, error) {
 	if blankID(invoiceID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("invoiceID")
 	}
 	interval := opts.Interval
 	if interval <= 0 {

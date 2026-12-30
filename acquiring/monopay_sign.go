@@ -112,7 +112,7 @@ func SignMonoPayOrder(key *ecdsa.PrivateKey, requestID string, payload []byte) (
 		return nil, err
 	}
 	if blankID(requestID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("requestID")
 	}
 	if !utf8.ValidString(requestID) {
 		return nil, fmt.Errorf("%w: not UTF-8", ErrInvalidMonoPayRequestID)

@@ -123,12 +123,12 @@ var ErrOperationRefRequired = errors.New("business: operation id or externalRefe
 // statement.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-from-statement
 func (c *Client) Operation(ctx context.Context, id, externalReference string) (*StatementItem, error) {
-	blankID := strings.TrimSpace(id) == ""
+	idBlank := strings.TrimSpace(id) == ""
 	blankReference := strings.TrimSpace(externalReference) == ""
 	switch {
-	case blankID && blankReference:
+	case idBlank && blankReference:
 		return nil, ErrOperationRefRequired
-	case blankID && id != "":
+	case idBlank && id != "":
 		return nil, fmt.Errorf("%w: id is blank", ErrOperationRefRequired)
 	case blankReference && externalReference != "":
 		return nil, fmt.Errorf("%w: externalReference is blank", ErrOperationRefRequired)

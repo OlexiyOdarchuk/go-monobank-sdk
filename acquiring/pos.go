@@ -131,7 +131,7 @@ func (c *Client) posTransactionCancel(
 		return nil, ErrNilRequest
 	}
 	if blankID(in.RRN) {
-		return nil, ErrEmptyID
+		return nil, emptyID("RRN")
 	}
 	if err := requirePositiveAmount("POSTransactionCancelRequest.Amount", in.Amount); err != nil {
 		return nil, err
@@ -183,7 +183,7 @@ func (c *Client) posTransactionCancel(
 // An empty or blank cancelRef returns [ErrEmptyID] before the request.
 func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef string) (*POSTransactionCancelStatusResponse, error) {
 	if blankID(cancelRef) {
-		return nil, ErrEmptyID
+		return nil, emptyID("cancelRef")
 	}
 	q := url.Values{}
 	q.Set("cancelRef", cancelRef)

@@ -101,8 +101,10 @@ import (
 // cardToken), an identifier in a request body (invoiceID, subscriptionID,
 // qrID, keyID, the RRN of [Client.POSTransactionCancelWithResponse]), or
 // the request id of [SignMonoPayOrder]. An empty or blank id is refused
-// before the request. Any other is sent as given, with the whitespace
-// around it.
+// before the request, and so is a CardToken, GToken or AToken of
+// [Client.WalletPayment] that is blank without being empty. Any other is
+// sent as given, with the whitespace around it. The error is wrapped and
+// names the argument or field, so compare it with [errors.Is].
 //
 // Other body fields are mostly left to the bank to validate. The
 // exceptions are amounts and periods that would change what the bank
@@ -117,6 +119,10 @@ var ErrEmptyID = errors.New("acquiring: empty identifier")
 // blankID reports whether id is empty or only whitespace. The id itself
 // is sent untrimmed, so this only decides whether to send it.
 func blankID(id string) bool { return strings.TrimSpace(id) == "" }
+
+// emptyID is [ErrEmptyID] with the name of the argument or field, never
+// its value.
+func emptyID(name string) error { return fmt.Errorf("%w: %s", ErrEmptyID, name) }
 
 // BaseURL is the acquiring API host. Override via
 // [monobank.WithBaseURL] in tests.

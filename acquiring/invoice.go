@@ -123,7 +123,7 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 // An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceStatusResponse, error) {
 	if blankID(invoiceID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("invoiceID")
 	}
 	q := url.Values{}
 	q.Set("invoiceId", invoiceID)
@@ -186,7 +186,7 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 		return nil, ErrNilRequest
 	}
 	if blankID(in.InvoiceID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("InvoiceID")
 	}
 	if in.Amount < 0 {
 		return nil, fmt.Errorf("%w: CancelRequest.Amount must not be negative", ErrInvalidAmount)
@@ -240,7 +240,7 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 		return nil, ErrNilRequest
 	}
 	if blankID(in.InvoiceID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("InvoiceID")
 	}
 	if in.Amount < 0 {
 		return nil, fmt.Errorf("%w: FinalizeRequest.Amount must not be negative", ErrInvalidAmount)
@@ -286,7 +286,7 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 		return nil, ErrNilRequest
 	}
 	if blankID(in.InvoiceID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("InvoiceID")
 	}
 	if in.Amount <= 0 {
 		return nil, fmt.Errorf("%w: PartialCancelRequest.Amount must be positive", ErrInvalidAmount)
@@ -319,7 +319,7 @@ func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalize
 		return nil, ErrNilRequest
 	}
 	if blankID(in.InvoiceID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("InvoiceID")
 	}
 	if in.Amount <= 0 {
 		return nil, fmt.Errorf("%w: PartialFinalizeRequest.Amount must be positive", ErrInvalidAmount)
@@ -410,7 +410,7 @@ func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
 // An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 	if blankID(invoiceID) {
-		return ErrEmptyID
+		return emptyID("invoiceID")
 	}
 	body, err := json.Marshal(RemoveRequest{InvoiceID: invoiceID})
 	if err != nil {
@@ -440,7 +440,7 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 // An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCheck, error) {
 	if blankID(invoiceID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("invoiceID")
 	}
 	q := url.Values{}
 	q.Set("invoiceId", invoiceID)
@@ -484,7 +484,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 		return nil, err
 	}
 	if blankID(invoiceID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("invoiceID")
 	}
 	q := url.Values{}
 	q.Set("invoiceId", invoiceID)

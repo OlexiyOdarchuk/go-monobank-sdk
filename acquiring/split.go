@@ -87,7 +87,7 @@ func (c *Client) SplitReceiverByID(ctx context.Context, splitReceiverID string) 
 		return nil, err
 	}
 	if blankID(splitReceiverID) {
-		return nil, ErrEmptyID
+		return nil, emptyID("splitReceiverID")
 	}
 	q := url.Values{}
 	q.Set("splitReceiverId", splitReceiverID)

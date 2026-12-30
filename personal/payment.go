@@ -80,7 +80,8 @@ type PaymentReceiver struct {
 // PaymentCreateRequest asks the bank to send a confirmation prompt.
 // ExternalID is your unique payment identifier of at most 50 characters;
 // the bank refuses a repeated one from the same client for 24 hours
-// ("протягом 24 годин відхиляється").
+// ("протягом 24 годин відхиляється"). An empty or blank ExternalID returns
+// [ErrEmptyID].
 type PaymentCreateRequest struct {
 	ExternalID string          `json:"externalId"`
 	Receiver   PaymentReceiver `json:"receiver"`
@@ -310,8 +311,9 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // first. Creation does not mean the money has been transferred.
 //
 // [ErrInvalidPaymentAmount], [ErrInvalidExternalID], [ErrInvalidCallback]
-// and [ErrInsecureCallback] are returned before anything is sent. A nonempty
-// Account containing only whitespace returns [ErrEmptyID] locally. The
+// and [ErrInsecureCallback] are returned before anything is sent. An empty or
+// blank ExternalID returns [ErrEmptyID], and so does a nonempty Account
+// containing only whitespace. The
 // bank validates the account, recipient and purpose, including the
 // restrictions on payments from a fop account. The SDK does not fetch
 // [Client.ClientInfo] to determine the account type.
@@ -367,11 +369,11 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	if p.Account != "" && strings.TrimSpace(p.Account) == "" {
 		return nil, errEmptyAccountID
 	}
-	if strings.TrimSpace(p.ExternalID) == "" {
-		return nil, fmt.Errorf("%w: externalId", ErrEmptyID)
-	}
 	if utf8.RuneCountInString(p.ExternalID) > maxExternalIDLength {
 		return nil, ErrInvalidExternalID
+	}
+	if strings.TrimSpace(p.ExternalID) == "" {
+		return nil, fmt.Errorf("%w: ExternalID", ErrEmptyID)
 	}
 	if utf8.RuneCountInString(p.CallbackURL) > maxCallbackLength {
 		return nil, fmt.Errorf("%w: it is longer than %d characters", ErrInvalidCallback, maxCallbackLength)
@@ -455,7 +457,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 
 func (c *Client) paymentByID(ctx context.Context, path, id string) (*PaymentStatus, error) {
 	if strings.TrimSpace(id) == "" {
-		return nil, ErrEmptyID
+		return nil, fmt.Errorf("%w: paymentID", ErrEmptyID)
 	}
 	var out PaymentStatus
 	if err := c.postPayment(ctx, path, map[string]string{"paymentId": id}, &out); err != nil {

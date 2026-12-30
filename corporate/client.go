@@ -99,7 +99,9 @@ var ErrNilRequest = errors.New("corporate: request body is nil")
 // accountID".
 // [Client.MonoID], [Client.RevokeGrant], [Client.SignatureStatus] and
 // [Client.SignatureCancel] return the same error for an empty or blank
-// request ID. Its error text ends with ": requestID".
+// request ID, and its text ends with ": requestID". [Client.RevokeGrant]
+// also returns it for a request ID with spaces at its ends or a control
+// character, and says so in the text.
 var ErrEmptyID = errors.New("corporate: empty identifier")
 
 // errEmptyAccountID is ErrEmptyID with the name of the argument, because the

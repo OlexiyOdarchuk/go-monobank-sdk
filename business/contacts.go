@@ -36,8 +36,9 @@ var ErrIdempotencyKeyRequired = errors.New("business: Idempotency-Key is require
 // at least one whole second after from (Statement only; StatementAll
 // reads a window within one second itself), or any time is in the far
 // past (Unix < 0). StatementAll also returns it, along with
-// bank.ErrInvalidTimeRange, for a to before from. Guards against accidentally querying the wrong window
-// with the zero value of time.Time, which encodes to -6795364578.
+// bank.ErrInvalidTimeRange, for a to before from. Guards against
+// accidentally querying the wrong window with the zero value of time.Time,
+// which encodes to -6795364578.
 var ErrInvalidTimeRange = errors.New("business: invalid time range")
 
 // Limits of the contacts endpoints in the spec: limit is 1 to 500 (default
