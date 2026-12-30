@@ -148,9 +148,9 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 // because it would end after ctx's deadline. Two things refuse one:
 //
 //   - the SDK, for the pause before a retry and in [monobank.Limiter]. Its
-//     error is marked, see
-//     [retrywait.ErrPastDeadline]: any other [context.DeadlineExceeded]
-//     here is of a request or a limiter that timed out by itself;
+//     error is marked, see [retrywait.ErrPastDeadline]: any other
+//     [context.DeadlineExceeded] here is of a request or a limiter that timed
+//     out by itself;
 //   - *rate.Limiter from golang.org/x/time, see [isLimiterRefusal].
 func waitsPastDeadline(ctx context.Context, err error) bool {
 	if _, ok := ctx.Deadline(); !ok {

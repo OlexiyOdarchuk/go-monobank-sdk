@@ -40,6 +40,7 @@ internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/jsonfield     decoding errors that name the field, not its value   internal
+internal/transport     HTTP transport of the SDK's own clients, time limits     -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/useragent     the User-Agent of every request to the bank          -
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
@@ -122,7 +123,8 @@ is; a custom `monobank.HTTPDoer` that is not an `*http.Client` keeps its own pol
 The path of a base URL is a prefix for a reverse proxy that routes by it and removes it.
 The request is authorized before the prefix is added, so a corporate signature covers the
 path the bank receives. Without the caller's own `*http.Client`, each attempt is bounded
-by 60 s. A response body with an expected status is read up to 64 MiB
+by 60 s and the connection by 10 s, in every package (`internal/transport`, decision of
+2026-12-30). A response body with an expected status is read up to 64 MiB
 (`WithMaxResponseSize`), an error body up to 64 KiB. Where `Client.Do` decodes JSON, an
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
 decode. A `business` answer without the `id` of what the call made, or without the state of
@@ -288,6 +290,11 @@ attempt, retries included. Each attempt is authorized after its limiter wait, so
 corporate signature and its `X-Time` are never older than that attempt; `corporate`
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.
+A `Limiter` serves waiting calls in the order they came: they stand in a queue, and only
+the first one watches the clock. A cancelled wait leaves the queue and those behind it move
+up. A wait that would last until the context's deadline or longer is refused at once, with
+the marked error of `internal/retrywait`, so that polling can tell it from a request that
+timed out. The time is an argument of the code that decides, which the tests use.
 
 The personal client supplies one default limiter key for all statement calls
 and one per payment route. Explicit caller keys take precedence. Client info

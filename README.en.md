@@ -889,7 +889,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 
 - `monobank.New(opts...)` — `*http.Client`, `HTTPDoer`, base URL, retry,
   auth, slog logger, request/response hooks, client-side rate limiter.
-- The built-in `*http.Client` has a 60 s timeout per attempt. Your own
+- The built-in `*http.Client` has a 60 s timeout per attempt, up to 10 s of
+  them to connect; the same goes for `installment`, `jar` and
+  `openbanking.NewMTLSHTTPClient`. Your own
   client passed with `WithHTTPClient` keeps its timeout; to change only
   the timeout: `monobank.WithHTTPClient(&http.Client{Timeout: d})`.
 - `WithBaseURL(uri)` — the path of `uri` is put in front of every
@@ -1138,7 +1140,9 @@ cli := personal.New(token,
 `5xx`, so each attempt takes one token from the limiter.
 `RateLimiter.Wait(ctx)` matches the signature of
 `*golang.org/x/time/rate.Limiter` — drop yours in if you need finer
-controls. Retries wait for the limiter too: if the bank keeps answering
+controls. Waiting calls are served in the order they came, and a wait that
+would outlast the context's deadline fails at once. Retries wait for the
+limiter too: if the bank keeps answering
 503, a call with this example takes about 2 minutes, up to 3 if the token
 was just spent, so set a context deadline.
 

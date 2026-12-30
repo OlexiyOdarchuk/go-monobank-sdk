@@ -5,6 +5,8 @@ import (
 	"net/http/httptrace"
 	"sync"
 	"sync/atomic"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 )
 
 // Connection watches whether one attempt got a connection. Without one
@@ -53,15 +55,19 @@ func (c *Connection) Failed() bool { return c.asked.Load() && !c.used.Load() }
 // one.
 //
 // The answer is found on the first call and kept. A client without a
-// transport uses [http.DefaultTransport], which a program may replace at any
-// time, so for one the variable is read on each call, as net/http does.
+// transport and the SDK's own one use [http.DefaultTransport], which a program
+// may replace at any time, so for them the variable is read on each call, as
+// net/http does.
 func Reports(doer any) func() bool {
 	c, ok := doer.(*http.Client)
 	if !ok || c == nil {
 		return func() bool { return false }
 	}
-	if c.Transport == nil {
+	switch c.Transport {
+	case nil:
 		return func() bool { return plain(http.DefaultTransport) }
+	case transport.Default:
+		return func() bool { return plain(transport.Current(c.Transport)) }
 	}
 
 	return sync.OnceValue(func() bool { return plain(c.Transport) })

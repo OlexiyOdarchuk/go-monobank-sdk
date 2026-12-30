@@ -33,6 +33,16 @@ type shared struct {
 	own  *http.Transport
 }
 
+// Current returns the transport that rt sends the next request with: rt
+// itself, or the one behind [Default].
+func Current(rt http.RoundTripper) http.RoundTripper {
+	if s, ok := rt.(*shared); ok {
+		return s.current()
+	}
+
+	return rt
+}
+
 func (s *shared) current() http.RoundTripper {
 	def, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
