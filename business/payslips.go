@@ -131,9 +131,13 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	out, err := writePayslips[uploadAnswer](c, req)
+	answer, err := c.writePayslips(req)
 	if err != nil {
 		return nil, err
+	}
+	out, err := readPayslipAnswer[uploadAnswer](answer)
+	if err != nil {
+		return nil, payslipOutcomeError{err}
 	}
 
 	return out.response(), nil
@@ -273,9 +277,13 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	out, err := writePayslips[sendAnswer](c, req)
+	answer, err := c.writePayslips(req)
 	if err != nil {
 		return nil, err
+	}
+	out, err := readPayslipAnswer[sendAnswer](answer)
+	if err != nil {
+		return nil, payslipOutcomeError{err}
 	}
 	out.SendResult.EmployeesSent = *out.EmployeesSent
 
