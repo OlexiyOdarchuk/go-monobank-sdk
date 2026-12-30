@@ -43,6 +43,12 @@
   `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`; `installment.ErrInvalidBaseURL` і
   `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
 
+- **Увага: `corporate.BankRequestHandler` дедуплікує за замовчуванням (#604).** Повтор
+  отримує 200 без `OnRequest`. Ключ — `bank-request|` і `statementItem.id`, як радить
+  специфікація, а без нього хеш тіла; через префікс одне сховище може служити й
+  `webhook.Handler`. Нові поля `BankRequestOptions`: `Dedup`, `DedupContext`, `DedupClaim` (типи з
+  пакета `webhook`) і `NoDedup`, що вимикає дедуплікацію; більше ніж одне з них — помилка
+  `corporate.ErrDedupConflict`. Без власного сховища ключі живуть у пам'яті процесу.
 - `corporate.SignatureCallbackHandler` (`NewSignatureCallbackHandler`,
   `SignatureCallbackOptions`) приймає сповіщення monoКЕП, які банк надсилає на `callbackUrl`,
   на окремому маршруті й передає в `OnRequestID` лише неперевірений `requestId` (#321).
@@ -53,6 +59,14 @@
   10 с, після нього 408) читання тіла, `MaxBodyBytes`
   (`DefaultSignatureCallbackMaxBodyBytes`, 1 МіБ) його розмір. Без `OnRequestID` конструктор
   повертає `ErrNilOnRequestID`. `BankRequestHandler` і далі вимагає підпису.
+
+- **`webhook.Options.OnPayment`: кінцевий стан платежу (#604).** За специфікацією банк
+  надсилає його на вебхук токена, коли платіж створено без `callbackUrl`; раніше таке тіло
+  потрапляло в `OnUnknownType`. Чи підписаний цей запит, специфікація не каже: без дійсного
+  `X-Sign` відповідь 401, як і для решти.
+- **`acquiring.WebhookHandlerOptions.OnUnparsed` (#604)** отримує підписаний стан інвойсу,
+  який SDK не може прочитати (`acquiring.UnparsedWebhook`: тіло, причина й готовий звіт). Без
+  цієї функції відповідь 400, а `OnError` отримує `acquiring.ErrWebhookUnparsed`.
 
 - `jar.ParseShareLink` дістає короткий id з посилання на банку (#594):
   `https://send.monobank.ua/jar/<id>` або старішого без `/jar/`, зі схемою чи без неї, з
@@ -404,6 +418,9 @@
 
 - **[Agent Skill для Go](skills/monobank/SKILL.md) (#76).** Додано поради щодо
   інтеграції SDK, пʼять прикладів з тестами й архів `monobank-skill.zip` у релізах.
+- **`webhook.Options.OnUnknownEvent` (#604)** отримує подію невідомого типу, як і
+  `OnUnknownType`, але може повернути помилку: тоді відповідь 500, і банк повторить доставку.
+  Обидві функції разом — помилка `webhook.ErrUnknownTypeConflict`.
 - **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
   поведінку API monobank, а також тип `Report` і `Kind`. Поки що SDK нічого не виявляє й
   нічого не надсилає: `Configure` лише зберігає налаштування.
@@ -1305,6 +1322,23 @@
   виклику (#382).** Раніше вона рахувалася від його початку, тож після повтору наступний
   запит міг піти раніше ніж за 60 с після останнього.
 
+- **Увага: підписана подія без обов'язкових полів більше не доходить до `OnEvent` (#604).**
+  - `webhook.Handler`: подія без `id`, `time`, `amount` чи `currencyCode` (а з `Accounts` і
+    без рахунку) йде в `OnUnparsed`. Без цієї функції відповідь 200, як і раніше, а
+    `OnError` отримує `ErrUnparsed`. Раніше `OnEvent` отримував порожні поля, а подія без
+    рахунку вважалася чужою.
+  - `acquiring.WebhookHandler`: стан без `invoiceId`, `status`, `amount` чи `ccy` йде в
+    `OnUnparsed`, а без неї отримує 400. Раніше `OnEvent` отримував порожні поля.
+  - `webhook.Handler`: тіло невідомого типу проходить дедуплікатор, а `OnUnknownType` працює
+    на контексті з `EventTimeout`. Без `OnUnknownType` `OnError` отримує `ErrUnknownType`,
+    а дедуплікатор не питають; з нею збій сховища йде в `OnError`, а відповідь лишається 200;
+    раніше про таку подію ніхто не дізнавався.
+  - `corporate.BankRequestHandler`: подія `StatementItem` без рахунку за заданого `Accounts`
+    йде в `OnRequest`, а не в `OnOtherAccount`. Текст `ErrBankKeyIDMismatch` більше не містить
+    надісланого `X-Key-Id`.
+- **Увага: `acquiring.WebhookHandler` виконує стани одного інвойсу по черзі (#604),** також із
+  `NoDedup`. Інші інвойси не чекають. Доставка чекає, доки триває її запит, а тоді отримує
+  503. Черга діє в межах процесу й порядку не гарантує, тож `modifiedDate` звіряйте і далі.
 - **Увага: `webhook.Handler` і `acquiring.WebhookHandler` дедуплікують за замовчуванням,
   як і новий `installment.CallbackHandler` (#383).** Якщо не задано `Dedup`, `DedupContext`
   чи `DedupClaim`, обробник бере власний `MemoryDeduper`, як і `business`: повторна доставка
@@ -1467,6 +1501,10 @@
   кодів невдачі (`noFopCard`, `notDirector`, `internal`; для схваленого й
   відхиленого запиту це вільний коментар оператора). `ProviderInfo.CanRename` —
   `*bool`, `nil` означає, що банк прапорця не надіслав.
+- **Увага: `acquiring.WebhookHandlerOptions.MaxAge` відповідає 200, а не 401 (#604).** Стан,
+  старший за `MaxAge`, не доходить до `OnEvent` і дедуплікатора, а `OnError` отримує
+  `ErrWebhookStale`: повтор приніс би той самий стан. Стан без `modifiedDate` тепер
+  обробляється, а `OnError` отримує `ErrWebhookNoTimestamp`. `VerifyWebhookFresh` не змінено.
 - **`webhook.Handler` відповідає 200 на порожній POST ще до перевірки підпису (#204).**
   Так банк перевіряє адресу корпоративного вебхука (специфікація: «тестовий POST без
   тіла», 5 с), як уже робить `corporate.BankRequestHandler`; раніше обробник давав 401
