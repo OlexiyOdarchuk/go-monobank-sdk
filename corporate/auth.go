@@ -17,6 +17,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -337,7 +338,7 @@ func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*Access
 	if len(bytes.TrimSpace(body)) == 0 {
 		return &out, nil
 	}
-	if err := json.Unmarshal(body, &out); err != nil {
+	if err := jsonfield.Unmarshal(body, &out); err != nil {
 		return &AccessStatus{}, fmt.Errorf("%w: %w", ErrAccessStatusUnreadable, err)
 	}
 

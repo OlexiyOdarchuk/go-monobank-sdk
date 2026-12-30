@@ -125,11 +125,6 @@ func templateURLString(raw string) string {
 	return templateURL(u)
 }
 
-// withoutQuery is u with neither query nor user info, for Debug records.
-func withoutQuery(u *url.URL) string {
-	return singleLine(u.Scheme + "://" + u.Host + u.EscapedPath())
-}
-
 // redactedPart replaces a query that appears on its own in an error.
 const redactedPart = "[redacted]"
 

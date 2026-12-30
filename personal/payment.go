@@ -14,6 +14,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
@@ -432,7 +433,7 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 		return nil, outcomeUnknown(monobank.ErrEmptyResponse)
 	}
 	var out PaymentCreateResponse
-	if err := json.Unmarshal(answer.body.Bytes(), &out); err != nil {
+	if err := jsonfield.Unmarshal(answer.body.Bytes(), &out); err != nil {
 		return nil, outcomeUnknown(fmt.Errorf("decode response: %w", err))
 	}
 	if strings.TrimSpace(out.PaymentID) == "" {

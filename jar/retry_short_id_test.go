@@ -303,14 +303,25 @@ func TestRetryShortID_200AnswersAreNotRetried(t *testing.T) {
 	}
 }
 
-func TestRetryShortID_transportFailureIsNotRetried(t *testing.T) {
+func TestRetryShortID_transportFailure(t *testing.T) {
+	reset := errors.New("connection reset")
 	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{err: errors.New("connection reset")}, okShort}}
+		s := &scriptedBank{steps: []bankStep{{err: reset}, okShort}}
 
 		_, err := lookUpShort(t.Context(), clientOver(t, s))
 
-		require.ErrorContains(t, err, "connection reset")
-		assert.Equal(t, 1, s.count())
+		require.NoError(t, err)
+		require.Equal(t, 2, s.count())
+		assert.Equal(t, s.calls[0].body, s.calls[1].body)
+		assert.NotEmpty(t, s.calls[1].body)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		s := &scriptedBank{steps: []bankStep{{err: reset}}}
+
+		_, err := lookUpShort(t.Context(), clientOver(t, s))
+
+		require.ErrorIs(t, err, reset)
+		assert.Equal(t, 3, s.count())
 	})
 }
 

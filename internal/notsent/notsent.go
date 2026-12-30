@@ -39,9 +39,10 @@ type key struct{}
 // Tracker collects what the calls made with its context report. It is safe
 // for concurrent use.
 type Tracker struct {
-	reached   atomic.Bool
-	unsettled atomic.Bool
-	last      atomic.Pointer[report] // nil until something is reported
+	reached     atomic.Bool
+	unsettled   atomic.Bool
+	unconnected atomic.Int32
+	last        atomic.Pointer[report] // nil until something is reported
 }
 
 // report is one call that ended with err.
@@ -98,8 +99,8 @@ func Refusal(status int) bool {
 		status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
 }
 
-// Unsettled says that an attempt to change something ended without a
-// [Refusal], so it may have taken effect. A later refusal does not undo it.
+// Unsettled says that an attempt to change something had a connection and
+// ended without a [Refusal], so it may have taken effect. A later refusal does not undo it.
 func Unsettled(ctx context.Context) {
 	if t := from(ctx); t != nil {
 		t.unsettled.Store(true)
@@ -109,6 +110,19 @@ func Unsettled(ctx context.Context) {
 // Unsettled reports whether any attempt of the tracked call may have taken
 // effect. false says nothing of attempts that nobody told the tracker of.
 func (t *Tracker) Unsettled() bool { return t.unsettled.Load() }
+
+// Unconnected says that an attempt got no connection, so the server has not
+// seen it (see [Connection]).
+func Unconnected(ctx context.Context) {
+	if t := from(ctx); t != nil {
+		t.unconnected.Add(1)
+	}
+}
+
+// Unconnected returns how many attempts of the tracked call got no
+// connection. A caller that counts attempts to tell whether an earlier one
+// may have taken effect leaves these out.
+func (t *Tracker) Unconnected() int { return int(t.unconnected.Load()) }
 
 // NotSent reports whether err, which the tracked call returned, is or wraps
 // the error reported last, and the transport was never reached; why is the

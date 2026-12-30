@@ -43,8 +43,10 @@ func TestRateLimit(t *testing.T) {
 ```
 
 Safe requests are retried by default on 429 and 5xx: 3 attempts in total, 500 ms base
-delay. The installment client repeats only the calls that read, with the same
-numbers, after a transport failure too (`installment.WithRetry` changes them); calls that
+delay. After a network failure only reads and requests with an Idempotency-Key are
+retried; a request that could not connect was not sent, so any request is. The
+installment client repeats only the calls that read, with the same
+numbers (`installment.WithRetry` changes them); calls that
 create or change something are sent once. The jar client retries `ByLongID` and
 `ByShortID` (a `POST` the SDK treats as a read), with the same numbers and rules; `jar.WithRetry` is
 its option. `monobank.WithRetry` changes the numbers; attempts 1 turns retries off, so do

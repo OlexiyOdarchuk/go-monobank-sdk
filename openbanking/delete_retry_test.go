@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -259,6 +260,37 @@ func TestDelete_retried4xxWithCallerHook(t *testing.T) {
 			require.NoError(t, tc.call(context.Background(), cli))
 			// Two DELETEs and one status read.
 			assert.Equal(t, int32(3), hookCalls.Load(), "the caller's hook still runs on every attempt")
+		})
+	}
+}
+
+// An attempt that could not connect took nothing back, so the 4xx of the next
+// one is the bank's answer and the status is not read.
+func TestDelete_4xxAfterNoConnectionIsError(t *testing.T) {
+	for _, tc := range deleteCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeBank{deletes: []int{http.StatusBadRequest}, statusCode: http.StatusOK, statusBody: tc.done}
+			var dials atomic.Int32
+			cli := f.serve(t, tc.statusPath, func(*http.Client) monobank.Option {
+				return monobank.WithHTTPClient(&http.Client{Transport: &http.Transport{
+					DisableKeepAlives: true,
+					DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+						if dials.Add(1) == 1 {
+							return nil, errors.New("connection refused")
+						}
+
+						return (&net.Dialer{}).DialContext(ctx, network, addr)
+					},
+				}})
+			})
+
+			err := tc.call(context.Background(), cli)
+
+			var apiErr *monobank.APIError
+			require.ErrorAs(t, err, &apiErr)
+			require.NotErrorIs(t, err, ErrOutcomeUnknown)
+			assert.Equal(t, 1, f.deleteCalls)
+			assert.Zero(t, f.statusCalls)
 		})
 	}
 }

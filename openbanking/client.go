@@ -116,6 +116,7 @@ import (
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -406,13 +407,13 @@ func countAttempt(r *http.Request) {
 }
 
 // sendCounted sends req through c.c.Do and reports whether it was sent
-// more than once.
+// more than once. An attempt that could not connect was not sent.
 func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
 	var attempts atomic.Int32
-	req = req.WithContext(context.WithValue(req.Context(), attemptsKey{}, &attempts))
-	err = c.c.Do(req, nil, expected...)
+	ctx, call := notsent.Track(context.WithValue(req.Context(), attemptsKey{}, &attempts))
+	err = c.c.Do(req.WithContext(ctx), nil, expected...)
 
-	return attempts.Load() > 1, err
+	return int(attempts.Load())-call.Unconnected() > 1, err
 }
 
 // isClientError reports whether err is a 4xx answer of the bank.

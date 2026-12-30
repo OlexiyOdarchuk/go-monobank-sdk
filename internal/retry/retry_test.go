@@ -3,7 +3,6 @@ package retry
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -119,7 +118,7 @@ func TestRetryPolicy_retriesTransient(t *testing.T) {
 	err := rp.Run(context.Background(), func() error {
 		n := attempts.Add(1)
 		if n < 3 {
-			return &Transient{Code: 503, Cause: errors.New("upstream")}
+			return &Transient{Cause: errors.New("upstream")}
 		}
 		return nil
 	})
@@ -130,15 +129,14 @@ func TestRetryPolicy_retriesTransient(t *testing.T) {
 func TestRetryPolicy_giveUpAfterMaxAttempts(t *testing.T) {
 	rp := Policy{MaxAttempts: 2, BaseDelay: time.Millisecond, MaxDelay: 2 * time.Millisecond}
 
+	down := errors.New("still down")
 	var attempts atomic.Int32
 	err := rp.Run(context.Background(), func() error {
 		attempts.Add(1)
-		return &Transient{Code: 503, Cause: errors.New("still down")}
+		return &Transient{Cause: down}
 	})
-	require.Error(t, err)
 	assert.Equal(t, int32(2), attempts.Load())
-	var ts *Transient
-	assert.ErrorAs(t, err, &ts)
+	assert.Same(t, down, err, "the mark stays inside Run")
 }
 
 func TestRetryPolicy_doesNotRetryPermanent(t *testing.T) {
@@ -162,22 +160,21 @@ func TestRetryPolicy_respectsContext(t *testing.T) {
 
 	err := rp.Run(ctx, func() error {
 		// NoHint → backoff sleep gives ctx a chance to fire.
-		return &Transient{Code: 503, RetryAfter: NoHint, Cause: errors.New("down")}
+		return &Transient{RetryAfter: NoHint, Cause: errors.New("down")}
 	})
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestTransientStatusError(t *testing.T) {
-	e := &Transient{Code: 503, RetryAfter: 2 * time.Second, Cause: errors.New("upstream")}
-	got := e.Error()
-	require.Contains(t, got, "503")
-	require.Contains(t, got, "2s")
-
-	e2 := &Transient{Code: 502, Cause: fmt.Errorf("bad gateway")}
-	require.Contains(t, e2.Error(), "502")
-
-	// Without an answer there is no status to show.
-	require.EqualError(t, &Transient{Cause: errors.New("refused")}, "refused")
+// A call given up in a pause names both reasons, without the mark.
+func TestRun_givenUpWithoutTheMark(t *testing.T) {
+	down, stop := errors.New("down"), errors.New("stop")
+	p := Policy{MaxAttempts: 3, Sleep: func(context.Context, time.Duration) error { return stop }}
+	err := p.Run(t.Context(), func() error { return &Transient{RetryAfter: 2 * time.Second, Cause: down} })
+	require.EqualError(t, err, "stop while waiting to retry: down")
+	require.ErrorIs(t, err, down)
+	require.ErrorIs(t, err, stop)
+	var ts *Transient
+	assert.NotErrorAs(t, err, &ts)
 }
 
 // A Retry-After that cannot be read does not hide corp-api's header.
@@ -225,7 +222,7 @@ func TestRetry_sleepHonorsContext(t *testing.T) {
 
 func TestTransientStatus_Unwrap(t *testing.T) {
 	cause := errors.New("root cause")
-	e := &Transient{Code: 503, Cause: cause}
+	e := &Transient{Cause: cause}
 	assert.ErrorIs(t, e, cause, "Transient must unwrap to cause")
 }
 

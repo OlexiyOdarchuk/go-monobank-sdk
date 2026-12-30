@@ -19,6 +19,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -461,7 +462,8 @@ func (c Client) StatementPacing() time.Duration {
 //
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
-// turns retries off): GET, HEAD, PUT, DELETE and OPTIONS requests,
+// turns retries off, and says what is retried after a failure of the
+// network): GET, HEAD, PUT, DELETE and OPTIONS requests,
 // the read-only POST of the salary registry recipient search and of
 // personal.Client.PaymentStatus, and other POST and
 // PATCH as [WithUnsafeRetries] describes. An SDK method whose endpoint
@@ -609,6 +611,11 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// a token. Without that, a burst of retries after a 502/429 would
 	// blow past the limiter the moment the upstream comes back —
 	// exactly the situation a client-side throttle should smooth out.
+	//
+	// The rules are asked now: a key that a request hook sets may be a new
+	// one for each attempt, which protects from nothing.
+	mayRetry := c.shouldRetry(req)
+	mayRepeat := mayRetry && repeatable(req)
 	attemptFn := func() error {
 		if c.limiter != nil {
 			ctx := req.Context()
@@ -622,18 +629,14 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 			}
 		}
 
-		return c.attempt(p, req, route, v, expectedStatusCodes)
-	}
-	policy := c.retry
-	if !c.shouldRetry(req) {
-		policy = retry.Policy{} // one attempt
+		return c.attempt(p, req, route, v, expectedStatusCodes, mayRetry, mayRepeat)
 	}
 
-	return policy.Run(req.Context(), attemptFn)
+	return c.retry.Run(req.Context(), attemptFn)
 }
 
-// shouldRetry reports whether req may be automatically retried on a
-// transient failure. A request a sub-package marked with
+// shouldRetry reports whether req may be automatically retried after a
+// transient status. A request a sub-package marked with
 // [noretry.With] is never retried: the method alone does not say
 // whether an endpoint is safe to repeat, and neither the header nor
 // [WithUnsafeRetries] overrides the mark. Otherwise
@@ -654,6 +657,15 @@ func (c Client) shouldRetry(req *http.Request) bool {
 	default:
 		return false
 	}
+}
+
+// repeatable reports whether req, which [Client.shouldRetry] allows to retry
+// after a status, may be sent again after a failure of the network too: a
+// read, or a call with an Idempotency-Key. Such a failure leaves open whether
+// the server got the request. For a DELETE, a PUT and a write under
+// [WithUnsafeRetries] it is therefore returned to the caller.
+func repeatable(req *http.Request) bool {
+	return readOnly(req.Method) || readpost.Is(req) || req.Header.Get("Idempotency-Key") != ""
 }
 
 // keylessPost reports whether req is a POST or PATCH that has no
@@ -707,8 +719,13 @@ func checkHeaderFields(kind string, headers http.Header) error {
 }
 
 // attempt sends req once. route is the request URL without the base
-// URL's path prefix.
-func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
+// URL's path prefix. A failure worth another attempt is a
+// [*retry.Transient]: a transient status if mayRetry, a failure of the
+// network if mayRepeat, and a failure to connect whatever the request, one
+// that is sent once included, since nothing of it was sent.
+func (c *Client) attempt(
+	p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int, mayRetry, mayRepeat bool,
+) error {
 	// Reset the body before each attempt — http.Transport fully
 	// consumes Body during the previous Do.
 	if req.GetBody != nil {
@@ -739,7 +756,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	if c.logger != nil {
 		c.logger.Debug("monobank: sending request",
 			slog.String("method", req.Method),
-			slog.String("url", withoutQuery(req.URL)))
+			slog.String("url", templateURL(req.URL)))
 	}
 
 	// net/http's transport has retries of its own below this client's.
@@ -750,7 +767,9 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	case !marked && (c.unsafeRetries || readpost.Is(req) || !keyless):
 		// The transport may repeat it.
 	case hasBody || !keyless:
-		noretry.DisableReplay(req)
+		// A copy, so that a next attempt can reopen the body.
+		send = req.WithContext(req.Context())
+		noretry.DisableReplay(send)
 	default:
 		guarded, cancel := noretry.Guard(req)
 		// Deferred before the response body is closed, so it runs after.
@@ -758,12 +777,17 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		send = guarded
 	}
 
+	send, conn := notsent.Watch(send)
+
 	start := time.Now()
 	notsent.Reached(p.ctx)
 	resp, rawErr := c.http.Do(send)
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
-	if !readOnly(req.Method) && !readpost.Is(req) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
+	unconnected := rawErr != nil && conn.Failed()
+	if unconnected {
+		notsent.Unconnected(p.ctx)
+	} else if !readOnly(req.Method) && !readpost.Is(req) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
 		notsent.Unsettled(p.ctx)
 	}
 	rawErr = noretry.GuardError(send, rawErr)
@@ -787,13 +811,17 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		} else {
 			c.logger.Debug("monobank: http response",
 				slog.String("method", req.Method),
-				slog.String("url", withoutQuery(req.URL)),
+				slog.String("url", templateURL(req.URL)),
 				slog.Int("status", resp.StatusCode),
 				slog.Duration("duration", dur))
 		}
 	}
 
 	if err != nil {
+		if (mayRepeat || unconnected) && p.ctx.Err() == nil {
+			return &retry.Transient{RetryAfter: retry.NoHint, Cause: err}
+		}
+
 		return err
 	}
 	defer resp.Body.Close()
@@ -817,12 +845,8 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		if retryAfter > 0 {
 			apiErr.RetryAfter = retryAfter
 		}
-		if isTransientStatus(resp.StatusCode) {
-			return &retry.Transient{
-				Code:       resp.StatusCode,
-				RetryAfter: retryAfter,
-				Cause:      apiErr,
-			}
+		if mayRetry && isTransientStatus(resp.StatusCode) {
+			return &retry.Transient{RetryAfter: retryAfter, Cause: apiErr}
 		}
 		return apiErr
 	}
@@ -866,13 +890,17 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) error {
 		// Decode gives io.EOF only when the body has no JSON value at
 		// all; a value cut short is io.ErrUnexpectedEOF. Content-Length:
 		// 0 and an empty chunked body thus end up here alike.
-		if err := json.NewDecoder(body).Decode(v); err != nil {
+		var value json.RawMessage
+		if err := json.NewDecoder(body).Decode(&value); err != nil {
 			if errors.Is(err, io.EOF) {
 				return fmt.Errorf("decode response: %w", ErrEmptyResponse)
 			}
 			return fmt.Errorf("decode response: %w", redactError(err, req.URL))
 		}
 		drain()
+		if err := jsonfield.Unmarshal(value, v); err != nil {
+			return fmt.Errorf("decode response: %w", err)
+		}
 		return nil
 	}
 }

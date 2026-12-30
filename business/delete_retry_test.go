@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -223,4 +224,42 @@ func TestDelete_retried404WithCallerHook(t *testing.T) {
 
 	require.NoError(t, c.DeleteContact(context.Background(), testContactID))
 	assert.Equal(t, int32(2), hookCalls.Load(), "the caller's hook still runs on every attempt")
+}
+
+// An attempt that could not connect deleted nothing, so the 404 of the next
+// one is the bank's answer to the only DELETE it got.
+func TestDelete_404AfterNoConnectionIsError(t *testing.T) {
+	batch := func(ctx context.Context, c *Client) error {
+		return c.DeleteContactsBatch(ctx, []string{"8c8df0a5-4d2f-4b7e-9d9e-0b5e2c6f2a11"})
+	}
+	calls := map[string]func(context.Context, *Client) error{"batch": batch}
+	for _, tc := range singleDeletes {
+		calls[tc.name] = tc.call
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			var served, dials atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				served.Add(1)
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer srv.Close()
+			tr := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if dials.Add(1) == 1 {
+					return nil, errors.New("connection refused")
+				}
+
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			}}
+			defer tr.CloseIdleConnections()
+			c := New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(&http.Client{Transport: tr}),
+				monobank.WithRetry(3, time.Millisecond, time.Millisecond))
+
+			err := call(context.Background(), c)
+
+			require.ErrorIs(t, err, monobank.ErrNotFound)
+			require.NotErrorIs(t, err, ErrOutcomeUnknown)
+			assert.EqualValues(t, 1, served.Load())
+		})
+	}
 }
