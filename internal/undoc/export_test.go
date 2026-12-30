@@ -202,3 +202,15 @@ func (p Process) Deliver(l *slog.Logger, rep *Report) {
 	slots <- struct{}{}
 	deliver(process{program: p.Program.program(), url: p.URL, now: p.Now, timeout: p.Timeout}, l, rep, nil, false, true)
 }
+
+// Values, Unparsed and Status are those of [Answer] from the process p.
+func (p Process) Values(a Answer, v any)                  { a.values(p.process(), v) }
+func (p Process) Unparsed(a Answer, err error)            { a.unparsed(p.process(), err) }
+func (p Process) Status(a Answer, e Endpoint, known bool) { a.status(p.process(), e, known) }
+
+func (p Process) process() process {
+	return process{program: p.Program.program(), url: p.URL, now: p.Now, timeout: p.Timeout}
+}
+
+// Built counts the reports that [Answer] built.
+func Built() int { return int(built.Load()) }
