@@ -30,9 +30,8 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 }
 
 // QRDetails returns the details of a single activated QR cash desk. The
-// bank sends InvoiceID only while an amount is set on the desk. After a lost
-// [Client.CreateInvoice] response read it before the statement; see
-// [Client.QRResetAmount].
+// bank sends InvoiceID only while an amount is set on the desk. If that is
+// not your invoice, do not reset its amount.
 // https://monobank.ua/api-docs/acquiring/methods/qr/get--api--merchant--qr--details
 //
 // An empty or blank qrID returns [ErrEmptyID] before the request.
@@ -60,26 +59,12 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 // it by AmountType. If the amount is already being paid, the bank
 // rejects the reset with 400 [CodeOrderInProgress].
 //
-// A [Client.CreateInvoice] with QrID whose response was lost may have set
-// the amount, and a buyer who scans the printed code can pay it. Before
-// sending again, call [Client.QRDetails], and only then the statement: read
-// in the other order, a payment made between the two reads shows in neither.
-//   - It shows an InvoiceID, and [Client.InvoiceStatus] of it shows your
-//     Reference: keep that invoice. Or reset the amount, invalidate the
-//     invoice with [Client.RemoveInvoice] and check with InvoiceStatus
-//     that it was not paid, before you create a new one. The docs do not
-//     say that a reset makes the invoice unpayable.
-//   - The reset returns [CodeOrderInProgress]: create no other invoice,
-//     follow that InvoiceID with InvoiceStatus.
-//   - No InvoiceID: this does not prove that the request was lost, the
-//     buyer may have paid already. Look at every row of
-//     [Client.Statement] with your Reference and skip those with
-//     [StatusFailure]: each tells only about its own invoice, and another
-//     one may still be payable. Only [StatusSuccess] is a payment; follow
-//     [StatusHold] and [StatusProcessing] by their InvoiceID.
-//   - Nothing on the desk and in the statement, or one of the reads failed
-//     and the other shows nothing: the result is unknown, not "not found".
-//     Do not issue again, check both later.
+// After a lost [Client.CreateInvoice] response the desk may show your
+// invoice: [Client.InvoiceStatus] of its InvoiceID has your Reference. Keep
+// it, or reset the amount and close the invoice, see "Unknown outcomes" in
+// the package documentation: the docs do not say that a reset makes it
+// unpayable. After [CodeOrderInProgress] create no other invoice, follow
+// that one.
 //
 // https://monobank.ua/api-docs/acquiring/methods/qr/post--api--merchant--qr--reset-amount
 //

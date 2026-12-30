@@ -642,54 +642,45 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // off: modifiedDate is when the invoice changed, not when it was sent.
 ```
 
-Use a stable refund ID from your records as `ExtRef` for every attempt. The
-length of `CancelList` can miss a pending refund, and a fresh random ID on each
-retry prevents lookup. After losing a response, check every entry with the
-original `ExtRef` in `CancelList` from `InvoiceStatus` (the statement's
-`CancelList` has neither `ExtRef` nor a status). An earlier failure can hide a
-later success if you stop at the first match. Retry only when every attempt
-either is listed there as failed or got its own answer with a 4xx other than
-408 and 429. A refused repeat says nothing about an earlier attempt whose
-answer was lost. The bank documents no deduplication by ExtRef. Mark the
-`ExtRef` as sent in your records before the request: `CancelList` alone does
-not show an attempt whose answer was lost. If it is marked, not listed and got
-no such 4xx, do not send again. An attempt answered with 408, 429 or 5xx, or
-not at all, that never appears in the list stays unknown for good: a person
-checks the merchant cabinet or asks the bank's support.
+Payments and refunds with an unknown outcome:
 
-The same applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
-lost response the outcome is unknown. Do not resend automatically; check
-the subscription first. `SubscriptionStatus` shows whether it is cancelled,
-but not whether the refund was made. Do not refund again until the bank
-confirms the outcome.
+1. **One open attempt.** Before a new charge for an order, every earlier
+   invoice whose ID you know must be closed: `failure`, `expired`, `reversed`,
+   or invalidated with `RemoveInvoice` and then not `processing`, `hold` or
+   `success`. One in `created` can still be paid; for `failure` the docs do not
+   say. For an attempt without a known ID see rules 2 and 4.
+2. **A lost response** (no answer, 408, 429, 5xx) means unknown, not failed.
+   Give every attempt a new `Reference`, stored with the order before sending.
+   Look at all its rows in `Statement`, from before the first attempt until
+   now, same `code`; for a QR cash desk read `QRDetails` first, or a payment
+   made between the two reads shows in neither. `success` proves a payment,
+   `hold` and `processing` are followed by invoice ID, `failure` closes the
+   attempt only if its `Reference` was sent once, without `WithUnsafeRetries`.
+   Nothing found, or a failed read, is still unknown.
+3. **Refunds.** One `ExtRef` per refund, every attempt recorded before sending.
+   `success` with it in `CancelList` of `InvoiceStatus`: done, never send it
+   again; `processing`: wait. Otherwise send again only when every attempt has
+   failed: by its own 4xx other than 408 and 429 (only without
+   `WithUnsafeRetries`) or by a `failure` entry, one entry for one attempt.
+4. **Way out.** A person checks an attempt that stays unknown in the merchant
+   cabinet or with the bank's support. Exception: an invoice without `QrID` can
+   be issued anew, since the buyer never got the lost `PageURL` and the docs
+   name no other way to pay it.
+
+The same caution applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
+lost response the outcome is unknown. Do not resend automatically; check the
+subscription first. `SubscriptionStatus` shows whether it is cancelled, but not
+whether the refund was made. Do not refund again until the bank confirms the
+outcome.
 
 Before you decide that an order is paid or unpaid:
 
-- **Statement.** A row can be `hold`, `processing`, `success` or `failure`.
-  Only `success` means that the invoice was paid. No status shows a refund:
-  refunds are only in the row's `CancelList`, so check it before you ship.
-  A missing row proves nothing. When you search by `Reference`, look at every
-  row, not only the first, and skip those with `failure`: each tells only about
-  its own invoice. Follow `hold` and `processing` by their `InvoiceID`. The docs
-  leave the value of `Reference` to the merchant, so a new one for every attempt,
-  stored before sending, tells the attempts apart. Keep the link from the order
-  to all its attempts and check every earlier one before a new attempt, or two
-  payments of one order go unnoticed.
-- **QR cash desk.** If the response to `CreateInvoice` with `QrID` was lost,
-  the amount may be on the printed code, and a buyer can pay it. Before sending
-  again, read `QRDetails`, and only then the statement: read in the other
-  order, a payment made between the two reads shows in neither. If the desk
-  shows your invoice (compare `Reference` in `InvoiceStatus`), keep it. Or
-  reset the amount with `QRResetAmount`, invalidate the invoice with
-  `RemoveInvoice` and check with `InvoiceStatus` that it was not paid, before
-  you create a new one: the docs do not say that a reset makes the invoice
-  unpayable. After `ORDER_IN_PROGRESS` create no other invoice, follow that
-  `InvoiceID`. No `InvoiceID` does not prove that the request was lost, the
-  buyer may have paid already: look in the statement for a row with your
-  `Reference` that is not `failure`. A failed row tells only about its own
-  invoice, and another one may still be payable. If both show nothing, or one
-  read failed and the other shows nothing, the result is unknown, not "not
-  found": do not issue again, check both later.
+- **Statement.** No status shows a refund: refunds are only in the row's
+  `CancelList`, so check it before you ship.
+- **QR cash desk.** An invoice is yours if `InvoiceStatus` shows your
+  `Reference`; do not reset the amount of another one. The docs do not say that
+  `QRResetAmount` makes an invoice unpayable, so close it too (rule 1). After
+  `ORDER_IN_PROGRESS` create no other invoice, follow that `InvoiceID`.
 - **3-D Secure.** In the response of `PaymentDirect` and `WalletPayment`
   check `Status` first: `success` and `failure` are final. Send the buyer to
   `TDSUrl` only when `Status` is `processing` and `TDSUrl` is not empty;

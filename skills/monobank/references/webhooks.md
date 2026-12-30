@@ -8,37 +8,37 @@ against the saved order and payment state. Events may arrive out of order: the o
 with the larger `modifiedDate` is current. Compare `modifiedDate` with what you
 stored, and never let an event with an older `modifiedDate` overwrite a newer state.
 
-When an acquiring response or webhook is missing:
+Acquiring payments and refunds with an unknown outcome:
 
-- A row of `acquiring.Client.Statement` means that the invoice was paid only with status
-  `success`; it can also be `hold`, `processing` or `failure`. No status shows a refund:
-  refunds are only in the row's `CancelList`, so check it before shipping. A missing row
-  proves nothing. When searching by `Reference`, look at every row, not only the first, and
-  skip those with `failure`: each tells only about its own invoice. Follow `hold` and
-  `processing` by their invoice ID. The docs leave the value of `Reference` to the merchant,
-  so a new one for every attempt, stored before sending, tells the attempts apart. Keep the
-  link from the order to all its attempts and check every earlier one before a new attempt,
-  or two payments of one order go unnoticed.
-- Repeat a refund only with the same `ExtRef`, and only when every attempt with it either is
-  listed as failed in `CancelList` of `acquiring.Client.InvoiceStatus` or got its own answer
-  with a 4xx other than 408 and 429. A refused repeat says nothing about an earlier attempt
-  whose answer was lost. Mark the `ExtRef` as sent in your records before the request: if it
-  is marked, not listed and got no such 4xx, do not send again. An attempt answered with
-  408, 429 or 5xx, or not at all, that never appears in the list stays unknown for good: a
-  person checks the merchant cabinet or asks the bank's support. The statement's
-  `CancelList` has neither `ExtRef` nor a status.
-- After a lost response to an invoice for a QR cash desk, read `acquiring.Client.QRDetails`
-  before sending again, and only then the statement: read in the other order, a payment made
-  between the two reads shows in neither. If the desk shows your invoice, keep it. Or reset
-  the amount with `acquiring.Client.QRResetAmount`, invalidate the invoice with
-  `acquiring.Client.RemoveInvoice` and check with `acquiring.Client.InvoiceStatus` that it
-  was not paid, before creating a new one: the docs do not say that a reset makes the
-  invoice unpayable. After `ORDER_IN_PROGRESS` create no other invoice and follow that
-  invoice ID. No invoice ID does not prove that the request was lost, the buyer may have
-  paid already: look in the statement for a row with your `Reference` that is not `failure`.
-  A failed row tells only about its own invoice, and another one may still be payable. If
-  both show nothing, or one read failed and the other shows nothing, the result is unknown,
-  not "not found": do not issue again, check both later.
+1. One open attempt. Before a new charge for an order, every earlier invoice whose ID you
+   know must be closed: `failure`, `expired`, `reversed`, or invalidated with
+   `acquiring.Client.RemoveInvoice` and then not `processing`, `hold` or `success`. One in
+   `created` can still be paid; for `failure` the docs do not say. For an attempt without a
+   known ID see rules 2 and 4.
+2. A lost response (no answer, 408, 429, 5xx) means unknown, not failed. Give every attempt
+   a new `Reference`, stored with the order before sending. Look at all its rows in
+   `acquiring.Client.Statement`, from before the first attempt until now, same `code`; for a
+   QR cash desk read `acquiring.Client.QRDetails` first, or a payment made between the two
+   reads shows in neither. `success` proves a payment, `hold` and `processing` are followed
+   by invoice ID, `failure` closes the attempt only if its `Reference` was sent once,
+   without `monobank.WithUnsafeRetries`. Nothing found, or a failed read, is still unknown.
+3. Refunds. One `ExtRef` per refund, every attempt recorded before sending. `success` with
+   it in `CancelList` of `acquiring.Client.InvoiceStatus`: done, never send it again;
+   `processing`: wait. Otherwise send again only when every attempt has failed: by its own
+   4xx other than 408 and 429 (only without `monobank.WithUnsafeRetries`) or by a `failure`
+   entry, one entry for one attempt.
+4. Way out. A person checks an attempt that stays unknown in the merchant cabinet or with
+   the bank's support. Exception: an invoice without `QrID` can be issued anew, since the
+   buyer never got the lost `PageURL` and the docs name no other way to pay it.
+
+Also:
+
+- In `acquiring.Client.Statement` no status shows a refund: refunds are only in the row's
+  `CancelList`, so check it before shipping.
+- An invoice on a QR cash desk is yours if `acquiring.Client.InvoiceStatus` shows your
+  `Reference`; do not reset the amount of another one. The docs do not say that
+  `acquiring.Client.QRResetAmount` makes an invoice unpayable, so close it too (rule 1).
+  After `ORDER_IN_PROGRESS` create no other invoice and follow that invoice ID.
 - In the response of `acquiring.Client.PaymentDirect` or `acquiring.Client.WalletPayment`
   `success` and `failure` are final. Send the buyer to `TDSUrl` only when the status is
   `processing` and `TDSUrl` is not empty. Otherwise, while the status is not final, use

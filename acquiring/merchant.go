@@ -110,17 +110,8 @@ var ErrInvalidPeriod = errors.New("acquiring: invalid statement period")
 // was paid. No status shows a refund: refunds are only in the row's
 // CancelList, so check it before you ship. A missing row proves nothing.
 //
-// To find an invoice whose create or payment response was lost, look at
-// every row with your Reference, not only the first: several invoices can
-// have one. Skip rows with [StatusFailure], each tells only about its own
-// invoice, and follow [StatusHold] and [StatusProcessing] by their
-// InvoiceID. Nothing found, or a failed read, still proves nothing: do not
-// issue again, check later.
-//
-// The docs leave the value of Reference to the merchant, so a new one for
-// every attempt, stored before sending, tells the attempts apart. Keep the
-// link from the order to all its attempts and check every earlier one
-// before a new attempt, or two payments of one order go unnoticed.
+// To look for a payment whose response was lost, see "Unknown outcomes" in
+// the package documentation.
 //
 // The endpoint is not paginated: a very large range may need a higher
 // [monobank.WithMaxResponseSize] than the default 64 MiB and a longer
