@@ -710,13 +710,14 @@ queues the event. The targets are chosen twice. The first choice only ends `Forw
 when nobody needs the event. The final one, in `enqueueAll`, is made under the hold of
 `api.mu` under which the event is queued, with no wait between, so a change of the targets
 comes before both or after both: while another URL takes a slot, the event is queued for
-exactly one of the two. `Match` is the caller's function and is never called under a lock:
-its answers are kept from the first choice, and a target that a changed filter brings in
-later is asked with `gate` and `api.mu` released, before the choice is made again. Only the
-lock of the event's record key is held then, which nothing but a repeat of the event waits
-for. If nobody needs the event by then, it is not recorded, so a later delivery of it can
-still be relayed. A repeat of an event already queued, such as the bank's redelivery after a
-failed `OnEvent`, is not queued again.
+exactly one of the two. Queued is not delivered: what the old URL has not sent when the new
+one is saved is dropped and reported, not moved. `Match` is the caller's function and is never
+called under a lock: its answers are kept from the first choice, and a target that a changed
+filter brings in later is asked with `gate` and `api.mu` released, before the choice is made
+again. Only the lock of the event's record key is held then, which nothing but a repeat of the
+event waits for. If nobody needs the event by then, it is not recorded, so a later delivery of
+it can still be relayed. A repeat of an event already queued, such as the bank's redelivery
+after a failed `OnEvent`, is not queued again.
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
 host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
@@ -802,7 +803,13 @@ and counted, as always. Once the change is saved, by its own write or by another
 the queues are dropped, each with one report (the target's id and the number of events), and
 nothing comes back; if the save fails, the store panics or Shutdown comes before it, the
 target stays, a revoked key works again, and its workers and pull are woken. Pausing a target
-drops its queue with such a report too. Deliveries in flight are not in the number.
+drops its queue with such a report too. The number includes the jobs already taken from the
+queue whose attempt has not begun to send: closing the target marks them (`job.lost`), and
+they are not sent even if it opens again at once. An attempt being sent is not in it, because
+it may succeed; if it fails and only the closed target keeps it from a retry, `finish` reports
+it on its own. So closing a target loses no queued event without a report, and reports none
+twice. Only an event that a changed filter or scope no longer lets through is dropped at its
+next attempt without one, and counted in `Dropped`.
 A pull that waited when the revocation began goes on waiting and gets no events during the save:
 403 once it is saved, an answer as usual, with the events queued meanwhile, if the save
 fails, and 204 if its own wait ends first, with the cursor of its last look before the save,
@@ -813,15 +820,14 @@ A target that another URL replaces in its slot is not held: the new one gets no 
 before the save, so the old one gets them until then, and what it still has queued after the
 save is dropped. Targets of an expired key get nothing and are dropped with it. When a
 delivery is due and nobody has changed a key or target since, the target's worker does that
-(`dropExpiredKey`): it starts nothing, waits until the attempts that have not begun to send
-have put their jobs back, so that the report counts them, and then for the lock of the
-changes. A change being saved may give the key more time; the key is therefore looked at again
-under that lock, and one that is valid keeps its targets and the whole queue. The worker
-writes nothing itself: the state file loses the key at its next write. The validation GET runs
-without a lock, and slots, scope and key are checked again when the target is added. An event
-goes to a target if it passes the relay's account rule, the key's scope and the target's
-filter; that is asked again before each attempt, so a retry due after a change follows the
-change. Targets of keys and
+(`dropExpiredKey`): it starts nothing and waits for the lock of the changes, and an attempt
+that finds the key expired puts its job back. A change being saved may give the key more time;
+the key is therefore looked at again under that lock, and one that is valid keeps its targets
+and the whole queue. The worker writes nothing itself: the state file loses the key at its
+next write. The validation GET runs without a lock, and slots, scope and key are checked again
+when the target is added. An event goes to a target if it passes the relay's account rule, the
+key's scope and the target's filter; that is asked again before each attempt, so a retry due
+after a change follows the change. Targets of keys and
 adopted ones share an HTTP client whose dialer refuses addresses that are not globally
 reachable; those of the account and the admin have their own, which
 `AllowPrivateTargets` relaxes. Validation GETs are limited (`checkLimiter`): one in flight
