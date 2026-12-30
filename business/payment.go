@@ -39,7 +39,10 @@ import (
 //
 // The SDK also returns this error for an empty or blank path id in
 // [Client.Account], [Client.AccountBalances], [Client.PaymentState],
-// [Client.Statement] and [Client.StatementAll].
+// [Client.Statement] and [Client.StatementAll]; for an empty or blank id in
+// a query or a body in [Client.PaymentStateByReference],
+// [Client.PayslipPDF], [Client.UploadPayslips] and [Client.DeletePayslips];
+// and for a blank ExternalReference in [Client.PreparePayment].
 var ErrInvalidRequest = errors.New("business: invalid request")
 
 // PreparePayment creates a payment draft and sends it into the
@@ -156,6 +159,9 @@ func checkPaymentRequest(in *PaymentRequest) error {
 		if err := checkLength("externalReference", in.ExternalReference, 3, 256); err != nil {
 			return err
 		}
+		if strings.TrimSpace(in.ExternalReference) == "" {
+			return fmt.Errorf("%w: externalReference is blank", ErrInvalidRequest)
+		}
 	}
 	if in.UltimateDebit != nil {
 		return checkLength("ultimateDebit.name", in.UltimateDebit.Name, 3, 240)
@@ -216,8 +222,13 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 //
 // A missing or blank state is an error, as in [Client.PaymentState]. An
 // answer without the id is accepted, and PaymentState.ID is then empty.
+// An empty or blank externalReference returns [ErrInvalidRequest] before
+// the request.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-state-by-external-reference
 func (c *Client) PaymentStateByReference(ctx context.Context, externalReference string) (*PaymentState, error) {
+	if strings.TrimSpace(externalReference) == "" {
+		return nil, fmt.Errorf("%w: externalReference is empty or blank", ErrInvalidRequest)
+	}
 	q := url.Values{}
 	q.Set("externalReference", externalReference)
 	uri := "/ext/v1/payment/state?" + q.Encode()

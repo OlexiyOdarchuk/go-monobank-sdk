@@ -461,6 +461,18 @@
 
 ### Changed
 
+- **Увага: порожній або з самих пробілів ID у запиті чи тілі відхиляється до запиту (#563).** Інші
+  значення надсилаються без змін. `acquiring`: `ErrEmptyID` для всіх обов'язкових ID, а
+  `SubscriptionEdit`, який ID не перевіряв, тепер теж; помилка `SubscriptionPayments` без
+  `SubscriptionID` відповідає `ErrEmptyID`. `personal`: `ErrEmptyID` для `PaymentStatus`,
+  `CancelPayment` і `ExternalID` у `CreatePayment`. `corporate`: `ErrEmptyID` для `RevokeGrant`,
+  `SignatureStatus` і `SignatureCancel`. `business`: `ErrInvalidRequest` для
+  `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips`, `DeletePayslips` і
+  `ExternalReference` з самих пробілів у `PreparePayment`; `ErrOperationRefRequired` для
+  значення з самих пробілів у `Operation`.
+- **Увага:** `business.StatementAll` з `to` раніше за `from` повертає одну помилку
+  `bank.ErrInvalidTimeRange` (також `business.ErrInvalidTimeRange`) замість порожнього
+  результату.
 - **Увага.** `bank.DrainWindow` повертає `ErrInvalidTimeRange` для `to < from` замість порожнього успішного результату. Запитів немає (#392).
 
 - **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту (#524).**

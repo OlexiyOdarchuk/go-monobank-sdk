@@ -116,6 +116,8 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 //
 // After a lost response, check [Client.POSTransactionCancelStatus].
 // A missing record alone cannot justify another refund.
+//
+// An empty or blank RRN returns [ErrEmptyID] before the request.
 func (c *Client) POSTransactionCancelWithResponse(
 	ctx context.Context, in *POSTransactionCancelRequest,
 ) (*POSTransactionCancelResponse, error) {
@@ -128,7 +130,7 @@ func (c *Client) posTransactionCancel(
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if in.RRN == "" {
+	if blankID(in.RRN) {
 		return nil, ErrEmptyID
 	}
 	if err := requirePositiveAmount("POSTransactionCancelRequest.Amount", in.Amount); err != nil {
@@ -177,8 +179,10 @@ func (c *Client) posTransactionCancel(
 //
 // A 404 ([IsNotFound]) means no refund with this cancelRef exists for
 // this merchant.
+//
+// An empty or blank cancelRef returns [ErrEmptyID] before the request.
 func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef string) (*POSTransactionCancelStatusResponse, error) {
-	if cancelRef == "" {
+	if blankID(cancelRef) {
 		return nil, ErrEmptyID
 	}
 	q := url.Values{}

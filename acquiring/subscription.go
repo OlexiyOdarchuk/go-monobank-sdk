@@ -294,9 +294,15 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // With RefundAmount > 0, the outcome is unknown after a lost response.
 // Do not resend automatically; check the subscription first
 // ([Client.SubscriptionStatus]).
+//
+// An empty or blank SubscriptionID returns [ErrEmptyID] and nothing is
+// sent.
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
 	if in == nil {
 		return ErrNilRequest
+	}
+	if blankID(in.SubscriptionID) {
+		return ErrEmptyID
 	}
 	if in.RefundAmount < 0 {
 		return fmt.Errorf("%w: SubscriptionEditRequest.RefundAmount must not be negative", ErrInvalidAmount)
@@ -318,8 +324,10 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 // To stop a subscription that already has charges, use
 // [Client.SubscriptionEdit] with [SubscriptionCancel], optionally with
 // RefundAmount.
+//
+// An empty or blank subscriptionID returns [ErrEmptyID] before the request.
 func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) error {
-	if subscriptionID == "" {
+	if blankID(subscriptionID) {
 		return ErrEmptyID
 	}
 	body, err := json.Marshal(SubscriptionRemoveRequest{SubscriptionID: subscriptionID})
@@ -337,8 +345,10 @@ func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) 
 // SubscriptionStatus returns the subscription's current state:
 // dates, charge counters, the bound card. Use for reconciliation
 // against your own DB.
+//
+// An empty or blank subscriptionID returns [ErrEmptyID] before the request.
 func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) (*SubscriptionStatusResponse, error) {
-	if subscriptionID == "" {
+	if blankID(subscriptionID) {
 		return nil, ErrEmptyID
 	}
 	q := url.Values{}
@@ -393,13 +403,14 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 }
 
 // SubscriptionPayments returns a page of charges for a specific
-// subscription. opts.SubscriptionID and opts.DateFrom are required.
+// subscription. opts.SubscriptionID and opts.DateFrom are required. An
+// empty or blank SubscriptionID returns [ErrEmptyID] before the request.
 //
 // A missing charge in this list does not establish that the buyer was
 // never charged. Reconcile before initiating another payment.
 func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, error) {
-	if opts.SubscriptionID == "" {
-		return nil, fmt.Errorf("SubscriptionPayments: SubscriptionID is required")
+	if blankID(opts.SubscriptionID) {
+		return nil, fmt.Errorf("%w: SubscriptionPayments: SubscriptionID is required", ErrEmptyID)
 	}
 	if opts.DateFrom.IsZero() {
 		return nil, fmt.Errorf("SubscriptionPayments: DateFrom is required")

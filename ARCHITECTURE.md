@@ -297,7 +297,12 @@ wait between their own requests, because the bank allows one statement call a mi
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
   never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
   `corporate.ErrEmptyID`, and the text ends with `: accountID`; the range helpers refuse it
-  before they look at the range. `corporate.UpdateCompany` with no field set, or with an
+  before they look at the range. An empty or blank id in a query or a body
+  is refused before the request too; it is trimmed only to decide, never in what is sent:
+  `ErrEmptyID` in `acquiring`, `personal` and `corporate`, `ErrInvalidRequest` in `business`
+  (`ErrOperationRefRequired` for `Operation`). `business.StatementAll` with `to` before `from`
+  yields one error matching `bank.ErrInvalidTimeRange` and `business.ErrInvalidTimeRange`.
+  `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest`
   and the two logo errors; an empty `Logo` is omitted from the body, so it does not count as a
   field. `Permissions` is the full desired set and by the spec removed permissions stop at

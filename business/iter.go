@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"iter"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 )
 
 // ContactsAll returns an iter.Seq2 iterator over every payroll
@@ -62,9 +64,11 @@ func (c *Client) ContactsAll(ctx context.Context, pageSize int) iter.Seq2[Contac
 //
 // The API takes the window in whole Unix seconds, so both bounds are
 // truncated to the second and both are inclusive: from == to returns
-// the operations of that second. A to before from yields nothing.
-// Otherwise [Client.Statement] rejects an empty or blank account with
-// [ErrInvalidRequest] before sending a request.
+// the operations of that second. A to before from (with a zero to, a from
+// in the future) yields one error that matches [bank.ErrInvalidTimeRange],
+// as [bank.DrainWindow] reports it, and [ErrInvalidTimeRange], and nothing
+// is fetched. Otherwise [Client.Statement] rejects an empty or blank account
+// with [ErrInvalidRequest] before sending a request.
 //
 // Order: the iterator asks for direction=DOWN, which the spec
 // describes as "спочатку повертати старі операції" (oldest first), and
@@ -97,6 +101,13 @@ func (c *Client) StatementAll(ctx context.Context, account string, from, to time
 		// lo and hi are the window still to read, in whole seconds,
 		// both inclusive.
 		lo, hi := from.Unix(), end.Unix()
+		// The loop below would end at once, which would read as an
+		// account without operations.
+		if hi < lo {
+			_ = yield(StatementItem{}, fmt.Errorf("%w: %w: to (%d) is before from (%d)",
+				bank.ErrInvalidTimeRange, ErrInvalidTimeRange, hi, lo))
+			return
+		}
 		// seen holds the IDs already yielded at second lo.
 		seen := make(map[string]struct{})
 		maxed := false // the next request asks for StatementMaxLimit rows

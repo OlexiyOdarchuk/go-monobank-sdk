@@ -40,13 +40,13 @@ var ErrInvalidCallback = errors.New("personal: invalid payment callback address"
 // sent. The error text does not contain the address.
 var ErrInsecureCallback = errors.New("personal: payment callback address must be https for non-loopback hosts")
 
-// ErrEmptyID is returned by [Client.CreatePayment] for a nonempty account
-// containing only whitespace. An empty account lets the bank choose a card.
-// The error is also returned by [Client.PaymentStatus] and
-// [Client.CancelPayment] when the payment ID is empty, and by
-// [Client.Transactions], [Client.TransactionsRange] and
-// [Client.TransactionsRangeIter] when the account ID is empty or blank; the text of
-// that error ends with ": accountID". No request was sent.
+// ErrEmptyID is returned for an empty or blank identifier: the ExternalID
+// of [Client.CreatePayment], the payment ID of [Client.PaymentStatus] and
+// [Client.CancelPayment], and the account ID of [Client.Transactions],
+// [Client.TransactionsRange] and [Client.TransactionsRangeIter]; the text of
+// that error ends with ": accountID". [Client.CreatePayment] also returns it
+// for a nonempty Account containing only whitespace; an empty Account lets
+// the bank choose a card. No request was sent.
 var ErrEmptyID = errors.New("personal: empty identifier")
 
 // Limits of the create request, from the spec.
@@ -367,6 +367,9 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	if p.Account != "" && strings.TrimSpace(p.Account) == "" {
 		return nil, errEmptyAccountID
 	}
+	if strings.TrimSpace(p.ExternalID) == "" {
+		return nil, fmt.Errorf("%w: externalId", ErrEmptyID)
+	}
 	if utf8.RuneCountInString(p.ExternalID) > maxExternalIDLength {
 		return nil, ErrInvalidExternalID
 	}
@@ -428,7 +431,7 @@ func (a *paymentAnswer) Write(p []byte) (int, error) {
 
 // PaymentStatus reads a payment created by this client. The bank returns
 // HTTP 400 for an unknown payment ID or one belonging to another client.
-// An empty paymentID returns [ErrEmptyID] and nothing is sent.
+// An empty or blank paymentID returns [ErrEmptyID] and nothing is sent.
 //
 // The spec marks no response field as required. A {} answer is not an
 // error and gives a zero [PaymentStatus]: an empty Status says nothing
@@ -440,7 +443,7 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 
 // CancelPayment cancels a payment still awaiting confirmation. The bank
 // returns its updated status. A prompt already sent may remain in the app.
-// An empty paymentID returns [ErrEmptyID] and nothing is sent.
+// An empty or blank paymentID returns [ErrEmptyID] and nothing is sent.
 //
 // The spec marks no response field as required. A {} answer is not an
 // error and gives a zero [PaymentStatus]: unless Status is
@@ -451,7 +454,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 }
 
 func (c *Client) paymentByID(ctx context.Context, path, id string) (*PaymentStatus, error) {
-	if id == "" {
+	if strings.TrimSpace(id) == "" {
 		return nil, ErrEmptyID
 	}
 	var out PaymentStatus

@@ -32,8 +32,10 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 // QRDetails returns the details of a single QR cash desk (current
 // invoice, amount, currency — if a payment is pending).
 // https://monobank.ua/api-docs/acquiring/methods/qr/get--api--merchant--qr--details
+//
+// An empty or blank qrID returns [ErrEmptyID] before the request.
 func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error) {
-	if qrID == "" {
+	if blankID(qrID) {
 		return nil, ErrEmptyID
 	}
 	q := url.Values{}
@@ -56,8 +58,10 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 // it by AmountType. If the amount is already being paid, the bank
 // rejects the reset with 400 [CodeOrderInProgress].
 // https://monobank.ua/api-docs/acquiring/methods/qr/post--api--merchant--qr--reset-amount
+//
+// An empty or blank qrID returns [ErrEmptyID] before the request.
 func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
-	if qrID == "" {
+	if blankID(qrID) {
 		return ErrEmptyID
 	}
 	body, err := json.Marshal(ResetAmountRequest{QrID: qrID})

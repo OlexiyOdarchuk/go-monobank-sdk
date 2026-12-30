@@ -567,8 +567,8 @@ type BatchAttribute struct {
 // BatchEmployee is one employee in a payslip batch.
 type BatchEmployee struct {
 	// Identification is a tax id or a passport number, 1 to 50 characters
-	// (not bytes). A value outside that is [ErrInvalidRequest], with
-	// no request made.
+	// (not bytes), not blank. A value outside that is [ErrInvalidRequest],
+	// with no request made.
 	Identification string `json:"identification"`
 	// Attributes holds at least 1 row; an employee without any is
 	// [ErrInvalidRequest], with no request made.
@@ -584,7 +584,8 @@ type BatchPayslipRequest struct {
 }
 
 // DeletePayslipsRequest is the body of DELETE /ext/v1/payslips/batch.
-// Period is YYYY-MM and Identifications holds at least 1 entry; see
+// Period is YYYY-MM and Identifications holds at least 1 entry, none of
+// them empty or blank; see
 // [Client.DeletePayslips].
 type DeletePayslipsRequest struct {
 	Period          string   `json:"period"` // YYYY-MM

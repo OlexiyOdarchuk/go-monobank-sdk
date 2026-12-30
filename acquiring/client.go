@@ -96,17 +96,13 @@ import (
 )
 
 // ErrEmptyID is returned when an identifier the request cannot do
-// without is empty: a path or query parameter (invoiceID,
-// subscriptionID, qrID, cardToken, keyID, walletID), or a required
-// identifier in a request body (the RRN of
-// [Client.POSTransactionCancelWithResponse], the InvoiceID of
-// [Client.CancelInvoice], [Client.CancelInvoicePartial],
-// [Client.FinalizeInvoice] and [Client.FinalizeInvoicePartial]), or the
-// request id of [SignMonoPayOrder].
-// Catching it locally saves an HTTP round-trip that is certain to
-// fail, and for the URL-borne ones it also prevents a malformed URL
-// like "/api/merchant/invoice/status/?invoiceId=" from going on the
-// wire.
+// without is empty or blank: a query parameter (invoiceID,
+// subscriptionID, qrID, splitReceiverID, cancelRef, externalPaymentID,
+// cardToken), an identifier in a request body (invoiceID, subscriptionID,
+// qrID, keyID, the RRN of [Client.POSTransactionCancelWithResponse]), or
+// the request id of [SignMonoPayOrder]. An empty or blank id is refused
+// before the request. Any other is sent as given, with the whitespace
+// around it.
 //
 // Other body fields are mostly left to the bank to validate. The
 // exceptions are amounts and periods that would change what the bank
@@ -117,6 +113,10 @@ import (
 // [ErrSaveCardRequired], [ErrEmptyRedirectURL], [ErrDestinationTooLong],
 // [ErrCommentTooLong], [ErrTooManyMetadata] and [ErrInvalidDiscount].
 var ErrEmptyID = errors.New("acquiring: empty identifier")
+
+// blankID reports whether id is empty or only whitespace. The id itself
+// is sent untrimmed, so this only decides whether to send it.
+func blankID(id string) bool { return strings.TrimSpace(id) == "" }
 
 // BaseURL is the acquiring API host. Override via
 // [monobank.WithBaseURL] in tests.

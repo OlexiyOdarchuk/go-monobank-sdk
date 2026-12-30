@@ -51,8 +51,10 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 // report a deletion that worked as a failure. After a timeout or a 5xx
 // the card may already be gone; [Client.Wallet] shows whether it is.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/delete--api--merchant--wallet--card
+//
+// An empty or blank cardToken returns [ErrEmptyID] before the request.
 func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
-	if cardToken == "" {
+	if blankID(cardToken) {
 		return ErrEmptyID
 	}
 	q := url.Values{}
