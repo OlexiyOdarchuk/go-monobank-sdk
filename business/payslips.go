@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -54,6 +55,9 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 			return fmt.Errorf("%w: employee %d: identification must be %d to %d characters",
 				ErrInvalidRequest, i+1, minPayslipIdentification, maxPayslipIdentification)
 		}
+		if strings.TrimSpace(e.Identification) == "" {
+			return fmt.Errorf("%w: employee %d: identification is empty or blank", ErrInvalidRequest, i+1)
+		}
 		if len(e.Attributes) == 0 {
 			return fmt.Errorf("%w: employee %d: attributes must not be empty", ErrInvalidRequest, i+1)
 		}
@@ -84,7 +88,8 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 //
 //   - Period: YYYY-MM
 //   - Employees: 1 to 1000
-//   - Identification of an employee: 1 to 50 characters, not bytes
+//   - Identification of an employee: 1 to 50 characters, not bytes, and
+//     not blank
 //   - Attributes of an employee: at least 1
 //   - AttributeName of an attribute: at least 1 character
 //   - SortOrder of an attribute: 0 or more
@@ -131,8 +136,9 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 //
 // A period that is not YYYY-MM, and a list without identifications (the
 // spec says at least 1), is [ErrInvalidRequest], checked before any
-// request is made. The spec sets no limit on the identifications
-// themselves, so they are not checked. The error never repeats a value.
+// request is made, and so is an empty or blank identification. The spec
+// sets no limit on the identifications, so their length is not checked.
+// The error never repeats a value.
 //
 // By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
 // repeated attempt is success: the payslips are not in the import
@@ -147,6 +153,11 @@ func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) 
 	}
 	if len(in.Identifications) == 0 {
 		return fmt.Errorf("%w: identifications must not be empty", ErrInvalidRequest)
+	}
+	for i, id := range in.Identifications {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("%w: identifications: item %d is empty or blank", ErrInvalidRequest, i+1)
+		}
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -248,11 +259,15 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 // (file, blob storage, response.Write).
 //
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
-// request made. The spec sets no limit on the identification here.
+// request made, and so is an empty or blank identification. The spec sets
+// no limit on its length here.
 // https://corp-api.monobank.ua/docs/#operation/generatePayslipPdfByIdentification
 func (c *Client) PayslipPDF(ctx context.Context, identification, period string) ([]byte, error) {
 	if err := checkPayslipPeriod(period); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(identification) == "" {
+		return nil, fmt.Errorf("%w: identification is empty or blank", ErrInvalidRequest)
 	}
 	q := url.Values{}
 	q.Set("identification", identification)

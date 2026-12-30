@@ -759,7 +759,7 @@ type InitiationOptions struct {
 // needs.
 type AccountOptions struct {
 	// ConsentID is the id from [CreateConsentResponse]. It is
-	// mandatory; an empty value is reported as
+	// mandatory. An empty or whitespace-only value gives
 	// [ErrMissingConsentID] before the request leaves the process.
 	ConsentID string
 	// PSUIPAddress is optional here and should be set only when the

@@ -48,6 +48,21 @@ otelmonobank/          OpenTelemetry tracing, a separate Go module           mon
 laravelmonobank/       Laravel Go package, a separate Go module (Go 1.27)    monobank, its API packages
 ```
 
+## Corporate key formats
+
+The SEC1 sequence follows RFC 5915. In the PKCS#8 envelope the optional fields
+follow RFC 5958 section 2. Attributes [0] appear at most once directly after
+the private key and may contain several attributes. A single primitive [1]
+may follow, before any extensions. A second [1], including a constructed one,
+is refused even if the point matches. A [2] before [1] is out of order.
+
+Unknown constructed extensions wrap one readable element. Its universal tag
+need not be known to the SDK. Go's ASN.1 reader bounds tag numbers, excluding
+2^31. For compatibility both versions 0 and 1 load with or without the outer
+public key. Stored points, including supported hybrid encodings, must match.
+A PEM Proc-Type ending in ENCRYPTED indicates encryption. Other values and
+DEK-Info alone do not establish that the key is encrypted.
+
 ## Requests
 
 Most API clients wrap `monobank.Client`, so base-URL resolution, retries, rate limiting,
@@ -62,17 +77,26 @@ options and error type, so `monobank.Option`s (retries, hooks, tracing) do not a
 them. `jar` has a retry option of its own, `jar.WithRetry` (see "Retries and rate limits").
 
 Every request to the bank carries the SDK's `User-Agent`,
-`go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from
-other clients. The value has one source, `internal/useragent`: the shared client sets it in
-`Client.Do`, `installment` and `jar` in each request they build. `monobank.WithUserAgent`
-replaces the whole value and ignores an empty one, and a `User-Agent` already on the request
-wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application's part in
-front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
-or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
-Those two take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to its
-targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
-for a request built without a path to the header.
+`go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from other
+clients. The value has one source, `internal/useragent`: the shared client sets it in `Client.Do`,
+`installment` and `jar` in each request they build. `WithUserAgentPrefix` of the root package,
+`installment` and `jar` puts the application's part in front, `<app> <sdk>/<version>`, the form
+agreed with monobank-rs. The part is trimmed of spaces and tabs and has to be visible ASCII and
+spaces, also agreed with monobank-rs: RFC 9110 makes a product a token and calls other characters
+obsolete. Another part is refused (`ErrInvalidUserAgent`, without the value). In `installment` and
+`jar` `New` returns that error. `monobank.New` returns none, so there the error is kept and
+`Client.Do` returns it first: the call is reported as not sent (see `internal/notsent`).
+`monobank.WithUserAgent` replaces the whole value, which monobank-rs does not offer; it ignores a
+blank one, and one `net/http` would refuse (a line break, an ASCII control character but a tab) is
+kept as an error in the same way. A valid `User-Agent` already on the request given to
+`Client.Do` wins. The client checks header names and values before the first attempt and again after the
+request hook. A local refusal never marks the transport as reached. The relay reports a
+bad user agent or base URL in `AccountCheck.Options` without exposing the value.
+`installment` and `jar` take no request from the caller, so there the `Transport` of the caller's
+`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the
+version from the same package, to its targets, which are not the bank.
+`TestEveryRequestHasUserAgent` reads the source and fails for a request built without a path to
+the header.
 
 Clients are configured with functional options. The options of `acquiring` that are not
 about HTTP (`WithMode`, `WithSplitOnTestToken`) are `monobank.Option`s too, because that is
@@ -100,6 +124,17 @@ these answers as required, but an empty id, an empty state or a `false` nobody s
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 
+`corporate.Grants` reads one page per call. The company signs the time and path.
+The limit and opaque cursor go in the query, outside the signature. A null or
+blank next cursor ends the list. Only a mask of each request ID comes back, so callers
+retain the original ID for revocation.
+
+`corporate.MonoID` and `corporate.ClientInfo` send the same signed client-info
+request. The caller chooses the response type according to the grant. For `MonoID` a
+200 without any monoID field is `ErrNoMonoIDData`, not an empty identity. Only
+`MonoIDInfo` holds identity documents and addresses, keeping them out of
+`bank.ClientInfo`. Its log and formatted views hide all fields.
+
 ## Retries and rate limits
 
 A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in
@@ -113,7 +148,10 @@ not begun either. That error, and the one of a context that ends or a rate limit
 fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. The method alone does not decide it: a package marks the context of a
+second payment. One read-only POST is explicitly safe per bank support (2026-12-24):
+`business.SearchSalaryRegistryRecipients`. Its `internal/readpost` mark belongs to the
+individual request so another call sharing its context cannot inherit retries. It never
+marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
 `Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
@@ -176,11 +214,17 @@ corporate signature and its `X-Time` are never older than that attempt; `corpora
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.
 
+The personal client supplies one default limiter key for all statement calls
+and one per payment route. Explicit caller keys take precedence. Client info
+and webhook calls still share the empty default key.
+
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
 unknown the caller repeats the call with the same `externalId`, which the bank refuses for
-24 hours. Of the responses only `paymentId` and `status` are decoded strictly; any other
+24 hours. The optional `account` is an opaque debit account ID. The bank checks
+account eligibility, ownership and the stricter purpose rule for `fop` payments.
+The client makes no extra lookup. Of the responses only `paymentId` and `status` are decoded strictly; any other
 field that does not fit is left at its zero value, so it cannot cost the caller the
 `paymentId`. Status and cancellation use the same model, with the response currency applied
 to the total and to each card debit. The bank sends the final status to `callbackUrl`, or to
@@ -192,7 +236,9 @@ Statements have no cursor. The range helpers of `personal` and `corporate` share
 and never sends a request with `from` equal to `to`, which the bank answers with 400. It
 walks the windows from `to` backwards, so the whole range comes newest first, the same
 order as in monobank-rs, and a caller can go on after a failure from the last row it got.
-A `to` before `from` is `bank.ErrInvalidTimeRange`, without a request. A `to` more than an
+Both the range helpers and `bank.DrainWindow` return `bank.ErrInvalidTimeRange` without
+a request when `to` precedes `from`. A later HTTP 400 remains an error alongside the rows
+already delivered. The SDK cannot infer the end of history from a range error. A `to` more than an
 hour past the client's clock is cut to that hour, because the walk starts there and the
 bank refuses a window that starts in the future. Each
 window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in
@@ -249,11 +295,18 @@ wait between their own requests, because the bank allows one statement call a mi
   Berlin Group standard gives the list; the spec states only the first.
 - A request that is refused before it is built returns a sentinel of the package that
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
-  never the value (older errors of `acquiring` are an exception, see below). A statement call with an empty account id is `personal.ErrEmptyID` or
+  never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
   `corporate.ErrEmptyID`, and the text ends with `: accountID`; the range helpers refuse it
-  before they look at the range. `corporate.UpdateCompany` with no field set, or with an
-  empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest`
-  and the two logo errors; an empty `Logo` is omitted from the body, so it does not count as a
+  before they look at the range. An empty or blank id in a query or a body is refused before
+  the request too; it is trimmed only to decide, never in what is sent: `ErrEmptyID` in
+  `acquiring`, `personal` and `corporate`, `ErrInvalidRequest` in `business`
+  (`ErrOperationRefRequired` for `Operation`). `corporate.RevokeGrant` also refuses a
+  request ID with spaces at its ends or control characters, and `business.PreparePayment`
+  blank IBANs, receiver code and name, payer id, destination and reference. `business.StatementAll` with
+  `to` before `from` yields one error matching `bank.ErrInvalidTimeRange` and
+  `business.ErrInvalidTimeRange`. `corporate.UpdateCompany` with no field set, or with an
+  empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after
+  `ErrNilRequest` and the two logo errors; an empty `Logo` is omitted from the body, so it does not count as a
   field. `Permissions` is the full desired set and by the spec removed permissions stop at
   once, so an empty value would remove every permission; the SDK refuses it so that this
   cannot happen by accident. The spec gives the update's email and phone no format, so they
@@ -287,7 +340,8 @@ wait between their own requests, because the bank allows one statement call a mi
   order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
   letter calls, which then refuse an invoice number of whitespace only
   (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
-  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  the id is a the id is a UUID to the bank. A supplied invoice date must be a real
+  YYYY-MM-DD date after the number check (`ErrInvalidInvoice`). `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
   not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
@@ -300,9 +354,16 @@ wait between their own requests, because the bank allows one statement call a mi
   are counted in the shortest text that reads back as the same number, which is what
   `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
   no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
-  The errors of these checks never hold a value. The older ones of `acquiring` do:
-  `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused value, and the basket
-  errors the item's name and numbers.
+  The errors of these checks never hold a value, and neither do the older ones of
+  `acquiring`: `ErrInvalidAmount` names the request field (`CancelRequest.Amount`) and the rule,
+  `ErrInvalidPaymentType` the field and the two types it takes, `ErrInvalidPeriod` says that
+  `from` is before 1970 or after `to`, and a basket error names the field that is wrong and,
+  from `Basket.Add` and `AddItem`, the position of the line, counted from 0 as in
+  `BasketOrder[i]`; `BasketItem.Validate` on its own gives no position. What they leave
+  out is the name of the line, its numbers, the amounts and the dates. The errors of webhook
+  verification and polling are not refusals of a request and keep what the bank sent: the
+  `modifiedDate` of `ErrWebhookNoTimestamp` and `ErrWebhookStale` with the age, and the last
+  status of `ErrPollTimeout`.
 - `openbanking` checks what the spec states about a request before sending, plus a few rules of
   its own for values that cannot make a useful request, and returns
   `openbanking.ErrInvalidRequest`. In a payment: the amount pattern as written, with no
@@ -321,10 +382,11 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. An id in a path and the CSR of
-  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the
-  body's fields, then the redirect address and the PSU. A PSU id without its type goes out
-  with `IBAN`, the only value of that enum.
+  of a consent without an IBAN, a consent without accounts. The Consent-ID header cannot be blank
+  (`ErrMissingConsentID`). An id in a path and the CSR of `TestCertificateStatus` are refused when
+  blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the body's
+  fields, then the redirect address and the PSU. A PSU id without its type goes out with `IBAN`, the
+  only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
   the rules look at the text and not at what `url.Parse` makes of it, in the order of the
   Rust SDK, and the error names the first one broken: ASCII; no whitespace or control
@@ -337,7 +399,10 @@ wait between their own requests, because the bank allows one statement call a mi
   ends on `SCAStatus.IsFinal` (`finalised`, `failed`).
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
-  `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
+  `%+v` and `%#v` print what slog prints. Both methods have value receivers, so that a value
+  is masked as well as a pointer, at the price that slog logs a panic text for a typed nil
+  pointer and the caller checks for nil; `auth.CorpAuthMaker` and `webhook/relay.Relay` are
+  the exceptions, and the same test lists them. A test in `internal/redact` checks that every
   type with `LogValue` has `Format`, that no struct inherits one by embedding, and that a
   named list of a masked type has both: its `Format` (`redact.FormatList`) prints
   `[a b]`, because fmt does not reach the elements of a list behind a nested pointer for
@@ -360,10 +425,13 @@ wait between their own requests, because the bank allows one statement call a mi
 `internal/bodyread` applies one read deadline to the whole body (10 s by default) for the
 SDK handlers and the relay API; a body that does not arrive in time is answered 408. It
 clears the deadline after a successful read and keeps it after a failed one, so it also
-bounds what net/http reads before it sends the answer. For an oversized HTTP/1 body the
-handler sets `Connection: close`, also behind middleware. Where the deadline cannot be set,
-the body is read without it and the server's own timeouts apply. `laravelmonobank` sets no
-limit unless the application does: Laravel has its own (`SERVER_BODY_TIMEOUT`).
+bounds what net/http reads before it sends the answer. A deadline set by middleware is
+replaced. The handlers close the HTTP/1 connection after any body that was not read to the
+end. Where the deadline cannot be set, the body is read without it and the server's own
+timeouts apply. The routes of `laravelmonobank` have the same default, but Laravel reads a
+JSON body before the handler, so only Laravel's limit applies to it: `SERVER_BODY_TIMEOUT`,
+how long a body may go without new data. When the handler reads the body, the earlier of the
+two ends the read.
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, without
@@ -521,12 +589,15 @@ function still finishes and is recorded.
 `business.TokenHandler` is that token endpoint. It holds only an immutable copy of the
 `Login` and `TokenSecret` pairs, behind a function value as above: no store, lock or
 goroutine. A token is HMAC-SHA256 with `TokenSecret` as the key over the label
-`monobank/business/token/1`, the number of the minute and `Login`, so every instance with the
-same secret computes the same tokens, also after a restart. `expires_in` is 600 s. `Tokens`
-returns, for each pair, the tokens of the current minute, the 11 before it and the next one:
-a token issued at any second of a minute lasts over its `expires_in` and at most 12 minutes,
-and an instance whose clock is up to a minute behind accepts it. Several pairs are for
-replacing the secret; a new number in the label is for a change of the rule.
+`monobank/business/token/1`, the number of the minute and `Login`, so every instance with
+the same secret computes the same tokens, also after a restart. `expires_in` is 600 s.
+`Tokens` returns, for each pair, the tokens of the current minute, the 11 before it and the
+next one: a token issued at any second of a minute lasts over its `expires_in` and at most
+12 minutes, and an instance whose clock is up to a minute behind accepts it. Several pairs
+are for replacing the secret: the old one stays because the bank may still ask for a token
+with it. It does not extend an issued token, so the godoc says to call `SaveWebhook` when no
+delivery waits for a repeat, and to remove the old pair at least 30 minutes after that call
+succeeded. A new number in the label is for a change of the rule.
 
 A request is read by `internal/eventjson`, which sees a repeated name and does not ignore the
 case of one. The answers are 405 (method), 413 and 408 (body, at most 64 KiB), 400 (not an
@@ -605,6 +676,11 @@ processes and a restarted one only see the store. When `OnError` panics, the pan
 as a panic of the handler and that delivery gets no 200, but the key is already remembered,
 so a repeat to this process is answered 200 without the function.
 
+The relay escapes the host of a target with `internal/banktext` in error reports and keeps the
+original value for addressing. The ids and owners in the state file are checked when it is
+loaded: a row where one of them is not valid makes `New` fail, so a report names only valid
+ones. Of the bank's error code, only a short ASCII one is shown when adopting a webhook.
+
 `webhook/relay` holds the filter of the webhook relay protocol `relay/1`, which
 monobank-rs implements too; both must select the same events. It reads filter JSON token by token
 into a tree that keeps repeated keys, because `encoding/json` matches names without regard
@@ -643,8 +719,18 @@ monobank support (December 2026) said a transaction id is unique across the clie
 accounts, so the id alone identifies a transaction, and the account stays in the key
 for monobank-rs compatibility; the body's SHA-256 for an event without an id; in memory
 and optionally in a `ContextDeduper`), serialized per key with `internal/keylock`, and
-queues the event. A repeat of an event already queued, such as the bank's redelivery after a failed
-`OnEvent`, is not queued again.
+queues the event. The targets are chosen twice. The first choice only ends `Forward` early
+when nobody needs the event. The final one, in `enqueueAll`, is made under the hold of
+`api.mu` under which the event is queued, with no wait between, so a change of the targets
+comes before both or after both: while another URL takes a slot, the event is queued for
+exactly one of the two. Queued is not delivered: what the old URL has not sent when the new
+one is saved is dropped and reported, not moved. `Match` is the caller's function and is never
+called under a lock: its answers are kept from the first choice, and a target that a changed
+filter brings in later is asked with `gate` and `api.mu` released, before the choice is made
+again. Only the lock of the event's record key is held then, which nothing but a repeat of the
+event waits for. If nobody needs the event by then, it is not recorded, so a later delivery of
+it can still be relayed. A repeat of an event already queued, such as the bank's redelivery
+after a failed `OnEvent`, is not queued again.
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
 host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
@@ -692,9 +778,10 @@ filter into "unset". Keys are kept in a state file replaced atomically (temp fil
 included, under a lock that key checks do not take, so a slow disk holds up only other
 changes. A new or changed key is put in memory once the file has it; a revocation is in
 memory at once and is undone if it cannot be saved. Errors that do not undo a change are
-reported after that lock is released, so `OnError` may change keys. An expired key is treated as revoked: dropped at the next change and at
-load. The rules for
-target addresses are in `address.go`; targets registered over HTTP use them: IPv4 outside
+reported after that lock is released, so `OnError` may change keys. An expired key is treated
+as revoked: dropped at the next change, when a delivery to one of its targets is due, and at
+load. The rules for target addresses are in `address.go`; targets registered over HTTP use
+them: IPv4 outside
 the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:db8::/32`
 and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
@@ -720,11 +807,47 @@ Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
 `account`, `admin`, `adopted` or `static`. The list changes under the same lock as the
 keys: a copy is edited and written to the state file, and only then takes the list's
 place, so a failed write leaves nothing. Revoking a key stops its targets at once; they
-are removed when the file has the revocation. Targets of an expired key get nothing and
-are dropped with it. The validation GET runs without a lock, and slots, scope and key are
-checked again when the target is added. An event goes to a target if it passes the
-relay's account rule, the key's scope and the target's filter; that is asked again before
-each attempt, so a retry due after a change follows the change. Targets of keys and
+are removed when the file has the revocation. While a revocation or the removal of a
+target is being saved, events that pass the scope and the filters still enter the queues,
+under the usual limits, but no new attempt starts, also for a target whose registration is
+published during the revocation; an attempt in flight may finish. A job taken for an attempt
+that did not start goes back to its place in the queue; past 1024 the oldest job is dropped
+and counted, as always. Once the change is saved, by its own write or by another change's,
+the queues are dropped, each with one report (the target's id and the number of events), and
+nothing comes back; if the save fails, the store panics or Shutdown comes before it, the
+target stays, a revoked key works again, and its workers and pull are woken. Pausing a target
+drops its queue with such a report too. The number includes the jobs already taken from the
+queue whose attempt has not begun to send: closing the target marks them (`job.lost`), and
+they are not sent even if it opens again at once. An attempt being sent is not in it, because
+it may succeed; if it fails and only the closed target keeps it from a retry, `finish` reports
+it on its own. So closing a target loses no queued event without a report, and reports none
+twice. An event that a changed filter or scope no longer lets through is dropped when its next
+attempt is due, not when the change is saved: a filter widened again in time still saves it.
+Such retries are due one by one, so the target sums them up by reason (`target.refused`), and
+each attempt ends with a look (`reportRefused`): when the target is idle, with no job waiting
+or in flight, the sum is reported, usually one report for a change. A target that is never
+idle reports it with the first attempt that ends `sumFor` (605 s, the longest retry pause and
+one attempt) or more after the first drop; `Dropped` is right at once. What takes the jobs
+away otherwise, closing the target or `Shutdown`, reports the sum itself. The report is made
+by the attempt, not by the worker, so a slow `OnError` does not hold up the target's queue.
+A pull that waited when the revocation began goes on waiting and gets no events during the save:
+403 once it is saved, an answer as usual, with the events queued meanwhile, if the save
+fails, and 204 if its own wait ends first, with the cursor of its last look before the save,
+so those events are not acknowledged and a dropped one leaves a gap in the numbers. A pull
+that arrives during the save, or has its turn but has not looked yet, is answered 403 at
+once. monobank-rs answers pulls the same way.
+A target that another URL replaces in its slot is not held: the new one gets no events
+before the save, so the old one gets them until then, and what it still has queued after the
+save is dropped. Targets of an expired key get nothing and are dropped with it. When a
+delivery is due and nobody has changed a key or target since, the target's worker does that
+(`dropExpiredKey`): it starts nothing and waits for the lock of the changes, and an attempt
+that finds the key expired puts its job back. A change being saved may give the key more time;
+the key is therefore looked at again under that lock, and one that is valid keeps its targets
+and the whole queue. The worker writes nothing itself: the state file loses the key at its
+next write. The validation GET runs without a lock, and slots, scope and key are checked again
+when the target is added. An event goes to a target if it passes the relay's account rule, the
+key's scope and the target's filter; that is asked again before each attempt, so a retry due
+after a change follows the change. Targets of keys and
 adopted ones share an HTTP client whose dialer refuses addresses that are not globally
 reachable; those of the account and the admin have their own, which
 `AllowPrivateTargets` relaxes. Validation GETs are limited (`checkLimiter`): one in flight
@@ -757,8 +880,8 @@ leaves a target to delete by id, or it gets events once the bank sends them to t
 Set a `StateFile` when adopting: without one a restart loses the old URL. Its errors have
 the bank's status and error code, never the bank's text, which may repeat a webhook's URL.
 Changes of keys and targets are refused once `Shutdown` was called, checked under the change
-lock, and `Shutdown` waits for the one that has the lock, so the state file is not written
-after it returns.
+lock (a revocation also before it holds anything), and `Shutdown` waits for the one that has
+the lock, so the state file is not written after it returns.
 
 Pull mode (`GET /relay/v1/events/next`, a feature of `relay/1` that `GET /relay/v1/info`
 names in `"features":["pull"]`) lets a program that cannot accept connections ask for its
@@ -773,16 +896,16 @@ documentation has it under "Pulling events".
   the time and the source of epochs are arguments, so all of its rules run without a
   server. `pull.go` reads the query, waits and writes the answer. Both queues and mailboxes
   hold the same `*forward`: an event is copied once.
-- **Lock order.** `Relay.gate`, then `api.mu`, then the lock of the mailboxes, which is
-  the innermost: nothing is called under it but the filter of a key's scope. A pull begins
-  with `api.mu` held for reading, from the check that the key is still there to the
-  mailbox it makes, and a key's mailbox is removed with `api.mu` held for writing, so no
-  mailbox outlives its key. While a pull waits it holds no lock, only its key's turn (a
-  flag of the mailbox: a second pull is `409`).
+- **Lock order.** `Relay.gate`, then `api.mu`, then the lock of a target or of the
+  mailboxes, which are the innermost: nothing is called under the second but the filter of
+  a key's scope. A pull begins with `api.mu` held for reading, from the check that the key
+  is still there to the mailbox it makes, and a key's mailbox is removed with `api.mu` held
+  for writing, so no mailbox outlives its key. While a pull waits it holds no lock, only
+  its key's turn (a flag of the mailbox: a second pull is `409`).
 - **How an event gets there.** `Forward` goes on when a target or a mailbox wants the
   event, and the account rule, the hop limit and the record of relayed events then apply
-  to both. `enqueueAll` puts it in the mailboxes under the same hold of `gate` as the
-  queues of the targets, so an event is either taken before `Shutdown` or refused with 503.
+  to both. `enqueueAll` puts it in the mailboxes under the same hold of `gate` and `api.mu`
+  as the queues of the targets, so an event is either taken before `Shutdown` or refused with 503.
   Which mailboxes want it (the key is held, has not expired, and its scope lets the event
   through) is asked again there, because the wait for client-info or the record may have
   taken seconds. A push signals the mailbox's channel, which has room for one signal, so
@@ -853,8 +976,8 @@ The SDK starts goroutines in three packages, at six `go` statements.
 - In `webhook/relay`, `Relay.enqueue` starts one `run` worker per active target. It
   schedules deliveries and waits for retries, up to 600 s per wait. It exits on
   cancellation or when no attempts are in flight and the queue is empty or holds
-  only retries due after the shutdown deadline. A target with nothing queued or in
-  flight has no goroutines, so an idle relay has none of its own; the next delivery
+  only retries due after the shutdown deadline; a nonempty queue held during a save
+  otherwise keeps it alive. A target with nothing queued or in flight has no goroutines, so an idle relay has none of its own; the next delivery
   starts a worker again. Idle keep-alive connections of its HTTP client have
   `net/http` goroutines of their own until `Shutdown` closes them.
 - `Relay.run` starts an `attempt` for each due delivery, up to four in flight per
@@ -870,42 +993,46 @@ The SDK starts goroutines in three packages, at six `go` statements.
   serves its request, at most 25 s. `Relay.Shutdown` ends the wait but does not wait for
   the answer to be written; `http.Server.Shutdown` does.
 
-Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
-relay work. The relay sets its stop flag under a lock that `Forward` holds for
-reading from its stop check through its last enqueue; a full queue is reported to
-`OnError` after that lock is released, so `Shutdown` does not wait for the callback.
-A delivery is either queued before draining starts or refused with 503. If the
-shutdown context ends first, the relay cancels in-flight attempts and still waits
-for the workers and attempts to exit. It closes idle HTTP connections and counts
-unsent jobs as dropped. When `Shutdown` returns, no goroutine of the relay is left
-(nor an idle connection of its HTTP client). The one exception is a concurrent
-call: a second `Shutdown` whose own context ends while it waits for the first
-returns at once with that error.
+Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for relay
+work. Give each a context with a timeout, and a container a grace period longer than the
+sum of the two. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
+relay sets its stop flag under a lock that `Forward` holds for reading from its stop
+check through its last enqueue; a full queue is reported to `OnError` after that lock is
+released, so `Shutdown` does not wait for the callback. A delivery is either queued
+before draining starts or refused with 503. If the shutdown context ends first, the
+relay cancels in-flight attempts and still waits for the workers and attempts to exit.
+It closes idle HTTP connections and counts unsent jobs as dropped. When `Shutdown`
+returns, no goroutine of the relay is left (nor an idle connection of its HTTP client).
+The one exception is a concurrent call: a second `Shutdown` whose own context ends while
+it waits for the first returns at once with that error.
 
-`OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, a retry
-that overflows the full queue, or, when it saves the target's health or removes a failing
-target, what that change has to report: a state file directory that could not be synced,
-the mailbox events of a key that is gone), `Forward` (a full queue, events a mailbox
-dropped, client-info that could not be read, a failed `Record.Add`), the goroutine serving
-a request to `APIHandler` (a failed key change or account-token check, events a mailbox
-dropped), the caller of `IssueKey`, `UpdateKey`, `RevokeKey` or `AdoptExisting` (a state
-file directory that could not be synced, the mailbox events of a key that is gone), the
-caller of `New` (a stored target the options no longer allow; the Relay is not returned
-yet), or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but a
-callback that blocks inside an `attempt` keeps that goroutine alive, so `Shutdown` keeps
+`OnError` runs on the goroutine that met the problem: the worker of a target (the queues and
+mailbox events of its expired key), an `attempt` (a dropped job, a retry that overflows the
+full queue, or, when it saves the target's health or removes a failing target, what that
+change has to report: a state file directory that could not be synced, the queue of a removed
+target, the queues and mailbox events of a key that is gone), `Forward` (a full
+queue, events a mailbox dropped, client-info that could not be read, a failed `Record.Add`),
+the goroutine serving a request to `APIHandler` (a failed key change or account-token check,
+events a mailbox dropped, the queue of a removed or paused target), the caller of `IssueKey`,
+`UpdateKey`, `RevokeKey` or `AdoptExisting` (a state file directory that could not be synced,
+the queues and mailbox events of a key that is gone, the queue of a removed or paused
+target), the
+caller of `New` (a stored target the options no longer allow; the Relay is not returned yet),
+or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but a callback
+that blocks inside a worker or an `attempt` keeps that goroutine alive, so `Shutdown` keeps
 waiting for it even after its context has ended; a callback there that itself waits for
 `Shutdown` may never return. `Shutdown` makes its own reports while it holds the semaphore
 that a second call waits for: a callback that blocks there holds it up, and one that calls
-`Shutdown` again without a deadline never returns. A callback that runs in `Forward`, in a
-request to `APIHandler` or in one of those methods does not hold up `Shutdown`, and may
-still run after it has returned. Reports about the owner's client-info and about an
-account-token check are collected and made after the lock of the owner's list and the
-per-token check lock are released, so a callback that is slow, or that uses the relay
-itself, does not hold up other events or checks. The per-event record lock is the
-exception, by design: a full queue and a failed `Record.Add` are reported under it, and
-only a repeat of the same event waits for it (a `webhook.Handler` also holds a repeat
-until `Forward` returns, unless its `NoDedup` is set). That wait ends with the context of
-the delivery, and the handler answers it 503.
+`Shutdown` again without a deadline never returns. A callback that runs
+in `Forward`, in a request to `APIHandler` or in one of those methods does not hold up
+`Shutdown`, and may still run after it has returned. Reports about the owner's client-info
+and about an account-token check are collected and made after the lock of the owner's list
+and the per-token check lock are released, so a callback that is slow, or that uses the
+relay itself, does not hold up other events or checks. The per-event record lock is the
+exception, by design: a full queue and a failed `Record.Add` are reported under it, a target's
+late `Match` runs under it, and only a repeat of the same event waits for it (a
+`webhook.Handler` also holds a repeat until `Forward` returns, unless its `NoDedup` is set).
+That wait ends with the context of the delivery, and the handler answers it 503.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`

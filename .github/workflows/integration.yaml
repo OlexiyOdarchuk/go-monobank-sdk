@@ -34,7 +34,6 @@ jobs:
           MONO_T2P_EXTERNAL_PAYMENT_ID: ${{ secrets.MONO_T2P_EXTERNAL_PAYMENT_ID }}
           CHAST_STORE_ID: ${{ secrets.CHAST_STORE_ID }}
           CHAST_SECRET: ${{ secrets.CHAST_SECRET }}
-          MONO_QR_ID: ${{ secrets.MONO_QR_ID }}
         run: |
           go test -tags=integration -race -timeout=5m -run Integration \
             ./acquiring/... ./installment/... ./business/... ./openbanking/...

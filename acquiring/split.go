@@ -55,6 +55,9 @@ type SplitReceiverDetails struct {
 // splitting (submerchants). Only available to merchants whose
 // split scheme has been configured. A client in [ModeTest] refuses the
 // call; see [ErrTestMode].
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
 	if err := c.guardSplit("SplitReceivers"); err != nil {
 		return nil, err
@@ -77,12 +80,14 @@ func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
 // [ErrTestMode].
 //
 // https://monobank.ua/api-docs/acquiring/methods/split/get--api--merchant--split-receiver--get-by-id
+//
+// An empty or blank splitReceiverID returns [ErrEmptyID] before the request.
 func (c *Client) SplitReceiverByID(ctx context.Context, splitReceiverID string) (*SplitReceiverDetails, error) {
 	if err := c.guardSplit("SplitReceiverByID"); err != nil {
 		return nil, err
 	}
-	if splitReceiverID == "" {
-		return nil, ErrEmptyID
+	if blankID(splitReceiverID) {
+		return nil, emptyID("splitReceiverID")
 	}
 	q := url.Values{}
 	q.Set("splitReceiverId", splitReceiverID)

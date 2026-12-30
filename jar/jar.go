@@ -81,6 +81,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -112,7 +113,7 @@ var ErrNotFound = errors.New("jar: not found")
 // calling again.
 var ErrRateLimited = errors.New("jar: rate limited")
 
-// ErrEmptyJarID indicates that an empty longJarID was passed to
+// ErrEmptyJarID indicates that an empty or blank longJarID was passed to
 // [Client.ByLongID].
 var ErrEmptyJarID = errors.New("jar: empty longJarID")
 
@@ -121,8 +122,9 @@ var ErrEmptyJarID = errors.New("jar: empty longJarID")
 var ErrEmptyClientID = errors.New("jar: empty clientID")
 
 // ErrInvalidUserAgent is returned by [New] when the application part given
-// to [WithUserAgentPrefix] is empty or only whitespace, or has a line break
-// or a control character. The error text does not repeat the value.
+// to [WithUserAgentPrefix] is empty or only spaces and tabs, or has a
+// character other than a space and visible ASCII. The error text does not
+// repeat the value.
 var ErrInvalidUserAgent = errors.New("jar: invalid User-Agent")
 
 // ErrInsecureBaseURL indicates [WithAPIBaseURL] / [WithSendBaseURL]
@@ -393,8 +395,12 @@ func WithInsecureBaseURL(allow bool) Option {
 //
 // Give the application's name and version. The bank sees and may keep the
 // value, so it must not hold a token, another secret or personal data.
-// [New] refuses a part that is empty or only whitespace, or has a line
-// break or a control character, with [ErrInvalidUserAgent].
+//
+// Spaces and tabs around the part are dropped. What is left has to be
+// visible ASCII, spaces inside allowed: [New] refuses an empty part and one
+// with any other character, a letter outside ASCII, a tab or a line break
+// included, with [ErrInvalidUserAgent]. Parentheses make a comment in this
+// header; that they are balanced is not checked and is yours to see to.
 //
 // To replace the header, set it in the Transport of the client given to
 // [WithHTTPClient]: it has the last word.
@@ -469,7 +475,8 @@ func isInsecureBaseURL(u string) bool {
 
 // ByLongID returns the current info for a jar by its long (longJarId
 // / extJarId) identifier. You can find this ID in the jar widget URL
-// or obtain it from [Client.ByShortID].
+// or obtain it from [Client.ByShortID]. An empty or blank ID returns
+// [ErrEmptyJarID] without sending a request.
 //
 // A 429 or a 5xx answer is retried by default, up to 3 attempts in total
 // (see [WithRetry] for the numbers, and to turn that off). What comes back
@@ -486,7 +493,7 @@ func isInsecureBaseURL(u string) bool {
 // empty ErrCode and the error is neither [ErrRateLimited] nor
 // [ErrNotFound]. A null or empty errCode is no code.
 func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) {
-	if longJarID == "" {
+	if pathid.Invalid(longJarID) {
 		return nil, ErrEmptyJarID
 	}
 	var info *Info

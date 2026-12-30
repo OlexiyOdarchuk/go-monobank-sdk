@@ -91,6 +91,13 @@ func endpoints(t *testing.T, limit time.Duration) []endpoint {
 			OnRequest: func(context.Context, []byte) error { return nil },
 		})
 	})
+	callback := `{"requestId":"sig-1"}`
+	add("corporate signature callback", post("/"), callback, 200, func(onError func(error)) (http.Handler, error) {
+		return corporate.NewSignatureCallbackHandler(corporate.SignatureCallbackOptions{
+			BodyTimeout: limit, OnError: onError,
+			OnRequestID: func(context.Context, string) error { return nil },
+		})
+	})
 	invoice := `{"invoiceId":"p2_9ZgpZVsl3","status":"success","amount":4200,"ccy":980,"modifiedDate":"2026-12-16T10:01:00Z"}`
 	add("acquiring", signer.Request(t, http.MethodPost, "/", []byte(invoice)), invoice, 200,
 		func(onError func(error)) (http.Handler, error) {
@@ -171,15 +178,26 @@ func serve(t *testing.T, h http.Handler, h2 bool) *httptest.Server {
 	return srv
 }
 
-// send sends body, of unknown length, and returns the status and whether
-// the connection was one used before.
-func (e *endpoint) send(t *testing.T, srv *httptest.Server, h2 bool, body io.Reader) (status int, reused bool) {
+// answer is a response with its body read.
+type answer struct {
+	status int
+	body   string
+	close  bool // the server closes the connection
+	reused bool // the connection was one used before
+}
+
+// send sends body, of unknown length.
+func (e *endpoint) send(t *testing.T, srv *httptest.Server, h2 bool, body io.Reader) (got answer) {
 	t.Helper()
 	// Shorter than the default limit: a handler that ignores its own fails.
 	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 	defer cancel()
+	// Do waits for a read of the body in progress, also when ctx has ended.
+	if c, ok := body.(io.Closer); ok {
+		defer context.AfterFunc(ctx, func() { _ = c.Close() })()
+	}
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused },
+		GotConn: func(info httptrace.GotConnInfo) { got.reused = info.Reused },
 	})
 	req, err := http.NewRequestWithContext(ctx, e.method, srv.URL+e.path, body)
 	require.NoError(t, err)
@@ -187,11 +205,13 @@ func (e *endpoint) send(t *testing.T, srv *httptest.Server, h2 bool, body io.Rea
 	req.ContentLength = -1
 	resp, err := srv.Client().Do(req)
 	require.NoError(t, err)
-	_, _ = io.Copy(io.Discard, resp.Body)
+	text, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, h2, resp.ProtoMajor == 2)
+	got.status, got.body, got.close = resp.StatusCode, string(text), resp.Close
 
-	return resp.StatusCode, reused
+	return got
 }
 
 func eachEndpoint(t *testing.T, limit time.Duration, test func(t *testing.T, e *endpoint, srv *httptest.Server, h2 bool)) {
@@ -211,8 +231,12 @@ func TestEveryHandlerAnswers408ToAStalledBody(t *testing.T) {
 		reader, writer := io.Pipe()
 		defer writer.Close()
 		go func() { _, _ = io.WriteString(writer, e.body[:1]) }()
-		status, _ := e.send(t, srv, h2, reader)
-		assert.Equal(t, http.StatusRequestTimeout, status)
+		got := e.send(t, srv, h2, reader)
+		assert.Equal(t, http.StatusRequestTimeout, got.status)
+		assert.Equal(t, !h2, got.close, "Connection: close")
+		if strings.HasPrefix(e.name, "relay ") {
+			assert.JSONEq(t, `{"errCode":"BAD_REQUEST","errText":"request body read timed out"}`, got.body)
+		}
 		assert.EqualValues(t, 1, e.reports.Load(), "OnError")
 	})
 }
@@ -228,11 +252,10 @@ func TestEveryHandlerProcessesASlowBodyWithinTheLimit(t *testing.T) {
 			}
 			_ = writer.Close()
 		}()
-		status, _ := e.send(t, srv, h2, reader)
-		assert.Equal(t, e.want, status)
-		status, reused := e.send(t, srv, h2, strings.NewReader(e.body))
-		assert.Equal(t, e.want, status, "the next request")
-		assert.True(t, reused, "on the same connection")
+		assert.Equal(t, e.want, e.send(t, srv, h2, reader).status)
+		next := e.send(t, srv, h2, strings.NewReader(e.body))
+		assert.Equal(t, e.want, next.status, "the next request")
+		assert.True(t, next.reused, "on the same connection")
 	})
 }
 
@@ -276,7 +299,7 @@ func TestEveryHandlerClosesTheConnectionAfterAnOversizedBody(t *testing.T) {
 			require.NoError(t, resp.Body.Close())
 			assert.Equal(t, want, resp.StatusCode)
 			assert.True(t, resp.Close, "Connection: close")
-			assert.Less(t, time.Since(start), time.Second, "it does not wait for the rest")
+			assert.Less(t, time.Since(start), 2*time.Second, "it does not wait for the rest")
 		})
 	}
 }

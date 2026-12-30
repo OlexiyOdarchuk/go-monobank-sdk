@@ -110,9 +110,10 @@ type TokenHandlerOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
-	// too: only the latter bounds the body behind a ResponseWriter that has
-	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
 	BodyTimeout time.Duration
 
 	// OnError is optional. It receives the reason of every refusal, except
@@ -129,6 +130,7 @@ type TokenHandlerOptions struct {
 func (o TokenHandlerOptions) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("credentials", len(o.Credentials)),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
 		slog.Bool("onErrorSet", o.OnError != nil),
 	)
 }
@@ -170,9 +172,33 @@ func (o TokenHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f, v
 //
 // # Replacing the secret
 //
-// List the new pair beside the old one in every instance, call SaveWebhook
-// with the new pair, and remove the old pair 12 minutes later or more. Until
-// then tokens issued for it can still arrive.
+// Keeping the old pair does not extend a token that was already issued: it
+// is refused after at most 12 minutes, and a repeat answered 401 does not
+// come again. The old pair stays because the bank may still ask for a token
+// with it. So:
+//
+//  1. Add the new pair to Credentials beside the old one in every instance.
+//     If the signing secret changes too, add the new one to
+//     [WebhookHandlerOptions.SigningSecrets] beside the old one.
+//  2. Wait until no delivery waits for a repeat: for 30 minutes after that
+//     rollout no instance was down, and every delivery was answered within
+//     15 s and not with a 3xx, 408, 429 or 5xx. Then call
+//     [Client.SaveWebhook] with the new values. If the signing secret stays,
+//     pass the current one.
+//  3. If SaveWebhook returned an error, keep the old values and call it
+//     again: the old settings may still be in force. After it succeeds, wait
+//     at least 30 minutes more, then remove the old pair and the old signing
+//     secret from every instance.
+//  4. Compare the statement ([Client.Statement]) with the payments received
+//     since before the change: an event the bank gave up on is only there.
+//
+// The 30 minutes are a margin, not a number from the bank: five attempts
+// (bank support, 2026-12-24) 4 to 5 minutes apart take 16 to 20 minutes, and
+// the specification guarantees neither number. The docs do not say whether a
+// repeat carries a new token, so step 2 matters. For a leaked secret do not
+// wait in either step: call SaveWebhook as soon as every instance has the new
+// values, remove the old ones as soon as it succeeds, and rely on the
+// statement.
 //
 // # Answers
 //

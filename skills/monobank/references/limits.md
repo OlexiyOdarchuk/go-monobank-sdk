@@ -4,9 +4,12 @@ Personal client info and statement each allow one request per 60 seconds.
 monobank support (December 2026) said statements count per token, not per account,
 so share one limiter across accounts.
 Range helpers pace requests within one invocation. Coordinate concurrent jobs separately
-with `monobank.WithRateLimiter` and `monobank.NewLimiter`. If using
-`monobank.NewKeyedLimiter`, choose keys with `monobank.WithLimiterKey` and call
-`monobank.KeyedLimiter.Stop` when finished.
+with `monobank.WithRateLimiter` and `monobank.NewLimiter`. With
+`monobank.NewKeyedLimiter`, the personal client uses one bucket for all statements
+of a client and one per payment route; client info and the other calls share the
+empty key. A key set with `monobank.WithLimiterKey` wins over the route default,
+so one keyed limiter used for several tokens needs an explicit key per token.
+Call `monobank.KeyedLimiter.Stop` when finished.
 
 Use errors.As to recover the shared API error. Check RetryAfter when present.
 The jar and installment packages have their own API errors.

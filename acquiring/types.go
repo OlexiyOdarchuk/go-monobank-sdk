@@ -485,7 +485,12 @@ func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 // CancelRequest is the body of POST /api/merchant/invoice/cancel.
 type CancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	ExtRef    string `json:"extRef,omitempty"`
+	// ExtRef identifies one refund in your records. Reuse it on retries;
+	// never derive it from the list length or generate a new value per
+	// attempt. CancelList of [InvoiceStatusResponse] shows it, that of a
+	// statement row does not. When to retry: see "Unknown outcomes" in
+	// the package documentation.
+	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units, for a partial
 	// refund. Zero is left off the wire, and the bank then refunds the
 	// whole payment; a negative value is rejected with
@@ -506,8 +511,11 @@ type CancelResponse struct {
 // to POST /api/merchant/invoice/cancel.
 type PartialCancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	// ExtRef is optional on the wire; set a unique one on every refund
-	// to find it in the CancelList of [Client.InvoiceStatus].
+	// ExtRef identifies one refund in your records. Reuse it on retries;
+	// never derive it from the list length or generate a new value per
+	// attempt. CancelList of [InvoiceStatusResponse] shows it, that of a
+	// statement row does not. When to retry: see "Unknown outcomes" in
+	// the package documentation.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units. Required: zero or
 	// a negative value is rejected with [ErrInvalidAmount] before
@@ -663,9 +671,17 @@ type PaymentDirectRequest struct {
 	InitiationKind InitiationKind `json:"initiationKind,omitempty"`
 }
 
-// PaymentDirectResponse is the response to /payment-direct.
+// PaymentDirectResponse is the response to /payment-direct and, as
+// [WalletPaymentResponse], to /wallet/payment.
+//
+// Check Status first: [StatusSuccess] and [StatusFailure] are final. Send
+// the buyer to TDSUrl only when Status is [StatusProcessing] and TDSUrl is
+// not empty. Otherwise, while Status is not final, follow the InvoiceID
+// with [Client.PollInvoice].
 type PaymentDirectResponse struct {
-	InvoiceID     string           `json:"invoiceId"`
+	InvoiceID string `json:"invoiceId"`
+	// TDSUrl is the address of the 3-D Secure check. The docs do not say
+	// whether it can come with a final Status.
 	TDSUrl        string           `json:"tdsUrl,omitempty"`
 	Status        ProcessingStatus `json:"status"`
 	FailureReason string           `json:"failureReason,omitempty"`
@@ -749,6 +765,7 @@ type SyncMerchantPaymInfo struct {
 }
 
 // SyncPaymentRequest is the body of POST /api/merchant/invoice/sync-payment.
+// The spec gives it no webHookUrl; see [Client.SyncPayment].
 type SyncPaymentRequest struct {
 	Amount           int64                 `json:"amount"`
 	Currency         currency.Code         `json:"ccy"`
@@ -779,7 +796,10 @@ const (
 
 // StatementInvoice is one row in /api/merchant/statement.
 type StatementInvoice struct {
-	InvoiceID     string           `json:"invoiceId"`
+	InvoiceID string `json:"invoiceId"`
+	// Status is hold, processing, success or failure. Only
+	// [StatusSuccess] means that the invoice was paid. No status shows
+	// a refund: check CancelList too.
 	Status        ProcessingStatus `json:"status"`
 	MaskedPan     string           `json:"maskedPan"`
 	Date          string           `json:"date"`

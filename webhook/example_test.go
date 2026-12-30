@@ -2,10 +2,14 @@ package webhook_test
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"regexp"
+	"syscall"
+	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -43,8 +47,28 @@ func ExampleNewHandler() {
 		log.Fatal(err)
 	}
 
-	http.Handle("/webhook/"+secret, h)
-	log.Fatal(http.ListenAndServe(":8080", nil))
+	mux := http.NewServeMux()
+	mux.Handle("/webhook/"+secret, h)
+	srv := &http.Server{Addr: ":8080", Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	}()
+	<-stopping.Done()
+	stop() // a second signal ends the process at once
+
+	// Shutdown waits for OnEvent: give it more than the default EventTimeout
+	// of 30 s, and the container a grace period longer than that. The defaults
+	// are too short: Docker gives 10 s (docker stop --timeout,
+	// stop_grace_period), Kubernetes 30 s (terminationGracePeriodSeconds).
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Print(err)
+	}
 }
 
 func ExampleVerify() {

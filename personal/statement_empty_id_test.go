@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathidtest"
 )
 
 // #401: an empty account id is refused before any request is made, by
@@ -31,24 +32,26 @@ func TestStatement_emptyAccountIDRefused(t *testing.T) {
 		"open end":    {},
 	} {
 		t.Run(name, func(t *testing.T) {
-			out, err := c.Transactions(ctx, "", from, to)
-			require.ErrorIs(t, err, ErrEmptyID)
-			assert.EqualError(t, err, "personal: empty identifier: accountID")
-			assert.Nil(t, out)
+			for _, id := range pathidtest.Refused() {
+				out, err := c.Transactions(ctx, id, from, to)
+				require.ErrorIs(t, err, ErrEmptyID)
+				assert.EqualError(t, err, "personal: empty identifier: accountID")
+				assert.Nil(t, out)
 
-			out, err = c.TransactionsRange(ctx, "", from, to)
-			require.ErrorIs(t, err, ErrEmptyID)
-			assert.EqualError(t, err, "personal: empty identifier: accountID")
-			assert.Nil(t, out)
+				out, err = c.TransactionsRange(ctx, id, from, to)
+				require.ErrorIs(t, err, ErrEmptyID)
+				assert.EqualError(t, err, "personal: empty identifier: accountID")
+				assert.Nil(t, out)
 
-			var got []error
-			for tx, err := range c.TransactionsRangeIter(ctx, "", from, to) {
-				assert.Zero(t, tx)
-				got = append(got, err)
+				var got []error
+				for tx, err := range c.TransactionsRangeIter(ctx, id, from, to) {
+					assert.Zero(t, tx)
+					got = append(got, err)
+				}
+				require.Len(t, got, 1, "one error, then the sequence ends")
+				assert.ErrorIs(t, got[0], ErrEmptyID)
+				assert.EqualError(t, got[0], "personal: empty identifier: accountID")
 			}
-			require.Len(t, got, 1, "one error, then the sequence ends")
-			assert.ErrorIs(t, got[0], ErrEmptyID)
-			assert.EqualError(t, got[0], "personal: empty identifier: accountID")
 		})
 	}
 	assert.Zero(t, requests.Load(), "an empty account id must not be sent")
@@ -63,37 +66,35 @@ func TestStatement_emptyAccountIDBeforeRange(t *testing.T) {
 	from := time.Unix(1_700_000_000, 0)
 	to := from.Add(-time.Second)
 
-	_, err := c.TransactionsRange(context.Background(), "", from, to)
-	require.ErrorIs(t, err, ErrEmptyID)
-	assert.NotErrorIs(t, err, bank.ErrInvalidTimeRange)
-
-	for _, err := range c.TransactionsRangeIter(context.Background(), "", from, to) {
+	for _, id := range []string{"", " "} {
+		_, err := c.TransactionsRange(context.Background(), id, from, to)
 		require.ErrorIs(t, err, ErrEmptyID)
 		assert.NotErrorIs(t, err, bank.ErrInvalidTimeRange)
+
+		for _, err := range c.TransactionsRangeIter(context.Background(), id, from, to) {
+			require.ErrorIs(t, err, ErrEmptyID)
+			assert.NotErrorIs(t, err, bank.ErrInvalidTimeRange)
+		}
 	}
 
-	_, err = c.TransactionsRange(context.Background(), "a", from, to)
+	_, err := c.TransactionsRange(context.Background(), "a", from, to)
 	require.ErrorIs(t, err, bank.ErrInvalidTimeRange)
 }
 
-// A non-empty id goes out as before, the default account "0" included.
+// An accepted id goes out as before, the default account "0" included.
 func TestStatement_nonEmptyAccountIDSent(t *testing.T) {
-	for id, wantPath := range map[string]string{
-		"0":     "/personal/statement/0/1700000000/1700003600",
-		"acc-1": "/personal/statement/acc-1/1700000000/1700003600",
-	} {
+	for id, segment := range pathidtest.Accepted() {
+		wantPath := "/personal/statement/" + segment + "/1700000000/1700003600"
 		var requests atomic.Int32
-		var seen string
 		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 			requests.Add(1)
-			seen = r.URL.EscapedPath()
+			assert.Equal(t, wantPath, r.RequestURI)
 			_, _ = w.Write([]byte(`[]`))
 		})
 		from := time.Unix(1_700_000_000, 0)
 
 		_, err := c.Transactions(context.Background(), id, from, from.Add(time.Hour))
 		require.NoError(t, err, id)
-		assert.Equal(t, wantPath, seen)
 
 		_, err = c.TransactionsRange(context.Background(), id, from, from.Add(time.Hour))
 		require.NoError(t, err, id)

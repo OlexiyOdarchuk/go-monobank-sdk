@@ -86,9 +86,10 @@ type Options struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
-	// too: only the latter bounds the body behind a ResponseWriter that has
-	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
 	BodyTimeout time.Duration
 
 	// Accounts, when non-nil, limits OnEvent to events on these accounts
@@ -148,10 +149,13 @@ type Options struct {
 	//
 	// The handler answers after OnEvent returns. http.Server.Shutdown
 	// waits for it, so give Shutdown's context more than EventTimeout to
-	// let deliveries finish; a server WriteTimeout or the bank hanging up
-	// only means the answer does not arrive. A delivery still waiting
-	// for a concurrent duplicate (see Dedup) waits on its own request and
-	// gets 503 when that ends.
+	// let deliveries finish, and a container a grace period longer than
+	// that. The defaults are too short: Docker gives 10 s (docker stop
+	// --timeout, stop_grace_period), Kubernetes 30 s
+	// (terminationGracePeriodSeconds). A server WriteTimeout or the bank
+	// hanging up only means the answer does not arrive. A delivery still
+	// waiting for a concurrent duplicate (see Dedup) waits on its own
+	// request and gets 503 when that ends.
 	EventTimeout time.Duration
 
 	// OnUnknownType is optional. It is invoked for payloads that

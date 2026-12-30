@@ -55,7 +55,8 @@ const (
 	pullEmpty
 	// pullAhead is a cursor above the last number the mailbox gave out.
 	pullAhead
-	// pullGone is a mailbox that was removed since the pull began.
+	// pullGone is a mailbox that was removed since the pull began, or a key
+	// whose revocation began before the pull looked.
 	pullGone
 	// pullStopped is a relay that is shutting down.
 	pullStopped
@@ -156,6 +157,16 @@ func (m *mailboxes) keys() []string {
 	return slices.Sorted(maps.Keys(m.boxes))
 }
 
+// resume wakes an existing pull after a failed revocation, even if it
+// already consumed the notification for the new event.
+func (m *mailboxes) resume(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if b := m.boxes[id]; b != nil {
+		b.signal()
+	}
+}
+
 // add puts f in b under the next number. m.mu is held.
 func (m *mailboxes) add(b *mailbox, f *forward) {
 	b.last++
@@ -230,11 +241,12 @@ func (m *mailboxes) largest() string {
 }
 
 // push puts f in the mailboxes of those of keys that have one and wakes
-// their pulls. It returns what was dropped, for the caller to report.
-func (m *mailboxes) push(keys []string, f *forward, now time.Time) []mailLoss {
+// their pulls. It reports whether there was one, and returns what was
+// dropped, for the caller to report.
+func (m *mailboxes) push(keys []string, f *forward, now time.Time) (taken bool, lost []mailLoss) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	lost := m.tidy(now)
+	lost = m.tidy(now)
 	full, capped := make(map[string]int), make(map[string]int)
 	for _, key := range keys {
 		b := m.boxes[key]
@@ -242,6 +254,7 @@ func (m *mailboxes) push(keys []string, f *forward, now time.Time) []mailLoss {
 			continue
 		}
 		m.add(b, f)
+		taken = true
 		if len(b.events) > m.maxEvents {
 			m.dropOldest(b)
 			full[key]++
@@ -256,7 +269,7 @@ func (m *mailboxes) push(keys []string, f *forward, now time.Time) []mailLoss {
 		capped[key]++
 	}
 
-	return append(append(lost, losses(full, whyFull)...), losses(capped, whyBytes)...)
+	return taken, append(append(lost, losses(full, whyFull)...), losses(capped, whyBytes)...)
 }
 
 // errPullBusy and errMailStopped are why a pull does not begin.
@@ -272,6 +285,9 @@ type pullTurn struct {
 	// box is the mailbox the pull began on: one made for the key after its
 	// removal is not this pull's.
 	box *mailbox
+	// empty is the cursor of the last look that found nothing, zero before
+	// one. Every event since then is above it, also one dropped meanwhile.
+	empty cursor
 }
 
 // begin starts a pull of key, making its mailbox if it has none;
@@ -314,20 +330,8 @@ func (p *pullTurn) step(after cursor, now time.Time, passes func(*forward) bool)
 	m, b := p.m, p.box
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.stopped {
-		return pulled{kind: pullStopped}, nil
-	}
-	if m.boxes[p.key] != b {
-		return pulled{kind: pullGone}, nil
-	}
-	b.lastPull = now
-	if after.epoch == b.epoch {
-		if after.seq > b.last {
-			return pulled{kind: pullAhead}, nil
-		}
-		for len(b.events) > 0 && b.events[0].seq <= after.seq {
-			m.dropOldest(b)
-		}
+	if ended := p.acknowledge(after, now); ended != 0 {
+		return pulled{kind: ended}, nil
 	}
 	skipped := 0
 	for len(b.events) > 0 && !passes(b.events[0].fwd) {
@@ -336,11 +340,54 @@ func (p *pullTurn) step(after cursor, now time.Time, passes func(*forward) bool)
 	}
 	lost := losses(map[string]int{p.key: skipped}, whyScope)
 	if len(b.events) == 0 {
-		return pulled{kind: pullEmpty, cursor: cursor{epoch: b.epoch, seq: b.last}}, lost
+		p.empty = cursor{epoch: b.epoch, seq: b.last}
+
+		return pulled{kind: pullEmpty, cursor: p.empty}, lost
 	}
 	e := b.events[0]
 
 	return pulled{kind: pullEvent, cursor: cursor{epoch: b.epoch, seq: e.seq}, fwd: e.fwd}, lost
+}
+
+// withhold is step while the events are held back: it finds none. The
+// cursor of the result is that of the last look before, so a later pull
+// with it gets the events that came since, and sees a gap in the numbers
+// if some of them were dropped. A pull that has not looked yet ends, as a
+// new one does.
+func (p *pullTurn) withhold(now time.Time) pulled {
+	p.m.mu.Lock()
+	defer p.m.mu.Unlock()
+	if ended := p.acknowledge(cursor{}, now); ended != 0 {
+		return pulled{kind: ended}
+	}
+	if p.empty == (cursor{}) {
+		return pulled{kind: pullGone}
+	}
+
+	return pulled{kind: pullEmpty, cursor: p.empty}
+}
+
+// acknowledge drops the events up to after. It returns why the pull ends
+// without looking for the next one, or 0. m.mu is held.
+func (p *pullTurn) acknowledge(after cursor, now time.Time) pullKind {
+	m, b := p.m, p.box
+	if m.stopped {
+		return pullStopped
+	}
+	if m.boxes[p.key] != b {
+		return pullGone
+	}
+	b.lastPull = now
+	if after.epoch == b.epoch {
+		if after.seq > b.last {
+			return pullAhead
+		}
+		for len(b.events) > 0 && b.events[0].seq <= after.seq {
+			m.dropOldest(b)
+		}
+	}
+
+	return 0
 }
 
 // forget removes the mailbox of a key that is gone, which ends its pull.

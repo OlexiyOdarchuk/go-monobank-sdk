@@ -14,10 +14,25 @@
 //	        {URL: "http://tickets:8080/hook", AllowInsecure: true},
 //	    },
 //	})
+//	if err != nil {
+//	    return err
+//	}
 //	h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
+//	if err != nil {
+//	    return err
+//	}
 //	mux.Handle("/mono/<secret>", h)
 //	// When the program stops, before http.Server.Shutdown:
-//	err = r.Shutdown(ctxWithDeadline)
+//	if err := r.Shutdown(ctxWithDeadline); err != nil {
+//	    log.Print(err)
+//	}
+//
+// Give Relay.Shutdown and http.Server.Shutdown a context with a timeout
+// each. The grace period of a container has to be longer than the sum of
+// the two. The defaults are too short: Docker gives 10 s (docker stop
+// --timeout, stop_grace_period), Kubernetes 30 s
+// (terminationGracePeriodSeconds). The example of [New] stops on SIGTERM
+// this way.
 //
 // # What a target gets
 //
@@ -141,7 +156,9 @@
 //     for monobank-rs compatibility. An event without an id, or one the
 //     SDK could not parse, is keyed by "relay|sha256:<hex of the body>".
 //     The record is kept in memory (the last 10 000), and in
-//     [Options.Record] when set.
+//     [Options.Record] when set. An event that nobody needs any more when it
+//     is to be queued, because the targets or keys changed meanwhile, is not
+//     recorded.
 //   - A handler with a relay ignores events older than
 //     [webhook.Options.MaxEventAge] (24 h unless set): answered 200, not
 //     processed, not relayed. So someone who captured a signed event
@@ -179,10 +196,19 @@
 //	    AdminSecret: relay.NewSecret(os.Getenv("RELAY_ADMIN")),
 //	    StateFile:   "/var/lib/relay/state.json",
 //	}})
+//	if err != nil {
+//	    return err
+//	}
 //	k, err := r.IssueKey(ctx, relay.KeyRequest{Name: "bot", Scope: relay.Filter{Accounts: []string{jar}}})
+//	if err != nil {
+//	    return err
+//	}
 //	// give k.Key.Reveal() to the program; the relay cannot show it again:
 //	// personal.New(key, monobank.WithBaseURL("https://api.relay.example"))
-//	go (&http.Server{Addr: ":8443", Handler: r.APIHandler()}).ListenAndServe()
+//	go func() {
+//	    err := (&http.Server{Addr: ":8443", Handler: r.APIHandler()}).ListenAndServe()
+//	    log.Print(err)
+//	}()
 //
 // X-Token holds one of three credentials, recognized in this order:
 //
@@ -300,7 +326,12 @@
 // any number.
 //
 //   - With one slot, a new URL takes the place of the old one, as at the
-//     bank. With more, it takes a free slot.
+//     bank; the old one gets the events until the change is saved, and
+//     what it still has queued then is dropped and reported. An event that
+//     comes meanwhile is queued for exactly one of the two, which does not
+//     mean delivered: one queued for the old URL and not sent before the
+//     save is dropped with its queue, not moved to the new URL. With more,
+//     it takes a free slot.
 //   - The same URL again without a filter keeps the filter it has, so a
 //     program that sets its webhook at each start does not widen it.
 //   - An empty URL empties the credential's slots.
@@ -322,18 +353,18 @@
 // json.Marshal of a Filter does not. A filter the relay does not accept is
 // 400 BAD_FILTER, one outside the key's scope 403 OUT_OF_SCOPE, and no
 // target is added; the client returns the relay's answer as a
-// *monobank.APIError with the code in its ErrorCode. To
-// the same address, SetWebHook without a filter keeps the filter the relay has,
-// so a program that sets its webhook at each start does not widen it; to
-// receive every event again, send the zero filter {} with
-// SetWebHookWithFilter.
+// *monobank.APIError with the code in its ErrorCode. To the same address,
+// SetWebHook without a filter keeps the filter the relay has, so a program
+// that sets its webhook at each start does not widen it; to receive every
+// event again, send the zero filter {} with SetWebHookWithFilter.
 //
 // A target gets the events that pass the rule of "Whose events", its
 // key's scope and its own filter. POST /relay/v1/targets with {"url",
 // "filter"} adds a target of the account or the admin that takes no slot.
 // PATCH /relay/v1/targets/<id> changes "filter" or "paused"; a paused
-// target gets nothing, and nothing is queued for it. Changes of targets
-// from [Options.Targets] last until the process ends.
+// target gets nothing, and nothing is queued for it: what it had queued is
+// dropped. Changes of targets from [Options.Targets] last until the
+// process ends.
 //
 // A URL has to be https, on port 443 or above 1024, without user info,
 // not IngressURL (however its path is spelled, with any query), and its
@@ -345,6 +376,32 @@
 // answered. A credential has one such GET in progress at most and 10 a
 // minute, and the whole relay 16 in progress; past that the answer is 429
 // RATE_LIMITED, which does not count as a failed credential.
+//
+// While the removal of a target or the revocation of a key is being saved,
+// matching events still enter the queues, under the usual limits, but no
+// new send starts; a delivery taken for a send that did not start goes back
+// to its place in the queue. Once the change is saved, alone or together
+// with another, the queues are dropped. If it cannot be saved, also because
+// Shutdown was called, the target stays, a revoked key works again, and the
+// deliveries go on. See [Relay.RevokeKey].
+//
+// The queue of a target that is removed, replaced by another URL or paused,
+// or whose key is revoked or expires, is dropped with one report to
+// [Options.OnError] if it had events: the target's id, their number and the
+// reason. For an expired key that is at the next change of a key or target,
+// or when the next delivery to the target is due. Deliveries in flight at
+// that moment are not in the number, because they may still succeed; one
+// that fails is not tried again, and is a report of its own.
+//
+// An event queued before its target's filter or its key's scope was changed
+// is asked about again when its next attempt is due. If they no longer let
+// it through it is dropped; if they were widened again by then it is sent.
+// The dropped ones are summed up for the target by reason, the filter or the
+// scope, and reported to [Options.OnError] when the target has nothing
+// queued or in flight any more, when its queue is dropped as above, or by
+// Shutdown: usually one report for a change. A target that is never idle
+// reports later, with the first attempt that ends 605 s or more after the
+// first drop; [TargetStatus.Dropped] is right at once.
 //
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and
@@ -407,9 +464,17 @@
 //   - One request per key at a time: another gets 409 PULL_IN_PROGRESS while
 //     one waits. When the client of a waiting request goes away, the next
 //     may come.
-//   - A waiting request ends with 403 FORBIDDEN at once when its key is
-//     revoked, and at the end of its wait at the latest when the key
-//     expires; with 503 SHUTTING_DOWN when Shutdown is called.
+//   - While the revocation of a key is being saved, a new request with it
+//     gets 403 FORBIDDEN at once, and so does one that has not looked for
+//     events yet. One that waited already waits on without events, and ends
+//     with 403 once the revocation is saved. If it cannot be saved, the
+//     request is answered as usual, with the events that came meanwhile. If
+//     its wait ends before the save does, the answer is 204, with a cursor
+//     that does not acknowledge those events; if some of them are dropped,
+//     the numbers after it have a gap.
+//   - A waiting request ends with 403 FORBIDDEN at the end of its wait at
+//     the latest when its key expires, and with 503 SHUTTING_DOWN when
+//     Shutdown is called.
 //   - wait is one or two digits, 0 to 25. after and wait may appear once
 //     each and not be empty; other parameters are ignored. A cursor above the
 //     last number given out is 400 BAD_REQUEST.

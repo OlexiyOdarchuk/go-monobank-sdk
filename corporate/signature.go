@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -187,7 +188,12 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 // X-Sign covers X-Time and the path; per the spec the query parameters
 // are not signed. The same applies to [Client.SignatureCancel].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1status/get
+//
+// An empty or blank requestID returns [ErrEmptyID] before the request.
 func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*SignatureStatusResponse, error) {
+	if strings.TrimSpace(requestID) == "" {
+		return nil, fmt.Errorf("%w: requestID", ErrEmptyID)
+	}
 	u := url.URL{
 		Path:     "/personal/signature/status",
 		RawQuery: url.Values{"requestId": {requestID}}.Encode(),
@@ -213,7 +219,12 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 // 5xx the request may already be canceled; [Client.SignatureStatus]
 // shows whether it is.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1cancel/delete
+//
+// An empty or blank requestID returns [ErrEmptyID] before the request.
 func (c *Client) SignatureCancel(ctx context.Context, requestID string) error {
+	if strings.TrimSpace(requestID) == "" {
+		return fmt.Errorf("%w: requestID", ErrEmptyID)
+	}
 	u := url.URL{
 		Path:     "/personal/signature/cancel",
 		RawQuery: url.Values{"requestId": {requestID}}.Encode(),

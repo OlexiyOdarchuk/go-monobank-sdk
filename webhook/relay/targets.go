@@ -250,6 +250,13 @@ var errValidateFirst = errors.New("relay: the target has to be validated first")
 // returns the registration, and what it replaced when that has the same
 // URL.
 func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Filter) (added registration, before *registration, err error) {
+	return a.addTargetThen(ctx, a.reportAll, owner, raw, slot, f)
+}
+
+// addTargetThen is addTarget that gives the warnings of the change to
+// report.
+func (a *api) addTargetThen(ctx context.Context, report func([]error), owner, raw string, slot bool, f *Filter,
+) (added registration, before *registration, err error) {
 	if aerr := a.checkURL(owner, raw); aerr != nil {
 		return registration{}, nil, aerr
 	}
@@ -276,7 +283,7 @@ func (a *api) addTarget(ctx context.Context, owner, raw string, slot bool, f *Fi
 			}
 			validated = true
 		}
-		err := a.changeTargets(ctx, func(gs []registration) ([]registration, error) {
+		err := a.changeTargetsThen(ctx, report, func(gs []registration) ([]registration, error) {
 			i, needed, aerr := a.place(gs, &g, f)
 			if aerr != nil {
 				return nil, aerr

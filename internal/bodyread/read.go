@@ -41,9 +41,9 @@ func Read(w http.ResponseWriter, r *http.Request, maxBytes int64, timeout time.D
 
 		return b, nil
 	}
-	if _, large := errors.AsType[*http.MaxBytesError](err); large && r.ProtoMajor == 1 {
-		// A wrapper hides MaxBytesReader's private signal to the
-		// server. Do not wait for more input to reuse this connection.
+	if r.ProtoMajor == 1 {
+		// Close the HTTP/1 connection after any body that was not read to
+		// the end.
 		w.Header().Set("Connection", "close")
 	}
 

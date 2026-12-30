@@ -544,7 +544,7 @@ func TestWebhookEvent_Masked(t *testing.T) {
 		Payment: WebhookPayment{
 			ID: "payment_123", ExternalReference: "external_ref_456", Description: "PRIVATE", Amount: "1500.00",
 			CurrencyCode: "UAH", ReceiptID: "PRIVATE", SalaryRegistryID: "PRIVATE", CounterEdrpou: "PRIVATE",
-			CounterIBAN: "UA21PRIVATE1111", CompanyIBAN: "UA21PRIVATE2222", CounterName: "PRIVATE", Status: OperationDone,
+			CounterIBAN: "UA21PRIVATEQZQZ", CompanyIBAN: "UA21PRIVATEXWXW", CounterName: "PRIVATE", Status: OperationDone,
 			UltimateDebit: &StatementUltimateDebit{Name: "PRIVATE", IDCode: "PRIVATE"},
 		},
 	}
@@ -552,8 +552,9 @@ func TestWebhookEvent_Masked(t *testing.T) {
 		out := whLogged(v)
 		assert.NotContains(t, out, "PRIVATE")
 		assert.NotContains(t, out, fmt.Sprintf("%x", "PRIVATE"))
-		assert.NotContains(t, out, "1111")
-		assert.NotContains(t, out, "2222")
+		// The last four of each IBAN. Letters: digits also occur in the log's own time.
+		assert.NotContains(t, out, "QZQZ")
+		assert.NotContains(t, out, "XWXW")
 		// What tells one event from another stays readable.
 		for _, shown := range []string{"payment_123", "external_ref_456", "1500.00", "UAH", "DONE",
 			"companyIban:***", "counterIban:***", "counterName:***", "ultimateDebitSet"} {

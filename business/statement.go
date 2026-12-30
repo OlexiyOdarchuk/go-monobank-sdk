@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -19,7 +20,9 @@ import (
 // [ErrInvalidRequest] before any request is made, and a limit of 0 or
 // less is left out of the request, so the API default (10) applies. A
 // window the URL cannot carry is [ErrInvalidTimeRange], and it is
-// checked first. See [StatementDirection] for the order. The API takes
+// checked first. After the limit, an empty or blank account returns
+// [ErrInvalidRequest] without sending a request. See [StatementDirection]
+// for the order. The API takes
 // both bounds in whole seconds. [Client.StatementAll] sends a larger page
 // size as [StatementMaxLimit] instead of refusing it.
 //
@@ -45,6 +48,9 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	}
 	if limit > StatementMaxLimit {
 		return nil, fmt.Errorf("%w: limit must be at most %d", ErrInvalidRequest, StatementMaxLimit)
+	}
+	if err := checkPathID("account", account); err != nil {
+		return nil, err
 	}
 
 	uri := "/ext/v1/statement/" + url.PathEscape(account) + "/" + strconv.FormatInt(from.Unix(), 10)
@@ -106,17 +112,26 @@ func (e *StatementOverflowError) Error() string {
 func (e *StatementOverflowError) Is(target error) bool { return target == ErrStatementOverflow }
 
 // ErrOperationRefRequired is returned by [Client.Operation] when both
-// id and externalReference are empty.
+// id and externalReference are empty or blank, or one of them is blank
+// without being empty.
 var ErrOperationRefRequired = errors.New("business: operation id or externalReference is required")
 
 // Operation returns a single operation by Mono's id or by your
 // externalReference; either one is enough, and an empty one is not
-// sent. Useful for confirming that your payment really landed in the
+// sent. One of whitespace only is refused with [ErrOperationRefRequired]
+// before the request. Useful for confirming that your payment really landed in the
 // statement.
 // https://corp-api.monobank.ua/docs/#operation/get-payment-from-statement
 func (c *Client) Operation(ctx context.Context, id, externalReference string) (*StatementItem, error) {
-	if id == "" && externalReference == "" {
+	idBlank := strings.TrimSpace(id) == ""
+	blankReference := strings.TrimSpace(externalReference) == ""
+	switch {
+	case idBlank && blankReference:
 		return nil, ErrOperationRefRequired
+	case idBlank && id != "":
+		return nil, fmt.Errorf("%w: id is blank", ErrOperationRefRequired)
+	case blankReference && externalReference != "":
+		return nil, fmt.Errorf("%w: externalReference is blank", ErrOperationRefRequired)
 	}
 	q := url.Values{}
 	if id != "" {

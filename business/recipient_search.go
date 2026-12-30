@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -177,11 +178,9 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // by the client's response limit ([monobank.WithMaxResponseSize], which
 // fails the call with [monobank.ErrResponseTooLarge]).
 //
-// The call only reads, but it is a POST without an Idempotency-Key, so
-// the default retry policy does not repeat it after a 5xx or 429; set
-// [monobank.WithUnsafeRetries] on the client if you want that, since
-// repeating this search is harmless. The spec documents 429, so
-// expect [monobank.ErrTooManyRequests] under load.
+// Per bank support (2026-12-24), this POST only reads and is safe
+// to repeat. The default policy retries 5xx and 429. Support gives
+// hourly limits of 5000 reads and 100 writes for corp-api.
 //
 // The bank answers 409 (REGISTRY_NOT_PROCESSED) before the registry is
 // processed. A registry that is missing, belongs to another company or
@@ -210,6 +209,7 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	readpost.Mark(req)
 	var out SalaryRegistryRecipientSearchResponse
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err

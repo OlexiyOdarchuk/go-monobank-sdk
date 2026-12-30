@@ -19,14 +19,14 @@ func TestSignatureCallbackConfirmsKnownID(t *testing.T) {
 		_, _ = w.Write([]byte(`{"requestId":"sig-1","documents":[{"name":"a.pdf","hash":"AB","status":"pending"}]}`))
 	})
 	var confirmed *SignatureStatusResponse
-	h, err := NewSignatureCallbackHandler(func(ctx context.Context, id string) error {
+	h, err := NewSignatureCallbackHandler(SignatureCallbackOptions{OnRequestID: func(ctx context.Context, id string) error {
 		if id != "sig-1" {
 			return nil
 		}
 		var err error
 		confirmed, err = client.SignatureStatus(ctx, id)
 		return err
-	})
+	}})
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
 	// The callback claims the document is signed. Only the bank's answer counts.
@@ -38,13 +38,18 @@ func TestSignatureCallbackConfirmsKnownID(t *testing.T) {
 }
 
 func TestSignatureCallbackRefusals(t *testing.T) {
-	_, err := NewSignatureCallbackHandler(nil)
+	_, err := NewSignatureCallbackHandler(SignatureCallbackOptions{})
 	require.Error(t, err)
 	calls := 0
-	h, err := NewSignatureCallbackHandler(func(_ context.Context, id string) error {
-		calls++
-		assert.Equal(t, " sig-1 ", id)
-		return errors.New("private cause")
+	cause := errors.New("private cause")
+	var reported []error
+	h, err := NewSignatureCallbackHandler(SignatureCallbackOptions{
+		OnRequestID: func(_ context.Context, id string) error {
+			calls++
+			assert.Equal(t, " sig-1 ", id)
+			return cause
+		},
+		OnError: func(err error) { reported = append(reported, err) },
 	})
 	require.NoError(t, err)
 	send := func(method, body string, status int) {
@@ -61,8 +66,14 @@ func TestSignatureCallbackRefusals(t *testing.T) {
 	for _, body := range []string{"", "{", "null", "[]", "{}", callbackBody + "{}", `{"RequestId":"a"}`, `{"requestId":" "}`, `{"requestId":2}`, `{"requestId":"a","request\u0049d":"b"}`} {
 		send("POST", body, 400)
 	}
+	require.Len(t, reported, 10, "each refused body, not the refused method")
 	send("POST", strings.Repeat(" ", DefaultBankRequestMaxBodyBytes+1), 413)
+	var tooLarge *http.MaxBytesError
+	require.Len(t, reported, 11)
+	require.ErrorAs(t, reported[10], &tooLarge)
 	require.Zero(t, calls)
 	send("POST", `{"requestId":" sig-1 ","documents":false}`, 500)
 	assert.Equal(t, 1, calls)
+	require.Len(t, reported, 12)
+	require.ErrorIs(t, reported[11], cause)
 }

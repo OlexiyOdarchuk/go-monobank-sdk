@@ -257,11 +257,14 @@ type SubscriptionPaymentsOptions struct {
 // WebHookURLs.ChargeURL/StatusURL are notified about events; see
 // [SubscriptionWebHookURLs] for how to handle them. A zero or negative
 // Amount returns [ErrInvalidAmount] and nothing is sent.
+//
+// After a lost response, a missing list entry does not rule out an
+// active subscription. Confirm the outcome before creating another.
 func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateRequest) (*SubscriptionCreateResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if err := requirePositiveAmount("a subscription", in.Amount); err != nil {
+	if err := requirePositiveAmount("SubscriptionCreateRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
@@ -287,12 +290,25 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // along with the cancellation. A zero RefundAmount stays off the wire,
 // which the docs define as no refund; a negative one returns
 // [ErrInvalidAmount] and nothing is sent.
+//
+// With RefundAmount > 0, the outcome is unknown after a lost response.
+// Do not resend automatically; check the subscription first
+// ([Client.SubscriptionStatus]). It shows whether the subscription is
+// cancelled, but has no field for the refund, so a cancelled status does
+// not prove that the refund was made. Do not refund again until the bank
+// confirms the outcome.
+//
+// An empty or blank SubscriptionID returns [ErrEmptyID] and nothing is
+// sent.
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
 	if in == nil {
 		return ErrNilRequest
 	}
+	if blankID(in.SubscriptionID) {
+		return emptyID("SubscriptionID")
+	}
 	if in.RefundAmount < 0 {
-		return fmt.Errorf("%w: a refund amount cannot be negative, got %d", ErrInvalidAmount, in.RefundAmount)
+		return fmt.Errorf("%w: SubscriptionEditRequest.RefundAmount must not be negative", ErrInvalidAmount)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -311,9 +327,11 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 // To stop a subscription that already has charges, use
 // [Client.SubscriptionEdit] with [SubscriptionCancel], optionally with
 // RefundAmount.
+//
+// An empty or blank subscriptionID returns [ErrEmptyID] before the request.
 func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) error {
-	if subscriptionID == "" {
-		return ErrEmptyID
+	if blankID(subscriptionID) {
+		return emptyID("subscriptionID")
 	}
 	body, err := json.Marshal(SubscriptionRemoveRequest{SubscriptionID: subscriptionID})
 	if err != nil {
@@ -330,9 +348,11 @@ func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) 
 // SubscriptionStatus returns the subscription's current state:
 // dates, charge counters, the bound card. Use for reconciliation
 // against your own DB.
+//
+// An empty or blank subscriptionID returns [ErrEmptyID] before the request.
 func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) (*SubscriptionStatusResponse, error) {
-	if subscriptionID == "" {
-		return nil, ErrEmptyID
+	if blankID(subscriptionID) {
+		return nil, emptyID("subscriptionID")
 	}
 	q := url.Values{}
 	q.Set("subscriptionId", subscriptionID)
@@ -386,10 +406,21 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 }
 
 // SubscriptionPayments returns a page of charges for a specific
-// subscription. opts.SubscriptionID and opts.DateFrom are required.
+// subscription. opts.SubscriptionID and opts.DateFrom are required. An
+// empty or blank SubscriptionID returns [ErrEmptyID] before the request.
+//
+// A missing charge in this list does not establish that the buyer was
+// never charged. Reconcile before initiating another payment. If the list
+// is empty, first try an earlier DateFrom, then look at Summary.TotalPaid
+// from [Client.SubscriptionStatus] before taking access away; see
+// [ClassifyChargeWithPaid].
+//
+// The docs do not state the order of the charges, and a page holds 20 by
+// default. To find the latest one, read every page with
+// [Client.SubscriptionPaymentsAll] and compare ChargedAt.
 func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, error) {
-	if opts.SubscriptionID == "" {
-		return nil, fmt.Errorf("SubscriptionPayments: SubscriptionID is required")
+	if blankID(opts.SubscriptionID) {
+		return nil, fmt.Errorf("%w: SubscriptionPayments: SubscriptionID is required", ErrEmptyID)
 	}
 	if opts.DateFrom.IsZero() {
 		return nil, fmt.Errorf("SubscriptionPayments: DateFrom is required")

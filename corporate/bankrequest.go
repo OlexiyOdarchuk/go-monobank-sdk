@@ -169,9 +169,10 @@ type BankRequestOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
-	// too: only the latter bounds the body behind a ResponseWriter that has
-	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
 	BodyTimeout time.Duration
 
 	// Accounts, when non-nil, limits the webhook events OnRequest gets to
