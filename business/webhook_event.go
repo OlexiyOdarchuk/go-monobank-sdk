@@ -228,7 +228,9 @@ func isJSONNumber(s string) bool {
 
 // LogValue implements [slog.LogValuer], hiding the names, the
 // codes and both IBANs as a whole: an event is logged on arrival, and its
-// id finds the same operation in the statement.
+// id finds the same operation in the statement. externalReference is
+// shown, as for a [StatementItem]: it is the merchant's own reference,
+// not personal data.
 func (p WebhookPayment) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("id", p.ID),
