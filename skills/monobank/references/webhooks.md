@@ -12,8 +12,9 @@ Acquiring payments and refunds with an unknown outcome:
 
 The client sends the calls that charge, refund, capture, create or close an invoice once,
 whatever the retry options. Only a retry layer of your own (a round tripper,
-`monobank.WithHTTPDoer`, a proxy) can repeat one. Then any error after sending means
-unknown, and neither a 4xx nor a `failure` entry closes an attempt: go to rule 4.
+`monobank.WithHTTPDoer`, a proxy) can repeat one. If you have such a layer, any error after
+sending means unknown, and neither a 4xx nor a `failure` entry closes an attempt: go to rule
+4.
 
 1. One open attempt. Before a new charge for an order, every earlier invoice whose ID you
    know must be closed: `failure`, `expired`, `reversed` with the whole amount returned (add

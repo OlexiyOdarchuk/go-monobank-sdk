@@ -60,9 +60,9 @@
 // The client sends the calls that charge, refund, capture, create or
 // close an invoice once, whatever the retry options. A retry layer of
 // your own (a retrying round tripper, [monobank.WithHTTPDoer], a proxy)
-// can still repeat one. Then any error after sending means unknown, and
-// neither a 4xx nor a [StatusFailure] entry closes an attempt: go to
-// rule 4.
+// can still repeat one. If you have such a layer, any error after sending
+// means unknown, and neither a 4xx nor a [StatusFailure] entry closes an
+// attempt: go to rule 4.
 //
 //  1. One open attempt. Before a new charge for an order, every earlier
 //     invoice whose ID you know must be closed: [InvoiceFailure],

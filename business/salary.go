@@ -244,6 +244,10 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 // A registryReference that is empty or only whitespace is
 // [ErrEmptyRegistryReference], with no request made. Any other is sent
 // as given.
+//
+// The client retries the call only with [monobank.WithUnsafeRetries]. The
+// spec does not say what a repeated finalize answers, so with that option
+// a 4xx may follow a finalize that worked.
 // https://corp-api.monobank.ua/docs/#operation/finalize-salary-registry-batch
 func (c *Client) FinalizeSalaryRegistry(ctx context.Context, registryReference string) error {
 	if strings.TrimSpace(registryReference) == "" {

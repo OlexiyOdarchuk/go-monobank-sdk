@@ -647,9 +647,9 @@ Payments and refunds with an unknown outcome:
 
 The client sends the calls that charge, refund, capture, create or close an
 invoice once, whatever the retry options. Only a retry layer of your own (a
-`RoundTripper`, `WithHTTPDoer`, a proxy) can repeat one. Then any error after
-sending means unknown, and neither a 4xx nor a `failure` entry closes an
-attempt: go to rule 4.
+`RoundTripper`, `WithHTTPDoer`, a proxy) can repeat one. If you have such a
+layer, any error after sending means unknown, and neither a 4xx nor a `failure`
+entry closes an attempt: go to rule 4.
 
 1. **One open attempt.** Before a new charge for an order, every earlier
    invoice whose ID you know must be closed: `failure`, `expired`, `reversed`
@@ -879,8 +879,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 - `WithUnsafeRetries(bool)` — by default POST/PATCH retries are gated on
   the `Idempotency-Key` header (a load-balancer 502 may arrive after the
   upstream already processed the request, so a blind retry would create
-  a duplicate). The option turns retries on for the other POST/PATCH calls,
-  such as webhook addresses or contacts. Calls that move money or create
+  a duplicate). The option turns retries on for the other POST/PATCH calls
+  (webhook addresses or contacts, for example), except those whose godoc says
+  they are sent once. Calls that move money or create
   something that can be paid (invoices, refunds, payments, subscriptions) are
   sent once with it too. The read-only
   `business.SearchSalaryRegistryRecipients` is the exception: it is retried
