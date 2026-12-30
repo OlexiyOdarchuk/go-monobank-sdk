@@ -55,7 +55,7 @@ func TestFormatMasksPersonalData(t *testing.T) {
 	} {
 		assertPrintedWithout(t, v, hidden...)
 	}
-	if got, want := fmt.Sprint(acc), "{id:acc-1 type: currency:"; !strings.HasPrefix(got, want) {
+	if got, want := fmt.Sprint(acc), "{id:*** type: currency:"; !strings.HasPrefix(got, want) {
 		t.Errorf("Sprint(Account) = %q, want prefix %q", got, want)
 	}
 }

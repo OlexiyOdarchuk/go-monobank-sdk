@@ -163,6 +163,7 @@ func TestAdoptionThatWasNotSentIsUndone(t *testing.T) {
 // Once the transport was called, only a 4xx says that the bank kept its
 // webhook.
 func TestAdoptionOnceTheTransportWasCalled(t *testing.T) {
+	connectionRefused := errors.New("connection refused")
 	answers := func(status int) func(*testing.T, func()) []monobank.Option {
 		return func(t *testing.T, _ func()) []monobank.Option {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -216,12 +217,10 @@ func TestAdoptionOnceTheTransportWasCalled(t *testing.T) {
 
 			return req.Context().Err()
 		}), want: context.Canceled},
-		"connection refused": {opts: func(*testing.T, func()) []monobank.Option {
-			srv := httptest.NewServer(http.NotFoundHandler())
-			srv.Close()
-
-			return []monobank.Option{monobank.WithBaseURL(srv.URL)}
-		}},
+		// A closed test server's port can already belong to another test.
+		"connection refused": {opts: transport(func(func(), *http.Request) error {
+			return &net.OpError{Op: "dial", Net: "tcp", Err: connectionRefused}
+		}), want: connectionRefused},
 		"DNS": {opts: transport(func(func(), *http.Request) error {
 			return &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "bank.example", IsNotFound: true}}
 		})},
