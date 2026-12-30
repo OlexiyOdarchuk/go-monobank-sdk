@@ -216,8 +216,8 @@ func TestTransactionsAll_errors(t *testing.T) {
 			cancel()
 		}
 		assert.Equal(t, []string{"b1", "b2"}, ids, "the page that came is given whole")
-		require.Len(t, errs, 1)
-		assert.ErrorIs(t, errs[0], context.Canceled)
+		// The context's own error: no request was tried.
+		assert.Equal(t, []error{context.Canceled}, errs)
 		assert.Equal(t, []string{""}, s.seen)
 	})
 }
