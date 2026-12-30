@@ -351,6 +351,10 @@ func TestStateFileFieldsAreRequiredAndExact(t *testing.T) {
 		{"a comma at the end", `{"version":1,"keys":[],}`, "not valid JSON"},
 		{"bytes that are not UTF-8", stateText(with(fullKey(), "name", "\"\xff\""), fullTarget()), "not valid JSON"},
 		{
+			"more targets than a key may have", stateText(with(fullKey(), "maxTargets", "2147483648"), fullTarget()),
+			`key 0: the field "maxTargets" must be an integer from 1 to 2147483647`,
+		},
+		{
 			"a repeat inside a scope", stateText(with(fullKey(), "scope", `{"hold":true,"hold":true}`), fullTarget()),
 			`key 0: the field "scope" is not a filter`,
 		},

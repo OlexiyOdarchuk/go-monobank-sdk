@@ -182,8 +182,11 @@ func readFilter(v any) (Filter, bool) {
 
 func readMaxTargets(v any) (int, bool) {
 	n, ok := nonNegativeInt(v)
+	if !ok || n < 1 || n > maxKeyTargets {
+		return 0, false
+	}
 
-	return int(n), ok && n >= 1 && n <= maxKeyTargets
+	return int(n), true
 }
 
 // readTime reads unix seconds, nil for null.
