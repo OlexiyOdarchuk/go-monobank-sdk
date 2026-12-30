@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -33,6 +34,11 @@ const (
 // retryDelays are the pauses before the second and the third attempt,
 // counted from the end of the one before: the bank's own timing.
 var retryDelays = [...]time.Duration{60 * time.Second, 600 * time.Second}
+
+// sumFor is how long the events that changed filters and scopes drop are
+// summed up for one report at most: within it every retry of the time of
+// the first change has come due. Further changes could go on for ever.
+var sumFor = retryDelays[len(retryDelays)-1] + deliveryTimeout
 
 // userAgent is "monobank-relay/<version of this module>".
 func userAgent() string { return "monobank-relay/" + useragent.Version() }
@@ -87,9 +93,18 @@ type target struct {
 	inFlight int
 	// starting are those of inFlight whose attempt has not yet decided
 	// whether to send.
-	starting  []*job
+	starting []*job
+	// sending are the others of inFlight.
+	sending   []*job
 	delivered uint64
 	dropped   uint64
+	// refused counts, by reason, the events dropped because a changed filter
+	// or scope no longer lets them through and not reported yet, and
+	// refusedSince is when the first of them was dropped. There are none
+	// without a job waiting or an attempt that has not ended: see
+	// reportRefused.
+	refused      map[string]int
+	refusedSince time.Time
 	// lastSuccess is when a delivery last succeeded, and failingSince when
 	// the first one after it failed; zero for never.
 	lastSuccess  time.Time
@@ -306,15 +321,16 @@ func earliest(waiting []*job) time.Time {
 // attempt makes one attempt of j and records what came of it.
 func (r *Relay) attempt(t *target, j *job) {
 	defer r.wg.Done()
-	eligible, expired := r.stillGets(t, &j.fwd.event)
+	defer r.reportRefused(t)
+	refusal, expired := r.stillGets(t, &j.fwd.event)
 	// A worker can take a job just before the hold. Recheck at
 	// dispatch, without taking api.mu under t.mu.
 	t.mu.Lock()
-	t.starting = slices.DeleteFunc(t.starting, func(s *job) bool { return s == j })
-	if j.lost || !eligible && !expired {
+	t.starting = without(t.starting, j)
+	if j.lost || refusal != "" && !expired {
 		t.inFlight--
 		if !j.lost {
-			t.dropped++
+			t.refuse(refusal, time.Now())
 		}
 		t.mu.Unlock()
 		t.signal()
@@ -334,10 +350,64 @@ func (r *Relay) attempt(t *target, j *job) {
 
 		return
 	}
+	t.sending = append(t.sending, j)
 	t.mu.Unlock()
 	j.attempts++
 	o := r.send(r.ctx, t, j.fwd)
 	r.finish(t, j, o)
+}
+
+func without(jobs []*job, j *job) []*job {
+	return slices.DeleteFunc(jobs, func(other *job) bool { return other == j })
+}
+
+// refuse drops an event that t no longer gets, for reportRefused to report.
+// t.mu is held.
+func (t *target) refuse(why string, now time.Time) {
+	t.dropped++
+	if t.refused == nil {
+		t.refused, t.refusedSince = make(map[string]int), now
+	}
+	t.refused[why]++
+}
+
+// takeRefused returns the reports of what t.refused counts, and starts the
+// count anew. t.mu is held.
+func (t *target) takeRefused() []error {
+	var out []error
+	for _, why := range slices.Sorted(maps.Keys(t.refused)) {
+		out = append(out, queueDroppedError(t, t.refused[why], why))
+	}
+	t.refused = nil
+
+	return out
+}
+
+// reportRefused reports what a changed filter or scope dropped, once nothing
+// that t has queued or in flight would be dropped for that too: one report
+// for a change, though the retries are due one by one. Every attempt ends
+// with it, so the last one leaves nothing behind. It runs on the attempt,
+// not on the worker: a slow OnError does not hold up the queue.
+func (r *Relay) reportRefused(t *target) {
+	a := r.api
+	if a == nil {
+		return // nothing changes
+	}
+	t.mu.Lock()
+	none := len(t.refused) == 0
+	t.mu.Unlock()
+	if none {
+		return
+	}
+	a.mu.RLock()
+	t.mu.Lock()
+	var reports []error
+	if time.Since(t.refusedSince) >= sumFor || !a.refusesMore(t) {
+		reports = t.takeRefused()
+	}
+	t.mu.Unlock()
+	a.mu.RUnlock()
+	a.reportAll(reports)
 }
 
 // finish records what came of an attempt: done, queued again for later,
@@ -345,6 +415,7 @@ func (r *Relay) attempt(t *target, j *job) {
 func (r *Relay) finish(t *target, j *job, o outcome) {
 	t.mu.Lock()
 	t.inFlight--
+	t.sending = without(t.sending, j)
 	var report error
 	registered := r.api != nil && t.client != nil
 	// An attempt that Shutdown cancelled says nothing about the target.

@@ -131,15 +131,47 @@ func (a *api) queueKey(id string) *apiKey {
 
 // passes reports whether the queue accepts e. a.mu is held.
 func (a *api) passes(g *registration, e *event, now time.Time) bool {
-	if g.off() || !g.filter.matches(e) {
+	if g.off() || a.refusal(g, e) != "" {
 		return false
-	}
-	if !validKeyID(g.owner) {
-		return true
 	}
 	k := a.queueKey(g.owner)
 
-	return k != nil && !k.expired(now) && k.meta.scope.matches(e)
+	return k == nil || !k.expired(now)
+}
+
+// refusal is why the filter of g or the scope of its key does not let e
+// through, "" if they do. a.mu is held.
+func (a *api) refusal(g *registration, e *event) string {
+	if !g.filter.matches(e) {
+		return whyFilter
+	}
+	if !validKeyID(g.owner) {
+		return ""
+	}
+	if k := a.queueKey(g.owner); k == nil {
+		return whyKeyGone
+	} else if !k.meta.scope.matches(e) {
+		return whyScope
+	}
+
+	return ""
+}
+
+// refusesMore reports whether t has a job, waiting or in flight, whose event
+// it no longer gets for its filter or scope. a.mu and t.mu are held.
+func (a *api) refusesMore(t *target) bool {
+	for i := range a.targets {
+		g := &a.targets[i]
+		if g.target != t {
+			continue
+		}
+		refused := func(j *job) bool { return a.refusal(g, &j.fwd.event) != "" }
+
+		return slices.ContainsFunc(t.waiting, refused) ||
+			slices.ContainsFunc(t.starting, refused) || slices.ContainsFunc(t.sending, refused)
+	}
+
+	return false
 }
 
 // slotsUsed is how many slots owner has taken. a.mu is held.
@@ -209,27 +241,28 @@ func (r *Relay) choose(e *event, asked matchAnswers, now time.Time) (wanted, una
 	return wanted, unasked
 }
 
-// stillGets reports whether t gets e now: it is asked before each
-// attempt, because a retry may be due after the key was revoked or the
-// target changed. expired is whether t's key has expired; then t gets
+// stillGets returns why t does not get e now, "" if it does: it is asked
+// before each attempt, because a retry may be due after the key was revoked
+// or the target changed. expired is whether t's key has expired; then t gets
 // nothing. Both are one look: a change in between would lose the event.
-func (r *Relay) stillGets(t *target, e *event) (gets, expired bool) {
+func (r *Relay) stillGets(t *target, e *event) (refusal string, expired bool) {
 	a := r.api
 	if a == nil {
-		return true, false
+		return "", false
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	for i := range a.targets {
 		if a.targets[i].target == t {
-			now := time.Now()
 			k := a.queueKey(a.targets[i].owner)
 
-			return a.passes(&a.targets[i], e, now), k != nil && k.expired(now)
+			return a.refusal(&a.targets[i], e), k != nil && k.expired(time.Now())
 		}
 	}
 
-	return false, false
+	// It closed under the hold of a.mu that took it out of the list, and
+	// closing has counted the job, as it does when a target is paused.
+	return whyRemoved, false
 }
 
 // keyOf returns the key t belongs to, also while its revocation is being
@@ -278,10 +311,11 @@ func (r *Relay) dropExpiredKey(t *target) {
 	}
 }
 
-// close drops what t has queued, and returns how many events that was, with
-// those taken from the queue whose attempt has not begun to send. A target
-// that is removed gets nothing more; a paused one does after reopen.
-func (t *target) close(removed bool, why string) int {
+// close drops what t has queued, and returns the reports of it: one of how
+// many events that was, with those taken from the queue whose attempt has
+// not begun to send, after those of what changes had dropped before. A
+// target that is removed gets nothing more; a paused one does after reopen.
+func (t *target) close(removed bool, why string) []error {
 	t.mu.Lock()
 	t.removed = t.removed || removed
 	t.paused, t.why = true, why
@@ -291,26 +325,31 @@ func (t *target) close(removed bool, why string) int {
 		j.lost = true
 	}
 	t.waiting, t.starting = nil, nil
+	reports := t.takeRefused()
 	t.mu.Unlock()
 	t.signal() // the worker ends once nothing is in flight
+	if n > 0 {
+		reports = append(reports, queueDroppedError(t, n, why))
+	}
 
-	return n
+	return reports
 }
 
-// Why the queue of a target was dropped; with its key gone it is
-// whyKeyGone.
+// Why a target lost events of its queue; also whyKeyGone and whyScope.
 const (
 	whyRemoved = "the target was removed"
 	whyPaused  = "the target was paused"
+	whyFilter  = "the target's filter no longer lets them through"
 )
+
+func queueDroppedError(t *target, n int, why string) error {
+	return fmt.Errorf("relay: events dropped from the queue of target %s: %d (%s)", banktext.Line(t.id), n, why)
+}
 
 // closeQueue closes t, for good if it is removed. What it had queued is one
 // report, made with the other warnings of the change. a.changing is held.
 func (a *api) closeQueue(t *target, removed bool, why string) {
-	if n := t.close(removed, why); n > 0 {
-		a.warnings = append(a.warnings,
-			fmt.Errorf("relay: events dropped from the queue of target %s: %d (%s)", banktext.Line(t.id), n, why))
-	}
+	a.warnings = append(a.warnings, t.close(removed, why)...)
 }
 
 // forgive forgets since when t has failed.

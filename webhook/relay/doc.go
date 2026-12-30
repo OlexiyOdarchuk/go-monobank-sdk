@@ -353,18 +353,18 @@
 // json.Marshal of a Filter does not. A filter the relay does not accept is
 // 400 BAD_FILTER, one outside the key's scope 403 OUT_OF_SCOPE, and no
 // target is added; the client returns the relay's answer as a
-// *monobank.APIError with the code in its ErrorCode. To
-// the same address, SetWebHook without a filter keeps the filter the relay has,
-// so a program that sets its webhook at each start does not widen it; to
-// receive every event again, send the zero filter {} with
-// SetWebHookWithFilter.
+// *monobank.APIError with the code in its ErrorCode. To the same address,
+// SetWebHook without a filter keeps the filter the relay has, so a program
+// that sets its webhook at each start does not widen it; to receive every
+// event again, send the zero filter {} with SetWebHookWithFilter.
 //
 // A target gets the events that pass the rule of "Whose events", its
 // key's scope and its own filter. POST /relay/v1/targets with {"url",
 // "filter"} adds a target of the account or the admin that takes no slot.
 // PATCH /relay/v1/targets/<id> changes "filter" or "paused"; a paused
 // target gets nothing, and nothing is queued for it: what it had queued is
-// dropped. Changes of targets from [Options.Targets] last until the process ends.
+// dropped. Changes of targets from [Options.Targets] last until the
+// process ends.
 //
 // A URL has to be https, on port 443 or above 1024, without user info,
 // not IngressURL (however its path is spelled, with any query), and its
@@ -392,6 +392,17 @@
 // or when the next delivery to the target is due. Deliveries in flight at
 // that moment are not in the number, because they may still succeed; one
 // that fails is not tried again, and is a report of its own.
+//
+// An event queued before its target's filter or its key's scope was changed
+// is asked about again when its next attempt is due. If they no longer let
+// it through it is dropped; if they were widened again by then it is sent.
+// The dropped ones are summed up in one report to [Options.OnError] for the
+// target and the reason, the filter or the scope. It is made when an attempt
+// for the target ends and nothing the target has queued or in flight is to
+// be dropped so too, but it waits at most 605 s, the time the retries of one
+// change take, and then for the end of the next attempt; and at once when
+// the queue is dropped as above, or by Shutdown. Changes that follow each
+// other faster than that may share a report.
 //
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and
