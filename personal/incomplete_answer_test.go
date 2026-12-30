@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,7 +23,9 @@ func TestClientInfo_withoutClientID(t *testing.T) {
 		require.ErrorIs(t, err, monobank.ErrEmptyResponse, body)
 		assert.ErrorContains(t, err, "clientId")
 		assert.NotContains(t, err.Error(), "MARK")
-		assert.Nil(t, info)
+		// What the answer had is returned beside the error.
+		require.NotNil(t, info, body)
+		assert.Equal(t, strings.Contains(body, "MARK"), info.Name == "MARK", body)
 	}
 }
 

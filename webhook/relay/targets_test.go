@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -1488,6 +1489,13 @@ func TestStoredTargetTheOptionsForbidIsHeldBack(t *testing.T) {
 		"plain http": {func(_ *APIOptions, state []byte) []byte {
 			return []byte(strings.Replace(string(state), "https://two.example", "http://two.example", 1))
 		}, 1, http.StatusUnprocessableEntity, "TARGET_ADDRESS_FORBIDDEN"},
+		// Files written before these were refused may have them.
+		"a space in the URL": {func(_ *APIOptions, state []byte) []byte {
+			return []byte(strings.Replace(string(state), "https://two.example/", "https://two.example/a ", 1))
+		}, 1, http.StatusBadRequest, "BAD_REQUEST"},
+		"a host that cannot be": {func(_ *APIOptions, state []byte) []byte {
+			return []byte(strings.Replace(string(state), "https://two.example/", "https://two..example/", 1))
+		}, 1, http.StatusUnprocessableEntity, "TARGET_ADDRESS_FORBIDDEN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			opts := base
@@ -1542,7 +1550,7 @@ func TestStoredTargetTheOptionsForbidIsHeldBack(t *testing.T) {
 			// Options that allow it again bring it back.
 			again := base
 			again.StateFile = opts.StateFile
-			if name != "the key's slots" && name != "plain http" { // changes of the file
+			if bytes.Equal(state, file) { // not a change of the file
 				back := newAPIRelay(t, again)
 				assert.Contains(t, wantedHosts(back), held.Host)
 			}

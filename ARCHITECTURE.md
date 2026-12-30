@@ -259,8 +259,9 @@ window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a
 an order the corporate spec says not to rely on, so a full page moves `to` to its oldest
 row by `time`. That one second comes again on the next page, and the drain skips one
 row for each it has given: an equal one, else one with the same id and amount (a hold may
-have settled). A payment and its reversal under one id are two rows in any order; rows
-without an id are compared whole. When a full page lies
+have settled), else one with the same id and an amount of the same sign (it may have settled
+at another amount), unless more such rows are left than were given. A payment and its reversal under one id are two rows in any order; rows
+without an id are compared whole, so a hold without one can come twice. When a full page lies
 within one second, the rest of that second cannot be fetched, and the drain stops with
 `bank.ErrStatementOverflow` rather than lose rows without saying so. A row without a time
 (`time` missing or `null`, read as the zero time) cannot be placed in the window, so it

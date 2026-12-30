@@ -69,11 +69,17 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 // of them is older than from; then rows may remain at or before the
 // oldest second of the page, and DrainWindow fetches [from, that second]
 // again. Of that boundary second it then skips one row for each row it
-// has passed on: an equal one, else one with the same id and amount, since
-// a hold can settle between two requests. So a payment and its reversal
-// under one id are two rows, in whatever order they come. Rows without an id
-// are compared as a whole. Rows at other seconds are not compared. Each full page moves the upper bound at least one second
-// earlier, so the loop ends.
+// has passed on: an equal one, else one with the same id and amount, else
+// one with the same id and an amount of the same sign, since a hold can
+// settle between two requests, at another amount too. So a payment and its
+// reversal under one id are two rows, in whatever order they come. Rows at
+// other seconds are not compared. Each full page moves the upper bound at
+// least one second earlier, so the loop ends.
+//
+// Such a row can come twice, before and after it settled, when nothing tells
+// it for sure: when it has no id, because rows without one are compared as a
+// whole, and when its amount changed and other new rows of the second have
+// the same id and sign. A row twice is better than one lost.
 //
 // A request with from equal to to is answered with 400 ("Value 'to'
 // must be greater than 'from'"), so a one-second window is fetched as
@@ -168,9 +174,11 @@ func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transact
 
 // repeats marks the rows of page that are among given, the rows of its
 // newest second that an earlier page had. Each given row accounts for one
-// row of page: an equal one if there is any, else one with its [rowKey]. The
-// bank calls the id unique, but going by it alone would lose a row if it were
-// not, and drop the wrong one when the second comes in another order.
+// row of page: an equal one if there is any, else one with its [rowKey], else
+// one with its [signKey] if there are no more of those than given rows left
+// to account for. The bank calls the id unique, but going by it alone would
+// lose a row if it were not, and drop the wrong one when the second comes in
+// another order.
 func repeats(page, given Transactions) []bool {
 	marked := make([]bool, len(page))
 	if len(given) == 0 {
@@ -197,6 +205,22 @@ func repeats(page, given Transactions) []bool {
 		}
 	}
 
+	left, found := make(map[signKey]int), make(map[signKey]int)
+	for key, n := range sameKey {
+		left[key.sign()] += n
+	}
+	for i := range page {
+		if !marked[i] && page[i].Time.Unix() == second {
+			found[keyOf(&page[i]).sign()]++
+		}
+	}
+	for i := range page {
+		key := keyOf(&page[i]).sign()
+		if !marked[i] && key.id != "" && page[i].Time.Unix() == second && found[key] <= left[key] {
+			marked[i] = true
+		}
+	}
+
 	return marked
 }
 
@@ -209,3 +233,12 @@ type rowKey struct {
 }
 
 func keyOf(t *Transaction) rowKey { return rowKey{t.ID, t.Amount.Minor} }
+
+// signKey is a [rowKey] whose amount may have changed too, but not between a
+// debit and a credit.
+type signKey struct {
+	id   string
+	sign int
+}
+
+func (k rowKey) sign() signKey { return signKey{k.id, cmp.Compare(k.amount, 0)} }

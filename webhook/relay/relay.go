@@ -354,13 +354,18 @@ func newTarget(t Target) (*target, error) {
 		return nil, errors.New("the URL cannot be parsed")
 	}
 
+	return targetAt(u, t), nil
+}
+
+// targetAt is the target for t, whose URL is u, without any check.
+func targetAt(u *url.URL, t Target) *target {
 	return &target{
 		url:    t.URL,
 		host:   u.Hostname(),
 		filter: cloneFilter(t.Filter),
 		match:  t.Match,
 		wake:   make(chan struct{}, 1),
-	}, nil
+	}
 }
 
 // cloneFilter copies the lists of f, so a caller changing its own

@@ -43,9 +43,8 @@ var ErrInvalidPurpose = errors.New("personal: purpose must have 3 to 420 charact
 // ErrInvalidCallback is returned by [Client.CreatePayment] when a
 // non-empty CallbackURL cannot be parsed, is not an absolute http(s) URL
 // with a host, contains whitespace, userinfo, a fragment, or a host or port
-// that cannot be, or is longer than 2000
-// characters. No request was sent. The error text does not contain the
-// address.
+// that cannot be, or is longer than 2000 characters. No request was sent.
+// The error text does not contain the address.
 var ErrInvalidCallback = errors.New("personal: invalid payment callback address")
 
 // ErrInsecureCallback is returned by [Client.CreatePayment] when
@@ -118,8 +117,8 @@ type PaymentCreateRequest struct {
 	Purpose string `json:"purpose"`
 	// CallbackURL receives the final PaymentStatus as a POST; see
 	// [Client.CreatePayment] on how to treat it. It must be https, or
-	// http on localhost or a loopback IP, without userinfo, a
-	// fragment or whitespace, and at most 2000 characters. When it is empty, the bank
+	// http on localhost or a loopback IP, without userinfo, a fragment or
+	// whitespace, and at most 2000 characters. When it is empty, the bank
 	// uses the token's statement webhook if one is set.
 	CallbackURL string `json:"callbackUrl,omitempty"`
 	// Account is the AccountID from [Client.ClientInfo] to debit. It must
@@ -216,8 +215,9 @@ type PaymentStatusReceiver struct {
 // PaymentStatus is returned by [Client.PaymentStatus] and [Client.CancelPayment].
 // It is also the body of a final payment callback.
 //
-// Only PaymentID and Status are decoded strictly. Another field that is
-// absent, null or of an unexpected JSON type is left at its zero value. So
+// Only Status is decoded strictly. A PaymentID that comes as a number is
+// kept as written. Another field that is absent, null or of an unexpected
+// JSON type is left at its zero value. So
 // an Amount of 0 means that the amount is not known: a payment has at least
 // 100 kopiykas. Without a currency its Code is 0 too.
 type PaymentStatus struct {
@@ -285,7 +285,7 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 		Status    optional[PaymentLegState] `json:"status"`
 	}
 	var w struct {
-		PaymentID  string                  `json:"paymentId"`
+		PaymentID  lenient.Text            `json:"paymentId"`
 		ExternalID optional[string]        `json:"externalId"`
 		Status     PaymentState            `json:"status"`
 		Amount     optional[money.Money]   `json:"amount"`
@@ -305,7 +305,7 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 	}
 	code := w.Currency.V
 	*p = PaymentStatus{
-		PaymentID:  w.PaymentID,
+		PaymentID:  string(w.PaymentID),
 		ExternalID: w.ExternalID.V,
 		Status:     w.Status,
 		Amount:     money.New(w.Amount.V.Minor, code),
@@ -338,13 +338,12 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // first. Creation does not mean the money has been transferred.
 //
 // [ErrInvalidPaymentAmount], [ErrInvalidExternalID], [ErrInvalidReceiver],
-// [ErrInvalidPurpose], [ErrInvalidCallback]
-// and [ErrInsecureCallback] are returned before anything is sent. An empty or
-// blank ExternalID returns [ErrEmptyID], and so does a nonempty Account
-// containing only whitespace. The
-// bank validates the account and whether the recipient exists, and applies the
-// restrictions on payments from a fop account. The SDK does not fetch
-// [Client.ClientInfo] to determine the account type.
+// [ErrInvalidPurpose], [ErrInvalidCallback] and [ErrInsecureCallback] are
+// returned before anything is sent. An empty or blank ExternalID returns
+// [ErrEmptyID], and so does a nonempty Account containing only whitespace.
+// The bank validates the account and whether the recipient exists, and
+// applies the restrictions on payments from a fop account. The SDK does not
+// fetch [Client.ClientInfo] to determine the account type.
 //
 // The request is sent once, without the client's automatic retries, and
 // [monobank.WithUnsafeRetries] does not turn them back on. An
@@ -369,9 +368,10 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // is unknown and wraps [monobank.ErrEmptyResponse], and the response beside
 // it holds the fields that could be read.
 //
-// The request is sent once only through the SDK's client and transport; a RoundTripper of yours that replaces the body or sets
-// GetBody, or a retry layer of your own (a retrying round tripper,
-// [monobank.WithHTTPDoer]), can send it again.
+// The request is sent once only through the SDK's client and transport; a
+// RoundTripper of yours that replaces the body or sets GetBody, or a retry
+// layer of your own (a retrying round tripper, [monobank.WithHTTPDoer]), can
+// send it again.
 //
 // Store the PaymentID of the response. The bank POSTs the final status
 // to CallbackURL with the same body as [PaymentStatus], but the spec

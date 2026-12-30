@@ -75,9 +75,11 @@ const (
 	maxLabelLength = 63
 )
 
-// validHost reports whether host can be an IPv4 address or a DNS name. A name whose last label is all digits is
-// read as an IPv4 address (WHATWG URL), so it must be a whole one. The underscore is not of a host name but occurs in
-// the names of containers; characters outside ASCII are left to the bank.
+// validHost reports whether host can be an IPv4 address or a DNS name. A
+// name whose last label is all digits is read as an IPv4 address (WHATWG
+// URL), so it must be a whole one. The underscore is not of a host name but
+// occurs in the names of containers; characters outside ASCII are left to
+// the bank.
 func validHost(host string) bool {
 	host = strings.TrimSuffix(host, ".")
 	if utf8.RuneCountInString(host) > maxHostLength {

@@ -186,7 +186,7 @@ func TestPaymentCallbackJSON(t *testing.T) {
 	}, got)
 	require.NoError(t, json.Unmarshal([]byte(`{"paymentId":"001","ccy":"x","legs":{},"expiresAt":null,"modified":null}`), &got))
 	assert.Equal(t, personal.PaymentStatus{PaymentID: "001"}, got)
-	for _, body := range []string{`{"paymentId":1}`, `{"status":1}`, `[]`} {
+	for _, body := range []string{`{"status":1}`, `[]`} {
 		require.Error(t, json.Unmarshal([]byte(body), &got), body)
 	}
 }

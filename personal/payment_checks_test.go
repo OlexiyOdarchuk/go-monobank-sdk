@@ -1,6 +1,7 @@
 package personal_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,8 @@ func TestCreatePayment_receiver(t *testing.T) {
 		{Type: personal.PaymentReceiverIBAN, IBAN: specIBAN, Name: "ТОВ Ромашка"},
 		// The check digits were computed outside the SDK.
 		card("4441111111111112"), card("4111111111111111"),
+		// Well-known test numbers in which doubling goes over 9.
+		card("5555555555554444"), card("378282246310005"),
 		card("4111111111119"),       // 13 digits
 		card("4111111111111111110"), // 19 digits
 		phone("380501234567"), phone("0501234567"),
@@ -214,6 +217,21 @@ func TestCancelPayment_unreadableAnswer(t *testing.T) {
 }
 
 // States and receiver kinds the spec does not list still decode.
+func TestPaymentStatusAndCancel_numericPaymentID(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"paymentId":2026121500012345678,"status":"processing"}`))
+	}))
+	t.Cleanup(srv.Close)
+	c := personal.New("test-token", monobank.WithBaseURL(srv.URL))
+	for name, call := range map[string]func(context.Context, string) (*personal.PaymentStatus, error){
+		"PaymentStatus": c.PaymentStatus, "CancelPayment": c.CancelPayment,
+	} {
+		got, err := call(t.Context(), "2026121500012345678")
+		require.NoError(t, err, name)
+		assert.Equal(t, "2026121500012345678", got.PaymentID, name)
+	}
+}
+
 func TestPaymentStatus_unknownValues(t *testing.T) {
 	s := monobanktest.NewServer(t).WithPaymentStatus(monobanktest.JSON(
 		`{"paymentId":"001","status":"on_review","receiver":{"type":"wallet"},"legs":[{"status":"held"}]}`))

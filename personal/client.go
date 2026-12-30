@@ -151,7 +151,8 @@ func (c *Client) Close() error { return c.c.Close() }
 // ClientInfo returns what the bank knows about the authorized user
 // (name, accounts, jars). Rate limit per the spec: "не частіше ніж 1
 // раз у 60 секунд". An answer without clientId, {} and null included, is
-// an error wrapping [monobank.ErrEmptyResponse].
+// an error wrapping [monobank.ErrEmptyResponse]; the [bank.ClientInfo]
+// beside it holds what could be read.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
@@ -165,7 +166,7 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 	// Here and not in bank.ClientInfo: the corporate API leaves clientId
 	// out under some permissions.
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, nofield.Error("personal: the response has no clientId")
+		return &out, nofield.Error("personal: the response has no clientId")
 	}
 
 	return &out, nil

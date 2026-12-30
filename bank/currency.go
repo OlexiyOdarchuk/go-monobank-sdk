@@ -79,7 +79,8 @@ func (rs Rates) Pair(a, b currency.Code) (*Rate, bool) {
 var ErrNoRate = errors.New("bank: no rate for the requested currency pair")
 
 // Convert converts amount into the to currency using the rates in
-// this snapshot. If amount.Code == to, returns amount unchanged.
+// this snapshot. If amount.Code == to, returns amount unchanged, also when
+// both are 0.
 //
 // Rate selection rules:
 //
@@ -107,10 +108,10 @@ var ErrNoRate = errors.New("bank: no rate for the requested currency pair")
 // [currency.Code.Decimals]), rounded once, half away from zero, also
 // through the hryvnia: 1000 JPY at 0.2766 UAH is 27660 kopecks.
 //
-// If there is no such rate, or amount.Code or to is 0 (an unknown
-// currency), returns [ErrNoRate]. If the result does not
-// fit in int64, returns an error that wraps [money.ErrOverflow]. A
-// negative, NaN or infinite rate is an error as well.
+// If there is no such rate, or only one of amount.Code and to is 0 (an
+// unknown currency), returns [ErrNoRate]. If the result does not fit in
+// int64, returns an error that wraps [money.ErrOverflow]. A negative, NaN or
+// infinite rate is an error as well.
 func (rs Rates) Convert(amount money.Money, to currency.Code) (money.Money, error) {
 	if amount.Code == to {
 		return amount, nil

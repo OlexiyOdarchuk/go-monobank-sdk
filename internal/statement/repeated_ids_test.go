@@ -199,3 +199,130 @@ func TestRange_repeatedAndEmptyIDsProperty(t *testing.T) {
 	assert.Greater(t, overflows, 20)
 	assert.Greater(t, cut, 50)
 }
+
+// A hold can settle at another amount, a fee added for example. It is then
+// told by its id and by whether money left or came; without an id nothing
+// tells it, and it comes again.
+func TestRange_holdSettledAtAnotherAmount(t *testing.T) {
+	at := epoch.NewSeconds(time.Unix(t0, 0))
+	row := func(id string, amount int64, hold bool) bank.Transaction {
+		return bank.Transaction{ID: id, Time: at, Amount: money.Money{Minor: amount}, Hold: hold}
+	}
+	hold, settled := row("X", -10000, true), row("X", -10050, false)
+	reversal, smaller := row("X", 10000, false), row("X", -50, false)
+	rows := func(r ...bank.Transaction) []bank.Transaction { return r }
+
+	assert.Equal(t, rows(hold), secondPage(t, hold, settled))
+	assert.Equal(t, rows(hold, reversal), secondPage(t, hold, settled, reversal))
+	assert.Equal(t, rows(hold, reversal), secondPage(t, hold, reversal, settled))
+	assert.Equal(t, rows(hold, reversal), secondPage(t, hold, reversal), "a reversal is not the payment")
+	assert.Equal(t, rows(reversal, settled), secondPage(t, reversal, settled), "nor the payment a reversal")
+	assert.Equal(t, rows(hold, smaller), secondPage(t, hold, hold, smaller), "the unchanged row is the one given")
+	assert.Equal(t, rows(hold, row("Y", -10050, false)), secondPage(t, hold, row("Y", -10050, false)), "another id")
+
+	// Either of the two may be the hold: a row twice is better than one lost.
+	assert.Equal(t, rows(hold, settled, smaller), secondPage(t, hold, settled, smaller))
+
+	// Two rows with one id were given, and one of them is unchanged.
+	newer := row("n", -1, false)
+	newer.Time = epoch.NewSeconds(time.Unix(t0+10, 0))
+	first := append(slices.Repeat(bank.Transactions{newer}, bank.StatementMaxRows-2), hold, smaller)
+	calls, count := 0, 0
+	_, err := bank.DrainWindow(time.Unix(t0-100, 0), time.Unix(t0+10, 0),
+		func(time.Time, time.Time) (bank.Transactions, error) {
+			calls++
+			if calls == 1 {
+				return first, nil
+			}
+
+			return bank.Transactions{settled, smaller}, nil
+		},
+		func(bank.Transaction) bool { count++; return true })
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls)
+	assert.Equal(t, bank.StatementMaxRows, count)
+
+	unnamed := row("", -10000, true)
+	assert.Equal(t, rows(unnamed, row("", -10050, false)), secondPage(t, unnamed, row("", -10050, false)))
+}
+
+// Rows with an id change their amount, not its sign, between requests, and
+// the bank lists a second in any order. No row is lost, and one whose id is
+// not that of another payment (or another reversal) of its second comes once.
+func TestRange_changedAmountsProperty(t *testing.T) {
+	var cut int
+	for seed := range uint64(300) {
+		rnd := rand.New(rand.NewPCG(seed, 0xa3))
+		b := newFakeBank(seed, pageOrder(seed%3))
+		type key struct {
+			second  int64
+			id      string
+			credits bool
+		}
+		sharing := map[key]int{}
+		keys := []key{}
+		put := func(s int64, id string, credits bool) {
+			// Balance is the serial number. Amounts are 100 apart, so a
+			// changed one is not that of another row.
+			amount := int64(-100 * (len(b.rows) + 1))
+			if credits {
+				amount = -amount
+			}
+			b.put(s, id)
+			b.rows[len(b.rows)-1].Amount.Minor = amount
+			b.rows[len(b.rows)-1].Balance.Minor = int64(len(keys))
+			keys = append(keys, key{s, id, credits})
+			sharing[key{s, id, credits}]++
+		}
+		s := t0
+		for range 3 + rnd.IntN(12) {
+			s += 1 + rnd.Int64N(3)
+			for range 1 + rnd.IntN(120) {
+				switch rnd.IntN(4) {
+				case 0:
+					put(s, "", rnd.IntN(2) == 0)
+				case 1:
+					put(s, []string{"a", "b"}[rnd.IntN(2)], rnd.IntN(2) == 0)
+				default: // a payment and its reversal
+					id := "own" + time.Unix(int64(len(keys)), 0).UTC().String()
+					put(s, id, false)
+					put(s, id, true)
+				}
+			}
+		}
+
+		got := make([]int, len(keys))
+		_, err := Range(context.Background(), time.Unix(t0, 0), time.Unix(s, 0), time.Unix(s, 0),
+			func(from, to time.Time) (bank.Transactions, error) {
+				page, err := b.fetch(from, to)
+				for i := range page {
+					if page[i].ID == "" || rnd.IntN(2) == 0 {
+						continue
+					}
+					change := 1 + rnd.Int64N(40)
+					if page[i].Amount.Minor < 0 {
+						change = -change
+					}
+					page[i].Amount.Minor += change
+				}
+
+				return page, err
+			},
+			func(tx bank.Transaction) bool {
+				got[tx.Balance.Minor]++
+
+				return true
+			})
+		require.NoError(t, err, "seed %d", seed)
+		if len(b.requests) > 1 {
+			cut++
+		}
+		for serial, k := range keys {
+			require.NotZero(t, got[serial], "seed %d: row %d is lost", seed, serial)
+			if k.id == "" || sharing[k] == 1 {
+				require.Equal(t, 1, got[serial], "seed %d: row %d came twice", seed, serial)
+			}
+		}
+	}
+	assert.Greater(t, cut, 50)
+}
