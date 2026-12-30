@@ -31,9 +31,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/vtopc/epoch"
@@ -106,10 +104,10 @@ func (c ClientInfo) ManagedClient(id string) (*ManagedClient, bool) {
 
 // LogValue implements [slog.LogValuer] so that logging a ClientInfo
 // does not splash full name, IBANs and card masks into the log. Each
-// sensitive field is replaced by a redacted summary (length / count
-// only) — enough for debugging that the SDK fetched something, not
-// enough to leak banking secrecy if the log winds up in a corporate
-// log aggregator.
+// sensitive field is replaced by a redacted summary (the first letter
+// of the name, the origin of the URL, counts) — enough for debugging
+// that the SDK fetched something, not enough to leak banking secrecy if
+// the log winds up in a corporate log aggregator.
 //
 // Without this, slog at Debug level would render the raw struct,
 // including every account's IBAN and every CardMask. Convert
@@ -118,8 +116,8 @@ func (c ClientInfo) ManagedClient(id string) (*ManagedClient, bool) {
 func (c ClientInfo) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("clientId", redact.Secret(c.ID)),
-		slog.String("name", maskName(c.Name)),
-		slog.String("webHookUrl", redactURL(c.WebHookURL)),
+		slog.String("name", redact.Name(c.Name)),
+		slog.String("webHookUrl", redact.URL(c.WebHookURL)),
 		slog.Int("accounts", len(c.Accounts)),
 		slog.Int("jars", len(c.Jars)),
 		// Managed clients carry somebody else's name, TIN and IBANs —
@@ -139,8 +137,8 @@ func (c ClientInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.Lo
 func (m ManagedClient) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("clientId", redact.Secret(m.ID)),
-		slog.String("name", maskName(m.Name)),
-		slog.String("tin", redactTIN(m.TIN)),
+		slog.String("name", redact.Name(m.Name)),
+		slog.String("tin", redact.ID(m.TIN)),
 		slog.Int("accounts", len(m.Accounts)),
 	)
 }
@@ -150,19 +148,20 @@ func (m ManagedClient) LogValue() slog.Value {
 func (m ManagedClient) Format(f fmt.State, verb rune) { redact.Format(f, verb, m.LogValue()) }
 
 // LogValue implements [slog.LogValuer] for a single Account, hiding
-// the IBAN and card masks. A zero Balance is logged only when
+// the account id, the IBAN and the card masks. The id is hidden as
+// webhook.Data hides it. A zero Balance is logged only when
 // [Account.HasBalance] is set, so an account from a response without
 // balance does not read as an empty one.
 func (a Account) LogValue() slog.Value {
 	masks := make([]string, len(a.CardMasks))
 	for i, m := range a.CardMasks {
-		masks[i] = redactCardMask(m)
+		masks[i] = redact.CardMask(m)
 	}
 	attrs := []slog.Attr{
-		slog.String("id", a.AccountID),
+		slog.String("id", redact.Secret(a.AccountID)),
 		slog.String("type", string(a.Type)),
 		slog.String("currency", a.Currency.String()),
-		slog.String("iban", redactIBAN(a.IBAN)),
+		slog.String("iban", redact.IBAN(a.IBAN)),
 		slog.Any("cardMasks", masks),
 	}
 	// Not HasBalance alone: an Account built in code has it false too.
@@ -176,70 +175,6 @@ func (a Account) LogValue() slog.Value {
 // Format prints, for every verb, the masked view that
 // [Account.LogValue] gives slog.
 func (a Account) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
-
-// maskName keeps the first character and turns the rest into stars,
-// so the field length is visible without leaking the actual name.
-func maskName(name string) string {
-	if name == "" {
-		return ""
-	}
-	r := []rune(name)
-	if len(r) <= 1 {
-		return "*"
-	}
-	return string(r[0]) + strings.Repeat("*", len(r)-1)
-}
-
-// redactURL keeps the scheme and host of a webhook URL but masks the
-// path so a tenant-specific secret in the path (which Mono tolerates)
-// does not leak into logs.
-func redactURL(u string) string {
-	if u == "" {
-		return ""
-	}
-	parsed, err := url.Parse(u)
-	if err != nil || parsed == nil || parsed.Host == "" {
-		return "***"
-	}
-	if parsed.Path == "" || parsed.Path == "/" {
-		return parsed.Scheme + "://" + parsed.Host
-	}
-	return parsed.Scheme + "://" + parsed.Host + "/***"
-}
-
-// redactIBAN keeps the country code (first 2 chars) and the last 4
-// digits — the same shape banks themselves use in user-facing UIs.
-func redactIBAN(iban string) string {
-	if iban == "" {
-		return ""
-	}
-	if len(iban) <= 6 {
-		return "***"
-	}
-	return iban[:2] + "***" + iban[len(iban)-4:]
-}
-
-// redactTIN drops a РНОКПП entirely, keeping only the fact that one
-// was present. Unlike an IBAN or a card mask, a TIN is a bare 10-digit
-// personal identifier: any digits kept would narrow the search space
-// enough to re-identify the person, so nothing is kept.
-func redactTIN(tin string) string {
-	if tin == "" {
-		return ""
-	}
-	return "***"
-}
-
-// redactCardMask keeps the last 4 digits of a card mask. Mono's mask
-// already replaces the middle digits, but the BIN (first 6) plus the
-// last 4 still uniquely identify the issuer + a specific card to
-// anyone with a small BIN table.
-func redactCardMask(m string) string {
-	if len(m) <= 4 {
-		return "****"
-	}
-	return "****" + m[len(m)-4:]
-}
 
 // Account is a single client bank account. Balance and CreditLimit
 // are typed [money.Money]; on the wire Mono sends them as bare int64
@@ -422,12 +357,16 @@ func (ms ManagedClients) LogValue() slog.Value {
 	return listValue(len(ms), func(i int) slog.Value { return ms[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ms ManagedClients) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ms) }
+
 // LogValue implements [slog.LogValuer]. A statement entry is the
 // densest personal data the SDK handles: Description and Comment are
 // free text that routinely names people and purposes, and the counter*
-// fields identify the other side of the payment. Only the amounts and
-// the opaque handles stay readable — they are what makes a log entry
-// useful without telling the reader who paid whom for what.
+// fields identify the other side of the payment, so its name is hidden
+// as a whole. Only the amounts and the transaction's own id stay
+// readable — they are what makes a log entry useful without telling the
+// reader who paid whom for what.
 func (t Transaction) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("id", t.ID),
@@ -438,9 +377,9 @@ func (t Transaction) LogValue() slog.Value {
 		slog.Bool("hold", t.Hold),
 		slog.Bool("descriptionSet", t.Description != ""),
 		slog.Bool("commentSet", t.Comment != ""),
-		slog.String("counterIban", redactIBAN(t.IBAN)),
-		slog.String("counterEdrpou", redactTIN(t.EDRPOU)),
-		slog.String("counterName", maskName(t.CounterName)),
+		slog.String("counterIban", redact.IBAN(t.IBAN)),
+		slog.String("counterEdrpou", redact.ID(t.EDRPOU)),
+		slog.String("counterName", redact.Secret(t.CounterName)),
 	)
 }
 
@@ -454,12 +393,16 @@ func (ts Transactions) LogValue() slog.Value {
 	return listValue(len(ts), func(i int) slog.Value { return ts[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (ts Transactions) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, ts) }
+
 // LogValue implements [slog.LogValuer]. A jar's title and description
 // are user-written and often carry a name or a medical purpose, so
-// they are reduced to their presence.
+// they are reduced to their presence. The id is hidden like the
+// account's: a statement is asked for with either.
 func (j Jar) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("id", j.ID),
+		slog.String("id", redact.Secret(j.ID)),
 		slog.String("currency", j.Currency.String()),
 		slog.String("balance", j.Balance.String()),
 		slog.String("goal", j.Goal.String()),
@@ -477,6 +420,9 @@ func (j Jar) Format(f fmt.State, verb rune) { redact.Format(f, verb, j.LogValue(
 func (js Jars) LogValue() slog.Value {
 	return listValue(len(js), func(i int) slog.Value { return js[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (js Jars) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, js) }
 
 // CardType is the visual / product type of a card tied to an account.
 type CardType string
@@ -548,6 +494,9 @@ func (as Accounts) ByID(id string) (*Account, bool) {
 func (as Accounts) LogValue() slog.Value {
 	return listValue(len(as), func(i int) slog.Value { return as[i].LogValue() })
 }
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (as Accounts) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, as) }
 
 // ByIBAN returns the account with the given IBAN. ok=false when no
 // account matches.

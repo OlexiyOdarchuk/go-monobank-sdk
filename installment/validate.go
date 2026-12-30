@@ -188,6 +188,35 @@ func checkReturn(in *ReturnRequest) error {
 	return nil
 }
 
+// checkReportDate drops the error of time.Parse, which quotes the value.
+func checkReportDate(date string) error {
+	if isBlank(date) {
+		return ErrEmptyDate
+	}
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return ErrInvalidDate
+	}
+
+	return nil
+}
+
+// checkLetter holds the limits of the three guarantee letter calls in the
+// order that the godoc of [Client.GuaranteeLetterPDF] promises, the one of
+// monobank-rs.
+func checkLetter(in *OrderDataRequest) error {
+	switch {
+	case in == nil:
+		return ErrNilRequest
+	case isBlank(in.OrderID):
+		return ErrEmptyOrderID
+	// An empty number is left out of the request.
+	case in.Invoice != nil && in.Invoice.Number != "" && isBlank(in.Invoice.Number):
+		return fmt.Errorf("%w: invoice.number is only whitespace", ErrInvalidInvoice)
+	}
+
+	return nil
+}
+
 func checkInvoice(in *CreateOrderInvoice) error {
 	if isBlank(in.Number) {
 		return fmt.Errorf("%w: invoice.number is empty or only whitespace", ErrInvalidInvoice)

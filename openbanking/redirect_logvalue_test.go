@@ -34,8 +34,8 @@ func TestInitiationOptionsShowOnlyRedirectOrigin(t *testing.T) {
 		{"origin only", "https://shop.example", "https://shop.example"},
 		// Of an app's own scheme only the scheme is shown.
 		{"scheme of an app", "myapp://MARKuser/MARKpath?state=MARKquery", "myapp://***"},
-		{"scheme of an app, no host", "com.example.app:/MARKpath?state=MARKquery", "com.example.app://***"},
-		{"scheme of an app, opaque", "myapp:MARKpath", "myapp://***"},
+		{"scheme of an app, no host", "com.example.app:/MARKpath?state=MARKquery", "***"},
+		{"scheme of an app, opaque", "myapp:MARKpath", "***"},
 		{"no host", "https:///MARKpath", "***"},
 		{"no scheme", "MARKpath?state=MARKquery", "***"},
 		{"bad port", "https://MARKuser:MARKpass@shop.example:port/MARKpath", "***"},
