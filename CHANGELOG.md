@@ -491,14 +491,16 @@
 
 - **Увага: `installment` перевіряє налаштування в `New` і відхиляє неповні відповіді (#582).**
   `New` повертає `ErrInvalidBaseURL`, якщо базова адреса без схеми `http(s)` чи хоста або має ім'я
-  користувача, пароль, query чи fragment; скісні риски в кінці адреси відкидаються. Доступ до
+  користувача, пароль, порт поза 1–65535, query чи fragment; скісні риски в кінці адреси відкидаються. Доступ до
   власного проксі за логіном задавайте в `Transport` клієнта з `WithHTTPClient`. Id магазину з
-  самих пробілів — `ErrEmptyStoreID`, з керівним символом — `ErrInvalidStoreID`.
+  самих пробілів — `ErrEmptyStoreID`, з керівним символом — `ErrInvalidStoreID`; секрет із
+  самих пробілів — `ErrEmptySecret`.
   `OrderState`, `ConfirmOrder` і `RejectOrder` без `order_id` у відповіді та `ReturnOrder` без
   `status` повертають `ErrIncompleteResponse`. Після `ConfirmOrder`, `RejectOrder` і
   `ReturnOrder` ця помилка означає, що банк міг уже виконати дію: її текст радить прочитати
   стан замовлення, перш ніж повторювати виклик.
-  Порожній рядок замість суми — `ErrInvalidMoney`, а не 0. `ParseCallback` і `CallbackHandler`
+  Порожній рядок замість суми — `ErrInvalidMoney`, а не 0; виняток — суми в даних гарантійного
+  листа, де сама сума дорівнює нулю, а текст лишається в полі `…Raw`. `ParseCallback` і `CallbackHandler`
   відхиляють `order_id` чи `state` із самих пробілів. Порожні `AdditionalParams`,
   `FinancialCompanyMerchantInfo` та `Invoice` гарантійного листа не потрапляють у запит. У логах
   і `fmt` замість довжини `sign_len` і `stamp_len` тепер `sign:***` і `stamp:***`.
@@ -2043,12 +2045,14 @@
 
 - `installment` читає правильні відповіді, які раніше давали помилку, і не панікує (#582):
   - `WithHTTPClient(nil)` лишає типовий клієнт;
-  - `CreateOrder` приймає 200 з `order_id` так само, як 201;
+  - `CreateOrder` приймає 200 з `order_id` так само, як 201, а `CreateQRCartWithResponse` і
+    `CreateQRCart` — 200 з `id`; без `order_id` помилка `CreateOrder` містить повідомлення банку;
   - число на місці тексту в даних гарантійного листа читається як текст, а сума, що не є точною
     сумою в копійках, не робить весь лист помилкою: її текст лишається в `InvoiceAmountRaw`,
     `CreditAmountRaw` чи `CustomerPayAmountRaw`, а сама сума дорівнює нулю;
   - суми у формі з експонентою (`1E+3`) читаються точно; `commission_percent` може бути рядком;
-  - помилка про нечитану відповідь або callback називає поле, а не його значення;
+  - помилка про нечитану відповідь або callback називає поле (`orders[2].commission`), а не його
+    значення;
   - відповідь 405 від `CallbackHandler` має заголовок `Allow: POST`; `Accept` запиту PDF називає
     і JSON, у якому приходять помилки.
 

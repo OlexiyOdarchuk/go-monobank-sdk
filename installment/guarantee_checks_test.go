@@ -133,7 +133,6 @@ func TestGuaranteeLetter_validRequests(t *testing.T) {
 				in := &installment.OrderDataRequest{OrderID: testUUID, Invoice: tc.invoice}
 				sent, _ := sendLetter(t, call, in)
 				require.Len(t, sent, 1)
-				require.Len(t, sent, 1)
 				require.JSONEq(t, tc.want, string(sent[0]))
 			})
 		})

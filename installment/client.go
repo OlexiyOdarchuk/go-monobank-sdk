@@ -16,8 +16,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -181,16 +181,17 @@ var ErrInvalidProductCount = errors.New("installment: invalid product count")
 var ErrInvalidStoreID = errors.New("installment: storeID has a character not allowed in an HTTP header")
 
 // ErrInvalidBaseURL is returned by [New] when the base URL is not an
-// absolute http or https URL with a host, or has user info, a query or a
-// fragment: they would end up in the URL of every request. The error text
-// does not repeat the value.
+// absolute http or https URL with a host, or has a port outside
+// 1..65535, user info, a query or a fragment. The error text does not repeat
+// the value.
 var ErrInvalidBaseURL = errors.New("installment: invalid base URL")
 
 // ErrEmptyStoreID is returned by [New] when storeID is empty or only
 // whitespace.
 var ErrEmptyStoreID = errors.New("installment: storeID is empty")
 
-// ErrEmptySecret is returned by [New] when secret == "", and by
+// ErrEmptySecret is returned by [New] when secret is empty or only
+// whitespace, and by
 // [Client.VerifyCallback] on a client that has no secret because it
 // was not created by [New].
 var ErrEmptySecret = errors.New("installment: secret is empty")
@@ -400,7 +401,7 @@ type Client struct {
 //
 // New returns an error when storeID is empty, only whitespace
 // ([ErrEmptyStoreID]) or cannot be sent in a header ([ErrInvalidStoreID]),
-// when secret is empty ([ErrEmptySecret]), when the configured base URL has
+// when secret is empty or only whitespace ([ErrEmptySecret]), when the configured base URL has
 // an http:// scheme on a non-loopback host ([ErrInsecureBaseURL], opt out
 // with [WithInsecureBaseURL]) or is not a plain absolute URL
 // ([ErrInvalidBaseURL]), or when [WithUserAgentPrefix] was given a value
@@ -423,7 +424,7 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 	if strings.ContainsFunc(storeID, notInHeader) {
 		return nil, ErrInvalidStoreID
 	}
-	if secret == "" {
+	if isBlank(secret) {
 		return nil, ErrEmptySecret
 	}
 	c := &Client{
@@ -464,6 +465,8 @@ func checkBaseURL(u string) error {
 		return fmt.Errorf("%w: the scheme must be https", ErrInvalidBaseURL)
 	case parsed.Hostname() == "":
 		return fmt.Errorf("%w: it has no host", ErrInvalidBaseURL)
+	case parsed.Port() != "" && !isPort(parsed.Port()):
+		return fmt.Errorf("%w: its port is not in 1..65535", ErrInvalidBaseURL)
 	case parsed.User != nil:
 		return fmt.Errorf("%w: it has user info", ErrInvalidBaseURL)
 	// url.Parse drops an empty query and an empty fragment.
@@ -472,6 +475,12 @@ func checkBaseURL(u string) error {
 	}
 
 	return nil
+}
+
+func isPort(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 16)
+
+	return err == nil && n > 0
 }
 
 // isInsecureBaseURL reports whether u has a non-https scheme AND
@@ -627,8 +636,8 @@ func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 // field, never its value.
 func ParseCallback(body []byte) (*OrderStateInfo, error) {
 	var info OrderStateInfo
-	if err := json.Unmarshal(body, &info); err != nil {
-		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, newDecodeError(err, body, reflect.TypeFor[OrderStateInfo]()))
+	if err := decodeJSON(body, &info); err != nil {
+		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, err)
 	}
 	// {} and null decode without an error and leave info empty.
 	if isBlank(info.OrderID) {
@@ -701,6 +710,41 @@ func (c *Client) scrubURL(err error, path string) error {
 	return redact.Error(err, strings.NewReplacer(pairs...).Replace)
 }
 
+// post sends in as a signed JSON POST and gives an answer whose status is one
+// of wantStatus to read; another one is an [*APIError].
+func (c *Client) post(ctx context.Context, path, accept string, in any, wantStatus []int, read func(*http.Response) error) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return fmt.Errorf("installment: marshal: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", accept)
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set(HeaderStoreID, c.storeID)
+	req.Header.Set(HeaderSignature, c.Sign(body))
+	noretry.DisableReplay(req) // no idempotency key, so the transport must not repeat it
+	resp, err := c.h.Do(req)
+	if err != nil {
+		return fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
+	}
+	defer resp.Body.Close()
+	if slices.Contains(wantStatus, resp.StatusCode) {
+		return read(resp)
+	}
+
+	// An error answer is JSON or a gateway page, never a PDF.
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
+	if err != nil {
+		return fmt.Errorf("installment: read response body: %w", c.scrubURL(err, path))
+	}
+
+	return decodeAPIError(resp, respBody)
+}
+
 // doJSON performs a POST with a JSON body, signs it, checks that the status
 // is one of wantStatus, and decodes the response into out. With out == nil
 // the body is discarded. Every error after the expected status wraps
@@ -712,52 +756,34 @@ func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatu
 // doJSONLimit is doJSON with its own cap on the body of a response
 // that has the expected status.
 func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limit int64, wantStatus ...int) error {
-	body, err := json.Marshal(in)
-	if err != nil {
-		return fmt.Errorf("installment: marshal: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set(HeaderStoreID, c.storeID)
-	req.Header.Set(HeaderSignature, c.Sign(body))
-	noretry.DisableReplay(req) // no idempotency key, so the transport must not repeat it
-	resp, err := c.h.Do(req)
-	if err != nil {
-		return fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
-	}
-	defer resp.Body.Close()
-	if !slices.Contains(wantStatus, resp.StatusCode) {
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-		if readErr != nil {
-			return fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
-		}
+	return c.post(ctx, path, "application/json", in, wantStatus, func(resp *http.Response) error {
+		return c.readJSON(resp.Body, path, out, limit)
+	})
+}
 
-		return decodeAPIError(resp, respBody)
-	}
+// readJSON decodes the body of a response to path into out, or discards it
+// when out is nil.
+func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error {
 	if out == nil {
 		// Nothing is read from the body, so its size is not a reason to fail.
-		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, limit)); copyErr != nil {
-			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(copyErr, path))
+		if _, err := io.Copy(io.Discard, io.LimitReader(r, limit)); err != nil {
+			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(err, path))
 		}
 
 		return nil
 	}
-	respBody, err := c.readResponse(resp.Body, path, limit)
+	body, err := c.readResponse(r, path, limit)
 	if err != nil {
 		return err
 	}
 	// null would decode without an error and leave out empty.
-	if v := bytes.TrimSpace(respBody); len(v) == 0 || string(v) == "null" {
+	if v := bytes.TrimSpace(body); len(v) == 0 || string(v) == "null" {
 		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 	}
-	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, newDecodeError(err, respBody, reflect.TypeOf(out)))
+	if err := decodeJSON(body, out); err != nil {
+		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
 	}
+
 	return nil
 }
 
@@ -799,49 +825,27 @@ func looksLikeLetter(body []byte) bool {
 // receipts) can run into a few MB legitimately, so this path uses the
 // larger [MaxPDFResponseBytes] cap rather than the JSON cap.
 func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error) {
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, fmt.Errorf("installment: marshal: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/pdf, application/json") // an error is JSON
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set(HeaderStoreID, c.storeID)
-	req.Header.Set(HeaderSignature, c.Sign(body))
-	noretry.DisableReplay(req) // no idempotency key, so the transport must not repeat it
-	resp, err := c.h.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		// An error answer is JSON or a gateway page, never a PDF.
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-		if readErr != nil {
-			return nil, fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
+	var pdf []byte
+	// An error is JSON.
+	err := c.post(ctx, path, "application/pdf, application/json", in, []int{http.StatusOK}, func(resp *http.Response) error {
+		body, err := c.readResponse(resp.Body, path, MaxPDFResponseBytes)
+		if err != nil {
+			return err
 		}
+		if len(body) == 0 {
+			return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+		}
+		// A proxy or a gateway can answer 200 with a page of its own.
+		if !looksLikeLetter(body) {
+			return fmt.Errorf("%w: body is neither a PDF nor CMS SignedData (Content-Type %q)",
+				ErrIncompleteResponse, resp.Header.Get("Content-Type"))
+		}
+		pdf = body
 
-		return nil, decodeAPIError(resp, respBody)
-	}
+		return nil
+	})
 
-	pdf, err := c.readResponse(resp.Body, path, MaxPDFResponseBytes)
-	if err != nil {
-		return nil, err
-	}
-	if len(pdf) == 0 {
-		return nil, fmt.Errorf("%w: empty body", ErrIncompleteResponse)
-	}
-	// A proxy or a gateway can answer 200 with a page of its own.
-	if !looksLikeLetter(pdf) {
-		return nil, fmt.Errorf("%w: body is neither a PDF nor CMS SignedData (Content-Type %q)",
-			ErrIncompleteResponse, resp.Header.Get("Content-Type"))
-	}
-
-	return pdf, nil
+	return pdf, err
 }
 
 const apiErrorSnippetBytes = 64

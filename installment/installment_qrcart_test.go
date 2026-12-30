@@ -48,18 +48,18 @@ func TestCreateQRCart_success(t *testing.T) {
 	assert.Equal(t, expectedSign(t, capturedBody), capturedSig)
 }
 
-// 200 instead of 201 means the bank did not create the cart, so it
+// A status other than 201 and 200 does not mean that the cart exists, so it
 // must surface as an error rather than a silent success.
 func TestCreateQRCart_wrongSuccessStatus(t *testing.T) {
 	cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusAccepted)
 	})
 
 	err := cli.CreateQRCart(context.Background(), validCart())
 	require.Error(t, err)
 	var apiErr *installment.APIError
 	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusOK, apiErr.StatusCode)
+	assert.Equal(t, http.StatusAccepted, apiErr.StatusCode)
 }
 
 // Cancel expects 200; a 201 (the create-side success code) must not

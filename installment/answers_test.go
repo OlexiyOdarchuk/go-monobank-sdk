@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -49,6 +51,9 @@ func TestNew_refusesAnInvalidBaseURL(t *testing.T) {
 		"fragment":          "https://u2.example/#MARK",
 		"empty fragment":    "https://u2.example#",
 		"other scheme":      "ftp://127.0.0.1/MARK",
+		"port 0":            "https://u2.example:0/MARK",
+		"port 65536":        "https://u2.example:65536/MARK",
+		"huge port":         "https://u2.example:99999999999999999999/MARK",
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := installment.New("store", "secret", installment.WithBaseURL(u))
@@ -65,6 +70,22 @@ func TestNew_refusesAnInvalidBaseURL(t *testing.T) {
 	require.ErrorIs(t, err, installment.ErrInvalidBaseURL)
 	_, err = installment.New("store", "secret", installment.WithBaseURL("ftp://u2.example"), installment.WithInsecureBaseURL(true))
 	require.ErrorIs(t, err, installment.ErrInvalidBaseURL)
+}
+
+func TestNew_acceptsEveryPort(t *testing.T) {
+	for _, u := range []string{"https://u2.example:1", "https://u2.example:65535", "https://[::1]:443/x"} {
+		_, err := installment.New("store", "secret", installment.WithBaseURL(u))
+		require.NoError(t, err, u)
+	}
+}
+
+func TestNew_refusesABlankSecret(t *testing.T) {
+	for _, secret := range []string{"", " ", "\t\r\n"} {
+		_, err := installment.New("store", secret)
+		require.ErrorIs(t, err, installment.ErrEmptySecret, "%q", secret)
+	}
+	_, err := installment.New("store", " s ")
+	require.NoError(t, err)
 }
 
 func TestBaseURL_pathIsAPrefix(t *testing.T) {
@@ -125,10 +146,29 @@ func TestCreateOrder_200WithAnIDIsAnOrder(t *testing.T) {
 		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, status, apiErr.StatusCode)
 	}
-	// Only for an order: the docs make 201 the proof that a cart exists.
-	_, err = clientReturning(t, http.StatusOK, `{"id":"`+id+`"}`).CreateQRCartWithResponse(t.Context(), validCart())
-	var apiErr *installment.APIError
-	require.ErrorAs(t, err, &apiErr)
+	// The bank says why there is no order.
+	for _, status := range []int{http.StatusOK, http.StatusCreated} {
+		_, err = clientReturning(t, status, `{"message":"limit\nis used up","phone":"MARK"}`).CreateOrder(t.Context(), minimumsOrder())
+		require.ErrorIs(t, err, installment.ErrIncompleteResponse)
+		require.EqualError(t, err, "installment: incomplete response: no order_id: limit\\nis used up")
+	}
+	_, err = clientReturning(t, http.StatusOK, `{"message":{"a":"MARK"}}`).CreateOrder(t.Context(), minimumsOrder())
+	require.EqualError(t, err, "installment: incomplete response: no order_id")
+}
+
+func TestCreateQRCart_200WithAnIDIsACart(t *testing.T) {
+	const id = "fa4a8249-336e-4e6d-9b85-79bc8be62377"
+	for _, status := range []int{http.StatusOK, http.StatusCreated} {
+		cart, err := clientReturning(t, status, `{"id":"`+id+`"}`).CreateQRCartWithResponse(t.Context(), validCart())
+		require.NoError(t, err)
+		assert.Equal(t, id, cart.ID)
+		require.NoError(t, clientReturning(t, status, `{"id":"`+id+`"}`).CreateQRCart(t.Context(), validCart())) //nolint:staticcheck // deprecated
+	}
+	for _, body := range []string{`{}`, ``, `{"id":" "}`, `<html>`} {
+		c := clientReturning(t, http.StatusOK, body)
+		require.ErrorIs(t, errOf(c.CreateQRCartWithResponse(t.Context(), validCart())), installment.ErrIncompleteResponse, body)
+		require.ErrorIs(t, c.CreateQRCart(t.Context(), validCart()), installment.ErrIncompleteResponse, body) //nolint:staticcheck // deprecated
+	}
 }
 
 // After confirm, reject and return the work may be done, so every error of
@@ -254,6 +294,56 @@ func TestLetter_oddAmountKeepsItsText(t *testing.T) {
 	assert.Equal(t, installment.Invoice{InvoiceNumber: "n", InvoiceAmount: installment.NewMoney(5, 0)}, inv)
 }
 
+// The two public UnmarshalJSON follow encoding/json: a field that is not in
+// the JSON keeps its value.
+func TestLetter_emptyObjectKeepsTheFields(t *testing.T) {
+	inv := installment.Invoice{InvoiceNumber: "n", InvoiceDate: "d", InvoiceAmount: installment.NewMoney(5, 1), InvoiceAmountRaw: "5.010"}
+	bank := installment.Bank{Agreement: "a", AgreementDate: "b", CreditAmount: installment.NewMoney(6, 0), CreditAmountRaw: "6",
+		CustomerPayAmount: installment.NewMoney(7, 0), CustomerPayAmountRaw: "7.0", ProductTypes: "c", BankID: "d", BankName: "e",
+		BankExecutive: "f", AvailablePartsCount: 8, CreditProduct: "g"}
+	for _, v := range []reflect.Value{reflect.ValueOf(inv), reflect.ValueOf(bank)} {
+		for i := range v.NumField() {
+			assert.False(t, v.Field(i).IsZero(), v.Type().Field(i).Name)
+		}
+	}
+	gotInv, gotBank := inv, bank
+	require.NoError(t, json.Unmarshal([]byte(`{}`), &gotInv))
+	require.NoError(t, json.Unmarshal([]byte(`{}`), &gotBank))
+	assert.Equal(t, inv, gotInv)
+	assert.Equal(t, bank, gotBank)
+}
+
+func TestLetter_partsCount(t *testing.T) {
+	for raw, want := range map[string]int{`7`: 7, `"7"`: 7, `" 7 "`: 7, `"\t7\n"`: 7, `""`: 0, `"  "`: 0, `null`: 0} {
+		got, err := letterWith(t, `{"expansion":{"bank":{"available_parts_count":`+raw+`}}}`)
+		require.NoError(t, err, raw)
+		assert.Equal(t, want, got.Expansion.Bank.AvailablePartsCount, raw)
+	}
+}
+
+// A public UnmarshalJSON would be promoted into a struct that embeds the
+// type and take the place of the decoding of its other fields.
+func TestEmbeddedTypesKeepTheFieldsBeside(t *testing.T) {
+	var v struct {
+		installment.Header
+		installment.ReportOrder
+		Own string `json:"own"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(`{"request_id":"r","order_id":"o","own":"x"}`), &v))
+	assert.Equal(t, "r", v.RequestID)
+	assert.Equal(t, "o", v.OrderID)
+	assert.Equal(t, "x", v.Own)
+	unmarshaler := reflect.TypeFor[json.Unmarshaler]()
+	for _, typ := range []reflect.Type{
+		reflect.TypeFor[installment.Header](), reflect.TypeFor[installment.Expansion](), reflect.TypeFor[installment.OrderData](),
+		reflect.TypeFor[installment.Customer](), reflect.TypeFor[installment.ClientDocuments](), reflect.TypeFor[installment.Payment](),
+		reflect.TypeFor[installment.PassportOrResidencePermitDocument](), reflect.TypeFor[installment.IDCardDocument](),
+		reflect.TypeFor[installment.InternationalPassport](), reflect.TypeFor[installment.ReportOrder](),
+	} {
+		assert.False(t, reflect.PointerTo(typ).Implements(unmarshaler), typ.Name())
+	}
+}
+
 func TestLetter_absentAndNull(t *testing.T) {
 	for _, body := range []string{
 		`{"header":{},"expansion":{"invoice":{},"bank":{},"customer":{}}}`,
@@ -277,6 +367,7 @@ func TestLetter_otherTypesNameTheField(t *testing.T) {
 		`{"header":{"answer_datetime":true}}`:                                              "header.answer_datetime",
 		`{"expansion":{"customer":{"inn":["BODY-MARK"]}}}`:                                 "expansion.customer.inn",
 		`{"expansion":{"customer":{"document":{"id_card":{"number":{"a":"BODY-MARK"}}}}}}`: "expansion.customer.document.id_card.number",
+		`{"expansion":{"invoice":{"-":true},"stamp":false}}`:                               "expansion.stamp",
 		`{"expansion":{"sign":false}}`:                                                     "expansion.sign",
 		`{"expansion":{"invoice":{"invoice_amount":true}}}`:                                "expansion.invoice.invoice_amount",
 		`{"expansion":{"bank":{"credit_amount":{"a":"BODY-MARK"}}}}`:                       "expansion.bank.credit_amount",
@@ -313,7 +404,7 @@ func TestDailyReport_commissionPercent(t *testing.T) {
 			_, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o","commission_percent":`+raw+`}]}`).
 				DailyReport(t.Context(), "2026-05-13")
 			require.ErrorIs(t, err, installment.ErrIncompleteResponse)
-			assert.ErrorContains(t, err, `"orders.commission_percent"`)
+			assert.ErrorContains(t, err, `"orders[0].commission_percent"`)
 			assert.NotContains(t, err.Error(), "999")
 		})
 	}
@@ -334,13 +425,24 @@ func TestDecodeErrorsNameTheField(t *testing.T) {
 		{`{"total_sum":""}`, data, pre + `field "total_sum": installment: invalid money value: not a decimal number`},
 		{`{"reverse_list":[{"sum":1},{"sum":41491234e30}]}`, data, pre + `field "reverse_list[1].sum": installment: invalid money value: out of range`},
 		{`{"orders":[{"total_sum":1},{"commission":"4149"},{"commission":true}]}`, report, pre + `field "orders[2].commission": installment: invalid money value: not a decimal number`},
-		{`{"orders":[{"pay_parts":4149.5}]}`, report, pre + `field "orders.pay_parts" is not a whole number`},
+		{`{"orders":[{"pay_parts":4149.5}]}`, report, pre + `field "orders[0].pay_parts" is not a whole number`},
 		{`{"orders":"4149"}`, report, pre + `field "orders" is not a list`},
+		{`{"orders":[{"order_id":"o"},{"Pay_Parts":"4149"}]}`, report, pre + `field "orders[1].pay_parts" is not a whole number`},
+		{`{"orders":[{"order_id":"o"},"4149"]}`, report, pre + `field "orders[1]" is not an object`},
+		{`{"orders":[{"order_id":"o"},null,{"order_id":4149}]}`, report, pre + `field "orders[2].order_id" is not text`},
+		// The first in the order of the type, whatever encoding/json met first.
+		{`{"orders":[{"commission_percent":true,"pay_parts":"4149"}]}`, report, pre + `field "orders[0].pay_parts" is not a whole number`},
 		{`["4149"]`, data, pre + "not a JSON object"},
-		{`{"total_sum":4149,Ж`, data, pre + "not JSON (offset 19)"},
+		{`{"total_sum":4149,Ж`, data, pre + "not JSON (offset "},
 	} {
 		t.Run(c.body, func(t *testing.T) {
 			err := c.call(clientReturning(t, http.StatusOK, c.body))
+			// The offset is a detail of the Go version.
+			if c.want == pre+"not JSON (offset " {
+				assert.Regexp(t, regexp.QuoteMeta(c.want)+`\d+\)$`, err.Error())
+
+				return
+			}
 			require.EqualError(t, err, c.want)
 		})
 	}
@@ -357,7 +459,7 @@ func TestDecodeErrorChainHasNoValue(t *testing.T) {
 	_, err = installment.ParseCallback([]byte(`{"order_id":"o","state":4149}`))
 	require.EqualError(t, err, `installment: incomplete response: parse callback: field "state" is not text`)
 	_, err = installment.ParseCallback([]byte(`{"order_id":Ж`))
-	require.EqualError(t, err, `installment: incomplete response: parse callback: not JSON (offset 13)`)
+	assert.Regexp(t, `^installment: incomplete response: parse callback: not JSON \(offset \d+\)$`, err.Error())
 	var syntaxErr *json.SyntaxError
 	require.ErrorAs(t, err, &syntaxErr)
 }

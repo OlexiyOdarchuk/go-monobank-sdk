@@ -104,8 +104,8 @@ type CreateOrderInvoice struct {
 type Program struct {
 	// The spec marks Type as deprecated and unused. When Type is empty,
 	// [Client.CreateOrder] sends "payment_installments", the spec's
-	// example, so that every environment gets the field, the sandbox
-	// included. Set it in a request that you build without CreateOrder.
+	// example: the sandbox wanted the field (seen on 2026-12-24). Set it in
+	// a request that you build without CreateOrder.
 	Type                string `json:"type,omitempty"`
 	AvailablePartsCount []int  `json:"available_parts_count"`
 }

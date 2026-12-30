@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // decodeError is an error of encoding/json with a text that names the field
@@ -20,31 +22,50 @@ type decodeError struct {
 func (e *decodeError) Error() string { return e.msg }
 func (e *decodeError) Unwrap() error { return e.err }
 
-// newDecodeError describes err, which json.Unmarshal returned for data and a
-// value of type t.
-func newDecodeError(err error, data []byte, t reflect.Type) error {
+// decodeJSON decodes data into out, or through the types of out when it is a
+// [*wire]. Its errors name the field and not its value.
+func decodeJSON(data []byte, out any) error {
+	t := reflect.TypeOf(out)
+	var err error
+	if w, ok := out.(*wire); ok {
+		t = w.typ()
+		err = w.decode(data)
+	} else {
+		err = json.Unmarshal(data, out)
+	}
+	if err == nil {
+		return nil
+	}
 	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
 		return &decodeError{msg: fmt.Sprintf("not JSON (offset %d)", se.Offset), err: se}
 	}
-	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
-		// Value is "number 3.5" for a number that does not fit the type.
-		clean := *te
-		clean.Value, _, _ = strings.Cut(te.Value, " ")
-		msg := "not a JSON object"
-		if te.Field != "" {
-			msg = fmt.Sprintf("field %q is not %s", te.Field, wanted(te.Type))
+	// encoding/json does not name the field that an UnmarshalJSON failed for,
+	// or not in every Go version, so the field is looked for here.
+	path, cause := unreadable(data, t)
+	if cause != nil {
+		err = cause
+	}
+	te, ok := errors.AsType[*json.UnmarshalTypeError](err)
+	if !ok {
+		if path != "" {
+			err = fmt.Errorf("field %q: %w", path, err)
 		}
 
-		return &decodeError{msg: msg, err: &clean}
+		return err
 	}
-	if errors.Is(err, ErrInvalidMoney) {
-		if path := invalidMoneyPath(data, t); path != "" {
-			return fmt.Errorf("field %q: %w", path, err)
-		}
+	// Value is "number 3.5" for a number that does not fit the type.
+	clean := *te
+	clean.Value, _, _ = strings.Cut(te.Value, " ")
+	clean.Field = listIndex.ReplaceAllString(path, "") // as encoding/json writes it
+	msg := "not a JSON object"
+	if path != "" {
+		msg = fmt.Sprintf("field %q is not %s", path, wanted(te.Type))
 	}
 
-	return err
+	return &decodeError{msg: msg, err: &clean}
 }
+
+var listIndex = regexp.MustCompile(`\[\d+\]`)
 
 // wanted names what a field of type t is read from.
 func wanted(t reflect.Type) string {
@@ -64,54 +85,61 @@ func wanted(t reflect.Type) string {
 	}
 }
 
-// invalidMoneyPath finds the amount in data, JSON for a value of type t, that
-// [Money] refuses: encoding/json does not say which field an UnmarshalJSON
-// failed for. It returns "" when it finds none.
-func invalidMoneyPath(data []byte, t reflect.Type) string {
+// unreadable finds the first part of data, JSON for a value of type t, that
+// does not decode, and returns its path, "orders[2].commission" for example,
+// and the error it gives. The path is empty for data itself. The error is nil
+// when everything decodes.
+func unreadable(data json.RawMessage, t reflect.Type) (path string, err error) {
+	if t.Kind() == reflect.Pointer {
+		return unreadable(data, t.Elem())
+	}
+	leaf := reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]())
 	switch {
-	case t == reflect.TypeFor[Money]():
-		return ""
-	case t.Kind() == reflect.Pointer:
-		return invalidMoneyPath(data, t.Elem())
-	case t.Kind() == reflect.Slice:
+	case !leaf && t.Kind() == reflect.Slice:
 		var items []json.RawMessage
-		_ = json.Unmarshal(data, &items) // no list, no items
+		if json.Unmarshal(data, &items) != nil {
+			break
+		}
 		for i, item := range items {
-			if inner, bad := invalidMoneyIn(item, t.Elem()); bad {
-				return "[" + strconv.Itoa(i) + "]" + inner
+			if path, err = unreadable(item, t.Elem()); err != nil {
+				return joinPath("["+strconv.Itoa(i)+"]", path), err
 			}
 		}
-	case t.Kind() == reflect.Struct:
+
+		return "", nil
+	case !leaf && t.Kind() == reflect.Struct:
 		var fields map[string]json.RawMessage
-		_ = json.Unmarshal(data, &fields) // no object, no fields
+		if json.Unmarshal(data, &fields) != nil {
+			break
+		}
 		for i := range t.NumField() {
-			f := t.Field(i)
-			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-			if inner, bad := invalidMoneyIn(fields[name], f.Type); bad {
-				return name + inner
+			name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+			if name == "-" {
+				continue
+			}
+			for key, value := range fields {
+				// encoding/json ignores the case too.
+				if !strings.EqualFold(key, name) {
+					continue
+				}
+				if path, err = unreadable(value, t.Field(i).Type); err != nil {
+					return joinPath(name, path), err
+				}
 			}
 		}
+
+		return "", nil
 	}
 
-	return ""
+	return "", json.Unmarshal(data, reflect.New(t).Interface())
 }
 
-// invalidMoneyIn is invalidMoneyPath for one field or item: it also reports
-// whether it is, or holds, an amount that Money refuses, and returns the rest
-// of the path with its separator.
-func invalidMoneyIn(data json.RawMessage, t reflect.Type) (rest string, bad bool) {
-	if len(data) == 0 {
-		return "", false
-	}
-	if t == reflect.TypeFor[Money]() {
-		return "", new(Money).UnmarshalJSON(data) != nil
-	}
-	rest = invalidMoneyPath(data, t)
-	if rest != "" && rest[0] != '[' {
-		rest = "." + rest
+func joinPath(first, rest string) string {
+	if rest == "" || rest[0] == '[' {
+		return first + rest
 	}
 
-	return rest, rest != ""
+	return first + "." + rest
 }
 
 // letterText is a text field of the guarantee letter. The bank's signature
@@ -207,104 +235,164 @@ func jsonKind(data []byte) string {
 	}
 }
 
-// decodeLetter decodes data into dst, a type of the guarantee letter, reading
-// its texts as [letterText], its amounts as [letterAmount] and its counts as
-// [letterCount].
-func decodeLetter[T any](data []byte, dst *T) error {
-	return decodeFields(data, dst, letterFieldType)
+// wire decodes JSON into dst, a pointer to an exported type, reading some
+// fields as other types. The exported types have plain fields that cannot
+// change, and an UnmarshalJSON of theirs would be promoted into every struct
+// that embeds them, so wire decodes into a type of the same shape with the
+// other types in it and copies the values.
+//
+// The text of a [letterAmount] X goes to the field XRaw; X itself is zero when
+// the text is not an exact amount. A field that is not in the JSON keeps the
+// value of dst if it is not a struct, a pointer or a list.
+type wire struct {
+	dst    any
+	readAs *fieldTypes
 }
 
-// decodeFields decodes data into the struct dst, reading each field as the
-// type that readAs gives for it. The exported types have plain fields, so it
-// decodes into a struct with the same fields of those types and copies them.
-// The text of a [letterAmount] X goes to the field XRaw; X itself is zero when
-// the text is not an exact amount.
-func decodeFields[T any](data []byte, dst *T, readAs func(reflect.Type) reflect.Type) error {
-	to := reflect.ValueOf(dst).Elem()
-	fields := reflect.VisibleFields(to.Type())
-	for i := range fields {
-		fields[i].Type = readAs(fields[i].Type)
-	}
-	from := reflect.New(reflect.StructOf(fields)).Elem()
-	for i := range fields {
-		if to.Field(i).CanConvert(fields[i].Type) {
-			from.Field(i).Set(to.Field(i).Convert(fields[i].Type))
+// fieldTypes says what to read the fields as. It is told apart by its address.
+type fieldTypes struct {
+	of func(reflect.Type) reflect.Type
+}
+
+// asLetter decodes into dst, a type of the guarantee letter, reading its texts
+// as [letterText], its amounts as [letterAmount] and its counts as
+// [letterCount].
+func asLetter(dst any) *wire { return &wire{dst, letterFields} }
+
+// asReport decodes into dst, a daily report, reading percents as [percent].
+func asReport(dst any) *wire { return &wire{dst, reportFields} }
+
+var (
+	letterFields = &fieldTypes{func(t reflect.Type) reflect.Type {
+		switch {
+		case t == reflect.TypeFor[Money]():
+			return reflect.TypeFor[letterAmount]()
+		case t.Kind() == reflect.String:
+			return reflect.TypeFor[letterText]()
+		case t.Kind() == reflect.Int:
+			return reflect.TypeFor[letterCount]()
+		default:
+			return t
+		}
+	}}
+	reportFields = &fieldTypes{func(t reflect.Type) reflect.Type {
+		if t.Kind() == reflect.Float64 {
+			return reflect.TypeFor[percent]()
+		}
+
+		return t
+	}}
+)
+
+// typ is the type that w decodes into.
+func (w *wire) typ() reflect.Type { return wireType(reflect.TypeOf(w.dst).Elem(), w.readAs) }
+
+func (w *wire) decode(data []byte) error {
+	to, from := reflect.ValueOf(w.dst).Elem(), reflect.New(w.typ()).Elem()
+	for i := range to.NumField() {
+		if t := from.Field(i).Type(); to.Field(i).CanConvert(t) {
+			from.Field(i).Set(to.Field(i).Convert(t))
 		}
 	}
 	if err := json.Unmarshal(data, from.Addr().Interface()); err != nil {
 		return err
 	}
-	amounts := map[string]letterAmount{}
-	for i, f := range fields {
-		if a, ok := from.Field(i).Interface().(letterAmount); ok {
-			amounts[f.Name] = a
-
-			continue
-		}
-		to.Field(i).Set(from.Field(i).Convert(to.Field(i).Type()))
-	}
-	for name, a := range amounts {
-		if !a.set {
-			continue
-		}
-		k, err := parseKopecks(a.text)
-		if err != nil {
-			k = 0
-		}
-		to.FieldByName(name).Set(reflect.ValueOf(Money{Kopecks: k}))
-		to.FieldByName(name + "Raw").SetString(a.text)
-	}
+	copyWire(to, from)
 
 	return nil
 }
 
-func letterFieldType(t reflect.Type) reflect.Type {
-	switch {
-	case t == reflect.TypeFor[Money]():
-		return reflect.TypeFor[letterAmount]()
-	case t.Kind() == reflect.String:
-		return reflect.TypeFor[letterText]()
-	case t.Kind() == reflect.Int:
-		return reflect.TypeFor[letterCount]()
+type wireKey struct {
+	t      reflect.Type
+	readAs *fieldTypes
+}
+
+var wireTypes sync.Map // of wireKey to reflect.Type
+
+// wireType is t with the types of readAs in place of its fields', at any depth.
+func wireType(t reflect.Type, readAs *fieldTypes) reflect.Type {
+	if as := readAs.of(t); as != t || t == reflect.TypeFor[Money]() {
+		return as
+	}
+	switch t.Kind() {
+	case reflect.Pointer:
+		return reflect.PointerTo(wireType(t.Elem(), readAs))
+	case reflect.Slice:
+		return reflect.SliceOf(wireType(t.Elem(), readAs))
+	case reflect.Struct:
+		if known, ok := wireTypes.Load(wireKey{t, readAs}); ok {
+			return known.(reflect.Type)
+		}
+		fields := reflect.VisibleFields(t)
+		for i := range fields {
+			fields[i].Type = wireType(fields[i].Type, readAs)
+		}
+		made := reflect.StructOf(fields)
+		wireTypes.Store(wireKey{t, readAs}, made)
+
+		return made
 	default:
 		return t
 	}
 }
 
-// UnmarshalJSON decodes a Header. A number in place of a text is read as the
-// text it was written with, in every type of the letter, because
-// [OrderData.SignedString] needs the values as they came.
-func (h *Header) UnmarshalJSON(data []byte) error { return decodeLetter(data, h) }
+// copyWire copies from, of the [wireType] of to's type, into to.
+func copyWire(to, from reflect.Value) {
+	if from.CanConvert(to.Type()) {
+		to.Set(from.Convert(to.Type()))
 
-// UnmarshalJSON decodes an Expansion; see [Header.UnmarshalJSON].
-func (e *Expansion) UnmarshalJSON(data []byte) error { return decodeLetter(data, e) }
-
-// UnmarshalJSON decodes a Customer; see [Header.UnmarshalJSON].
-func (c *Customer) UnmarshalJSON(data []byte) error { return decodeLetter(data, c) }
-
-// UnmarshalJSON decodes a document; see [Header.UnmarshalJSON].
-func (d *PassportOrResidencePermitDocument) UnmarshalJSON(data []byte) error {
-	return decodeLetter(data, d)
+		return
+	}
+	switch from.Kind() {
+	case reflect.Pointer:
+		to.SetZero()
+		if !from.IsNil() {
+			to.Set(reflect.New(to.Type().Elem()))
+			copyWire(to.Elem(), from.Elem())
+		}
+	case reflect.Slice:
+		to.SetZero()
+		if !from.IsNil() {
+			to.Set(reflect.MakeSlice(to.Type(), from.Len(), from.Len()))
+			for i := range from.Len() {
+				copyWire(to.Index(i), from.Index(i))
+			}
+		}
+	case reflect.Struct:
+		// The amounts come last: their texts go to other fields.
+		amounts := map[string]letterAmount{}
+		for i := range from.NumField() {
+			if a, ok := from.Field(i).Interface().(letterAmount); ok {
+				amounts[from.Type().Field(i).Name] = a
+			} else {
+				copyWire(to.Field(i), from.Field(i))
+			}
+		}
+		for name, a := range amounts {
+			if !a.set {
+				continue
+			}
+			k, err := parseKopecks(a.text)
+			if err != nil {
+				k = 0
+			}
+			to.FieldByName(name).Set(reflect.ValueOf(Money{Kopecks: k}))
+			to.FieldByName(name + "Raw").SetString(a.text)
+		}
+	}
 }
 
-// UnmarshalJSON decodes a document; see [Header.UnmarshalJSON].
-func (d *IDCardDocument) UnmarshalJSON(data []byte) error { return decodeLetter(data, d) }
+// UnmarshalJSON decodes an Invoice. It reads a number in place of a text as
+// the text it was written with, because [OrderData.SignedString] needs the
+// values as they came, and keeps the text of invoice_amount in
+// InvoiceAmountRaw, also when the text is not an exact amount and
+// InvoiceAmount is therefore zero.
+func (in *Invoice) UnmarshalJSON(data []byte) error { return asLetter(in).decode(data) }
 
-// UnmarshalJSON decodes a document; see [Header.UnmarshalJSON].
-func (d *InternationalPassport) UnmarshalJSON(data []byte) error { return decodeLetter(data, d) }
-
-// UnmarshalJSON decodes a Payment; see [Header.UnmarshalJSON].
-func (p *Payment) UnmarshalJSON(data []byte) error { return decodeLetter(data, p) }
-
-// UnmarshalJSON decodes an Invoice; see [Header.UnmarshalJSON]. It keeps the
-// text of invoice_amount in InvoiceAmountRaw, also when the text is not an
-// exact amount and InvoiceAmount is therefore zero.
-func (in *Invoice) UnmarshalJSON(data []byte) error { return decodeLetter(data, in) }
-
-// UnmarshalJSON decodes a Bank; see [Header.UnmarshalJSON]. It keeps the text
-// of credit_amount and customer_pay_amount as [Invoice.UnmarshalJSON] does,
-// and accepts available_parts_count both as a number and as a numeric string.
-func (bk *Bank) UnmarshalJSON(data []byte) error { return decodeLetter(data, bk) }
+// UnmarshalJSON decodes a Bank as [Invoice.UnmarshalJSON] does an Invoice: it
+// keeps the text of credit_amount and customer_pay_amount, and accepts
+// available_parts_count both as a number and as a numeric string.
+func (bk *Bank) UnmarshalJSON(data []byte) error { return asLetter(bk).decode(data) }
 
 // percent is commission_percent, which may come as a number or as a string
 // that holds one.
@@ -331,16 +419,4 @@ func (p *percent) UnmarshalJSON(data []byte) error {
 	*p = percent(f)
 
 	return nil
-}
-
-// UnmarshalJSON decodes a ReportOrder and accepts commission_percent both as
-// a number and as a string that holds a JSON number.
-func (r *ReportOrder) UnmarshalJSON(data []byte) error {
-	return decodeFields(data, r, func(t reflect.Type) reflect.Type {
-		if t.Kind() == reflect.Float64 {
-			return reflect.TypeFor[percent]()
-		}
-
-		return t
-	})
 }
