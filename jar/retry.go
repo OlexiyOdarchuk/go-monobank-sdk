@@ -63,10 +63,11 @@ func isTransientStatus(code int) bool {
 	return code == http.StatusTooManyRequests || (code >= 500 && code <= 599)
 }
 
-// networkFailure is the error of an attempt that got no answer. Both lookups
-// change nothing, so it is worth another one unless the caller ended the call.
-func networkFailure(ctx context.Context, err error) error {
-	err = fmt.Errorf("jar: do request: %w", err)
+// networkFailure is the error of an attempt that got no whole answer. Both
+// lookups change nothing, so it is worth another one unless the caller ended
+// the call.
+func networkFailure(ctx context.Context, doing string, err error) error {
+	err = fmt.Errorf("jar: %s: %w", doing, err)
 	if ctx.Err() != nil {
 		return err
 	}

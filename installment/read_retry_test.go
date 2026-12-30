@@ -184,10 +184,12 @@ var errRefused = errors.New("connection refused")
 func refused(*http.Request) (*http.Response, error) { return nil, errRefused }
 
 // brokenBody is an answer whose body breaks off.
-func brokenBody(code int) answer {
+func brokenBody(code int) answer { return cutAfter(code, `{"a"`) }
+
+func cutAfter(code int, body string) answer {
 	return func(r *http.Request) (*http.Response, error) {
 		resp, err := status(code, "")(r)
-		resp.Body = io.NopCloser(io.MultiReader(strings.NewReader(`{"a"`), errReader{}))
+		resp.Body = io.NopCloser(io.MultiReader(strings.NewReader(body), errReader{}))
 
 		return resp, err
 	}
@@ -252,10 +254,49 @@ func TestFinalAnswers_areNotAskedForAgain(t *testing.T) {
 			assert.Len(t, b.sent, 1, "%s %d", name, code)
 		}
 		// The bank did its part: a body that is no answer is returned at once.
-		b := &bank{answers: []answer{brokenBody(c.ok)}}
+		if name == "CreateQRCart" || name == "CancelQRCart" {
+			continue // the body is not decoded
+		}
+		b := &bank{answers: []answer{status(c.ok, "<html>")}}
 		require.ErrorIs(t, c.call(t.Context(), b.client(t)), ErrIncompleteResponse, name)
 		assert.Len(t, b.sent, 1, name)
 	}
+}
+
+// An answer that breaks off is asked for again if the call only reads. The
+// error of one that changes something says that it may have been done.
+func TestBrokenAnswer(t *testing.T) {
+	for name, c := range apiCalls() {
+		b := &bank{answers: []answer{brokenBody(c.ok)}}
+		err := c.call(t.Context(), b.client(t))
+		require.ErrorIs(t, err, ErrIncompleteResponse, name)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF, name)
+		want := 1
+		if c.read {
+			want = 3
+		}
+		assert.Len(t, b.sent, want, name)
+		said := strings.Count(err.Error(), "; the operation may have been done") + strings.Count(err.Error(), "; the bank may have ")
+		if c.read {
+			assert.Zero(t, said, "%s: %v", name, err)
+		} else {
+			assert.Equal(t, 1, said, "%s: %v", name, err)
+		}
+
+		b = &bank{answers: []answer{brokenBody(c.ok), status(c.ok, c.answer)}}
+		err = c.call(t.Context(), b.client(t))
+		assert.Equal(t, c.read, err == nil, "%s: %v", name, err)
+
+		if strings.HasPrefix(c.answer, "{") { // whole JSON, then the break
+			b = &bank{answers: []answer{cutAfter(c.ok, c.answer)}}
+			require.NoError(t, c.call(t.Context(), b.client(t)), name)
+			assert.Len(t, b.sent, 1, name)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	b := &bank{answers: []answer{func(r *http.Request) (*http.Response, error) { cancel(); return brokenBody(200)(r) }}}
+	require.ErrorIs(t, readCalls()["JSON"].call(ctx, b.client(t)), io.ErrUnexpectedEOF)
+	assert.Len(t, b.sent, 1)
 }
 
 func readCalls() map[string]apiCall {

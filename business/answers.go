@@ -188,11 +188,12 @@ func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
 func (c *Client) writePayslips(req *http.Request) ([]byte, error) {
 	var body answerBody
 	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
-		if body.received {
+		switch {
+		case !body.received:
+			return nil, err
+		case !json.Valid(body.Bytes()): // whole JSON is enough
 			return nil, payslipOutcomeError{err}
 		}
-
-		return nil, err
 	}
 
 	return body.Bytes(), nil

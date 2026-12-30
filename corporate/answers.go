@@ -34,11 +34,12 @@ func mayExist(what string, err error) error {
 func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out any) error {
 	var answer createAnswer
 	if err := c.do(req, a, &answer, http.StatusOK); err != nil {
-		if answer.received {
+		switch {
+		case !answer.received:
+			return err
+		case !json.Valid(answer.body.Bytes()): // whole JSON is enough
 			return mayExist(what, err)
 		}
-
-		return err
 	}
 	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
 		return mayExist(what, monobank.ErrEmptyResponse)

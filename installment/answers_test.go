@@ -431,10 +431,10 @@ func TestDecodeErrorsNameTheField(t *testing.T) {
 		{`{"orders":[{"order_id":"o"},null,{"order_id":4149}]}`, report, pre + `field "orders[2].order_id" is not text`},
 		// The first in the order of the type, whatever encoding/json met first.
 		{`{"orders":[{"commission_percent":true,"pay_parts":"4149"}]}`, report, pre + `field "orders[0].pay_parts" is not a whole number`},
-		{`{"order_id":4149}`, order, pre + `field "order_id" is not text`},
+		{`{"order_id":4149}`, order, pre + `field "order_id" is not text; the operation may have been done`},
 		// Only the last value of a repeated key is looked at.
 		{`{"iban":4149,"iban":"i"}`, data, pre + "a field has a value of another type"},
-		{`["4149"]`, order, pre + "not a JSON object"},
+		{`["4149"]`, order, pre + "not a JSON object; the operation may have been done"},
 		{`["4149"]`, data, pre + "not a JSON object"},
 		{`{"total_sum":4149,Ж`, data, pre + "not JSON (offset "},
 	} {

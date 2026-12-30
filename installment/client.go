@@ -797,7 +797,12 @@ func (c *Client) attempt(
 	}
 	defer resp.Body.Close()
 	if slices.Contains(wantStatus, resp.StatusCode) {
-		return read(resp)
+		err := read(resp)
+		if cut, ok := err.(*retry.Transient); ok && ctx.Err() != nil { //nolint:errorlint // made by readBody
+			return cut.Cause // the caller ended the call
+		}
+
+		return err
 	}
 
 	// An error answer is JSON or a gateway page, never a PDF.
@@ -848,15 +853,14 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limi
 func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error {
 	if out == nil {
 		// Nothing is read from the body, so its size is not a reason to fail.
-		if _, err := io.Copy(io.Discard, io.LimitReader(r, limit)); err != nil {
-			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(err, path))
-		}
-
-		return nil
+		r, limit = io.LimitReader(r, limit), limit+1
 	}
 	body, err := c.readResponse(r, path, limit)
-	if err != nil {
+	if err != nil && !json.Valid(body) { // whole JSON before a break is enough
 		return err
+	}
+	if out == nil {
+		return nil
 	}
 	// null would decode without an error and leave out empty.
 	if v := bytes.TrimSpace(body); len(v) == 0 || string(v) == "null" {
@@ -872,11 +876,15 @@ func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error 
 // readResponse reads the body of a response to path that has the
 // expected status, so its errors wrap [ErrIncompleteResponse]. It reads
 // one byte more than limit to tell a body of exactly limit bytes from a
-// longer one, which a bare io.LimitReader would return cut short.
+// longer one, which a bare io.LimitReader would return cut short. The error of
+// a body that broke off is a [*retry.Transient], beside the part that came.
 func (c *Client) readResponse(r io.Reader, path string, limit int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(err, path))
+		return b, &retry.Transient{
+			RetryAfter: retry.NoHint,
+			Cause:      fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(err, path)),
+		}
 	}
 	if int64(len(b)) > limit {
 		return nil, fmt.Errorf("%w: %w: more than %d bytes", ErrIncompleteResponse, ErrResponseTooLarge, limit)

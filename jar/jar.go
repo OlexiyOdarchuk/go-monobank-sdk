@@ -607,7 +607,7 @@ func (c *Client) byLongID(ctx context.Context, call *notsent.Call, longJarID str
 	req.Header.Set("User-Agent", c.userAgent)
 	resp, err := call.Do(c.h.Do, c.connections, req)
 	if err != nil {
-		return nil, networkFailure(ctx, scrubURL(err, u, safeURL, longJarID))
+		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL, longJarID))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
@@ -616,7 +616,7 @@ func (c *Client) byLongID(ctx context.Context, call *notsent.Call, longJarID str
 	// 5xx is still retried and still reaches the caller as the bank's
 	// answer, as in the shared client.
 	if err != nil && resp.StatusCode == http.StatusOK {
-		return nil, fmt.Errorf("jar: read response body: %w", scrubURL(err, u, safeURL, longJarID))
+		return nil, networkFailure(ctx, "read response body", scrubURL(err, u, safeURL, longJarID))
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
@@ -797,14 +797,14 @@ func (c *Client) byShortID(ctx context.Context, call *notsent.Call, body []byte)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := call.Do(c.h.Do, c.connections, req)
 	if err != nil {
-		return nil, networkFailure(ctx, scrubURL(err, u, safeURL))
+		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL))
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
 	// As in byLongID: only a 200 needs its body whole, and for any other
 	// status a body that breaks off must not hide the status.
 	if err != nil && resp.StatusCode == http.StatusOK {
-		return nil, fmt.Errorf("jar: read response body: %w", scrubURL(err, u, safeURL))
+		return nil, networkFailure(ctx, "read response body", scrubURL(err, u, safeURL))
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound

@@ -424,11 +424,12 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 
 	var answer paymentAnswer
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/create", false, p, &answer); err != nil {
-		if answer.received {
+		switch {
+		case !answer.received:
+			return nil, err
+		case !json.Valid(answer.body.Bytes()): // whole JSON is enough
 			return nil, outcomeUnknown(err)
 		}
-
-		return nil, err
 	}
 	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
 		return nil, outcomeUnknown(monobank.ErrEmptyResponse)
@@ -578,11 +579,12 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 	}
 	var answer paymentAnswer
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/cancel", false, paymentIDRequest{paymentID}, &answer); err != nil {
-		if answer.received {
+		switch {
+		case !answer.received:
+			return nil, err
+		case !json.Valid(answer.body.Bytes()): // whole JSON is enough
 			return nil, maybeCancelled(err)
 		}
-
-		return nil, err
 	}
 	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
 		return nil, maybeCancelled(monobank.ErrEmptyResponse)

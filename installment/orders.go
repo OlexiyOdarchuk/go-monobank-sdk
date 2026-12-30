@@ -102,14 +102,15 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 		Message lenient.Text `json:"message"` // says why there is no order_id
 	}
 	if err := c.doJSON(noretry.With(ctx), "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
-		return nil, err
+		return nil, mayBeDone(err)
 	}
 	if isBlank(out.OrderID) {
 		if out.Message != "" {
+			// The bank says why there is no order.
 			return nil, fmt.Errorf("%w: no order_id: %s", ErrIncompleteResponse, banktext.Line(string(out.Message)))
 		}
 
-		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
+		return nil, mayBeDone(fmt.Errorf("%w: no order_id", ErrIncompleteResponse))
 	}
 
 	return &CreateOrderResponse{OrderID: out.OrderID}, nil
@@ -149,6 +150,16 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 	}
 
 	return &out, nil
+}
+
+// mayBeDone adds to err, of a call that creates or cancels something, that the
+// bank may have done it: it did answer with the expected status.
+func mayBeDone(err error) error {
+	if !errors.Is(err, ErrIncompleteResponse) {
+		return err
+	}
+
+	return fmt.Errorf("%w; the operation may have been done", err)
 }
 
 // readBeforeRepeat adds to an [ErrIncompleteResponse] of a call that changes

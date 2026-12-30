@@ -91,6 +91,15 @@ func (a *answer) ReadFrom(r io.Reader) (int64, error) {
 
 func (a *answer) Write(p []byte) (int, error) { return a.body.Write(p) }
 
+// Len and Truncate let [monobank.Client.Do] repeat a read whose answer broke
+// off: the next attempt starts anew.
+func (a *answer) Len() int { return a.body.Len() }
+
+func (a *answer) Truncate(n int) {
+	a.body.Truncate(n)
+	a.received = false
+}
+
 // do sends req and has the error of another status take its code and text
 // from the bank's first message.
 func (c *Client) do(req *http.Request, v any, expected int) error {
