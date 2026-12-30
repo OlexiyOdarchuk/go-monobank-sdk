@@ -23,6 +23,8 @@ func TestClassifySubscription(t *testing.T) {
 		WalletData: acquiring.SubscriptionWalletData{Status: acquiring.WalletCreated},
 	}
 	assert.Equal(t, acquiring.HealthAwaitingFirstPayment, acquiring.ClassifySubscription(active))
+	active.Summary.TotalPaid = -1
+	assert.Equal(t, acquiring.HealthAwaitingFirstPayment, acquiring.ClassifySubscription(active))
 	active.Summary.TotalPaid = 1
 	assert.Equal(t, acquiring.HealthActive, acquiring.ClassifySubscription(active))
 
@@ -96,6 +98,7 @@ func TestFirstPayment(t *testing.T) {
 				first, paid = tc.failedWallet, tc.failedWallet
 			}
 			assert.Equal(t, first, acquiring.ClassifyChargeWithPaid(tc.payment, wallet, 0))
+			assert.Equal(t, first, acquiring.ClassifyChargeWithPaid(tc.payment, wallet, -1))
 			assert.Equal(t, paid, acquiring.ClassifyChargeWithPaid(tc.payment, wallet, 1))
 			assert.Equal(t, paid, acquiring.ClassifyCharge(tc.payment, wallet))
 		}

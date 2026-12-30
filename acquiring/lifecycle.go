@@ -75,6 +75,10 @@ func (h SubscriptionHealth) RetainAccess() bool {
 //	active, paid previously → HealthActive
 //	anything else / nil     → HealthUnknown
 //
+// "No payment yet" is Summary.TotalPaid of zero or less. A response
+// without summary decodes to 0 paid, so an active subscription in it is
+// [HealthAwaitingFirstPayment].
+//
 // Summary.TotalFailed is cumulative and does not identify the most
 // recent charge. Use [ClassifyChargeWithPaid] for individual charges.
 func ClassifySubscription(st *SubscriptionStatusResponse) SubscriptionHealth {
@@ -88,7 +92,7 @@ func ClassifySubscription(st *SubscriptionStatusResponse) SubscriptionHealth {
 		return HealthWalletDead
 	}
 	if st.Status == SubscriptionActive {
-		if st.Summary.TotalPaid == 0 {
+		if st.Summary.TotalPaid <= 0 {
 			return HealthAwaitingFirstPayment
 		}
 		return HealthActive
@@ -99,6 +103,15 @@ func ClassifySubscription(st *SubscriptionStatusResponse) SubscriptionHealth {
 // ClassifyCharge classifies a charge without payment history. A success
 // takes precedence over a failed wallet. Only use this for subscribers
 // known to have paid. For initial access use [ClassifyChargeWithPaid].
+//
+//	charge success, any wallet → HealthActive
+//	otherwise, wallet failed   → HealthWalletDead
+//	charge failed              → HealthChargeFailed (grace)
+//	charge new                 → HealthActive
+//	anything else              → HealthUnknown
+//
+// walletStatus may be "" when it is not at hand — the classification
+// then falls back to the payment status alone.
 func ClassifyCharge(payment SubscriptionPaymentStatus, walletStatus WalletStatus) SubscriptionHealth {
 	return classifyCharge(payment, walletStatus, false)
 }
@@ -107,8 +120,20 @@ func ClassifyCharge(payment SubscriptionPaymentStatus, walletStatus WalletStatus
 // status. Success pays for this period even if the card cannot be used
 // again. Otherwise a failed wallet is terminal, and a subscriber with no
 // successful payment must wait before receiving access or grace.
+//
+//	charge success, any wallet            → HealthActive
+//	otherwise, wallet failed              → HealthWalletDead
+//	0 paid: charge failed, new or unknown → HealthAwaitingFirstPayment
+//	1 or more paid: charge failed         → HealthChargeFailed (grace)
+//	1 or more paid: charge new            → HealthActive
+//	1 or more paid: anything else         → HealthUnknown
+//
+// A totalPaid of zero or less means none paid. A status response without
+// summary decodes to 0 paid, so a charge that is not a success is then
+// [HealthAwaitingFirstPayment] unless the wallet failed. walletStatus may
+// be "" when it is not at hand.
 func ClassifyChargeWithPaid(payment SubscriptionPaymentStatus, walletStatus WalletStatus, totalPaid int) SubscriptionHealth {
-	return classifyCharge(payment, walletStatus, totalPaid == 0)
+	return classifyCharge(payment, walletStatus, totalPaid <= 0)
 }
 
 func classifyCharge(payment SubscriptionPaymentStatus, walletStatus WalletStatus, awaitingFirst bool) SubscriptionHealth {
