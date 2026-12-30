@@ -422,6 +422,17 @@ wait between their own requests, because the bank allows one statement call a mi
 
 ## Webhooks and callbacks
 
+`internal/bodyread` applies one read deadline to the whole body (10 s by default) for the
+SDK handlers and the relay API; a body that does not arrive in time is answered 408. It
+clears the deadline after a successful read and keeps it after a failed one, so it also
+bounds what net/http reads before it sends the answer. A deadline set by middleware is
+replaced. The handlers close the HTTP/1 connection after any body that was not read to the
+end. Where the deadline cannot be set, the body is read without it and the server's own
+timeouts apply. The routes of `laravelmonobank` have the same default, but Laravel reads a
+JSON body before the handler, so only Laravel's limit applies to it: `SERVER_BODY_TIMEOUT`,
+how long a body may go without new data. When the handler reads the body, the earlier of the
+two ends the read.
+
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, without
 userinfo or a fragment. An empty one is refused too, because to the bank it means "remove

@@ -105,8 +105,11 @@ func checkWalletTokens(in *WalletPaymentRequest) error {
 // payment module for a CMS.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/post--api--merchant--wallet--payment
 //
+// Check the response Status before TDSUrl; see [PaymentDirectResponse].
+//
 // After a lost response, reconcile before sending again. A missing
-// statement entry alone cannot rule out a successful operation.
+// statement entry alone cannot rule out a successful operation, and an
+// entry proves a payment only with [StatusSuccess].
 func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*WalletPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest

@@ -8,6 +8,43 @@ against the saved order and payment state. Events may arrive out of order: the o
 with the larger `modifiedDate` is current. Compare `modifiedDate` with what you
 stored, and never let an event with an older `modifiedDate` overwrite a newer state.
 
+When an acquiring response or webhook is missing:
+
+- A row of `acquiring.Client.Statement` means that the invoice was paid only with status
+  `success`; it can also be `hold`, `processing` or `failure`. No status shows a refund:
+  refunds are only in the row's `CancelList`, so check it before shipping. A missing row
+  proves nothing.
+- Repeat a refund only with the same `ExtRef`, and only when every attempt with it either
+  is listed as failed in `CancelList` of `acquiring.Client.InvoiceStatus` or got its own
+  answer with a 4xx other than 408 and 429. A refused repeat says nothing about an earlier
+  attempt whose answer was lost, and an attempt that is not listed may still be under way.
+  The statement's `CancelList` has neither `ExtRef` nor a status.
+- After a lost response to an invoice for a QR cash desk, read `acquiring.Client.QRDetails`
+  before sending again. If it shows your invoice, keep it. Or reset the amount with
+  `acquiring.Client.QRResetAmount`, invalidate the invoice with
+  `acquiring.Client.RemoveInvoice` and check with `acquiring.Client.InvoiceStatus` that it
+  was not paid, before creating a new one: the docs do not say that a reset makes the
+  invoice unpayable. After `ORDER_IN_PROGRESS` create no other invoice and follow that
+  invoice ID. No invoice ID does not prove that the request was lost, the buyer may have
+  paid already: look for your `Reference` in the statement. A missing row there proves
+  nothing either.
+- In the response of `acquiring.Client.PaymentDirect` or `acquiring.Client.WalletPayment`
+  `success` and `failure` are final. Send the buyer to `TDSUrl` only when the status is
+  `processing` and `TDSUrl` is not empty. Otherwise, while the status is not final, use
+  `acquiring.Client.PollInvoice`.
+- `acquiring.Client.SyncPayment` has no webhook address. Read the status in its response,
+  then use `acquiring.Client.PollInvoice` while it is not final. Only `success` is a
+  payment; polling stops at `hold` only with `TreatHoldAsTerminal`.
+- `acquiring.ClassifyChargeWithPaid` does not see a cancellation: check the subscription's
+  status first. With no charges listed, try an earlier `DateFrom`, then pass `""` as the
+  charge status. `Summary.TotalPaid` counts every charge ever made, so it does not show
+  that the current period is paid.
+- After a cancellation count access from the latest successful charge. Read every page with
+  `acquiring.Client.SubscriptionPaymentsAll` and compare `ChargedAt`: the docs do not state
+  the order. A refunded charge no longer pays for its period.
+- On `acquiring.HealthWalletDead` cancel the subscription first, then ask the customer for
+  a new one.
+
 For the monopay button, sign the order on the server with `acquiring.SignMonoPayOrder`
 and read the key with `acquiring.ParseMonoPayPrivateKey`. Take the amount and items from
 the saved order, not from the browser, and use a new request ID for every order. The buyer

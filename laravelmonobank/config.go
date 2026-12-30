@@ -96,6 +96,12 @@ type Config struct {
 	// installment.WithBaseURL the client talks to production.
 	InstallmentOptions []installment.Option
 
+	// BodyTimeout in the options of the webhooks below limits the reading
+	// of the whole body by the handler: 0 means 10 s, a negative value no
+	// limit of its own. Laravel reads a JSON body before the handler, so
+	// only Laravel's limit applies to it: SERVER_BODY_TIMEOUT, how long a
+	// body may go without new data.
+
 	// PersonalWebhook configures the personal webhook handler
 	// (webhook.NewHandler). Setting OnEvent mounts the route. When Keys
 	// is nil, the key comes from the bank's public /bank/sync. When no
