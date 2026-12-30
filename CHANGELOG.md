@@ -14,6 +14,16 @@
   адреси на межі мережі банку (403 зі сторінкою замість JSON) і відмову `VPN_BLOCKED`. `APIError` без
   назв полів у коді перестане компілюватися.
 
+- `corporate.Client.GrantsIter` читає всі чинні доступи й тримається 10 запитів на хвилину
+  разом із повторами; повторений банком курсор завершує його помилкою
+  `ErrGrantCursorRepeated`. Власним реалізаціям інтерфейсу `corporate.API` і мокам треба
+  додати метод `GrantsIter` (#596).
+- `corporate.SignatureStatusResponse.IsSigned` та `IsFinished`; `corporate.KeyReasonOf` з типом
+  `KeyReason` називає причину 403 (`KeyReasonUnknown`, `KeyReasonNotActive`,
+  `KeyReasonInvalidSign`) (#596).
+- `corporate` читає `inn` (`MonoID`) і `tin` підписанта також як число; `auth.Corp` маскується у
+  `fmt` і `slog`, як інші типи (#596).
+
 - **`openbanking`: виписка всіма сторінками й зручніші відповіді (#590).** Інтерфейс `API` не
   змінився.
   - `Client.TransactionsAll` — ітератор за всіма сторінками виписки; курсор, що повторився, —
@@ -38,6 +48,12 @@
   `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`; `installment.ErrInvalidBaseURL` і
   `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
 
+- **Увага: `corporate.BankRequestHandler` дедуплікує за замовчуванням (#604).** Повтор
+  отримує 200 без `OnRequest`. Ключ — `bank-request|` і `statementItem.id`, як радить
+  специфікація, а без нього хеш тіла; через префікс одне сховище може служити й
+  `webhook.Handler`. Нові поля `BankRequestOptions`: `Dedup`, `DedupContext`, `DedupClaim` (типи з
+  пакета `webhook`) і `NoDedup`, що вимикає дедуплікацію; більше ніж одне з них — помилка
+  `corporate.ErrDedupConflict`. Без власного сховища ключі живуть у пам'яті процесу.
 - `corporate.SignatureCallbackHandler` (`NewSignatureCallbackHandler`,
   `SignatureCallbackOptions`) приймає сповіщення monoКЕП, які банк надсилає на `callbackUrl`,
   на окремому маршруті й передає в `OnRequestID` лише неперевірений `requestId` (#321).
@@ -48,6 +64,14 @@
   10 с, після нього 408) читання тіла, `MaxBodyBytes`
   (`DefaultSignatureCallbackMaxBodyBytes`, 1 МіБ) його розмір. Без `OnRequestID` конструктор
   повертає `ErrNilOnRequestID`. `BankRequestHandler` і далі вимагає підпису.
+
+- **`webhook.Options.OnPayment`: кінцевий стан платежу (#604).** За специфікацією банк
+  надсилає його на вебхук токена, коли платіж створено без `callbackUrl`; раніше таке тіло
+  потрапляло в `OnUnknownType`. Чи підписаний цей запит, специфікація не каже: без дійсного
+  `X-Sign` відповідь 401, як і для решти.
+- **`acquiring.WebhookHandlerOptions.OnUnparsed` (#604)** отримує підписаний стан інвойсу,
+  який SDK не може прочитати (`acquiring.UnparsedWebhook`: тіло, причина й готовий звіт). Без
+  цієї функції відповідь 400, а `OnError` отримує `acquiring.ErrWebhookUnparsed`.
 
 - `jar.ParseShareLink` дістає короткий id з посилання на банку (#594):
   `https://send.monobank.ua/jar/<id>` або старішого без `/jar/`, зі схемою чи без неї, з
@@ -113,13 +137,18 @@
   На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
   рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
   `GrantedAt` нульовий, якщо банк не надіслав дати або її не вдалося прочитати;
-  `expiresAt`, що не є RFC 3339, лишається помилкою всієї сторінки.
+  `expiresAt`, що не є RFC 3339, не ламає сторінки: `ExpiresAt` вказує на нульовий час
+  (доступ читається як завершений, а не безстроковий), текст банку лежить у новому полі
+  `ExpiresAtText` (#596). У решті полів рядка число читається
+  як текст, а значення іншого типу лишається порожнім. Рядок, що не є об'єктом, зокрема `null`, не потрапляє на сторінку, а разом із нею повертається
+  `ErrGrantsUnreadable`; `GrantsIter` читає далі й повідомляє про це наприкінці. Відповідь без
+  `grants` є помилкою, що обгортає `monobank.ErrEmptyResponse`.
   Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
 
 - `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
   приховує всі поля у `fmt` та `slog`. Якщо у відповіді немає жодного поля monoID
   (сам `clientId` не рахується), метод повертає нову помилку `corporate.ErrNoMonoIDData`:
-  перевірте права доступу. Метод `ClientInfo` не змінився. Реалізаціям `corporate.API`
+  перевірте права доступу. Реалізаціям `corporate.API`
   і мокам треба додати метод `MonoID`.
 
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
@@ -394,6 +423,9 @@
 
 - **[Agent Skill для Go](skills/monobank/SKILL.md) (#76).** Додано поради щодо
   інтеграції SDK, пʼять прикладів з тестами й архів `monobank-skill.zip` у релізах.
+- **`webhook.Options.OnUnknownEvent` (#604)** отримує подію невідомого типу, як і
+  `OnUnknownType`, але може повернути помилку: тоді відповідь 500, і банк повторить доставку.
+  Обидві функції разом — помилка `webhook.ErrUnknownTypeConflict`.
 - **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
   поведінку API monobank, а також тип `Report` і `Kind`. Поки що SDK нічого не виявляє й
   нічого не надсилає: `Configure` лише зберігає налаштування.
@@ -575,6 +607,40 @@
   `decode response: field "accounts[0].balance" is not a whole number`; `*json.UnmarshalTypeError`
   і далі знаходить `errors.As`. Текст остаточної помилки після повторів більше не починається з
   `transient HTTP 503:`.
+
+- **Увага: `corporate` перевіряє запити до надсилання (#596).** Нічого не надсилається, а помилка
+  називає поле, якщо:
+  - `requestID` у `ClientInfo`, `MonoID`, `Transactions`, `TransactionsRange(Iter)`, `CheckAuth`,
+    `CheckAuthStatus`, `SignatureStatus` чи `SignatureCancel` порожній, має пробіли на краях або
+    керівні символи (`ErrEmptyID`);
+  - у `SignatureCreate` не від 1 до 10 документів, немає назви чи типу, геш не з
+    шістнадцяткових цифр (для `Dstu256` і `Gost` їх має бути 64), не задано `HashType`
+    (банк узяв би застарілий Gost) або `CallbackURL` не є адресою, придатною для вебхука (`ErrInvalidSignatureRequest`). Адресу `http` поза
+    localhost, яку раніше SDK надсилав, тепер пропускає лише `AllowInsecureCallback(true)`,
+    призначений для тестів і налагодження; для `X-Callback` він діє, як і раніше;
+  - період `Transactions` не йде від меншого до більшого або довший за 2 682 000 с
+    (`bank.ErrInvalidTimeRange`);
+  - право не є латинською літерою (`ErrInvalidPermissions`), `SendIDs` не мають вигляду `jar/…`
+    (`ErrInvalidSendID`), `X-Callback` містить пробіли, логін, фрагмент, не-ASCII символи чи
+    неможливий порт (`ErrInvalidCallback`, її текст тепер «corporate: invalid X-Callback»);
+  - назва в `Rename` порожня або довша за 200 символів (`ErrInvalidCompanyName`).
+- **Увага: неповна відповідь у `corporate` стала помилкою (#596).** Вона обгортає
+  `monobank.ErrEmptyResponse`, коли бракує `id` у `GetSettings`, `permissions` у `ClientInfo`,
+  `status` у `RegistrationStatus` і `RegistrationCancel` (а для `Approved` і `keyId`), `requestId`
+  чи статусу документа в `SignatureStatus`; `ClientInfo` і `SignatureStatus` разом із помилкою
+  повертають те, що вдалося прочитати. Після `Auth`, `Register` і `SignatureCreate`
+  помилка каже, що запит міг бути створений; `SignatureCreate` разом із нею повертає відповідь,
+  якщо в ній є `requestId`. `CheckAuthStatus` вважає доступ безстроковим лише за `{}`: порожнє
+  тіло дає `ErrAccessStatusUnreadable`, а те, що вдалося прочитати, повертається з помилкою.
+  `MonoID` із самими пробілами в полях повертає `ErrNoMonoIDData`.
+- **Увага: `corporate.Auth`, `AuthWithOptions`, `Register` і `SignatureCreate` надсилаються один раз
+  і з `WithUnsafeRetries` (#596).** `RegistrationStatus` лише читає, тож повторюється, як `GET`.
+- **Увага: `corporate.Register`, `RegistrationStatus` і `RegistrationCancel` звіряють відкритий ключ
+  (#596).** Без ключа береться ключ, яким клієнт підписує запити; інший ключ відхиляється
+  (`ErrPublicKeyMismatch`). Якщо власна реалізація `auth.CorpAuthMakerAPI` не має `PublicKeyPEM`,
+  переданий ключ надсилається як є, а без ключа повертається `ErrNoPublicKey`. `X-Key-Id` у цих
+  запитах більше не надсилається: за специфікацією він не потрібен.
+
 - **Увага:** `openbanking.RequestTestCertificate` на продакшн-адресі (типова для `New`)
   повертає `ErrInvalidRequest`, нічого не надсилаючи (#590). Створюйте клієнт через
   `NewSandbox`.
@@ -752,7 +818,7 @@
 - **Увага:** `acquiring.WalletPayment` відхиляє `ErrEmptyID` непорожні `CardToken`, `GToken` і
   `AToken` з самих пробілів.
 - **Увага:** `corporate.RevokeGrant` відхиляє `ErrEmptyID` також `requestID` з пробілами на
-  краях або керівними символами.
+  краях або керівними символами. Так само роблять решта викликів `corporate` з `requestID` (#596).
 - **Увага.** `bank.DrainWindow` повертає `ErrInvalidTimeRange` для `to < from` замість порожнього успішного результату. Запитів немає (#392).
 
 - **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту (#524).**
@@ -1301,6 +1367,23 @@
   виклику (#382).** Раніше вона рахувалася від його початку, тож після повтору наступний
   запит міг піти раніше ніж за 60 с після останнього.
 
+- **Увага: підписана подія без обов'язкових полів більше не доходить до `OnEvent` (#604).**
+  - `webhook.Handler`: подія без `id`, `time`, `amount` чи `currencyCode` (а з `Accounts` і
+    без рахунку) йде в `OnUnparsed`. Без цієї функції відповідь 200, як і раніше, а
+    `OnError` отримує `ErrUnparsed`. Раніше `OnEvent` отримував порожні поля, а подія без
+    рахунку вважалася чужою.
+  - `acquiring.WebhookHandler`: стан без `invoiceId`, `status`, `amount` чи `ccy` йде в
+    `OnUnparsed`, а без неї отримує 400. Раніше `OnEvent` отримував порожні поля.
+  - `webhook.Handler`: тіло невідомого типу проходить дедуплікатор, а `OnUnknownType` працює
+    на контексті з `EventTimeout`. Без `OnUnknownType` `OnError` отримує `ErrUnknownType`,
+    а дедуплікатор не питають; з нею збій сховища йде в `OnError`, а відповідь лишається 200;
+    раніше про таку подію ніхто не дізнавався.
+  - `corporate.BankRequestHandler`: подія `StatementItem` без рахунку за заданого `Accounts`
+    йде в `OnRequest`, а не в `OnOtherAccount`. Текст `ErrBankKeyIDMismatch` більше не містить
+    надісланого `X-Key-Id`.
+- **Увага: `acquiring.WebhookHandler` виконує стани одного інвойсу по черзі (#604),** також із
+  `NoDedup`. Інші інвойси не чекають. Доставка чекає, доки триває її запит, а тоді отримує
+  503. Черга діє в межах процесу й порядку не гарантує, тож `modifiedDate` звіряйте і далі.
 - **Увага: `webhook.Handler` і `acquiring.WebhookHandler` дедуплікують за замовчуванням,
   як і новий `installment.CallbackHandler` (#383).** Якщо не задано `Dedup`, `DedupContext`
   чи `DedupClaim`, обробник бере власний `MemoryDeduper`, як і `business`: повторна доставка
@@ -1463,6 +1546,10 @@
   кодів невдачі (`noFopCard`, `notDirector`, `internal`; для схваленого й
   відхиленого запиту це вільний коментар оператора). `ProviderInfo.CanRename` —
   `*bool`, `nil` означає, що банк прапорця не надіслав.
+- **Увага: `acquiring.WebhookHandlerOptions.MaxAge` відповідає 200, а не 401 (#604).** Стан,
+  старший за `MaxAge`, не доходить до `OnEvent` і дедуплікатора, а `OnError` отримує
+  `ErrWebhookStale`: повтор приніс би той самий стан. Стан без `modifiedDate` тепер
+  обробляється, а `OnError` отримує `ErrWebhookNoTimestamp`. `VerifyWebhookFresh` не змінено.
 - **`webhook.Handler` відповідає 200 на порожній POST ще до перевірки підпису (#204).**
   Так банк перевіряє адресу корпоративного вебхука (специфікація: «тестовий POST без
   тіла», 5 с), як уже робить `corporate.BankRequestHandler`; раніше обробник давав 401

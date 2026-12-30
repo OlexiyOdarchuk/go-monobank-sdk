@@ -221,7 +221,6 @@ func TestRegister_serverSideRulesAreNotChecked(t *testing.T) {
 		"name only spaces":      func(in *RegistrationRequest) { in.Name = "   " },
 		"empty email":           func(in *RegistrationRequest) { in.Email = "" },
 		"email without at":      func(in *RegistrationRequest) { in.Email = "not-an-email" },
-		"no pubkey":             func(in *RegistrationRequest) { in.Pubkey = nil },
 		"contact person spaces": func(in *RegistrationRequest) { in.ContactPerson = "  " },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -235,8 +234,8 @@ func TestRegister_serverSideRulesAreNotChecked(t *testing.T) {
 // Pubkey is not parsed: the spec has the bank answer 400 when it cannot parse
 // the PEM block (the invalid-pubkey example, corporate.json lines 1320-1325),
 // and 500 when the key is not secp256k1 or its structure is damaged (line
-// 1476), and the SDK leaves both to the bank. Whatever bytes the caller gives
-// are sent.
+// 1476). A maker that does not tell its key has nothing to compare them with,
+// so whatever bytes the caller gives are sent.
 func TestRegister_pubkeyIsNotParsed(t *testing.T) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
