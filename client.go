@@ -480,10 +480,11 @@ func (c Client) StatementPacing() time.Duration {
 // configured base URL (see [WithBaseURL]).
 //
 // Invalid header and trailer names or values already present on the
-// request are refused before the transport.
-// The error omits the name and value. An invalid User-Agent value
-// matches [ErrInvalidUserAgent]. Headers added during authorization
-// or by a request hook are checked on every attempt too.
+// request are refused before the transport. The error for a value names
+// its header or trailer, the error for a name does not quote it, and
+// neither carries the value. An invalid User-Agent value matches
+// [ErrInvalidUserAgent]. Headers added during authorization or by a
+// request hook are checked on every attempt too.
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	if req == nil {
 		return c.do(&progress{}, req, v, expectedStatusCodes)
@@ -654,27 +655,28 @@ func readOnly(method string) bool {
 // checkRequestHeaders follows net/http's transport checks. Once the
 // transport has been called a failed write has an uncertain outcome.
 func checkRequestHeaders(req *http.Request) error {
-	if err := checkHeaderFields(req.Header); err != nil {
+	if err := checkHeaderFields("header", req.Header); err != nil {
 		return err
 	}
-	return checkHeaderFields(req.Trailer)
+	return checkHeaderFields("trailer", req.Trailer)
 }
 
-func checkHeaderFields(headers http.Header) error {
+func checkHeaderFields(kind string, headers http.Header) error {
 	for name, values := range headers {
 		// RFC 9110 section 5.1: a field name is a nonempty token.
 		if name == "" || strings.ContainsFunc(name, func(r rune) bool {
 			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
 				strings.ContainsRune("!#$%&'*+-.^_`|~", r))
 		}) {
-			return errors.New("monobank: invalid request header name")
+			return fmt.Errorf("monobank: invalid request %s name", kind)
 		}
 		for _, value := range values {
 			if strings.ContainsFunc(value, notInHeader) {
 				if strings.EqualFold(name, "User-Agent") {
 					return ErrInvalidUserAgent
 				}
-				return errors.New("monobank: invalid request header value")
+				// The name is a valid token here, so it is safe to quote.
+				return fmt.Errorf("monobank: invalid value of request %s %s", kind, name)
 			}
 		}
 	}

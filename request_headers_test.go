@@ -1,8 +1,10 @@
 package monobank
 
 import (
+	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -38,6 +40,9 @@ func TestInvalidRequestHeaderNotSent(t *testing.T) {
 			assert.True(t, notSent)
 			assert.False(t, tr.Unsettled())
 			assert.NotContains(t, err.Error(), "MARK")
+			if name == "second value" || name == "line break" || name == "control" {
+				assert.ErrorContains(t, err, "request header X-Test")
+			}
 			assert.Empty(t, *got)
 		})
 	}
@@ -98,10 +103,94 @@ func TestInvalidTrailerNotSent(t *testing.T) {
 			setTrailer(req)
 		}
 		err = New(opts...).Do(req, nil)
-		require.Error(t, err)
+		require.ErrorContains(t, err, "request trailer X-Note")
+		assert.NotContains(t, err.Error(), "MARK")
 		_, notSent := tr.NotSent(err)
 		assert.True(t, notSent)
 		assert.False(t, tr.Unsettled())
 		assert.Empty(t, *got)
 	}
+}
+
+type countingLimiter struct{ calls int }
+
+func (l *countingLimiter) Wait(context.Context) error {
+	l.calls++
+	return nil
+}
+
+func TestInvalidRequestHeaderStopsBeforeAttempt(t *testing.T) {
+	limiter := &countingLimiter{}
+	var auths, requestHooks, responseHooks int
+	c := New(
+		WithRateLimiter(limiter),
+		WithAuth(authFunc(func(*http.Request) error { auths++; return nil })),
+		WithRequestHook(func(*http.Request) { requestHooks++ }),
+		WithResponseHook(func(*http.Response, error) { responseHooks++ }),
+	)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/x", nil)
+	require.NoError(t, err)
+	req.Header.Set("X-Test", "MARK\n")
+
+	require.Error(t, c.Do(req, nil))
+	assert.Zero(t, limiter.calls)
+	assert.Zero(t, auths)
+	assert.Zero(t, requestHooks)
+	assert.Zero(t, responseHooks)
+}
+
+func TestRefusalAfterHookCompletesAttempt(t *testing.T) {
+	srv, got := userAgentServer(t)
+	var hookErr error
+	c := New(
+		WithBaseURL(srv.URL),
+		WithRequestHook(func(r *http.Request) { r.Header.Set("X-From-Hook", "MARK\n") }),
+		WithResponseHook(func(_ *http.Response, e error) { hookErr = e }),
+	)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/x", nil)
+	require.NoError(t, err)
+	var bodies []*trackedRequestBody
+	req.GetBody = func() (io.ReadCloser, error) {
+		b := &trackedRequestBody{Reader: strings.NewReader("payload")}
+		bodies = append(bodies, b)
+		return b, nil
+	}
+	req.Body = http.NoBody
+
+	require.ErrorContains(t, c.Do(req, nil), "request header X-From-Hook")
+	require.Len(t, bodies, 1)
+	assert.True(t, bodies[0].closed)
+	var failed interface{ Request() *http.Request }
+	require.ErrorAs(t, hookErr, &failed)
+	assert.Same(t, req, failed.Request())
+	assert.Empty(t, *got)
+}
+
+func TestInvalidHeaderFromAuthorizerNotSent(t *testing.T) {
+	srv, got := userAgentServer(t)
+	var hookErr error
+	c := New(
+		WithBaseURL(srv.URL),
+		WithAuth(authFunc(func(r *http.Request) error { r.Header.Set("X-Token", "MARK\n"); return nil })),
+		WithResponseHook(func(resp *http.Response, e error) {
+			assert.Nil(t, resp)
+			hookErr = e
+		}),
+	)
+	tr, err := doTracked(t, c, http.MethodPost)
+	require.ErrorContains(t, err, "request header X-Token")
+	assert.NotContains(t, err.Error(), "MARK")
+	require.Error(t, hookErr)
+	_, notSent := tr.NotSent(err)
+	assert.True(t, notSent)
+	assert.False(t, tr.Unsettled())
+	assert.Empty(t, *got)
+}
+
+func TestNilRequestHeader(t *testing.T) {
+	srv, got := userAgentServer(t)
+	req := &http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/x"}}
+
+	require.NoError(t, New(WithBaseURL(srv.URL)).Do(req, nil))
+	assert.Len(t, *got, 1)
 }

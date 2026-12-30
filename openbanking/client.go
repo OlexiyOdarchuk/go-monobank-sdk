@@ -155,9 +155,13 @@ const pathPrefix = "/ext"
 // the form of the spec is [ErrInvalidRequest].
 var (
 	// ErrEmptyID is returned when a path-parameter identifier
-	// (consentId, accountId, paymentId, authorisationId,
-	// paymentProduct) is empty, "." or "..", and when the CSR given to
-	// [Client.TestCertificateStatus] is empty or only whitespace.
+	// (consentId, accountId, paymentId, authorisationId) is empty, only
+	// whitespace, "." or "..", when paymentProduct is empty, "." or "..",
+	// and when the CSR given to [Client.TestCertificateStatus] is empty or
+	// only whitespace. That whitespace counts as empty is the SDK's own
+	// rule: such an identifier names nothing. A paymentProduct of
+	// whitespace is [ErrInvalidRequest], like any other the spec does not
+	// list.
 	ErrEmptyID = errors.New("openbanking: empty identifier")
 	// ErrNilRequest is returned by methods that take a request body
 	// when it is nil.
@@ -392,6 +396,10 @@ func newUUIDv4() string {
 func badPathSegment(s string) bool {
 	return s == "" || s == "." || s == ".."
 }
+
+// badID reports whether id cannot be an identifier in a path: it names
+// nothing, or cannot stand as a segment.
+func badID(id string) bool { return isBlank(id) || badPathSegment(id) }
 
 // attemptsKey keys the per-call attempt counter in a request's
 // context.
