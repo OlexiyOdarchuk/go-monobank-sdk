@@ -1687,7 +1687,7 @@ the API itself uses them.
 ## Compatibility
 
 - Go: 1.26+ for both modules, the root one and `otelmonobank`.
-- Verified on 1.26.x in CI.
+- Verified on 1.26.x and 1.27.x in CI.
 - Race-clean — `go test -race ./...` passes.
 
 ## Relation to vtopc/go-monobank
