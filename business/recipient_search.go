@@ -165,7 +165,7 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 
 // SearchSalaryRegistryRecipients returns every matching payment in a
 // registry submitted for processing, including rows with validation
-// errors. The bank validates the identifier combination.
+// errors.
 //
 // A RegistryID that is not empty must be a UUID, as the spec says (it is
 // the ID that [Client.SubmitSalaryRegistryBatch] returned). The SDK refuses
@@ -173,6 +173,12 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // RegistryReference is set, since the spec has the bank search by the ID when
 // both are given; the error names the field, never the ID. An empty
 // RegistryID is left out of the request.
+//
+// A RegistryID or a RegistryReference is required, and the recipient is given
+// by the INN or by DocumentType and DocumentNumber, not by both. The spec
+// answers 400 to a request without a registry, without a recipient, with an
+// INN and any document field, or with half a document; the SDK refuses these,
+// and a value of whitespace only, with [ErrInvalidRequest] too.
 //
 // There is no pagination: one request returns all matches, bounded only
 // by the client's response limit ([monobank.WithMaxResponseSize], which
@@ -190,6 +196,9 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // them apart by its ErrorCode. A row whose tax ID or document failed
 // validation on upload is stored without it, so searching for that
 // identifier gives RECIPIENT_NOT_FOUND as well.
+//
+// A 200 without a registryState, or with a blank one, is an error wrapping
+// [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/search-salary-registry-recipients
 func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchSalaryRegistryRecipientRequest) (*SalaryRegistryRecipientSearchResponse, error) {
 	if in == nil {
@@ -199,6 +208,11 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 		if err := checkUUID("registryId", in.RegistryID); err != nil {
 			return nil, err
 		}
+	} else if blank(in.RegistryReference) {
+		return nil, fmt.Errorf("%w: registryId or registryReference is required", ErrInvalidRequest)
+	}
+	if err := checkPerson("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -214,5 +228,9 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if blank(string(out.RegistryState)) {
+		return nil, noFieldError("registryState")
+	}
+
 	return &out, nil
 }

@@ -120,9 +120,13 @@ by 60 s. A response body with an expected status is read up to 64 MiB
 (`WithMaxResponseSize`), an error body up to 64 KiB. Where `Client.Do` decodes JSON, an
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
 decode. A `business` answer without the `id` of what the call made, or without the state of
-the payment or salary registry it asks about, is the same error, and an `installment` answer
-without the field the call is made for is `ErrIncompleteResponse`: the specs mark no field of
-these answers as required, but an empty id, an empty state or a `false` nobody sent would
+the payment or salary registry it asks about, is the same error. So is one without a balance
+or an amount, without the `id` of the contact or operation asked for, or without the result, the
+status or a count of a payslip call, because a zero there would look like data. After a payslip
+upload or send, which take no idempotency key, that error and one of a 200 whose
+body cannot be read to the end or decoded also match `business.ErrOutcomeUnknown`. An `installment` answer
+without the field the call is made for is `ErrIncompleteResponse`: apart from the payslip answers, the
+specs mark no field of these as required, but an empty id, an empty state or a `false` nobody sent would
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
@@ -184,7 +188,10 @@ their retries. Also marked are
 letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
 a grant or file a name change, where a repeat after a lost answer could report work
-that was done as a failure; `WithUnsafeRetries` does not turn these back on. The `DELETE`s
+that was done as a failure; `WithUnsafeRetries` does not turn these back on. So are
+`openbanking.Client.CreateConsent` and `StartConsentAuthorisation` (decision of 2026-12-30,
+parity with monobank-rs): a second consent may replace the first, and the spec does not say
+how. The `DELETE`s
 in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
@@ -245,7 +252,9 @@ evicted only when it is full again and has no waiter, so eviction does not reset
 
 The personal client supplies one default limiter key for all statement calls
 and one per payment route. Explicit caller keys take precedence. Client info
-and webhook calls still share the empty default key.
+and webhook calls still share the empty default key. The account calls of `openbanking`
+(accounts, balances, transactions) use the consent id, because `frequencyPerDay` is a field of
+the consent.
 
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
@@ -289,6 +298,22 @@ not, because webhooks decode it as well. An open-ended `to` is
 fixed when a call, or each range over an iterator, starts. The `personal` helpers also
 wait between their own requests, because the bank allows one statement call a minute.
 
+`business.StatementAll` pages the corp-api statement, which has no offset either, from the
+oldest operation to the newest. Each page continues from the second of the last row, and
+the rows of that second already given are skipped by a count of each (id, amount and the
+reverse flag, or the whole row when it has no id). The spec does not say whether the bounds
+it is sent are included, so the walk asks for a second more on each side (not for one in the
+future when `to` is zero, unless one second is left) and drops what is there; when a page shows that the lower bound is included, that one is sent exactly. A page
+that is not oldest first, or a row outside the period, ends the walk with
+`business.ErrStatementOrder`: the documented order of the iterator is oldest first, so it
+does not page a bank that answers the other way round. A largest page within one second does
+not show the order, so before it is reported as an overflow the walk checks once that nothing
+older was hidden.
+
+`business.ContactsAll` and `SearchContactsAll` page by offset. A page may equal the one before
+it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
+three times in a row is `monobank.ErrEmptyResponse`.
+
 ## Data and errors
 
 - Amounts are integer minor units. `money.Money` pairs them with an ISO 4217 code.
@@ -318,9 +343,38 @@ wait between their own requests, because the bank allows one statement call a mi
   without id or status, `null` rates or statement, a bank key without id.
 - Values the bank may extend (statuses, types) are string types, so a new value from the
   bank is not a decoding error.
-- A date of an Open Banking statement row that does not parse is left empty, so it does not
-  cost the caller the rest of the page. `openbanking.Date` itself, and with it the end of a
-  consent, refuses a malformed value.
+- A field of an Open Banking statement row that is not of the spec's form does not cost the
+  caller the rest of the page: a date that does not parse is left empty, a number in place of a
+  text is kept as written, a purpose that is a text becomes a list of one, anything else is left
+  empty. The account of the page is read the same way. A list that is not a list and a row that
+  is not an object, null included, are errors, as they would lose rows. Private types do this
+  (`openbanking/statement_wire.go`), so the same `Amount` in a balance or a payment stays
+  strict, and so does `openbanking.Date`, the end of a consent. A decoding error names the
+  field, not its value.
+- `openbanking` reports a field the spec requires that is missing, null or blank
+  (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
+  `balances`, `account`, and all six of a consent. The spec has no such list for the 201 of a
+  consent; there only the id is required. `_links` is not checked, since the SDK builds its
+  paths itself, nor are the entries of a list. After a 201 the error is an
+  `openbanking.AcceptedError`, returned together with what could be read, because the object may
+  exist and the call must not be repeated; as a `net.Error` it is not a timeout, whatever its
+  cause. `_links.next` whose address has no readable `pageId` is `ErrUnreadablePageLink`,
+  returned with the page: the spec sends that link only when there is a next page. A link
+  without an address is no next page. (Decision of 2026-12-30, the same in monobank-rs.)
+- `openbanking.Client.TransactionsAll` follows the `pageId` cursors, gives the rows of a page
+  before any error about its link, and ends with `ErrRepeatedPage` at a cursor it has followed,
+  as nothing else would end it. It and `NewSandbox` are not in the `API` interface, so
+  implementations of it keep compiling.
+- `ASPSP-SCA-Approach` and `Location` are fields of the results where the spec lists them, outside
+  the JSON. They reach the call through its context (`internal/answerheader`), not a hook of the
+  client, so concurrent calls do not mix. The root client takes this and the
+  other values for one call (`basecheck`, `errmessage`, `limitkey`) out of the context before any
+  hook runs, so they do not apply to a request that a hook makes with it.
+- The test-certificate desk has its own server in the spec, so `RequestTestCertificate` refuses the
+  production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
+  no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
+  (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
+  parses, or its base64. The block alone is sent, as base64.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),
@@ -339,7 +393,10 @@ wait between their own requests, because the bank allows one statement call a mi
   is any 429 or `TMR` at any status: `TMR` is documented only under 429, but the jar endpoints
   send it with a 200 too. `openbanking.Messages` returns the entries of the body's
   `apiClientMessages` or, when none of them is an object, of `tppMessages`, the name the
-  Berlin Group standard gives the list; the spec states only the first.
+  Berlin Group standard gives the list; the spec states only the first. The first of them
+  fills `ErrorCode` and `ErrorDescription`, and `Error()` shows these two; when there is none
+  it says so. The root client learns the form from the context of the call
+  (`internal/errmessage`).
 - A request that is refused before it is built returns a sentinel of the package that
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
   never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
@@ -349,7 +406,16 @@ wait between their own requests, because the bank allows one statement call a mi
   `acquiring`, `personal` and `corporate`, `ErrInvalidRequest` in `business`
   (`ErrOperationRefRequired` for `Operation`). `corporate.RevokeGrant` also refuses a
   request ID with spaces at its ends or control characters, and `business.PreparePayment`
-  blank IBANs, receiver code and name, payer id, destination and reference. `business.StatementAll` with
+  blank IBANs, receiver code and name, payer id, destination and reference, a currency other
+  than `980` and an idempotency key with whitespace at its ends or control characters (the
+  spec leaves the rest of the key to the client). The salary registry calls of `business`
+  refuse a missing required field. `SubmitSalaryRegistryBatch` and the recipient search refuse
+  a person with both a tax number and a document, or with neither: by the spec the batch
+  stores a row with both with an error and does not pay it, and the search answers 400, as it
+  does without a registry. The spec has no such rule for `CreateSalaryRegistry` and
+  `CreateContact`, so there only a blank value or half a document is refused. One bad row
+  stops the whole registry or batch before it is sent.
+  `business.StatementAll` with
   `to` before `from` yields one error matching `bank.ErrInvalidTimeRange` and
   `business.ErrInvalidTimeRange`. `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after
@@ -433,7 +499,9 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrMissingConsentID`). An id in a path and the CSR of `TestCertificateStatus` are refused when
   blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the body's
   fields, then the redirect address and the PSU. A PSU id without its type goes out with `IBAN`, the
-  only value of that enum.
+  only value of that enum; a type without its id is refused. An id set with
+  `ContextWithRequestID` goes with one request: the status read inside `RevokeConsent` and
+  `CancelPayment` has its own.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
   the rules look at the text and not at what `url.Parse` makes of it, in the order of the
   Rust SDK, and the error names the first one broken: ASCII; no whitespace or control
@@ -504,7 +572,7 @@ rules are too: a `POST` without an idempotency key is sent once.
 
 `business.Client.SaveWebhook` uses the same check for `TokenURL` and `HookURL`, but
 stricter, as corp-api asks: both are required and https only, loopback included. It also
-refuses a `Login` or secret that is empty or not UTF-8 (`encoding/json` would replace the
+refuses a `Login` or secret that is blank or not UTF-8 (`encoding/json` would replace the
 bad bytes and register a different secret) and a `SigningSecret` equal to `TokenSecret`.
 Every local refusal matches `business.ErrInvalidWebhook` and names the field and the rule
 (for example `TokenURL: the scheme must be https`), never the value.
