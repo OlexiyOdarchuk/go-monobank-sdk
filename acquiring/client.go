@@ -57,6 +57,13 @@
 //
 // # Unknown outcomes
 //
+// The client sends the calls that charge, refund, capture, create or
+// close an invoice once, whatever the retry options. A retry layer of
+// your own (a retrying round tripper, [monobank.WithHTTPDoer], a proxy)
+// can still repeat one. If you have such a layer, any error after sending
+// means unknown, and neither a 4xx, a [StatusFailure] answer nor a
+// [StatusFailure] entry closes an attempt: go to rule 4.
+//
 //  1. One open attempt. Before a new charge for an order, every earlier
 //     invoice whose ID you know must be closed: [InvoiceFailure],
 //     [InvoiceExpired], [InvoiceReversed] with the whole amount returned
@@ -66,27 +73,32 @@
 //     be paid. The docs do not say this about [InvoiceFailure], so call
 //     [Client.RemoveInvoice] for it too if the buyer has its page, then
 //     check the status again.
-//  2. A lost response (no answer, 408, 429, 5xx; with
-//     [monobank.WithUnsafeRetries], any error) means unknown, not failed.
-//     Give every attempt a new Reference, stored with the order before
-//     sending. Look at all rows with that Reference in [Client.Statement],
-//     from before the first attempt until now, with the code the invoice
-//     was created with; for a QR cash desk read [Client.QRDetails] first,
-//     or a payment made between the two reads shows in neither.
-//     [StatusSuccess] proves a payment, [StatusHold] and [StatusProcessing]
-//     are followed by invoice ID, [StatusFailure] closes the attempt only
-//     if its Reference was sent once, without [monobank.WithUnsafeRetries].
-//     Nothing found, or a failed read, is still unknown: do not charge
-//     again, look later, then rule 4.
-//  3. Refunds. One ExtRef per refund, every attempt recorded before
-//     sending. [StatusSuccess] with it in CancelList of
-//     [Client.InvoiceStatus]: never send it again; [StatusProcessing]:
-//     wait. Otherwise send again only when every attempt has failed: by its
-//     own 4xx other than 408 and 429, or by a [StatusFailure] entry, one
-//     entry for one attempt. With [monobank.WithUnsafeRetries] neither is
-//     proof, since one attempt may be several requests: go to rule 4.
+//  2. A lost response (no answer, 408, 429, 5xx) means unknown, not
+//     failed. Give every attempt a new Reference, stored with the order
+//     before sending. Look at all rows with that Reference in
+//     [Client.Statement], from before the first attempt until now, with
+//     the code the invoice was created with; for a QR cash desk read
+//     [Client.QRDetails] first, or a payment made between the two reads
+//     shows in neither. [StatusSuccess] proves a payment, [StatusHold] and
+//     [StatusProcessing] are followed by invoice ID, [StatusFailure]
+//     closes the attempt only if its Reference was sent once. Nothing
+//     found, or a failed read, is still unknown: do not charge again, look
+//     later, then rule 4.
+//  3. Refunds. Give every attempt of a refund its own new ExtRef, stored
+//     before sending together with your own ID of that refund. Look up all
+//     its attempts in CancelList of [Client.InvoiceStatus]. A
+//     [StatusSuccess] entry for any of them: the refund is done, send
+//     nothing more for it. [StatusProcessing]: wait. Send a new attempt
+//     only when every earlier one has failed: by its own answer (status
+//     [StatusFailure], or a 4xx other than 408 and 429), or by a
+//     [StatusFailure] entry with its ExtRef, if that ExtRef was sent once.
+//     The bank documents no deduplication by ExtRef. An attempt in
+//     [StatusProcessing], or one that none of this explains, blocks every
+//     new refund of that invoice, partial ones included: look later; if it
+//     stays unknown, rule 4.
 //  4. Way out. A person checks an attempt that stays unknown in the
-//     merchant cabinet or with the bank's support. Exception: after a lost
+//     merchant cabinet or with the bank's support. Record the answer: the
+//     attempt then counts as done or failed. Exception: after a lost
 //     [Client.CreateInvoice] without QrID you can create a new invoice,
 //     since the buyer never got the lost PageURL. This does not apply to
 //     [Client.PaymentDirect], [Client.WalletPayment] or

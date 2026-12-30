@@ -447,11 +447,19 @@ func WithUserAgent(ua string) Option {
 func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 
 // WithUnsafeRetries enables automatic retries for POST/PATCH without
-// an Idempotency-Key header. By default writes are not retried,
-// because a 502/504 from the load balancer can arrive AFTER upstream
-// has already processed the request — a retry then creates a
-// duplicate operation (for example, two invoices via
-// [acquiring.Client.CreateInvoice]).
+// an Idempotency-Key header. By default those are not retried, because
+// a 502/504 from the load balancer can arrive AFTER upstream has already
+// processed the request — a retry then does the operation twice (for
+// example, two signing requests via [corporate.Client.SignatureCreate]).
+//
+// The option does not cover the SDK methods whose godoc says the request
+// is sent once. Those are the calls that move money or create something
+// that can be paid ([acquiring.Client.CreateInvoice],
+// [acquiring.Client.CancelInvoice], [openbanking.Client.CreatePayment],
+// [personal.Client.CreatePayment] and the like), and the calls where a
+// repeat could report work that was done as a failure, such as
+// [acquiring.Client.RemoveInvoice]. A request you build yourself for
+// [Client.Do] is not one of them, whatever its path.
 //
 // Of the APIs the SDK covers, only corp-api documents Idempotency-Key,
 // on [business.Client.PreparePayment],
@@ -461,19 +469,10 @@ func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 // on an endpoint that does not document it, acquiring included, the
 // bank does not deduplicate, so a request built by hand for
 // [Client.Do] with the header is retried without that protection. For
-// the remaining POST methods, if you are sure the endpoint is
+// the remaining POST methods (webhook addresses, contacts, payslips,
+// keys, consents, signing requests), if you are sure the endpoint is
 // idempotent on Mono's side or are happy to live with duplicates, set
 // WithUnsafeRetries(true).
-//
-// Weigh that per client, not per application: a duplicated invoice is
-// an annoyance, but the same switch also covers
-// [acquiring.Client.POSTransactionCancelWithResponse], which moves money outward
-// and for which Mono documents no idempotency key at all — there a
-// retry can pay the customer twice.
-//
-// It does not turn retries on for an SDK method whose godoc says its
-// request is sent once, such as [acquiring.Client.Receipt] with an
-// email: those endpoints are not safe to repeat whatever the method.
 func WithUnsafeRetries(enabled bool) Option {
 	return func(c *Client) {
 		c.unsafeRetries = enabled

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // QRList lists every QR cash desk for this merchant. AmountType is
@@ -59,6 +61,9 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 // it by AmountType. If the amount is already being paid, the bank
 // rejects the reset with 400 [CodeOrderInProgress].
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// a repeat could remove an amount set on the desk in between.
+//
 // After a lost [Client.CreateInvoice] response the desk may show your
 // invoice: [Client.InvoiceStatus] of its InvoiceID has your Reference. Keep
 // it, or reset the amount and close the invoice, see "Unknown outcomes" in
@@ -77,7 +82,7 @@ func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/qr/reset-amount", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)

@@ -108,6 +108,7 @@ func checkWalletTokens(in *WalletPaymentRequest) error {
 //
 // Check the response Status before TDSUrl; see [PaymentDirectResponse].
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response do not charge again; see "Unknown outcomes" in the
 // package documentation.
 func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*WalletPaymentResponse, error) {
@@ -133,7 +134,7 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/wallet/payment", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

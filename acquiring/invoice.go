@@ -76,6 +76,7 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 // for PaymentVerification.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response see "Unknown outcomes" in the package
 // documentation: with QrID a buyer may already be able to pay the lost
 // invoice.
@@ -99,7 +100,7 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/create", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -144,12 +145,14 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // it stays off the wire, which the docs define as a full refund. For a
 // partial refund use [Client.CancelInvoicePartial], which refuses a
 // zero amount; here a bug that computes a partial amount of 0 refunds
-// everything. Use your own stable ID as ExtRef, one per refund: two
-// partial refunds of one order need different IDs. Never derive it from
-// the length of CancelList or generate a new random ID per attempt.
-// Keep it on every retry: the bank documents no deduplication by ExtRef, so
-// sending the same request twice can refund twice. When to retry: "Unknown
-// outcomes" in the package documentation.
+// everything.
+//
+// Give every attempt its own new ExtRef, stored before sending together
+// with your own ID of the refund. A new ExtRef does not make a repeat safe:
+// the bank documents no deduplication by it, so a second request can refund
+// twice. When a new attempt is allowed: "Unknown outcomes" in the package
+// documentation. An entry of CancelList with an ExtRef you do not know may
+// be a refund made by hand.
 //
 // Whether the bank reverses or refunds depends on the state of the
 // invoice, the amount and the day; no field of the request selects it.
@@ -161,6 +164,11 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // that is already unblocked returns an error. For cards of other banks
 // the unblock may show up late, depending on the issuer.
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries].
+// A retry layer of your own (a retrying round tripper,
+// [monobank.WithHTTPDoer]) can still repeat it, and then a 4xx below
+// proves nothing.
+//
 // What each outcome means:
 //   - [ErrNilRequest], [ErrEmptyID] (an empty or blank InvoiceID) or
 //     [ErrInvalidAmount] (a negative Amount): nothing was sent.
@@ -170,10 +178,7 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 //   - an [*monobank.APIError] with a 4xx status other than 408 and 429:
 //     the bank refused this attempt; WRONG_CANCEL_AMOUNT also covers a
 //     payment that was already cancelled. The refusal says nothing
-//     about an earlier attempt whose answer was lost. With
-//     [monobank.WithUnsafeRetries] it proves nothing: one call may be
-//     several requests, and a 4xx can follow a 5xx the bank had already
-//     acted on.
+//     about an earlier attempt whose answer was lost.
 //   - any other error, a timeout, a 408, a 429 or a 5xx included: the
 //     outcome is unknown. Do not resend automatically; a refund that is
 //     under way may not be listed yet. Check it later with
@@ -194,7 +199,7 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/cancel", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -217,6 +222,10 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 // fiscalization when the finalized amount differs from the original
 // payment.
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries].
+// A retry layer of your own can still repeat it, and then a 4xx below
+// proves nothing.
+//
 // What each outcome means:
 //   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
 //     InvoiceID) or
@@ -224,9 +233,7 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 //   - nil error: Status success means the bank accepted the request,
 //     not that the funds have been captured.
 //   - an [*monobank.APIError] with a 4xx status other than 408 and 429:
-//     the bank refused. With [monobank.WithUnsafeRetries] it proves
-//     nothing: one call may be several requests, and a 4xx can follow a
-//     5xx the bank had already acted on.
+//     the bank refused.
 //   - any other error, a timeout, a 408, a 429 or a 5xx included: the
 //     outcome is unknown. Do not resend automatically. An invoice still
 //     in status hold right after the error does not prove the request
@@ -248,7 +255,7 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/finalize", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -260,16 +267,16 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 	return &out, nil
 }
 
-// CancelInvoicePartial refunds part of a paid invoice: exactly
-// in.Amount, in minor units. Unlike [Client.CancelInvoice], it never
-// leaves the amount off the wire, so it cannot turn into a full refund:
-// a zero or negative Amount returns [ErrInvalidAmount] and nothing is
-// sent. It calls the same endpoint as CancelInvoice, and the same rules
-// apply. Use your own stable ID as ExtRef, one per refund: two partial
-// refunds of one order need different IDs. Send that ID on every
-// attempt, never one derived from the length of CancelList or generated
-// per retry, and retry only as described for CancelInvoice. For a
-// split-scheme invoice give Items with SplitReceiverID (see [CancelItem]).
+// CancelInvoicePartial refunds part of a paid invoice: exactly in.Amount,
+// in minor units. Unlike [Client.CancelInvoice], it never leaves the
+// amount off the wire, so it cannot turn into a full refund: a zero or
+// negative Amount returns [ErrInvalidAmount] and nothing is sent. It
+// calls the same endpoint as CancelInvoice, and the same rules apply: a
+// new ExtRef for every attempt, and a new attempt only as described for
+// CancelInvoice. For a split-scheme invoice give Items with
+// SplitReceiverID (see [CancelItem]).
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries].
 //
 // What each outcome means:
 //   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
@@ -303,6 +310,8 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 // wire: a zero or negative Amount returns [ErrInvalidAmount] and
 // nothing is sent. Give Items for fiscalization when the captured
 // amount differs from the original payment.
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries].
 //
 // What each outcome means:
 //   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
@@ -386,13 +395,13 @@ func requirePositiveAmount(field string, amount int64) error {
 }
 
 // postJSON sends in as the JSON body of a POST to path and decodes the
-// 200 response into out.
+// 200 response into out. Both callers move money, so it is sent once.
 func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
@@ -403,6 +412,12 @@ func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
 // RemoveInvoice invalidates an unpaid invoice. After that the
 // checkout page stops working. To cancel an ALREADY paid invoice
 // use [Client.CancelInvoice] (refund).
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// if the bank invalidated the invoice and only the answer was lost, a
+// repeat could report that as a failure. After a timeout, a 408, a 429 or
+// a 5xx read [Client.InvoiceStatus]; the docs name no status for an
+// invalidated invoice.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--remove
 //
 // An empty or blank invoiceID returns [ErrEmptyID] before the request.
@@ -414,7 +429,7 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/remove", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
@@ -523,6 +538,7 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 //
 // Check the response Status before TDSUrl; see [PaymentDirectResponse].
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response do not charge again; see "Unknown outcomes" in the
 // package documentation.
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
@@ -548,7 +564,7 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/payment-direct", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -588,6 +604,7 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // final, follow the InvoiceID with [Client.PollInvoice], which stops at
 // [InvoiceHold] only with [PollOptions].TreatHoldAsTerminal.
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response do not charge again; see "Unknown outcomes" in the
 // package documentation.
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
@@ -601,7 +618,7 @@ func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*Sync
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/sync-payment", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

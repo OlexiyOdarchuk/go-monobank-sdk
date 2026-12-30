@@ -17,7 +17,9 @@ import (
 // one Mono will not move away from on its own. success, failure,
 // reversed and expired are terminal; created, processing and hold are
 // transient (hold is awaiting a finalize/cancel decision from the
-// merchant).
+// merchant). It ends polling; whether you may charge again for the order
+// is another question, see "Unknown outcomes" in the package
+// documentation.
 func (s InvoiceStatus) IsTerminal() bool {
 	switch s {
 	case InvoiceSuccess, InvoiceFailure, InvoiceReversed, InvoiceExpired:
