@@ -427,7 +427,7 @@ func TestPayslipPeriod_format(t *testing.T) {
 		"января 2026", "Jan 2026", "2026-Jan",
 		strings.Repeat("2026-01", 100),
 	}
-	valid := []string{"2026-01", "2026-09", "2026-10", "2026-12", "1970-01", "0000-01", "9999-12", "2099-06"}
+	valid := []string{"2026-01", "2026-09", "2026-10", "2026-12", "1970-01", "0001-01", "9999-12", "2099-06"}
 
 	for name, call := range periodCalls() {
 		t.Run(name, func(t *testing.T) {
