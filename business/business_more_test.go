@@ -102,7 +102,7 @@ func TestCreateSalaryRegistry_setsIdempotencyKey(t *testing.T) {
 			From:               "2026-08-01",
 			To:                 "2026-08-31",
 			Recipients: []SalaryRecipient{
-				{FullName: "Петренко П.", IBAN: "UA2", Amount: 50000},
+				{FullName: "Петренко П.", INN: "3096889974", IBAN: "UA2", Amount: 50000},
 			},
 		})
 	require.NoError(t, err)
@@ -216,7 +216,7 @@ func TestOperation_sendsOnlyTheGivenRef(t *testing.T) {
 		q := r.URL.Query()
 		assert.Equal(t, "ext-42", q.Get("externalReference"))
 		assert.False(t, q.Has("id"), "empty id must not be sent")
-		_, _ = w.Write([]byte(`{"id":"op-1","externalReference":"ext-42","status":"DONE"}`))
+		_, _ = w.Write([]byte(`{"id":"op-1","externalReference":"ext-42","amount":-100,"status":"DONE"}`))
 	})
 
 	out, err := c.Operation(context.Background(), "", "ext-42")

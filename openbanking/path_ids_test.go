@@ -101,7 +101,7 @@ func TestPathIDs_sent(t *testing.T) {
 	}
 	for _, tc := range idCalls() {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{}`
+			body := everyRequiredField
 			if tc.status == http.StatusNoContent {
 				body = ""
 			}
