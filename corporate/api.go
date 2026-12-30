@@ -21,6 +21,7 @@ type API interface {
 	CheckAuth(ctx context.Context, requestID string) error
 	CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error)
 	Grants(ctx context.Context, limit int, cursor string) (*GrantsListResponse, error)
+	GrantsIter(ctx context.Context) iter.Seq2[GrantInfo, error]
 	RevokeGrant(ctx context.Context, requestID string) (*GrantRevokeResponse, error)
 	Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error)
 	RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error)

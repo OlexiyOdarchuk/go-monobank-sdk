@@ -415,7 +415,11 @@ func main() {
 `cli.Grants(ctx, 0, "")` returns the first page of active company grants.
 While `page.NextCursor != nil`, fetch the next page with
 `cli.Grants(ctx, 0, *page.NextCursor)`. The bank allows 10 requests per minute per key.
-Every HTTP request counts, the SDK's automatic retries included.
+Every HTTP request counts, the SDK's automatic retries included. To read all pages use
+`for grant, err := range cli.GrantsIter(ctx)`, which waits as needed to keep to the limit.
+A grant whose `ExpiresAt` is not `nil` but `IsZero()` has a date that could not be read;
+`ExpiresAtText` holds its text.
+`ErrGrantsUnreadable` says that a row was left out; the other grants are read.
 Save the full `RequestID` during authorization. The mask in the list cannot be
 used with `RevokeGrant`.
 
@@ -913,7 +917,8 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   they are sent once. Calls that move money or create
   something that can be paid (invoices, refunds, payments, subscriptions), and
   Open Banking consents, are sent once with it too. The read-only
-  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus` and
+  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus`,
+  `corporate.RegistrationStatus` and
   `openbanking.TestCertificateStatus` are the exceptions: they are retried
   without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
@@ -1183,7 +1188,7 @@ Other useful sentinel errors:
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
-- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
+- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.

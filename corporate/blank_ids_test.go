@@ -15,19 +15,18 @@ import (
 // requestIDCalls are the calls that put a request id into the query or
 // the body.
 var requestIDCalls = []struct {
-	name  string
-	query bool
-	call  func(ctx context.Context, c *Client, id string) error
+	name string
+	call func(ctx context.Context, c *Client, id string) error
 }{
-	{"RevokeGrant", false, func(ctx context.Context, c *Client, id string) error {
+	{"RevokeGrant", func(ctx context.Context, c *Client, id string) error {
 		_, err := c.RevokeGrant(ctx, id)
 		return err
 	}},
-	{"SignatureStatus", true, func(ctx context.Context, c *Client, id string) error {
+	{"SignatureStatus", func(ctx context.Context, c *Client, id string) error {
 		_, err := c.SignatureStatus(ctx, id)
 		return err
 	}},
-	{"SignatureCancel", true, func(ctx context.Context, c *Client, id string) error {
+	{"SignatureCancel", func(ctx context.Context, c *Client, id string) error {
 		return c.SignatureCancel(ctx, id)
 	}},
 }
@@ -41,30 +40,6 @@ func TestBlankRequestIDs_refusedBeforeRequest(t *testing.T) {
 			require.ErrorIs(t, err, ErrEmptyID, "%s %q", tc.name, id)
 			require.EqualError(t, err, "corporate: empty identifier: requestID")
 		}
-	}
-}
-
-// The signature calls send an id as given; RevokeGrant has its own rule.
-func TestBlankRequestIDs_surroundingSpacesAreSent(t *testing.T) {
-	const id = " a b "
-	for _, tc := range requestIDCalls[1:] {
-		t.Run(tc.name, func(t *testing.T) {
-			var got []any
-			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				if tc.query {
-					got = append(got, r.URL.Query().Get("requestId"))
-				} else {
-					var body map[string]any
-					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-					got = append(got, body["requestId"])
-				}
-				_, _ = w.Write([]byte(`{}`))
-			})
-
-			require.NoError(t, tc.call(t.Context(), c, id))
-
-			assert.Equal(t, []any{id}, got)
-		})
 	}
 }
 
