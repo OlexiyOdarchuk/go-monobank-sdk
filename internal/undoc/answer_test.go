@@ -264,8 +264,17 @@ func TestAnswerValues_BoundedMemory(t *testing.T) {
 
 		return undoc.Built() - before
 	}
+	own := errors.New("x")
+	_, n := unparsedAt(t, `{"clientId":[]}`, 0, own)
+	assert.Equal(t, 1, n)
 	assert.Equal(t, 1024+5, all())
-	assert.Equal(t, 5, all())
+	assert.Equal(t, 6, all())
+
+	// What is in it is still kept up to date.
+	_, n = unparsedAt(t, `{"clientId":[]}`, time.Minute, own)
+	assert.Equal(t, 1, n)
+	_, n = unparsedAt(t, `{"clientId":[]}`, time.Minute+time.Second, own)
+	assert.Zero(t, n)
 }
 
 func TestAnswerValues_EnumRegisteredLater(t *testing.T) {
@@ -544,7 +553,7 @@ func TestAnswerUnparsed_FieldOfTheError(t *testing.T) {
 		_, built := unparsedAt(t, body, time.Duration(i)*time.Hour, at(field))
 		assert.Equal(t, i == 0, built == 1, field)
 	}
-	for _, field := range []string{"", "0", "accounts", "accounts.id.x", "accounts.x.id", "accounts.0.", "metadata.IvanPetrenko"} {
+	for _, field := range []string{"", "0", "accounts", "accounts.id.x", "accounts.x.id", "accounts.0.", "0.accounts.id", "metadata.IvanPetrenko"} {
 		fresh(t)
 		_, built := unparsedAt(t, body, 0, at(field))
 		assert.Equal(t, 1, built, field)
