@@ -483,8 +483,9 @@ func (c Client) StatementPacing() time.Duration {
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
 // turns retries off): GET, HEAD, PUT, DELETE and OPTIONS requests,
-// the read-only POST of the salary registry recipient search and of
-// personal.Client.PaymentStatus, and other POST and
+// the read-only POST of the salary registry recipient search, of
+// personal.Client.PaymentStatus and of
+// corporate.Client.RegistrationStatus, and other POST and
 // PATCH as [WithUnsafeRetries] describes. An SDK method whose endpoint
 // is not safe to repeat sends its request once and says so in its
 // godoc. Context cancellation exits immediately.

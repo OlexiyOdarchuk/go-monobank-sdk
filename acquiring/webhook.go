@@ -168,6 +168,18 @@ func parseModifiedDate(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%w: %q", ErrWebhookNoTimestamp, s)
 }
 
+// bodyModifiedDate reads just modifiedDate, without a full ParseWebhook.
+func bodyModifiedDate(body []byte) (time.Time, error) {
+	var probe struct {
+		ModifiedDate string `json:"modifiedDate"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return time.Time{}, fmt.Errorf("%w: %v", ErrWebhookNoTimestamp, err)
+	}
+
+	return parseModifiedDate(probe.ModifiedDate)
+}
+
 // VerifyWebhookFresh is VerifyWebhook plus a check that the payload's
 // modifiedDate is no more than maxAge in the past.
 //
@@ -192,15 +204,7 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 	if err := VerifyWebhook(pub, body, xSign); err != nil {
 		return err
 	}
-	// Parse just modifiedDate without forcing a full ParseWebhook so
-	// callers cannot accidentally rely on partially-trusted data.
-	var probe struct {
-		ModifiedDate string `json:"modifiedDate"`
-	}
-	if err := json.Unmarshal(body, &probe); err != nil {
-		return fmt.Errorf("%w: %v", ErrWebhookNoTimestamp, err)
-	}
-	t, err := parseModifiedDate(probe.ModifiedDate)
+	t, err := bodyModifiedDate(body)
 	if err != nil {
 		return err
 	}
@@ -223,6 +227,10 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 // payment-direct and wallet/payment it still says that no "expired"
 // webhook is sent. This function does not filter by status: an
 // "expired" body decodes like any other.
+//
+// A field that is absent or null is left at its zero value, so check that
+// InvoiceID, Status, Amount and Currency came before acting on the state;
+// [WebhookHandler] does.
 //
 // Delivery order is not guaranteed: a success webhook may arrive
 // before the processing one. The docs advise relying on modifiedDate —

@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -116,15 +115,9 @@ func loadState(path string) (map[string]*apiKey, []storedTarget, error) {
 	if err != nil {
 		return nil, nil, fileError(err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	var st stateFile
-	if err := dec.Decode(&st); err != nil {
-		// The decoder's error may quote the file: only its kind is kept.
-		return nil, nil, fmt.Errorf("%w: it cannot be read as JSON of this version", errState)
-	}
-	if st.Version != stateVersion {
-		return nil, nil, fmt.Errorf("%w: version %d is not %d", errState, st.Version, stateVersion)
+	st, err := parseState(data)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errState, err)
 	}
 	for i, sk := range st.Keys {
 		k, err := sk.key()
@@ -157,10 +150,13 @@ func (sk *stateKey) key() (*apiKey, error) {
 	if err != nil || len(digest) != sha256.Size {
 		return nil, errors.New("sha256 is not a SHA-256 in hex")
 	}
-	if err := checkMaxTargets(sk.MaxTargets); err != nil {
-		return nil, err
+	expiresAt := sk.ExpiresAt
+	if expiresAt != nil && *expiresAt > maxExpiry {
+		// Written when the maximum was later.
+		latest := maxExpiry
+		expiresAt = &latest
 	}
-	// Scope was read by Filter.UnmarshalJSON, which validates it.
+	// parseState has checked maxTargets and the scope.
 	k := &apiKey{
 		id:        sk.ID,
 		createdAt: time.Unix(sk.CreatedAt, 0),
@@ -168,7 +164,7 @@ func (sk *stateKey) key() (*apiKey, error) {
 			name:       sk.Name,
 			scope:      sk.Scope,
 			maxTargets: sk.MaxTargets,
-			expiresAt:  fromUnixPtr(sk.ExpiresAt),
+			expiresAt:  fromUnixPtr(expiresAt),
 		},
 	}
 	copy(k.digest[:], digest)

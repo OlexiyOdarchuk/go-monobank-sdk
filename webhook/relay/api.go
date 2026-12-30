@@ -66,9 +66,10 @@ type APIOptions struct {
 	BodyTimeout time.Duration
 
 	// AdminSecret is the operator's credential: everything over
-	// /relay/v1 without the bank token. Optional; at least 32 characters
-	// and not in the form of a relay key. The relay keeps only its
-	// SHA-256.
+	// /relay/v1 without the bank token. Optional; at least 32 characters,
+	// not in the form of a relay key, with no space or tab at either end
+	// and no other control character anywhere: X-Token cannot carry them,
+	// so the secret would never match. The relay keeps only its SHA-256.
 	//
 	// Removing it pauses the admin's targets at the next start. Changing
 	// its value does not: delete by hand the targets that were added with
@@ -91,7 +92,8 @@ type APIOptions struct {
 	// A target in it that the options no longer allow (IngressURL,
 	// AllowPrivateTargets or MaxTargets changed, or its owner's credential
 	// is not set) is loaded paused and reported to OnError with its id and
-	// owner; the file keeps it as it was.
+	// owner; the file keeps it as it was. A file that is damaged stops
+	// [New]: see "State file" in the package documentation.
 	StateFile string
 
 	// TrustedProxies are the reverse proxies in front of the API. Only
@@ -105,7 +107,9 @@ type APIOptions struct {
 	//
 	// An IPv4-mapped prefix means the IPv4 prefix it holds:
 	// ::ffff:10.0.0.0/104 is 10.0.0.0/8, and ::ffff:0:0/96 is 0.0.0.0/0,
-	// every IPv4 address. [New] refuses a mapped prefix shorter than /96.
+	// every IPv4 address. [New] refuses a mapped prefix shorter than /96,
+	// and any other IPv6 prefix that covers the mapped range, such as ::/0:
+	// it would match no IPv4 proxy.
 	// List only your own proxies: the X-Forwarded-For of every address in
 	// these prefixes is believed.
 	TrustedProxies []netip.Prefix
@@ -219,6 +223,10 @@ type api struct {
 	write func(path string, data []byte) error
 }
 
+// mappedRange is the first address of ::ffff:0:0/96. A prefix not written
+// in the mapped form holds it only when it holds the whole range.
+var mappedRange = netip.MustParseAddr("::ffff:0:0")
+
 // newAPI checks o and reads the state file. static are the targets from
 // code, which the API lists and may change until the process ends.
 func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (*api, error) {
@@ -275,6 +283,16 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 		if _, ok := parseKey(s); ok {
 			return nil, fmt.Errorf("%w: AdminSecret has the form of a relay key", ErrInvalidAPIOptions)
 		}
+		// RFC 9110, 5.5: whitespace around a header's value is not part of
+		// it.
+		if strings.Trim(s, " \t") != s {
+			return nil, fmt.Errorf("%w: AdminSecret begins or ends with a space or a tab, which no X-Token can carry",
+				ErrInvalidAPIOptions)
+		}
+		// net/http answers 400 to a request with one of these in a header.
+		if strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
+			return nil, fmt.Errorf("%w: AdminSecret has a control character, which no X-Token can carry", ErrInvalidAPIOptions)
+		}
 		d := sha256.Sum256([]byte(s))
 		a.admin = &d
 	}
@@ -294,6 +312,9 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 				return nil, fmt.Errorf("%w: TrustedProxies[%d] is a mapped prefix shorter than /96", ErrInvalidAPIOptions, i)
 			}
 			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		} else if p.Contains(mappedRange) {
+			return nil, fmt.Errorf("%w: TrustedProxies[%d] covers the IPv4-mapped range but matches no IPv4 proxy; "+
+				"write IPv4 proxies as IPv4 prefixes, and one IPv6 address with /128, as ::1/128", ErrInvalidAPIOptions, i)
 		}
 		a.trustedProxies = append(a.trustedProxies, p.Masked())
 	}
@@ -584,20 +605,25 @@ var errShuttingDown = &apiError{
 	status: http.StatusServiceUnavailable, code: "SHUTTING_DOWN", text: "the relay is stopping",
 }
 
+// errBodyIncomplete is for a body that came too slowly and for one that
+// broke off: relay/1 has one answer for both.
+var errBodyIncomplete = &apiError{
+	status: http.StatusRequestTimeout, code: "BAD_REQUEST", text: "the body did not arrive whole",
+}
+
 // bodyError is the answer to a body that could not be read.
 func (r *Relay) bodyError(err error) *apiError {
 	if bodyread.Status(err) == http.StatusRequestTimeout {
 		r.reportError(errors.New("relay: request body read timed out"))
 
-		return &apiError{status: http.StatusRequestTimeout, code: "BAD_REQUEST", text: "request body read timed out"}
+		return errBodyIncomplete
 	}
-
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		return badRequest(fmt.Sprintf("the body is larger than %d bytes", maxBodyBytes))
 	}
 
-	return badRequest("the body could not be read")
+	return errBodyIncomplete
 }
 
 func badRequest(text string) *apiError {
@@ -608,10 +634,24 @@ func badRequest(text string) *apiError {
 // error texts name fields, never values.
 func fieldsError(err error) *apiError {
 	if errors.Is(err, errBadFilter) {
-		return &apiError{status: http.StatusBadRequest, code: "BAD_FILTER", text: err.Error()}
+		return &apiError{status: http.StatusBadRequest, code: "BAD_FILTER", text: answerText(err)}
 	}
 
-	return badRequest(err.Error())
+	return badRequest(answerText(err))
+}
+
+// answerText is err's text for an answer, without the text of the errors it
+// wraps, "relay: bad filter: " and the like, which is for Go programs; an
+// answer has errCode for that.
+func answerText(err error) string {
+	text := err.Error()
+	for _, wrapped := range []error{errBadBody, errBadFilter, ErrInvalidKeyRequest, errBadURL, errAddressForbidden} {
+		if errors.Is(err, wrapped) {
+			text = strings.TrimPrefix(text, wrapped.Error()+": ")
+		}
+	}
+
+	return text
 }
 
 // keyError is the answer to an error of a key method.

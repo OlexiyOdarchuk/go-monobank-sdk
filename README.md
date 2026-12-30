@@ -312,9 +312,11 @@ func main() {
 - якщо задано `Accounts`, пропускає до `OnEvent` лише події по цих рахунках
   і банках; решта отримує 200 і йде в `OnOtherAccount`,
 - підписану подію, яку SDK не може розібрати (поле не того типу чи тіло не
-  JSON), віддає сирою в `OnUnparsed` разом із причиною й готовим посиланням
-  на issue, а без `OnUnparsed` відповідає 200 і передає причину й посилання в
-  `OnError` (звіт перед надсиланням прочитайте),
+  JSON) або в якій бракує id, часу, суми чи валюти, віддає сирою в
+  `OnUnparsed` разом із причиною й готовим посиланням на issue, а без
+  `OnUnparsed` відповідає 200 і передає причину й посилання в `OnError` (звіт
+  перед надсиланням прочитайте); задайте хоча б одну з цих функцій, бо без
+  обох від такої події не лишиться сліду,
 - відсіює повторні доставки, щоб Mono-ретраї не виконали ваш callback двічі:
   типово в памʼяті цього процесу (10 000 подій), а для продакшену задайте
   `Dedup`, `DedupContext` чи `DedupClaim` з постійним сховищем,
@@ -413,7 +415,11 @@ func main() {
 `cli.Grants(ctx, 0, "")` повертає першу сторінку чинних доступів компанії.
 Поки `page.NextCursor != nil`, наступну сторінку можна отримати через
 `cli.Grants(ctx, 0, *page.NextCursor)`. Банк дозволяє 10 запитів на хвилину на ключ.
-Рахується кожен HTTP-запит, разом з автоматичними повторами SDK.
+Рахується кожен HTTP-запит, разом з автоматичними повторами SDK. Усі сторінки читає
+`for grant, err := range cli.GrantsIter(ctx)`: він сам чекає, щоб не перевищити ліміт.
+Доступ, у якого `ExpiresAt` не `nil`, але `IsZero()`, має дату, яку не вдалося прочитати:
+її текст у `ExpiresAtText`.
+`ErrGrantsUnreadable` каже, що якийсь рядок пропущено; решта доступів читається.
 Збережіть повний `RequestID` під час авторизації. Для відкликання доступу
 через `RevokeGrant` маски зі списку недостатньо.
 
@@ -424,6 +430,11 @@ func main() {
 
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
+
+Події корпоративного вебхука приймає `corporate.NewBankRequestHandler`: перевіряє
+підпис і віддає сире тіло в `OnRequest`. Повтор події він типово відсіює за
+`statementItem.id` у пам'яті процесу й відповідає на нього 200; для постійного сховища
+задайте `Dedup`, `DedupContext` чи `DedupClaim`, а `NoDedup` дедуплікацію вимикає.
 
 Для `CallbackURL` змонтуйте `corporate.NewSignatureCallbackHandler` на окремому
 шляху з випадковим сегментом. Специфікація (v261113) не згадує підпису цього
@@ -832,16 +843,22 @@ if err != nil { return err }
 // 1) Якщо знаєш longJarId (з URL віджета; тут умовний) — одразу /bank/jar/{id}:
 info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 if err != nil { return err }
-fmt.Println(info.Title, info.Amount, "/", info.Goal)
+fmt.Println(info.Title, info.Money(), "/", info.GoalMoney())
 
-// 2) Якщо є тільки коротке share-посилання send.monobank.ua/<id>:
-short, err := cli.ByShortID(ctx, "clientIdFromShareLink")
+// 2) Якщо є тільки share-посилання:
+id, err := jar.ParseShareLink("https://send.monobank.ua/jar/AAAAAAAAAA")
+if err != nil { return err }
+short, err := cli.ByShortID(ctx, id)
 if err != nil { return err }
 // → short.LongJarID можна закешувати й далі ходити в ByLongID
 ```
 
 Обидва ендпоінти без авторизації, read-only. Ліміти на `send.monobank.ua`
 суворіші — кешуй `LongJarID` і ходи лише в `ByLongID` для регулярних оновлень.
+
+`ByLongID` повертає помилку, якщо у відповіді немає `jarId`, `amount` чи `currency`.
+`ByShortID` повертає й відповідь без балансу: тоді `HasJarAmount` дорівнює `false`, а
+`JarAmount` — 0.
 
 `ByLongID` і `ByShortID` самі повторюють відповідь 429 або 5xx: 3 спроби разом із
 першою, базова пауза 500 мс, щонайбільше 30 с, з повагою до `Retry-After`, як і в решти
@@ -892,7 +909,8 @@ if err != nil { return err }
   що запит надсилається один раз. Виклики, що рухають гроші
   або створюють те, що можна оплатити (рахунки, повернення, платежі, підписки),
   і згоди Open Banking надсилаються один раз і з нею. Винятки —
-  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus` і
+  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus`,
+  `corporate.RegistrationStatus` і
   `openbanking.TestCertificateStatus`: вони лише читають і повторюються без
   `WithUnsafeRetries`.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
@@ -1155,15 +1173,15 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
-- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
+- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
 Порожні ідентифікатори в шляху, query чи тілі та ті, що складаються лише з пробільних
 символів, SDK відхиляє до відправлення. Перевіряйте `ErrEmptyID` у `acquiring`,
 `personal`, `corporate` і `openbanking`, `business.ErrInvalidRequest` (для `Operation` —
-`business.ErrOperationRefRequired`) або `jar.ErrEmptyJarID` через `errors.Is`.
+`business.ErrOperationRefRequired`), `jar.ErrEmptyJarID` або `jar.ErrEmptyClientID` через `errors.Is`.
 
 Пробільний `Consent-ID` дає `openbanking.ErrMissingConsentID`. У гарантійному листі дату
 рахунку можна пропустити. Некоректна дата (потрібно `YYYY-MM-DD`) дає
@@ -1232,7 +1250,13 @@ sentinels дозволяють security-телеметрії розрізнят�
   Події по інших рахунках отримують 200 без дедуплікатора й `OnEvent` і
   йдуть в `OnOtherAccount`; подія, яку `Parse` не розбирає, туди не йде, а
   потрапляє в `OnError` з `ErrUnparsedOtherAccount`.
-- `Options.OnUnparsed` отримує підписану подію, яку `Parse` не розбирає
+- `Options.OnPayment` отримує кінцевий стан платежу, створеного через
+  `personal.Client.CreatePayment` без `callbackUrl`: за специфікацією банк
+  надсилає його на вебхук токена. Чи підписує банк цей запит, специфікація не
+  каже; без дійсного підпису відповідь 401, як і для решти. Помилка функції —
+  500 і повторна доставка.
+- `Options.OnUnparsed` отримує підписану подію, яку `Parse` не розбирає або в
+  якій немає `id`, `time`, `amount` чи `currencyCode` (а з `Accounts` — рахунку)
   (`*webhook.Unparsed`): сире тіло `Body` і причину `Reason` — шлях поля й
   JSON-типи, без значень із тіла. Повернув `nil` — 200, помилку — 500, і
   Mono повторить доставку. Без `OnUnparsed` така подія отримує 200, а
@@ -1250,7 +1274,9 @@ sentinels дозволяють security-телеметрії розрізнят�
   список, отримує 200 без `OnUnparsed`, а `OnError` — помилку з
   `ErrUnparsedOtherAccount`; подія, рахунок якої не прочитати, йде в
   `OnUnparsed`. Подія невідомого типу, навіть з іншою формою `data`, йде в
-  `OnUnknownType`.
+  `OnUnknownEvent`, раз на тіло: помилка — 500 і повторна доставка. Старіша
+  `OnUnknownType` помилки не повертає; задати можна лише одну з них. Без обох
+  відповідь 200, а `OnError` отримує `ErrUnknownType`.
 - `Options.EventTimeout` (типово 30 с) обмежує перевірку дедуплікатора й
   `OnEvent`. Їхній контекст зберігає значення запиту, але не скасовується
   разом із ним. Обробник відповідає після `OnEvent`, тож
@@ -1462,8 +1488,13 @@ case acquiring.HealthActive:       // ок
 ```
 
 - `NewWebhookHandler` дзеркалить `webhook.NewHandler`: спільний дроселюваний
-  запит ключа, черга для одночасних доставок одного стану, `MaxBodyBytes`
-  (дефолт 1 MiB), `OnError`-хук, ack-200 для GET-пінгу підписки.
+  запит ключа, `MaxBodyBytes` (дефолт 1 MiB), `OnError`-хук, ack-200 для
+  GET-пінгу підписки. Стани одного інвойсу виконуються по черзі в межах
+  процесу, але порядок не гарантовано: `modifiedDate` звіряйте самі.
+- `OnUnparsed` отримує підписаний стан, який SDK не може прочитати або в якому
+  немає `invoiceId`, `status`, `amount` чи `ccy` (`*acquiring.UnparsedWebhook`).
+  Без цієї функції — 400 і `ErrWebhookUnparsed` в `OnError`; задайте хоча б
+  одну з двох.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; обробник ключує доставку як
   `invoiceId|sha256(тіла)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` — для коду без тіла.
@@ -1483,7 +1514,9 @@ case acquiring.HealthActive:       // ок
   наново: 5 с після будь-якого запиту ключа (зокрема одразу після `Warm`)
   або поки провайдер ключа падає. Mono повторить доставку.
 - `MaxAge` типово вимкнений, і так краще лишити: він міряє `modifiedDate`,
-  тож доставку, що прийшла із запізненням, відхиляє на кожному повторі.
+  тож доставка, що прийшла із запізненням, отримує 200 без `OnEvent`, а
+  `OnError` — `ErrWebhookStale`. Стан без `modifiedDate` обробляється, і
+  `OnError` отримує `ErrWebhookNoTimestamp`.
 - `NewWebhookHandler` не ходить у мережу; `WebhookHandler.Warm(ctx)` завантажує
   ключ одразу й повертає помилку, якщо його не отримати. Рекомендовано
   викликати на старті, щоб запит ключа не потрапив у першу доставку.
@@ -1510,6 +1543,9 @@ if err != nil { return err }
 fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 знаків після коми
 ```
+
+`ParseMajor` не приймає знаків, яких валюта не має (`"1.505"` у гривнях — помилка), крім
+зайвих нулів у кінці: `"1.500"` — це 1.50 UAH. Крапка завжди відділяє дробову частину.
 
 `Money` серіалізується в JSON як ціле число мінорних одиниць — wire-сумісно
 з форматом Mono. `Money.Major` / `String` поважають
@@ -1542,6 +1578,9 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
 - `currency.Code(980).String()` → `"UAH"`; `currency.FromAlpha3("USD")` → `840`.
 - `currency.Parse("UAH")` і `currency.Parse("980")` обидва → `980` — приймає
   alpha-3 або числовий код рядком (corp-api шле формат непослідовно).
+- Відомі й коди, вилучені з ISO 4217 від 2017 року, які лишилися в старих виписках: `BYR`,
+  `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
+  `ANG` читається як 532, тепер це `XCG`.
 - `currency.UAH.Decimals()` → `2`; `currency.JPY.Decimals()` → `0`;
   `currency.BHD.Decimals()` → `3`.
 - `mcc.Code(5411).Category()` → `mcc.CategoryGroceries`.

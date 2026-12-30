@@ -27,7 +27,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `acquiring/` | Acquiring (`/api/merchant/*`), its webhook handler, polling, reconciliation. |
 | `installment/` | Покупка частинами and its callback verification. Has its own HTTP client. |
 | `openbanking/` | Open Banking (PSD2) over mTLS, and the test-certificate desk (`NewSandbox`). |
-| `jar/` | Public jar lookups and `PayLink`, the link that opens a jar with an amount and a comment. Has its own HTTP client. |
+| `jar/` | Public jar lookups, `ParseShareLink`, which reads the id out of a share link, and `PayLink`, the link that opens a jar with an amount and a comment. Has its own HTTP client. |
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
 | `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter, forwarding to targets set in code or registered over HTTP, the HTTP API for keys and targets, and the mailboxes of keys that pull their events. |
 | `undocumented/` | Process-wide settings (`Configure`) and the `Report` type for undocumented API behaviour; with `Autoreport`, reports are sent to the maintainer's server. No client or handler produces reports yet. |

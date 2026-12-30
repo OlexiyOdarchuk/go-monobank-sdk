@@ -4,7 +4,8 @@
 //   - GET  https://api.monobank.ua/bank/jar/{longJarId} returns the
 //     full info for a jar by its "long" identifier.
 //   - POST https://send.monobank.ua/api/handler looks up a jar by the
-//     clientId from a share link (https://send.monobank.ua/<id>);
+//     clientId from a share link (https://send.monobank.ua/jar/<id>, see
+//     [ParseShareLink]);
 //     the response carries longJarId/extJarId for later use with
 //     [Client.ByLongID].
 //
@@ -117,9 +118,15 @@ var ErrRateLimited = errors.New("jar: rate limited")
 // [Client.ByLongID].
 var ErrEmptyJarID = errors.New("jar: empty longJarID")
 
-// ErrEmptyClientID indicates that an empty clientID was passed to
+// ErrEmptyClientID indicates that an empty or blank clientID was passed to
 // [Client.ByShortID].
 var ErrEmptyClientID = errors.New("jar: empty clientID")
+
+// ErrInvalidClientID indicates that the clientID passed to
+// [Client.ByShortID] is not ASCII letters and digits only, a whole share
+// link for example; [ParseShareLink] takes the id out of a link. The error
+// text does not repeat the value.
+var ErrInvalidClientID = errors.New("jar: clientID must be ASCII letters and digits only")
 
 // ErrInvalidUserAgent is returned by [New] when the application part given
 // to [WithUserAgentPrefix] is empty or only spaces and tabs, or has a
@@ -278,6 +285,15 @@ type Info struct {
 	Amount    int64  `json:"amount"`
 	Goal      int64  `json:"goal"`
 	Currency  int    `json:"currency"`
+	// Description is the owner's text about the jar, empty without one.
+	Description string `json:"description"`
+	// Closed reports that the owner closed the jar. False can also mean
+	// that this is not known: see HasClosed.
+	Closed bool `json:"closed"`
+	// HasClosed reports that the answer of [Client.ByLongID] had closed as
+	// true or false. It is not part of the JSON, so an Info that was
+	// encoded and decoded again has it false.
+	HasClosed bool `json:"-"`
 }
 
 // Money returns the jar's collected Amount as a typed [money.Money]
@@ -306,6 +322,19 @@ type SendInfo struct {
 	JarGoal     int64  `json:"jarGoal"`
 	JarStatus   string `json:"jarStatus"`
 	IsTrusted   bool   `json:"isTrusted"`
+	// OwnerName is the owner as the jar's page shows it: personal data.
+	OwnerName string `json:"ownerName"`
+	// Currency is the ISO 4217 numeric code (980 = UAH) of JarAmount and
+	// JarGoal. The endpoint sends it as text ("980"); a number and an
+	// alpha-3 name are read too. It is 0 when the answer has no currency
+	// or one that cannot be read.
+	Currency int `json:"currency"`
+	// HasJarAmount reports that the answer had jarAmount, so that a
+	// missing balance is not taken for an empty jar. It is set when an
+	// answer is decoded and is not part of the JSON: a SendInfo encoded
+	// without a balance has jarAmount 0 and reads back with HasJarAmount
+	// true.
+	HasJarAmount bool `json:"-"`
 	// LongJarID/ExtJarID is the field for subsequent interaction with
 	// /bank/jar. Different API versions ship it under different names;
 	// we fill it from extJarId or longJarId, whichever appears in the
@@ -314,19 +343,28 @@ type SendInfo struct {
 }
 
 // UnmarshalJSON extracts longJarId/extJarId — different versions
-// use different field names — and embeds the rest of SendInfo in a
+// use different field names — reads the currency as text or as a number,
+// notes whether jarAmount is there, and embeds the rest of SendInfo in a
 // single decode pass.
 func (s *SendInfo) UnmarshalJSON(data []byte) error {
 	type raw SendInfo
 	aux := struct {
 		raw
-		LongJarID string `json:"longJarId"`
-		ExtJarID  string `json:"extJarId"`
+		LongJarID string           `json:"longJarId"`
+		ExtJarID  string           `json:"extJarId"`
+		JarAmount *int64           `json:"jarAmount"`
+		Currency  json.RawMessage  `json:"currency"`
+		OwnerName optional[string] `json:"ownerName"`
 	}{}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 	*s = SendInfo(aux.raw)
+	if aux.JarAmount != nil {
+		s.JarAmount, s.HasJarAmount = *aux.JarAmount, true
+	}
+	s.Currency = readCurrency(aux.Currency)
+	s.OwnerName = aux.OwnerName.V
 	switch {
 	case aux.LongJarID != "":
 		s.LongJarID = aux.LongJarID
@@ -334,6 +372,20 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 		s.LongJarID = aux.ExtJarID
 	}
 	return nil
+}
+
+// readCurrency reads a currency sent as a JSON string or number, and
+// gives 0 for anything that names none: the endpoint is undocumented, and
+// the rest of the answer is still of use.
+func readCurrency(raw json.RawMessage) int {
+	text := string(raw)
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		text = s
+	}
+	code, _ := currency.Parse(text)
+
+	return int(code)
 }
 
 // Option is a functional option for the [New] constructor.
@@ -485,9 +537,11 @@ func isInsecureBaseURL(u string) bool {
 // returned at once.
 //
 // A 200 answer with a non-empty errCode, or with an errCode that is
-// neither a string nor null, or without any of jarId, amount, goal,
-// title, ownerName and currency, is not returned as a jar: the error
-// wraps an [*APIError] with StatusCode 200. With errCode TMR it is
+// neither a string nor null, or without jarId, amount or currency (null
+// and an empty jarId included), is not returned as a jar: the error
+// wraps an [*APIError] with StatusCode 200. The other fields may be
+// missing and are then empty; so are Description and Closed when they are of
+// another JSON type, see [Info.HasClosed]. With errCode TMR it is
 // [ErrRateLimited], even if the body also has jar fields. An errCode
 // that is not a string has an unknown code, so its [*APIError] has an
 // empty ErrCode and the error is neither [ErrRateLimited] nor
@@ -548,14 +602,76 @@ func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) 
 	if err := errCodeIn200(body); err != nil {
 		return nil, err
 	}
-	var out Info
-	if err := json.Unmarshal(body, &out); err != nil {
+	out, err := decodeInfo(body)
+	if err != nil {
 		return nil, fmt.Errorf("jar: decode response: %w", err)
 	}
 	if err := requireJarField(body, "jarId", "amount", "goal", "title", "ownerName", "currency"); err != nil {
 		return nil, err
 	}
+	if missing := missingInfoField(out, body); missing != "" {
+		return nil, fmt.Errorf("jar: response has no %s: %w", missing, decodeAPIError(http.StatusOK, body))
+	}
 	return &out, nil
+}
+
+// optional is a field the caller can do without: a value of another JSON
+// type leaves V at its zero value and is not an error. OK reports that V was
+// read; null is not.
+type optional[T any] struct {
+	V  T
+	OK bool
+}
+
+func (o *optional[T]) UnmarshalJSON(data []byte) error {
+	var v *T
+	*o = optional[T]{}
+	if json.Unmarshal(data, &v) == nil && v != nil {
+		o.V, o.OK = *v, true
+	}
+
+	return nil
+}
+
+// decodeInfo reads the answer of [Client.ByLongID]. It is not a method of
+// Info: one would also decode a caller's struct that embeds Info, and leave
+// the other fields of that struct empty.
+func decodeInfo(body []byte) (Info, error) {
+	type raw Info
+	var aux struct {
+		raw
+		Description optional[string] `json:"description"`
+		Closed      optional[bool]   `json:"closed"`
+	}
+	if err := json.Unmarshal(body, &aux); err != nil {
+		return Info{}, err
+	}
+	out := Info(aux.raw)
+	out.Description = aux.Description.V
+	out.Closed, out.HasClosed = aux.Closed.V, aux.Closed.OK
+
+	return out, nil
+}
+
+// missingInfoField names the first field that body, decoded into info,
+// lacks of those a jar cannot do without; it is empty when all are there.
+// An empty jarId and a currency of 0, which ISO 4217 does not have, count
+// as missing. An amount of 0 is a value.
+func missingInfoField(info Info, body []byte) string {
+	var probe struct {
+		Amount *int64 `json:"amount"`
+	}
+	_ = json.Unmarshal(body, &probe) // decoded into Info without an error before
+	switch {
+	case strings.TrimSpace(info.JarID) == "":
+		return "jarId"
+	case probe.Amount == nil:
+		return "amount"
+	case info.Currency == 0:
+		return "currency"
+	}
+
+	return ""
 }
 
 // jarShortIDMode is the value of the "Pc" field expected by
@@ -571,10 +687,12 @@ type shortIDRequest struct {
 	Pc       string `json:"Pc"`
 }
 
-// ByShortID looks up jar info by the short clientId (the one in the
-// share-link URL https://send.monobank.ua/{clientId}). This call
-// goes to send.monobank.ua, whose limits are stricter — cache the
-// result.
+// ByShortID looks up jar info by the short clientId, the id in the share
+// link https://send.monobank.ua/jar/{clientId}; [ParseShareLink] takes it
+// out of a link. An empty or blank id returns [ErrEmptyClientID] and one
+// that is not ASCII letters and digits [ErrInvalidClientID], without
+// sending a request. This call goes to send.monobank.ua, whose limits are
+// stricter — cache the result.
 //
 // Useful for a one-off lookup of longJarId from a short link. For
 // regular balance refreshes use [Client.ByLongID].
@@ -597,13 +715,18 @@ type shortIDRequest struct {
 // [ErrRateLimited], even if the body also has jar fields. An errCode
 // that is not a string has an unknown code, so its [*APIError] has an
 // empty ErrCode and the error is neither [ErrRateLimited] nor
-// [ErrNotFound]. A null or empty errCode is no code. A clientId
+// [ErrNotFound]. A null or empty errCode is no code. An answer with one of
+// those fields but no jarAmount is returned with [SendInfo.HasJarAmount]
+// false. A clientId
 // with no jar currently comes back that way, with ErrCode "7014", not
 // as [ErrNotFound]: the bank words 7014 as a temporary error ("try
 // again later"), so it cannot be told from a real failure.
 func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, error) {
-	if clientID == "" {
+	if strings.TrimSpace(clientID) == "" {
 		return nil, ErrEmptyClientID
+	}
+	if !isShareID(clientID) {
+		return nil, ErrInvalidClientID
 	}
 	body, err := json.Marshal(shortIDRequest{C: "hello", ClientID: clientID, Pc: jarShortIDMode})
 	if err != nil {

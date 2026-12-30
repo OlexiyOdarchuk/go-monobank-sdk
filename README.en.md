@@ -311,9 +311,11 @@ To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an em
 - when `Accounts` is set, passes only events on those accounts and jars to
   `OnEvent`; the rest get 200 and go to `OnOtherAccount`,
 - gives a signed event the SDK cannot parse (a field of another type, or a
-  body that is not JSON) to `OnUnparsed` raw, with the reason and a ready
-  link to report it; without `OnUnparsed` it answers 200 and passes the
-  reason and the link to `OnError` (read the report before you submit it),
+  body that is not JSON), or one without an id, a time, an amount or a
+  currency, to `OnUnparsed` raw, with the reason and a ready link to report
+  it; without `OnUnparsed` it answers 200 and passes the reason and the link
+  to `OnError` (read the report before you submit it); set at least one of
+  the two, or such an event leaves no trace,
 - skips repeated deliveries so monobank retries don't run your callback twice:
   by default in the memory of this process (10,000 events); in production set
   `Dedup`, `DedupContext` or `DedupClaim` to a store that lasts,
@@ -415,7 +417,11 @@ func main() {
 `cli.Grants(ctx, 0, "")` returns the first page of active company grants.
 While `page.NextCursor != nil`, fetch the next page with
 `cli.Grants(ctx, 0, *page.NextCursor)`. The bank allows 10 requests per minute per key.
-Every HTTP request counts, the SDK's automatic retries included.
+Every HTTP request counts, the SDK's automatic retries included. To read all pages use
+`for grant, err := range cli.GrantsIter(ctx)`, which waits as needed to keep to the limit.
+A grant whose `ExpiresAt` is not `nil` but `IsZero()` has a date that could not be read;
+`ExpiresAtText` holds its text.
+`ErrGrantsUnreadable` says that a row was left out; the other grants are read.
 Save the full `RequestID` during authorization. The mask in the list cannot be
 used with `RevokeGrant`.
 
@@ -426,6 +432,12 @@ returns `corporate.ErrNoMonoIDData`. `MonoIDInfo` masks its fields in
 
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
+
+`corporate.NewBankRequestHandler` receives the events of the corporate webhook: it
+checks the signature and gives the raw body to `OnRequest`. By default it skips a
+repeated event by `statementItem.id`, in the memory of the process, and answers it
+200; for a store that lasts set `Dedup`, `DedupContext` or `DedupClaim`, and `NoDedup`
+turns deduplication off.
 
 For `CallbackURL` mount `corporate.NewSignatureCallbackHandler` on a separate path
 with a random segment. The spec (v261113) does not mention a signature; monobank
@@ -840,10 +852,12 @@ if err != nil { return err }
 // 1) If you know the longJarId (from the widget URL; a placeholder here) — straight to /bank/jar/{id}:
 info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 if err != nil { return err }
-fmt.Println(info.Title, info.Amount, "/", info.Goal)
+fmt.Println(info.Title, info.Money(), "/", info.GoalMoney())
 
-// 2) If you only have a short share link send.monobank.ua/<id>:
-short, err := cli.ByShortID(ctx, "clientIdFromShareLink")
+// 2) If you only have a share link:
+id, err := jar.ParseShareLink("https://send.monobank.ua/jar/AAAAAAAAAA")
+if err != nil { return err }
+short, err := cli.ByShortID(ctx, id)
 if err != nil { return err }
 // → cache short.LongJarID and use ByLongID for repeated polls
 ```
@@ -851,6 +865,10 @@ if err != nil { return err }
 Both endpoints are unauthenticated and read-only. `send.monobank.ua` has
 tighter rate limits — cache `LongJarID` and only call `ByLongID` for
 recurring updates.
+
+`ByLongID` returns an error when the answer has no `jarId`, `amount` or
+`currency`. `ByShortID` also returns an answer without a balance:
+`HasJarAmount` is then `false` and `JarAmount` is 0.
 
 `ByLongID` and `ByShortID` repeat a 429 or 5xx answer by themselves: 3
 attempts including the first, a base pause of 500 ms, at most 30 s, honoring
@@ -907,7 +925,8 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   they are sent once. Calls that move money or create
   something that can be paid (invoices, refunds, payments, subscriptions), and
   Open Banking consents, are sent once with it too. The read-only
-  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus` and
+  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus`,
+  `corporate.RegistrationStatus` and
   `openbanking.TestCertificateStatus` are the exceptions: they are retried
   without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
@@ -1177,15 +1196,15 @@ Other useful sentinel errors:
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
-- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
+- `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
 The SDK refuses empty or blank IDs in the path, the query or the body before sending.
 Use `errors.Is` with `ErrEmptyID` in `acquiring`, `personal`, `corporate` and
 `openbanking`, `business.ErrInvalidRequest` (`business.ErrOperationRefRequired` for
-`Operation`) or `jar.ErrEmptyJarID`.
+`Operation`), `jar.ErrEmptyJarID` or `jar.ErrEmptyClientID`.
 
 A whitespace-only `Consent-ID` gives `openbanking.ErrMissingConsentID`. The invoice date on a
 guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
@@ -1255,10 +1274,16 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   other accounts get 200 without the deduper or `OnEvent` and go to
   `OnOtherAccount`; one that `Parse` refuses goes to `OnError` with
   `ErrUnparsedOtherAccount` instead.
-- `Options.OnUnparsed` receives a signed event that `Parse` refuses
-  (`*webhook.Unparsed`): the raw `Body` and the `Reason`, which names the
-  field path and the JSON types, never a value from the body. `nil` → 200,
-  an error → 500 and Mono delivers the event again. Without `OnUnparsed`
+- `Options.OnPayment` receives the final state of a payment made with
+  `personal.Client.CreatePayment` without a `callbackUrl`: the spec says the
+  bank sends it to the token's webhook. The spec does not say whether that
+  request is signed; without a valid signature the answer is 401, as for
+  everything else. An error of the function → 500 and another delivery.
+- `Options.OnUnparsed` receives a signed event that `Parse` refuses, or one
+  without `id`, `time`, `amount` or `currencyCode` (with `Accounts`, also
+  without an account) (`*webhook.Unparsed`): the raw `Body` and the
+  `Reason`, which names the field path and the JSON types, never a value
+  from the body. `nil` → 200, an error → 500 and Mono delivers the event again. Without `OnUnparsed`
   such an event gets 200 and `OnError` gets an error wrapping
   `ErrUnparsed` whose text is `Unparsed.Message()`: the reason and a link
   to a new issue in the SDK's repository with the report filled in
@@ -1274,7 +1299,10 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   reads it) and is not listed gets 200 without `OnUnparsed`, and `OnError`
   gets an error wrapping `ErrUnparsedOtherAccount`; an event whose account
   cannot be read goes to `OnUnparsed`. An event of a type the SDK does not
-  know goes to `OnUnknownType`, whatever the shape of its `data`.
+  know goes to `OnUnknownEvent`, whatever the shape of its `data`, once per
+  body: an error → 500 and another delivery. The older `OnUnknownType` returns
+  no error; set at most one of them. Without either the answer is 200 and
+  `OnError` gets `ErrUnknownType`.
 - `Options.EventTimeout` (30 s by default) bounds the deduper's check and
   `OnEvent`. Their context keeps the request's values but is not
   cancelled with it. The handler answers after `OnEvent`, so
@@ -1490,9 +1518,13 @@ case acquiring.HealthActive:       // ok
 ```
 
 - `NewWebhookHandler` mirrors `webhook.NewHandler`: a shared, throttled key
-  fetch, one-at-a-time handling of concurrent deliveries of the same state,
-  `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the GET
-  subscription ping.
+  fetch, `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the
+  GET subscription ping. States of one invoice run one at a time within the
+  process, in no guaranteed order: compare `modifiedDate` yourself.
+- `OnUnparsed` receives a signed state the SDK cannot read, or one without
+  `invoiceId`, `status`, `amount` or `ccy` (`*acquiring.UnparsedWebhook`).
+  Without that function: 400, and `ErrWebhookUnparsed` in `OnError`; set at
+  least one of the two.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; the handler keys a delivery
   as `invoiceId|sha256(body)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` is for code without
@@ -1513,8 +1545,9 @@ case acquiring.HealthActive:       // ok
   fetched again: 5 s after any key fetch (including right after `Warm`)
   or while the key provider fails. Mono delivers it again.
 - `MaxAge` is off by default and best left off: it measures
-  `modifiedDate`, so a delivery that arrives late is rejected on every
-  retry.
+  `modifiedDate`, so a delivery that arrives late gets 200 without `OnEvent`,
+  and `OnError` gets `ErrWebhookStale`. A state without a `modifiedDate` is
+  handled, and `OnError` gets `ErrWebhookNoTimestamp`.
 - `NewWebhookHandler` does no network I/O; `WebhookHandler.Warm(ctx)`
   loads the key now and returns an error if it cannot be fetched. Call it
   at startup so the key fetch is not part of the first delivery.
@@ -1541,6 +1574,10 @@ if err != nil { return err }
 fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 decimals
 ```
+
+`ParseMajor` refuses digits the currency does not have (`"1.505"` in UAH is an
+error), except extra zeros at the end: `"1.500"` is 1.50 UAH. The dot is always
+the decimal point.
 
 `Money` serializes as a plain integer (minor units) — wire-compatible with
 mono's format. `Money.Major` / `String` honor `currency.Code.Decimals()`,
@@ -1573,6 +1610,9 @@ amt = installment.MoneyFromMajor(2499.99) // rounds half away from zero
 - `currency.Code(980).String()` → `"UAH"`; `currency.FromAlpha3("USD")` → `840`.
 - `currency.Parse("UAH")` and `currency.Parse("980")` both → `980` — accepts
   alpha-3 or the numeric code as a string (corp-api ships either).
+- Codes withdrawn from ISO 4217 since 2017 that old statements still have are known
+  too: `BYR`, `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
+  `ANG` is read as 532, which is now `XCG`.
 - `currency.UAH.Decimals()` → `2`; `currency.JPY.Decimals()` → `0`;
   `currency.BHD.Decimals()` → `3`.
 - `mcc.Code(5411).Category()` → `mcc.CategoryGroceries`.

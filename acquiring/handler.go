@@ -66,11 +66,42 @@ type WebhookHandlerOptions struct {
 	// 200 (ack).
 	// Events may arrive out of order — compare modifiedDate with what
 	// you stored before applying a state (see [ParseWebhook]).
+	// Within this handler the events of one invoice run OnEvent one at a
+	// time, so reading the stored modifiedDate and writing the new state
+	// cannot mix two of them. That orders nothing (the later state can still
+	// run first), and other processes do not see it, so the comparison is
+	// still yours, in the database if there are several processes. An event
+	// waits for another of its invoice on its own request and is answered
+	// 503 when that ends; other invoices do not wait.
+	//
+	// It gets only an event with an invoiceId, a status, an amount and a
+	// ccy; see OnUnparsed.
 	// Match the event's InvoiceID against the invoices your application
 	// created, and check that its Amount and Currency are the ones of
 	// that invoice.
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, inv *InvoiceStatusResponse) error
+
+	// OnUnparsed is optional. It receives a signed event that OnEvent would
+	// get wrong or not at all: one [ParseWebhook] refuses, or one without an
+	// invoiceId, a status, an amount or a ccy (see [UnparsedWebhook]). A body
+	// of another kind, such as one for a subscription's address, has no
+	// invoiceId either. A nil error → 200: the event does not come again, so
+	// store its Body first. An error → 500, and Mono delivers the event
+	// again.
+	//
+	// When OnUnparsed is not set, the answer is 400 and OnError receives an
+	// error wrapping [ErrWebhookUnparsed] whose text is
+	// [UnparsedWebhook.Message]. Mono then repeats the event a few times (see
+	// [WebhookHandler]) and gives up; read the invoice's state with
+	// [Client.InvoiceStatus]. The docs do not say that failed deliveries
+	// switch the webhook off. Set at least one of OnUnparsed and OnError:
+	// without both such an event leaves no trace.
+	//
+	// It runs as OnEvent does: on the context of EventTimeout, with the
+	// deduper around it. The deduper's key is "sha256:" and the hex SHA-256
+	// of the body.
+	OnUnparsed func(ctx context.Context, u *UnparsedWebhook) error
 
 	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
 	// it ends first the answer is 408. A negative value means no limit of
@@ -118,21 +149,20 @@ type WebhookHandlerOptions struct {
 	// loses state on restart, which re-opens the replay window. Use a
 	// PERSISTENT deduper in production. NoDedup turns deduplication off.
 	//
-	// Concurrent deliveries with the same key are serialized
-	// within this WebhookHandler: the second waits for the first to
-	// finish, then checks Has again, so OnEvent runs once. If the second
-	// request's context ends while it waits, it is answered 503 (and
-	// OnError is called), so Mono delivers it again later. This does
-	// not extend across processes: with
-	// several replicas, two of them can still receive the same event at
-	// once and both run OnEvent. Make OnEvent idempotent, or use
-	// DedupClaim, if that matters.
+	// Concurrent deliveries of one invoice are serialized
+	// within this WebhookHandler (see OnEvent): the second waits for the
+	// first to finish, then checks Has, so OnEvent runs once for a repeat. If
+	// the second request's context ends while it waits, it is answered 503
+	// (and OnError is called), so Mono delivers it again later. This does not
+	// extend across processes: with several replicas, two of them can still
+	// receive the same event at once and both run OnEvent. Make OnEvent
+	// idempotent, or use DedupClaim, if that matters.
 	Dedup Deduper
 
 	// DedupContext is the alternative to Dedup for stores whose calls
 	// take a context and can fail (Redis, SQL). Setting both is an
-	// error ([ErrDedupConflict]). It is serialized per key in the same
-	// way as Dedup.
+	// error ([ErrDedupConflict]). It is serialized per invoice in the
+	// same way as Dedup.
 	//
 	// When Has fails, the handler responds 503 without running OnEvent
 	// and reports the error to OnError: Mono retries later, which is
@@ -161,7 +191,7 @@ type WebhookHandlerOptions struct {
 	// delivery at once do not both run OnEvent (see [ClaimDeduper]).
 	// Setting more than one of the three is an error
 	// ([ErrDedupConflict]). Within this handler deliveries are
-	// serialized per key as with Dedup.
+	// serialized per invoice as with Dedup.
 	//
 	// ClaimDone → 200 without OnEvent. ClaimBusy → 503 without OnEvent,
 	// so Mono delivers the body again later, by when the holder has
@@ -181,32 +211,36 @@ type WebhookHandlerOptions struct {
 
 	// NoDedup turns deduplication off, for an application whose OnEvent
 	// recognises repeats itself: every delivery that verifies runs
-	// OnEvent, and none is remembered. Setting it together with a deduper
-	// is an error ([ErrDedupConflict]).
+	// OnEvent, and none is remembered. Events of one invoice still run one
+	// at a time. Setting it together with a deduper is an error
+	// ([ErrDedupConflict]).
 	NoDedup bool
 
-	// MaxAge, when > 0, rejects payloads whose modifiedDate is older
-	// than MaxAge (via [VerifyWebhookFresh]) with 401 and reports them
-	// to OnError. Zero, the default, disables the check and is
-	// recommended.
+	// MaxAge, when > 0, makes the handler ignore an event whose
+	// modifiedDate is older than MaxAge: it is answered 200, reported to
+	// OnError ([ErrWebhookStale]) and given to neither the deduper nor a
+	// function of yours. An error answer would only bring the same state
+	// again. An event without a modifiedDate that can be read is not
+	// ignored: it goes to OnEvent, and OnError is told
+	// ([ErrWebhookNoTimestamp]). Zero, the default, disables the check and
+	// is recommended.
 	//
 	// modifiedDate is when the invoice last changed, not when the
 	// webhook was sent, so a genuine delivery that arrives late (an
-	// outage on either side) is rejected, and so is every redelivery
-	// of it; once Mono stops redelivering, the event has to be
-	// recovered with [Client.InvoiceStatus]. A repeated body is handled
-	// by Dedup and by ordering on modifiedDate in OnEvent, not by this
-	// check.
+	// outage on either side) is ignored too and does not come again: read
+	// the invoice's state with [Client.InvoiceStatus] when OnError reports
+	// one. A repeated body is handled by Dedup and by ordering on
+	// modifiedDate in OnEvent, not by this check.
 	MaxAge time.Duration
 
 	// OnError is optional. It receives failures the handler cannot
-	// surface in the HTTP response (key-fetch failure, parse failure,
-	// an empty invoiceId) and every rejected POST: missing or invalid
-	// X-Sign (wrapping [ErrBadSignature] or [ErrBadSignatureEncoding]),
-	// a stale or undated payload when MaxAge is set ([ErrWebhookStale],
-	// [ErrWebhookNoTimestamp]) and an oversized body
-	// (*http.MaxBytesError). The errors never include the body. Use for
-	// logging and metrics.
+	// surface in the HTTP response (key-fetch failure, a deduper that
+	// failed), every rejected POST: missing or invalid X-Sign (wrapping
+	// [ErrBadSignature] or [ErrBadSignatureEncoding]) and an oversized body
+	// (*http.MaxBytesError), a signed event that cannot be read when
+	// OnUnparsed is not set ([ErrWebhookUnparsed]), and a stale or undated
+	// event when MaxAge is set ([ErrWebhookStale], [ErrWebhookNoTimestamp]).
+	// The errors never include the body. Use for logging and metrics.
 	OnError func(err error)
 
 	// MaxBodyBytes bounds the request body. 0 or negative falls back
@@ -223,12 +257,19 @@ type WebhookHandlerOptions struct {
 //   - POST reads the body (size-capped), rejects a missing X-Sign,
 //     loads the merchant key if it is not cached yet, verifies X-Sign
 //     (refetching the key once, throttled, if the first verify
-//     fails), optionally enforces freshness, parses the invoice
+//     fails), optionally checks the age, parses the invoice
 //     state, filters duplicates via the deduper, and runs OnEvent.
 //     Missing signature → 401; bad signature → 401, or 503 when the
-//     key cannot be refetched yet (below); stale → 401; key
-//     unavailable → 503; read timeout → 408; malformed body → 400;
-//     oversized body → 413; OnEvent error → 500; otherwise 200.
+//     key cannot be refetched yet (below); key unavailable → 503; read
+//     timeout → 408; oversized body → 413; older than
+//     [WebhookHandlerOptions.MaxAge] → 200 without OnEvent; OnEvent
+//     error → 500; otherwise 200.
+//   - A signed event that cannot be read, or without an invoiceId, a
+//     status, an amount or a ccy, goes to
+//     [WebhookHandlerOptions.OnUnparsed] in place of OnEvent: 200, or 500
+//     when it returns an error; 400 when OnUnparsed is not set.
+//   - Nothing but [WebhookHandlerOptions.OnError] is called, asked or
+//     queued for before the signature is verified.
 //   - A delivery already processed → 200 without OnEvent. The handler
 //     deduplicates by default, in the memory of this process
 //     ([WebhookHandlerOptions.Dedup]; [WebhookHandlerOptions.NoDedup]
@@ -271,8 +312,9 @@ type WebhookHandler struct {
 	eventTimeout time.Duration
 
 	keys keycache.Cache[ecdsa.PublicKey]
-	// inflight serializes deliveries that share a dedup key, so the
-	// Dedup check, OnEvent and the Dedup record run as a unit.
+	// inflight serializes the deliveries of one invoice, so the Dedup check,
+	// OnEvent and the Dedup record run as a unit, and two states of an
+	// invoice do not run at once.
 	inflight keylock.Map
 }
 
@@ -452,48 +494,101 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 			return
 		}
-		if errors.Is(verr, ErrWebhookStale) {
-			http.Error(w, "stale webhook", http.StatusUnauthorized)
-			return
-		}
 		http.Error(w, "bad signature", http.StatusUnauthorized)
 		return
 	}
 
-	inv, err := ParseWebhook(body)
-	if err != nil {
-		h.reportError(fmt.Errorf("parse webhook: %w", err))
-		http.Error(w, "malformed payload", http.StatusBadRequest)
-		return
-	}
-
-	h.deliver(w, r, inv, body)
+	h.handle(w, r, body)
 }
 
-// deliver runs OnEvent for a verified invoice state, consulting Dedup
-// around it. Unless NoDedup is set, deliveries that share a dedup key
-// are serialized within this process: a duplicate that arrives while
-// the first is still in OnEvent waits, then sees the key recorded and
-// acks without running OnEvent. If the first one's OnEvent failed, the
-// duplicate runs it; if only recording the key failed, the duplicate
-// still acks without running it (see unrecorded). Across processes,
-// only a [ClaimDeduper] keeps two deliveries from both running it.
+// handle answers a verified delivery.
+func (h *WebhookHandler) handle(w http.ResponseWriter, r *http.Request, body []byte) {
+	age := h.checkAge(body)
+	if errors.Is(age, ErrWebhookStale) {
+		// 200: an error answer would only bring the same state again, no
+		// younger.
+		h.reportError(fmt.Errorf("ignored delivery: %w", age))
+		w.WriteHeader(http.StatusOK)
+
+		return
+	}
+	inv, reason := readWebhookEvent(body)
+	if inv == nil {
+		u := &UnparsedWebhook{Body: body, Reason: reason}
+		if h.opts.OnUnparsed == nil {
+			// Not acknowledged, as nobody has the event.
+			h.reportError(u.err())
+			http.Error(w, "malformed payload", http.StatusBadRequest)
+
+			return
+		}
+		key := unparsedKey(body)
+		h.deliver(w, r, key, key, "OnUnparsed", func(ctx context.Context) error { return h.opts.OnUnparsed(ctx, u) })
+
+		return
+	}
+	if age != nil {
+		// The signature covers the body, so a date cannot have been taken
+		// out of it on the way: the bank sent the event like this.
+		h.reportError(fmt.Errorf("age not checked: %w", age))
+	}
+	h.deliver(w, r, inv.InvoiceID, deliveryKey(inv.InvoiceID, body), "OnEvent",
+		func(ctx context.Context) error { return h.opts.OnEvent(ctx, inv) })
+}
+
+// checkAge compares modifiedDate of a verified body with MaxAge. The error
+// is ErrWebhookStale or ErrWebhookNoTimestamp itself, without a value from
+// the body.
+func (h *WebhookHandler) checkAge(body []byte) error {
+	if h.opts.MaxAge <= 0 {
+		return nil
+	}
+	modified, err := bodyModifiedDate(body)
+	switch {
+	case err != nil:
+		return ErrWebhookNoTimestamp
+	case time.Since(modified) > h.opts.MaxAge:
+		return ErrWebhookStale
+	}
+
+	return nil
+}
+
+// deliver runs the caller's function run (called name in errors) for a
+// verified delivery, one at a time per lockKey, consulting the deduper
+// around it; dkey is the delivery's own key. lockKey is the invoice's id:
+// the docs tell the shop to compare modifiedDate with what it stored, a
+// read and a write that two states of one invoice must not do at once. The
+// lock orders nothing, and other processes do not see it.
 //
-// Waiting for the key runs on the request's context, so a delivery Mono
+// A duplicate that waited for the first sees the key recorded and acks
+// without running OnEvent. If the first one's OnEvent failed, the duplicate
+// runs it; if only recording the key failed, the duplicate still acks
+// without running it (see unrecorded). Across processes, only a
+// [ClaimDeduper] keeps two deliveries from both running it.
+//
+// Waiting for the lock runs on the request's context, so a delivery Mono
 // gave up on stops waiting. From the deduper's check on it runs on
 // eventContext: once a delivery holds the key, a dropped connection
 // cannot leave it claimed but neither completed nor released.
-func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *InvoiceStatusResponse, body []byte) {
+func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey, dkey, name string,
+	run func(ctx context.Context) error,
+) {
 	dedup := h.dedup
-	if inv.InvoiceID == "" {
-		h.reportError(errors.New("acquiring: empty invoiceId, dedup skipped"))
-		dedup = nil
+	unlock, err := h.inflight.Lock(r.Context(), lockKey)
+	if err != nil {
+		h.reportError(fmt.Errorf("acquiring: wait for a concurrent delivery of the same invoice: %w", err))
+		http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)
+
+		return
 	}
+	// Deferred so a panicking OnEvent still releases the key.
+	defer unlock()
 	if dedup == nil {
 		ctx, cancel := h.eventContext(r)
 		defer cancel()
-		if err := h.opts.OnEvent(ctx, inv); err != nil {
-			h.reportError(fmt.Errorf("OnEvent: %w", err))
+		if err := run(ctx); err != nil {
+			h.reportError(fmt.Errorf("%s: %w", name, err))
 			// 5xx → Mono retries.
 			http.Error(w, "callback failed", http.StatusInternalServerError)
 
@@ -503,17 +598,6 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 
 		return
 	}
-
-	dkey := deliveryKey(inv.InvoiceID, body)
-	unlock, err := h.inflight.Lock(r.Context(), dkey)
-	if err != nil {
-		h.reportError(fmt.Errorf("acquiring: wait for a concurrent delivery of the same event: %w", err))
-		http.Error(w, "concurrent delivery in progress", http.StatusServiceUnavailable)
-
-		return
-	}
-	// Deferred so a panicking OnEvent still releases the key.
-	defer unlock()
 	if h.unrecorded != nil && h.unrecorded.Has(dkey) {
 		// OnEvent already succeeded here; only the store missed it.
 		w.WriteHeader(http.StatusOK)
@@ -534,8 +618,8 @@ func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, inv *In
 			h.releaseClaim(ctx, dedup, dkey)
 		}
 	}()
-	if err = h.opts.OnEvent(ctx, inv); err != nil {
-		h.reportError(fmt.Errorf("OnEvent: %w", err))
+	if err = run(ctx); err != nil {
+		h.reportError(fmt.Errorf("%s: %w", name, err))
 		// 5xx → Mono retries; the key is released, not recorded, so the
 		// retry runs OnEvent again.
 		http.Error(w, "callback failed", http.StatusInternalServerError)
@@ -603,8 +687,7 @@ func (h *WebhookHandler) releaseClaim(ctx context.Context, dedup ClaimDeduper, k
 // requesting a new key when verification with the current one stops
 // working. A key fetched after mark (by this request's lazy load or by
 // another request) is not fetched again. A bad signature that could not
-// be checked against such a key wraps errNotRechecked. When MaxAge is
-// set, it then enforces freshness on the parsed modifiedDate.
+// be checked against such a key wraps errNotRechecked.
 func (h *WebhookHandler) verify(ctx context.Context, mark uint64, key *ecdsa.PublicKey, body []byte, xSign string) error {
 	err := VerifyWebhook(key, body, xSign)
 	if errors.Is(err, ErrBadSignature) {
@@ -615,21 +698,14 @@ func (h *WebhookHandler) verify(ctx context.Context, mark uint64, key *ecdsa.Pub
 		// Another request may have fetched a newer key meanwhile, even
 		// when this refresh could not run.
 		if k := h.currentKey(); k != nil && k != key {
-			key, err = k, VerifyWebhook(k, body, xSign)
+			err = VerifyWebhook(k, body, xSign)
 		}
 		if errors.Is(err, ErrBadSignature) && rerr != nil {
 			return fmt.Errorf("%w: %w: %w", err, errNotRechecked, rerr)
 		}
 	}
-	if err != nil {
-		return err
-	}
-	if h.opts.MaxAge > 0 {
-		// Signature already verified above; reuse the fresh check's
-		// timestamp logic without re-running the (cheap) crypto.
-		return VerifyWebhookFresh(key, body, xSign, h.opts.MaxAge)
-	}
-	return nil
+
+	return err
 }
 
 func (h *WebhookHandler) reportError(err error) {

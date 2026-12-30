@@ -87,13 +87,19 @@ can read the whole payload.
 | Business payment | `business.NewWebhookHandler` | Signing secret and the application's access tokens |
 | Installment callback | `installment.NewCallbackHandler` | Store secret |
 
+Only a verified signature shows that a payment happened. Set `OnUnparsed` in the personal
+and the acquiring handler: it gets a signed event that cannot be read or lacks its id,
+status, amount or currency. Without it the personal handler answers 200 and the acquiring
+one 400, and only `OnError` hears of the event. `OnPayment` in `webhook.Options` gets the
+final state of a payment created without a callback URL.
+
 Verify the original bytes before trusting any fields. Re-encoding JSON can change
 the signed bytes. Keep the personal callback path secret and restrict accepted
 accounts. The personal bank request can time out after five seconds and return after
 60 and 600 seconds. If the third attempt fails too, monobank switches the personal
 webhook off. Bank support (2026-12-30) confirmed that it then has to be registered again,
 with `personal.Client.SetWebHook`, to receive later transactions.
-Persist work promptly. The personal, acquiring, business and installment handlers skip
+Persist work promptly. The personal, corporate, acquiring, business and installment handlers skip
 repeated deliveries by default, with a memory deduper that only covers one process until
 eviction or restart. For multiple replicas, use a shared atomic claim and make the business
 transition idempotent. Distinct invoice updates can share an ID.

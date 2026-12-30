@@ -228,7 +228,8 @@ func TestHandler_RelaySeesUnknownTypesAndOtherAccounts(t *testing.T) {
 
 	// A failing relay is answered with an error for these too.
 	rl.err = errors.New("store down")
-	assert.Equal(t, http.StatusInternalServerError, serve(h, freshPOST(t, future)))
+	another := strings.Replace(future, "Future", "Future2", 1)
+	assert.Equal(t, http.StatusInternalServerError, serve(h, freshPOST(t, another)))
 	assert.Equal(t, 1, unknown)
 	assert.Equal(t, 1, other)
 }

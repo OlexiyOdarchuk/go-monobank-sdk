@@ -485,7 +485,8 @@ func classify(status int) outcome {
 	switch {
 	case status >= 200 && status < 300:
 		return outcome{kind: delivered}
-	case status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500:
+	case status == http.StatusRequestTimeout || status == http.StatusTooManyRequests ||
+		(status >= 500 && status <= 599):
 		return outcome{kind: retry, reason: reason}
 	default:
 		return outcome{kind: refused, reason: reason}

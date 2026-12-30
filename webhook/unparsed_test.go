@@ -65,16 +65,17 @@ func TestUnparsedReason(t *testing.T) {
 	}
 }
 
-// A body Parse accepts, or a null where an object is expected, has no
-// mismatch; the reason then falls back to a fixed text.
+// A body with every field has nothing to name; the reason then falls back to
+// a fixed text.
 func TestUnparsedReason_Fallback(t *testing.T) {
-	assert.Equal(t, "the body could not be decoded", unparsedReason([]byte(`{"type":"StatementItem","data":null}`)))
+	assert.Equal(t, "the body could not be decoded", unparsedReason([]byte(
+		`{"type":"StatementItem","data":{"account":"a","statementItem":{"id":"x","time":1,"amount":1,"currencyCode":980}}}`)))
 }
 
 func TestEventShape(t *testing.T) {
 	body := `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"x","amount":-1.5,"hold":true,` +
 		`"comment":null,"Петро":1,"UA21":2,"list":[1,"a",{"k":false}],"type":"Inner","COUNTERIBAN":"x"}},"extra":[]}`
-	shape, isJSON, cut := eventShape([]byte(body), maxIssueURL)
+	shape, isJSON, cut := eventShape([]byte(body), knownKeys(), maxIssueURL)
 	assert.True(t, isJSON)
 	assert.False(t, cut)
 	assert.Equal(t, `{"type":"StatementItem","data":{"account":string,"statementItem":{"id":string,"amount":number,`+
@@ -84,15 +85,15 @@ func TestEventShape(t *testing.T) {
 
 	for _, typ := range []string{`"UA213223130000026007233566001"`, `"Statement Item"`, `"Іван"`, `7`,
 		`"kKGVoZuHWzqVoZuH"`, `"IvanPetrenko"`, `"statementitem"`} {
-		got, _, _ := eventShape([]byte(`{"type":`+typ+`}`), maxIssueURL)
+		got, _, _ := eventShape([]byte(`{"type":`+typ+`}`), knownKeys(), maxIssueURL)
 		assert.NotContains(t, string(got), strings.Trim(typ, `"`))
 	}
 
-	shape, isJSON, _ = eventShape([]byte(`{"a":`), maxIssueURL)
+	shape, isJSON, _ = eventShape([]byte(`{"a":`), knownKeys(), maxIssueURL)
 	assert.False(t, isJSON)
 	assert.Empty(t, shape)
 
-	shape, _, cut = eventShape([]byte(`[`+strings.Repeat(`1,`, 1000)+`1]`), 100)
+	shape, _, cut = eventShape([]byte(`[`+strings.Repeat(`1,`, 1000)+`1]`), knownKeys(), 100)
 	assert.True(t, cut)
 	assert.Len(t, shape, 100)
 }
@@ -459,27 +460,6 @@ func TestHandler_Unparsed(t *testing.T) {
 		require.NotNil(t, got)
 		assert.Equal(t, broken, string(got.Body))
 		assert.Equal(t, "data.statementItem.amount: expected an integer, got a string", got.Reason)
-	})
-
-	t.Run("a null time is read, not unparsed", func(t *testing.T) {
-		var got *Response
-		h := newRelayHandler(t, Options{
-			OnUnparsed: func(context.Context, *Unparsed) error {
-				t.Error("OnUnparsed called")
-
-				return nil
-			},
-			OnEvent: func(_ context.Context, r *Response) error {
-				got = r
-
-				return nil
-			},
-		})
-		body := `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"tx","time":null,"amount":-100}}}`
-		assert.Equal(t, http.StatusOK, serve(h, freshPOST(t, body)))
-		require.NotNil(t, got)
-		assert.Equal(t, "tx", got.Data.Transaction.ID)
-		assert.True(t, got.Data.Transaction.Time.IsZero())
 	})
 
 	t.Run("the callback fails", func(t *testing.T) {

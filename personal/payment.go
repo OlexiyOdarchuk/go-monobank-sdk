@@ -381,8 +381,9 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // token's statement webhook, if one is set ([Client.SetWebHook]). That
 // body is a payment status as well, not a statement event: it has no
 // "type" field, so [webhook.Parse] returns [webhook.ErrUnknownType]. A
-// [webhook.Handler] passes a signed one to OnUnknownType and answers
-// 200, but answers 401 to one without a valid X-Sign. Repeated
+// [webhook.Handler] passes a signed one to its OnPayment, but answers 401
+// to one without a valid X-Sign; the spec does not say whether the bank
+// signs it. Repeated
 // answers other than 200 may make the bank switch the statement webhook
 // off, so give payments a CallbackURL of their own.
 //

@@ -23,7 +23,6 @@ func TestCheckAuthStatus(t *testing.T) {
 			AccessStatus{ValidUntil: time.Date(2027, 1, 31, 10, 0, 0, 0, time.UTC), ProlongStatus: ProlongWaitDecision},
 		},
 		"without end": {`{}`, AccessStatus{}},
-		"empty body":  {``, AccessStatus{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
