@@ -5,10 +5,10 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 )
@@ -71,6 +71,16 @@ type WebhookHandlerOptions struct {
 	// that invoice.
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, inv *InvoiceStatusResponse) error
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// EventTimeout bounds the handling of a delivery once the handler
 	// has taken it up: the deduper's check (Has or Claim) and OnEvent.
@@ -217,8 +227,8 @@ type WebhookHandlerOptions struct {
 //     state, filters duplicates via the deduper, and runs OnEvent.
 //     Missing signature → 401; bad signature → 401, or 503 when the
 //     key cannot be refetched yet (below); stale → 401; key
-//     unavailable → 503; malformed body → 400; oversized body → 413;
-//     OnEvent error → 500; otherwise 200.
+//     unavailable → 503; read timeout → 408; malformed body → 400;
+//     oversized body → 413; OnEvent error → 500; otherwise 200.
 //   - A delivery already processed → 200 without OnEvent. The handler
 //     deduplicates by default, in the memory of this process
 //     ([WebhookHandlerOptions.Dedup]; [WebhookHandlerOptions.NoDedup]
@@ -404,8 +414,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limited := http.MaxBytesReader(w, r.Body, h.maxBodyBytes)
-	body, err := io.ReadAll(limited)
+	body, err := bodyread.Read(w, r, h.maxBodyBytes, h.opts.BodyTimeout)
 	if err != nil {
 		h.reportError(fmt.Errorf("acquiring: rejected delivery: read body: %w", err))
 		var mbe *http.MaxBytesError
@@ -413,7 +422,7 @@ func (h *WebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		http.Error(w, "read body", http.StatusBadRequest)
+		http.Error(w, "read body", bodyread.Status(err))
 		return
 	}
 

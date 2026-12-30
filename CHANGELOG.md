@@ -357,6 +357,12 @@
   `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET`), перевіряє змінні на старті й
   відповідає 502 на помилку банку. Кореневий модуль Laravel Go не імпортує й далі
   збирається на Go 1.26.
+- **Опція `BodyTimeout` обмежує читання тіла вебхуків, callback, запитів токена та API
+  relay (#521).** Нуль означає типові 10 с, від’ємне значення вимикає власну межу.
+  Дедлайн, який встановив middleware, обробник замінює. Так само й на маршрутах
+  `laravelmonobank`, але тіло JSON Laravel читає ще до обробника, тож для нього діє лише
+  межа Laravel: `SERVER_BODY_TIMEOUT`, скільки часу тіло може не надсилати нових даних.
+
 - **`installment.NewCallbackHandler`: готовий `http.Handler` для callback-ів Покупки
   частинами (#191).** Обмежує тіло (`DefaultCallbackMaxBodyBytes`, 1 MiB), перевіряє
   заголовок `signature` через `Client.VerifyCallback` на сирому тілі, розбирає callback
@@ -709,6 +715,12 @@
 
   Порядок перевірок `ReturnOrder`: `nil`, `OrderID`, `StoreReturnID`, `Sum`, `NDS`. Нове
   експортоване ім'я одне: `installment.ErrEmptyStoreReturnID`.
+
+- **Увага: `BodyTimeout` типово обмежує читання тіла запиту 10 с (#521).** Від’ємне значення
+  вимикає власну межу. На таймаут читання обробники personal, acquiring, corporate,
+  installment і relay тепер відповідають 408, раніше 400. Це стосується й таймауту від
+  `ReadTimeout` сервера, також із від’ємним `BodyTimeout`. Після тіла, яке не прочитано до
+  кінця, обробники закривають з’єднання HTTP/1.
 
 - **Увага: `webhook.NewHandler` відхиляє relay, у якого `MaxPullBytes` менше за `MaxBodyBytes` обробника (#461).**
   Повертається `relay.ErrInvalidAPIOptions`. Без явного `relay.APIOptions.MaxPullBytes`

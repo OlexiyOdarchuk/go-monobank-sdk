@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -92,6 +93,16 @@ type WebhookHandlerOptions struct {
 	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, event *WebhookEvent) error
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// OnUnparsed is required. It receives an event the bank signed and this
 	// SDK could not read, see [UnparsedWebhook]. Answers are as for OnEvent:
@@ -186,6 +197,7 @@ func (o WebhookHandlerOptions) LogValue() slog.Value {
 		slog.Bool("onEventSet", o.OnEvent != nil),
 		slog.Bool("onUnparsedSet", o.OnUnparsed != nil),
 		slog.Bool("onErrorSet", o.OnError != nil),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
 		slog.Duration("eventTimeout", o.EventTimeout),
 		slog.Int64("maxBodyBytes", o.MaxBodyBytes),
 		slog.Bool("dedupSet", o.Dedup != nil),
@@ -260,8 +272,7 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // The handler starts no goroutines and answers after the function returned,
 // so http.Server.Shutdown waits for it: give Shutdown's context more than
-// EventTimeout. The handler sets no deadline for reading a request, so set
-// ReadHeaderTimeout and ReadTimeout of the http.Server.
+// EventTimeout. See [WebhookHandlerOptions.BodyTimeout] for the read deadline.
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type WebhookHandler struct {
@@ -274,11 +285,12 @@ type WebhookHandler struct {
 
 // webhookReceiver is what a [WebhookHandler] does and holds.
 type webhookReceiver struct {
-	secrets    []string // a copy of SigningSecrets
-	tokens     func(ctx context.Context) ([]string, error)
-	onEvent    func(ctx context.Context, event *WebhookEvent) error
-	onUnparsed func(ctx context.Context, u *UnparsedWebhook) error
-	onError    func(err error)
+	bodyTimeout time.Duration
+	secrets     []string // a copy of SigningSecrets
+	tokens      func(ctx context.Context) ([]string, error)
+	onEvent     func(ctx context.Context, event *WebhookEvent) error
+	onUnparsed  func(ctx context.Context, u *UnparsedWebhook) error
+	onError     func(err error)
 
 	eventTimeout time.Duration
 	maxBodyBytes int64
@@ -335,6 +347,7 @@ func newWebhookReceiver(opts *WebhookHandlerOptions) (*webhookReceiver, error) {
 		onError:      opts.OnError,
 		eventTimeout: opts.EventTimeout,
 		maxBodyBytes: opts.MaxBodyBytes,
+		bodyTimeout:  opts.BodyTimeout,
 	}
 	if rc.eventTimeout <= 0 {
 		rc.eventTimeout = defaultWebhookEventTimeout
@@ -491,7 +504,7 @@ func (rc *webhookReceiver) accept(w http.ResponseWriter, r *http.Request) (*Webh
 	if err != nil {
 		return nil, nil, webhookRefused(err)
 	}
-	body, problem := readWebhookBody(http.MaxBytesReader(w, r.Body, rc.maxBodyBytes))
+	body, problem := rc.readWebhookBody(w, r)
 	if problem != nil {
 		return nil, nil, problem
 	}
@@ -526,8 +539,8 @@ func (rc *webhookReceiver) tokensInForce(ctx context.Context) ([]string, *webhoo
 
 // readWebhookBody reads the body into a buffer of its own, never a shared
 // one: UnparsedWebhook.Body is that buffer and the application may keep it.
-func readWebhookBody(limited io.Reader) ([]byte, *webhookProblem) {
-	body, err := io.ReadAll(limited)
+func (rc *webhookReceiver) readWebhookBody(w http.ResponseWriter, r *http.Request) ([]byte, *webhookProblem) {
+	body, err := bodyread.Read(w, r, rc.maxBodyBytes, rc.bodyTimeout)
 	if err == nil {
 		return body, nil
 	}

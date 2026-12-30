@@ -3,12 +3,15 @@ package webhook
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -405,4 +408,32 @@ func TestHandler_WarmUsesCallerDeadline(t *testing.T) {
 	defer cancel()
 	require.NoError(t, h.Warm(ctx))
 	assert.True(t, want.Equal(recv(t, got)))
+}
+
+func TestBodyTimeoutDoesNotLockEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var reports errLog
+		var events atomic.Int32
+		h, err := NewHandler(t.Context(), Options{
+			Keys:    &fakeKeyProvider{key: realKey(t)},
+			OnEvent: func(context.Context, *Response) error { events.Add(1); return nil },
+			OnError: reports.add,
+		})
+		require.NoError(t, err)
+		stalled := validPOST()
+		reader, writer := io.Pipe()
+		stalled.Body = reader
+		w := httptest.NewRecorder()
+		go h.ServeHTTP(w, stalled)
+		synctest.Wait()
+		ready := httptest.NewRecorder()
+		h.ServeHTTP(ready, validPOST())
+		require.Equal(t, 200, ready.Code)
+		require.EqualValues(t, 1, events.Load())
+		require.NoError(t, writer.CloseWithError(os.ErrDeadlineExceeded))
+		synctest.Wait()
+		require.Equal(t, 408, w.Code)
+		require.Len(t, reports.all(), 1)
+		require.ErrorIs(t, reports.all()[0], os.ErrDeadlineExceeded)
+	})
 }
