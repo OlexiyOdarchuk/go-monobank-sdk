@@ -196,7 +196,9 @@ func (o TokenHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f, v
 // (bank support, 2026-12-24) 4 to 5 minutes apart take 16 to 20 minutes, and
 // the specification guarantees neither number. The docs do not say whether a
 // repeat carries a new token, so step 2 matters. For a leaked secret do not
-// wait in step 2: replace it at once and rely on the statement.
+// wait in either step: call SaveWebhook as soon as every instance has the new
+// values, remove the old ones as soon as it succeeds, and rely on the
+// statement.
 //
 // # Answers
 //

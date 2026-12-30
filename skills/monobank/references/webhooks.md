@@ -151,16 +151,17 @@ both handlers, then call `business.Client.SaveWebhook` with the same login and s
 To replace the token secret, first list the new pair beside the old one in `Credentials` of
 every instance. If the signing secret changes too, list the new one beside the old one in
 `SigningSecrets`. Wait until no delivery waits for a repeat: for 30 minutes after that
-rollout no instance was down, and every delivery was answered within 15 s and not with a 3xx, 408, 429 or 5xx. Then call
-`business.Client.SaveWebhook` with the new values, and with the current signing secret if it
-stays. On an error keep the old values and call it again; wait until SaveWebhook succeeds.
+rollout no instance was down, and every delivery was answered within 15 s and not with a
+3xx, 408, 429 or 5xx. Then call `business.Client.SaveWebhook` with the new values, and with
+the current signing secret if it stays. On an error keep the old values and call it again; wait until SaveWebhook succeeds.
 Wait at least 30 minutes more, then remove the old pair and the old signing secret. Last,
 compare the statement with the payments received since before the change. The old pair does
 not extend an issued token, which is refused after at most 12 minutes, and a repeat answered
 401 does not come again; the bank may still ask for a token with the old pair. The 30
 minutes are a margin: five attempts 4 to 5 minutes apart take 16 to 20 minutes, and the spec
 guarantees neither number. The docs do not say whether a repeat carries a new token. For a
-leaked secret do not wait before SaveWebhook: replace it at once and rely on the statement.
+leaked secret skip both waits: call `business.Client.SaveWebhook` as soon as every instance
+has the new values, remove the old ones as soon as it succeeds, and rely on the statement.
 
 An application with its own token endpoint returns from `Tokens` every access token it
 issued that has not expired.

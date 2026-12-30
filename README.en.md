@@ -539,8 +539,9 @@ The old pair stays because the bank may still ask for a token with it.
 The 30 minutes are a margin, not a number from the bank: five attempts (bank
 support) 4–5 minutes apart take 16–20 minutes, and the specification guarantees
 neither number. The docs do not say whether a repeat carries a new token, so
-step 2 matters. For a leaked secret do not wait in step 2: replace it at once
-and rely on the statement.
+step 2 matters. For a leaked secret do not wait in either step: call
+`SaveWebhook` as soon as every instance has the new values, remove the old ones
+as soon as it succeeds, and rely on the statement.
 
 If you have your own token endpoint, give `Tokens` a function that
 returns every token it issued that has not expired; it runs for every delivery.
