@@ -212,3 +212,44 @@ func (k *keys) UnmarshalJSON(data []byte) error {
 
 	return json.Unmarshal(data, (*plain)(k))
 }
+
+var errNull, errTooMany = errors.New("null is not a row"), errors.New("more than 2 rows")
+
+// noNulls is a row that refuses null, unlike most types.
+type noNulls struct{ item }
+
+func (n *noNulls) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return errNull
+	}
+
+	return json.Unmarshal(data, &n.item)
+}
+
+type pickyRows struct{ Items []noNulls }
+
+func (r *pickyRows) UnmarshalJSON(data []byte) error { return json.Unmarshal(data, &r.Items) }
+
+// fewRows refuses the list as a whole.
+type fewRows struct{ Items []int }
+
+func (r *fewRows) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, &r.Items); err != nil {
+		return err
+	}
+	if len(r.Items) > 2 {
+		return errTooMany
+	}
+
+	return nil
+}
+
+func TestUnmarshal_rowsWithRulesOfTheirOwn(t *testing.T) {
+	err := jsonfield.Unmarshal([]byte(`[{"sum":1},{"sum":2},{"sum":"s3cret"},{"sum":4}]`), new(pickyRows))
+	require.EqualError(t, err, `field "[2].sum" is not a whole number`)
+
+	// No row is to blame, so none is named.
+	err = jsonfield.Unmarshal([]byte(`[1,2,3]`), new(fewRows))
+	require.ErrorIs(t, err, errTooMany)
+	require.EqualError(t, err, "more than 2 rows")
+}
