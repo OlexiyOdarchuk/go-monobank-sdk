@@ -32,12 +32,21 @@ type key struct{}
 // Mark only the request's context: a context derived from the result
 // carries the mark too, so passing it on to another call would stop
 // that call's retries as well.
+//
+// A nil ctx stays nil, for net/http to refuse with its error.
 func With(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+
 	return context.WithValue(ctx, key{}, true)
 }
 
 // Is reports whether ctx carries the mark set by [With].
 func Is(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
 	marked, _ := ctx.Value(key{}).(bool)
 
 	return marked

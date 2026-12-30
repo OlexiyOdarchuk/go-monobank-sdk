@@ -2,16 +2,19 @@ package monobank
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 )
 
 // sleepLog replaces the retry sleep, so the tests see each pause
@@ -44,7 +47,7 @@ func answering(status int, h http.Header, calls *int) HTTPDoer {
 
 func retryClient(doer HTTPDoer, attempts int, maxDelay time.Duration, sl *sleepLog) Client {
 	c := New(WithHTTPDoer(doer), WithRetry(attempts, 100*time.Millisecond, maxDelay))
-	c.retry.sleep = sl.sleep
+	c.retry.Sleep = sl.sleep
 
 	return c
 }
@@ -105,45 +108,10 @@ func TestRetry_zeroHintKeepsMinimumPause(t *testing.T) {
 			assert.Equal(t, 3, calls)
 			require.Len(t, sl.sleeps, 2)
 			for _, d := range sl.sleeps {
-				assert.GreaterOrEqual(t, d, minRetryPause)
+				assert.GreaterOrEqual(t, d, retry.MinPause)
 			}
 		})
 	}
-}
-
-// A Retry-After that cannot be read does not hide corp-api's header.
-func TestParseRetryAfter_unparseableFallsBack(t *testing.T) {
-	for _, v := range []string{"soon", "-3", "1.5", "-99999999999999999999", "99999999999999999999s"} {
-		t.Run(v, func(t *testing.T) {
-			h := http.Header{}
-			h.Set(hdrRetryAfter, v)
-			assert.Equal(t, noRetryAfter, parseRetryAfter(h), "no second header")
-
-			h.Set(hdrCorpRetryAft, "7")
-			assert.Equal(t, 7*time.Second, parseRetryAfter(h), "with the second header")
-		})
-	}
-}
-
-// Seconds that do not fit in an int are a wait above the cap, not a
-// missing header.
-func TestParseRetryAfter_outOfRangeIsCapped(t *testing.T) {
-	for _, name := range []string{hdrRetryAfter, hdrCorpRetryAft} {
-		for _, v := range []string{"9223372036854775808", "99999999999999999999", "+99999999999999999999"} {
-			t.Run(name+"/"+v, func(t *testing.T) {
-				h := http.Header{}
-				h.Set(name, v)
-				assert.Equal(t, maxRetryAfter, parseRetryAfter(h))
-			})
-		}
-	}
-
-	t.Run("wins over the corp-api header", func(t *testing.T) {
-		h := http.Header{}
-		h.Set(hdrRetryAfter, "99999999999999999999")
-		h.Set(hdrCorpRetryAft, "7")
-		assert.Equal(t, maxRetryAfter, parseRetryAfter(h))
-	})
 }
 
 func TestRetry_hintReadCorrectlyStopsAboveCap(t *testing.T) {
@@ -152,7 +120,7 @@ func TestRetry_hintReadCorrectlyStopsAboveCap(t *testing.T) {
 		want   time.Duration
 	}{
 		"unparseable Retry-After": {http.Header{hdrRetryAfter: {"soon"}, hdrCorpRetryAft: {"60"}}, time.Minute},
-		"out of range":            {http.Header{hdrRetryAfter: {"99999999999999999999"}}, maxRetryAfter},
+		"out of range":            {http.Header{hdrRetryAfter: {"99999999999999999999"}}, retry.MaxHint},
 	} {
 		t.Run(name, func(t *testing.T) {
 			calls := 0
@@ -197,10 +165,27 @@ func TestAPIError_RetryAfterAbsent(t *testing.T) {
 	assert.Zero(t, apiErr.RetryAfter)
 }
 
-// The pause still ends when the context does.
-func TestRetry_sleepHonorsContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := sleepCtx(ctx, time.Hour)
-	assert.True(t, errors.Is(err, context.Canceled))
+func TestRetryPolicy_endToEndViaClient_with429AndRetryAfter(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := hits.Add(1)
+		if n == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate limited"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	c := New(
+		WithHTTPClient(srv.Client()),
+		WithBaseURL(srv.URL),
+		WithRetry(3, time.Millisecond, 10*time.Millisecond),
+	)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "/x", http.NoBody)
+	require.NoError(t, c.Do(req, nil))
+	assert.Equal(t, int32(2), hits.Load(), "expected one retry after 429")
 }

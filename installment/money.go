@@ -1,6 +1,8 @@
 package installment
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -9,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -118,77 +119,109 @@ func (m Money) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON accepts an amount of hryvnias as a JSON number
-// (2499.99, 100, 1.5) or as a JSON string holding the same text
+// (2499.99, 100, 1.5, 1E+3) or as a JSON string holding the same text
 // ("2499.99"). Decoding is exact: the kopecks are read from the decimal
-// digits, not through float64. null and "" decode as zero.
+// digits, not through float64. null decodes as zero; an empty string is
+// not an amount.
 //
-// The text is an optional minus sign, digits, and optionally a point
-// followed by digits. An amount is never rounded: a digit other than 0
-// after the second decimal (1.005) is an error, while trailing zeros
-// (1.500) are not.
+// The text is an optional minus sign, digits, optionally a point followed
+// by digits, and optionally an exponent: e or E, an optional sign and
+// digits. An amount is never rounded: one that is not a whole number of
+// kopecks (1.005, 1e-3) is an error, while trailing zeros (1.500) are not.
 //
-// Returns [ErrInvalidMoney] for anything else, including exponent
-// notation and an amount whose kopecks do not fit in int64. m is then
-// left unchanged.
+// Returns [ErrInvalidMoney] for anything else, including an amount whose
+// kopecks do not fit in int64. The error does not repeat the value, and m
+// is left unchanged.
 func (m *Money) UnmarshalJSON(data []byte) error {
-	s, err := rawScalar(data)
-	if err != nil {
-		return fmt.Errorf("%w: %q: malformed JSON string", ErrInvalidMoney, redact.Snippet(data, invalidMoneySnippetBytes))
-	}
-	if s == "" {
+	data = bytes.TrimSpace(data)
+	if string(data) == "null" {
 		m.Kopecks = 0
 
 		return nil
 	}
-	k, err := parseDecimalKopecks(s)
+	s := string(data)
+	if len(data) > 0 && data[0] == '"' {
+		s = ""
+		if json.Unmarshal(data, &s) != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidMoney, errNotDecimal)
+		}
+	}
+	k, err := parseKopecks(s)
 	if err != nil {
-		return fmt.Errorf("%w: %q: %w", ErrInvalidMoney, redact.Snippet([]byte(s), invalidMoneySnippetBytes), err)
+		return fmt.Errorf("%w: %w", ErrInvalidMoney, err)
 	}
 	m.Kopecks = k
 
 	return nil
 }
 
-// invalidMoneySnippetBytes bounds how much of a rejected value the
-// decode error quotes.
-const invalidMoneySnippetBytes = 64
+var (
+	errNotDecimal      = errors.New("not a decimal number")
+	errTooManyDecimals = errors.New("more than 2 decimal places")
+	errOutOfRange      = errors.New("out of range")
+)
 
-// parseDecimalKopecks parses "-2499.99", "2499", "2499.9" and the like
-// into kopecks.
-func parseDecimalKopecks(s string) (int64, error) {
+// parseKopecks parses "-2499.99", "2499", "2499.9", "1E+3" and the like into
+// kopecks.
+func parseKopecks(s string) (int64, error) {
 	unsigned, neg := strings.CutPrefix(s, "-")
-	whole, frac, hasPoint := strings.Cut(unsigned, ".")
-	if !isDigits(whole) || (hasPoint && !isDigits(frac)) {
-		return 0, errors.New("not a decimal number")
-	}
-	if len(frac) > 2 {
-		if strings.Trim(frac[2:], "0") != "" {
-			return 0, errors.New("more than 2 decimal places")
+	mantissa, exponent := unsigned, ""
+	if i := strings.IndexAny(unsigned, "eE"); i >= 0 {
+		mantissa, exponent = unsigned[:i], unsigned[i+1:]
+		if sign := strings.TrimLeft(exponent, "+-"); len(exponent)-len(sign) > 1 || !isDigits(sign) {
+			return 0, errNotDecimal
 		}
-		frac = frac[:2]
+	}
+	whole, frac, hasPoint := strings.Cut(mantissa, ".")
+	if !isDigits(whole) || (hasPoint && !isDigits(frac)) {
+		return 0, errNotDecimal
 	}
 
-	// With the fraction padded to two digits the text spells the amount
-	// in kopecks, so ParseInt range-checks the hryvnias, the shift, the
-	// fraction and the sign at once, math.MinInt64 included.
-	digits := whole + frac + "00"[len(frac):]
+	// The amount is digits * 10^zeros kopecks, with no zero at the end of
+	// digits: a negative zeros then leaves a part of a kopeck.
+	all := whole + frac
+	digits := strings.TrimRight(all, "0")
+	if digits == "" {
+		return 0, nil
+	}
+	zeros := 2 - len(frac) + len(all) - len(digits)
+	if exponent != "" {
+		e, err := strconv.Atoi(exponent)
+		if err != nil || max(e, -e) > maxExponent {
+			// Longer than any number that has digits to match it.
+			if exponent[0] == '-' {
+				return 0, errTooManyDecimals
+			}
+
+			return 0, errOutOfRange
+		}
+		zeros += e
+	}
+	if zeros < 0 {
+		return 0, errTooManyDecimals
+	}
+	digits = strings.TrimLeft(digits, "0")
+	const maxDigits = 19 // of an int64
+	if len(digits)+zeros > maxDigits {
+		return 0, errOutOfRange
+	}
+	digits += strings.Repeat("0", zeros)
+	// With the sign in the text ParseInt also takes math.MinInt64.
 	if neg {
 		digits = "-" + digits
 	}
 	k, err := strconv.ParseInt(digits, 10, 64)
 	if err != nil {
-		return 0, errors.New("out of range")
+		return 0, errOutOfRange
 	}
 
 	return k, nil
 }
 
-func isDigits(s string) bool {
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
+// maxExponent bounds the exponent of an amount so that adding it to a length
+// cannot overflow. An amount beyond it would need a gigabyte of digits.
+const maxExponent = 1_000_000_000
 
-	return s != ""
+func isDigits(s string) bool {
+	return s != "" && onlyDigits(s)
 }

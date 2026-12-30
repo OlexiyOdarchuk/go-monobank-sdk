@@ -34,7 +34,7 @@ import (
 func TestStatement(t *testing.T) {
 	s := monobanktest.NewServer(t)
 	s.Handle("GET", "/personal/client-info", monobanktest.JSON(
-		`{"accounts":[{"id":"demo","currencyCode":980,"balance":5000}]}`))
+		`{"clientId":"demo-client","accounts":[{"id":"demo","currencyCode":980,"balance":5000}]}`))
 	s.Handle("GET", "/personal/statement/demo/1700000000/1700003600", monobanktest.JSON(
 		`[{"id":"tx","time":1700000100,"amount":-4100,"operationAmount":-100,"currencyCode":840}]`))
 
@@ -62,8 +62,9 @@ func TestStatement(t *testing.T) {
 
 ## Public data
 
-Cache rates for at least five minutes. `bank.Rates.Convert` needs a direct pair
-in either direction. Handle `bank.ErrNoRate` when no suitable rate exists.
+Cache rates for at least five minutes. `bank.Rates.Convert` uses the row of the
+pair in either direction, else converts through UAH, which is an estimate and not a bank rate;
+`bank.Rates.Pair` tells whether the row exists. Handle `bank.ErrNoRate` when no suitable rate exists.
 
 Public jars use undocumented endpoints. `jar.ParseShareLink` takes the short ID out of
 a link such as `https://send.monobank.ua/jar/<id>`; `jar.Client.ByShortID` refuses a whole link.

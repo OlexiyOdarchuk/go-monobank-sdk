@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 )
 
 // Client is a wrapper around the base [monobank.Client] that exposes
@@ -36,7 +37,8 @@ func (c *Client) Close() error { return c.c.Close() }
 // 5 хвилин", so cache the result for at least 5 minutes: fetching more
 // often returns the same table and invites 429. The corporate spec
 // describes the same endpoint with a limit of 1 request per minute from
-// one IP address.
+// one IP address. An answer of null instead of the table is an error
+// wrapping [monobank.ErrEmptyResponse].
 // Docs: https://api.monobank.ua/docs/#operation/getCurrency
 func (c *Client) Rates(ctx context.Context) (Rates, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/bank/currency", http.NoBody)
@@ -47,6 +49,12 @@ func (c *Client) Rates(ctx context.Context) (Rates, error) {
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	// null leaves out nil, [] does not. Here and not in Rates: that type
+	// also decodes what callers store.
+	if out == nil {
+		return nil, nofield.Error("bank: the rates are null, not a list")
+	}
+
 	return out, nil
 }
 

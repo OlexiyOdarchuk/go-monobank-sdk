@@ -197,6 +197,11 @@ To choose the UAH account to debit, set `PaymentCreateRequest.Account` to its
 paying from a `fop` account must use `PaymentReceiverCard` with their own card
 and provide a purpose of at least 6 characters.
 
+The receiver and the purpose are checked before the request: `personal.ErrInvalidReceiver`
+(details of one kind only; IBAN: UA and 27 digits; card: 13 to 19 digits with a valid check
+digit; phone: `0XXXXXXXXX` or `380XXXXXXXXX`) and `personal.ErrInvalidPurpose` (3 to 420
+characters).
+
 If you omit `CallbackURL`, the bank sends the final payment status to
 the token webhook if one is set. When using `webhook.Handler` for `StatementItem`
 events, set `CallbackURL` to a separate HTTPS endpoint. The notification
@@ -204,11 +209,12 @@ body follows `personal.PaymentStatus`; the spec documents no signature for it. B
 the status through `cli.PaymentStatus` with your saved payment ID.
 
 Save `created.PaymentID`. While confirmation is pending, you can call
-`cli.CancelPayment(ctx, created.PaymentID)`. For `personal.PaymentPartiallyCompleted`, inspect
+`cli.CancelPayment(ctx, created.PaymentID)`. Do not repeat a cancel after an error: read
+`cli.PaymentStatus`. For `personal.PaymentPartiallyCompleted`, inspect
 `status.Legs` for each card.
 
 `CreatePayment` sends its request once, even with `WithUnsafeRetries`. After a
-timeout, a 5xx or an answer that could not be read, the payment may have been
+timeout, a 5xx or an answer that could not be read or has no `paymentId`, the payment may have been
 created. Repeat the call with the same `ExternalID`: the bank refuses a repeated
 `externalId` for 24 hours, so there will be no second payment. A 4xx answer to a
 repeat refuses only the repeat: the first request may have created the payment, so do
@@ -748,7 +754,7 @@ cli, err := installment.New(
     os.Getenv("CHAST_SECRET"),
     installment.WithBaseURL(installment.BaseURLSandbox),
 )
-if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
+if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInvalidBaseURL / …
 
 order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
@@ -889,7 +895,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   500 ms, at most 30 s, honoring `Retry-After`. `WithRetry(attempts, base,
   max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
   example, when your own `*http.Client` already retries). `installment` has
-  its own client and retries nothing; `jar` retries `ByLongID` and
+  its own client and `installment.WithRetry` with the same numbers: it
+  repeats only the calls that read, after a transport failure too, and sends
+  those that create or change something once; `jar` retries `ByLongID` and
   `ByShortID` itself, see the Jar section.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
   below).
@@ -905,8 +913,8 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   they are sent once. Calls that move money or create
   something that can be paid (invoices, refunds, payments, subscriptions) are
   sent once with it too. The read-only
-  `business.SearchSalaryRegistryRecipients` is the exception: it is retried
-  without `WithUnsafeRetries`.
+  `business.SearchSalaryRegistryRecipients` and `personal.PaymentStatus` are the
+  exceptions: they are retried without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
   parsed `ErrorDescription` and `ErrorCode` (sent by corp-api as `errorCode`,
   by acquiring and a relay as `errCode`), and the raw body. Implements
@@ -1153,7 +1161,7 @@ if errors.As(err, &apiErr) {
 ```
 
 `installment` has its own format and its own `installment.APIError` with
-`Message`, `TraceID` fields. Callback failures expose two sentinels:
+`Message`, `TraceID`, `RetryAfter` and `Route` fields. Callback failures expose two sentinels:
 `installment.ErrCallbackBadLength` (wrong-length header) and
 `installment.ErrCallbackSignatureMismatch` (wrong MAC) — separate so
 security telemetry can tell "malformed" from "forgery attempt".
@@ -1163,7 +1171,7 @@ Other useful sentinel errors:
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
@@ -1184,9 +1192,10 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
 
 - `Rates(ctx)` — current bank rates.
 - `Rates.Convert(amount Money, to Code)` — converts an amount at the
-  bank's rate. It needs a direct rate for the pair, in either direction,
-  and does not combine two pairs into a cross rate through UAH. Without
-  a direct rate it returns `bank.ErrNoRate`.
+  bank's rate for the pair, in either direction. Without one it converts
+  through UAH: an estimate, not a rate of the bank. If there is no rate for
+  that either, it returns `bank.ErrNoRate`.
+- `Rates.Pair(a, b Code)` — the row with the price of `a` in `b`.
 - `ServerKey(ctx)` — public ECDSA key for webhook verification; cached
   and auto-refreshed inside `webhook.Handler`.
 
