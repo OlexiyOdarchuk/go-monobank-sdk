@@ -106,7 +106,8 @@ changes nothing on the wire. It is a declaration by the caller, on which the cli
 a few calls before sending them (`acquiring.ErrTestMode`).
 
 A plain `http://` base URL is refused unless the host is loopback or the caller opts in:
-requests carry tokens and signatures, and responses carry balances. No client follows
+requests carry tokens and signatures, and responses carry balances. `installment.New` also
+refuses a base URL without a host or with user info, a query or a fragment. No client follows
 redirects, because the APIs do not redirect: a 3xx answer is an error. A caller's
 `*http.Client` is copied with its own `CheckRedirect`, and the caller's value is left as
 is; a custom `monobank.HTTPDoer` that is not an `*http.Client` keeps its own policy.
@@ -123,6 +124,8 @@ without the field the call is made for is `ErrIncompleteResponse`: the specs mar
 these answers as required, but an empty id, an empty state or a `false` nobody sent would
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
+After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
+bank may have done the work and that the order has to be read before a repeat.
 
 `corporate.Grants` reads one page per call. The company signs the time and path.
 The limit and opaque cursor go in the query, outside the signature. A null or
@@ -266,6 +269,9 @@ wait between their own requests, because the bank allows one statement call a mi
 - Amounts are integer minor units. `money.Money` pairs them with an ISO 4217 code.
   `installment` has its own `Money`, because its API sends hryvnias as a JSON decimal;
   where corp-api sends a decimal balance, an accessor converts it to `money.Money`.
+  The bank's signature of an `installment` guarantee letter covers the values as they came, so
+  its types keep the text of every value, a number included, and an amount that is not exact
+  costs its `Money`, not the letter (`installment/decode.go`).
   A field gets a currency code only when the response names it. A statement row
   (`bank.Transaction`, shared by personal, corporate and the personal webhook) names
   only the operation's currency (`currencyCode`; checked live 2026-12-16, the spec

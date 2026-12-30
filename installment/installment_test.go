@@ -255,12 +255,11 @@ func TestReturnOrder(t *testing.T) {
 }
 
 // The spec documents only "OK". ReturnOrder leaves Status to the caller,
-// as its godoc says, so another value or none is not an error.
+// as its godoc says, so another value is not an error.
 func TestReturnOrder_statusNotOK(t *testing.T) {
 	for name, body := range map[string]string{
 		"other value": `{"status":"DECLINED"}`,
-		"empty":       `{"status":""}`,
-		"absent":      `{}`,
+		"with spaces": `{"status":" OK "}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -328,7 +327,7 @@ func TestDailyReport(t *testing.T) {
 func TestGuaranteeLetterPDF(t *testing.T) {
 	cli, _ := newClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/order/guarantee/letter", r.URL.Path)
-		assert.Equal(t, "application/pdf", r.Header.Get("Accept"))
+		assert.Equal(t, "application/pdf, application/json", r.Header.Get("Accept"))
 		w.Header().Set("Content-Type", "application/pdf")
 		_, _ = w.Write([]byte("%PDF-1.4 fake"))
 	})

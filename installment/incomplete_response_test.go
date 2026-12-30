@@ -177,9 +177,10 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 	required := map[string][]string{
 		"CreateOrder":              {`{}`, `{"order_id":""}`, `{"order_id":null}`, `{"id":"o"}`, `{"order_id":" "}`},
 		"CreateQRCartWithResponse": {`{}`, `{"id":""}`, `{"id":null}`, `{"order_id":"o"}`, `{"id":"\t "}`},
-		"OrderState":               {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":""}`, `{"order_sub_state":"DONE"}`, `{"state":"\t"}`},
-		"ConfirmOrder":             {`{}`, `{"order_id":"o"}`, `{"order_id":"o","state":null}`, `{"state":" "}`},
-		"RejectOrder":              {`{}`, `{"order_id":"o"}`, `{"message":"ok"}`, "{\"state\":\"\u00a0\"}"},
+		"OrderState":               {`{}`, `{"state":"SUCCESS"}`, `{"order_id":"","state":"SUCCESS"}`, `{"order_id":"o"}`, `{"order_id":"o","state":""}`, `{"order_sub_state":"DONE"}`, `{"state":"\t"}`},
+		"ConfirmOrder":             {`{}`, `{"state":"SUCCESS"}`, `{"order_id":" ","state":"SUCCESS"}`, `{"order_id":"o"}`, `{"order_id":"o","state":null}`, `{"state":" "}`},
+		"RejectOrder":              {`{}`, `{"state":"FAIL"}`, `{"order_id":null,"state":"FAIL"}`, `{"order_id":"o"}`, `{"message":"ok"}`, "{\"state\":\"\u00a0\"}"},
+		"ReturnOrder":              {`{}`, `{"status":""}`, `{"status":null}`, `{"status":" "}`, `{"message":"BODY-MARK"}`},
 		"CheckPaid":                {`{}`, `{"fully_paid":null}`, `{"bank_can_return_money_to_card":true}`},
 		"ValidateClient":           {`{}`, `{"found":null}`, `{"message":"ok"}`},
 		"ValidateClientLegacy":     {`{}`, `{"found":null}`, `{"client":{"first_name":"BODY-MARK"}}`},
@@ -290,7 +291,7 @@ func TestResponseValuesKeepTheirSpaces(t *testing.T) {
 		CreateQRCartWithResponse(ctx, validCart())
 	require.NoError(t, err)
 	assert.Equal(t, " o ", cart.ID)
-	state, err := clientReturning(t, http.StatusOK, `{"state":" SUCCESS "}`).OrderState(ctx, "o")
+	state, err := clientReturning(t, http.StatusOK, `{"order_id":" o ","state":" SUCCESS "}`).OrderState(ctx, "o")
 	require.NoError(t, err)
 	assert.Equal(t, installment.OrderState(" SUCCESS "), state.State)
 	orders, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":" o "}]}`).DailyReport(ctx, "2026-05-13")
@@ -366,10 +367,10 @@ func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 	accepted := map[string]string{
 		"CreateOrder":              `{"order_id":"o"}`,
 		"CreateQRCartWithResponse": `{"id":"o"}`,
-		"OrderState":               `{"state":"SOME_FUTURE_STATE"}`,
-		"ConfirmOrder":             `{"state":"SUCCESS"}`,
-		"RejectOrder":              `{"state":"FAIL"}`,
-		"ReturnOrder":              `{}`,
+		"OrderState":               `{"order_id":"o","state":"SOME_FUTURE_STATE"}`,
+		"ConfirmOrder":             `{"order_id":"o","state":"SUCCESS"}`,
+		"RejectOrder":              `{"order_id":"o","state":"FAIL"}`,
+		"ReturnOrder":              `{"status":"SOME_FUTURE_STATUS"}`,
 		"OrderInfo":                `{"total_sum":2500}`,
 		"OrderData":                `{"total_sum":2500}`,
 		"CheckPaid":                `{"fully_paid":false}`,

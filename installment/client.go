@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -174,7 +175,19 @@ var ErrInvalidProductName = errors.New("installment: invalid product name")
 // by its index, never its count.
 var ErrInvalidProductCount = errors.New("installment: invalid product count")
 
-// ErrEmptyStoreID is returned by [New] when storeID == "".
+// ErrInvalidStoreID is returned by [New] when storeID has a control
+// character, a line break for example, which an HTTP header cannot carry.
+// The error text does not repeat the value.
+var ErrInvalidStoreID = errors.New("installment: storeID has a character not allowed in an HTTP header")
+
+// ErrInvalidBaseURL is returned by [New] when the base URL is not an
+// absolute http or https URL with a host, or has user info, a query or a
+// fragment: they would end up in the URL of every request. The error text
+// does not repeat the value.
+var ErrInvalidBaseURL = errors.New("installment: invalid base URL")
+
+// ErrEmptyStoreID is returned by [New] when storeID is empty or only
+// whitespace.
 var ErrEmptyStoreID = errors.New("installment: storeID is empty")
 
 // ErrEmptySecret is returned by [New] when secret == "", and by
@@ -209,8 +222,9 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // read to the end, is empty where the API documents one, is too long,
 // is neither a PDF nor a CMS-signed PDF ([Client.GuaranteeLetterPDF]),
 // does not decode, or has no order_id ([Client.CreateOrder]), no id
-// ([Client.CreateQRCartWithResponse]), no state ([Client.OrderState],
-// [Client.ConfirmOrder], [Client.RejectOrder]), no found
+// ([Client.CreateQRCartWithResponse]), no order_id or no state
+// ([Client.OrderState], [Client.ConfirmOrder], [Client.RejectOrder]), no
+// status ([Client.ReturnOrder]), no found
 // ([Client.ValidateClient], [Client.ValidateClientLegacy]), no
 // fully_paid ([Client.CheckPaid]), no field of the order at all
 // ([Client.OrderData], [Client.OrderInfo]), or no orders or an operation
@@ -221,10 +235,16 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // The status says the bank accepted the request, so this error does
 // not mean that nothing happened. Its absence does not mean that
 // either: a request that timed out or got a 5xx may have been carried
-// out as well. The methods that change an order say what to do then.
+// out as well. The methods that change an order say what to do then, and
+// this error of [Client.ConfirmOrder], [Client.RejectOrder] and
+// [Client.ReturnOrder] says it in its text: read the state of the order
+// before repeating the call.
+//
+// The text of an answer that does not decode names the field, never its
+// value.
 //
 // [ParseCallback] wraps it too, for an incoming callback body that does
-// not decode or has no order_id or no state.
+// not decode or has no order_id or no state, whitespace only included.
 var ErrIncompleteResponse = errors.New("installment: incomplete response")
 
 // MaxJSONResponseBytes caps the JSON response size for installment
@@ -292,7 +312,10 @@ func (e *APIError) Error() string {
 // Option is a functional option for [New].
 type Option func(*Client)
 
-// WithBaseURL overrides the base URL (default is production).
+// WithBaseURL overrides the base URL (default is production). It is an
+// absolute URL with a host; a path in it is put before the path of every
+// request, and slashes at its end are dropped. [New] refuses anything else
+// with [ErrInvalidBaseURL].
 //
 // SECURITY: http:// scheme on a non-loopback host is rejected at
 // [New] time with [ErrInsecureBaseURL]. The installment secret is
@@ -313,15 +336,14 @@ func WithInsecureBaseURL(allow bool) Option {
 	return func(c *Client) { c.allowInsecureBaseURL = allow }
 }
 
-// WithHTTPClient installs a custom http.Client. The client keeps a
+// WithHTTPClient installs a custom http.Client; nil keeps the default one,
+// as in the other packages of the SDK. The client keeps a
 // copy of h with CheckRedirect replaced, and leaves h unchanged: the
 // API does not redirect, so the client does not follow redirects, and
 // a 3xx answer is returned as an [*APIError].
 func WithHTTPClient(h *http.Client) Option {
 	return func(c *Client) {
 		if h == nil {
-			c.h = nil
-
 			return
 		}
 		cp := *h
@@ -376,10 +398,13 @@ type Client struct {
 // production. For tests use [WithBaseURL] with [BaseURLSandbox] or
 // [BaseURLStage].
 //
-// New returns an error when storeID or secret is empty, or when the
-// configured base URL has an http:// scheme on a non-loopback host
-// (opt out with [WithInsecureBaseURL]), or when [WithUserAgentPrefix] was
-// given a value that cannot be sent.
+// New returns an error when storeID is empty, only whitespace
+// ([ErrEmptyStoreID]) or cannot be sent in a header ([ErrInvalidStoreID]),
+// when secret is empty ([ErrEmptySecret]), when the configured base URL has
+// an http:// scheme on a non-loopback host ([ErrInsecureBaseURL], opt out
+// with [WithInsecureBaseURL]) or is not a plain absolute URL
+// ([ErrInvalidBaseURL]), or when [WithUserAgentPrefix] was given a value
+// that cannot be sent ([ErrInvalidUserAgent]).
 //
 // CAUTION: the default is production. Forgetting [WithBaseURL] in a
 // test environment makes the first call hit the live API. Sandbox
@@ -392,8 +417,11 @@ type Client struct {
 //	    installment.WithBaseURL(installment.BaseURLSandbox))
 //	if err != nil { ... }
 func New(storeID, secret string, opts ...Option) (*Client, error) {
-	if storeID == "" {
+	if isBlank(storeID) {
 		return nil, ErrEmptyStoreID
+	}
+	if strings.ContainsFunc(storeID, notInHeader) {
+		return nil, ErrInvalidStoreID
 	}
 	if secret == "" {
 		return nil, ErrEmptySecret
@@ -411,10 +439,39 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 	if isInsecureBaseURL(c.baseURL) && !c.allowInsecureBaseURL {
 		return nil, fmt.Errorf("%w: got %q", ErrInsecureBaseURL, redact.URL(c.baseURL))
 	}
+	if err := checkBaseURL(c.baseURL); err != nil {
+		return nil, err
+	}
+	c.baseURL = strings.TrimRight(c.baseURL, "/")
 	if c.userAgentErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)
 	}
 	return c, nil
+}
+
+// notInHeader reports whether r is a control character that net/http refuses
+// in the value of a header, which is every one except the tab.
+func notInHeader(r rune) bool { return (r < ' ' && r != '\t') || r == 0x7f }
+
+// checkBaseURL refuses a base URL that requests cannot be built from by adding
+// a path. The errors do not repeat u or the text of url.Parse, which quotes it.
+func checkBaseURL(u string) error {
+	parsed, err := url.Parse(u)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: it cannot be parsed", ErrInvalidBaseURL)
+	case parsed.Scheme != "https" && parsed.Scheme != "http":
+		return fmt.Errorf("%w: the scheme must be https", ErrInvalidBaseURL)
+	case parsed.Hostname() == "":
+		return fmt.Errorf("%w: it has no host", ErrInvalidBaseURL)
+	case parsed.User != nil:
+		return fmt.Errorf("%w: it has user info", ErrInvalidBaseURL)
+	// url.Parse drops an empty query and an empty fragment.
+	case strings.ContainsAny(u, "?#"):
+		return fmt.Errorf("%w: it has a query or a fragment", ErrInvalidBaseURL)
+	}
+
+	return nil
 }
 
 // isInsecureBaseURL reports whether u has a non-https scheme AND
@@ -565,18 +622,19 @@ func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 // first, then parse. Kept a free function (no client state needed) so
 // it composes with any transport.
 //
-// A body that does not decode, or has no order_id or no state, is
-// [ErrIncompleteResponse].
+// A body that does not decode, or has no order_id or no state (whitespace
+// only counts as none), is [ErrIncompleteResponse]. The error text names the
+// field, never its value.
 func ParseCallback(body []byte) (*OrderStateInfo, error) {
 	var info OrderStateInfo
 	if err := json.Unmarshal(body, &info); err != nil {
-		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, err)
+		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, newDecodeError(err, body, reflect.TypeFor[OrderStateInfo]()))
 	}
 	// {} and null decode without an error and leave info empty.
-	if info.OrderID == "" {
+	if isBlank(info.OrderID) {
 		return nil, fmt.Errorf("%w: callback has no order_id", ErrIncompleteResponse)
 	}
-	if info.State == "" {
+	if isBlank(string(info.State)) {
 		return nil, fmt.Errorf("%w: callback has no state", ErrIncompleteResponse)
 	}
 
@@ -643,17 +701,17 @@ func (c *Client) scrubURL(err error, path string) error {
 	return redact.Error(err, strings.NewReplacer(pairs...).Replace)
 }
 
-// doJSON performs a POST with a JSON body, signs it, checks the
-// expected status, and decodes the response into out. With out == nil
+// doJSON performs a POST with a JSON body, signs it, checks that the status
+// is one of wantStatus, and decodes the response into out. With out == nil
 // the body is discarded. Every error after the expected status wraps
 // [ErrIncompleteResponse].
-func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatus int) error {
-	return c.doJSONLimit(ctx, path, in, out, wantStatus, MaxJSONResponseBytes)
+func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatus ...int) error {
+	return c.doJSONLimit(ctx, path, in, out, MaxJSONResponseBytes, wantStatus...)
 }
 
 // doJSONLimit is doJSON with its own cap on the body of a response
 // that has the expected status.
-func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, wantStatus int, limit int64) error {
+func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limit int64, wantStatus ...int) error {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return fmt.Errorf("installment: marshal: %w", err)
@@ -673,7 +731,7 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 		return fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != wantStatus {
+	if !slices.Contains(wantStatus, resp.StatusCode) {
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
 		if readErr != nil {
 			return fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
@@ -698,7 +756,7 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, want
 		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 	}
 	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
+		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, newDecodeError(err, respBody, reflect.TypeOf(out)))
 	}
 	return nil
 }
@@ -750,7 +808,7 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 		return nil, fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/pdf")
+	req.Header.Set("Accept", "application/pdf, application/json") // an error is JSON
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set(HeaderStoreID, c.storeID)
 	req.Header.Set(HeaderSignature, c.Sign(body))

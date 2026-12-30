@@ -32,7 +32,7 @@ func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, e
 	}
 	var out DailyReportResponse
 	if err := c.doJSONLimit(ctx, "/api/store/report",
-		DailyReportRequest{Date: date}, &out, http.StatusOK, maxDailyReportResponseBytes); err != nil {
+		DailyReportRequest{Date: date}, &out, maxDailyReportResponseBytes, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if out.Orders == nil {

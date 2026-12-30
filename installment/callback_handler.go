@@ -2,7 +2,6 @@ package installment
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -343,6 +342,7 @@ func NewCallbackHandler(opts CallbackHandlerOptions) (*CallbackHandler, error) {
 // ServeHTTP implements http.Handler.
 func (h *CallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 
 		return
@@ -383,7 +383,7 @@ func (h *CallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	info, err := ParseCallback(body)
 	if err != nil {
-		h.reportError(fmt.Errorf("installment: rejected callback: %w", withoutBody(err)))
+		h.reportError(fmt.Errorf("installment: rejected callback: %w", err))
 		http.Error(w, "malformed callback", http.StatusBadRequest)
 
 		return
@@ -433,7 +433,7 @@ func (h *CallbackHandler) deliver(w http.ResponseWriter, r *http.Request, info *
 	}
 
 	// Built from the parsed body of a callback whose signature verified:
-	// ParseCallback refuses an empty order_id, so the key is never "".
+	// ParseCallback refuses a blank order_id, so the key is never "".
 	key := DedupKey(info)
 	if h.unrecorded != nil && h.unrecorded.Has(key) {
 		// OnEvent already succeeded here; only the store missed it.
@@ -516,21 +516,6 @@ func (h *CallbackHandler) releaseClaim(ctx context.Context, key string) {
 	if err := h.dedup.Release(ctx, key); err != nil {
 		h.reportError(fmt.Errorf("installment: dedup release: %w", err))
 	}
-}
-
-// withoutBody returns ParseCallback's error with the decoder's message
-// replaced: a syntax error quotes a character of the body, and a type
-// error quotes a number from it. The result still wraps
-// ErrIncompleteResponse.
-func withoutBody(err error) error {
-	if se, ok := errors.AsType[*json.SyntaxError](err); ok {
-		return fmt.Errorf("%w: parse callback: not JSON (offset %d)", ErrIncompleteResponse, se.Offset)
-	}
-	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
-		return fmt.Errorf("%w: parse callback: field %q is not a %s", ErrIncompleteResponse, te.Field, te.Type)
-	}
-
-	return err
 }
 
 func (h *CallbackHandler) reportError(err error) {

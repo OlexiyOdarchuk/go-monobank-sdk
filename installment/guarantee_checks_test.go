@@ -113,7 +113,7 @@ func TestGuaranteeLetter_validRequests(t *testing.T) {
 	}{
 		"no invoice": {nil, `{"order_id":"` + testUUID + `"}`},
 		"empty invoice": {
-			&installment.OrderDataRequestInvoice{}, `{"order_id":"` + testUUID + `","invoice":{}}`,
+			&installment.OrderDataRequestInvoice{}, `{"order_id":"` + testUUID + `"}`,
 		},
 		"date only": {
 			&installment.OrderDataRequestInvoice{Date: "2024-01-23"},
@@ -131,8 +131,8 @@ func TestGuaranteeLetter_validRequests(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			eachLetterCall(t, func(t *testing.T, call letterCall) {
 				in := &installment.OrderDataRequest{OrderID: testUUID, Invoice: tc.invoice}
-				requireLetterSent(t, call, in)
 				sent, _ := sendLetter(t, call, in)
+				require.Len(t, sent, 1)
 				require.Len(t, sent, 1)
 				require.JSONEq(t, tc.want, string(sent[0]))
 			})

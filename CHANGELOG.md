@@ -9,6 +9,10 @@
 
 ### Added
 
+- `installment.OrderStateInfo.IsWaitingForStoreConfirm` — чи замовлення у стані
+  `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`; `installment.ErrInvalidBaseURL` і
+  `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
+
 - `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
   формі `YYYY-MM-DD` (#497).
 
@@ -484,6 +488,20 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: `installment` перевіряє налаштування в `New` і відхиляє неповні відповіді (#582).**
+  `New` повертає `ErrInvalidBaseURL`, якщо базова адреса без схеми `http(s)` чи хоста або має ім'я
+  користувача, пароль, query чи fragment; скісні риски в кінці адреси відкидаються. Доступ до
+  власного проксі за логіном задавайте в `Transport` клієнта з `WithHTTPClient`. Id магазину з
+  самих пробілів — `ErrEmptyStoreID`, з керівним символом — `ErrInvalidStoreID`.
+  `OrderState`, `ConfirmOrder` і `RejectOrder` без `order_id` у відповіді та `ReturnOrder` без
+  `status` повертають `ErrIncompleteResponse`. Після `ConfirmOrder`, `RejectOrder` і
+  `ReturnOrder` ця помилка означає, що банк міг уже виконати дію: її текст радить прочитати
+  стан замовлення, перш ніж повторювати виклик.
+  Порожній рядок замість суми — `ErrInvalidMoney`, а не 0. `ParseCallback` і `CallbackHandler`
+  відхиляють `order_id` чи `state` із самих пробілів. Порожні `AdditionalParams`,
+  `FinancialCompanyMerchantInfo` та `Invoice` гарантійного листа не потрапляють у запит. У логах
+  і `fmt` замість довжини `sign_len` і `stamp_len` тепер `sign:***` і `stamp:***`.
 
 - **Увага: виклики, що рухають гроші, надсилаються один раз і з `WithUnsafeRetries` (#577).**
   Банк не описує для них дедуплікації, тож автоматичний повтор після 5xx міг виконати операцію
@@ -2022,6 +2040,17 @@
   використовує геш ДСТУ 7564 із заданим `HashType`.
 
 ### Fixed
+
+- `installment` читає правильні відповіді, які раніше давали помилку, і не панікує (#582):
+  - `WithHTTPClient(nil)` лишає типовий клієнт;
+  - `CreateOrder` приймає 200 з `order_id` так само, як 201;
+  - число на місці тексту в даних гарантійного листа читається як текст, а сума, що не є точною
+    сумою в копійках, не робить весь лист помилкою: її текст лишається в `InvoiceAmountRaw`,
+    `CreditAmountRaw` чи `CustomerPayAmountRaw`, а сама сума дорівнює нулю;
+  - суми у формі з експонентою (`1E+3`) читаються точно; `commission_percent` може бути рядком;
+  - помилка про нечитану відповідь або callback називає поле, а не його значення;
+  - відповідь 405 від `CallbackHandler` має заголовок `Allow: POST`; `Accept` запиту PDF називає
+    і JSON, у якому приходять помилки.
 
 - `webhook/relay` повідомляє `OnError` про події з черги цілі, які після зміни фільтра цілі
   чи scope ключа більше не проходять (#575): зазвичай одне повідомлення на зміну з id цілі,
