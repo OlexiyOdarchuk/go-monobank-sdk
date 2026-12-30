@@ -33,8 +33,8 @@ func (d *deadlines) SetReadDeadline(at time.Time) error {
 	return nil
 }
 
-// On every route the handler sets a deadline only when the application asks
-// for one.
+// On every route the handler has the SDK's default limit, unless the
+// application sets another or none.
 func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
 	routes := []struct {
@@ -90,12 +90,21 @@ func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 				}
 				// Laravel's limit in this test is longer than the SDK's
 				// default of 10 s and the application's.
-				own := false
-				for _, at := range w.set {
-					own = own || at.Sub(start) < 20*time.Second
+				want := tt.route
+				if want == 0 {
+					want = 10 * time.Second
 				}
-				if want := tt.route > 0; own != want {
-					t.Errorf("%s: the handler set a deadline: %v, want %v", route.path, own, want)
+				var own time.Duration
+				for _, at := range w.set {
+					if d := at.Sub(start); d < 20*time.Second {
+						own = d
+					}
+				}
+				switch {
+				case want < 0 && own != 0:
+					t.Errorf("%s: the handler set a deadline %v from the start, want none", route.path, own)
+				case want > 0 && (own < want || own > want+5*time.Second):
+					t.Errorf("%s: the handler's deadline is %v from the start, want %v", route.path, own, want)
 				}
 				if tt.laravel > 0 && len(w.set) == 0 {
 					t.Errorf("%s: Laravel's limit was not set", route.path)
