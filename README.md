@@ -741,7 +741,7 @@ cli, err := installment.New(
     os.Getenv("CHAST_SECRET"),
     installment.WithBaseURL(installment.BaseURLSandbox),
 )
-if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
+if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInvalidBaseURL / …
 
 order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
@@ -870,8 +870,10 @@ if err != nil { return err }
   разом із першою, експонентна пауза з jitter від 500 мс, щонайбільше 30 с,
   з повагою до `Retry-After`. `WithRetry(attempts, base, max)` змінює ці
   числа, `WithRetry(1, 0, 0)` вимикає повтори (наприклад, коли їх уже робить
-  ваш `*http.Client`). `installment` має власний клієнт і не повторює нічого;
-  `jar` повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
+  ваш `*http.Client`). `installment` має власний клієнт і `installment.WithRetry`
+  з тими самими числами: повторює лише виклики, що читають, також після
+  мережевої помилки, а ті, що створюють чи змінюють, надсилає один раз; `jar`
+  повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
 - `WithRateLimiter(RateLimiter)` — клієнтський throttle (див. розділ
   «Rate limits» нижче).
 - `WithStatementPacing(d)` — пауза між запитами діапазонних виписок
@@ -1130,7 +1132,7 @@ Open Banking повертає список повідомлень. Код і т�
 не повторюйте виклик, прочитане лежить у результаті, який метод повертає разом із нею.
 
 `installment` має власний формат і власний `installment.APIError` з полями
-`Message`, `TraceID`. Підпис callback порівнюється або з
+`Message`, `TraceID`, `RetryAfter`, `Route`. Підпис callback порівнюється або з
 `installment.ErrCallbackBadLength` (для wrong-length header), або з
 `installment.ErrCallbackSignatureMismatch` (для wrong MAC) — окремі
 sentinels дозволяють security-телеметрії розрізняти "malformed request"
@@ -1141,7 +1143,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`

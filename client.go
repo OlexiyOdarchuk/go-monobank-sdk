@@ -26,6 +26,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 )
 
 // Client-level errors.
@@ -296,7 +297,7 @@ type Client struct {
 	// is printed does not show the token or key the authorizer holds.
 	auth    *auth.Authorizer
 	baseURL *url.URL
-	retry   retryPolicy
+	retry   retry.Policy
 	limiter RateLimiter
 
 	// statementPacing is set by [WithStatementPacing];
@@ -628,7 +629,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 			if err := c.limiter.Wait(ctx); err != nil {
 				p.stage = "the client's rate limiter failed"
 
-				return &limiterError{err: err}
+				return &retry.Final{Err: err}
 			}
 		}
 
@@ -636,10 +637,10 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	}
 	policy := c.retry
 	if !c.shouldRetry(req) {
-		policy = retryPolicy{} // one attempt
+		policy = retry.Policy{} // one attempt
 	}
 
-	return policy.run(req.Context(), attemptFn)
+	return policy.Run(req.Context(), attemptFn)
 }
 
 // shouldRetry reports whether req may be automatically retried on a
@@ -814,7 +815,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		// and retries of 5xx and 429 keep working behind a proxy page.
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 		parsed := parseErrorBody(body)
-		retryAfter := parseRetryAfter(resp.Header)
+		retryAfter := retry.ParseHint(resp.Header)
 		apiErr := &APIError{
 			Method:              req.Method,
 			URL:                 req.URL.String(),
@@ -836,10 +837,10 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 			apiErr.RetryAfter = retryAfter
 		}
 		if isTransientStatus(resp.StatusCode) {
-			return &transientStatus{
-				code:       resp.StatusCode,
-				retryAfter: retryAfter,
-				cause:      apiErr,
+			return &retry.Transient{
+				Code:       resp.StatusCode,
+				RetryAfter: retryAfter,
+				Cause:      apiErr,
 			}
 		}
 		return apiErr
