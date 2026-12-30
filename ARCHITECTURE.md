@@ -239,6 +239,11 @@ attempt, and it may be sent more than once. `PayLink` sends nothing. What a
 caller gets after the last attempt has the shape it had without retries: the `*APIError`,
 with `ErrRateLimited` wrapped around it for a 429.
 
+The jar endpoints are in no published spec, so an answer is checked only for what a jar
+cannot do without: `ByLongID` returns an error for one without `jarId`, `amount` or
+`currency`, `ByShortID` for one with none of its jar fields, and a missing `jarAmount` shows
+in `SendInfo.HasJarAmount`.
+
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
 corporate signature and its `X-Time` are never older than that attempt; `corporate`
