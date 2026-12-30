@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // QRCartIdentifierResponse is the 201 body of POST /api/v1/qr/cart.
@@ -82,7 +84,7 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 		return nil, err
 	}
 	var out QRCartIdentifierResponse
-	if err := c.doJSON(ctx, "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
+	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
 	if isBlank(out.ID) {
@@ -105,7 +107,7 @@ func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) erro
 	}
 	// The body is not decoded, so a 201 the SDK cannot parse still
 	// counts as success here, as it always has.
-	return c.doJSON(ctx, "/api/v1/qr/cart", in, nil, http.StatusCreated)
+	return c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, nil, http.StatusCreated)
 }
 
 // CancelQRCart clears the cart currently attached to the QR code and
@@ -126,6 +128,6 @@ func (c *Client) CancelQRCart(ctx context.Context, qrID string) error {
 	if isBlank(qrID) {
 		return ErrEmptyQRID
 	}
-	return c.doJSON(ctx, "/api/v1/qr/cart/cancel",
+	return c.doJSON(noretry.With(ctx), "/api/v1/qr/cart/cancel",
 		CancelQRCartRequest{QRID: qrID}, nil, http.StatusOK)
 }

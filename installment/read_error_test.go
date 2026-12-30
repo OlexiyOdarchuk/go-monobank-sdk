@@ -76,7 +76,7 @@ func TestReadBodyErrorMasksBaseURL(t *testing.T) {
 
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(body), Request: r, Header: http.Header{}}, nil
 			})
-			c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(base),
+			c, err := installment.New(testStoreID, testSecret, installment.WithRetry(1, 0, 0), installment.WithBaseURL(base),
 				installment.WithInsecureBaseURL(true), installment.WithHTTPClient(&http.Client{Transport: rt}))
 			require.NoError(t, err)
 

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +36,9 @@ func newClient(t *testing.T, handler http.HandlerFunc) (*installment.Client, *ht
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(srv.URL))
+	// Short pauses between the attempts of a read.
+	c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(srv.URL),
+		installment.WithRetry(3, time.Millisecond, time.Millisecond))
 	require.NoError(t, err)
 	return c, srv
 }

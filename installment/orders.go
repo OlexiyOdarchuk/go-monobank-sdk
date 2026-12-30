@@ -10,6 +10,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // CreateOrder creates an installment order. It returns order_id; the
@@ -25,7 +26,8 @@ import (
 // the order may exist. That includes a timeout,
 // [ErrIncompleteResponse] (a success with a missing or blank order_id) and an
 // *APIError with a 5xx status, which a gateway can return after the
-// bank has done the work. Repeat the call with the same store_order_id
+// bank has done the work. The SDK sends the request once ([WithRetry] is for
+// calls that only read). Repeat the call with the same store_order_id
 // to get the order_id.
 //
 // A request that breaks a limit of the published spec, or one of the SDK's
@@ -99,7 +101,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 		OrderID string       `json:"order_id"`
 		Message lenient.Text `json:"message"` // says why there is no order_id
 	}
-	if err := c.doJSON(ctx, "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
+	if err := c.doJSON(noretry.With(ctx), "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if isBlank(out.OrderID) {
@@ -174,7 +176,7 @@ func readBeforeRepeat(err error, done string) error {
 //
 // POST /api/order/confirm  (200 → OrderStateInfo)
 func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	out, err := c.stateCall(ctx, "/api/order/confirm", orderID)
+	out, err := c.stateCall(noretry.With(ctx), "/api/order/confirm", orderID)
 
 	return out, readBeforeRepeat(err, "confirmed the order: read its state with OrderState")
 }
@@ -192,7 +194,7 @@ func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateI
 //
 // POST /api/order/reject  (200 → OrderStateInfo)
 func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	out, err := c.stateCall(ctx, "/api/order/reject", orderID)
+	out, err := c.stateCall(noretry.With(ctx), "/api/order/reject", orderID)
 
 	return out, readBeforeRepeat(err, "cancelled the order: read its state with OrderState")
 }
@@ -245,7 +247,7 @@ func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnRes
 		body.AdditionalParams = nil
 	}
 	var out ReturnResponse
-	err := c.doJSON(ctx, "/api/order/return", &body, &out, http.StatusOK)
+	err := c.doJSON(noretry.With(ctx), "/api/order/return", &body, &out, http.StatusOK)
 	if err == nil && isBlank(out.Status) {
 		err = fmt.Errorf("%w: no status", ErrIncompleteResponse)
 	}

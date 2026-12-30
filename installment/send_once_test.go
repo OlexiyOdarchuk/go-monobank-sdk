@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,8 +13,8 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 )
 
-// The client has no retries: each write reaches the server once after a
-// 502.
+// WithRetry is for the calls that only read: each write reaches the server
+// once after a 502.
 func TestWritesAreSentOnce(t *testing.T) {
 	for name, call := range map[string]func(*installment.Client) error{
 		"CreateOrder":  func(c *installment.Client) error { return errOf(c.CreateOrder(t.Context(), minimumsOrder())) },
@@ -39,7 +40,8 @@ func TestWritesAreSentOnce(t *testing.T) {
 				w.WriteHeader(http.StatusBadGateway)
 			}))
 			defer srv.Close()
-			c, err := installment.New("store", "secret", installment.WithBaseURL(srv.URL))
+			c, err := installment.New("store", "secret", installment.WithBaseURL(srv.URL),
+				installment.WithRetry(3, time.Millisecond, time.Millisecond))
 			require.NoError(t, err)
 
 			var apiErr *installment.APIError

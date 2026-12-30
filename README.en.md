@@ -883,7 +883,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   500 ms, at most 30 s, honoring `Retry-After`. `WithRetry(attempts, base,
   max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
   example, when your own `*http.Client` already retries). `installment` has
-  its own client and retries nothing; `jar` retries `ByLongID` and
+  its own client and `installment.WithRetry` with the same numbers: it
+  repeats only the calls that read, after a transport failure too, and sends
+  those that create or change something once; `jar` retries `ByLongID` and
   `ByShortID` itself, see the Jar section.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
   below).
@@ -1147,7 +1149,7 @@ if errors.As(err, &apiErr) {
 ```
 
 `installment` has its own format and its own `installment.APIError` with
-`Message`, `TraceID` fields. Callback failures expose two sentinels:
+`Message`, `TraceID`, `RetryAfter` and `Route` fields. Callback failures expose two sentinels:
 `installment.ErrCallbackBadLength` (wrong-length header) and
 `installment.ErrCallbackSignatureMismatch` (wrong MAC) — separate so
 security telemetry can tell "malformed" from "forgery attempt".
