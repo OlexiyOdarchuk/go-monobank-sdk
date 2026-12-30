@@ -151,8 +151,8 @@ bank checks the signature with the key from the body; they go without `X-Key-Id`
 A date that decides access never reads as "without end" when it cannot be read. In
 `GrantInfo` such an `expiresAt` is a pointer to the zero time with the text beside it, and
 the rest of the page is kept; `CheckAuthStatus` returns `ErrAccessStatusUnreadable` with what
-could be read, and takes only a JSON object for an answer. A missing `expiresAt` is nil, like
-null (agreed with monobank-rs).
+could be read, and takes only a JSON object for an answer. A missing `expiresAt` is a pointer to
+the zero time too, with no text: only null means "no expiry" (agreed with monobank-rs).
 
 A page of grants is read row by row. A number in a text field is kept as text
 and a value of another type is left empty; a row that is

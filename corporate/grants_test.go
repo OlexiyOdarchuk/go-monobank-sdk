@@ -97,7 +97,8 @@ func TestGrantsDates(t *testing.T) {
 		page, err := grants(t, `"grantedAt":"2026-05-01T09:00:00Z"`)
 		require.NoError(t, err)
 		require.Len(t, page.Grants, 1)
-		assert.Nil(t, page.Grants[0].ExpiresAt)
+		require.NotNil(t, page.Grants[0].ExpiresAt, "only null means no expiry")
+		assert.True(t, page.Grants[0].ExpiresAt.IsZero())
 	})
 }
 
@@ -148,7 +149,7 @@ func TestGrantsUnreadableGrantedAt(t *testing.T) {
 // One field of another type does not cost the caller the grant.
 func TestGrantsFieldsOfOtherTypes(t *testing.T) {
 	c := answering(t, `{"grants":[{"requestIdMask":{},"name":1,"permissions":["p"],"sendIds":"id","grantedAt":1,"expiresAt":null},
-		{"requestIdMask":"m","name":"n","permissions":"p","sendIds":["a",7]}],"nextCursor":"next"}`)
+		{"requestIdMask":"m","name":"n","permissions":"p","sendIds":["a",7],"expiresAt":null}],"nextCursor":"next"}`)
 	page, err := c.Grants(t.Context(), 0, "")
 	require.NoError(t, err)
 	assert.Equal(t, GrantList{
@@ -161,7 +162,7 @@ func TestGrantsFieldsOfOtherTypes(t *testing.T) {
 // A row that is not an object is not a grant, least of all one without an end.
 func TestGrantsUnreadableRows(t *testing.T) {
 	for _, row := range []string{`null`, `"secret"`, `1`, `[]`, `true`} {
-		page, err := answering(t, `{"grants":[{"name":"a"},`+row+`,{"name":"c"}],"nextCursor":"next"}`).Grants(t.Context(), 0, "")
+		page, err := answering(t, `{"grants":[{"name":"a","expiresAt":null},`+row+`,{"name":"c","expiresAt":null}],"nextCursor":"next"}`).Grants(t.Context(), 0, "")
 		require.ErrorIs(t, err, ErrGrantsUnreadable, row)
 		assert.ErrorContains(t, err, "row 2 of 3", row)
 		assert.NotContains(t, err.Error(), "secret")
@@ -176,7 +177,7 @@ func TestGrantsUnreadableRows(t *testing.T) {
 
 // Taken for the last page, such a page would hide the rest of the list.
 func TestGrantsUnreadableCursor(t *testing.T) {
-	page, err := answering(t, `{"grants":[{"name":"a"}],"nextCursor":["secret"]}`).Grants(t.Context(), 0, "")
+	page, err := answering(t, `{"grants":[{"name":"a","expiresAt":null}],"nextCursor":["secret"]}`).Grants(t.Context(), 0, "")
 	require.ErrorIs(t, err, ErrGrantsUnreadable)
 	assert.ErrorContains(t, err, "nextCursor")
 	assert.NotContains(t, err.Error(), "secret")

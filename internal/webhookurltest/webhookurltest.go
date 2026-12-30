@@ -132,6 +132,10 @@ var AllowedNonASCII = []Case{
 	{Name: "internationalized name, letter case", URL: "https://Приклад.УКР/s3cret"},
 	{Name: "Hindi name, with marks", URL: "https://हिन्दी.भारत/s3cret"},
 	{Name: "Thai name, with marks", URL: "https://ที่นี่.ไทย/s3cret"},
+	// UTS #46 maps these two vowels to two characters each: a parser that does
+	// so must not refuse the name for it.
+	{Name: "Thai name with U+0E33", URL: "https://น\u0e49\u0e33.ไทย/s3cret"},
+	{Name: "Lao name with U+0EB3", URL: "https://ນ\u0ec9\u0eb3.ລາວ/s3cret"},
 	{Name: "decomposed letter, as macOS copies it", URL: "https://и\u0306од.укр/s3cret"},
 	{Name: "ASCII letter and a combining mark", URL: "https://cafe\u0301.example/s3cret"},
 	{Name: "U+30FB in a Japanese name", URL: "https://ア\u30fbイ.example/s3cret"},
