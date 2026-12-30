@@ -73,8 +73,8 @@ obsolete. Another part is refused (`ErrInvalidUserAgent`, without the value). In
 `Client.Do` returns it first: the call is reported as not sent (see `internal/notsent`).
 `monobank.WithUserAgent` replaces the whole value, which monobank-rs does not offer; it ignores a
 blank one, and one `net/http` would refuse (a line break, an ASCII control character but a tab) is
-kept as an error in the same way. A valid `User-Agent` already on the request given to `Client.Do` wins.
-The client checks header names and values before the first attempt and again after the
+kept as an error in the same way. A valid `User-Agent` already on the request given to
+`Client.Do` wins. The client checks header names and values before the first attempt and again after the
 request hook. A local refusal never marks the transport as reached. The relay reports a
 bad user agent or base URL in `AccountCheck.Options` without exposing the value.
 `installment` and `jar` take no request from the caller, so there the `Transport` of the caller's
