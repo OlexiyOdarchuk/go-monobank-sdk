@@ -525,7 +525,7 @@ func TestTokenHandler_masksSecrets(t *testing.T) {
 	}
 
 	pair := TokenCredentials{Login: login, TokenSecret: secret}
-	opts := TokenHandlerOptions{Credentials: []TokenCredentials{pair, pair}, OnError: func(error) {}}
+	opts := TokenHandlerOptions{Credentials: []TokenCredentials{pair, pair}, OnError: func(error) {}, BodyTimeout: 3 * time.Second}
 	for _, v := range []any{
 		pair, &pair, []TokenCredentials{pair}, opts, &opts, run.TokenHandler, *run.TokenHandler,
 		struct{ h *TokenHandler }{run.TokenHandler},
@@ -543,7 +543,7 @@ func TestTokenHandler_masksSecrets(t *testing.T) {
 	clean("slog", log.String())
 	assert.Equal(t, "{login:*** tokenSecret:***}", fmt.Sprint(pair))
 	assert.Equal(t, "{login: tokenSecret:}", fmt.Sprint(TokenCredentials{}))
-	assert.Equal(t, "{credentials:2 onErrorSet:true}", fmt.Sprint(opts))
+	assert.Equal(t, "{credentials:2 bodyTimeout:3s onErrorSet:true}", fmt.Sprint(opts))
 
 	for _, body := range []string{
 		`PRIVATE`, `{"client_id":"PRIVATE"}`, `{"client_id":"PRIVATE","client_secret":"PRIVATE"}`,

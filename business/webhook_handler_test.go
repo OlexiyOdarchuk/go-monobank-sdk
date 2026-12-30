@@ -1006,13 +1006,14 @@ func TestWebhookHandler_HoldsNothingPrivate(t *testing.T) {
 		assert.NotContains(t, s, fmt.Sprintf("%x", marker), what)
 	}
 
-	opts := WebhookHandlerOptions{Dedup: NewMemoryDeduper(0), OnError: func(error) {}}
+	opts := WebhookHandlerOptions{Dedup: NewMemoryDeduper(0), OnError: func(error) {}, BodyTimeout: 3 * time.Second}
 	private(&opts)
 	opts.Dedup.Add(marker)
 	shown := whLogged(opts) + whLogged(&opts)
 	clean("options", shown)
 	assert.Contains(t, shown, "signingSecrets:***")
 	assert.Contains(t, shown, "tokensSet:true")
+	assert.Contains(t, fmt.Sprintf("%v", opts), "bodyTimeout:3s")
 
 	payment := `{"payment":{"id":"PRIVATE","externalReference":"PRIVATE","time":1789043696,"description":"PRIVATE",` +
 		`"amount":1.00,"currencyCode":"PRIVATE","receiptId":"PRIVATE","salaryRegistryId":"PRIVATE",` +

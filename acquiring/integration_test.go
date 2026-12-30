@@ -89,20 +89,21 @@ func TestIntegration_T2PPaymentStatus(t *testing.T) {
 
 	out, err := liveClient(t).T2PPaymentStatus(liveContext(t), id)
 	require.NoError(t, err, "live T2P status call must succeed")
-	assert.Equal(t, id, out.ExternalPaymentID, "the id must echo back")
+	assert.True(t, id == out.ExternalPaymentID, "the id must echo back")
 	assert.NotEmpty(t, out.Status, "status is the point of the call")
 
 	// Not assertions: the fields below are carried over from the
 	// callback table and this is the only place we learn whether the
-	// bank really sends them. Read the log, then tighten the godoc.
-	t.Logf("bank=%q terminal=%q paymentType=%q ccy=%q internalPaymentId=%q "+
-		"transactionId=%q dataTime=%q responseCode=%q errorMessage=%q",
-		out.Bank, out.Terminal, out.PaymentType, out.Currency,
-		out.InternalPaymentID, out.TransactionID, out.DataTime,
-		out.ResponseCode, out.ErrorMessage)
-	t.Logf("statement-delayed fields: maskedPan=%q cardMask=%q approvalCode=%q "+
-		"rrn=%q countryCard=%q", out.MaskedPan, out.CardMask,
-		out.ApprovalCode, out.RRN, out.CountryCard)
+	// bank really sends them. Read the log, then tighten the godoc. Only
+	// whether a field is set: the payment is somebody's.
+	t.Logf("set: bank=%t terminal=%t paymentType=%t ccy=%t internalPaymentId=%t "+
+		"transactionId=%t dataTime=%t responseCode=%t errorMessage=%t",
+		out.Bank != "", out.Terminal != "", out.PaymentType != "", out.Currency != "",
+		out.InternalPaymentID != "", out.TransactionID != "", out.DataTime != "",
+		out.ResponseCode != "", out.ErrorMessage != "")
+	t.Logf("set, may come later: maskedPan=%t cardMask=%t approvalCode=%t "+
+		"rrn=%t countryCard=%t", out.MaskedPan != "", out.CardMask != "",
+		out.ApprovalCode != "", out.RRN != "", out.CountryCard != "")
 }
 
 // An id the bank has never seen must map onto ErrNotFound rather than
@@ -256,6 +257,5 @@ func TestIntegration_POSTransactionCancel(t *testing.T) {
 	out, err := liveClient(t).POSTransactionCancelWithResponse(liveContext(t),
 		&acquiring.POSTransactionCancelRequest{RRN: rrn, Amount: amount})
 	require.NoError(t, err, "live POS refund must be accepted")
-	t.Logf("refund of %d minor units accepted for RRN %s: status=%s tranId=%s",
-		amount, rrn, out.Status, out.TranID)
+	t.Logf("refund accepted: status=%s, tranId set=%t", out.Status, out.TranID != "")
 }

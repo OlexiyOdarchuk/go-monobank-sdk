@@ -8,12 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net/http"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 )
@@ -165,6 +165,16 @@ type BankRequestOptions struct {
 	// Its context does not end when the request does; see EventTimeout.
 	OnRequest func(ctx context.Context, body []byte) error
 
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
+
 	// Accounts, when non-nil, limits the webhook events OnRequest gets to
 	// those on these accounts and jars (the event's data.account). Nil,
 	// the default, passes every event. An empty non-nil list, or an empty
@@ -254,6 +264,8 @@ var (
 //   - X-Key-Id differs from the cached key and the key cannot be
 //     fetched again yet → 503, so the bank retries later;
 //   - body over the limit → 413;
+//   - body not read within [BankRequestOptions.BodyTimeout] → 408, another
+//     read error → 400;
 //   - an event on an account outside [BankRequestOptions.Accounts] →
 //     200 without OnRequest;
 //   - a retry of an event whose request ends while it waits for the
@@ -485,7 +497,7 @@ func (h *BankRequestHandler) deliver(w http.ResponseWriter, r *http.Request, id 
 // readBody reads the body within the size limit. On failure it answers
 // the request and returns false.
 func (h *BankRequestHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, h.maxBody))
+	body, err := bodyread.Read(w, r, h.maxBody, h.opts.BodyTimeout)
 	if err == nil {
 		return body, true
 	}
@@ -494,7 +506,7 @@ func (h *BankRequestHandler) readBody(w http.ResponseWriter, r *http.Request) ([
 	if errors.As(err, &mbe) {
 		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 	} else {
-		http.Error(w, "read body", http.StatusBadRequest)
+		http.Error(w, "read body", bodyread.Status(err))
 	}
 
 	return nil, false

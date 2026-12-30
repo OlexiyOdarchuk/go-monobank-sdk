@@ -11,9 +11,9 @@
 // no-op until someone supplies them. CI runs it weekly — see
 // .github/workflows/integration.yaml.
 //
-// They default to [installment.BaseURLSandbox]. Point CHAST_BASE_URL
-// at production only if you mean it: these calls create and cancel
-// real carts.
+// They default to [installment.BaseURLSandbox]. Creating or cancelling
+// a cart requires MONO_ALLOW_QR_CART even in the sandbox. Use a dedicated
+// test code that no customer can scan.
 package installment_test
 
 import (
@@ -92,13 +92,23 @@ func TestIntegration_ValidateClient(t *testing.T) {
 	require.NoError(t, err, "live client validation must succeed")
 }
 
+// Cancellation acts on the QR code, even if the cart belongs to a
+// different order. Credentials and a QR code alone are not consent.
+func liveCartQRID(t *testing.T) string {
+	t.Helper()
+	if os.Getenv("MONO_ALLOW_QR_CART") != "yes-create-and-cancel-qr-carts" {
+		t.Skip("QR cart changes require explicit opt-in (see CONTRIBUTING.md)")
+	}
+	return envOrSkip(t, "MONO_QR_ID")
+}
+
 // The QR cart round trip: create must answer 201 with the cart id
 // (documented as QrCartIdentifierResponse), then the cart is
 // cancelled so the code is free again.
 //
 // MONO_QR_ID must be a QR code that belongs to CHAST_STORE_ID.
 func TestIntegration_QRCart(t *testing.T) {
-	qrID := envOrSkip(t, "MONO_QR_ID")
+	qrID := liveCartQRID(t)
 	callback := os.Getenv("MONO_CALLBACK")
 	if callback == "" {
 		callback = "https://example.com/chast/callback"
@@ -127,7 +137,7 @@ func TestIntegration_QRCart(t *testing.T) {
 // Cancelling a QR code that carries no cart tells us how the bank
 // answers the empty case — the docs do not say.
 func TestIntegration_CancelQRCart_noCart(t *testing.T) {
-	qrID := envOrSkip(t, "MONO_QR_ID")
+	qrID := liveCartQRID(t)
 
 	err := liveClient(t).CancelQRCart(liveContext(t), qrID)
 	t.Logf("cancelling an empty QR cart returned: %v", err)
