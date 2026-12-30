@@ -186,6 +186,18 @@
   новий ключ означає нову операцію (захист від дубліката банк обіцяє лише для запиту з тим
   самим ключем).
 
+- У `acquiring` дати підписок, скасування POS та ключів MonoPay можна читати як
+  `time.Time` (#426). Нові методи:
+  - `MonoPayKey.ExpiresAtTime`, `MonoPayKeyImportRequest.ExpiresAtTime`;
+  - `POSTransactionCancelStatusResponse.CreateTimeParsed` і `ModifyTimeParsed`;
+  - `SubscriptionStatusResponse.StartDateTime`, `EndDateTime` і `NextChargeDateTime`;
+  - `SubscriptionPayment.ChargedAtTime`;
+  - `SubscriptionListItem.StartDateTime`, `CreatedTime`, `NextChargeDateTime` і
+    `EndDateTime`.
+
+  Самі поля лишаються рядками. Приймається лише RFC 3339: порожній або некоректний рядок,
+  зокрема без часової зони, дає помилку.
+
 - **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
   приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
   `MonoPaySignedOrder` з полями `signature`, `requestId` і `payloadBase64` для
