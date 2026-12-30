@@ -154,6 +154,9 @@ func TestCheckTargetURL(t *testing.T) {
 		{"https://[93.184.216.34]/hook", false, errBadURL},
 		{"https://exa_mple.com/hook", false, errAddressForbidden},
 		{"https://bücher.example/hook", false, errAddressForbidden},
+		// In lower case these two are ASCII: k and i.
+		{"https://e\u212aample.com/x", false, errAddressForbidden},
+		{"https://\u0130ngress.example/x", false, errAddressForbidden},
 		{"https://%65xample.com/hook", false, errBadURL},
 		{"https://-example.com/hook", false, errAddressForbidden},
 		{"https://example..com/hook", false, errAddressForbidden},
