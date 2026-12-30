@@ -198,7 +198,7 @@ func TestTransportErrorMasksBaseURL(t *testing.T) {
 	var opErr *net.OpError
 	assert.ErrorAs(t, err, &opErr, "the cause stays reachable")
 
-	_, err = c.ByShortID(context.Background(), "client-id")
+	_, err = c.ByShortID(context.Background(), "clientid")
 	assertNoUserinfo(t, err)
 	assert.Contains(t, err.Error(), "https://"+host+"/api/handler")
 	var ue *url.Error
@@ -221,7 +221,7 @@ var jarCalls = map[string]func(c *jar.Client) error{
 		return err
 	},
 	"ByShortID": func(c *jar.Client) error {
-		_, err := c.ByShortID(context.Background(), "client-id")
+		_, err := c.ByShortID(context.Background(), "clientid")
 		return err
 	},
 }

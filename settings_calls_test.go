@@ -44,7 +44,7 @@ func explicitCalls(t *testing.T) map[string]func(context.Context, any) error {
 	psu := openbanking.InitiationOptions{PSU: openbanking.PSU{IPAddress: "8.8.8.8"}, TPPRedirectURI: "https://example.com/done"}
 	read := openbanking.AccountOptions{ConsentID: "c1"}
 	recipients := business.SalaryRecipients{{
-		INN: "3262002039", IBAN: iban, Name: "Тест", Surname: "Тест", Amount: 100, Destination: "оплата за послуги",
+		INN: "3262002039", IBAN: iban, FullName: "Тест", Amount: 100,
 	}}
 
 	return map[string]func(context.Context, any) error{
@@ -58,15 +58,15 @@ func explicitCalls(t *testing.T) map[string]func(context.Context, any) error {
 			return fails(c.WalletPayment(ctx, &acquiring.WalletPaymentRequest{Amount: 100, Currency: currency.UAH, CardToken: "t", InitiationKind: acquiring.InitMerchant}))
 		}),
 		"business.CreateSalaryRegistry": on(func(ctx context.Context, c *business.Client) error {
-			return fails(c.CreateSalaryRegistry(ctx, uuid, &business.CreateSalaryRegistryRequest{RegistryName: "a", SenderIBAN: iban, Recipients: recipients}))
+			return fails(c.CreateSalaryRegistry(ctx, uuid, &business.CreateSalaryRegistryRequest{RegistryName: "a", SenderIBAN: iban, SalaryRegistryType: "salary", From: "2026-01-01", To: "2026-01-31", Recipients: recipients}))
 		}),
 		"business.SubmitSalaryRegistryBatch": on(func(ctx context.Context, c *business.Client) error {
-			return fails(c.SubmitSalaryRegistryBatch(ctx, uuid, &business.SubmitSalaryRegistryBatchRequest{RegistryReference: "r", RegistryName: "a", SenderIBAN: iban, Recipients: recipients}))
+			return fails(c.SubmitSalaryRegistryBatch(ctx, uuid, &business.SubmitSalaryRegistryBatchRequest{RegistryReference: "r", RegistryName: "a", SenderIBAN: iban, SalaryRegistryType: "salary", From: "2026-01-01", To: "2026-01-31", Recipients: recipients}))
 		}),
 		"business.PreparePayment": on(func(ctx context.Context, c *business.Client) error {
 			return fails(c.PreparePayment(ctx, uuid, &business.PaymentRequest{
 				SenderIBAN: iban, Receiver: business.PaymentReceiver{IBAN: iban, EDRPOU: "12345678", Name: "ТОВ"},
-				Destination: "оплата за послуги", Amount: 100, Currency: currency.UAH,
+				Destination: "оплата за послуги", Amount: 100, Currency: "980",
 			}))
 		}),
 		"business.SaveWebhook": on(func(ctx context.Context, c *business.Client) error {
@@ -83,7 +83,7 @@ func explicitCalls(t *testing.T) map[string]func(context.Context, any) error {
 			}}}))
 		}),
 		"corporate.Register": on(func(ctx context.Context, c *corporate.Client) error {
-			return fails(c.Register(ctx, &corporate.RegistrationRequest{Pubkey: []byte("k"), Name: "n", Description: "d", ContactPerson: "p", Phone: "1", Email: "e", Logo: logo}))
+			return fails(c.Register(ctx, &corporate.RegistrationRequest{Pubkey: []byte("k"), Name: "n", Description: "d", ContactPerson: "p", Phone: "380000000000", Email: "e", Logo: logo}))
 		}),
 		"corporate.UpdateCompany": on(func(ctx context.Context, c *corporate.Client) error {
 			return fails(c.UpdateCompany(ctx, &corporate.UpdateCompanyRequest{Logo: logo}))
@@ -126,7 +126,9 @@ func explicitCalls(t *testing.T) map[string]func(context.Context, any) error {
 			return fails(c.StartPaymentAuthorisation(ctx, openbanking.CreditTransfers, "p1", openbanking.AuthorisationOptions{}))
 		}),
 		"openbanking.RequestTestCertificate": on(func(ctx context.Context, c *openbanking.Client) error {
-			return fails(c.RequestTestCertificate(ctx, &openbanking.CertificateRequest{CSRPEM: csr, EDRPOU: "12345678"}))
+			return fails(c.RequestTestCertificate(ctx, &openbanking.CertificateRequest{
+				CSRPEM: csr, EDRPOU: "12345678", Organization: "o", ContactPerson: "p", Phone: "1", Email: "e", Description: "d",
+			}))
 		}),
 		"openbanking.TestCertificateStatus": on(func(ctx context.Context, c *openbanking.Client) error {
 			return fails(c.TestCertificateStatus(ctx, csr))

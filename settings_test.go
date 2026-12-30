@@ -146,6 +146,7 @@ func TestDo_answerIsOneValue(t *testing.T) {
 		`{"a":1}{"a":2}`:    "data after the JSON value",
 		`{"a":1} null`:      "data after the JSON value",
 		`{"a":1}]`:          "data after the JSON value",
+		`{"a":1} {"s3cret`:  "data after the JSON value",
 		`null`:              "null",
 		" null\n":           "null",
 	} {

@@ -942,6 +942,13 @@ func (c *Client) attempt(
 	return nil
 }
 
+// blank reports whether what a decoder has read and not used is only space.
+func blank(rest io.Reader) bool {
+	b, err := io.ReadAll(rest)
+
+	return err == nil && len(bytes.TrimSpace(b)) == 0
+}
+
 // answerError is a failure to read an answer: what was being done, and why
 // it failed.
 type answerError struct {
@@ -1003,8 +1010,7 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) *answer
 		// The value is whole here. What ends the body after it, a broken
 		// connection included, does not take it back.
 		var more json.RawMessage
-		var syntax *json.SyntaxError
-		if err := dec.Decode(&more); err == nil || errors.As(err, &syntax) {
+		if err := dec.Decode(&more); err == nil || !blank(dec.Buffered()) {
 			return &answerError{doing, errDataAfterJSON}
 		}
 		drain()
