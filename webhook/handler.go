@@ -181,13 +181,16 @@ type Options struct {
 	// not apply to it.
 	//
 	// When neither OnUnknownEvent nor OnUnknownType is set, such an event is
-	// answered 200, because three failed deliveries switch the webhook off,
-	// and OnError receives an error wrapping [ErrUnknownType].
+	// answered 200 without asking the deduper, because three failed
+	// deliveries switch the webhook off, and OnError receives an error
+	// wrapping [ErrUnknownType].
 	OnUnknownEvent func(ctx context.Context, raw []byte) error
 
 	// OnUnknownType is the older form of OnUnknownEvent: it cannot return an
 	// error, so an event it could not handle is answered 200 all the same
-	// and does not come again. Setting both is an error
+	// and does not come again. The deduper does not change that either: when
+	// it fails, or says that another replica holds the event, OnError hears
+	// of it and the function runs. Setting both is an error
 	// ([ErrUnknownTypeConflict]).
 	OnUnknownType func(ctx context.Context, raw []byte)
 
@@ -228,7 +231,8 @@ type Options struct {
 	// OnError receives an error wrapping [ErrUnparsed] whose text is
 	// [Unparsed.Message]: the reason and a link to report it. Either way
 	// the event is not lost to a 400, which would bring it back and,
-	// after three attempts, switch the webhook off.
+	// after three attempts, switch the webhook off. Set at least one of
+	// OnUnparsed and OnError: without both such an event leaves no trace.
 	//
 	// It runs as OnEvent does: on the context of EventTimeout, after the
 	// age check, the deduper and the relay. The deduper's key is
@@ -858,12 +862,19 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 		}, nil, body, arrived)
 	case d.event == nil:
 		// Without data nothing in the body tells one event from the next,
-		// and a repeat cannot be told from a new one.
+		// and a repeat cannot be told from a new one. Without a function
+		// there is nothing a repeat could run twice.
 		id := ""
-		if hasData(body) || isPayment(body) {
-			id = unparsedKey(body)
+		if h.opts.OnUnknownEvent != nil || h.opts.OnUnknownType != nil {
+			if hasKey(body, "data") || isPayment(body) {
+				id = unparsedKey(body)
+			}
 		}
-		h.process(w, r, id, "OnUnknownEvent", func(ctx context.Context) error {
+		dedup := h.dedup
+		if dedup != nil && h.opts.OnUnknownEvent == nil {
+			dedup = &optionalClaim{TokenDeduper: dedup, report: h.reportError}
+		}
+		h.processWith(dedup, w, r, id, "OnUnknownEvent", func(ctx context.Context) error {
 			return h.unknown(ctx, body)
 		}, nil, body, arrived)
 	case h.otherAccount(d.event):
@@ -963,7 +974,13 @@ func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Respons
 func (h *Handler) process(w http.ResponseWriter, r *http.Request, id, name string,
 	run func(ctx context.Context) error, event *Response, body []byte, arrived time.Time,
 ) {
-	dedup := h.dedup
+	h.processWith(h.dedup, w, r, id, name, run, event, body, arrived)
+}
+
+// processWith is process with a deduper of the caller's choice.
+func (h *Handler) processWith(dedup TokenDeduper, w http.ResponseWriter, r *http.Request, id, name string,
+	run func(ctx context.Context) error, event *Response, body []byte, arrived time.Time,
+) {
 	if id == "" {
 		dedup = nil
 	}
@@ -1100,4 +1117,47 @@ func (h *Handler) reportForgotten() {
 		h.reportError(errors.New("webhook: the in-memory deduper is full and forgot a key used less than 11 minutes ago, " +
 			"so a repeat of that event would run again: raise the capacity of NewMemoryDeduper or use a store"))
 	}
+}
+
+// optionalClaim lets an event run when the deduper cannot say that it was
+// handled: [Options.OnUnknownType] cannot ask for another delivery. It serves
+// one delivery.
+type optionalClaim struct {
+	TokenDeduper
+	report func(error)
+	held   bool
+}
+
+func (c *optionalClaim) Claim(ctx context.Context, id string) (ClaimState, string, error) {
+	state, token, err := c.TokenDeduper.Claim(ctx, id)
+	switch {
+	case err != nil:
+		c.report(fmt.Errorf("webhook: dedup check: %w", err))
+	case state == ClaimDone:
+		return state, "", nil
+	case state == ClaimAcquired:
+		c.held = true
+
+		return state, token, nil
+	default:
+		c.report(fmt.Errorf("webhook: dedup check: the event is not free, state %d", state))
+	}
+
+	return ClaimAcquired, "", nil
+}
+
+func (c *optionalClaim) Complete(ctx context.Context, id, token string) error {
+	if !c.held {
+		return nil
+	}
+
+	return c.TokenDeduper.Complete(ctx, id, token)
+}
+
+func (c *optionalClaim) Release(ctx context.Context, id, token string) error {
+	if !c.held {
+		return nil
+	}
+
+	return c.TokenDeduper.Release(ctx, id, token)
 }

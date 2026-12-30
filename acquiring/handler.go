@@ -104,7 +104,8 @@ type WebhookHandlerOptions struct {
 	// [UnparsedWebhook.Message]. Mono then repeats the event a few times (see
 	// [WebhookHandler]) and gives up; read the invoice's state with
 	// [Client.InvoiceStatus]. The docs do not say that failed deliveries
-	// switch the webhook off.
+	// switch the webhook off. Set at least one of OnUnparsed and OnError:
+	// without both such an event leaves no trace.
 	//
 	// It runs as OnEvent does: on the context of EventTimeout, with the
 	// deduper around it. The deduper's key is "sha256:" and the hex SHA-256

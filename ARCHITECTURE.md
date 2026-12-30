@@ -239,6 +239,11 @@ attempt, and it may be sent more than once. `PayLink` sends nothing. What a
 caller gets after the last attempt has the shape it had without retries: the `*APIError`,
 with `ErrRateLimited` wrapped around it for a 429.
 
+The jar endpoints are in no published spec, so an answer is checked only for what a jar
+cannot do without: `ByLongID` returns an error for one without `jarId`, `amount` or
+`currency`, `ByShortID` for one with none of its jar fields, and a missing `jarAmount` shows
+in `SendInfo.HasJarAmount`.
+
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
 corporate signature and its `X-Time` are never older than that attempt; `corporate`
@@ -651,8 +656,9 @@ or form its API uses) is refused with 401 before the key is needed.
 `corporate` has a third handler, `BankRequestHandler`, for corporate webhook events. It uses
 the same key cache and the same 503 rule below, but it does not parse: it passes the
 verified raw body to the caller. It deduplicates like `webhook`, with the types of that
-package, so one store can serve both; the key is `statementItem.id`, which the spec names
-for filtering repeats out, or the body's SHA-256. With `Accounts` set it reads only
+package, and the key is `bank-request|` with `statementItem.id`, which the spec names for filtering
+repeats out, or with the body's SHA-256. The prefix keeps it apart from the keys of
+`webhook.Handler`, so one store can serve both and each handles an event once. With `Accounts` set it reads only
 `data.account` of a body with `"type": "StatementItem"`, the event the spec describes;
 such an event without an account, other bodies and event types added later pass unfiltered,
 as only the raw body is passed on and the caller can judge it. The handler is not meant for a

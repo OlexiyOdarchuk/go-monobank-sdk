@@ -312,9 +312,11 @@ func main() {
 - якщо задано `Accounts`, пропускає до `OnEvent` лише події по цих рахунках
   і банках; решта отримує 200 і йде в `OnOtherAccount`,
 - підписану подію, яку SDK не може розібрати (поле не того типу чи тіло не
-  JSON) або в якій бракує id, часу, суми чи валюти, віддає сирою в `OnUnparsed` разом із причиною й готовим посиланням
-  на issue, а без `OnUnparsed` відповідає 200 і передає причину й посилання в
-  `OnError` (звіт перед надсиланням прочитайте),
+  JSON) або в якій бракує id, часу, суми чи валюти, віддає сирою в
+  `OnUnparsed` разом із причиною й готовим посиланням на issue, а без
+  `OnUnparsed` відповідає 200 і передає причину й посилання в `OnError` (звіт
+  перед надсиланням прочитайте); задайте хоча б одну з цих функцій, бо без
+  обох від такої події не лишиться сліду,
 - відсіює повторні доставки, щоб Mono-ретраї не виконали ваш callback двічі:
   типово в памʼяті цього процесу (100 000 подій), а для продакшену задайте
   `Dedup`, `DedupContext`, `DedupClaim` чи `DedupToken` з постійним сховищем,
@@ -424,6 +426,11 @@ func main() {
 
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
+
+Події корпоративного вебхука приймає `corporate.NewBankRequestHandler`: перевіряє
+підпис і віддає сире тіло в `OnRequest`. Повтор події він типово відсіює за
+`statementItem.id` у пам'яті процесу й відповідає на нього 200; для постійного сховища
+задайте `Dedup`, `DedupContext` чи `DedupClaim`, а `NoDedup` дедуплікацію вимикає.
 
 Для `CallbackURL` змонтуйте `corporate.NewSignatureCallbackHandler` на окремому
 шляху з випадковим сегментом. Специфікація (v261113) не згадує підпису цього
@@ -832,16 +839,22 @@ if err != nil { return err }
 // 1) Якщо знаєш longJarId (з URL віджета; тут умовний) — одразу /bank/jar/{id}:
 info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 if err != nil { return err }
-fmt.Println(info.Title, info.Amount, "/", info.Goal)
+fmt.Println(info.Title, info.Money(), "/", info.GoalMoney())
 
-// 2) Якщо є тільки коротке share-посилання send.monobank.ua/<id>:
-short, err := cli.ByShortID(ctx, "clientIdFromShareLink")
+// 2) Якщо є тільки share-посилання:
+id, err := jar.ParseShareLink("https://send.monobank.ua/jar/AAAAAAAAAA")
+if err != nil { return err }
+short, err := cli.ByShortID(ctx, id)
 if err != nil { return err }
 // → short.LongJarID можна закешувати й далі ходити в ByLongID
 ```
 
 Обидва ендпоінти без авторизації, read-only. Ліміти на `send.monobank.ua`
 суворіші — кешуй `LongJarID` і ходи лише в `ByLongID` для регулярних оновлень.
+
+`ByLongID` повертає помилку, якщо у відповіді немає `jarId`, `amount` чи `currency`.
+`ByShortID` повертає й відповідь без балансу: тоді `HasJarAmount` дорівнює `false`, а
+`JarAmount` — 0.
 
 `ByLongID` і `ByShortID` самі повторюють відповідь 429 або 5xx: 3 спроби разом із
 першою, базова пауза 500 мс, щонайбільше 30 с, з повагою до `Retry-After`, як і в решти
@@ -1157,13 +1170,13 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
-- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
+- `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
 Порожні ідентифікатори в шляху, query чи тілі та ті, що складаються лише з пробільних
 символів, SDK відхиляє до відправлення. Перевіряйте `ErrEmptyID` у `acquiring`,
 `personal`, `corporate` і `openbanking`, `business.ErrInvalidRequest` (для `Operation` —
-`business.ErrOperationRefRequired`) або `jar.ErrEmptyJarID` через `errors.Is`.
+`business.ErrOperationRefRequired`), `jar.ErrEmptyJarID` або `jar.ErrEmptyClientID` через `errors.Is`.
 
 Пробільний `Consent-ID` дає `openbanking.ErrMissingConsentID`. У гарантійному листі дату
 рахунку можна пропустити. Некоректна дата (потрібно `YYYY-MM-DD`) дає
@@ -1480,7 +1493,8 @@ case acquiring.HealthActive:       // ок
   процесу, але порядок не гарантовано: `modifiedDate` звіряйте самі.
 - `OnUnparsed` отримує підписаний стан, який SDK не може прочитати або в якому
   немає `invoiceId`, `status`, `amount` чи `ccy` (`*acquiring.UnparsedWebhook`).
-  Без цієї функції — 400 і `ErrWebhookUnparsed` в `OnError`.
+  Без цієї функції — 400 і `ErrWebhookUnparsed` в `OnError`; задайте хоча б
+  одну з двох.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; обробник ключує доставку як
   `invoiceId|sha256(тіла)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` — для коду без тіла.
@@ -1530,6 +1544,9 @@ fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 знаків після коми
 ```
 
+`ParseMajor` не приймає знаків, яких валюта не має (`"1.505"` у гривнях — помилка), крім
+зайвих нулів у кінці: `"1.500"` — це 1.50 UAH. Крапка завжди відділяє дробову частину.
+
 `Money` серіалізується в JSON як ціле число мінорних одиниць — wire-сумісно
 з форматом Mono. `Money.Major` / `String` поважають
 `currency.Code.Decimals()` за ISO 4217 — UAH/USD/EUR/... (2 знаки),
@@ -1561,6 +1578,9 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
 - `currency.Code(980).String()` → `"UAH"`; `currency.FromAlpha3("USD")` → `840`.
 - `currency.Parse("UAH")` і `currency.Parse("980")` обидва → `980` — приймає
   alpha-3 або числовий код рядком (corp-api шле формат непослідовно).
+- Відомі й коди, вилучені з ISO 4217 від 2017 року, які лишилися в старих виписках: `BYR`,
+  `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
+  `ANG` читається як 532, тепер це `XCG`.
 - `currency.UAH.Decimals()` → `2`; `currency.JPY.Decimals()` → `0`;
   `currency.BHD.Decimals()` → `3`.
 - `mcc.Code(5411).Category()` → `mcc.CategoryGroceries`.

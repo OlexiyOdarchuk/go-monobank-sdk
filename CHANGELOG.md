@@ -41,8 +41,9 @@
   `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
 
 - **Увага: `corporate.BankRequestHandler` дедуплікує за замовчуванням (#604).** Повтор
-  отримує 200 без `OnRequest`. Ключ — `statementItem.id`, як радить специфікація, а без нього
-  хеш тіла. Нові поля `BankRequestOptions`: `Dedup`, `DedupContext`, `DedupClaim` (типи з
+  отримує 200 без `OnRequest`. Ключ — `bank-request|` і `statementItem.id`, як радить
+  специфікація, а без нього хеш тіла; через префікс одне сховище може служити й
+  `webhook.Handler`. Нові поля `BankRequestOptions`: `Dedup`, `DedupContext`, `DedupClaim` (типи з
   пакета `webhook`) і `NoDedup`, що вимикає дедуплікацію; більше ніж одне з них — помилка
   `corporate.ErrDedupConflict`. Без власного сховища ключі живуть у пам'яті процесу.
 - `corporate.SignatureCallbackHandler` (`NewSignatureCallbackHandler`,
@@ -63,6 +64,18 @@
 - **`acquiring.WebhookHandlerOptions.OnUnparsed` (#604)** отримує підписаний стан інвойсу,
   який SDK не може прочитати (`acquiring.UnparsedWebhook`: тіло, причина й готовий звіт). Без
   цієї функції відповідь 400, а `OnError` отримує `acquiring.ErrWebhookUnparsed`.
+
+- `jar.ParseShareLink` дістає короткий id з посилання на банку (#594):
+  `https://send.monobank.ua/jar/<id>` або старішого без `/jar/`, зі схемою чи без неї, з
+  параметрами чи без них. Усе інше — `jar.ErrInvalidShareLink`.
+- Нові поля `jar` (#594): `Info.Description`, `Info.Closed` і `Info.HasClosed`, за яким видно, чи
+  відомо, що банку закрито; `SendInfo.OwnerName`, `SendInfo.Currency` і `SendInfo.HasJarAmount`,
+  за яким відсутній `jarAmount` відрізняється від нуля. У логах опис та імʼя власника
+  замасковано. Якщо ви створюєте `Info` чи `SendInfo` без назв полів, додайте назви.
+- `currency` знає коди, вилучені з ISO 4217 від 2017 року, які лишилися в старих виписках
+  (#594): `BYR`, `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`. `ANG` читається як 532, номер
+  його наступника `XCG`, тож друкується як `XCG`.
+
 - `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
   формі `YYYY-MM-DD` (#497).
 
@@ -653,6 +666,18 @@
   а не `==`. `business`: `ErrInvalidRequest` для
   `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips` і `DeletePayslips`;
   `ErrOperationRefRequired` для значення з самих пробілів у `Operation`.
+- **Увага: `jar.Client.ByLongID` повертає помилку, якщо у відповіді немає `jarId`, `amount` чи
+  `currency` (#594).** Раніше такі поля ставали нулем або порожнім рядком.
+- **Увага: `jar.Client.ByShortID` перевіряє id до запиту (#594).** Id із самих пробілів —
+  `ErrEmptyClientID`, а не з латинських літер і цифр (наприклад, ціле посилання) — новий
+  `ErrInvalidClientID`.
+- **Увага: вилучені валюти тепер мають назву й свою кількість знаків (#594).**
+  `currency.Code(191).String()` повертає `HRK` замість `191`; `BYR` не має дробових знаків, тож
+  125 — це `125 BYR`, а не 1.25. `business.Account.BalanceMoneyChecked`,
+  `business.BalancePoint.MoneyChecked` і `business.WebhookPayment.AmountMoney` перераховують
+  такі валюти замість `ErrUnknownCurrency`.
+- `money.ParseMajor` приймає зайві нулі в кінці дробової частини (#594): `"1.500"` у гривнях —
+  це 1.50. Інші зайві знаки, як і раніше, помилка.
 - **Увага: `business` відхиляє до надсилання запити, що не можуть бути правильними (#581).**
   Помилка називає поле, а для отримувача й номер рядка, і ніколи не повторює значення.
   - `PreparePayment`: `Currency` має бути `980`, єдина валюта за специфікацією. **Якщо ви
@@ -1294,7 +1319,8 @@
   - `acquiring.WebhookHandler`: стан без `invoiceId`, `status`, `amount` чи `ccy` йде в
     `OnUnparsed`, а без неї отримує 400. Раніше `OnEvent` отримував порожні поля.
   - `webhook.Handler`: тіло невідомого типу проходить дедуплікатор, а `OnUnknownType` працює
-    на контексті з `EventTimeout`. Без `OnUnknownType` `OnError` отримує `ErrUnknownType`;
+    на контексті з `EventTimeout`. Без `OnUnknownType` `OnError` отримує `ErrUnknownType`,
+    а дедуплікатор не питають; з нею збій сховища йде в `OnError`, а відповідь лишається 200;
     раніше про таку подію ніхто не дізнавався.
   - `corporate.BankRequestHandler`: подія `StatementItem` без рахунку за заданого `Accounts`
     йде в `OnRequest`, а не в `OnOtherAccount`. Текст `ErrBankKeyIDMismatch` більше не містить
