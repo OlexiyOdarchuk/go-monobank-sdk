@@ -90,16 +90,27 @@ func TestSignatureCreateRefuses(t *testing.T) {
 		req  *SignatureCreateRequest
 		text string
 	}{
-		"no documents":       {with(func(r *SignatureCreateRequest) { r.Documents = nil }), "1 to 10"},
-		"empty documents":    {with(func(r *SignatureCreateRequest) { r.Documents = []Document{} }), "1 to 10"},
-		"11 documents":       {with(func(r *SignatureCreateRequest) { r.Documents = make([]Document, 11) }), "1 to 10"},
-		"no name":            {with(func(r *SignatureCreateRequest) { r.Documents[1].Name = "" }), "documents[1].name"},
-		"blank name":         {with(func(r *SignatureCreateRequest) { r.Documents[0].Name = " \t" }), "documents[0].name"},
-		"no hash":            {with(func(r *SignatureCreateRequest) { r.Documents[0].Hash = "" }), "documents[0].hash"},
-		"63 digits":          {with(func(r *SignatureCreateRequest) { r.Documents[0].Hash = strings.Repeat("a", 63) }), "documents[0].hash"},
-		"65 digits":          {with(func(r *SignatureCreateRequest) { r.Documents[0].Hash = strings.Repeat("a", 65) }), "documents[0].hash"},
-		"not hex":            {with(func(r *SignatureCreateRequest) { r.Documents[0].Hash = strings.Repeat("a", 63) + "g" }), "documents[0].hash"},
-		"no type":            {with(func(r *SignatureCreateRequest) { r.Documents[0].Type = "" }), "documents[0].type"},
+		"no documents":    {with(func(r *SignatureCreateRequest) { r.Documents = nil }), "1 to 10"},
+		"empty documents": {with(func(r *SignatureCreateRequest) { r.Documents = []Document{} }), "1 to 10"},
+		"11 documents":    {with(func(r *SignatureCreateRequest) { r.Documents = make([]Document, 11) }), "1 to 10"},
+		"no name":         {with(func(r *SignatureCreateRequest) { r.Documents[1].Name = "" }), "documents[1].name"},
+		"blank name":      {with(func(r *SignatureCreateRequest) { r.Documents[0].Name = " \t" }), "documents[0].name"},
+		"no hash":         {with(func(r *SignatureCreateRequest) { r.Documents[0].Hash = "" }), "documents[0].hash"},
+		"63 digits":       {with(func(r *SignatureCreateRequest) { r.Documents[0].Hash = strings.Repeat("a", 63) }), "documents[0].hash"},
+		"65 digits":       {with(func(r *SignatureCreateRequest) { r.Documents[0].Hash = strings.Repeat("a", 65) }), "documents[0].hash"},
+		"not hex":         {with(func(r *SignatureCreateRequest) { r.Documents[0].Hash = strings.Repeat("a", 63) + "g" }), "documents[0].hash"},
+		"no type":         {with(func(r *SignatureCreateRequest) { r.Documents[0].Type = "" }), "documents[0].type"},
+		"blank type":      {with(func(r *SignatureCreateRequest) { r.Documents[0].Type = " " }), "documents[0].type"},
+		"blank hash type": {with(func(r *SignatureCreateRequest) { r.Documents[0].HashType = " " }), "documents[0].hashType"},
+		"63 digits of Gost": {with(func(r *SignatureCreateRequest) {
+			r.Documents[0].HashType, r.Documents[0].Hash = HashGost, strings.Repeat("a", 63)
+		}), "documents[0].hash"},
+		"no hash of another type": {with(func(r *SignatureCreateRequest) {
+			r.Documents[0].HashType, r.Documents[0].Hash = "Sha512", ""
+		}), "documents[0].hash"},
+		"another type, not hex": {with(func(r *SignatureCreateRequest) {
+			r.Documents[0].HashType, r.Documents[0].Hash = "Sha512", "0g"
+		}), "documents[0].hash"},
 		"no hash type":       {with(func(r *SignatureCreateRequest) { r.Documents[1].HashType = "" }), "documents[1].hashType"},
 		"callback over http": {with(func(r *SignatureCreateRequest) { r.CallbackURL = "http://x.ua/secret" }), "callbackUrl"},
 		"callback no scheme": {with(func(r *SignatureCreateRequest) { r.CallbackURL = "x.ua/secret" }), "callbackUrl"},
@@ -140,8 +151,11 @@ func TestSignatureCreateSends(t *testing.T) {
 		"10 documents":               {Documents: ten},
 		"lower-case hash":            {Documents: []Document{document(func(d *Document) { d.Hash = strings.ToLower(d.Hash) })}},
 		"Gost, set in so many words": {Documents: []Document{document(func(d *Document) { d.HashType = HashGost })}},
-		"a type added later":         {Documents: []Document{document(func(d *Document) { d.Type = "rtf" })}},
-		"callback on loopback":       {Documents: []Document{goodDocument()}, CallbackURL: "http://127.0.0.1:8080/cb"},
+		"another hash type": {Documents: []Document{document(func(d *Document) {
+			d.HashType, d.Hash = "Sha512", strings.Repeat("a", 128)
+		})}},
+		"a type added later":   {Documents: []Document{document(func(d *Document) { d.Type = "rtf" })}},
+		"callback on loopback": {Documents: []Document{goodDocument()}, CallbackURL: "http://127.0.0.1:8080/cb"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got SignatureCreateRequest
@@ -153,6 +167,45 @@ func TestSignatureCreateSends(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, req, got)
 		})
+	}
+}
+
+// The spec does not require https, so the opt-out covers this address too.
+func TestSignatureCreate_allowInsecureCallback(t *testing.T) {
+	send := func(allow bool, callback string) error {
+		c := answering(t, `{"requestId":"sig-1","deeplink":"https://mbnk.app/sign/x"}`)
+		c.AllowInsecureCallback(allow)
+		_, err := c.SignatureCreate(context.Background(),
+			&SignatureCreateRequest{Documents: []Document{goodDocument()}, CallbackURL: callback})
+
+		return err
+	}
+	require.NoError(t, send(true, "http://debug.internal/cb"))
+	require.ErrorIs(t, send(false, "http://debug.internal/cb"), ErrInvalidSignatureRequest)
+	for _, bad := range []string{"ftp://debug.internal/cb", "http://u:p@debug.internal/cb", "http://debug.internal/cb#f", "debug.internal/cb"} {
+		require.ErrorIs(t, send(true, bad), ErrInvalidSignatureRequest, bad)
+	}
+}
+
+// muteMaker has the method that tells the key, and fails in it.
+type muteMaker struct{ stubMaker }
+
+func (muteMaker) PublicKeyPEM() ([]byte, error) { return nil, errors.New("no key at hand") }
+
+func TestRegistrationKey_makerFailsToTell(t *testing.T) {
+	for path, call := range registrationCalls() {
+		var bodies []string
+		h := func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ Pubkey []byte }
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&in))
+			bodies = append(bodies, string(in.Pubkey))
+			_, _ = w.Write([]byte(`{"status":"New"}`))
+		}
+		c := newSignedClient(t, muteMaker{}, h)
+		require.NoError(t, call(c, []byte("PEM")), path)
+		assert.Equal(t, []string{"PEM"}, bodies, path)
+		require.ErrorContains(t, call(c, nil), "no key at hand", path)
+		assert.Len(t, bodies, 1, path)
 	}
 }
 

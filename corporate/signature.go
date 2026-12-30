@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // SignatureRequestTTL is how long a monoKEP request stays valid on
@@ -75,7 +77,8 @@ const (
 // only in [Client.SignatureStatus] responses.
 //
 // On a request the spec requires Name, Hash and Type; Link is optional.
-// Hash is the document hash, 64 HEX digits, computed with
+// Hash is the document hash in HEX, 64 digits for both algorithms of the spec
+// (for another HashType the SDK only checks that it is HEX), computed with
 // the algorithm named by [Document.HashType]. Set HashType to
 // [HashDstu256] and hash the document with DSTU 7564 (Kupyna-256). The
 // spec lets HashType be left out, but the bank then takes [HashGost], which
@@ -94,7 +97,9 @@ type Document struct {
 }
 
 // Signer is a single party that signed the document via monoKEP.
-// TIN is the РНОКПП (a personal taxpayer ID); EDRPOU/Company/Post
+// TIN is the РНОКПП (a personal taxpayer ID). The spec gives it as text;
+// [Client.SignatureStatus] also takes a JSON number, which cannot have leading
+// zeros: a TIN with fewer than 10 digits has lost them. EDRPOU/Company/Post
 // are populated when the signer signed on behalf of a legal entity.
 type Signer struct {
 	Name       string `json:"name"`
@@ -107,25 +112,60 @@ type Signer struct {
 	Post       string `json:"post,omitempty"`
 }
 
-// UnmarshalJSON decodes Signer. The spec gives tin as text; a JSON number is
-// accepted too and kept as written.
-func (s *Signer) UnmarshalJSON(data []byte) error {
-	// encoding/json puts the name of the type into its errors, so the local
-	// type takes the public one.
-	type fields Signer
-	type Signer struct {
-		*fields
-		// Shallower than fields.TIN, so encoding/json fills this one.
-		TIN textOrNumber `json:"tin"`
-	}
-	r := Signer{(*fields)(s), textOrNumber(s.TIN)}
-	if err := json.Unmarshal(data, &r); err != nil {
-		return err
-	}
-	s.TIN = string(r.TIN)
-
-	return nil
+// signatureStatusWire is the JSON of a [SignatureStatusResponse]. It and the
+// types below stand in for the public ones, because an UnmarshalJSON of
+// Signer would be promoted into structs that embed it.
+type signatureStatusWire struct {
+	RequestID string         `json:"requestId"`
+	Documents []documentWire `json:"documents"`
 }
+
+func (w signatureStatusWire) response() SignatureStatusResponse {
+	out := SignatureStatusResponse{RequestID: w.RequestID}
+	for _, d := range w.Documents {
+		out.Documents = append(out.Documents, d.document())
+	}
+
+	return out
+}
+
+func (w signatureStatusWire) LogValue() slog.Value { return w.response().LogValue() }
+
+func (w signatureStatusWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
+
+type documentWire struct {
+	Document
+	// Shallower than Document.Signers, so encoding/json fills this one.
+	Signers []signerWire `json:"signers"`
+}
+
+func (w documentWire) document() Document {
+	for _, s := range w.Signers {
+		w.Document.Signers = append(w.Document.Signers, s.signer())
+	}
+
+	return w.Document
+}
+
+func (w documentWire) LogValue() slog.Value { return w.document().LogValue() }
+
+func (w documentWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
+
+type signerWire struct {
+	Signer
+	// Shallower than Signer.TIN, so encoding/json fills this one.
+	TIN textOrNumber `json:"tin"`
+}
+
+func (w signerWire) signer() Signer {
+	w.Signer.TIN = string(w.TIN)
+
+	return w.Signer
+}
+
+func (w signerWire) LogValue() slog.Value { return w.signer().LogValue() }
+
+func (w signerWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
 
 // SignatureCreateRequest is the body of POST
 // /personal/signature/create. Documents must contain 1..10 elements.
@@ -201,9 +241,12 @@ func (r SignatureStatusResponse) every(ok func(DocumentStatus) bool) bool {
 //
 // Nothing is sent, and the error matches [ErrInvalidSignatureRequest], when
 // there are not 1 to 10 documents, when one has no Name, Type or HashType or
-// a Hash that is not 64 hex digits, or when CallbackURL, if set, is not
+// a Hash that is not hex digits (64 of them for [HashDstu256] and
+// [HashGost]), or when CallbackURL, if set, is not
 // an https URL (http on localhost or a loopback IP) without userinfo, a
-// fragment, whitespace or characters outside ASCII. RedirectURL and Link are
+// fragment, whitespace or characters outside ASCII. The spec does not require
+// https; [Client.AllowInsecureCallback] lets http through, for tests and
+// debugging. RedirectURL and Link are
 // sent as given. A nil request is [ErrNilRequest].
 //
 // The request is sent once, also with monobank.WithUnsafeRetries: the spec
@@ -217,7 +260,7 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if err := checkSignatureRequest(in); err != nil {
+	if err := checkSignatureRequest(in, c.allowInsecureCallback); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
@@ -254,7 +297,8 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 // A requestID that is empty, blank, or has spaces at its ends or a control
 // character returns [ErrEmptyID] before the request. An answer without
 // requestId or the status of a document, which the spec requires, is an error
-// wrapping monobank.ErrEmptyResponse.
+// wrapping monobank.ErrEmptyResponse; the response beside it holds what could
+// be read.
 func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*SignatureStatusResponse, error) {
 	if err := checkRequestID(requestID); err != nil {
 		return nil, err
@@ -267,16 +311,17 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SignatureStatusResponse
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	var wire signatureStatusWire
+	if err := c.do(req, c.authMaker.New(""), &wire, http.StatusOK); err != nil {
 		return nil, err
 	}
+	out := wire.response()
 	if err := requireField("requestId", out.RequestID); err != nil {
-		return nil, err
+		return &out, err
 	}
 	for i := range out.Documents {
 		if err := requireField(fmt.Sprintf("documents[%d].status", i), string(out.Documents[i].Status)); err != nil {
-			return nil, err
+			return &out, err
 		}
 	}
 	return &out, nil

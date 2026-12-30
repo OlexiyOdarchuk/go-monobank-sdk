@@ -31,7 +31,9 @@ import (
 // requestID is required: empty, blank, or with spaces at its ends or a control
 // character, it returns [ErrEmptyID] and nothing is sent. An answer
 // without permissions, which the spec requires, is an error wrapping
-// monobank.ErrEmptyResponse.
+// monobank.ErrEmptyResponse; the [bank.ClientInfo] beside it holds what could
+// be read. For permission "c" (Checkbox) the spec says that the answer has
+// a format of its own and does not describe it, so it may end in that error.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
 	var out bank.ClientInfo
@@ -39,7 +41,7 @@ func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.Client
 		return nil, err
 	}
 	if err := requireField("permissions", out.Permissions); err != nil {
-		return nil, err
+		return &out, err
 	}
 
 	return &out, nil

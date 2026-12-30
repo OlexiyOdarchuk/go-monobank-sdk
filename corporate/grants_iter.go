@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 )
 
 // ErrGrantCursorRepeated ends [Client.GrantsIter] when the bank returns a
@@ -29,8 +30,10 @@ const maxGrantsLimit = 100
 //		process(g)
 //	}
 //
-// An error is the last element: the grants before it are valid, and the rest
-// was not read. A cursor that the bank returns a second time is
+// An error is the last element, and the grants before it are valid. One that
+// matches only [ErrGrantsUnreadable] comes after the last page and names the
+// rows that were left out. Any other ends the walk early, so the rest was not
+// read; it holds the rows left out before it too. A cursor that the bank returns a second time is
 // [ErrGrantCursorRepeated]. Each range over the sequence starts from the
 // first page.
 //
@@ -42,17 +45,27 @@ const maxGrantsLimit = 100
 // client are counted too, though Grants itself never waits; another client or
 // process with the same key is not. Ten pages hold 1000 grants, so a shorter
 // list needs no wait.
-//
-// GrantsIter is not in the [API] interface.
 func (c *Client) GrantsIter(ctx context.Context) iter.Seq2[GrantInfo, error] {
 	return func(yield func(GrantInfo, error) bool) {
-		cursor, used := "", map[string]bool{}
-		for {
+		var (
+			cursor     string
+			used       = map[string]bool{}
+			unreadable error // what was skipped on the pages so far
+		)
+		end := func(err error) {
+			if err = errors.Join(unreadable, err); err != nil {
+				_ = yield(GrantInfo{}, err)
+			}
+		}
+		for n := 1; ; n++ {
 			page, err := c.grantsPage(ctx, maxGrantsLimit, cursor, c.grantsPace.wait)
 			if err != nil {
-				_ = yield(GrantInfo{}, err)
+				if !errors.Is(err, ErrGrantsUnreadable) {
+					end(err)
 
-				return
+					return
+				}
+				unreadable = errors.Join(unreadable, fmt.Errorf("page %d: %w", n, err))
 			}
 			for i := range page.Grants {
 				if !yield(page.Grants[i], nil) {
@@ -60,11 +73,13 @@ func (c *Client) GrantsIter(ctx context.Context) iter.Seq2[GrantInfo, error] {
 				}
 			}
 			if page.NextCursor == nil {
+				end(nil)
+
 				return
 			}
 			cursor = *page.NextCursor
 			if used[cursor] {
-				_ = yield(GrantInfo{}, ErrGrantCursorRepeated)
+				end(ErrGrantCursorRepeated)
 
 				return
 			}
@@ -86,13 +101,11 @@ type grantsPace struct {
 	sent []time.Time // at most grantsPerMinute, oldest first
 }
 
-// note records a request without waiting.
-func (p *grantsPace) note(context.Context) error {
+// note records a request made at now without waiting.
+func (p *grantsPace) note(now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.add(time.Now())
-
-	return nil
+	p.add(now)
 }
 
 func (p *grantsPace) add(now time.Time) {
@@ -108,7 +121,7 @@ func (p *grantsPace) wait(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		pause := p.take()
+		pause := p.take(time.Now())
 		if pause <= 0 {
 			return nil
 		}
@@ -127,11 +140,11 @@ func (p *grantsPace) wait(ctx context.Context) error {
 	}
 }
 
-// take records a request and returns 0, or returns how long to wait.
-func (p *grantsPace) take() time.Duration {
+// take records a request made at now and returns 0, or returns how long to
+// wait.
+func (p *grantsPace) take(now time.Time) time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := time.Now()
 	if len(p.sent) == grantsPerMinute {
 		if pause := grantsWindow - now.Sub(p.sent[0]); pause > 0 {
 			return pause
@@ -151,7 +164,9 @@ type pacedAuth struct {
 
 func (a pacedAuth) SetAuth(r *http.Request) error {
 	if err := a.pace(r.Context()); err != nil {
-		return fmt.Errorf("the limit of %d requests for grants a minute: %w", grantsPerMinute, err)
+		// Final, as for the client's own limiter: before a retry the error
+		// keeps the bank's last answer.
+		return &retry.Final{Err: fmt.Errorf("corporate: the limit of %d requests for grants a minute: %w", grantsPerMinute, err)}
 	}
 
 	return a.Authorizer.SetAuth(r)

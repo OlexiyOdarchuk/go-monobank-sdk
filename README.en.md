@@ -419,6 +419,7 @@ Every HTTP request counts, the SDK's automatic retries included. To read all pag
 `for grant, err := range cli.GrantsIter(ctx)`, which waits as needed to keep to the limit.
 A grant whose `ExpiresAt` is not `nil` but `IsZero()` has a date that could not be read;
 `ExpiresAtText` holds its text.
+`ErrGrantsUnreadable` says that a row was left out; the other grants are read.
 Save the full `RequestID` during authorization. The mask in the list cannot be
 used with `RevokeGrant`.
 

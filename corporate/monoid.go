@@ -2,7 +2,6 @@ package corporate
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -41,6 +40,9 @@ const (
 
 // MonoIDInfo is the separate client-info response for permission d.
 // JSON contains the original personal data. Do not log its encoding.
+//
+// The spec gives inn as text. [Client.MonoID] also takes a JSON number, which
+// cannot have leading zeros: an INN with fewer than 10 digits has lost them.
 type MonoIDInfo struct {
 	ClientID              string             `json:"clientId,omitempty"` // Only for service keys with payment permission g.
 	FirstName             string             `json:"fName"`
@@ -58,25 +60,24 @@ type MonoIDInfo struct {
 	Email                 string             `json:"email"`
 }
 
-// UnmarshalJSON decodes MonoIDInfo. The spec gives inn as text; a JSON
-// number is accepted too and kept as written.
-func (v *MonoIDInfo) UnmarshalJSON(data []byte) error {
-	// encoding/json puts the name of the type into its errors, so the local
-	// type takes the public one.
-	type fields MonoIDInfo
-	type MonoIDInfo struct {
-		*fields
-		// Shallower than fields.INN, so encoding/json fills this one.
-		INN textOrNumber `json:"inn"`
-	}
-	r := MonoIDInfo{(*fields)(v), textOrNumber(v.INN)}
-	if err := json.Unmarshal(data, &r); err != nil {
-		return err
-	}
-	v.INN = string(r.INN)
-
-	return nil
+// monoIDWire is the JSON of a [MonoIDInfo]. A type of its own, because an
+// UnmarshalJSON of the public one would be promoted into structs that embed
+// it.
+type monoIDWire struct {
+	MonoIDInfo
+	// Shallower than MonoIDInfo.INN, so encoding/json fills this one.
+	INN textOrNumber `json:"inn"`
 }
+
+func (w monoIDWire) info() MonoIDInfo {
+	w.MonoIDInfo.INN = string(w.INN)
+
+	return w.MonoIDInfo
+}
+
+func (w monoIDWire) LogValue() slog.Value { return w.info().LogValue() }
+
+func (w monoIDWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
 
 // empty reports whether every monoID field is blank. ClientID does not count.
 func (v MonoIDInfo) empty() bool {
@@ -104,10 +105,11 @@ func (v MonoIDInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, v.Lo
 //
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) MonoID(ctx context.Context, requestID string) (*MonoIDInfo, error) {
-	var out MonoIDInfo
-	if err := c.clientInfo(ctx, requestID, &out); err != nil {
+	var wire monoIDWire
+	if err := c.clientInfo(ctx, requestID, &wire); err != nil {
 		return nil, err
 	}
+	out := wire.info()
 	if out.empty() {
 		return nil, ErrNoMonoIDData
 	}

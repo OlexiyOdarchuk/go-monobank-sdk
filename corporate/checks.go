@@ -38,6 +38,17 @@ func checkAddress(raw string, invalid, insecure error) error {
 	return webhookurl.Check(raw, invalid, insecure)
 }
 
+// checkCallback is checkAddress with the opt-out of
+// [Client.AllowInsecureCallback], which lifts only insecure.
+func checkCallback(raw string, allowInsecure bool, invalid, insecure error) error {
+	err := checkAddress(raw, invalid, insecure)
+	if allowInsecure && errors.Is(err, insecure) {
+		return nil
+	}
+
+	return err
+}
+
 // maxStatementPeriod is the longest period of one statement call: "31 доба +
 // 1 година (2682000 секунд)".
 const maxStatementPeriod = 2_682_000
@@ -72,11 +83,11 @@ const (
 	// maxSignatureDocuments is maxItems of documents in KepSignRequest.
 	maxSignatureDocuments = 10
 	// documentHashLen is the length in hex of a hash of 32 bytes, the size
-	// of both algorithms.
+	// of both algorithms of the spec.
 	documentHashLen = 64
 )
 
-func checkSignatureRequest(in *SignatureCreateRequest) error {
+func checkSignatureRequest(in *SignatureCreateRequest, allowInsecure bool) error {
 	if n := len(in.Documents); n == 0 || n > maxSignatureDocuments {
 		return fmt.Errorf("%w: documents must have 1 to %d elements, not %d", ErrInvalidSignatureRequest, maxSignatureDocuments, n)
 	}
@@ -86,7 +97,7 @@ func checkSignatureRequest(in *SignatureCreateRequest) error {
 		}
 	}
 
-	return checkAddress(in.CallbackURL,
+	return checkCallback(in.CallbackURL, allowInsecure,
 		fmt.Errorf("%w: callbackUrl", ErrInvalidSignatureRequest),
 		fmt.Errorf("%w: callbackUrl must be https for non-loopback hosts", ErrInvalidSignatureRequest))
 }
@@ -98,12 +109,14 @@ func documentProblem(d *Document) string {
 	switch {
 	case strings.TrimSpace(d.Name) == "":
 		return "name is empty"
-	case len(d.Hash) != documentHashLen || strings.Trim(d.Hash, "0123456789abcdefABCDEF") != "":
-		return fmt.Sprintf("hash must be %d hex digits", documentHashLen)
 	case strings.TrimSpace(d.Type) == "":
 		return "type is empty"
 	case strings.TrimSpace(string(d.HashType)) == "":
 		return "hashType is empty, which the bank reads as the outdated Gost; set HashDstu256"
+	case (d.HashType == HashDstu256 || d.HashType == HashGost) && len(d.Hash) != documentHashLen:
+		return fmt.Sprintf("hash must be %d hex digits", documentHashLen)
+	case d.Hash == "" || strings.Trim(d.Hash, "0123456789abcdefABCDEF") != "":
+		return "hash must be hex digits"
 	}
 
 	return ""

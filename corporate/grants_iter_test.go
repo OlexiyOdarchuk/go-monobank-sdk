@@ -2,9 +2,11 @@ package corporate
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -72,7 +74,7 @@ func TestGrantsIter(t *testing.T) {
 		}
 		assert.Equal(t, []string{"1", "2", "3"}, names)
 	}
-	assert.Len(t, b.at, 6)
+	assert.Equal(t, []string{"100", "100", "100", "100", "100", "100"}, b.limits)
 }
 
 func TestGrantsIter_repeatedCursor(t *testing.T) {
@@ -202,4 +204,71 @@ func TestGrantsIter_context(t *testing.T) {
 		assert.Equal(t, start, time.Now())
 		assert.Len(t, b.at, 10)
 	})
+}
+
+// An unreadable row costs neither the other grants nor the next pages, and
+// the error is the last element.
+func TestGrantsIter_unreadableRows(t *testing.T) {
+	pages := map[string]string{
+		"":  `{"grants":[{"name":"1"},null,{"name":"2"}],"nextCursor":"a"}`,
+		"a": `{"grants":[{"name":"3"}],"nextCursor":"b"}`,
+		"b": `{"grants":[7,{"name":"4"}]}`,
+	}
+	b := &grantsBank{answer: func(_ int, cursor string) (int, string) { return 200, pages[cursor] }}
+	names, err := collect(b.client(t), context.Background())
+	assert.Equal(t, []string{"1", "2", "3", "4"}, names)
+	require.ErrorIs(t, err, ErrGrantsUnreadable)
+	assert.ErrorContains(t, err, "page 1")
+	assert.ErrorContains(t, err, "page 3")
+
+	// The error that ends the walk does not hide it.
+	pages["a"] = `{}`
+	names, err = collect(b.client(t), context.Background())
+	assert.Equal(t, []string{"1", "2"}, names)
+	require.ErrorIs(t, err, ErrGrantsUnreadable)
+	require.ErrorIs(t, err, monobank.ErrEmptyResponse)
+
+	pages["a"] = `{"grants":[{"name":"3"}],"nextCursor":1}`
+	names, err = collect(b.client(t), context.Background())
+	assert.Equal(t, []string{"1", "2", "3"}, names)
+	require.ErrorContains(t, err, "nextCursor")
+}
+
+// A wait refused before a retry ends the call with the bank's last answer.
+func TestGrantsIter_refusedWaitKeepsTheAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &grantsBank{answer: func(n int, _ string) (int, string) {
+			if n == 10 {
+				return 502, `{"errorDescription":"try later"}`
+			}
+			return endless(n, "")
+		}}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		names, err := collect(b.client(t, monobank.WithRetry(3, time.Millisecond, time.Millisecond)), ctx)
+		assert.Len(t, names, 9)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		var apiErr *monobank.APIError
+		require.True(t, errors.As(err, &apiErr), "%v", err)
+		assert.Equal(t, 502, apiErr.StatusCode)
+		assert.Len(t, b.at, 10)
+	})
+}
+
+// For -race: calls on one client share the record of requests.
+func TestGrants_concurrent(t *testing.T) {
+	c := answering(t, `{"grants":[]}`)
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			_, err := c.Grants(context.Background(), 1, "")
+			assert.NoError(t, err)
+		})
+		wg.Go(func() {
+			_, err := collect(c, context.Background())
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	assert.Len(t, c.grantsPace.sent, 10)
 }

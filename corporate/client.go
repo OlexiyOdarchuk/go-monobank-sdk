@@ -1,8 +1,8 @@
 // Package corporate is the client for monobank's Corporate Open API,
 // including monoKEP (digital document signatures). Every request is
-// ECDSA-signed with X-Time and X-Sign. The SDK also sends X-Key-Id on
-// every call, including the registration endpoints, where the spec
-// says it is not needed: there is no approved key id yet, and the bank
+// ECDSA-signed with X-Time and X-Sign, and carries X-Key-Id. Only the
+// registration calls go without X-Key-Id, as the spec says: there is no
+// approved key id yet, and the bank
 // checks X-Sign with the public key from the request body. Calls about
 // an approved client also carry its request-id in X-Request-Id; the
 // initial /personal/auth/request carries the requested permissions in
@@ -16,9 +16,9 @@
 //     cabinet at https://api.monobank.ua/, then wait for manual
 //     approval.
 //  2. [Client.RegistrationStatus] — poll periodically until
-//     [RegistrationState.IsTerminal], checking Status, not KeyID: the
-//     spec returns keyId with every state, and it works as X-Key-Id
-//     only after [RegistrationApproved].
+//     [RegistrationState.IsTerminal], checking Status, not KeyID: only
+//     after [RegistrationApproved] is KeyID sure to be there and does it
+//     work as X-Key-Id.
 //  3. [Client.Auth] — request access to a specific client's data,
 //     limited by permissions ([auth.PermSt], [auth.PermPI],
 //     [auth.PermFOP]). Show the returned AcceptURL to the client.
@@ -123,8 +123,8 @@ var errEmptyAccountID = fmt.Errorf("%w: accountID", ErrEmptyID)
 type Client struct {
 	c         monobank.Client
 	authMaker auth.CorpAuthMakerAPI
-	// allowInsecureCallback bypasses the https check for X-Callback
-	// in [Client.Auth]. Default false.
+	// allowInsecureCallback bypasses the https check for X-Callback and
+	// the monoKEP callbackUrl. Default false.
 	allowInsecureCallback bool
 
 	// grantsPace counts the requests of Grants and GrantsIter, which share

@@ -115,7 +115,7 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 		}
 
 		// What some answer requires.
-		return `{"tokenRequestId":"rq-1","acceptUrl":"https://a","id":"k","status":"New","keyId":"k","requestId":"s","deeplink":"https://d"}`
+		return `{"tokenRequestId":"rq-1","acceptUrl":"https://a","id":"k","grants":[],"status":"New","keyId":"k","requestId":"s","deeplink":"https://d"}`
 	})
 	c := newSignedClient(t, m.maker, h)
 	ctx := context.Background()

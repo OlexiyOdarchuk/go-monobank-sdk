@@ -11,7 +11,8 @@
 
 - `corporate.Client.GrantsIter` читає всі чинні доступи й тримається 10 запитів на хвилину
   разом із повторами; повторений банком курсор завершує його помилкою
-  `ErrGrantCursorRepeated`. В інтерфейс `corporate.API` метод не додано (#596).
+  `ErrGrantCursorRepeated`. Власним реалізаціям інтерфейсу `corporate.API` і мокам треба
+  додати метод `GrantsIter` (#596).
 - `corporate.SignatureStatusResponse.IsSigned` та `IsFinished`; `corporate.KeyReasonOf` з типом
   `KeyReason` називає причину 403 (`KeyReasonUnknown`, `KeyReasonNotActive`,
   `KeyReasonInvalidSign`) (#596).
@@ -108,7 +109,10 @@
   `GrantedAt` нульовий, якщо банк не надіслав дати або її не вдалося прочитати;
   `expiresAt`, що не є RFC 3339, не ламає сторінки: `ExpiresAt` вказує на нульовий час
   (доступ читається як завершений, а не безстроковий), текст банку лежить у новому полі
-  `ExpiresAtText` (#596).
+  `ExpiresAtText` (#596). У решті полів рядка число читається
+  як текст, а значення іншого типу лишається порожнім. Рядок, що не є об'єктом, зокрема `null`, не потрапляє на сторінку, а разом із нею повертається
+  `ErrGrantsUnreadable`; `GrantsIter` читає далі й повідомляє про це наприкінці. Відповідь без
+  `grants` є помилкою, що обгортає `monobank.ErrEmptyResponse`.
   Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
 
 - `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
@@ -536,9 +540,11 @@
   - `requestID` у `ClientInfo`, `MonoID`, `Transactions`, `TransactionsRange(Iter)`, `CheckAuth`,
     `CheckAuthStatus`, `SignatureStatus` чи `SignatureCancel` порожній, має пробіли на краях або
     керівні символи (`ErrEmptyID`);
-  - у `SignatureCreate` не від 1 до 10 документів, немає назви чи типу, геш не з 64
-    шістнадцяткових цифр, не задано `HashType` (банк узяв би застарілий Gost) або `CallbackURL`
-    не є адресою, придатною для вебхука (`ErrInvalidSignatureRequest`);
+  - у `SignatureCreate` не від 1 до 10 документів, немає назви чи типу, геш не з
+    шістнадцяткових цифр (для `Dstu256` і `Gost` їх має бути 64), не задано `HashType`
+    (банк узяв би застарілий Gost) або `CallbackURL` не є адресою, придатною для вебхука (`ErrInvalidSignatureRequest`). Адресу `http` поза
+    localhost, яку раніше SDK надсилав, тепер пропускає лише `AllowInsecureCallback(true)`,
+    призначений для тестів і налагодження; для `X-Callback` він діє, як і раніше;
   - період `Transactions` не йде від меншого до більшого або довший за 2 682 000 с
     (`bank.ErrInvalidTimeRange`);
   - право не є латинською літерою (`ErrInvalidPermissions`), `SendIDs` не мають вигляду `jar/…`
@@ -548,7 +554,8 @@
 - **Увага: неповна відповідь у `corporate` стала помилкою (#596).** Вона обгортає
   `monobank.ErrEmptyResponse`, коли бракує `id` у `GetSettings`, `permissions` у `ClientInfo`,
   `status` у `RegistrationStatus` і `RegistrationCancel` (а для `Approved` і `keyId`), `requestId`
-  чи статусу документа в `SignatureStatus`. Після `Auth`, `Register` і `SignatureCreate`
+  чи статусу документа в `SignatureStatus`; `ClientInfo` і `SignatureStatus` разом із помилкою
+  повертають те, що вдалося прочитати. Після `Auth`, `Register` і `SignatureCreate`
   помилка каже, що запит міг бути створений; `SignatureCreate` разом із нею повертає відповідь,
   якщо в ній є `requestId`. `CheckAuthStatus` вважає доступ безстроковим лише за `{}`: порожнє
   тіло дає `ErrAccessStatusUnreadable`, а те, що вдалося прочитати, повертається з помилкою.

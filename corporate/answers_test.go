@@ -150,8 +150,9 @@ func TestGrantExpiry(t *testing.T) {
 		assert.Equal(t, "2026-11-01T09:00:00Z", out.Grants[1].ExpiresAtText)
 	}
 	for _, body := range []string{`{"expiresAt":null}`, `{}`} {
-		var g GrantInfo
-		require.NoError(t, json.Unmarshal([]byte(body), &g))
+		out, err := answering(t, `{"grants":[`+body+`]}`).Grants(context.Background(), 0, "")
+		require.NoError(t, err)
+		g := out.Grants[0]
 		assert.Nil(t, g.ExpiresAt, body)
 		assert.Empty(t, g.ExpiresAtText, body)
 	}
@@ -170,13 +171,78 @@ func TestNumbersWhereTheSpecHasText(t *testing.T) {
 		assert.Equal(t, Signer{Name: "Шевченко", TIN: want}, out.Documents[0].Signers[0])
 	}
 	for _, value := range []string{`{}`, `[1234567890]`, `true`} {
-		var s Signer
-		err := json.Unmarshal([]byte(`{"tin":`+value+`}`), &s)
+		_, err := answering(t, strings.Replace(status, "%", value, 1)).SignatureStatus(context.Background(), "sig-1")
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "1234567890")
-		var m MonoIDInfo
-		require.Error(t, json.Unmarshal([]byte(`{"inn":`+value+`}`), &m))
+		_, err = answering(t, `{"fName":"x","inn":`+value+`}`).MonoID(context.Background(), "rq-1")
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "1234567890")
 	}
+}
+
+// Everything else of the answers is still read.
+func TestWireTypesReadEveryField(t *testing.T) {
+	const identity = `{"clientId":"1","fName":"2","lName":"3","mName":"4","birthDay":"5","gender":"6","inn":"7","documentType":"8",
+		"passportNumber":"9","passportSeries":"10","addressOfBirth":"11","addressOfRegistration":"12","phoneNumber":"13","email":"14"}`
+	info, err := answering(t, identity).MonoID(context.Background(), "rq-1")
+	require.NoError(t, err)
+	got, err := json.Marshal(info)
+	require.NoError(t, err)
+	assert.JSONEq(t, identity, string(got))
+
+	const status = `{"requestId":"sig-1","documents":[{"name":"1","hash":"2","hashType":"3","type":"4","link":"5","status":"6",
+		"signers":[{"name":"7","tin":"8","certSerial":"9","signature":"10","date":"11","edrpou":"12","company":"13","post":"14"}]},
+		{"name":"15","hash":"16","status":"17"}]}`
+	out, err := answering(t, status).SignatureStatus(context.Background(), "sig-1")
+	require.NoError(t, err)
+	got, err = json.Marshal(out)
+	require.NoError(t, err)
+	assert.JSONEq(t, status, string(got))
+}
+
+// A method of a public type would be promoted into a struct that embeds it
+// and drop the struct's other fields.
+func TestTypes_embedded(t *testing.T) {
+	const body = `{"fName":"F","post":"P","requestIdMask":"M","extra":"e"}`
+	var identity struct {
+		MonoIDInfo
+		Extra string `json:"extra"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &identity))
+	assert.Equal(t, []string{"F", "e"}, []string{identity.FirstName, identity.Extra})
+	var signer struct {
+		Signer
+		Extra string `json:"extra"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &signer))
+	assert.Equal(t, []string{"P", "e"}, []string{signer.Post, signer.Extra})
+	var grant struct {
+		GrantInfo
+		Extra string `json:"extra"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &grant))
+	assert.Equal(t, []string{"M", "e"}, []string{grant.RequestIDMask, grant.Extra})
+}
+
+func TestSignatureStatusKeepsWhatCanBeRead(t *testing.T) {
+	out, err := answering(t, `{"requestId":"sig-1","documents":[{"name":"a","status":"signed"},{"name":"b"}]}`).
+		SignatureStatus(context.Background(), "sig-1")
+	require.ErrorIs(t, err, monobank.ErrEmptyResponse)
+	require.NotNil(t, out)
+	assert.Equal(t, []Document{{Name: "a", Status: DocSigned}, {Name: "b"}}, out.Documents)
+	assert.False(t, out.IsFinished())
+}
+
+func TestClientInfoKeepsWhatCanBeRead(t *testing.T) {
+	out, err := answering(t, `{"name":"Test"}`).ClientInfo(context.Background(), "rq-1")
+	require.ErrorIs(t, err, monobank.ErrEmptyResponse)
+	require.NotNil(t, out)
+	assert.Equal(t, "Test", out.Name)
+}
+
+func TestRegistrationCancelWithoutStatus(t *testing.T) {
+	_, err := answering(t, `{}`).RegistrationCancel(context.Background(), []byte("PEM"))
+	require.EqualError(t, err, "corporate: the application may have been canceled: corporate: the response has no status")
 }
 
 func TestMonoIDWithBlankFieldsHasNoData(t *testing.T) {

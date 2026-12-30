@@ -145,6 +145,13 @@ the rest of the page is kept; `CheckAuthStatus` returns `ErrAccessStatusUnreadab
 could be read, and takes only a JSON object for an answer. A missing `expiresAt` is nil, like
 null (agreed with monobank-rs).
 
+A page of grants is read row by row. A number in a text field is kept as text
+and a value of another type is left empty; a row that is
+not an object, null included, is left out and reported by `ErrGrantsUnreadable` beside the rest
+of the page, and `GrantsIter` goes on and reports it last. The lenient decoding of `GrantInfo`,
+`MonoIDInfo` and `Signer` is in unexported types: a public `UnmarshalJSON` would be promoted
+into a struct that embeds the type and drop the struct's other fields.
+
 `corporate.Grants` reads one page per call. `GrantsIter` reads them all, ends with an error on
 a cursor it has already used, and keeps to the documented 10 requests a minute: the client
 remembers when its last ten requests for grants were sent, retries and `Grants` included,
@@ -424,7 +431,8 @@ three times in a row is `monobank.ErrEmptyResponse`.
   (`ErrInvalidSignatureRequest`), `Auth` permissions that are not letters and `sendIds` that are
   not `jar/…` (`ErrInvalidPermissions`, `ErrInvalidSendID`), `Rename` a name that is blank or
   over 200 characters (`ErrInvalidCompanyName`). `X-Callback` and the monoKEP `callbackUrl`
-  are checked like a webhook address and must be ASCII. `business.PreparePayment`
+  are checked like a webhook address and must be ASCII. `AllowInsecureCallback`, for tests and
+  debugging, lets http through for both; monobank-rs has no such switch. `business.PreparePayment`
   blank IBANs, receiver code and name, payer id, destination and reference, a currency other
   than `980` and an idempotency key with whitespace at its ends or control characters (the
   spec leaves the rest of the key to the client). The salary registry calls of `business`

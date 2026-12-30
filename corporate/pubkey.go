@@ -38,6 +38,10 @@ func (c *Client) registrationKey(given []byte) ([]byte, error) {
 	}
 	own, err := maker.PublicKeyPEM()
 	if err != nil {
+		if len(given) > 0 {
+			return given, nil // nothing to compare it with
+		}
+
 		return nil, fmt.Errorf("corporate: public key of the auth maker: %w", err)
 	}
 	if len(given) == 0 {

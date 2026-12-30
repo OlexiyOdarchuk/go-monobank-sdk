@@ -268,11 +268,10 @@ type RegistrationStatusRequest struct {
 }
 
 // RegistrationStatusResponse is the response of POST
-// /personal/auth/registration/status. The spec returns keyId with
-// every state (it is the SHA-1 of the public key), so a non-empty
-// KeyID does not mean approval: a poller checks Status. KeyID works as
-// the X-Key-Id of the corporate client only after
-// [RegistrationApproved].
+// /personal/auth/registration/status. A poller checks Status: a
+// non-empty KeyID does not mean approval, and before it KeyID may be
+// empty. KeyID (the SHA-1 of the public key) works as the X-Key-Id of the
+// corporate client only after [RegistrationApproved].
 type RegistrationStatusResponse struct {
 	Status RegistrationState `json:"status"`
 	KeyID  string            `json:"keyId"`

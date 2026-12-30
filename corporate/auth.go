@@ -70,9 +70,11 @@ func (t TokenRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, t.
 
 const urlPathAuth = "/personal/auth/request"
 
-// AllowInsecureCallback toggles the opt-out for the X-Callback
-// scheme guard in [Client.Auth]. Call it once during setup if you
-// really need an http callback (debugging via a recorded proxy).
+// AllowInsecureCallback lets an http callback address on a non-loopback host
+// through: X-Callback of [Client.Auth] and
+// [SignatureCreateRequest.CallbackURL] of [Client.SignatureCreate]. It is for
+// tests and debugging only, for example through a recorded proxy; the other
+// checks of the address stay. Call it once during setup.
 //
 //	cli.AllowInsecureCallback(true)
 //	tok, err := cli.Auth(ctx, "http://debug.internal/cb", auth.PermSt)
@@ -267,12 +269,7 @@ func notLetter(r rune) bool { return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z'
 // like a webhook address. http:// on a non-loopback host is refused unless
 // explicitly allowed.
 func validateCallbackURL(callbackURL string, allowInsecure bool) error {
-	err := checkAddress(callbackURL, ErrInvalidCallback, ErrInsecureCallback)
-	if allowInsecure && errors.Is(err, ErrInsecureCallback) {
-		return nil
-	}
-
-	return err
+	return checkCallback(callbackURL, allowInsecure, ErrInvalidCallback, ErrInsecureCallback)
 }
 
 // CheckAuth checks the status of an access request by requestID. It
