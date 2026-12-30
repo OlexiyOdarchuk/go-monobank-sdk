@@ -26,7 +26,7 @@ webhook                personal webhooks                                     ban
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
 undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
-internal/banktext      escapes and cuts the bank's text for the errors      -
+internal/banktext      escapes and cuts bank text; relay names use its set  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
@@ -62,17 +62,23 @@ options and error type, so `monobank.Option`s (retries, hooks, tracing) do not a
 them. `jar` has a retry option of its own, `jar.WithRetry` (see "Retries and rate limits").
 
 Every request to the bank carries the SDK's `User-Agent`,
-`go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from
-other clients. The value has one source, `internal/useragent`: the shared client sets it in
-`Client.Do`, `installment` and `jar` in each request they build. `monobank.WithUserAgent`
-replaces the whole value and ignores an empty one, and a `User-Agent` already on the request
-wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application's part in
-front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
-or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
-Those two take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to its
-targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
-for a request built without a path to the header.
+`go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from other
+clients. The value has one source, `internal/useragent`: the shared client sets it in `Client.Do`,
+`installment` and `jar` in each request they build. `WithUserAgentPrefix` of the root package,
+`installment` and `jar` puts the application's part in front, `<app> <sdk>/<version>`, the form
+agreed with monobank-rs. The part is trimmed of spaces and tabs and has to be visible ASCII and
+spaces, also agreed with monobank-rs: RFC 9110 makes a product a token and calls other characters
+obsolete. Another part is refused (`ErrInvalidUserAgent`, without the value). In `installment` and
+`jar` `New` returns that error. `monobank.New` returns none, so there the error is kept and
+`Client.Do` returns it first: the call is reported as not sent (see `internal/notsent`).
+`monobank.WithUserAgent` replaces the whole value, which monobank-rs does not offer; it ignores a
+blank one, and one `net/http` would refuse (a line break, an ASCII control character but a tab) is
+kept as an error in the same way. A `User-Agent` already on the request given to `Client.Do` wins.
+`installment` and `jar` take no request from the caller, so there the `Transport` of the caller's
+`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the
+version from the same package, to its targets, which are not the bank.
+`TestEveryRequestHasUserAgent` reads the source and fails for a request built without a path to
+the header.
 
 Clients are configured with functional options. The options of `acquiring` that are not
 about HTTP (`WithMode`, `WithSplitOnTestToken`) are `monobank.Option`s too, because that is
@@ -692,11 +698,19 @@ and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by th
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
-string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`); DEL and the C1
-controls (U+0080 to U+009F) are written as `\u007f`, `\u0080` ... `\u009f` too, so the text is
-unambiguous and on one line. A path with a malformed percent escape gets no protocol answer:
-`net/http` refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset
-over HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
+string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). The
+characters that `internal/banktext.IsHidden` names, which are also the ones the text of a
+bank error escapes (controls including DEL and the C1 controls, U+2028 and U+2029, the
+Default_Ignorable_Code_Point characters such as zero-width characters, bidirectional
+controls, variation selectors and tag characters, and U+FFF9 to U+FFFB), are written as JSON
+escapes too: `\uXXXX`, lowercase hex, four digits, and a character above U+FFFF as a
+lowercase surrogate pair (U+E0001 is `\udb40\udc01`), so the text stays valid JSON,
+unambiguous and on one line. `quoteName` and the bank-error text call the same function, so
+the two cannot drift. The set and the form are agreed with monobank-rs (monobank-rs#362,
+#368). The bank-error text keeps its own form (`\u{200b}`, which is not JSON); only the set
+is shared. A path with a malformed percent escape gets no protocol answer: `net/http`
+refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset over
+HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
 starts no goroutines; one timer callback is described under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
