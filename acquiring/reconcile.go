@@ -147,7 +147,8 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 // waitsPastDeadline reports whether err says that a wait was refused
 // because it would end after ctx's deadline. Two things refuse one:
 //
-//   - the client, for the pause before a retry. Its error is marked, see
+//   - the SDK, for the pause before a retry and in [monobank.Limiter]. Its
+//     error is marked, see
 //     [retrywait.ErrPastDeadline]: any other [context.DeadlineExceeded]
 //     here is of a request or a limiter that timed out by itself;
 //   - *rate.Limiter from golang.org/x/time, see [isLimiterRefusal].

@@ -128,6 +128,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 )
 
 // Base URLs of the three environments the spec publishes. Production
@@ -235,8 +236,8 @@ type Client struct {
 //	defer cli.Close()
 //
 // Without [monobank.WithHTTPClient] the client uses the shared
-// default: [http.DefaultTransport] and a 60-second timeout per
-// attempt.
+// default: the settings of [http.DefaultTransport] with 10 seconds to
+// connect and 60 seconds for an attempt as a whole.
 //
 // Extra options are forwarded to [monobank.New]. The default
 // authorizer is [RequestIDAuth]; replace it via [monobank.WithAuth]
@@ -506,8 +507,9 @@ func (c MTLSConfig) MarshalJSON() ([]byte, error) {
 // DefaultTimeout is the request timeout [NewMTLSHTTPClient] applies
 // when [MTLSConfig.Timeout] is zero. It is deliberately finite: an
 // http.Client with no timeout can hang a worker forever on a stalled
-// TLS handshake, which is exactly how a revoked QWAC tends to fail.
-const DefaultTimeout = 30 * time.Second
+// TLS handshake, which is exactly how a revoked QWAC tends to fail. The
+// connection has a limit of its own, 10 s.
+const DefaultTimeout = transport.Timeout
 
 // NewMTLSHTTPClient builds the *http.Client this API requires: one
 // that presents the QWAC client certificate during the TLS
@@ -546,11 +548,11 @@ func NewMTLSHTTPClient(cfg MTLSConfig) (*http.Client, error) {
 
 	// Clone the standard transport so the connection pooling, proxy
 	// and HTTP/2 settings match what the rest of the SDK gets.
-	transport, ok := http.DefaultTransport.(*http.Transport)
+	def, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, errors.New("openbanking: http.DefaultTransport is not *http.Transport")
 	}
-	tr := transport.Clone()
+	tr := transport.Limit(def.Clone())
 	tr.TLSClientConfig = tlsCfg
 
 	timeout := cfg.Timeout

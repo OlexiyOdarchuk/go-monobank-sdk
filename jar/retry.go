@@ -36,7 +36,7 @@ import (
 // timeout, and also one that will not pass by itself, such as a certificate
 // that is not trusted.
 //
-// Each attempt has its own timeout (that of [WithHTTPClient], 15 s by
+// Each attempt has its own timeout (that of [WithHTTPClient], 60 s by
 // default), so bound the whole call with a context deadline. Without one,
 // a Retry-After of 30 s on every answer means 3 requests and 60 s of
 // pauses.

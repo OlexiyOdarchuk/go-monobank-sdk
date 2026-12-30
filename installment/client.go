@@ -26,6 +26,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
@@ -395,8 +396,8 @@ func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastRe
 // are sent once, whatever this option says.
 //
 // Each attempt has its own timeout (that of the client of [WithHTTPClient],
-// 30 s by default), so bound the whole call with a context deadline. Without
-// one it takes at most attempts * timeout + (attempts-1) * maxDelay: 150 s
+// 60 s by default), so bound the whole call with a context deadline. Without
+// one it takes at most attempts * timeout + (attempts-1) * maxDelay: 240 s
 // with the defaults.
 //
 // A pause that would last until the context's deadline or longer is not
@@ -487,7 +488,7 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 		return nil, ErrEmptySecret
 	}
 	c := &Client{
-		h:         &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
+		h:         &http.Client{Transport: transport.Default, Timeout: transport.Timeout, CheckRedirect: noRedirect},
 		baseURL:   BaseURLProduction,
 		storeID:   storeID,
 		secret:    &secret,

@@ -12,17 +12,11 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
 const defaultBaseURL = "https://api.monobank.ua"
-
-// defaultTimeout bounds one attempt of the built-in *http.Client: the
-// connection, the request, and reading the whole response. Without it a
-// stuck connection hangs a call that has no deadline in its context.
-// Dialing and the TLS handshake have their own, shorter bounds in
-// [http.DefaultTransport].
-const defaultTimeout = 60 * time.Second
 
 // Option configures [Client]. Pass it to [New] (and likewise to
 // sub-package factories — [personal.New], [bank.New] etc., which
@@ -32,8 +26,8 @@ type Option func(*Client)
 
 // WithHTTPClient sets a custom *http.Client (handy for timeouts,
 // custom transports, proxies). nil or omission falls back to the
-// built-in client: [http.DefaultTransport] with a 60-second timeout per
-// attempt. The timeout of httpClient is used as it is, so
+// built-in client: the settings of [http.DefaultTransport] with 10 seconds
+// to connect and 60 seconds for an attempt as a whole. The timeout of httpClient is used as it is, so
 // &http.Client{} means no timeout; to change only the timeout, pass
 // &http.Client{Timeout: d}.
 //
@@ -130,7 +124,7 @@ func WithRoundTripper(rt http.RoundTripper) Option {
 
 			return
 		}
-		c.http = &http.Client{Transport: rt, CheckRedirect: noRedirect, Timeout: defaultTimeout}
+		c.http = &http.Client{Transport: rt, CheckRedirect: noRedirect, Timeout: transport.Timeout}
 	}
 }
 
@@ -579,7 +573,7 @@ func publicAuth() *auth.Authorizer {
 func New(opts ...Option) Client {
 	base, _ := url.Parse(defaultBaseURL)
 	c := Client{
-		http:    &http.Client{CheckRedirect: noRedirect, Timeout: defaultTimeout},
+		http:    &http.Client{Transport: transport.Default, CheckRedirect: noRedirect, Timeout: transport.Timeout},
 		auth:    publicAuth(),
 		baseURL: base,
 		retry:   retry.Default,

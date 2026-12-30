@@ -78,7 +78,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
@@ -87,6 +86,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -500,7 +500,7 @@ type Client struct {
 // [WithUserAgentPrefix] was given a value that cannot be sent.
 func New(opts ...Option) (*Client, error) {
 	c := &Client{
-		h:         &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect},
+		h:         &http.Client{Transport: transport.Default, Timeout: transport.Timeout, CheckRedirect: noRedirect},
 		apiBase:   defaultAPIBaseURL,
 		sendBase:  defaultSendBaseURL,
 		retry:     retry.Default,

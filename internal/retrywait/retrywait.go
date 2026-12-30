@@ -1,9 +1,9 @@
-// Package retrywait marks the error of a call whose next attempt the root
-// client refused to wait for, because the pause would last until the
-// deadline of the call's context or longer.
+// Package retrywait marks the error of a wait that the SDK refused, because
+// it would last until the deadline of the call's context or longer: the
+// pause before the next attempt, or the queue of a rate limiter.
 //
 // Such an error is a [context.DeadlineExceeded] that comes while the
-// context is still live. A caller's rate limiter or HTTP client can fail
+// context is still live. A caller's own rate limiter or HTTP client can fail
 // with a DeadlineExceeded of its own at the same moment, and that one says
 // nothing about the context; acquiring's polling has to tell them apart.
 package retrywait
