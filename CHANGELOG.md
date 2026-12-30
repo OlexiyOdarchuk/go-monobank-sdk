@@ -21,8 +21,25 @@
     `false`.
 
 - `openbanking.AcceptedError` і `openbanking.ErrUnreadablePageLink` (#589), див. «Changed».
-  `openbanking.Amount`, `AccountReference`, `Party` і `AccountReportLinks` отримали
-  `UnmarshalJSON`.
+
+- `installment.WithRetry` змінює або вимикає (`WithRetry(1, 0, 0)`) повтори викликів, що
+  читають; `installment.APIError` має поля `RetryAfter` (пауза, про яку просить банк) і
+  `Route` (шлях виклику). Якщо ви створюєте `APIError` без назв полів, додайте назви (#583).
+
+- `installment.OrderStateInfo.IsWaitingForStoreConfirm` — чи замовлення у стані
+  `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`; `installment.ErrInvalidBaseURL` і
+  `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
+
+- `corporate.SignatureCallbackHandler` (`NewSignatureCallbackHandler`,
+  `SignatureCallbackOptions`) приймає сповіщення monoКЕП, які банк надсилає на `callbackUrl`,
+  на окремому маршруті й передає в `OnRequestID` лише неперевірений `requestId` (#321).
+  Специфікація (v261113) не згадує підпису; співробітники monobank написали в чаті
+  розробників 2026-12-14, що сповіщення не має `X-Key-Id` і `X-Sign`. Стан власних запитів
+  читайте через `SignatureStatus`; сповіщення може й не надійти, тож опитуйте стан і без
+  нього. `EventTimeout` (0 означає 30 с) обмежує `OnRequestID`, `BodyTimeout` (0 означає
+  10 с, після нього 408) читання тіла, `MaxBodyBytes`
+  (`DefaultSignatureCallbackMaxBodyBytes`, 1 МіБ) його розмір. Без `OnRequestID` конструктор
+  повертає `ErrNilOnRequestID`. `BankRequestHandler` і далі вимагає підпису.
 
 - `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
   формі `YYYY-MM-DD` (#497).
@@ -516,10 +533,12 @@
   - Якщо `CreateConsent`, `StartConsentAuthorisation`, `CreatePayment` чи
     `StartPaymentAuthorisation` отримав 201, а відповіддю не можна скористатися, помилка —
     `*AcceptedError`. Не повторюйте виклик: об'єкт може існувати. Прочитане (зокрема ID)
-    метод повертає разом із помилкою, тіло — в `AcceptedError.Body`.
-  - `_links.next` без `pageId`, який можна прочитати, — `ErrUnreadablePageLink` від
-    `Transactions` разом зі сторінкою. Раніше така сторінка вважалася останньою. `NextPageID`
-    тепер читає `pageId` і з адреси, шлях якої не розбирається.
+    метод повертає разом із помилкою, тіло — в `AcceptedError.Body`. Перевіряйте цю помилку
+    першою: причиною в ній може бути тайм-аут, але як `net.Error` вона тайм-аутом не є.
+  - `_links.next` з адресою, у якій не читається `pageId`, — `ErrUnreadablePageLink` від
+    `Transactions` разом зі сторінкою. Раніше така сторінка вважалася останньою. Посилання без
+    адреси й далі означає останню сторінку, `Links.Next` тоді `nil`. `NextPageID` тепер читає
+    `pageId` і з адреси, шлях якої не розбирається.
   - `PSU.IDType` без `ID` і `CorporateIDType` без `CorporateID` — `ErrInvalidRequest`.
 - **Увага:** `openbanking.CreateConsent` і `StartConsentAuthorisation` надсилаються один раз і з
   `WithUnsafeRetries` (#589): друга згода може замінити першу.
@@ -528,9 +547,36 @@
   повідомлення нема, текст так і каже; тіло лишається в `APIError.Body`.
 - `openbanking`: поле рядка виписки з іншим типом, ніж у специфікації, більше не є помилкою
   всієї сторінки (#589). Число замість тексту зберігається як записане, призначення текстом
-  стає списком з одного елемента, решта лишається порожньою.
+  стає списком з одного елемента, решта лишається порожньою. Так само читається рахунок
+  сторінки. Рядок `null` — помилка, як і будь-який рядок, що не є об'єктом.
+- `openbanking`: помилка розбору відповіді називає поле, але не його значення (#589). Для дати
+  це тепер `*json.UnmarshalTypeError`, а не `*time.ParseError`.
 - `openbanking.RevokeConsent` і `CancelPayment` читають статус із власним `X-Request-ID`, а не з
   тим, що заданий через `ContextWithRequestID` (#589).
+
+- **`installment` типово повторює виклики, що лише читають** (стан, дані й інформація про
+  заявку, перевірка сплати, перевірка клієнта, звіт, гарантійні листи): до 3 спроб після 429,
+  500, 502, 503, 504 і мережевих помилок, з паузою від 500 мс до 30 с або за `Retry-After`, у
+  межах дедлайну контексту. Тайм-аут HTTP-клієнта діє на кожну спробу, тож без дедлайну
+  контексту виклик може тривати довше, ніж раніше. Виклики, що створюють або змінюють,
+  надсилаються один раз, як і досі. Якщо ви повторюєте запити самі, вимкніть це через
+  `installment.WithRetry(1, 0, 0)` (#583).
+
+- **Увага: `installment` перевіряє налаштування в `New` і відхиляє неповні відповіді (#582).**
+  `New` повертає `ErrInvalidBaseURL`, якщо базова адреса без схеми `http(s)` чи хоста або має ім'я
+  користувача, пароль, порт поза 1–65535, query чи fragment; скісні риски в кінці адреси
+  відкидаються. Доступ до власного проксі за логіном задавайте в `Transport` клієнта з
+  `WithHTTPClient`. Id магазину з самих пробілів — `ErrEmptyStoreID`, з керівним символом —
+  `ErrInvalidStoreID`; секрет із самих пробілів — `ErrEmptySecret`.
+  `OrderState`, `ConfirmOrder` і `RejectOrder` без `order_id` у відповіді та `ReturnOrder` без
+  `status` повертають `ErrIncompleteResponse`. Після `ConfirmOrder`, `RejectOrder` і
+  `ReturnOrder` ця помилка означає, що банк міг уже виконати дію: її текст радить прочитати
+  стан замовлення, перш ніж повторювати виклик.
+  Порожній рядок замість суми — `ErrInvalidMoney`, а не 0; виняток — суми в даних гарантійного
+  листа, де сама сума дорівнює нулю, а текст лишається в полі `…Raw`. `ParseCallback` і `CallbackHandler`
+  відхиляють `order_id` чи `state` із самих пробілів. Порожні `AdditionalParams`,
+  `FinancialCompanyMerchantInfo` та `Invoice` гарантійного листа не потрапляють у запит. У логах
+  і `fmt` замість довжини `sign_len` і `stamp_len` тепер `sign:***` і `stamp:***`.
 
 - **Увага: виклики, що рухають гроші, надсилаються один раз і з `WithUnsafeRetries` (#577).**
   Банк не описує для них дедуплікації, тож автоматичний повтор після 5xx міг виконати операцію
@@ -1836,10 +1882,11 @@
 - **Перевірка підпису запитів банку в `corporate`:** `VerifyBankSignature`
   і `BankRequestHandler` (`NewBankRequestHandler`, `BankRequestOptions`)
   для подій corporate-вебхука. Специфікація (v261113) описує підпис для
-  подій вебхука; про запит на `callbackUrl` monoKEP вона не каже ні що він
-  підписаний, ні що не підписаний, а обробник відповідає 401 на запит без
-  `X-Sign`, тож такий callback приймайте власним обробником як підказку й
-  звіряйте стан через `SignatureStatus`. За специфікацією
+  подій вебхука. Запит на `callbackUrl` monoKEP сюди не належить:
+  специфікація не згадує підпису, співробітники monobank написали в чаті
+  розробників 2026-12-14, що він не має `X-Key-Id` і `X-Sign`, а обробник
+  відповідає 401 на запит без `X-Sign`. Для нього є
+  `SignatureCallbackHandler`. За специфікацією
   (опис `GET /bank/sync`): `X-Key-Id` має збігатися з `serverKeyId`,
   `X-Sign` — base64 від 64 байтів `r||s` ECDSA secp256k1 над SHA-256
   сирого тіла. Обробник кешує ключ і перезапитує його, коли `X-Key-Id`
@@ -2071,6 +2118,22 @@
   використовує геш ДСТУ 7564 із заданим `HashType`.
 
 ### Fixed
+
+- Методи, що надсилають запит один раз (`acquiring.Client.CreateInvoice` та інші), з контекстом
+  `nil` знову повертають помилку `net/http`, а не панікують (#583).
+
+- `installment` читає правильні відповіді, які раніше давали помилку, і не панікує (#582):
+  - `WithHTTPClient(nil)` лишає типовий клієнт;
+  - `CreateOrder` приймає 200 з `order_id` так само, як 201; без `order_id` його помилка
+    містить повідомлення банку;
+  - число на місці тексту в даних гарантійного листа читається як текст, а сума, що не є точною
+    сумою в копійках, не робить весь лист помилкою: її текст лишається в `InvoiceAmountRaw`,
+    `CreditAmountRaw` чи `CustomerPayAmountRaw`, а сама сума дорівнює нулю;
+  - суми у формі з експонентою (`1E+3`) читаються точно; `commission_percent` може бути рядком;
+  - помилка про нечитану відповідь або callback називає поле (`orders[2].commission`), а не його
+    значення;
+  - відповідь 405 від `CallbackHandler` має заголовок `Allow: POST`; `Accept` запиту PDF називає
+    і JSON, у якому приходять помилки.
 
 - `webhook/relay` повідомляє `OnError` про події з черги цілі, які після зміни фільтра цілі
   чи scope ключа більше не проходять (#575): зазвичай одне повідомлення на зміну з id цілі,

@@ -2,13 +2,20 @@ package openbanking
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -206,10 +213,11 @@ var createCalls = []struct {
 }
 
 // requireAccepted checks the error of a 201 whose answer is not usable.
-func requireAccepted(t *testing.T, err error, body string) {
+func requireAccepted(t *testing.T, err error, call, body string) {
 	t.Helper()
 	var accepted *AcceptedError
 	require.ErrorAs(t, err, &accepted)
+	assert.Equal(t, call, accepted.Call)
 	assert.Equal(t, body, string(accepted.Body))
 	assert.ErrorContains(t, err, "do not repeat")
 	var apiErr *monobank.APIError
@@ -232,7 +240,7 @@ func TestCreates_incompleteAnswer(t *testing.T) {
 				for _, value := range []string{"", "null", `""`, `" "`} {
 					body := object(tc.required, map[string]string{f.name: value})
 					id, got, err := post(body)
-					requireAccepted(t, err, body)
+					requireAccepted(t, err, tc.name, body)
 					require.ErrorIs(t, err, monobank.ErrEmptyResponse)
 					require.ErrorContains(t, err, "the response has no "+f.name)
 					require.True(t, got, "what was read is returned")
@@ -245,12 +253,12 @@ func TestCreates_incompleteAnswer(t *testing.T) {
 			// The answer is not JSON, or a field beside the id has another type.
 			for _, body := range []string{"", "null", "<html>", "[]", `{"` + tc.required[0].name} {
 				_, got, err := post(body)
-				requireAccepted(t, err, body)
+				requireAccepted(t, err, tc.name, body)
 				assert.True(t, got)
 			}
 			body := object(append([]field{{"_links", `5`}}, tc.required...), nil)
 			id, _, err := post(body)
-			requireAccepted(t, err, body)
+			requireAccepted(t, err, tc.name, body)
 			assert.Equal(t, "new1", id)
 		})
 	}
@@ -275,7 +283,7 @@ func TestCreates_bodyBreaksOff(t *testing.T) {
 
 					return
 				}
-				requireAccepted(t, err, body)
+				requireAccepted(t, err, tc.name, body)
 				assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 			})
 		}
@@ -287,7 +295,7 @@ func TestCreates_answerTooLarge(t *testing.T) {
 	const body = `{"consentId":"new1"}`
 	cli, _ := newTestClient(t, jsonHandler(http.StatusCreated, body), monobank.WithMaxResponseSize(5))
 	_, err := cli.CreateConsent(t.Context(), validConsent(), testConsentOptions())
-	requireAccepted(t, err, body[:5])
+	requireAccepted(t, err, "CreateConsent", body[:5])
 	assert.ErrorIs(t, err, monobank.ErrResponseTooLarge)
 }
 
@@ -329,12 +337,21 @@ func TestTransactions_nextLink(t *testing.T) {
 		{name: "links null", links: `null`},
 		{name: "links empty", links: `{}`},
 		{name: "only first", links: `{"first":{"href":"https://ob/x"}}`},
+		{name: "links a list", links: `[]`},
+		{name: "links a string", links: `"x"`},
 		{name: "next null", links: `{"next":null}`},
+		{name: "next a list", links: `{"next":[]}`},
+		{name: "next empty", links: `{"next":""}`},
+		{name: "href absent", links: `{"next":{}}`},
+		{name: "href null", links: `{"next":{"href":null}}`},
+		{name: "href empty", links: `{"next":{"href":""}}`},
+		{name: "href blank", links: `{"next":{"href":" "}}`},
 		{name: "absolute", links: `{"next":{"href":"https://ob/x?a=1&pageId=abc"}}`, cursor: "abc"},
 		{name: "relative", links: `{"next":{"href":"/x?pageId=abc"}}`, cursor: "abc"},
 		{name: "escaped", links: `{"next":{"href":"https://ob/x?pageId=a%2Bb%20c+d"}}`, cursor: "a+b c d"},
 		{name: "path that does not parse", links: `{"next":{"href":"https://ob/%zz?pageId=abc"}}`, cursor: "abc"},
 		{name: "before a fragment", links: `{"next":{"href":"https://ob/x?pageId=abc#f"}}`, cursor: "abc"},
+		{name: "next a string with a pageId", links: `{"next":"/x?pageId=abc"}`, cursor: "abc"},
 		{name: "first of an odd type", links: `{"first":5,"next":{"href":"/x?pageId=abc"}}`, cursor: "abc"},
 
 		{name: "in the fragment", links: `{"next":{"href":"https://ob/x#?pageId=abc"}}`, unreadable: true},
@@ -343,11 +360,8 @@ func TestTransactions_nextLink(t *testing.T) {
 		{name: "pageId empty", links: `{"next":{"href":"https://ob/x?pageId="}}`, unreadable: true},
 		{name: "pageId blank", links: `{"next":{"href":"https://ob/x?pageId=%20"}}`, unreadable: true},
 		{name: "pageId with a bad escape", links: `{"next":{"href":"https://ob/x?pageId=a%zz"}}`, unreadable: true},
-		{name: "href null", links: `{"next":{"href":null}}`, unreadable: true},
-		{name: "href absent", links: `{"next":{}}`, unreadable: true},
 		{name: "href a number", links: `{"next":{"href":5}}`, unreadable: true},
-		{name: "next a string", links: `{"next":"https://ob/x?pageId=abc"}`, unreadable: true},
-		{name: "links a string", links: `"x"`, unreadable: true},
+		{name: "next a string", links: `{"next":"https://ob/x"}`, unreadable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report := `{` + row + `}`
@@ -367,6 +381,7 @@ func TestTransactions_nextLink(t *testing.T) {
 				return
 			}
 			assert.NoError(t, err)
+			assert.Equal(t, tc.cursor != "", page.Transactions.Links.Next != nil)
 		})
 	}
 }
@@ -430,16 +445,16 @@ func TestTransactions_oddFieldKeepsThePage(t *testing.T) {
 		})
 	}
 	t.Run("account of the page", func(t *testing.T) {
-		cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"account":{"iban":"UA41","currency":980,"product":[]}}`))
+		cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"account":{"iban":[],"currency":980,"product":"Card"}}`))
 		page, err := cli.Transactions(t.Context(), "a1", TransactionsOptions{
 			AccountOptions: AccountOptions{ConsentID: "c1"}, BookingStatus: BookingBooked,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, AccountReference{IBAN: "UA41", Currency: "980"}, page.Account)
+		assert.Equal(t, AccountReference{Currency: "980", Product: "Card"}, page.Account)
 	})
 	t.Run("list of another type", func(t *testing.T) {
 		// Rows are lost here, so it stays an error.
-		for _, report := range []string{`{"booked":"x"}`, `{"booked":[5]}`, `{"pending":{}}`} {
+		for _, report := range []string{`{"booked":"x"}`, `{"booked":[5]}`, `{"booked":[null]}`, `{"pending":[null]}`, `{"pending":{}}`} {
 			_, err := statementPage(t, BookingBoth, report)
 			assert.Error(t, err, report)
 		}
@@ -543,5 +558,196 @@ func TestPSU_typeWithoutID(t *testing.T) {
 		requireRefused(t, err, got, header)
 		got, err = createPayment(t, validPayment(), InitiationOptions{PSU: psu})
 		requireRefused(t, err, got, header)
+	}
+}
+
+// Only a statement is read leniently: a balance or a payment with an amount
+// of another type is an error.
+func TestReads_amountOfAnotherType(t *testing.T) {
+	for _, amount := range []string{
+		`{"currency":"UAH","amount":1.5}`, `{"currency":980,"amount":"1.5"}`, `{"currency":"UAH","amount":{}}`, `"1.5"`,
+	} {
+		cli, _ := newTestClient(t, jsonHandler(http.StatusOK,
+			`{"account":{},"balances":[{"balanceAmount":`+amount+`,"balanceType":"closingBooked"}]}`))
+		_, err := cli.Balances(t.Context(), "a1", AccountOptions{ConsentID: "c1"})
+		assert.ErrorContains(t, err, "decode response", amount)
+
+		cli, _ = newTestClient(t, jsonHandler(http.StatusOK,
+			`{"transactionStatus":"RCVD","paymentId":"p1","instructedAmount":`+amount+`}`))
+		_, err = cli.Payment(t.Context(), CreditTransfers, "p1")
+		assert.ErrorContains(t, err, "decode response", amount)
+	}
+	cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"account":{"currency":980},"balances":[]}`))
+	_, err := cli.Balances(t.Context(), "a1", AccountOptions{ConsentID: "c1"})
+	assert.ErrorContains(t, err, "decode response")
+}
+
+// A struct of a caller that embeds one of these types keeps its own fields.
+func TestTypes_embedded(t *testing.T) {
+	const body = `{"amount":"1","iban":"UA41","name":"N","next":{"href":"/x"},"extra":"e"}`
+	var one struct {
+		Amount
+		Party
+		AccountReportLinks
+		Extra string `json:"extra"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &one))
+	assert.Equal(t, []string{"1", "N", "e"}, []string{one.Value, one.Name, one.Extra})
+	assert.Equal(t, &Href{Href: "/x"}, one.Next)
+	var two struct {
+		AccountReference
+		Extra string `json:"extra"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &two))
+	assert.Equal(t, []string{"UA41", "e"}, []string{two.IBAN, two.Extra})
+}
+
+// A decoding error names the field and not its value.
+func TestReads_decodingErrorHasNoValue(t *testing.T) {
+	const marker = "271828"
+	consent := func(ctx context.Context, c *Client) error {
+		_, err := c.Consent(ctx, "c1")
+
+		return err
+	}
+	for _, tc := range []struct {
+		name, field, body string
+		call              func(context.Context, *Client) error
+	}{
+		{"date a text", "validTo", `{"validTo":"` + marker + `"}`, consent},
+		{"date a number", "validTo", `{"validTo":` + marker + `}`, consent},
+		{"date with a time", "validTo", `{"validTo":"2024-12-31T` + marker + `"}`, consent},
+		{"number too large", "frequencyPerDay", `{"frequencyPerDay":` + marker + `99999999999999999999}`, consent},
+		{"number with a fraction", "frequencyPerDay", `{"frequencyPerDay":1.` + marker + `}`, consent},
+		{"number for a text", "currency", `{"account":{},"balances":[{"balanceAmount":{"currency":` + marker + `}}]}`,
+			func(ctx context.Context, c *Client) error {
+				_, err := c.Balances(ctx, "a1", AccountOptions{ConsentID: "c1"})
+
+				return err
+			}},
+		{"text for a row", "booked", `{"account":{},"transactions":{"booked":["` + marker + `"]}}`,
+			func(ctx context.Context, c *Client) error {
+				_, err := c.Transactions(ctx, "a1", TransactionsOptions{
+					AccountOptions: AccountOptions{ConsentID: "c1"}, BookingStatus: BookingBooked,
+				})
+
+				return err
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cli, _ := newTestClient(t, jsonHandler(http.StatusOK, tc.body))
+			err := tc.call(t.Context(), cli)
+			require.ErrorContains(t, err, tc.field)
+			var log strings.Builder
+			slog.New(slog.NewTextHandler(&log, nil)).Info("x", "err", err)
+			outs := []string{log.String()}
+			for e := err; e != nil; e = errors.Unwrap(e) {
+				outs = append(outs, fmt.Sprintf("%v", e), fmt.Sprintf("%+v", e), fmt.Sprintf("%#v", e),
+					fmt.Errorf("wrapped: %w", e).Error())
+			}
+			for _, out := range outs {
+				assert.NotContains(t, out, marker)
+			}
+		})
+	}
+	var d Date
+	for _, bad := range []string{`"` + marker + `"`, marker, marker + "e999"} {
+		err := json.Unmarshal([]byte(bad), &d)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), marker)
+	}
+}
+
+// encoding/json names the field itself for some errors and in some versions
+// of Go; this is for the others.
+func TestOddField(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"validTo":"x"}`: "validTo",
+		`{"consentStatus":"valid","access":{"cards":[],"loans":5},"validTo":"x"}`: "access.loans",
+		`{"access":[],"validTo":"x"}`: "access",
+		`{"validTo":"2024-12-31"}`:    "",
+		`[]`:                          "",
+	} {
+		assert.Equal(t, want, oddField(json.RawMessage(body), reflect.TypeFor[Consent]()), body)
+	}
+	assert.Equal(t, "transactions.booked",
+		oddField(json.RawMessage(`{"transactions":{"booked":[null]}}`), reflect.TypeFor[statementWire]()), "through a pointer")
+}
+
+// brokenBody is an answer whose body gives text and then err.
+func brokenBody(status int, text string, err error) monobank.Option {
+	return monobank.WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: status, Header: http.Header{}, Request: r,
+			Body: io.NopCloser(io.MultiReader(strings.NewReader(text), iotest.ErrReader(err))),
+		}, nil
+	})})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The reason stays in the error of a read.
+func TestReads_bodyBreaksOff(t *testing.T) {
+	for _, tc := range readAnswers {
+		cause := errors.New("broken")
+		full := object(tc.required, nil)
+		assert.ErrorIs(t, tc.call(t.Context(), New(brokenBody(http.StatusOK, full[:len(full)-1], cause))), cause, tc.name)
+		assert.NoError(t, tc.call(t.Context(), New(brokenBody(http.StatusOK, full, cause))), tc.name)
+	}
+}
+
+// Callers repeat a request after a net.Error that is a timeout, and an
+// accepted one must not be repeated.
+func TestAcceptedError_isNotATimeout(t *testing.T) {
+	for _, tc := range createCalls {
+		_, _, err := tc.call(t.Context(), New(brokenBody(http.StatusCreated, "{", context.DeadlineExceeded)))
+		requireAccepted(t, err, tc.name, "{")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		for _, e := range []error{err, fmt.Errorf("wrapped: %w", err)} {
+			var netErr net.Error
+			if errors.As(e, &netErr) {
+				assert.False(t, netErr.Timeout(), tc.name)
+				assert.False(t, netErr.Temporary(), tc.name) //nolint:staticcheck // callers may still ask
+			}
+			var timeout interface{ Timeout() bool }
+			assert.False(t, errors.As(e, &timeout) && timeout.Timeout(), tc.name)
+		}
+		assert.False(t, os.IsTimeout(err), tc.name)
+	}
+}
+
+func TestAPIError_longCodeIsCut(t *testing.T) {
+	cli, _ := newTestClient(t, jsonHandler(http.StatusBadRequest,
+		`{"apiClientMessages":[{"code":"`+strings.Repeat("я", 513)+`"}]}`))
+	_, err := cli.ConsentStatus(t.Context(), "c1")
+	var apiErr *monobank.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, strings.Repeat("я", 512), apiErr.ErrorCode)
+}
+
+// A request a hook makes with the context of the outer one is another API's:
+// its error keeps the ordinary text.
+func TestAPIError_textOfANestedCall(t *testing.T) {
+	srv := httptest.NewServer(jsonHandler(http.StatusBadRequest, `{"other":"tail"}`))
+	defer srv.Close()
+	inner := monobank.New(monobank.WithBaseURL(srv.URL))
+	var nested []error
+	call := func(ctx context.Context) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/x", nil)
+		if assert.NoError(t, err) {
+			nested = append(nested, inner.Do(req, nil))
+		}
+	}
+	cli, _ := newTestClient(t, jsonHandler(http.StatusBadRequest, `{"other":"tail"}`),
+		monobank.WithRequestHook(func(r *http.Request) { call(r.Context()) }),
+		monobank.WithResponseHook(func(r *http.Response, _ error) { call(r.Request.Context()) }))
+	_, err := cli.ConsentStatus(t.Context(), "c1")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "tail")
+	require.Len(t, nested, 2)
+	for _, err := range nested {
+		assert.ErrorContains(t, err, "tail")
 	}
 }

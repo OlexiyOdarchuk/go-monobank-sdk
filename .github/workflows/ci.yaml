@@ -18,7 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ['1.26.x']
+        # The minimum version of go.mod and the newest one. Branch protection
+        # names these jobs, so a changed entry needs a changed rule there.
+        go: ['1.26.x', '1.27.x']
     runs-on: ubuntu-latest
     # CI tests each module in isolation, so disable workspace mode here
     # and let every go.mod stand on its own.

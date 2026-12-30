@@ -420,6 +420,15 @@ func main() {
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
+Для `CallbackURL` змонтуйте `corporate.NewSignatureCallbackHandler` на окремому
+шляху з випадковим сегментом. Специфікація (v261113) не згадує підпису цього
+запиту; співробітники monobank написали в чаті розробників 2026-12-14, що він не
+має `X-Key-Id` і `X-Sign`. Обробник передає лише неперевірений `requestId`, а
+повтори й паралельні виклики не об'єднує. Ігноруйте ID, яких ви не отримали від
+`SignatureCreate`, а для своїх прочитайте стан через `SignatureStatus` перед
+будь-якою дією. Сповіщення може не надійти, тож опитуйте стан і без нього, поки
+запит чинний (72 години).
+
 ## Швидкий старт: Business API (юр. особи)
 
 ```go
@@ -732,7 +741,7 @@ cli, err := installment.New(
     os.Getenv("CHAST_SECRET"),
     installment.WithBaseURL(installment.BaseURLSandbox),
 )
-if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
+if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInvalidBaseURL / …
 
 order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
@@ -861,8 +870,10 @@ if err != nil { return err }
   разом із першою, експонентна пауза з jitter від 500 мс, щонайбільше 30 с,
   з повагою до `Retry-After`. `WithRetry(attempts, base, max)` змінює ці
   числа, `WithRetry(1, 0, 0)` вимикає повтори (наприклад, коли їх уже робить
-  ваш `*http.Client`). `installment` має власний клієнт і не повторює нічого;
-  `jar` повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
+  ваш `*http.Client`). `installment` має власний клієнт і `installment.WithRetry`
+  з тими самими числами: повторює лише виклики, що читають, також після
+  мережевої помилки, а ті, що створюють чи змінюють, надсилає один раз; `jar`
+  повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
 - `WithRateLimiter(RateLimiter)` — клієнтський throttle (див. розділ
   «Rate limits» нижче).
 - `WithStatementPacing(d)` — пауза між запитами діапазонних виписок
@@ -1120,9 +1131,11 @@ Open Banking повертає список повідомлень. Код і т�
 `ErrorDescription` та в тексті помилки, усі дає `openbanking.Messages(err)`. Якщо банк
 прийняв запит на створення (201), а відповідь неповна, помилка — `*openbanking.AcceptedError`:
 не повторюйте виклик, прочитане лежить у результаті, який метод повертає разом із нею.
+Перевіряйте її першою, до `context.DeadlineExceeded` та інших причин для повтору: така
+причина може бути всередині неї.
 
 `installment` має власний формат і власний `installment.APIError` з полями
-`Message`, `TraceID`. Підпис callback порівнюється або з
+`Message`, `TraceID`, `RetryAfter`, `Route`. Підпис callback порівнюється або з
 `installment.ErrCallbackBadLength` (для wrong-length header), або з
 `installment.ErrCallbackSignatureMismatch` (для wrong MAC) — окремі
 sentinels дозволяють security-телеметрії розрізняти "malformed request"
@@ -1133,7 +1146,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
@@ -1646,7 +1659,7 @@ Wire-ідентифікатори (HTTP-заголовки, JSON-ключі) л�
 ## Сумісність
 
 - Go: 1.26+ для обох модулів — кореневого та `otelmonobank`.
-- Перевірено на 1.26.x у CI.
+- Перевірено на 1.26.x і 1.27.x у CI.
 - Race-clean — `go test -race ./...` проходить.
 
 ## Зв'язок з vtopc/go-monobank

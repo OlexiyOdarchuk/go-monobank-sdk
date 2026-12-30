@@ -175,9 +175,12 @@ func httpName(f *ast.File) string {
 	return ""
 }
 
-// genericCallee returns f for the callee f[T], and e for any other.
+// genericCallee returns f for the callee f[T] or f[T, U], and e for any other.
 func genericCallee(e ast.Expr) ast.Expr {
-	if index, ok := e.(*ast.IndexExpr); ok {
+	switch index := e.(type) {
+	case *ast.IndexExpr:
+		return index.X
+	case *ast.IndexListExpr:
 		return index.X
 	}
 
@@ -224,6 +227,7 @@ func TestRequestSites(t *testing.T) {
 		{"helper", `func f() { ` + build + `c.send(req) }; func (c *C) send(r *http.Request) { c.Do(r, nil, 200) }`, 1, 0},
 		{"helper of a helper", `func f() { ` + build + `g(req) }; func g(r R) { h(r) }; func h(r R) { r.Header.Set("User-Agent", ua) }`, 1, 0},
 		{"generic helper", `func f() { ` + build + `g[T](req) }; func g[T any](r R) { c.Do(r, nil, 200) }`, 1, 0},
+		{"generic helper of two types", `func f() { ` + build + `g[T, U](req) }; func g[T, U any](r R) { c.Do(r, nil, 200) }`, 1, 0},
 		{"generic helper that does not set it", `func f() { ` + build + `g[T](req) }; func g[T any](r R) { c.Do(r) }`, 1, 1},
 		{"helper that does not set it", `func f() { ` + build + `g(req) }; func g(r R) { c.Do(r) }`, 1, 1},
 		{"two functions", `func f() { ` + build + `c.Do(req, nil, 200) }; func g() { ` + build + `c.Do(req) }`, 2, 1},

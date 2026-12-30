@@ -1,12 +1,6 @@
 package installment
 
-import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"strconv"
-	"strings"
-)
+import "strings"
 
 // SignedString returns the string the bank's guarantee-letter
 // signature (Expansion.Sign) is laid over, built as the docs of
@@ -101,99 +95,4 @@ func (d *ClientDocuments) signedFields() (series, number, issued, dateOfIssue st
 	}
 
 	return "", "", "", ""
-}
-
-// UnmarshalJSON decodes an Invoice and keeps the raw text of
-// invoice_amount in InvoiceAmountRaw.
-func (in *Invoice) UnmarshalJSON(data []byte) error {
-	type alias Invoice
-	aux := struct {
-		*alias
-		InvoiceAmount json.RawMessage `json:"invoice_amount"`
-	}{alias: (*alias)(in)}
-	if err := json.Unmarshal(data, &aux); err != nil {
-		return err
-	}
-	if aux.InvoiceAmount != nil {
-		if err := in.InvoiceAmount.UnmarshalJSON(aux.InvoiceAmount); err != nil {
-			return err
-		}
-		raw, err := rawScalar(aux.InvoiceAmount)
-		if err != nil {
-			return fmt.Errorf("installment: invoice_amount: %w", err)
-		}
-		in.InvoiceAmountRaw = raw
-	}
-
-	return nil
-}
-
-// UnmarshalJSON decodes a Bank, keeps the raw text of credit_amount
-// and customer_pay_amount, and accepts available_parts_count both as
-// a number and as a numeric string.
-func (bk *Bank) UnmarshalJSON(data []byte) error {
-	type alias Bank
-	aux := struct {
-		*alias
-		CreditAmount        json.RawMessage `json:"credit_amount"`
-		CustomerPayAmount   json.RawMessage `json:"customer_pay_amount"`
-		AvailablePartsCount json.RawMessage `json:"available_parts_count"`
-	}{alias: (*alias)(bk)}
-	if err := json.Unmarshal(data, &aux); err != nil {
-		return err
-	}
-	if aux.CreditAmount != nil {
-		if err := bk.CreditAmount.UnmarshalJSON(aux.CreditAmount); err != nil {
-			return err
-		}
-		raw, err := rawScalar(aux.CreditAmount)
-		if err != nil {
-			return fmt.Errorf("installment: credit_amount: %w", err)
-		}
-		bk.CreditAmountRaw = raw
-	}
-	if aux.CustomerPayAmount != nil {
-		if err := bk.CustomerPayAmount.UnmarshalJSON(aux.CustomerPayAmount); err != nil {
-			return err
-		}
-		raw, err := rawScalar(aux.CustomerPayAmount)
-		if err != nil {
-			return fmt.Errorf("installment: customer_pay_amount: %w", err)
-		}
-		bk.CustomerPayAmountRaw = raw
-	}
-	if aux.AvailablePartsCount != nil {
-		raw, err := rawScalar(aux.AvailablePartsCount)
-		if err != nil {
-			return fmt.Errorf("installment: available_parts_count: %w", err)
-		}
-		n := 0
-		if s := strings.TrimSpace(raw); s != "" {
-			if n, err = strconv.Atoi(s); err != nil {
-				return fmt.Errorf("installment: available_parts_count: %w", err)
-			}
-		}
-		bk.AvailablePartsCount = n
-	}
-
-	return nil
-}
-
-// rawScalar returns a JSON scalar as text: a string's contents
-// (unescaped), null as "", anything else verbatim.
-func rawScalar(raw json.RawMessage) (string, error) {
-	raw = bytes.TrimSpace(raw)
-	switch {
-	case len(raw) == 0, bytes.Equal(raw, []byte("null")):
-		return "", nil
-	case raw[0] == '"':
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return "", err
-		}
-
-		return s, nil
-	}
-
-	return string(raw), nil
 }

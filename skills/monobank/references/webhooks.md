@@ -82,6 +82,7 @@ can read the whole payload.
 | --- | --- | --- |
 | Personal statement | `webhook.NewHandler` | Bank key from `bank.New` |
 | Corporate webhook event | `corporate.NewBankRequestHandler` | Bank key and original request |
+| monoKEP callback | `corporate.NewSignatureCallbackHandler` | None: only an unverified request ID, read the state with `SignatureStatus` |
 | Acquiring invoice | `acquiring.NewWebhookHandler` | Merchant public key from the acquiring client |
 | Business payment | `business.NewWebhookHandler` | Signing secret and the application's access tokens |
 | Installment callback | `installment.NewCallbackHandler` | Store secret |

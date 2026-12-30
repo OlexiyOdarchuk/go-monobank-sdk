@@ -28,6 +28,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 )
 
 // Client-level errors.
@@ -298,7 +299,7 @@ type Client struct {
 	// is printed does not show the token or key the authorizer holds.
 	auth    *auth.Authorizer
 	baseURL *url.URL
-	retry   retryPolicy
+	retry   retry.Policy
 	limiter RateLimiter
 
 	// statementPacing is set by [WithStatementPacing];
@@ -523,14 +524,18 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	return err
 }
 
-// progress is what [Client.Do] has to say about a call to the tracker of
-// package notsent, if its caller set one.
+// progress is what [Client.Do] keeps for one call beside its request: what it
+// has to say to the tracker of package notsent, if its caller set one, and
+// what it took out of the request's context.
 type progress struct {
 	// ctx is the caller's: a request hook or an authorizer may replace the
 	// request's.
 	ctx context.Context
 	// stage is why the call failed if it did so before the transport.
 	stage string
+	// errorMessage reads the message of an error body, if the API has its own
+	// way to spell it.
+	errorMessage errmessage.Reader
 }
 
 func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
@@ -616,11 +621,17 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		}
 	}
 
-	// Keep the route default local to Wait. A hook can reuse the request
-	// context for a different endpoint. Explicit caller keys still follow it.
+	// The route default is for Wait and the reader for this call's error. A
+	// hook can reuse the request context for a different endpoint, so neither
+	// stays in it. Explicit caller keys still follow it.
 	routeKey := limitkey.From(req.Context())
-	if routeKey != "" {
-		req = req.WithContext(limitkey.With(req.Context(), ""))
+	p.errorMessage = errmessage.From(req.Context())
+	if routeKey != "" || p.errorMessage != nil {
+		own := req.WithContext(errmessage.With(limitkey.With(req.Context(), ""), nil))
+		if readpost.Is(req) {
+			readpost.Mark(own) // the mark is for one *http.Request
+		}
+		req = own
 	}
 
 	// limiter.Wait is called inside attemptFn so retries also consume
@@ -636,7 +647,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 			if err := c.limiter.Wait(ctx); err != nil {
 				p.stage = "the client's rate limiter failed"
 
-				return &limiterError{err: err}
+				return &retry.Final{Err: err}
 			}
 		}
 
@@ -644,10 +655,10 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	}
 	policy := c.retry
 	if !c.shouldRetry(req) {
-		policy = retryPolicy{} // one attempt
+		policy = retry.Policy{} // one attempt
 	}
 
-	return policy.run(req.Context(), attemptFn)
+	return policy.Run(req.Context(), attemptFn)
 }
 
 // shouldRetry reports whether req may be automatically retried on a
@@ -822,7 +833,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		// and retries of 5xx and 429 keep working behind a proxy page.
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 		parsed := parseErrorBody(body)
-		retryAfter := parseRetryAfter(resp.Header)
+		retryAfter := retry.ParseHint(resp.Header)
 		apiErr := &APIError{
 			Method:              req.Method,
 			URL:                 req.URL.String(),
@@ -832,8 +843,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 			ErrorCode:           parsed.ErrorCode,
 			Body:                body,
 		}
-		// The caller's context: a request hook may replace the request's.
-		if read := errmessage.From(p.ctx); read != nil {
+		if read := p.errorMessage; read != nil {
 			apiErr.messageOnly = true
 			if code, text := read(body); code != "" || text != "" {
 				apiErr.ErrorCode = banktext.First(code, maxErrorCodeCharacters)
@@ -844,10 +854,10 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 			apiErr.RetryAfter = retryAfter
 		}
 		if isTransientStatus(resp.StatusCode) {
-			return &transientStatus{
-				code:       resp.StatusCode,
-				retryAfter: retryAfter,
-				cause:      apiErr,
+			return &retry.Transient{
+				Code:       resp.StatusCode,
+				RetryAfter: retryAfter,
+				Cause:      apiErr,
 			}
 		}
 		return apiErr
