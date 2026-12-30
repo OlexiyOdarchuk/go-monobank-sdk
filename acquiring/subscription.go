@@ -295,7 +295,8 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // Do not resend automatically; check the subscription first
 // ([Client.SubscriptionStatus]). It shows whether the subscription is
 // cancelled, but has no field for the refund, so a cancelled status does
-// not prove that the refund was made.
+// not prove that the refund was made. Do not refund again until the bank
+// confirms the outcome.
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
 	if in == nil {
 		return ErrNilRequest
@@ -399,11 +400,13 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 //
 // A missing charge in this list does not establish that the buyer was
 // never charged. Reconcile before initiating another payment. If the list
-// is empty, look at Summary.TotalPaid from [Client.SubscriptionStatus]
-// before taking access away; see [ClassifyChargeWithPaid].
+// is empty, first try an earlier DateFrom, then look at Summary.TotalPaid
+// from [Client.SubscriptionStatus] before taking access away; see
+// [ClassifyChargeWithPaid].
 //
-// The docs do not state the order of the charges: compare ChargedAt to
-// find the latest one.
+// The docs do not state the order of the charges, and a page holds 20 by
+// default. To find the latest one, read every page with
+// [Client.SubscriptionPaymentsAll] and compare ChargedAt.
 func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, error) {
 	if opts.SubscriptionID == "" {
 		return nil, fmt.Errorf("SubscriptionPayments: SubscriptionID is required")

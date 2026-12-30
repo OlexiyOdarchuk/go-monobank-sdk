@@ -58,11 +58,19 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 //
 // A [Client.CreateInvoice] with QrID whose response was lost may have set
 // the amount, and a buyer who scans the printed code can pay it. Before
-// sending again, call [Client.QRDetails]. If it shows an InvoiceID and
-// your amount, either keep that invoice or reset the amount and create a
-// new one. After [CodeOrderInProgress] do not create another: follow that
-// InvoiceID with [Client.InvoiceStatus]. No InvoiceID right after the
-// error does not prove that the request was lost; check again later.
+// sending again, call [Client.QRDetails]:
+//   - It shows an InvoiceID, and [Client.InvoiceStatus] of it shows your
+//     Reference: keep that invoice. Or reset the amount, invalidate the
+//     invoice with [Client.RemoveInvoice] and check with InvoiceStatus
+//     that it was not paid, before you create a new one. The docs do not
+//     say that a reset makes the invoice unpayable.
+//   - The reset returns [CodeOrderInProgress]: create no other invoice,
+//     follow that InvoiceID with InvoiceStatus.
+//   - No InvoiceID: this does not prove that the request was lost, the
+//     buyer may have paid already. Look for your Reference in
+//     [Client.Statement]. A missing row there proves nothing either, so
+//     check both again later.
+//
 // https://monobank.ua/api-docs/acquiring/methods/qr/post--api--merchant--qr--reset-amount
 func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
 	if qrID == "" {

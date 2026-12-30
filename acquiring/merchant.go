@@ -107,7 +107,8 @@ var ErrInvalidPeriod = errors.New("acquiring: invalid statement period")
 //
 // A row alone does not prove a payment: its Status can also be hold,
 // processing or failure, and only [StatusSuccess] means that the invoice
-// was paid. A missing row proves nothing.
+// was paid. No status shows a refund: refunds are only in the row's
+// CancelList, so check it before you ship. A missing row proves nothing.
 //
 // The endpoint is not paginated: a very large range may need a higher
 // [monobank.WithMaxResponseSize] than the default 64 MiB and a longer

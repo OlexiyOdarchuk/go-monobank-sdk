@@ -597,34 +597,56 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 Use a stable refund ID from your records as `ExtRef` for every attempt.
 The length of `CancelList` can miss a pending refund, and a fresh random
 ID on each retry prevents lookup. After losing a response, check
-every entry in `CancelList` with the original `ExtRef`. An earlier failure
-can hide a later success if you stop at the first match. Retry only after
-confirming that every attempt failed. The bank documents no
+every entry with the original `ExtRef` in `CancelList` from `InvoiceStatus`
+(the statement's `CancelList` has neither `ExtRef` nor a status). An earlier
+failure can hide a later success if you stop at the first match. Retry only
+when every attempt either is listed there as failed or got its own answer
+with a 4xx other than 408 and 429. A refused repeat says nothing about an
+earlier attempt whose answer was lost. The bank documents no
 deduplication by ExtRef. A missing list or statement entry leaves
 the outcome unknown. Confirm it before repeating any payment or refund.
 
 The same applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
 lost response the outcome is unknown. Do not resend automatically; check
 the subscription first. `SubscriptionStatus` shows whether it is cancelled,
-but not whether the refund was made.
+but not whether the refund was made. Do not refund again until the bank
+confirms the outcome.
 
 Before you decide that an order is paid or unpaid:
 
 - **Statement.** A row can be `hold`, `processing`, `success` or `failure`.
-  Only `success` proves a payment; a missing row proves nothing.
+  Only `success` means that the invoice was paid. No status shows a refund:
+  refunds are only in the row's `CancelList`, so check it before you ship.
+  A missing row proves nothing.
 - **QR cash desk.** If the response to `CreateInvoice` with `QrID` was lost,
   the amount may be on the printed code, and a buyer can pay it. Before
-  sending again, read `QRDetails`, then reset the amount with
-  `QRResetAmount` if you do not need that invoice.
+  sending again, read `QRDetails`. If it shows your invoice (compare
+  `Reference` in `InvoiceStatus`), keep it. Or reset the amount with
+  `QRResetAmount`, invalidate the invoice with `RemoveInvoice` and check with
+  `InvoiceStatus` that it was not paid, before you create a new one: the docs
+  do not say that a reset makes the invoice unpayable. After
+  `ORDER_IN_PROGRESS` create no other invoice, follow that `InvoiceID`. No
+  `InvoiceID` does not prove that the request was lost, the buyer may have
+  paid already: look for your `Reference` in the statement. A missing row
+  there proves nothing either.
 - **3-D Secure.** In the response of `PaymentDirect` and `WalletPayment`
-  check `Status` for `success` and `failure` first. Send the buyer to
-  `TDSUrl` only when it is neither.
+  check `Status` first: `success` and `failure` are final. Send the buyer to
+  `TDSUrl` only when `Status` is `processing` and `TDSUrl` is not empty;
+  otherwise, while the status is not final, call `PollInvoice`. The docs do
+  not say whether `TDSUrl` can come with a final status.
 - **`SyncPayment`.** The request has no `webHookUrl`, so do not wait for a
   webhook: read `Status` in the response, and while it is not final, call
-  `PollInvoice`.
-- **Subscriptions.** If the list of charges is empty, look at
-  `Summary.TotalPaid` before taking access away. After a cancellation count
-  the paid period from the last successful charge, not from the last charge.
+  `PollInvoice`. Only `success` is a payment. `PollInvoice` stops at `hold`
+  only with `TreatHoldAsTerminal`.
+- **Subscriptions.** If the list of charges is empty, first try an earlier
+  `DateFrom`. Then pass `""` as the charge status to `ClassifyChargeWithPaid`:
+  with `Summary.TotalPaid` of 1 or more the result is `HealthUnknown`, which
+  does not revoke access, or `HealthWalletDead`. `TotalPaid` counts every
+  charge ever made, so it does not show that the current period is paid.
+  After a cancellation count the paid period from the latest successful
+  charge. The docs do not state the order of charges and a page holds 20 by
+  default, so read every page with `SubscriptionPaymentsAll` and compare
+  `ChargedAt`. If you refunded that charge, its period is no longer paid.
 
 Covered scenarios: one-shot debit, auth-then-capture (hold +
 `FinalizeInvoice`; a partial capture with `FinalizeInvoicePartial`),
@@ -1355,10 +1377,12 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
 
 // 5. Subscription lifecycle classifier that drives grace logic.
 // Keep access during grace only for subscribers who have paid at least once.
+// It does not see a cancellation: check sub.Status first.
+if sub.Status == acquiring.SubscriptionCancelled { /* keep access until the paid period ends */ return nil }
 switch acquiring.ClassifyChargeWithPaid(payment.Status, sub.WalletData.Status, sub.Summary.TotalPaid) {
 case acquiring.HealthAwaitingFirstPayment: // wait for the first payment
 case acquiring.HealthChargeFailed: // transient — keep access in a grace window
-case acquiring.HealthWalletDead:   // token dead — prompt the customer to re-link
+case acquiring.HealthWalletDead:   // card token failed: cancel this subscription, then ask the customer for a new one
 case acquiring.HealthActive:       // ok
 }
 ```

@@ -245,8 +245,9 @@ type Mismatch struct {
 type Reconciliation struct {
 	// OnlyRemote are statement rows with no matching local record —
 	// invoices the bank knows about but the merchant DB does not
-	// (missed webhook, dropped write). Check the Status of each: only
-	// [StatusSuccess] is a payment.
+	// (missed webhook, dropped write). Check each before you ship: only
+	// Status [StatusSuccess] means that it was paid, and a refund shows
+	// only in its CancelList.
 	OnlyRemote []StatementInvoice
 	// OnlyLocal are local invoiceIDs absent from the statement —
 	// records the merchant has but the bank did not report for the
@@ -278,6 +279,11 @@ func (r *Reconciliation) Clean() bool {
 // when the local record sets Refunded (see [LocalPayment]). The
 // statement's refund entries carry no status, so every entry in
 // CancelList counts as refunded.
+//
+// No status of a row shows a refund. A refunded row with [StatusSuccess]
+// therefore matches a local record without Refunded, and
+// [Reconciliation.Clean] can be true. To see refunds, set Refunded on
+// every record, to a zero amount when you know of none.
 //
 //	local := map[string]acquiring.LocalPayment{
 //	    "inv-1": {Amount: money.UAH(149.99), Status: acquiring.StatusSuccess},

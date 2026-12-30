@@ -486,10 +486,14 @@ func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 type CancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
 	// ExtRef identifies one refund in your records. Reuse it on retries
-	// and check CancelList for it first: retry only when every attempt
-	// is listed there and failed. One that is not listed may still be
-	// under way. Never derive it from the list length or generate a new
-	// value per attempt.
+	// and check [InvoiceStatusResponse].CancelList for it first (the
+	// CancelList of a statement row has neither ExtRef nor Status).
+	// Retry only when every attempt either is listed there as failed or
+	// got its own answer with a 4xx other than 408 and 429; a refused
+	// repeat says nothing about an earlier attempt whose answer was
+	// lost. An attempt that is not listed may still be under way. Never
+	// derive ExtRef from the list length or generate a new value per
+	// attempt.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units, for a partial
 	// refund. Zero is left off the wire, and the bank then refunds the
@@ -512,10 +516,14 @@ type CancelResponse struct {
 type PartialCancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
 	// ExtRef identifies one refund in your records. Reuse it on retries
-	// and check CancelList for it first: retry only when every attempt
-	// is listed there and failed. One that is not listed may still be
-	// under way. Never derive it from the list length or generate a new
-	// value per attempt.
+	// and check [InvoiceStatusResponse].CancelList for it first (the
+	// CancelList of a statement row has neither ExtRef nor Status).
+	// Retry only when every attempt either is listed there as failed or
+	// got its own answer with a 4xx other than 408 and 429; a refused
+	// repeat says nothing about an earlier attempt whose answer was
+	// lost. An attempt that is not listed may still be under way. Never
+	// derive ExtRef from the list length or generate a new value per
+	// attempt.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units. Required: zero or
 	// a negative value is rejected with [ErrInvalidAmount] before
@@ -674,12 +682,14 @@ type PaymentDirectRequest struct {
 // PaymentDirectResponse is the response to /payment-direct and, as
 // [WalletPaymentResponse], to /wallet/payment.
 //
-// Check Status first: [StatusSuccess] and [StatusFailure] are final, even
-// if TDSUrl is set. Send the buyer to TDSUrl only when Status is neither.
+// Check Status first: [StatusSuccess] and [StatusFailure] are final. Send
+// the buyer to TDSUrl only when Status is [StatusProcessing] and TDSUrl is
+// not empty. Otherwise, while Status is not final, follow the InvoiceID
+// with [Client.PollInvoice].
 type PaymentDirectResponse struct {
 	InvoiceID string `json:"invoiceId"`
-	// TDSUrl is the address of the 3-D Secure check. The spec does not say
-	// that it is absent when Status is final.
+	// TDSUrl is the address of the 3-D Secure check. The docs do not say
+	// whether it can come with a final Status.
 	TDSUrl        string           `json:"tdsUrl,omitempty"`
 	Status        ProcessingStatus `json:"status"`
 	FailureReason string           `json:"failureReason,omitempty"`
@@ -796,7 +806,8 @@ const (
 type StatementInvoice struct {
 	InvoiceID string `json:"invoiceId"`
 	// Status is hold, processing, success or failure. Only
-	// [StatusSuccess] means that the invoice was paid.
+	// [StatusSuccess] means that the invoice was paid. No status shows
+	// a refund: check CancelList too.
 	Status        ProcessingStatus `json:"status"`
 	MaskedPan     string           `json:"maskedPan"`
 	Date          string           `json:"date"`

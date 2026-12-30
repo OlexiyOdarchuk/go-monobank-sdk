@@ -52,8 +52,8 @@
 //     main channel; [Client.T2PPaymentStatus] is the fallback when it
 //     is missed.
 //   - Reconciliation: [Client.Statement] for a period; only a row
-//     with [StatusSuccess] is a payment, and CancelList in each row
-//     carries the refund history.
+//     with [StatusSuccess] is a paid invoice. No status shows a
+//     refund: refunds are only in the row's CancelList.
 //
 // Beyond the raw endpoints, the package ships server-side batteries for
 // the common production tasks:

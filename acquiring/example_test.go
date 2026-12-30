@@ -109,6 +109,10 @@ func ExampleClient_Statement() {
 			continue
 		}
 		fmt.Printf("%s · %s · %s\n", op.InvoiceID, op.Amount, op.Status)
+		// No status shows a refund: check CancelList before shipping.
+		for _, refund := range op.CancelList {
+			fmt.Printf("  refunded %s\n", refund.Amount)
+		}
 	}
 }
 
