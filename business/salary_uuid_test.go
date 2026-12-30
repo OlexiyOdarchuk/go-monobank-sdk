@@ -262,7 +262,7 @@ func TestSalaryKeyCalls_orderOfChecks(t *testing.T) {
 }
 
 // The registryId of the search is looked at after the nil check and before the
-// person. That a registry is named at all is the bank's business.
+// person.
 func TestSearchSalaryRegistryRecipients_registryIDOrderOfChecks(t *testing.T) {
 	t.Run("nil request", func(t *testing.T) {
 		p := newLimitsProbe(t)
@@ -283,12 +283,10 @@ func TestSearchSalaryRegistryRecipients_registryIDOrderOfChecks(t *testing.T) {
 			&business.SearchSalaryRegistryRecipientRequest{RegistryID: "bad"})
 		p.requireRefusal(t, err, salaryRegistryRefusal)
 	})
-	t.Run("no id and no reference is sent: the bank answers for the registry", func(t *testing.T) {
+	t.Run("a missing registry is refused before a missing person", func(t *testing.T) {
 		p := newLimitsProbe(t)
-		_, err := p.c.SearchSalaryRegistryRecipients(t.Context(),
-			&business.SearchSalaryRegistryRecipientRequest{INN: salaryRecipientINN})
-		require.NoError(t, err)
-		assert.JSONEq(t, `{"inn":"`+salaryRecipientINN+`"}`, string(p.requireOneRequest(t).body))
+		_, err := p.c.SearchSalaryRegistryRecipients(t.Context(), &business.SearchSalaryRegistryRecipientRequest{})
+		p.requireRefusal(t, err, "registryId or registryReference is required")
 	})
 }
 

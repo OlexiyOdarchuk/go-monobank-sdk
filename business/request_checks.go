@@ -2,7 +2,9 @@ package business
 
 import (
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // The checks below are shared by several calls. Their errors name the field
@@ -10,10 +12,11 @@ import (
 // requests carry names, tax numbers and IBANs.
 
 // checkDate checks "format: date" of the spec: YYYY-MM-DD, a day that
-// exists. The layout takes exactly four, two and two ASCII digits.
+// exists. The layout takes exactly four, two and two ASCII digits. The year
+// 0000 is refused, as in checkPayslipPeriod.
 func checkDate(field, value string) (time.Time, error) {
 	day, err := time.Parse(time.DateOnly, value)
-	if err != nil {
+	if err != nil || day.Year() == 0 {
 		return time.Time{}, fmt.Errorf("%w: %s must be a date, YYYY-MM-DD", ErrInvalidRequest, field)
 	}
 
@@ -37,27 +40,48 @@ func checkPeriod(fromField, from, toField, to string) error {
 	return nil
 }
 
-// checkPerson checks that a person is identified by a tax number or by a
-// document, and not by both. The bank stores a salary row with both with an
-// error and does not pay it, and the recipient search refuses it. A
-// document is a type and a number; the series is optional. An empty string
-// counts as not given, as the spec says. row is the start of the field name
-// for a row of a list, and empty otherwise.
+// checkPerson checks that a person is given by a tax number or by a
+// document, and not by both. The spec asks for it in two calls: a recipient
+// of [Client.SubmitSalaryRegistryBatch] with both is stored with an error and
+// not paid, and [Client.SearchSalaryRegistryRecipients] answers 400 to both,
+// to neither and to half a document. An empty string counts as not given.
+// row is the start of the field name for a row of a list, and empty
+// otherwise.
 func checkPerson(row, inn string, docType DocumentType, number, series string) error {
 	hasDocument := docType != "" || number != "" || series != ""
 	switch {
 	case inn != "" && hasDocument:
 		return fmt.Errorf("%w: %sinn and a document must not be given together", ErrInvalidRequest, row)
-	case inn != "":
-		return checkNotBlank(row+"inn", inn)
-	case !hasDocument:
+	case inn == "" && !hasDocument:
 		return fmt.Errorf("%w: %sinn or documentType and documentNumber is required", ErrInvalidRequest, row)
 	}
-	if err := checkNotBlank(row+"documentType", string(docType)); err != nil {
-		return err
+
+	return checkPersonValues(row, inn, docType, number, series)
+}
+
+// checkPersonValues is the check for [Client.CreateContact] and
+// [Client.CreateSalaryRegistry], where the spec has no rule for both or
+// neither. It refuses only what names nobody: a blank value, and a document
+// without its type or number when there is no tax number.
+func checkPersonValues(row, inn string, docType DocumentType, number, series string) error {
+	documentOnly := inn == "" && (docType != "" || number != "" || series != "")
+	for _, f := range []struct {
+		name, value string
+		required    bool
+	}{
+		{"inn", inn, false},
+		{"documentType", string(docType), documentOnly},
+		{"documentNumber", number, documentOnly},
+	} {
+		if f.value == "" && !f.required {
+			continue
+		}
+		if err := checkNotBlank(row+f.name, f.value); err != nil {
+			return err
+		}
 	}
 
-	return checkNotBlank(row+"documentNumber", number)
+	return nil
 }
 
 // checkRegistry checks what both registry calls require of the registry
@@ -74,21 +98,23 @@ func checkRegistry(senderIBAN, registryType, from, to string) error {
 }
 
 // checkRecipients checks the fields of each recipient but the amount, which
-// checkSalaryAmounts does. needName is set for the call whose schema
-// requires fullName.
-func checkRecipients(recipients SalaryRecipients, needName bool) error {
+// checkSalaryAmounts does. batch is set for [Client.SubmitSalaryRegistryBatch],
+// whose schema does not require fullName and has a rule for the person.
+func checkRecipients(recipients SalaryRecipients, batch bool) error {
 	for i := range recipients {
 		r := &recipients[i]
 		prefix := fmt.Sprintf("recipient %d: ", i+1)
 		if err := checkNotBlank(prefix+"iban", r.IBAN); err != nil {
 			return err
 		}
-		if needName {
+		check := checkPerson
+		if !batch {
 			if err := checkNotBlank(prefix+"fullName", r.FullName); err != nil {
 				return err
 			}
+			check = checkPersonValues
 		}
-		if err := checkPerson(prefix, r.INN, r.DocumentType, r.DocumentNumber, r.DocumentSeries); err != nil {
+		if err := check(prefix, r.INN, r.DocumentType, r.DocumentNumber, r.DocumentSeries); err != nil {
 			return err
 		}
 	}
@@ -96,13 +122,15 @@ func checkRecipients(recipients SalaryRecipients, needName bool) error {
 	return nil
 }
 
-// checkVisibleASCII refuses what a header value cannot carry unchanged:
-// spaces at its ends are trimmed on the way, so two keys could become one.
-func checkVisibleASCII(field, value string) error {
-	for i := range len(value) {
-		if value[i] < '!' || value[i] > '~' {
-			return fmt.Errorf("%w: %s must have only visible ASCII characters", ErrInvalidRequest, field)
-		}
+// checkHeaderValue refuses what a header cannot carry unchanged: whitespace
+// at the ends is trimmed on the way, so two keys could become one, and
+// control characters are not allowed in it. The rest is the caller's choice.
+func checkHeaderValue(field, value string) error {
+	if strings.TrimSpace(value) != value {
+		return fmt.Errorf("%w: %s must not have whitespace at its ends", ErrInvalidRequest, field)
+	}
+	if strings.ContainsFunc(value, unicode.IsControl) {
+		return fmt.Errorf("%w: %s must not have control characters", ErrInvalidRequest, field)
 	}
 
 	return nil

@@ -19,10 +19,10 @@ import (
 // [Client.PreparePayment], the salary calls [Client.CreateSalaryRegistry]
 // and [Client.SubmitSalaryRegistryBatch] (an Idempotency-Key that is not
 // empty and is not a UUID; the amount of a recipient; a required field that
-// is empty or blank; the dates),
+// is empty or blank; the dates; the tax number and the document),
 // [Client.SalaryRegistryStatus] (an id that is not a UUID),
 // [Client.SearchSalaryRegistryRecipients] (a RegistryID that is set and is
-// not a UUID), the payslip calls [Client.UploadPayslips],
+// not a UUID; no registry; the tax number and the document), the payslip calls [Client.UploadPayslips],
 // [Client.DeletePayslips], [Client.ImportStatus], [Client.DeleteImport],
 // [Client.SendPayslipsToMobile] and [Client.PayslipPDF] (the period; for
 // [Client.UploadPayslips] also the number of employees and their rows, and for
@@ -31,13 +31,12 @@ import (
 // [Client.SearchContacts] (the same, and a query of 1 or 2 characters),
 // [Client.SearchContactsAll] (the query; the iterator yields the error),
 // [Client.ContactByID], [Client.DeleteContact] and
-// [Client.DeleteContactsBatch] (an id that is not a UUID), and
-// [Client.Statement] (a limit above 500), and [Client.AccountBalances] (the
-// dates); for [Client.PreparePayment] also
-// an Idempotency-Key that is not empty and is outside 3 to 256 characters
-// or has other than visible ASCII ones. A person that has neither a tax
-// number nor a document, or both, is refused in [Client.CreateContact], the
-// two registry calls and the recipient search. Each one lists its limits.
+// [Client.DeleteContactsBatch] (an id that is not a UUID),
+// [Client.CreateContact] (the tax number and the document),
+// [Client.Statement] (a limit above 500) and [Client.AccountBalances] (the
+// dates). [Client.PreparePayment] also returns it for an Idempotency-Key
+// outside 3 to 256 characters, or with whitespace at its ends or control
+// characters. Each one lists its limits.
 //
 // The SDK also returns this error for an empty or blank path id in
 // [Client.Account], [Client.AccountBalances], [Client.PaymentState],
@@ -64,9 +63,9 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // [ErrInvalidRequest] with no request made. Lengths are in
 // characters, not bytes:
 //
-//   - idempotencyKey: 3 to 256, when not empty, and only visible ASCII
-//     characters: a header loses spaces at the ends of its value, so two
-//     keys could become the same one
+//   - idempotencyKey: 3 to 256, when not empty, without whitespace at its
+//     ends (a header loses it, so two keys could become the same one) and
+//     without control characters; any other key is sent as it is
 //   - Destination: 6 to 420 and not blank
 //   - Amount: 1 to 10000000000 minor units
 //   - Currency: 980, the only one the spec allows; "UAH" is refused
@@ -91,7 +90,7 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	if err := checkLength("Idempotency-Key", idempotencyKey, minPaymentKeyLength, maxPaymentKeyLength); err != nil {
 		return nil, err
 	}
-	if err := checkVisibleASCII("Idempotency-Key", idempotencyKey); err != nil {
+	if err := checkHeaderValue("Idempotency-Key", idempotencyKey); err != nil {
 		return nil, err
 	}
 	if err := checkPaymentRequest(in); err != nil {

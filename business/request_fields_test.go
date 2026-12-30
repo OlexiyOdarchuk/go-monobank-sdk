@@ -4,18 +4,24 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 // The rules below are from the published corp-api spec: the "required"
 // lists of CreatePaymentRequest, CreateSalaryRegistryRequest,
 // SalaryRecipientModel, SubmitSalaryRegistryBatchRequest and
 // SalaryRegistryBatchRecipientModel, "format: date" of the periods, and what
-// the descriptions say about a person: a tax number or a document, not both.
+// each call says about a person. The batch: "Одержувач визначається або за
+// inn, або за документом", and a row with both is stored with an error. The
+// recipient search: 400 for neither, for both and for half a document.
+// CreateContact and CreateSalaryRegistry: nothing.
 
 // sentBody runs do against a fake server and returns the bodies it got.
 func sentBody(t *testing.T, do func(c *Client) error) (bodies []string, err error) {
@@ -101,6 +107,10 @@ func TestPreparePayment_currency(t *testing.T) {
 	requireSentAs(t, in, do)
 }
 
+// The spec: a string of 3 to 256 characters, "Алгоритм створення такого
+// ключа клієнт реалізує на свій розсуд". What HTTP would change (whitespace
+// at the ends of a header value, RFC 9110 section 5.5) or cannot carry
+// (control characters) is refused; any other key goes out byte for byte.
 func TestPreparePayment_keyCharacters(t *testing.T) {
 	in := validPayment()
 	send := func(key string) func(c *Client) error {
@@ -110,15 +120,45 @@ func TestPreparePayment_keyCharacters(t *testing.T) {
 			return err
 		}
 	}
-	for _, key := range []string{"MARK ", " MARK", "MA RK", "ключ", "MARK\t", "MARK\n1", "MARK\x7f", "MARK\u00a0", "MARK\xff", "   "} {
-		requireNotSent(t, ErrInvalidRequest, "Idempotency-Key must have only visible ASCII characters", send(key))
+	for _, key := range []string{"MARK ", " MARK", "MARK\t", "\nMARK", "MARK\u00a0", "\u2003MARK", "   "} {
+		requireNotSent(t, ErrInvalidRequest, "Idempotency-Key must not have whitespace at its ends", send(key))
 	}
-	// The first and the last visible character, and a UUID.
-	for _, key := range []string{"!!!", "~~~", "a!~", "key-1", testSalaryKey, strings.Repeat("k", 256)} {
-		requireSentAs(t, in, send(key))
+	for _, key := range []string{"MA\tRK", "MA\nRK", "MA\r\nRK", "MARK\x00", "MARK\x7f", "MA\u0085RK", "MA\x1bRK"} {
+		requireNotSent(t, ErrInvalidRequest, "Idempotency-Key must not have control characters", send(key))
 	}
-	// The length is still counted in characters, and first.
-	requireNotSent(t, ErrInvalidRequest, "3 to 256 characters", send("ïï"))
+	for _, key := range []string{strings.Repeat("ї", 257), strings.Repeat("k", 257), "ïï", "k"} {
+		requireNotSent(t, ErrInvalidRequest, "3 to 256 characters", send(key))
+	}
+	for _, key := range []string{
+		"!!!", "key-1", testSalaryKey, strings.Repeat("k", 256),
+		"рахунок 42 від 30.12.2026", "a  b", "№42", "a\u00a0b", strings.Repeat("ї", 256), "😀😀😀", "ab\xff",
+	} {
+		for name, start := range map[string]func(*testing.T, http.Handler) (string, *http.Client){
+			"HTTP/1.1": func(t *testing.T, h http.Handler) (string, *http.Client) {
+				srv := httptest.NewServer(h)
+				t.Cleanup(srv.Close)
+
+				return srv.URL, srv.Client()
+			},
+			"HTTP/2.0": func(t *testing.T, h http.Handler) (string, *http.Client) {
+				srv := httptest.NewUnstartedServer(h)
+				srv.EnableHTTP2 = true
+				srv.StartTLS()
+				t.Cleanup(srv.Close)
+
+				return srv.URL, srv.Client()
+			},
+		} {
+			var got []string
+			url, hc := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, name, r.Proto)
+				got = append(got, r.Header.Values("Idempotency-Key")...)
+				_, _ = w.Write([]byte(`{"id":"id-1"}`))
+			}))
+			require.NoError(t, send(key)(New("test-token", monobank.WithBaseURL(url), monobank.WithHTTPClient(hc))), "%s %q", name, key)
+			assert.Equal(t, []string{key}, got, name)
+		}
+	}
 }
 
 func TestCreateSalaryRegistry_requiredFields(t *testing.T) {
@@ -207,7 +247,7 @@ func TestAccountBalances_dates(t *testing.T) {
 	for _, bad := range []string{
 		"", "MARK", "2025-13-01", "2025-13-40", "2025-00-10", "2025-01-00", "2025-04-31", "2025-02-29", "1900-02-29",
 		"2025-1-1", "25-01-01", "20250101", "2025/01/01", "01.01.2025", "2025-01-01 ", " 2025-01-01",
-		"2025-01-01T00:00:00Z", "12025-01-01", "-025-01-01", "２０２５-01-01",
+		"2025-01-01T00:00:00Z", "12025-01-01", "-025-01-01", "２０２５-01-01", "0000-01-01",
 	} {
 		requireNotSent(t, ErrInvalidRequest, "dateFrom must be a date, YYYY-MM-DD", send(bad, "2025-12-31"))
 		requireNotSent(t, ErrInvalidRequest, "dateTo must be a date, YYYY-MM-DD", send("2025-01-01", bad))
@@ -215,7 +255,7 @@ func TestAccountBalances_dates(t *testing.T) {
 	requireNotSent(t, ErrInvalidRequest, "dateTo is before dateFrom", send("2025-01-02", "2025-01-01"))
 	requireNotSent(t, ErrInvalidRequest, "dateTo is before dateFrom", send("2025-01-01", "2024-12-31"))
 	for _, p := range [][2]string{
-		{"2025-01-01", "2025-01-31"}, {"2025-01-01", "2025-01-01"}, {"2024-02-29", "2025-02-28"}, {"2000-02-29", "2099-12-31"},
+		{"2025-01-01", "2025-01-31"}, {"2025-01-01", "2025-01-01"}, {"2024-02-29", "2025-02-28"}, {"2000-02-29", "2099-12-31"}, {"0001-01-01", "9999-12-31"},
 	} {
 		bodies, err := sentBody(t, send(p[0], p[1]))
 		require.NoError(t, err)
@@ -273,6 +313,27 @@ func TestPerson_taxNumberOrDocument(t *testing.T) {
 	}
 	for name, call := range calls {
 		t.Run(name, func(t *testing.T) {
+			// Only the batch and the search have a rule against both and
+			// neither.
+			strict := strings.HasPrefix(name, "S")
+			row := ""
+			if strings.HasSuffix(name, "Registry") || strings.HasSuffix(name, "Batch") {
+				row = "recipient 2: "
+			}
+			for _, tc := range []struct {
+				p    personFields
+				text string
+			}{
+				{personFields{inn: " "}, "inn is empty or blank"},
+				{personFields{docType: IDCard}, "documentNumber is empty or blank"},
+				{personFields{docType: IDCard, number: "\t"}, "documentNumber is empty or blank"},
+				{personFields{number: "MARK"}, "documentType is empty or blank"},
+				{personFields{docType: " ", number: "MARK"}, "documentType is empty or blank"},
+				{personFields{series: "MARK"}, "documentType is empty or blank"},
+			} {
+				_, do := call(tc.p)
+				requireNotSent(t, ErrInvalidRequest, row+tc.text, do)
+			}
 			for _, tc := range []struct {
 				p    personFields
 				text string
@@ -282,18 +343,19 @@ func TestPerson_taxNumberOrDocument(t *testing.T) {
 				{personFields{inn: "MARK", docType: IDCard}, "inn and a document must not be given together"},
 				{personFields{inn: "MARK", number: "MARK"}, "inn and a document must not be given together"},
 				{personFields{inn: "MARK", series: "MARK"}, "inn and a document must not be given together"},
-				{personFields{inn: " "}, "inn is empty or blank"},
-				{personFields{docType: IDCard}, "documentNumber is empty or blank"},
-				{personFields{docType: IDCard, number: "\t"}, "documentNumber is empty or blank"},
-				{personFields{number: "MARK"}, "documentType is empty or blank"},
-				{personFields{docType: " ", number: "MARK"}, "documentType is empty or blank"},
-				{personFields{series: "MARK"}, "documentType is empty or blank"},
 			} {
-				if strings.Contains(name, "Registry") && !strings.HasPrefix(name, "Search") {
-					tc.text = "recipient 2: " + tc.text
+				in, do := call(tc.p)
+				if strict {
+					requireNotSent(t, ErrInvalidRequest, row+tc.text, do)
+				} else {
+					requireSentAs(t, in, do)
 				}
-				_, do := call(tc.p)
-				requireNotSent(t, ErrInvalidRequest, tc.text, do)
+			}
+			if !strict {
+				for _, p := range []personFields{{inn: "MARK", number: " "}, {inn: "MARK", docType: "\t"}, {inn: " ", docType: IDCard, number: "MARK"}} {
+					_, do := call(p)
+					requireNotSent(t, ErrInvalidRequest, "is empty or blank", do)
+				}
 			}
 			for _, p := range []personFields{
 				{inn: "3096889974"},
@@ -306,6 +368,28 @@ func TestPerson_taxNumberOrDocument(t *testing.T) {
 				requireSentAs(t, in, do)
 			}
 		})
+	}
+}
+
+// 400 REGISTRY_IDENTIFIER_REQUIRED: neither registryId nor
+// registryReference. An empty string counts as not given.
+func TestSearchSalaryRegistryRecipients_registryRequired(t *testing.T) {
+	send := func(id, reference string) (in *SearchSalaryRegistryRecipientRequest, do func(c *Client) error) {
+		in = &SearchSalaryRegistryRecipientRequest{RegistryID: id, RegistryReference: reference, INN: "3096889974"}
+
+		return in, func(c *Client) error {
+			_, err := c.SearchSalaryRegistryRecipients(t.Context(), in)
+
+			return err
+		}
+	}
+	for _, reference := range []string{"", " \t"} {
+		_, do := send("", reference)
+		requireNotSent(t, ErrInvalidRequest, "registryId or registryReference is required", do)
+	}
+	for _, p := range [][2]string{{testRegistryID, ""}, {"", " r "}, {testRegistryID, "r"}, {testRegistryID, " "}} {
+		in, do := send(p[0], p[1])
+		requireSentAs(t, in, do)
 	}
 }
 

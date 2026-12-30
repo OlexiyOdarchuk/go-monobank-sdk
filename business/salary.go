@@ -64,8 +64,13 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // After that the fields the spec requires are checked, also with
 // [ErrInvalidRequest]: RegistryName, SenderIBAN and SalaryRegistryType are
 // not blank; From and To are dates, YYYY-MM-DD, To not before From; there is
-// at least one recipient; and each has an IBAN, a FullName and either an
-// INN or a document (DocumentType and DocumentNumber), not both.
+// at least one recipient; and each has an IBAN and a FullName. The spec has no
+// rule here for a recipient with both an INN and a document, or with neither,
+// so both go to the bank; a blank INN, DocumentType or DocumentNumber, or
+// a document without its type or number and without an INN, is refused.
+//
+// One recipient that does not pass stops the whole registry: nothing is
+// sent, and the error names the first such row.
 //
 // A 200 without an id, or with one of whitespace only, is an error
 // wrapping [monobank.ErrEmptyResponse], as is one without a body: the
@@ -97,7 +102,7 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	if len(in.Recipients) == 0 {
 		return nil, fmt.Errorf("%w: recipients must not be empty", ErrInvalidRequest)
 	}
-	if err := checkRecipients(in.Recipients, true); err != nil {
+	if err := checkRecipients(in.Recipients, false); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
@@ -203,7 +208,10 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // are checked, with [ErrInvalidRequest]: SenderIBAN and SalaryRegistryType
 // are not blank; From and To are dates, YYYY-MM-DD, To not before From; and
 // each recipient has an IBAN and either an INN or a document (DocumentType
-// and DocumentNumber), not both. RegistryName and FullName are optional
+// and DocumentNumber), not both: the spec says that a row with both is stored
+// with an error and is not paid. One recipient that does not pass stops
+// the whole batch: nothing is sent, and the error names the first such row.
+// RegistryName and FullName are optional
 // here. All of them are checked before any request is made. The amount error names the recipient by its
 // position in the batch, counting from 1, never the amount.
 //
@@ -239,8 +247,7 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	if err := checkRegistry(in.SenderIBAN, in.SalaryRegistryType, in.From, in.To); err != nil {
 		return nil, err
 	}
-	// The spec requires no fullName here.
-	if err := checkRecipients(in.Recipients, false); err != nil {
+	if err := checkRecipients(in.Recipients, true); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)

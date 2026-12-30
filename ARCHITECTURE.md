@@ -332,11 +332,16 @@ three times in a row is `monobank.ErrEmptyResponse`.
   `acquiring`, `personal` and `corporate`, `ErrInvalidRequest` in `business`
   (`ErrOperationRefRequired` for `Operation`). `corporate.RevokeGrant` also refuses a
   request ID with spaces at its ends or control characters, and `business.PreparePayment`
-  blank IBANs, receiver code and name, payer id, destination and reference, a currency other than `980`
-  and an idempotency key with other than visible ASCII characters. The salary registry calls of
-  `business` refuse a missing required field, and they, `CreateContact` and the recipient
-  search a person with both a tax number and a document or with neither, because the bank
-  stores a row with both and does not pay it. `business.StatementAll` with
+  blank IBANs, receiver code and name, payer id, destination and reference, a currency other
+  than `980` and an idempotency key with whitespace at its ends or control characters (the
+  spec leaves the rest of the key to the client). The salary registry calls of `business`
+  refuse a missing required field. `SubmitSalaryRegistryBatch` and the recipient search refuse
+  a person with both a tax number and a document, or with neither: by the spec the batch
+  stores a row with both with an error and does not pay it, and the search answers 400, as it
+  does without a registry. The spec has no such rule for `CreateSalaryRegistry` and
+  `CreateContact`, so there only a blank value or half a document is refused. One bad row
+  stops the whole registry or batch before it is sent.
+  `business.StatementAll` with
   `to` before `from` yields one error matching `bank.ErrInvalidTimeRange` and
   `business.ErrInvalidTimeRange`. `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after

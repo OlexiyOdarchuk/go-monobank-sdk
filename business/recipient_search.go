@@ -174,10 +174,11 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // both are given; the error names the field, never the ID. An empty
 // RegistryID is left out of the request.
 //
-// The recipient is given by the INN or by DocumentType and DocumentNumber.
-// Neither, both, or a value of whitespace only is refused with
-// [ErrInvalidRequest] too. A request without a RegistryID and a
-// RegistryReference is left to the bank.
+// A RegistryID or a RegistryReference is required, and the recipient is given
+// by the INN or by DocumentType and DocumentNumber, not by both. The spec
+// answers 400 to a request without a registry, without a recipient, with an
+// INN and any document field, or with half a document; the SDK refuses these,
+// and a value of whitespace only, with [ErrInvalidRequest] too.
 //
 // There is no pagination: one request returns all matches, bounded only
 // by the client's response limit ([monobank.WithMaxResponseSize], which
@@ -207,6 +208,8 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 		if err := checkUUID("registryId", in.RegistryID); err != nil {
 			return nil, err
 		}
+	} else if blank(in.RegistryReference) {
+		return nil, fmt.Errorf("%w: registryId or registryReference is required", ErrInvalidRequest)
 	}
 	if err := checkPerson("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
 		return nil, err
