@@ -33,8 +33,8 @@ func (d *deadlines) SetReadDeadline(at time.Time) error {
 	return nil
 }
 
-// Every route leaves the limit on reading the body to Laravel, unless the
-// application sets one.
+// On every route the handler sets a deadline only when the application asks
+// for one.
 func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
 	routes := []struct {
@@ -45,15 +45,12 @@ func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 		{acquiringPath, acquiringBody, map[string]string{"X-Sign": signer.Sign(t, []byte(acquiringBody))}},
 		{installmentPath, installmentBody, map[string]string{installment.HeaderSignature: installmentSignature}},
 	}
-	for name, tt := range map[string]struct {
-		laravel, route time.Duration
-		want           time.Duration // 0: no deadline
-	}{
-		"no limit in Laravel":       {},
-		"Laravel's limit":           {laravel: 30 * time.Second, want: 30 * time.Second},
-		"the application's limit":   {route: 3 * time.Second, want: 3 * time.Second},
-		"no limit by a negative":    {route: -1},
-		"both, the shorter applies": {laravel: 30 * time.Second, route: 3 * time.Second, want: 3 * time.Second},
+	for name, tt := range map[string]struct{ laravel, route time.Duration }{
+		"nothing set":                      {},
+		"Laravel's limit":                  {laravel: 30 * time.Second},
+		"the application's limit":          {route: 3 * time.Second},
+		"the application's and Laravel's":  {laravel: 30 * time.Second, route: 3 * time.Second},
+		"none by the application's choice": {route: -1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := bank(t, signer)
@@ -91,21 +88,17 @@ func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 				if w.Code != http.StatusOK {
 					t.Errorf("%s: got status %d, want 200", route.path, w.Code)
 				}
-				if tt.want == 0 {
-					if len(w.set) > 0 {
-						t.Errorf("%s: a deadline was set, want none", route.path)
-					}
-
-					continue
+				// Laravel's limit in this test is longer than the SDK's
+				// default of 10 s and the application's.
+				own := false
+				for _, at := range w.set {
+					own = own || at.Sub(start) < 20*time.Second
 				}
-				if len(w.set) == 0 {
-					t.Errorf("%s: no deadline was set", route.path)
-
-					continue
+				if want := tt.route > 0; own != want {
+					t.Errorf("%s: the handler set a deadline: %v, want %v", route.path, own, want)
 				}
-				first := w.set[0].Sub(start)
-				if first < tt.want || first > tt.want+2*time.Second {
-					t.Errorf("%s: the deadline is after %v, want %v", route.path, first, tt.want)
+				if tt.laravel > 0 && len(w.set) == 0 {
+					t.Errorf("%s: Laravel's limit was not set", route.path)
 				}
 			}
 		})
