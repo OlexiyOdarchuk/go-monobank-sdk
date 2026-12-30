@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"reflect"
 	"runtime/debug"
+	"slices"
 	"time"
 )
 
@@ -156,3 +157,11 @@ func WaitIdle() {
 
 // CurrentReportURL is where [Publish] would send in these tests.
 func CurrentReportURL() string { return reportURL }
+
+// ReverseEndpoints reverses the rows of the endpoint table.
+func ReverseEndpoints() { slices.Reverse(endpointRows) }
+
+// EndpointWith is an endpoint outside the table whose spec lists statuses.
+func EndpointWith(statuses ...int) Endpoint {
+	return Endpoint{&endpointRow{method: "GET", path: "/test/only", statuses: statuses}}
+}

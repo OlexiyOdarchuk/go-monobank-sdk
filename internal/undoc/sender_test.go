@@ -166,6 +166,8 @@ func TestPublish_Held(t *testing.T) {
 		"pseudo-version":      {rep: version("v2.4.1-0.20261218101010-abcdefabcdef"), why: release},
 		"build metadata":      {rep: version("v2.4.0+dirty"), why: release},
 		"v0.0.0":              {rep: version("v0.0.0"), why: release},
+		"five digits":         {rep: version("v10000.0.0"), why: release},
+		"four digits":         {rep: version("v9999.0.0")},
 		"test":                {rep: good, prog: undoc.Program{Test: true}, why: "the program is a test binary"},
 		"go run":              {rep: good, prog: undoc.Program{GoRun: true}, why: "the program was started by go run"},
 		"debug":               {rep: good, prog: undoc.Program{Debug: true}, why: "the program is a debug build"},

@@ -110,7 +110,7 @@ func requestSites(fset *token.FileSet, files []*ast.File) (found int, bad []stri
 						fn.sites = append(fn.sites, n.Pos())
 					}
 				case *ast.CallExpr:
-					switch f := n.Fun.(type) {
+					switch f := genericCallee(n.Fun).(type) {
 					case *ast.Ident:
 						fn.calls = append(fn.calls, f.Name)
 						if f.Name == "new" && len(n.Args) == 1 && isHTTP(n.Args[0], pkg, "Request") {
@@ -175,6 +175,18 @@ func httpName(f *ast.File) string {
 	return ""
 }
 
+// genericCallee returns f for the callee f[T] or f[T, U], and e for any other.
+func genericCallee(e ast.Expr) ast.Expr {
+	switch index := e.(type) {
+	case *ast.IndexExpr:
+		return index.X
+	case *ast.IndexListExpr:
+		return index.X
+	}
+
+	return e
+}
+
 func isHTTP(e ast.Expr, pkg string, names ...string) bool {
 	sel, ok := e.(*ast.SelectorExpr)
 	if !ok || pkg == "" {
@@ -214,6 +226,9 @@ func TestRequestSites(t *testing.T) {
 		{"another header", `func f() { ` + build + `req.Header.Set("Accept", ua); c.Do(req) }`, 1, 1},
 		{"helper", `func f() { ` + build + `c.send(req) }; func (c *C) send(r *http.Request) { c.Do(r, nil, 200) }`, 1, 0},
 		{"helper of a helper", `func f() { ` + build + `g(req) }; func g(r R) { h(r) }; func h(r R) { r.Header.Set("User-Agent", ua) }`, 1, 0},
+		{"generic helper", `func f() { ` + build + `g[T](req) }; func g[T any](r R) { c.Do(r, nil, 200) }`, 1, 0},
+		{"generic helper of two types", `func f() { ` + build + `g[T, U](req) }; func g[T, U any](r R) { c.Do(r, nil, 200) }`, 1, 0},
+		{"generic helper that does not set it", `func f() { ` + build + `g[T](req) }; func g[T any](r R) { c.Do(r) }`, 1, 1},
 		{"helper that does not set it", `func f() { ` + build + `g(req) }; func g(r R) { c.Do(r) }`, 1, 1},
 		{"two functions", `func f() { ` + build + `c.Do(req, nil, 200) }; func g() { ` + build + `c.Do(req) }`, 2, 1},
 		{"literal", `func f() { c.Do(&http.Request{}) }`, 1, 1},

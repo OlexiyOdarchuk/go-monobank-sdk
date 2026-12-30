@@ -75,11 +75,6 @@ func (rep *Report) Reason() string {
 	}
 	switch rep.kind {
 	case UnknownValue:
-		if rep.withheld {
-			b.WriteString(", and " + path + " was an unknown value")
-
-			break
-		}
 		b.WriteString(", and " + path + " was ")
 		if rep.value == unknownSeg || rep.value == "" {
 			b.WriteString("a value")

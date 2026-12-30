@@ -71,8 +71,9 @@ func newLimitsProbe(t *testing.T) *limitsProbe {
 
 			return
 		}
-		// The status is for SalaryRegistryStatus, which needs one since #407.
-		_, _ = w.Write([]byte(`{"id":"pmt-1","status":"SAVED"}`))
+		// The status is for SalaryRegistryStatus, registryState for the
+		// recipient search: an answer without them is an error.
+		_, _ = w.Write([]byte(`{"id":"pmt-1","status":"SAVED","registryState":"DONE"}`))
 	}))
 	t.Cleanup(srv.Close)
 	p.c = business.New("test-token",
@@ -338,7 +339,9 @@ func prepareWithKey(p *limitsProbe, key string) error {
 func TestPreparePayment_idempotencyKeyLength(t *testing.T) {
 	rep := strings.Repeat
 	// One character each, of 2 and 4 bytes. The emoji is also two UTF-16 units.
-	// minLength and maxLength count characters, not bytes.
+	// minLength and maxLength count characters, not bytes. A key of the right
+	// length with such characters is refused by another rule, in
+	// TestPreparePayment_keyCharacters.
 	refused := map[string]string{
 		"1 ascii":                "a",
 		"2 ascii":                "ab",
@@ -364,20 +367,14 @@ func TestPreparePayment_idempotencyKeyLength(t *testing.T) {
 		})
 	}
 	sent := map[string]string{
-		"3 ascii":              "abc",
-		"4 ascii":              "abcd",
-		"uuid":                 "123e4567-e89b-12d3-a456-426614174000",
-		"255 ascii":            rep("a", 255),
-		"256 ascii":            rep("a", 256),
-		"3 cyrillic (6 bytes)": rep("ж", 3),
-		"256 cyrillic":         rep("ж", 256),
-		"3 emoji (12 bytes)":   rep("😀", 3),
-		"256 emoji":            rep("😀", 256),
-		"3 bad bytes":          "\xff\xff\xff",
-		"mixed 256":            rep("aж😀", 85) + "a",
-		"punctuation":          "a-_.",
-		"digits":               "123",
-		"dash at the end":      "ab-",
+		"3 ascii":         "abc",
+		"4 ascii":         "abcd",
+		"uuid":            "123e4567-e89b-12d3-a456-426614174000",
+		"255 ascii":       rep("a", 255),
+		"256 ascii":       rep("a", 256),
+		"punctuation":     "a-_.",
+		"digits":          "123",
+		"dash at the end": "ab-",
 	}
 	for name, key := range sent {
 		t.Run("sent "+name, func(t *testing.T) {
@@ -465,16 +462,14 @@ func TestSalaryCalls_keyMustBeAUUID(t *testing.T) {
 	}
 	t.Run("CreateSalaryRegistry sends a UUID", func(t *testing.T) {
 		p := newLimitsProbe(t)
-		_, err := p.c.CreateSalaryRegistry(t.Context(), uuidLower, &business.CreateSalaryRegistryRequest{})
+		in := salaryRegistry(salaryRecipient(100))
+		_, err := p.c.CreateSalaryRegistry(t.Context(), uuidLower, &in)
 		require.NoError(t, err)
 		assert.Equal(t, []string{uuidLower}, p.requireOneRequest(t).header.Values("Idempotency-Key"))
 	})
 	t.Run("SubmitSalaryRegistryBatch sends a UUID", func(t *testing.T) {
 		p := newLimitsProbe(t)
-		in := business.SubmitSalaryRegistryBatchRequest{
-			RegistryReference: "salary-2026-09-001", // required since #399
-			Recipients:        business.SalaryRecipients{salaryRecipient(100)},
-		}
+		in := salaryBatch(salaryRecipient(100))
 		_, err := p.c.SubmitSalaryRegistryBatch(t.Context(), uuidLower, &in)
 		require.NoError(t, err)
 		assert.Equal(t, []string{uuidLower}, p.requireOneRequest(t).header.Values("Idempotency-Key"))

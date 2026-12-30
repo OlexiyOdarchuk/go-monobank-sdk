@@ -5,9 +5,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 )
 
 // Uncompressed encoding of a secp256k1 point (SEC 1, §2.3.3): one
@@ -40,6 +43,10 @@ var ErrInvalidPubKey = errors.New("invalid serverPubKey: not an uncompressed sec
 // If you use [webhook.Handler], it does this automatically: it stores
 // [ServerKey], reads X-Key-Id from each request, and requests a new
 // key via [Client.ServerKey] when needed.
+//
+// The ID is never blank: an answer without it is an error wrapping
+// [monobank.ErrEmptyResponse]. ServerTime is the zero time when the answer
+// had none.
 type ServerKey struct {
 	ID         string
 	PubKey     *ecdsa.PublicKey
@@ -52,7 +59,7 @@ type ServerKey struct {
 type bankSyncResponse struct {
 	ServerKeyID    string `json:"serverKeyId"`
 	ServerPubKey   string `json:"serverPubKey"`
-	ServerTimeMsec int64  `json:"serverTimeMsec"`
+	ServerTimeMsec *int64 `json:"serverTimeMsec"`
 }
 
 func (r bankSyncResponse) asServerKey() (*ServerKey, error) {
@@ -72,6 +79,14 @@ func (r bankSyncResponse) asServerKey() (*ServerKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidPubKey, err)
 	}
+	if strings.TrimSpace(r.ServerKeyID) == "" {
+		return nil, nofield.Error("bank: the response has no serverKeyId")
+	}
+	var serverTime time.Time
+	if r.ServerTimeMsec != nil {
+		serverTime = time.UnixMilli(*r.ServerTimeMsec)
+	}
+
 	return &ServerKey{
 		ID: r.ServerKeyID,
 		PubKey: &ecdsa.PublicKey{
@@ -80,6 +95,6 @@ func (r bankSyncResponse) asServerKey() (*ServerKey, error) {
 			X:     pk.X(),
 			Y:     pk.Y(),
 		},
-		ServerTime: time.UnixMilli(r.ServerTimeMsec),
+		ServerTime: serverTime,
 	}, nil
 }

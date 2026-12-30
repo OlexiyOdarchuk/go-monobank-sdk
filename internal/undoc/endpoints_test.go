@@ -58,12 +58,15 @@ func TestEndpointOf(t *testing.T) {
 		{0, "", "", ""},
 	} {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
-			got := undoc.EndpointOf(tt.client, tt.method, tt.path).Where()
-			if tt.want == "" {
-				assert.Equal(t, undoc.UnlistedEndpoint, got)
-				return
+			for _, order := range []string{"as generated", "reversed"} {
+				got := undoc.EndpointOf(tt.client, tt.method, tt.path).Where()
+				if tt.want == "" {
+					assert.Equal(t, undoc.UnlistedEndpoint, got, order)
+				} else {
+					assert.Equal(t, tt.want, got.String(), order)
+				}
+				undoc.ReverseEndpoints()
 			}
-			assert.Equal(t, tt.want, got.String())
 		})
 	}
 	assert.Equal(t, undoc.UnlistedEndpoint, undoc.Endpoint{}.Where())
@@ -91,7 +94,11 @@ func TestEndpoint_Unexpected(t *testing.T) {
 	obj := `{"errorDescription":"x"}`
 	contact := undoc.EndpointOf(undoc.ClientBusiness, "GET", "/ext/v1/salary-contacts/1") // 200 400 403 404 406 429
 	grants := undoc.EndpointOf(undoc.ClientCorporate, "POST", "/personal/corp/rename")    // 200 400 403 429
+	hook := undoc.EndpointOf(undoc.ClientPersonal, "POST", "/personal/webhook")           // 200
+	rates := undoc.EndpointOf(undoc.ClientBank, "GET", "/bank/currency")                  // 200 429
 	require.Equal(t, "GET /ext/v1/salary-contacts/{id}", contact.Where().String())
+	require.Equal(t, "POST /personal/webhook", hook.Where().String())
+	require.Equal(t, "GET /bank/currency", rates.Where().String())
 	for _, tt := range []struct {
 		name   string
 		e      undoc.Endpoint
@@ -113,6 +120,13 @@ func TestEndpoint_Unexpected(t *testing.T) {
 		{"499", contact, 499, known, obj, true},
 		{"500", contact, 500, unknown, obj, false},
 		{"503", contact, 503, unknown, obj, false},
+		// The rule agreed with monobank-rs for a spec without any 4xx.
+		{"no 4xx in the spec, 400", hook, 400, known, obj, false},
+		{"no 4xx in the spec, 400, another error body", hook, 400, unknown, obj, true},
+		{"no 4xx in the spec, 409", hook, 409, known, obj, true},
+		{"no 4xx in the spec, 422", hook, 422, known, obj, true},
+		{"only a 5xx beside 200 in the spec, 400", undoc.EndpointWith(200, 500), 400, known, obj, false},
+		{"a 4xx in the spec, 400", rates, 400, known, obj, true},
 		// Not monobank: a proxy page, a captive portal.
 		{"empty body", contact, 409, unknown, "", false},
 		{"blank body", contact, 409, unknown, " \r\n", false},
@@ -133,7 +147,6 @@ func TestEndpoint_Unexpected(t *testing.T) {
 // accept. Their reports give the warn and are never sent.
 var notShared = map[string]string{
 	"GET /bank/jar/{longJarId}": "a public jar: no spec, and not in the list of monobank-rs",
-	"POST /api/handler":         "a public jar by its short id: monobank-rs adds it in its PR 452; drop this line with the update",
 }
 
 func TestTableMatchesTheSharedList(t *testing.T) {
@@ -171,6 +184,10 @@ func TestSharedVocab(t *testing.T) {
 	}
 	v := undoc.SharedVocab()
 	require.NoError(t, build(whereClientInfo, hit).Validate(v))
+	// A key of a body is matched as the decoder does it.
+	for name, want := range map[string]bool{"clientId": true, "CLIENTID": true, "clientid": true, "IvanPetrenko": false} {
+		assert.Equal(t, want, v.Names().Has(name), name)
+	}
 	require.ErrorIs(t, build(undoc.EndpointOf(undoc.ClientJar, "GET", "/bank/jar/x").Where(), hit).Validate(v), undoc.ErrInvalid)
 	require.NoError(t, build(whereClientInfo, undoc.NewEnumHit(undoc.PathOf("clientId"), "newCard")).Validate(v))
 	for _, name := range []string{"IvanPetrenko", "accountS", "clientid"} {

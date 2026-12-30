@@ -323,7 +323,8 @@ func isInsecureBaseURL(uri string) bool {
 // earlier WithRetry, else the default.
 //
 // Not every request is retried. GET, HEAD, PUT, DELETE and OPTIONS are;
-// so is the read-only salary registry recipient search. Other POST
+// so are the read-only salary registry recipient search and
+// personal.Client.PaymentStatus. Other POST
 // and PATCH requests require an Idempotency-Key header or
 // [WithUnsafeRetries]; and a method whose godoc says its request is sent
 // once never is. A transport failure (a refused connection, a timeout) is
@@ -443,8 +444,9 @@ func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 // is sent once. Those are the calls that move money or create something
 // that can be paid ([acquiring.Client.CreateInvoice],
 // [acquiring.Client.CancelInvoice], [openbanking.Client.CreatePayment],
-// [personal.Client.CreatePayment] and the like), and the calls where a
-// repeat could report work that was done as a failure, such as
+// [personal.Client.CreatePayment] and the like), the two that create and
+// start an Open Banking consent ([openbanking.Client.CreateConsent]), and the
+// calls where a repeat could report work that was done as a failure, such as
 // [acquiring.Client.RemoveInvoice]. A request you build yourself for
 // [Client.Do] is not one of them, whatever its path.
 //
@@ -457,7 +459,7 @@ func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 // bank does not deduplicate, so a request built by hand for
 // [Client.Do] with the header is retried without that protection. For
 // the remaining POST methods (webhook addresses, contacts, payslips,
-// keys, consents, signing requests), if you are sure the endpoint is
+// keys, signing requests), if you are sure the endpoint is
 // idempotent on Mono's side or are happy to live with duplicates, set
 // WithUnsafeRetries(true).
 func WithUnsafeRetries(enabled bool) Option {

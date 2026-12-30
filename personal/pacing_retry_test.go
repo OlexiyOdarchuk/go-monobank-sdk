@@ -154,11 +154,9 @@ func TestPersonalRouteLimiterKeys(t *testing.T) {
 // at once, so that any time a call takes is the limiter's.
 func limitedClient(limiter monobank.RateLimiter) *Client {
 	return New("test", monobank.WithRateLimiter(limiter), monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
-		body := "{}"
+		body := `{"clientId":"c1","paymentId":"001","status":"awaiting_confirmation"}`
 		switch r.URL.Path {
-		case "/personal/payment/create":
-			body = `{"paymentId":"001"}`
-		case "/personal/payment/status", "/personal/payment/cancel", "/personal/client-info":
+		case "/personal/payment/create", "/personal/payment/status", "/personal/payment/cancel", "/personal/client-info":
 		default:
 			body = "[]"
 		}
@@ -203,7 +201,7 @@ func TestNestedLimiterKey(t *testing.T) {
 			client = New("token", monobank.WithRateLimiter(monobank.NewKeyedLimiter(time.Minute, 1, 0)), monobank.WithRequestHook(hook), monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
 				body := "[]"
 				if r.URL.Path == "/personal/client-info" {
-					body = "{}"
+					body = `{"clientId":"c1"}`
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})))

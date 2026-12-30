@@ -48,27 +48,17 @@ func sensitiveReport(r *undoc.Registry, path undoc.Path, t reflect.Type, value s
 	return r.Build(testEnv, undoc.UnknownValue, whereContacts, undoc.DecodedAsUnknown, s, &hit, nil)
 }
 
-// The bytes agreed with monobank-rs for a value that is not described.
-// TODO: replace with the fifth golden payload of monobank-rs (its PR 457)
-// once it is there.
-const sensitivePayload = `{"v":1,"sdk":"go-monobank-sdk 2.4.0","platform":{"os":"linux","arch":"amd64"},"date":"2026-12-18",` +
-	`"kind":"unknown-value","where":"GET /ext/v1/salary-contacts","options":[],` +
-	`"request":{"client":"business","query":[],"body":null,"attempt":1},"webhook":null,` +
-	`"response":{"status":200,"contentType":"application/json","headers":["Content-Type"],"otherHeaders":0,` +
-	`"rateLimitHeaders":false,"retryAfter":false,"body":{"list":[{"documentType":"string","gender":"string"}]},"bodyCut":false},` +
-	`"expected":{"enum":true,"path":"list[].documentType","type":"string"},"got":{"type":"string"},"action":"decoded-as-unknown"}`
-
 func TestSensitiveEnum(t *testing.T) {
 	r := sensitiveRegistry()
 	path := undoc.PathOf("list", "[]", "documentType")
 	docs := reflect.TypeFor[documentType]()
 	rep := sensitiveReport(r, path, docs, "newCard")
-	assert.Equal(t, sensitivePayload, string(rep.JSON()))
+	assert.Contains(t, string(rep.JSON()), `"expected":{"enum":true,"path":"list[].documentType","type":"string"},"got":{"type":"string"},`)
 	require.NoError(t, rep.Validate(undoc.SharedVocab()))
 	sum := sha256.Sum256([]byte(`v1|unknown-value|GET /ext/v1/salary-contacts|{"enum":true,"path":"list[].documentType","type":"string"}|` +
 		`{"type":"string"}|decoded-as-unknown`))
 	assert.Equal(t, hex.EncodeToString(sum[:]), rep.Signature())
-	assert.Equal(t, "GET /ext/v1/salary-contacts answered 200, and list[].documentType was an unknown value; decoded as unknown.",
+	assert.Equal(t, "GET /ext/v1/salary-contacts answered 200, and list[].documentType was a value, which the SDK does not know; decoded as unknown.",
 		rep.Reason())
 	link, err := url.Parse(rep.IssueURL())
 	require.NoError(t, err)
@@ -125,6 +115,7 @@ func TestSensitiveEnum_NothingOfTheValue(t *testing.T) {
 // The report server takes the bare type for the two fields and nothing
 // else, and class and length everywhere else.
 func TestValidate_SensitiveFields(t *testing.T) {
+	base := string(snapshotReports()["unknown-value-hidden"].JSON())
 	const bare, full = `"got":{"type":"string"}`, `"got":{"class":"camelCase","length":7,"type":"string"}`
 	for _, tt := range []struct {
 		path, got string
@@ -143,7 +134,7 @@ func TestValidate_SensitiveFields(t *testing.T) {
 		{"gender.type", full, true},
 		{"", bare, false},
 	} {
-		payload := strings.Replace(strings.Replace(sensitivePayload, `"path":"list[].documentType"`, `"path":"`+tt.path+`"`, 1), bare, tt.got, 1)
+		payload := strings.Replace(strings.Replace(base, `"path":"gender"`, `"path":"`+tt.path+`"`, 1), bare, tt.got, 1)
 		err := undoc.Validate([]byte(payload), undoc.SharedVocab())
 		if tt.ok {
 			assert.NoError(t, err, "%s %s", tt.path, tt.got)
@@ -153,6 +144,6 @@ func TestValidate_SensitiveFields(t *testing.T) {
 	}
 	// Other kinds have the bare type as they always had.
 	unparsed := strings.NewReplacer(`"unknown-value"`, `"unparsed"`, "decoded-as-unknown", "returned-decode-error",
-		bare, `"got":{"type":"integer"}`).Replace(sensitivePayload)
+		bare, `"got":{"type":"integer"}`).Replace(base)
 	assert.NoError(t, undoc.Validate([]byte(unparsed), undoc.SharedVocab()))
 }

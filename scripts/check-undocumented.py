@@ -25,6 +25,10 @@ Usage:  check-undocumented.py             offline, run by CI: the Go file is
 --update reads only specs whose hash is pinned. When one has changed, it
 updates the lists, keeps the old statuses and exits 1: check the package
 against the new spec and pin it with check-spec-drift.py --update first.
+
+The offline check compares files with files. Statuses edited by hand in
+endpoints.json, with the Go file written to match, pass it; only --update
+reads the specs again, and its diff shows the edit.
 """
 import argparse
 import importlib.util
@@ -103,7 +107,7 @@ def render(table: dict[str, list[int]], where: list[str], fields: list[str]) -> 
            "var endpointRows = []endpointRow{"]
     for route in sorted(rows):
         method, path = route.split(" ")
-        if not all(isinstance(s, int) for s in rows[route]) or not ROUTE.fullmatch(route):
+        if not all(type(s) is int for s in rows[route]) or not ROUTE.fullmatch(route):
             raise ValueError(f"unexpected row {route!r}")
         statuses = f"[]int{{{', '.join(map(str, rows[route]))}}}" if rows[route] else "nil"
         out.append(f'\t{{"{method}", "{path}", {statuses}}},')
