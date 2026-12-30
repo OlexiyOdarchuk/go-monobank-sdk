@@ -35,7 +35,9 @@ func (b *failingBody) Read(p []byte) (int, error) {
 // host only, as the other request errors do, and the causes stay
 // reachable.
 func TestReadBodyErrorMasksBaseURL(t *testing.T) {
-	base := "http://" + baseUser + ":" + basePass + "@inst.example/" + basePrefix
+	base := "http://inst.example/" + basePrefix
+	// A transport of its own, a proxy for example, may name another URL.
+	nested := "https://" + baseUser + ":" + basePass + "@proxy.example/" + basePrefix
 	cases := []struct {
 		name       string
 		status     int
@@ -69,7 +71,7 @@ func TestReadBodyErrorMasksBaseURL(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				readErr := &url.Error{Op: "read", URL: r.URL.String(), Err: io.ErrUnexpectedEOF}
+				readErr := &url.Error{Op: "read", URL: nested, Err: io.ErrUnexpectedEOF}
 				body := &failingBody{r: strings.NewReader(`{"a":`), err: fmt.Errorf("stream for %s: %w", r.URL, readErr)}
 
 				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(body), Request: r, Header: http.Header{}}, nil

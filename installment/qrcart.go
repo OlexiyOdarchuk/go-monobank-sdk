@@ -26,8 +26,10 @@ type QRCartIdentifierResponse struct {
 //
 // How the QR flow differs from [Client.CreateOrder], per the docs:
 //
-//   - The returned ID is the order_id. Until the client scans the
-//     code, [Client.OrderState] returns 404 — that is expected.
+//   - The returned ID is the order_id. The order appears when the
+//     client scans the code, and until then [Client.OrderState] returns
+//     404 — that is expected. The stage environment gave a 400 for the ID
+//     of a new cart (seen on 2026-12-24); the spec names only the 404.
 //   - No [Client.ConfirmOrder] call is needed: the order is confirmed
 //     automatically, and no WAITING_FOR_STORE_CONFIRM callback is sent.
 //   - The cart lives 15 minutes. If the code is not scanned, a
@@ -35,6 +37,8 @@ type QRCartIdentifierResponse struct {
 //     sent. If the client scanned it but did not confirm within 15
 //     minutes, no callback is sent at all, so poll
 //     [Client.OrderState] until a final state.
+//   - The sandbox checks only the signature and the form of the request;
+//     it does not reproduce a cart. Test the flow on [BaseURLStage].
 //
 // Errors worth handling separately: 400 (malformed request, or the
 // qr_id does not belong to this store), 401 (invalid signature),
