@@ -122,8 +122,9 @@ func TestWriteInteropState(t *testing.T) {
 		every := Filter{
 			Accounts: []string{"account-1", "jar-1"}, Direction: Credit, MinAmount: ptr(int64(0)),
 			MaxAmount: ptr(int64(9223372036854775807)), CurrencyCodes: []currency.Code{980, 840},
-			MCC: []MCCRange{{From: 5411, To: 5411}, {From: 5811, To: 5814}}, Categories: []mcc.Category{mcc.CategoryGroceries, mcc.CategoryRestaurants},
-			Hold: ptr(false),
+			MCC:        []MCCRange{{From: 5411, To: 5411}, {From: 5811, To: 5814}},
+			Categories: []mcc.Category{mcc.CategoryGroceries, mcc.CategoryRestaurants},
+			Hold:       ptr(false),
 		}
 
 		// Keys: one with everything set, one with nothing, one that pulls,

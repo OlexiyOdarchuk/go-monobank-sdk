@@ -171,8 +171,8 @@
 //     reaching them; the in-memory one has forgotten the event and relays
 //     it again. On a planned stop call Shutdown, which drains the queue.
 //   - [HopsHeader] counts the relays an event went through: absent is 0,
-//     and a relay sends the value it got plus one. A malformed value, or
-//     one of 4 or more, means the event is processed here and not
+//     and a relay sends the value it got plus one. A malformed value (not
+//     a decimal number of at most 9 digits), or one of 4 or more, means the event is processed here and not
 //     relayed, so relays pointed at each other cannot loop.
 //
 // # Filters
@@ -220,8 +220,8 @@
 //     removed, with what they have queued, when it is revoked or expires.
 //   - The admin secret ([APIOptions.AdminSecret]), for the operator: at
 //     least 32 characters, with no space at either end, kept as its
-//     SHA-256. Without it the admin's targets are paused at the next start; a new value leaves them as they
-//     are, so delete by hand any that were added with a leaked secret.
+//     SHA-256. Without it the admin's targets are paused at the next
+//     start; a new value leaves them as they are, so delete by hand any that were added with a leaked secret.
 //   - The account's own monobank token, only with
 //     [APIOptions.AccountCheck]: the relay asks the bank's client-info
 //     whether the token is the account's. A 401 or 403 from the bank
@@ -493,6 +493,9 @@
 // matched exactly, and a repeated or unknown field, a value of another type
 // or text after the object is refused. A key's expiresAt later than the
 // maximum is read as the maximum.
+//
+// A URL that the rules now refuse, and an older version took, is no damage:
+// its target is held back, as described under "Targets over HTTP".
 //
 // A change is used once the file has it. After Shutdown has
 // returned the file is not written, so the next process may use it. [New]

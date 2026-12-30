@@ -526,7 +526,10 @@ func TestErrorTextsHaveNoPrefix(t *testing.T) {
 	for _, tt := range []struct{ method, path, body, code, want string }{
 		{http.MethodPost, "/relay/v1/keys", `[]`, "BAD_REQUEST", "the body must be a JSON object"},
 		{http.MethodPost, "/relay/v1/keys", `{"maxTargets":0}`, "BAD_REQUEST", `the field "maxTargets" must be an integer from 1 to 2147483647`},
-		{http.MethodPost, "/relay/v1/keys", `{"name":"` + strings.Repeat("x", 257) + `"}`, "BAD_REQUEST", "name must be at most 256 bytes of valid UTF-8"},
+		{
+			http.MethodPost, "/relay/v1/keys", `{"name":"` + strings.Repeat("x", 257) + `"}`, "BAD_REQUEST",
+			"name must be at most 256 bytes of valid UTF-8",
+		},
 		{http.MethodPost, "/relay/v1/keys", `{"expiresAt":1}`, "BAD_REQUEST", "expiresAt must be in the future"},
 		{http.MethodPatch, "/relay/v1/keys/" + id, `{"expiresAt":1}`, "BAD_REQUEST", "expiresAt must be in the future"},
 		{
@@ -539,8 +542,12 @@ func TestErrorTextsHaveNoPrefix(t *testing.T) {
 		},
 		{http.MethodPost, "/relay/v1/keys", `{"relay: bad filter: ":1}`, "BAD_REQUEST", `unknown field "relay: bad filter: "`},
 		{http.MethodPost, pathWebhook, `{"webHookUrl":"no"}`, "BAD_REQUEST", "it must be an absolute URL with a host"},
+		{http.MethodPost, pathWebhook, `{"webHookUrl":"https://a.example/a b"}`, "BAD_REQUEST", "it contains whitespace"},
 		{http.MethodPost, pathWebhook, `{"webHookUrl":"http://a.example/"}`, "TARGET_ADDRESS_FORBIDDEN", "it must be https"},
-		{http.MethodPost, pathTargets, `{"url":"https://a.example:80/"}`, "TARGET_ADDRESS_FORBIDDEN", "the port must be 443 or from 1025 to 65535"},
+		{
+			http.MethodPost, pathTargets, `{"url":"https://a.example:80/"}`, "TARGET_ADDRESS_FORBIDDEN",
+			"the port must be 443 or from 1025 to 65535",
+		},
 	} {
 		rec := call(t, h, tt.method, tt.path, adminSecret, tt.body)
 		assert.Equal(t, tt.code, errCode(t, rec), tt.body)

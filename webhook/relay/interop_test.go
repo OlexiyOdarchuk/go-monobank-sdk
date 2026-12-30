@@ -80,8 +80,9 @@ func TestStateFileOfAnEarlierVersionLoads(t *testing.T) {
 	assert.Equal(t, Filter{
 		Accounts: []string{"account-1", "jar-1"}, Direction: Credit, MinAmount: ptr(int64(0)),
 		MaxAmount: ptr(int64(9223372036854775807)), CurrencyCodes: []currency.Code{980, 840},
-		MCC: []MCCRange{{From: 5411, To: 5411}, {From: 5811, To: 5814}}, Categories: []mcc.Category{mcc.CategoryGroceries, mcc.CategoryRestaurants},
-		Hold: ptr(false),
+		MCC:        []MCCRange{{From: 5411, To: 5411}, {From: 5811, To: 5814}},
+		Categories: []mcc.Category{mcc.CategoryGroceries, mcc.CategoryRestaurants},
+		Hold:       ptr(false),
 	}, named.Scope)
 	assert.Equal(t, []string{"jar-1"}, byName["phone"].Scope.Accounts)
 	unset, ok := byName[""]
@@ -141,9 +142,17 @@ func TestRecordedDeliveriesAreAccepted(t *testing.T) {
 	receive := func(t *testing.T, headers map[string]string, body []byte) (parsed, unparsed int) {
 		t.Helper()
 		h, err := webhook.NewHandler(t.Context(), webhook.Options{
-			Keys:       interopKeys{public.ToECDSA()},
-			OnEvent:    func(context.Context, *webhook.Response) error { parsed++; return nil },
-			OnUnparsed: func(context.Context, *webhook.Unparsed) error { unparsed++; return nil },
+			Keys: interopKeys{public.ToECDSA()},
+			OnEvent: func(context.Context, *webhook.Response) error {
+				parsed++
+
+				return nil
+			},
+			OnUnparsed: func(context.Context, *webhook.Unparsed) error {
+				unparsed++
+
+				return nil
+			},
 		})
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, "/hook", bytes.NewReader(body))

@@ -247,6 +247,40 @@ func TestStoredExpiryOverTheMaximumIsTheMaximum(t *testing.T) {
 	}
 }
 
+// In one file: a URL that an earlier version took holds its target back, and
+// the relay starts; a field missing or repeated next to it stops the start.
+func TestOldURLIsHeldBackAndDamageIsRefused(t *testing.T) {
+	old := with(with(fullTarget(), "id", `"zzzzzzzzzzzzzzzz"`), "url", `"https://old.example.com/a b"`)
+	file := func(second []member) string {
+		return `{"version":1,"keys":[` + object(fullKey()) + `],"targets":[` + object(old) + "," + object(second) + `]}`
+	}
+	load := func(content string) (*Relay, []error, error) {
+		path := filepath.Join(t.TempDir(), "relay.json")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		var errs []error
+		r, err := stateRelay(t, path, &errs)
+
+		return r, errs, err
+	}
+	r, errs, err := load(file(fullTarget()))
+	require.NoError(t, err)
+	held := make(map[string]bool)
+	for _, g := range r.registrations(true) {
+		held[g.target.host] = g.heldBack
+	}
+	assert.Equal(t, map[string]bool{"old.example.com": true, "budget.example.com": false}, held)
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0].Error(), "target zzzzzzzzzzzzzzzz of "+stateKeyID+" is paused")
+	assert.NotContains(t, errs[0].Error(), "a b")
+
+	_, _, err = load(file(slices.DeleteFunc(fullTarget(), func(m member) bool { return m.name == "filter" })))
+	require.ErrorIs(t, err, errState)
+	assert.Contains(t, err.Error(), `target 1: the field "filter" is missing`)
+	_, _, err = load(file(append(fullTarget(), member{"paused", "true"})))
+	require.ErrorIs(t, err, errState)
+	assert.Contains(t, err.Error(), `target 1: the field "paused" appears more than once`)
+}
+
 // A field that is missing, repeated, misspelled or of another type stops
 // the start. The error has the field and the entry's index.
 func TestStateFileFieldsAreRequiredAndExact(t *testing.T) {

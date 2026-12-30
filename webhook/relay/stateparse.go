@@ -34,8 +34,8 @@ func parseState(data []byte) (stateFile, error) {
 	o := stateObject{members: members}
 	o.check([]string{"version", "keys"}, "targets")
 	st := stateFile{Version: int(readField(&o, "version", mustInteger, eventjson.Int64))}
-	keys := readField(&o, "keys", mustList, readArray)
-	targets := readField(&o, "targets", mustList, readArray)
+	keys := readField(&o, "keys", mustList, readAs[[]any])
+	targets := readField(&o, "targets", mustList, readAs[[]any])
 	if o.err != nil {
 		return stateFile{}, o.err
 	}
@@ -64,9 +64,9 @@ func parseStateKey(v any) (stateKey, error) {
 	}
 	o.check([]string{"id", "sha256", "name", "scope", "maxTargets", "expiresAt", "createdAt", "lastUsedAt"})
 	sk := stateKey{
-		ID:         readField(o, "id", mustString, readString),
-		SHA256:     readField(o, "sha256", mustString, readString),
-		Name:       readField(o, "name", mustString, readString),
+		ID:         readField(o, "id", mustString, readAs[string]),
+		SHA256:     readField(o, "sha256", mustString, readAs[string]),
+		Name:       readField(o, "name", mustString, readAs[string]),
 		Scope:      readField(o, "scope", mustFilter, readFilter),
 		MaxTargets: readField(o, "maxTargets", fmt.Sprintf("must be an integer from 1 to %d", maxKeyTargets), readMaxTargets),
 		ExpiresAt:  readField(o, "expiresAt", mustTime, readTime),
@@ -84,12 +84,12 @@ func parseStoredTarget(v any) (storedTarget, error) {
 	}
 	o.check([]string{"id", "url", "filter", "owner", "paused", "createdAt", "lastSuccessAt", "failingSince"}, "slot")
 	t := storedTarget{
-		ID:            readField(o, "id", mustString, readString),
-		URL:           readField(o, "url", mustString, readString),
+		ID:            readField(o, "id", mustString, readAs[string]),
+		URL:           readField(o, "url", mustString, readAs[string]),
 		Filter:        readField(o, "filter", mustFilter, readFilter),
-		Owner:         readField(o, "owner", mustString, readString),
-		Slot:          readField(o, "slot", mustBool, readBool),
-		Paused:        readField(o, "paused", mustBool, readBool),
+		Owner:         readField(o, "owner", mustString, readAs[string]),
+		Slot:          readField(o, "slot", mustBool, readAs[bool]),
+		Paused:        readField(o, "paused", mustBool, readAs[bool]),
 		CreatedAt:     readField(o, "createdAt", mustInteger, eventjson.Int64),
 		LastSuccessAt: readField(o, "lastSuccessAt", mustTime, readTime),
 		FailingSince:  readField(o, "failingSince", mustTime, readTime),
@@ -167,11 +167,12 @@ func readField[T any](o *stateObject, name, must string, read func(any) (T, bool
 	return t
 }
 
-func readString(v any) (string, bool) { s, ok := v.(string); return s, ok }
+// readAs reads a value that readJSON has as a T already.
+func readAs[T any](v any) (T, bool) {
+	t, ok := v.(T)
 
-func readBool(v any) (b, ok bool) { b, ok = v.(bool); return b, ok }
-
-func readArray(v any) ([]any, bool) { a, ok := v.([]any); return a, ok }
+	return t, ok
+}
 
 func readFilter(v any) (Filter, bool) {
 	f, err := filterFrom(v)
