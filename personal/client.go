@@ -60,7 +60,8 @@ import (
 // ErrInvalidWebHook is returned by [Client.SetWebHook] and
 // [Client.SetWebHookWithFilter] when the address is empty or blank, cannot
 // be parsed, is not an absolute http(s) URL with a host, or contains
-// whitespace, userinfo, a fragment, or a host or port that cannot be.
+// whitespace, userinfo, a fragment, or a host or port that cannot be, or
+// may be read as another address (see [Client.SetWebHook]).
 // [Client.SetWebHookWithFilter] returns it also
 // when the filter is empty, blank, null or not valid JSON. The error text
 // does not contain the address or the filter.
@@ -329,6 +330,13 @@ type webhookRequest struct {
 // Neither error contains the uri, whose path may hold a secret. An empty
 // or blank uri is an [ErrInvalidWebHook] too: to the bank it means "remove
 // the webhook", which is [Client.DeleteWebHook].
+//
+// uri is sent as it is written. One that may be read as another address is
+// an [ErrInvalidWebHook]: with a backslash or text that is not UTF-8; with a
+// % in the host, or a character outside ASCII there that is not a letter, a
+// digit or a mark, or is invisible or full-width; or with a path segment "."
+// or ".." (also written with %2e). A name that is refused, or that has a
+// letter clients read differently (ß), can be given in its xn-- form.
 //
 // Per the spec, Mono first sends a GET to the URI and the server must
 // answer "строго HTTP статус-кодом 200"; only then do POST events

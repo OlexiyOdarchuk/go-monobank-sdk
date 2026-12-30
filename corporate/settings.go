@@ -17,7 +17,8 @@ import (
 // ErrInvalidWebHook is returned by [Client.SetWebHook] when the address
 // is empty or blank, cannot be parsed, is not an absolute http(s) URL
 // with a host, or contains whitespace, userinfo, a fragment, or a host or
-// port that cannot be. The error text does not contain the address.
+// port that cannot be, or may be read as another address (see
+// [Client.SetWebHook]). The error text does not contain the address.
 var ErrInvalidWebHook = errors.New("corporate: invalid webhook address")
 
 // ErrInsecureWebHook is returned by [Client.SetWebHook] when the
@@ -115,6 +116,13 @@ type webhookRequest struct {
 // Neither error contains the uri, whose path may hold a secret. An empty
 // or blank uri is an [ErrInvalidWebHook] too: to the bank it means "remove
 // the webhook", which is [Client.DeleteWebHook].
+//
+// uri is sent as it is written. One that may be read as another address is
+// an [ErrInvalidWebHook]: with a backslash or text that is not UTF-8; with a
+// % in the host, or a character outside ASCII there that is not a letter, a
+// digit or a mark, or is invisible or full-width; or with a path segment "."
+// or ".." (also written with %2e). A name that is refused, or that has a
+// letter clients read differently (ß), can be given in its xn-- form.
 //
 // Per the spec the bank first sends the address a test POST without a
 // body, with a timeout of 5 s. The call fails if that request cannot be
