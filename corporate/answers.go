@@ -10,21 +10,14 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 )
 
-// missingField reports a field that the spec requires and a 200 lacks, or
-// has blank. It wraps [monobank.ErrEmptyResponse] without repeating its text,
-// because the response may have a body.
-type missingField string
-
-func (f missingField) Error() string { return "corporate: the response has no " + string(f) }
-
-func (missingField) Unwrap() error { return monobank.ErrEmptyResponse }
-
-// requireField returns an error when the value of a required field is blank.
+// requireField returns an error when a field that the spec requires is
+// missing from a 200 or blank.
 func requireField(field, value string) error {
 	if strings.TrimSpace(value) == "" {
-		return missingField(field)
+		return nofield.Error("corporate: the response has no " + field)
 	}
 
 	return nil
@@ -78,7 +71,8 @@ func (a *createAnswer) Write(p []byte) (int, error) {
 }
 
 // textOrNumber is text that the bank may also send as a JSON number, which
-// is kept as written.
+// is kept as written. Unlike lenient.Text it refuses other types: a value
+// lost from identity data must not look like an empty one.
 type textOrNumber string
 
 // UnmarshalJSON decodes either form; null leaves the value as it is.

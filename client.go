@@ -25,6 +25,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 )
 
 // Client-level errors.
@@ -46,7 +47,9 @@ var (
 	// Content-Length: 0 body and an empty chunked one both give it. The
 	// calls of package business that return the id of what they made, or
 	// the state of a payment or a salary registry, wrap it for a body
-	// without that field too.
+	// without that field too. So do the calls of personal, corporate and
+	// bank that say so in their godoc, for a body without the field or the
+	// list they read.
 	ErrEmptyResponse = errors.New("monobank: empty response body")
 	// ErrResponseTooLarge indicates that a response body with an
 	// expected status was longer than the limit set by
@@ -277,7 +280,7 @@ type Client struct {
 	// is printed does not show the token or key the authorizer holds.
 	auth    *auth.Authorizer
 	baseURL *url.URL
-	retry   retryPolicy
+	retry   retry.Policy
 	limiter RateLimiter
 
 	// statementPacing is set by [WithStatementPacing];
@@ -459,7 +462,9 @@ func (c Client) StatementPacing() time.Duration {
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
 // turns retries off): GET, HEAD, PUT, DELETE and OPTIONS requests,
-// the read-only salary registry recipient search, and other POST and
+// the read-only POST of the salary registry recipient search, of
+// personal.Client.PaymentStatus and of
+// corporate.Client.RegistrationStatus, and other POST and
 // PATCH as [WithUnsafeRetries] describes. An SDK method whose endpoint
 // is not safe to repeat sends its request once and says so in its
 // godoc. Context cancellation exits immediately.
@@ -593,7 +598,12 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// context for a different endpoint. Explicit caller keys still follow it.
 	routeKey := limitkey.From(req.Context())
 	if routeKey != "" {
+		read := readpost.Is(req)
 		req = req.WithContext(limitkey.With(req.Context(), ""))
+		if read {
+			// The mark holds for one *http.Request, and this is a new one.
+			readpost.Mark(req)
+		}
 	}
 
 	// limiter.Wait is called inside attemptFn so retries also consume
@@ -609,7 +619,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 			if err := c.limiter.Wait(ctx); err != nil {
 				p.stage = "the client's rate limiter failed"
 
-				return &limiterError{err: err}
+				return &retry.Final{Err: err}
 			}
 		}
 
@@ -617,10 +627,10 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	}
 	policy := c.retry
 	if !c.shouldRetry(req) {
-		policy = retryPolicy{} // one attempt
+		policy = retry.Policy{} // one attempt
 	}
 
-	return policy.run(req.Context(), attemptFn)
+	return policy.Run(req.Context(), attemptFn)
 }
 
 // shouldRetry reports whether req may be automatically retried on a
@@ -795,7 +805,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		// and retries of 5xx and 429 keep working behind a proxy page.
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 		parsed := parseErrorBody(body)
-		retryAfter := parseRetryAfter(resp.Header)
+		retryAfter := retry.ParseHint(resp.Header)
 		apiErr := &APIError{
 			Method:              req.Method,
 			URL:                 req.URL.String(),
@@ -809,10 +819,10 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 			apiErr.RetryAfter = retryAfter
 		}
 		if isTransientStatus(resp.StatusCode) {
-			return &transientStatus{
-				code:       resp.StatusCode,
-				retryAfter: retryAfter,
-				cause:      apiErr,
+			return &retry.Transient{
+				Code:       resp.StatusCode,
+				RetryAfter: retryAfter,
+				Cause:      apiErr,
 			}
 		}
 		return apiErr

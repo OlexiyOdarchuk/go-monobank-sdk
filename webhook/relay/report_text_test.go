@@ -13,9 +13,9 @@ import (
 )
 
 func TestReportText(t *testing.T) {
-	target, err := newTarget(Target{URL: "https://a\u0085b.example/path"})
+	target, err := newTarget(Target{URL: "https://a\u0086b.example/path"})
 	require.NoError(t, err)
-	require.Contains(t, queueFullError(target).Error(), `a\u{85}b.example`)
+	require.Contains(t, queueFullError(target).Error(), `a\u{86}b.example`)
 	code := "a\nb\u202e" + strings.Repeat("z", 509)
 	e := &bankError{cause: &monobank.APIError{StatusCode: 400, ErrorCode: code}}
 	require.Equal(t, "the bank answered HTTP 400", e.Error())
@@ -23,7 +23,7 @@ func TestReportText(t *testing.T) {
 
 // Every report that names a target's host shows it escaped.
 func TestReportsEscapeTheHost(t *testing.T) {
-	const raw, escaped = "a\u0085b.example", `a\u{85}b.example`
+	const raw, escaped = "a\u0086b.example", `a\u{86}b.example`
 	for name, tt := range map[string]struct {
 		cause func(t *testing.T, onError func(error))
 		want  string

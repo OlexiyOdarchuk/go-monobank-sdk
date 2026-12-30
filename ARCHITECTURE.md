@@ -74,7 +74,8 @@ TLS handshake, and the authorizer only adds headers.
 
 `installment` and `jar` do not use it. Each is a small client on `net/http` with its own
 options and error type, so `monobank.Option`s (retries, hooks, tracing) do not apply to
-them. `jar` has a retry option of its own, `jar.WithRetry` (see "Retries and rate limits").
+them. Both have a retry option of their own, `jar.WithRetry` and `installment.WithRetry`
+(see "Retries and rate limits").
 
 Every request to the bank carries the SDK's `User-Agent`,
 `go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from other
@@ -106,7 +107,8 @@ changes nothing on the wire. It is a declaration by the caller, on which the cli
 a few calls before sending them (`acquiring.ErrTestMode`).
 
 A plain `http://` base URL is refused unless the host is loopback or the caller opts in:
-requests carry tokens and signatures, and responses carry balances. No client follows
+requests carry tokens and signatures, and responses carry balances. `installment.New` also
+refuses a base URL without a host or with user info, a query or a fragment. No client follows
 redirects, because the APIs do not redirect: a 3xx answer is an error. A caller's
 `*http.Client` is copied with its own `CheckRedirect`, and the caller's value is left as
 is; a custom `monobank.HTTPDoer` that is not an `*http.Client` keeps its own policy.
@@ -123,6 +125,8 @@ without the field the call is made for is `ErrIncompleteResponse`: the specs mar
 these answers as required, but an empty id, an empty state or a `false` nobody sent would
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
+After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
+bank may have done the work and that the order has to be read before a repeat.
 
 A `corporate` answer without the id, link or status the call is made for is an error that
 wraps `ErrEmptyResponse`; after `Auth`, `Register` and `SignatureCreate` any 200 that cannot
@@ -154,8 +158,8 @@ request. The caller chooses the response type according to the grant. For `MonoI
 ## Retries and rate limits
 
 A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in
-total, a backoff from 500 ms with jitter, at most 30 s per pause (`defaultRetry` in
-`retry.go`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
+total, a backoff from 500 ms with jitter, at most 30 s per pause (`Default` in
+`internal/retry`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
 the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate option for
 that. Transport failures are returned without a retry. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
@@ -164,8 +168,9 @@ not begun either. That error, and the one of a context that ends or a rate limit
 fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. One read-only POST is explicitly safe per bank support (2026-12-24):
-`business.SearchSalaryRegistryRecipients`. Its `internal/readpost` mark belongs to the
+second payment. Three POSTs only read and are retried like a `GET`:
+`business.SearchSalaryRegistryRecipients` (bank support, 2026-12-24),
+`personal.PaymentStatus` and `corporate.RegistrationStatus`. Their `internal/readpost` mark belongs to the
 individual request so another call sharing its context cannot inherit retries. It never
 marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
@@ -204,8 +209,8 @@ a 4xx on a repeated attempt is read as "already done" per endpoint (see their go
 The rule for `POST` and `PATCH` holds below the client too: one that has no
 `Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
 by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
-cost; `installment`, which has no retries and no idempotency key, does this for each request
-it sends (all of them are `POST`, so the default above would not retry any). Without a body
+cost; `installment`, whose API has no idempotency key, does this for each request it sends,
+reads included: their repeats are counted by its own retries (see below). Without a body
 it goes through `noretry.Guard`, marked or not, which leaves the
 request on the wire as it is and stops a second HTTP/2 attempt through
 `net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
@@ -214,15 +219,24 @@ clients of `webhook/relay` and `jar` are outside this rule. In `jar` the one `PO
 `ByShortID`, is treated as a read, so it is a safe request and is repeated on purpose (see
 below).
 
+`installment` uses the same loop, `internal/retry`, with the same numbers and the same rules
+for the pause and the deadline (decision of 2026-12-30). All its requests are `POST`, so the
+method says nothing; the calls that only read are repeated (state, data, info, paid check,
+client validation, report, guarantee letters), and those that create or change something carry
+the `internal/noretry` mark and are sent once. It retries after a 429, 500, 502, 503 or 504 and,
+unlike the root client and `jar`, after a transport failure: repeating a read is safe even if the
+bank did get the first one. An answer with the expected status whose body cannot be used is not
+asked for again. Each attempt has the timeout of the caller's HTTP client.
+`installment.WithRetry` has the arguments of `monobank.WithRetry`.
+
 `jar` retries both of its lookups, `ByLongID` (a `GET`) and `ByShortID` (a `POST`), by
 default, on 429 and 5xx, with the numbers and rules above: 3 attempts, 500 ms base, 30 s at
 most, a longer `Retry-After` ends the call at once, a pause that would reach the context's
 deadline is not begun, and an error that ends a wait wraps the reason and the last answer.
 `jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`, and
 `WithRetry(1, 0, 0)` turns retries off. The loop is a private
-copy in `jar/retry.go`: the root's is unexported, and `jar` does not import the root
-package, so sharing it would take a new exported name or an import that undoes the point of
-a separate client. The two are kept alike by hand; they share only `internal/retrywait`.
+copy in `jar/retry.go`, older than `internal/retry`, which it could use. The two are kept
+alike by hand; they share only `internal/retrywait`.
 The copy leaves out what `jar` has no use for: a limiter, corp-api's
 `X-Rate-Limit-Retry-After-Seconds`, and the wait in the error (`jar.APIError` has no
 `RetryAfter`). The retry goes by the HTTP status only: a 200 with `errCode` `TMR` is an
@@ -250,11 +264,14 @@ Personal payments are three POST requests through the shared client. `CreatePaym
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
 unknown the caller repeats the call with the same `externalId`, which the bank refuses for
-24 hours. The optional `account` is an opaque debit account ID. The bank checks
+24 hours. The receiver and the purpose are checked before the request, only by what the
+spec states (one kind of receiver, its format, 3 to 420 characters). The optional `account` is an opaque debit account ID. The bank checks
 account eligibility, ownership and the stricter purpose rule for `fop` payments.
-The client makes no extra lookup. Of the responses only `paymentId` and `status` are decoded strictly; any other
-field that does not fit is left at its zero value, so it cannot cost the caller the
-`paymentId`. Status and cancellation use the same model, with the response currency applied
+The client makes no extra lookup. In the answer to a create any field that does not fit is
+left at its zero value, so it cannot cost the caller the `paymentId`; without a `paymentId`
+the error says that the outcome is unknown. A status needs `paymentId` and `status`. A
+cancel is sent once, and any error after its 200 says that the payment may be cancelled.
+What could be read of an incomplete answer comes beside the error. Status and cancellation use the same model, with the response currency applied
 to the total and to each card debit. The bank sends the final status to `callbackUrl`, or to
 the token's statement webhook when none is given; that body is a payment status, not a
 `StatementItem`, and has no documented signature, so the status call is what confirms it.
@@ -271,11 +288,17 @@ hour past the client's clock is cut to that hour, because the walk starts there 
 bank refuses a window that starts in the future. Each
 window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in
 an order the corporate spec says not to rely on, so a full page moves `to` to its oldest
-row by `time`, and repeats of that one second are dropped by id. When a full page lies
+row by `time`. That one second comes again on the next page, and the drain skips one
+row for each it has given: an equal one, else one with the same id and amount (a hold may
+have settled), else one with the same id and an amount of the same sign (it may have settled
+at another amount), unless more such rows are left than were given. A payment and its reversal under one id are two rows in any order; rows
+without an id are compared whole, so a hold without one can come twice. When a full page lies
 within one second, the rest of that second cannot be fetched, and the drain stops with
 `bank.ErrStatementOverflow` rather than lose rows without saying so. A row without a time
 (`time` missing or `null`, read as the zero time) cannot be placed in the window, so it
-stops the drain with an error too. An open-ended `to` is
+stops the drain with an error too. The statement calls themselves refuse a `null` answer and
+a row without `id`, `time` or `amount` (`internal/statement.Page`); `bank.Transaction` does
+not, because webhooks decode it as well. An open-ended `to` is
 fixed when a call, or each range over an iterator, starts. The `personal` helpers also
 wait between their own requests, because the bank allows one statement call a minute.
 
@@ -284,6 +307,9 @@ wait between their own requests, because the bank allows one statement call a mi
 - Amounts are integer minor units. `money.Money` pairs them with an ISO 4217 code.
   `installment` has its own `Money`, because its API sends hryvnias as a JSON decimal;
   where corp-api sends a decimal balance, an accessor converts it to `money.Money`.
+  The bank's signature of an `installment` guarantee letter covers the values as they came, so
+  its types keep the text of every value, a number included, and an amount that is not exact
+  costs its `Money`, not the letter (`installment/decode.go`).
   A field gets a currency code only when the response names it. A statement row
   (`bank.Transaction`, shared by personal, corporate and the personal webhook) names
   only the operation's currency (`currencyCode`; checked live 2026-12-16, the spec
@@ -297,6 +323,12 @@ wait between their own requests, because the bank allows one statement call a mi
   tagged with the operation's currency. `SetAccountCurrency` sets `Amount`, `Balance`
   and commission from the account in either case, and cashback only if decoding
   tagged it.
+- `Rates.Convert` goes through the hryvnia when the table has no row for the pair. That is
+  an estimate, not a rate of the bank, as its godoc says; it is rounded once.
+- A 200 without what the call was made for is an error wrapping
+  `monobank.ErrEmptyResponse` (`internal/nofield`): client info without `clientId`
+  (personal only, the corporate API leaves it out under some permissions), a payment status
+  without id or status, `null` rates or statement, a bank key without id.
 - Values the bank may extend (statuses, types) are string types, so a new value from the
   bank is not a decoding error.
 - A date of an Open Banking statement row that does not parse is left empty, so it does not
@@ -468,8 +500,8 @@ how long a body may go without new data. When the handler reads the body, the ea
 two ends the read.
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
-they send it (`internal/webhookurl`): it has to be https, or http on loopback, without
-userinfo or a fragment. An empty one is refused too, because to the bank it means "remove
+they send it (`internal/webhookurl`): it has to be https, or http on loopback, with a host
+and a port that can exist, without whitespace, userinfo or a fragment. An empty one is refused too, because to the bank it means "remove
 the webhook"; `DeleteWebHook` sends it on purpose. A refusal is a sentinel error whose text
 does not contain the address, because its path may hold a secret.
 

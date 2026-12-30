@@ -198,6 +198,10 @@ fmt.Println(status.Status)
 можна переказати кошти лише на власну картку через `PaymentReceiverCard`.
 Призначення такого платежу має містити щонайменше 6 символів.
 
+Отримувача й призначення перевірено до запиту: `personal.ErrInvalidReceiver` (реквізити лише
+одного виду; IBAN — UA і 27 цифр; картка — 13–19 цифр із правильною контрольною; телефон —
+`0XXXXXXXXX` або `380XXXXXXXXX`) і `personal.ErrInvalidPurpose` (3–420 символів).
+
 Якщо `CallbackURL` пропустити, банк надішле фінальний статус на вебхук
 токена, якщо він налаштований. Для `webhook.Handler`, що обробляє `StatementItem`, укажіть
 окрему HTTPS-адресу в `CallbackURL`. Тіло сповіщення має формат
@@ -206,11 +210,12 @@ fmt.Println(status.Status)
 збереженим ідентифікатором.
 
 Збережіть `created.PaymentID`. Поки платіж очікує підтвердження, його можна
-скасувати через `cli.CancelPayment(ctx, created.PaymentID)`. За статусу
+скасувати через `cli.CancelPayment(ctx, created.PaymentID)`. Після помилки не повторюйте
+скасування, а прочитайте `cli.PaymentStatus`. За статусу
 `personal.PaymentPartiallyCompleted` перевірте `status.Legs` для кожної картки.
 
 `CreatePayment` надсилає запит один раз, навіть із `WithUnsafeRetries`. Після
-таймауту, 5xx або відповіді, яку не вдалося прочитати, платіж міг бути створений.
+таймауту, 5xx або відповіді, яку не вдалося прочитати чи в якій немає `paymentId`, платіж міг бути створений.
 Повторіть виклик із тим самим `ExternalID`: протягом 24 годин банк відхиляє
 повторний `externalId`, тож другого платежу не буде. Відповідь 4xx на повтор
 відхиляє лише сам повтор: перший запит міг створити платіж, тож не беріть через неї
@@ -744,7 +749,7 @@ cli, err := installment.New(
     os.Getenv("CHAST_SECRET"),
     installment.WithBaseURL(installment.BaseURLSandbox),
 )
-if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
+if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInvalidBaseURL / …
 
 order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
@@ -873,8 +878,10 @@ if err != nil { return err }
   разом із першою, експонентна пауза з jitter від 500 мс, щонайбільше 30 с,
   з повагою до `Retry-After`. `WithRetry(attempts, base, max)` змінює ці
   числа, `WithRetry(1, 0, 0)` вимикає повтори (наприклад, коли їх уже робить
-  ваш `*http.Client`). `installment` має власний клієнт і не повторює нічого;
-  `jar` повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
+  ваш `*http.Client`). `installment` має власний клієнт і `installment.WithRetry`
+  з тими самими числами: повторює лише виклики, що читають, також після
+  мережевої помилки, а ті, що створюють чи змінюють, надсилає один раз; `jar`
+  повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
 - `WithRateLimiter(RateLimiter)` — клієнтський throttle (див. розділ
   «Rate limits» нижче).
 - `WithStatementPacing(d)` — пауза між запитами діапазонних виписок
@@ -887,9 +894,10 @@ if err != nil { return err }
   POST/PATCH (наприклад, адрес вебхуків чи контактів), крім тих, чий godoc каже,
   що запит надсилається один раз. Виклики, що рухають гроші
   або створюють те, що можна оплатити (рахунки, повернення, платежі, підписки),
-  надсилаються один раз і з нею. Виняток —
-  `business.SearchSalaryRegistryRecipients`: він лише читає й повторюється
-  без `WithUnsafeRetries`.
+  надсилаються один раз і з нею. Винятки —
+  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus` і
+  `corporate.RegistrationStatus`: вони лише читають
+  і повторюються без `WithUnsafeRetries`.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
   статусом, розпарсеними `ErrorDescription` і `ErrorCode` (його шлють
   corp-api як `errorCode`, acquiring і relay як `errCode`) та сирим body. Реалізує
@@ -1128,7 +1136,7 @@ if errors.As(err, &apiErr) {
 ```
 
 `installment` має власний формат і власний `installment.APIError` з полями
-`Message`, `TraceID`. Підпис callback порівнюється або з
+`Message`, `TraceID`, `RetryAfter`, `Route`. Підпис callback порівнюється або з
 `installment.ErrCallbackBadLength` (для wrong-length header), або з
 `installment.ErrCallbackSignatureMismatch` (для wrong MAC) — окремі
 sentinels дозволяють security-телеметрії розрізняти "malformed request"
@@ -1139,7 +1147,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
@@ -1160,9 +1168,10 @@ sentinels дозволяють security-телеметрії розрізнят�
 
 - `Rates(ctx)` — поточні курси банку.
 - `Rates.Convert(amount Money, to Code)` — конвертує суму за курсом
-  банку. Потрібен прямий курс пари, у будь-якому напрямку: крос-курс із
-  двох пар через гривню не рахується. Без прямого курсу повертається
+  банку для пари, у будь-якому напрямку. Якщо такого немає, рахує через
+  гривню: це оцінка, а не курс банку. Якщо немає і цих курсів, повертається
   `bank.ErrNoRate`.
+- `Rates.Pair(a, b Code)` — рядок із ціною `a` у валюті `b`.
 - `ServerKey(ctx)` — публічний ECDSA-ключ для верифікації webhook;
   кешується, рефрешиться автоматично у `webhook.Handler`.
 

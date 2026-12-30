@@ -23,7 +23,8 @@ import (
 // [ErrIncompleteResponse], and no operations are returned: a report cut
 // short would not add up. The error names the operation by its position,
 // counting from 1. Any other field of an operation may be missing and is
-// then zero.
+// then zero. A commission_percent that is a string holding a number is read
+// as that number; decoding a [ReportOrder] yourself does not do that.
 //
 // POST /api/store/report  (200 → DailyReportResponse)
 func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, error) {
@@ -32,7 +33,7 @@ func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, e
 	}
 	var out DailyReportResponse
 	if err := c.doJSONLimit(ctx, "/api/store/report",
-		DailyReportRequest{Date: date}, &out, http.StatusOK, maxDailyReportResponseBytes); err != nil {
+		DailyReportRequest{Date: date}, asReport(&out), maxDailyReportResponseBytes, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if out.Orders == nil {

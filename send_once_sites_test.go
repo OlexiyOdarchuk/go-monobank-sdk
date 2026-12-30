@@ -47,6 +47,13 @@ var writesSentOnce = map[string]string{
 	"corporate.RevokeGrant":                      "finished work reported as a failure",
 	"corporate.RegistrationCancel":               "finished work reported as a failure",
 	"corporate.SignatureCancel":                  "finished work reported as a failure",
+	"installment.CreateOrder":                    "creates an order",
+	"installment.ConfirmOrder":                   "moves money",
+	"installment.ReturnOrder":                    "a second refund",
+	"installment.RejectOrder":                    "finished work reported as a failure",
+	"installment.CreateQRCart":                   "a second cart to pay",
+	"installment.CreateQRCartWithResponse":       "a second cart to pay",
+	"installment.CancelQRCart":                   "finished work reported as a failure",
 }
 
 // writesRepeatable are the methods whose request may be repeated, by
@@ -71,6 +78,16 @@ var writesRepeatable = map[string]string{
 	"corporate.UpdateCompany":                 "ends in the same state",
 	"corporate.SetWebHook":                    "ends in the same state",
 	"corporate.DeleteWebHook":                 "ends in the same state",
+	"installment.OrderState":                  "a read",
+	"installment.OrderData":                   "a read",
+	"installment.OrderInfo":                   "a read",
+	"installment.CheckPaid":                   "a read",
+	"installment.ValidateClient":              "a read",
+	"installment.ValidateClientLegacy":        "a read",
+	"installment.DailyReport":                 "a read",
+	"installment.GuaranteeLetterPDF":          "a read",
+	"installment.GuaranteeLetterData":         "a read",
+	"installment.GuaranteeLetterDataV2":       "a read",
 	"jar.ByShortID":                           "a read",
 	"openbanking.CreateConsent":               "a consent, no money",
 	"openbanking.StartConsentAuthorisation":   "a consent, no money",
@@ -88,7 +105,6 @@ var writesRepeatable = map[string]string{
 var writesElsewhere = map[string]string{
 	"examples":      "programs, not the SDK",
 	"monobanktest":  "requests to the caller's own handler",
-	"installment":   "its client has no retries at all",
 	"webhook/relay": "deliveries to the caller's own targets",
 }
 

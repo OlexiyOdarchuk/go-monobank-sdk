@@ -97,9 +97,8 @@ func (o OrderShortInfo) LogValue() slog.Value {
 // [OrderShortInfo.LogValue] gives slog.
 func (o OrderShortInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, o.LogValue()) }
 
-// LogValue implements [slog.LogValuer]. Sign and Stamp are images and
-// are logged as their length: it says nothing about the customer, and it
-// shows an empty or a cut image.
+// LogValue implements [slog.LogValuer]. Sign and Stamp are hidden; an
+// empty one is shown as empty.
 func (d OrderData) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Group("header",
@@ -139,8 +138,8 @@ func (e Expansion) LogValue() slog.Value {
 	}
 
 	return slog.GroupValue(append(attrs,
-		slog.Int("sign_len", len(e.Sign)),
-		slog.Int("stamp_len", len(e.Stamp)),
+		slog.String("sign", redact.Secret(e.Sign)),
+		slog.String("stamp", redact.Secret(e.Stamp)),
 	)...)
 }
 
