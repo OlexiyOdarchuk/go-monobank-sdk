@@ -48,6 +48,21 @@ otelmonobank/          OpenTelemetry tracing, a separate Go module           mon
 laravelmonobank/       Laravel Go package, a separate Go module (Go 1.27)    monobank, its API packages
 ```
 
+## Corporate key formats
+
+The SEC1 sequence follows RFC 5915. In the PKCS#8 envelope the optional fields
+follow RFC 5958 section 2. Attributes [0] appear at most once directly after
+the private key and may contain several attributes. A single primitive [1]
+may follow, before any extensions. A second [1], including a constructed one,
+is refused even if the point matches. A [2] before [1] is out of order.
+
+Unknown constructed extensions wrap one readable element. Its universal tag
+need not be known to the SDK. Go's ASN.1 reader bounds tag numbers, excluding
+2^31. For compatibility both versions 0 and 1 load with or without the outer
+public key. Stored points, including supported hybrid encodings, must match.
+A PEM Proc-Type ending in ENCRYPTED indicates encryption. Other values and
+DEK-Info alone do not establish that the key is encrypted.
+
 ## Requests
 
 Most API clients wrap `monobank.Client`, so base-URL resolution, retries, rate limiting,
@@ -105,6 +120,11 @@ without the field the call is made for is `ErrIncompleteResponse`: the specs mar
 these answers as required, but an empty id, an empty state or a `false` nobody sent would
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
+
+`corporate.Grants` reads one page per call. The company signs the time and path.
+The limit and opaque cursor go in the query, outside the signature. A null or
+blank next cursor ends the list. Only a mask of each request ID comes back, so callers
+retain the original ID for revocation.
 
 ## Retries and rate limits
 
@@ -186,7 +206,9 @@ Personal payments are three POST requests through the shared client. `CreatePaym
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
 unknown the caller repeats the call with the same `externalId`, which the bank refuses for
-24 hours. Of the responses only `paymentId` and `status` are decoded strictly; any other
+24 hours. The optional `account` is an opaque debit account ID. The bank checks
+account eligibility, ownership and the stricter purpose rule for `fop` payments.
+The client makes no extra lookup. Of the responses only `paymentId` and `status` are decoded strictly; any other
 field that does not fit is left at its zero value, so it cannot cost the caller the
 `paymentId`. Status and cancellation use the same model, with the response currency applied
 to the total and to each card debit. The bank sends the final status to `callbackUrl`, or to
@@ -257,7 +279,7 @@ wait between their own requests, because the bank allows one statement call a mi
   Berlin Group standard gives the list; the spec states only the first.
 - A request that is refused before it is built returns a sentinel of the package that
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
-  never the value (older errors of `acquiring` are an exception, see below). A statement call with an empty account id is `personal.ErrEmptyID` or
+  never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
   `corporate.ErrEmptyID`, and the text ends with `: accountID`; the range helpers refuse it
   before they look at the range. `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest`
@@ -294,21 +316,30 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
   order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
   letter calls, which then refuse an invoice number of whitespace only
-  (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether the id is a
-  UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is not a real
-  `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit (`result_callback`,
-  `store_name`, `iban_account`) are left to the bank. The checks run in a fixed order, which the
-  godoc states, and the first fault gives the error. `acquiring` does the same with the limits its
-  spec states, after its older checks (payment type, amount, `ErrTestMode`): `CreateInvoice`,
-  `PaymentDirect` and `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more
-  than 10 `Metadata` entries, and a discount `Value` that is under 0.01, has more than two decimals
-  or, for `VALUE`, is not whole; a verification invoice has to save the card, and a payment-direct
-  by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals are counted in the
-  shortest text that reads back as the same number, which is what `encoding/json` sends. Rules the
-  bank may relax (hold only in UAH, debit only on a QR desk, no `withAppUrl` for either a QR desk or
-  a verification) are in the godoc and not checked. The errors of these checks never hold a value.
-  The older ones of `acquiring` do: `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused
-  value, and the basket errors the item's name and numbers.
+  (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
+  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
+  (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
+  run in a fixed order, which the godoc states, and the first fault gives the error.
+  `acquiring` does the same with the limits its spec states, after its older checks
+  (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and
+  `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more than 10
+  `Metadata` entries, and a discount `Value` that is under 0.01, has more than two decimals
+  or, for `VALUE`, is not whole; a verification invoice has to save the card, and a
+  payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
+  are counted in the shortest text that reads back as the same number, which is what
+  `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
+  no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
+  The errors of these checks never hold a value, and neither do the older ones of
+  `acquiring`: `ErrInvalidAmount` names the request field (`CancelRequest.Amount`) and the rule,
+  `ErrInvalidPaymentType` the field and the two types it takes, `ErrInvalidPeriod` says that
+  `from` is before 1970 or after `to`, and a basket error names the field that is wrong and,
+  from `Basket.Add` and `AddItem`, the position of the line, counted from 0 as in
+  `BasketOrder[i]`; `BasketItem.Validate` on its own gives no position. What they leave
+  out is the name of the line, its numbers, the amounts and the dates. The errors of webhook
+  verification and polling are not refusals of a request and keep what the bank sent: the
+  `modifiedDate` of `ErrWebhookNoTimestamp` and `ErrWebhookStale` with the age, and the last
+  status of `ErrPollTimeout`.
 - `openbanking` checks what the spec states about a request before sending, plus a few rules of
   its own for values that cannot make a useful request, and returns
   `openbanking.ErrInvalidRequest`. In a payment: the amount pattern as written, with no
@@ -343,7 +374,10 @@ wait between their own requests, because the bank allows one statement call a mi
   ends on `SCAStatus.IsFinal` (`finalised`, `failed`).
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
-  `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
+  `%+v` and `%#v` print what slog prints. Both methods have value receivers, so that a value
+  is masked as well as a pointer, at the price that slog logs a panic text for a typed nil
+  pointer and the caller checks for nil; `auth.CorpAuthMaker` and `webhook/relay.Relay` are
+  the exceptions, and the same test lists them. A test in `internal/redact` checks that every
   type with `LogValue` has `Format`, that no struct inherits one by embedding, and that a
   named list of a masked type has both: its `Format` (`redact.FormatList`) prints
   `[a b]`, because fmt does not reach the elements of a list behind a nested pointer for

@@ -8,8 +8,14 @@
 // source for the webhook handler:
 //
 //	keys := bank.New()
-//	rates, _ := keys.Rates(ctx)
-//	h, _    := webhook.NewHandler(ctx, webhook.Options{Keys: keys, ...})
+//	rates, err := keys.Rates(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	h, err := webhook.NewHandler(ctx, webhook.Options{Keys: keys, ...})
+//	if err != nil {
+//		return err
+//	}
 //
 // The handler calls [Client.ServerKey] on the first webhook that needs
 // the key, or when you call its Warm method.

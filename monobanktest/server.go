@@ -10,7 +10,10 @@
 //	srv := monobanktest.NewServer(t)
 //	srv.WithClientInfo(&bank.ClientInfo{ID: "c1", Name: "Test"})
 //	cli := personal.New("token", srv.Option())
-//	info, _ := cli.ClientInfo(ctx)  // returns what was stubbed above
+//	info, err := cli.ClientInfo(ctx) // returns what was stubbed above
+//	if err != nil {
+//		t.Fatal(err)
+//	}
 //
 // Builder coverage: [Server.WithClientInfo],
 // [Server.WithClientInfoWithoutBalances], [Server.WithRates],

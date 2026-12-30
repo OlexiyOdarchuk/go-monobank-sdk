@@ -8,8 +8,12 @@ import (
 	"strconv"
 )
 
-// Basket-validation errors. All are wrapped with the offending
-// item's name/index for context; match the cause with errors.Is.
+// Basket-validation errors. Match the cause with errors.Is. The text
+// names the field that is wrong and, when a [Basket] builder found it,
+// the position of the line, counted from 0 as in BasketOrder[i]. It
+// never holds the name of the line or one of its numbers: a name can
+// be personal data, and a caller who holds the numbers has no use for
+// them in a log.
 var (
 	// ErrBasketName indicates a basket line with an empty Name.
 	ErrBasketName = errors.New("acquiring: basket item name is required")
@@ -74,31 +78,35 @@ func lineTotal(qty float64, sum int64) (lo, hi, rounded int64, ok bool) {
 // For a fractional product the docs state no rounding rule, so Total
 // may be rounded down or up. A zero Total is treated as "not
 // specified" and is not cross-checked (use [BasketItem.Filled] to
-// populate it). Returns nil when the item is acceptable.
+// populate it). Returns nil when the item is acceptable. A line on its
+// own has no position, so the error is the sentinel, or the sentinel
+// with the reason; [Basket.Add] and [Basket.AddItem] add the position.
 func (it BasketItem) Validate() error {
 	if it.Name == "" {
 		return ErrBasketName
 	}
 	if it.Code == "" {
-		return fmt.Errorf("%w (item %q)", ErrBasketCode, it.Name)
+		return ErrBasketCode
 	}
-	if it.Qty <= 0 || math.IsNaN(it.Qty) || math.IsInf(it.Qty, 0) {
-		return fmt.Errorf("%w (item %q): %v", ErrBasketQty, it.Name, it.Qty)
+	if math.IsNaN(it.Qty) || math.IsInf(it.Qty, 0) {
+		return fmt.Errorf("%w: qty is not a finite number", ErrBasketQty)
+	}
+	if it.Qty <= 0 {
+		return ErrBasketQty
 	}
 	if it.Sum < 0 {
-		return fmt.Errorf("%w (item %q): %d", ErrBasketSum, it.Name, it.Sum)
+		return ErrBasketSum
 	}
 	lo, hi, _, ok := lineTotal(it.Qty, it.Sum)
 	if !ok {
-		return fmt.Errorf("%w (item %q): qty=%v, sum=%d", ErrBasketOverflow, it.Name, it.Qty, it.Sum)
+		return fmt.Errorf("%w: qty*sum of the line", ErrBasketOverflow)
 	}
 	if it.Total != 0 && it.Total != lo && it.Total != hi {
-		if lo == hi {
-			return fmt.Errorf("%w (item %q): total=%d, qty*sum=%d", ErrBasketTotal, it.Name, it.Total, lo)
+		if lo != hi {
+			return fmt.Errorf("%w: a fractional product may be rounded down or up", ErrBasketTotal)
 		}
 
-		return fmt.Errorf("%w (item %q): total=%d, qty*sum is between %d and %d",
-			ErrBasketTotal, it.Name, it.Total, lo, hi)
+		return ErrBasketTotal
 	}
 	return nil
 }
@@ -193,18 +201,26 @@ func NewBasket() *Basket { return &Basket{} }
 // Add appends a fully-formed item, validating it first. If the item
 // is invalid, the error is retained and returned by [Basket.Items]
 // / [Basket.Build]; subsequent Adds are ignored (first error wins),
-// mirroring the strings.Builder / bufio.Scanner error idiom.
+// mirroring the strings.Builder / bufio.Scanner error idiom. The text
+// of the error ends with the position of the item, from 0.
 func (b *Basket) Add(it BasketItem) *Basket {
 	if b.err != nil {
 		return b
 	}
 	it = it.Filled()
 	if err := it.Validate(); err != nil {
-		b.err = err
+		b.err = b.atNextPosition(err)
 		return b
 	}
 
 	return b.push(&it)
+}
+
+// atNextPosition adds to the error of a line the position the line would
+// take, from 0 as in BasketOrder[i]. Validate cannot say it: a line on
+// its own has none.
+func (b *Basket) atNextPosition(err error) error {
+	return fmt.Errorf("%w (item %d)", err, len(b.items))
 }
 
 // push appends a validated item unless it would take the basket's
@@ -212,8 +228,7 @@ func (b *Basket) Add(it BasketItem) *Basket {
 // is never negative.
 func (b *Basket) push(it *BasketItem) *Basket {
 	if it.Total > math.MaxInt64-b.Total() {
-		b.err = fmt.Errorf("%w (item %q): basket total=%d, item total=%d",
-			ErrBasketOverflow, it.Name, b.Total(), it.Total)
+		b.err = b.atNextPosition(ErrBasketOverflow)
 
 		return b
 	}
@@ -230,7 +245,7 @@ func (b *Basket) AddItem(name, code string, qty float64, unitSum int64, opts ...
 	}
 	it, err := NewBasketItem(name, code, qty, unitSum, opts...)
 	if err != nil {
-		b.err = err
+		b.err = b.atNextPosition(err)
 		return b
 	}
 
@@ -296,7 +311,7 @@ func (b *Basket) Build(wantTotal int64) ([]BasketItem, error) {
 	}
 	if wantTotal != 0 && !b.hasDiscounts() {
 		if got := b.Total(); got != wantTotal {
-			return nil, fmt.Errorf("%w: basket total=%d, invoice amount=%d", ErrBasketTotal, got, wantTotal)
+			return nil, fmt.Errorf("%w: the line totals do not add up to the invoice amount", ErrBasketTotal)
 		}
 	}
 	return b.Items()
