@@ -55,6 +55,9 @@ type SplitReceiverDetails struct {
 // splitting (submerchants). Only available to merchants whose
 // split scheme has been configured. A client in [ModeTest] refuses the
 // call; see [ErrTestMode].
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) SplitReceivers(ctx context.Context) ([]SplitReceiver, error) {
 	if err := c.guardSplit("SplitReceivers"); err != nil {
 		return nil, err

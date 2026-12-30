@@ -20,8 +20,10 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -457,14 +459,16 @@ func (c Client) StatementPacing() time.Duration {
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
 // turns retries off): GET, HEAD, PUT, DELETE and OPTIONS requests,
-// and POST and PATCH as [WithUnsafeRetries] describes. An SDK method
-// whose endpoint is not safe to repeat sends its request once and says
-// so in its godoc. Context cancellation exits immediately.
+// the read-only salary registry recipient search, and other POST and
+// PATCH as [WithUnsafeRetries] describes. An SDK method whose endpoint
+// is not safe to repeat sends its request once and says so in its
+// godoc. Context cancellation exits immediately.
 //
 // Below this loop net/http's transport may repeat a request by itself.
-// Do stops that for a POST or PATCH that, once the request hooks have
-// run, has neither an Idempotency-Key nor an X-Idempotency-Key header
-// and is sent without [WithUnsafeRetries]. With a body, such a request
+// Do stops that for a write via POST or PATCH that, once the request
+// hooks have run, has neither an Idempotency-Key nor an
+// X-Idempotency-Key header and is sent without [WithUnsafeRetries]. With
+// a body, such a request
 // reaches the transport with a nil GetBody; without one, its context
 // carries an [net/http/httptrace.ClientTrace], and a stopped repeat is
 // an error that is not [context.Canceled]. The two layers do not decide
@@ -477,6 +481,13 @@ func (c Client) StatementPacing() time.Duration {
 // resolution, error mapping) instead of reimplementing it. Pass an
 // *http.Request with a path-only URL: it is appended to the path of the
 // configured base URL (see [WithBaseURL]).
+//
+// Invalid header and trailer names or values already present on the
+// request are refused before the transport. The error for a value names
+// its header or trailer, the error for a name does not quote it, and
+// neither carries the value. An invalid User-Agent value matches
+// [ErrInvalidUserAgent]. Headers added during authorization or by a
+// request hook are checked on every attempt too.
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	if req == nil {
 		return c.do(&progress{}, req, v, expectedStatusCodes)
@@ -516,6 +527,15 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	}
 	if c.baseURL == nil {
 		return ErrInvalidURL
+	}
+	if err := checkRequestHeaders(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return err
+	}
+	if req.Header == nil {
+		req.Header = make(http.Header)
 	}
 	if len(expectedStatusCodes) == 0 {
 		expectedStatusCodes = []int{http.StatusOK}
@@ -569,13 +589,24 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		}
 	}
 
+	// Keep the route default local to Wait. A hook can reuse the request
+	// context for a different endpoint. Explicit caller keys still follow it.
+	routeKey := limitkey.From(req.Context())
+	if routeKey != "" {
+		req = req.WithContext(limitkey.With(req.Context(), ""))
+	}
+
 	// limiter.Wait is called inside attemptFn so retries also consume
 	// a token. Without that, a burst of retries after a 502/429 would
 	// blow past the limiter the moment the upstream comes back —
 	// exactly the situation a client-side throttle should smooth out.
 	attemptFn := func() error {
 		if c.limiter != nil {
-			if err := c.limiter.Wait(req.Context()); err != nil {
+			ctx := req.Context()
+			if routeKey != "" {
+				ctx = limitkey.With(ctx, routeKey)
+			}
+			if err := c.limiter.Wait(ctx); err != nil {
 				p.stage = "the client's rate limiter failed"
 
 				return &limiterError{err: err}
@@ -598,7 +629,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 // whether an endpoint is safe to repeat, and neither the header nor
 // [WithUnsafeRetries] overrides the mark. Otherwise
 // GET/HEAD/PUT/DELETE/OPTIONS are retried (idempotent per HTTP
-// semantics), and POST/PATCH only when the caller explicitly set
+// semantics), and unmarked POST/PATCH only when the caller explicitly set
 // Idempotency-Key or via [WithUnsafeRetries]. The header is the
 // caller's statement that the endpoint deduplicates by it; only
 // corp-api documents one (see [WithUnsafeRetries]).
@@ -610,7 +641,7 @@ func (c Client) shouldRetry(req *http.Request) bool {
 	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
 		return true
 	case http.MethodPost, http.MethodPatch:
-		return c.unsafeRetries || req.Header.Get("Idempotency-Key") != ""
+		return readpost.Is(req) || c.unsafeRetries || req.Header.Get("Idempotency-Key") != ""
 	default:
 		return false
 	}
@@ -635,6 +666,37 @@ func readOnly(method string) bool {
 	}
 }
 
+// checkRequestHeaders follows net/http's transport checks. Once the
+// transport has been called a failed write has an uncertain outcome.
+func checkRequestHeaders(req *http.Request) error {
+	if err := checkHeaderFields("header", req.Header); err != nil {
+		return err
+	}
+	return checkHeaderFields("trailer", req.Trailer)
+}
+
+func checkHeaderFields(kind string, headers http.Header) error {
+	for name, values := range headers {
+		// RFC 9110 section 5.1: a field name is a nonempty token.
+		if name == "" || strings.ContainsFunc(name, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+				strings.ContainsRune("!#$%&'*+-.^_`|~", r))
+		}) {
+			return fmt.Errorf("monobank: invalid request %s name", kind)
+		}
+		for _, value := range values {
+			if strings.ContainsFunc(value, notInHeader) {
+				if strings.EqualFold(name, "User-Agent") {
+					return ErrInvalidUserAgent
+				}
+				// The name is a valid token here, so it is safe to quote.
+				return fmt.Errorf("monobank: invalid value of request %s %s", kind, name)
+			}
+		}
+	}
+	return nil
+}
+
 // attempt sends req once. route is the request URL without the base
 // URL's path prefix.
 func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int) error {
@@ -655,6 +717,16 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	if c.onReq != nil {
 		c.onReq(req)
 	}
+	if err := checkRequestHeaders(req); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		// Complete the hook pair, including tracing spans.
+		if c.onResp != nil {
+			c.onResp(nil, &attemptError{err: err, req: req})
+		}
+		return err
+	}
 	if c.logger != nil {
 		c.logger.Debug("monobank: sending request",
 			slog.String("method", req.Method),
@@ -666,7 +738,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	send := req
 	marked, keyless := noretry.Is(req.Context()), keylessPost(req)
 	switch hasBody := req.Body != nil && req.Body != http.NoBody; {
-	case !marked && (c.unsafeRetries || !keyless):
+	case !marked && (c.unsafeRetries || readpost.Is(req) || !keyless):
 		// The transport may repeat it.
 	case hasBody || !keyless:
 		noretry.DisableReplay(req)
@@ -682,7 +754,7 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 	resp, rawErr := c.http.Do(send)
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
-	if !readOnly(req.Method) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
+	if !readOnly(req.Method) && !readpost.Is(req) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
 		notsent.Unsettled(p.ctx)
 	}
 	rawErr = noretry.GuardError(send, rawErr)

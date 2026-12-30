@@ -88,7 +88,10 @@ obsolete. Another part is refused (`ErrInvalidUserAgent`, without the value). In
 `Client.Do` returns it first: the call is reported as not sent (see `internal/notsent`).
 `monobank.WithUserAgent` replaces the whole value, which monobank-rs does not offer; it ignores a
 blank one, and one `net/http` would refuse (a line break, an ASCII control character but a tab) is
-kept as an error in the same way. A `User-Agent` already on the request given to `Client.Do` wins.
+kept as an error in the same way. A valid `User-Agent` already on the request given to
+`Client.Do` wins. The client checks header names and values before the first attempt and again after the
+request hook. A local refusal never marks the transport as reached. The relay reports a
+bad user agent or base URL in `AccountCheck.Options` without exposing the value.
 `installment` and `jar` take no request from the caller, so there the `Transport` of the caller's
 `*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the
 version from the same package, to its targets, which are not the bank.
@@ -145,7 +148,10 @@ not begun either. That error, and the one of a context that ends or a rate limit
 fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. The method alone does not decide it: a package marks the context of a
+second payment. One read-only POST is explicitly safe per bank support (2026-12-24):
+`business.SearchSalaryRegistryRecipients`. Its `internal/readpost` mark belongs to the
+individual request so another call sharing its context cannot inherit retries. It never
+marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
 `Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
@@ -208,6 +214,10 @@ corporate signature and its `X-Time` are never older than that attempt; `corpora
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.
 
+The personal client supplies one default limiter key for all statement calls
+and one per payment route. Explicit caller keys take precedence. Client info
+and webhook calls still share the empty default key.
+
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
@@ -226,7 +236,9 @@ Statements have no cursor. The range helpers of `personal` and `corporate` share
 and never sends a request with `from` equal to `to`, which the bank answers with 400. It
 walks the windows from `to` backwards, so the whole range comes newest first, the same
 order as in monobank-rs, and a caller can go on after a failure from the last row it got.
-A `to` before `from` is `bank.ErrInvalidTimeRange`, without a request. A `to` more than an
+Both the range helpers and `bank.DrainWindow` return `bank.ErrInvalidTimeRange` without
+a request when `to` precedes `from`. A later HTTP 400 remains an error alongside the rows
+already delivered. The SDK cannot infer the end of history from a range error. A `to` more than an
 hour past the client's clock is cut to that hour, because the walk starts there and the
 bank refuses a window that starts in the future. Each
 window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in
@@ -321,7 +333,8 @@ wait between their own requests, because the bank allows one statement call a mi
   order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
   letter calls, which then refuse an invoice number of whitespace only
   (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
-  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  the id is a the id is a UUID to the bank. A supplied invoice date must be a real
+  YYYY-MM-DD date after the number check (`ErrInvalidInvoice`). `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
   not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
@@ -362,10 +375,11 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. An id in a path and the CSR of
-  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the
-  body's fields, then the redirect address and the PSU. A PSU id without its type goes out
-  with `IBAN`, the only value of that enum.
+  of a consent without an IBAN, a consent without accounts. The Consent-ID header cannot be blank
+  (`ErrMissingConsentID`). An id in a path and the CSR of `TestCertificateStatus` are refused when
+  blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the body's
+  fields, then the redirect address and the PSU. A PSU id without its type goes out with `IBAN`, the
+  only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
   the rules look at the text and not at what `url.Parse` makes of it, in the order of the
   Rust SDK, and the error names the first one broken: ASCII; no whitespace or control
@@ -527,13 +541,13 @@ The checks run in this order, and the first that fails gives the answer: method 
 bearer token present (401); `Tokens` gave at least one (503); the token is one of them
 (401); signature version known (503; 401 when missing or malformed); the other headers
 (401); body size (413) and a body that broke off (408); signature with any of the secrets
-(401); time within 300 s (503). The bank repeats a delivery about every 5 minutes after a
-timeout, a connection error, a 3xx, 408, 429 or 5xx, and never after another 4xx. So 401 is
-kept for what a repeat cannot fix, and what can pass later (no tokens after a restart, a
-clock that is off, a newer signature version) is answered 503. The time is checked after
-the signature, so only a genuine delivery is asked for again. `Content-Type` refuses
-nothing; an unusual one goes to `OnError`. The answer's body has a fixed text; the header's
-name and the difference between the clocks go only to `OnError`.
+(401); time within 300 s (503). The bank repeats a delivery after a timeout, a connection
+error, a 3xx, 408, 429 or 5xx, and never after another 4xx. So 401 is kept for what a repeat
+cannot fix, and what can pass later (no tokens after a restart, a clock that is off, a newer
+signature version) is answered 503. The time is checked after the signature, so only a
+genuine delivery is asked for again. `Content-Type` refuses nothing; an unusual one goes to
+`OnError`. The answer's body has a fixed text; the header's name and the difference between
+the clocks go only to `OnError`.
 
 A verified body is read by a table of fields over `internal/eventjson`, not
 `encoding/json`: a missing `reverse` must not read as `false`. What cannot be read goes to
@@ -871,10 +885,14 @@ An error from the caller's function is answered with 500, so monobank delivers t
 again:
 
 - personal: two more attempts, after 60 s and 600 s. If the third attempt fails too,
-  monobank switches the webhook off and it has to be set again;
+  monobank switches the webhook off. Bank support (2026-12-30) confirmed that it then has to
+  be registered again to receive later transactions;
 - corporate: right away, after 60 s and after 600 s, then no more; the webhook is not
   switched off;
-- business: about every 5 minutes; the spec says not to rely on the interval or the number;
+- business: up to five attempts, four minutes apart, per bank support (2026-12-24); the spec
+  guarantees neither. Support also said that the bank ignores `Retry-After`, stops sending
+  when the token changes (not which token) and gives each attempt its own
+  `X-Bank-Delivery-Id`;
 - acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
   retries" on another and give no timing, so nothing in the SDK depends on the number.
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a

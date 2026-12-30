@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 )
 
 // RateLimiter throttles outbound requests. Implementations must be safe
@@ -99,8 +101,11 @@ type limiterKeyType struct{}
 
 // WithLimiterKey returns a copy of ctx carrying key, which
 // [KeyedLimiter] uses to pick the matching per-key bucket. If the
-// key is absent from the context, KeyedLimiter treats the request as
-// "" (the shared default bucket).
+// key is absent from the context, KeyedLimiter uses the default of the
+// route: all personal statement calls share one key, each personal
+// payment route has its own, and the other calls share "". An explicit
+// key, including "", overrides these defaults, so one KeyedLimiter used
+// for several tokens needs an explicit key per token.
 //
 //	ctx = monobank.WithLimiterKey(ctx, accountID)
 //	txs, err := cli.Transactions(ctx, accountID, from, to)
@@ -112,9 +117,12 @@ func WithLimiterKey(ctx context.Context, key string) context.Context {
 }
 
 // limiterKeyFrom returns the key threaded through by [WithLimiterKey]
-// or "".
+// or the default chosen by the route.
 func limiterKeyFrom(ctx context.Context) string {
-	v, _ := ctx.Value(limiterKeyType{}).(string)
+	v, ok := ctx.Value(limiterKeyType{}).(string)
+	if !ok {
+		return limitkey.From(ctx)
+	}
 	return v
 }
 
@@ -257,7 +265,7 @@ func (k *KeyedLimiter) WaitKey(ctx context.Context, key string) error {
 
 // Wait implements [RateLimiter]. It extracts the key from the
 // context via [WithLimiterKey]; if no key is present, it uses the
-// shared bucket with the "" key.
+// default of the route, which is "" for most calls.
 func (k *KeyedLimiter) Wait(ctx context.Context) error {
 	return k.WaitKey(ctx, limiterKeyFrom(ctx))
 }

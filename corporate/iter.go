@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 )
 
@@ -20,7 +21,7 @@ import (
 //	    process(tx)
 //	}
 //
-// An empty accountID yields one [ErrEmptyID], before the range is
+// An empty or blank accountID yields one [ErrEmptyID], before the range is
 // looked at, and stops.
 //
 // A zero to means "until now", read from the clock when each range
@@ -31,7 +32,7 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID
 	from, to time.Time) iter.Seq2[bank.Transaction, error] {
 
 	return func(yield func(bank.Transaction, error) bool) {
-		if accountID == "" {
+		if pathid.Invalid(accountID) {
 			_ = yield(bank.Transaction{}, errEmptyAccountID)
 
 			return

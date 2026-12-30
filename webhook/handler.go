@@ -371,7 +371,9 @@ type Options struct {
 // Any answer other than 200 within 5 s counts as a failed delivery.
 // Per the spec Mono retries after 60 and 600 s, and if the third
 // attempt also fails "функція буде вимкнута": the webhook is switched
-// off and must be set again (personal.Client.SetWebHook). So every
+// off. Bank support confirmed it (2026-12-30): after three failed
+// deliveries the webhook has to be registered again
+// (personal.Client.SetWebHook) to receive later transactions. So every
 // non-200 status above, including a 401 for a signature the handler
 // cannot verify, moves the subscription toward being disabled.
 //

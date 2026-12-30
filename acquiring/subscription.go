@@ -257,6 +257,9 @@ type SubscriptionPaymentsOptions struct {
 // WebHookURLs.ChargeURL/StatusURL are notified about events; see
 // [SubscriptionWebHookURLs] for how to handle them. A zero or negative
 // Amount returns [ErrInvalidAmount] and nothing is sent.
+//
+// After a lost response, a missing list entry does not rule out an
+// active subscription. Confirm the outcome before creating another.
 func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateRequest) (*SubscriptionCreateResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -287,6 +290,10 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // along with the cancellation. A zero RefundAmount stays off the wire,
 // which the docs define as no refund; a negative one returns
 // [ErrInvalidAmount] and nothing is sent.
+//
+// With RefundAmount > 0, the outcome is unknown after a lost response.
+// Do not resend automatically; check the subscription first
+// ([Client.SubscriptionStatus]).
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
 	if in == nil {
 		return ErrNilRequest
@@ -387,6 +394,9 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 
 // SubscriptionPayments returns a page of charges for a specific
 // subscription. opts.SubscriptionID and opts.DateFrom are required.
+//
+// A missing charge in this list does not establish that the buyer was
+// never charged. Reconcile before initiating another payment.
 func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, error) {
 	if opts.SubscriptionID == "" {
 		return nil, fmt.Errorf("SubscriptionPayments: SubscriptionID is required")

@@ -1185,3 +1185,22 @@ func TestOwnerReadForTheCheckIsBounded(t *testing.T) {
 		assert.Equal(t, bankCheckTimeout, time.Since(start))
 	})
 }
+
+func TestAccountCheckReportsConfiguration(t *testing.T) {
+	for message, opt := range map[string]monobank.Option{
+		"invalid User-Agent": monobank.WithUserAgent("MARK\n"),
+		"invalid base URL":   monobank.WithBaseURL("https://invalid%MARK"),
+		"insecure base URL":  monobank.WithBaseURL("http://MARK.example"),
+	} {
+		t.Run(message, func(t *testing.T) {
+			c, err := newAccountCheck(&AccountCheck{ClientID: ownerID, Options: []monobank.Option{opt}}, nil)
+			require.NoError(t, err)
+			outcome, _, _, problem := c.ask(t.Context(), ownerToken, ownerID)
+			require.Equal(t, checkUnavailable, outcome)
+			require.ErrorContains(t, problem, message)
+			assert.NotContains(t, problem.Error(), "MARK")
+			assert.NotContains(t, problem.Error(), ownerToken)
+			assert.True(t, c.pausedUntil.IsZero())
+		})
+	}
+}
