@@ -155,6 +155,11 @@ func TestIntegration_DailyReport(t *testing.T) {
 	client := liveClientWithOptions(t, installment.WithHTTPClient(&http.Client{Transport: transport}))
 	rows, err := client.DailyReport(liveContext(t), date)
 	if err != nil && !errors.Is(err, installment.ErrIncompleteResponse) {
+		// The status alone: the bank's text and body stay out of the log.
+		var apiErr *installment.APIError
+		if errors.As(err, &apiErr) {
+			t.Fatalf("DailyReport failed (%T), HTTP status %d", err, apiErr.StatusCode)
+		}
 		t.Fatalf("DailyReport failed (%T)", err)
 	}
 	var fields map[string]json.RawMessage
