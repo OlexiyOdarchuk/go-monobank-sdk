@@ -121,8 +121,8 @@ decode. A `business` answer without the `id` of what the call made, or without t
 the payment or salary registry it asks about, is the same error. So is one without a balance
 or an amount, without the `id` of the contact or operation asked for, or without the result, the
 status or a count of a payslip call, because a zero there would look like data. After a payslip
-upload or send, which take no idempotency key, that error and one of a 200 that does not decode
-also match `business.ErrOutcomeUnknown`. An `installment` answer
+upload or send, which take no idempotency key, that error and one of a 200 whose
+body cannot be read to the end or decoded also match `business.ErrOutcomeUnknown`. An `installment` answer
 without the field the call is made for is `ErrIncompleteResponse`: apart from the payslip answers, the
 specs mark no field of these as required, but an empty id, an empty state or a `false` nobody sent would
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
@@ -269,13 +269,17 @@ wait between their own requests, because the bank allows one statement call a mi
 oldest operation to the newest. Each page continues from the second of the last row, and
 the rows of that second already given are skipped by a count of each (id, amount and the
 reverse flag, or the whole row when it has no id). The spec does not say whether the bounds
-it is sent are included, so the walk asks for a second more on each side and drops what is
-there; when a page shows that the lower bound is included, that one is sent exactly. A page
+it is sent are included, so the walk asks for a second more on each side (not for one in the
+future when `to` is zero, unless one second is left) and drops what is there; when a page shows that the lower bound is included, that one is sent exactly. A page
 that is not oldest first, or a row outside the period, ends the walk with
 `business.ErrStatementOrder`: the documented order of the iterator is oldest first, so it
 does not page a bank that answers the other way round. A largest page within one second does
 not show the order, so before it is reported as an overflow the walk checks once that nothing
 older was hidden.
+
+`business.ContactsAll` and `SearchContactsAll` page by offset. A page may equal the one before
+it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
+three times in a row is `monobank.ErrEmptyResponse`.
 
 ## Data and errors
 

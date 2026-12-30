@@ -18,9 +18,10 @@ import (
 // require that field: without it a page of pageSize contacts asks for the
 // next one, and with pageSize 0 every page does, up to an empty one. A
 // contact that comes twice, because the list moved under the offsets, is
-// yielded once, by its id. A bank that says hasMore but sends the same page
-// again ends the iterator with an error wrapping
-// [monobank.ErrEmptyResponse].
+// yielded once, by its id. A page may equal the one before it, for the same
+// reason; the same page three times in a row means that the bank does not
+// follow the offset, and ends the iterator with an error wrapping
+// [monobank.ErrEmptyResponse], whatever hasMore says.
 //
 //	for c, err := range cli.ContactsAll(ctx, 0) {
 //	    if err != nil { return err }
@@ -57,6 +58,7 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 	return func(yield func(Contact, error) bool) {
 		given := make(map[string]struct{}) // the ids yielded
 		var previous Contacts
+		repeats := 0 // pages in a row that equal the one before them
 		for offset := 0; ; offset += len(previous) {
 			if err := ctx.Err(); err != nil {
 				_ = yield(Contact{}, err)
@@ -70,12 +72,16 @@ func (c *Client) walkContacts(ctx context.Context, pageSize int,
 			if len(page.Contacts) == 0 {
 				return
 			}
+			// One repeat can be right: the list moved by one contact, or
+			// contacts without an id are alike. After a second one the server
+			// is taken to ignore the offset, and the walk would never end.
 			if slices.Equal(page.Contacts, previous) {
-				// The server ignores the offset, and the walk would never
-				// end. It is over, unless the bank says there is more.
-				if page.HasMore != nil && *page.HasMore {
-					_ = yield(Contact{}, noFieldError(fmt.Sprintf("new contacts at offset %d", offset)))
-				}
+				repeats++
+			} else {
+				repeats = 0
+			}
+			if repeats == 2 {
+				_ = yield(Contact{}, noFieldError(fmt.Sprintf("new contacts at offset %d", offset)))
 				return
 			}
 			for _, contact := range page.Contacts {

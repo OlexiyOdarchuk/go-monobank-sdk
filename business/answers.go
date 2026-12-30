@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/vtopc/epoch"
@@ -160,6 +161,40 @@ func readPayslipAnswer[T any, P payslipResult[T]](body []byte) (*T, error) {
 	}
 
 	return wrap.Result, nil
+}
+
+// answerBody is the body of an answer with the expected status. The
+// client copies into it only once that status has come, so received tells an
+// error in the body from one before the answer.
+type answerBody struct {
+	bytes.Buffer
+	received bool
+}
+
+// ReadFrom is what [io.Copy] calls, also for an empty body.
+func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
+	b.received = true
+
+	return b.Buffer.ReadFrom(r)
+}
+
+// writePayslips sends a payslip write and reads its answer. Any error after
+// a 200 has come is a payslipOutcomeError.
+func writePayslips[T any, P payslipResult[T]](c *Client, req *http.Request) (*T, error) {
+	var body answerBody
+	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
+		if body.received {
+			return nil, payslipOutcomeError{err}
+		}
+
+		return nil, err
+	}
+	out, err := readPayslipAnswer[T, P](body.Bytes())
+	if err != nil {
+		return nil, payslipOutcomeError{err}
+	}
+
+	return out, nil
 }
 
 // payslipOutcomeError is the error of a payslip write that the bank

@@ -60,6 +60,69 @@ func TestStatementAll_pageSizeZeroIsTheMaximum(t *testing.T) {
 	}
 }
 
+// Without to the window ends now, and no second of the future is asked for,
+// except when the window is a single second: the bank wants to above from.
+func TestStatementAll_zeroToAsksForNoFuture(t *testing.T) {
+	bank := newFakeBank(t)
+	before := time.Now().Unix()
+	got := drain(bank.client(t).StatementAll(context.Background(), "acc", time.Unix(before-100, 0), time.Time{}, 0), true)
+	require.Empty(t, got.errs)
+	require.Len(t, bank.requests(), 1)
+	assert.Equal(t, before-101, bank.requests()[0][0])
+	assert.GreaterOrEqual(t, bank.requests()[0][1], before)
+	assert.LessOrEqual(t, bank.requests()[0][1], time.Now().Unix())
+
+	bank = newFakeBank(t)
+	from := time.Now()
+	got = drain(bank.client(t).StatementAll(context.Background(), "acc", from, time.Time{}, 0), true)
+	require.Empty(t, got.errs)
+	require.Len(t, bank.requests(), 1)
+	assert.Greater(t, bank.requests()[0][1], from.Unix())
+}
+
+// With to given, the second after it is asked for on every page.
+func TestStatementAll_givenToAsksForASecondMore(t *testing.T) {
+	bank := newFakeBank(t, spread("op", t0, 5))
+	got := drain(bank.client(t).StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+10, 0), 3), true)
+	checkDrained(t, "given to", bank, t0, t0+10, got)
+	require.Greater(t, len(bank.requests()), 1)
+	for _, req := range bank.requests() {
+		assert.Equal(t, t0+11, req[1])
+	}
+}
+
+// The end of an open window, on a bank whose rows go up to now: a page cut
+// in the last second is continued.
+func TestStatementWalk_openEnd(t *testing.T) {
+	for v := range 4 {
+		for _, pageSize := range []int{1, 2, 3, 500} {
+			bank := newFakeBank(t, spread("a", t0, 5), rowsAt("last", t0+5, 4))
+			bank.excludesFrom = v&1 != 0
+			// A bank that leaves out the upper bound may leave out that second.
+			bank.excludesTo = v&2 != 0
+			c := bank.inProcessClient()
+			w := statementWalk{
+				fetch: func(lo, hi int64, limit int) (StatementItems, error) {
+					return c.Statement(t.Context(), "acc", time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
+				},
+				pageSize: pageSize, lo: t0, hi: t0 + 5, openEnd: true,
+			}
+			got := drain(w.run, true)
+			require.Empty(t, got.errs)
+			want := ids(bank.rows)
+			if bank.excludesTo {
+				want = want[:5]
+			}
+			assert.ElementsMatch(t, want, got.ids, "variant %d, page %d", v, pageSize)
+			for _, req := range bank.requests() {
+				if req[1] > t0+5 {
+					assert.GreaterOrEqual(t, req[0], t0+4, "only for the last second")
+				}
+			}
+		}
+	}
+}
+
 // pagesFrom answers every statement request from rows (JSON objects with
 // their second), oldest first, bounds included, cut to the limit. The rows
 // of one second come in the opposite order from the second request on.

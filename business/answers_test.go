@@ -3,8 +3,11 @@ package business
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -273,6 +276,76 @@ func TestPayslipWrite_unreadableAnswer(t *testing.T) {
 		var apiErr *monobank.APIError
 		require.ErrorAs(t, err, &apiErr)
 		assert.NotErrorIs(t, err, ErrOutcomeUnknown)
+	}
+}
+
+// A 200 says that the bank took the request, also when its body cannot be
+// read to the end.
+func TestPayslipWrite_bodyNotReadToTheEnd(t *testing.T) {
+	broken := map[string]struct {
+		handler http.HandlerFunc
+		opts    []monobank.Option
+		want    error
+	}{
+		"truncated": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "500")
+			_, _ = w.Write([]byte(`{"result":`))
+		}, nil, io.ErrUnexpectedEOF},
+		"deadline in the body": {func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"result":`))
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		}, nil, context.DeadlineExceeded},
+		"deadline before the body": {func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		}, nil, context.DeadlineExceeded},
+		"too large": {func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"result":{"status":"MARK"}}`))
+		}, []monobank.Option{monobank.WithMaxResponseSize(10)}, monobank.ErrResponseTooLarge},
+	}
+	noAnswer := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// Read, so that the server notices the client going away.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	})
+	for _, call := range []answerCall{uploadCall, sendCall} {
+		do := func(t *testing.T, h http.HandlerFunc, wait time.Duration, opts ...monobank.Option) error {
+			var calls atomic.Int32
+			_, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				_, _ = io.Copy(io.Discard, r.Body)
+				h(w, r)
+			})
+			c := New("test-token", append(opts, monobank.WithBaseURL(srv.URL))...)
+			ctx, cancel := context.WithTimeout(t.Context(), wait)
+			defer cancel()
+			got, err := call.do(ctx, c)
+			assert.False(t, got)
+			assert.Equal(t, int32(1), calls.Load(), "sent once")
+
+			return err
+		}
+		for name, tc := range broken {
+			t.Run(call.name+"/"+name, func(t *testing.T) {
+				wait := time.Minute
+				if errors.Is(tc.want, context.DeadlineExceeded) {
+					wait = 300 * time.Millisecond
+				}
+				err := do(t, tc.handler, wait, tc.opts...)
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.ErrorIs(t, err, tc.want)
+				assert.Contains(t, err.Error(), "read ImportStatus first")
+				assert.NotContains(t, err.Error(), "MARK")
+			})
+		}
+		// Without a 200 the error stays as it is.
+		t.Run(call.name+"/no answer", func(t *testing.T) {
+			err := do(t, noAnswer, 300*time.Millisecond)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.NotErrorIs(t, err, ErrOutcomeUnknown)
+		})
 	}
 }
 

@@ -102,7 +102,8 @@ func checkPayslipEmployees(employees BatchEmployees) error {
 //
 // The request takes no idempotency key and is sent once, unless
 // [monobank.WithUnsafeRetries] is set. A 200 whose body
-// cannot be read, or lacks the result, its status or one of the counts, is
+// cannot be read to the end (it breaks off, the deadline passes, it is
+// longer than [monobank.WithMaxResponseSize] allows) or decoded, or lacks the result, its status or one of the counts, is
 // an error wrapping [ErrOutcomeUnknown]: the payslips may have been
 // loaded, so read [Client.ImportStatus] before sending them again. A
 // missing part also wraps [monobank.ErrEmptyResponse].
@@ -130,13 +131,9 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var answer []byte
-	if err := c.c.Do(req, &answer, http.StatusOK); err != nil {
-		return nil, err
-	}
-	out, err := readPayslipAnswer[uploadAnswer](answer)
+	out, err := writePayslips[uploadAnswer](c, req)
 	if err != nil {
-		return nil, payslipOutcomeError{err}
+		return nil, err
 	}
 
 	return out.response(), nil
@@ -259,7 +256,8 @@ func (c *Client) DeleteImport(ctx context.Context, period string) error {
 //
 // The request takes no idempotency key and is sent once, unless
 // [monobank.WithUnsafeRetries] is set. A 200 whose body
-// cannot be read, or lacks the result, its status or employeesSent, is an
+// cannot be read to the end (it breaks off, the deadline passes, it is
+// longer than [monobank.WithMaxResponseSize] allows) or decoded, or lacks the result, its status or employeesSent, is an
 // error wrapping [ErrOutcomeUnknown]: the payslips may have been sent, so
 // read [Client.ImportStatus] before sending again. A missing part also
 // wraps [monobank.ErrEmptyResponse].
@@ -275,13 +273,9 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var answer []byte
-	if err := c.c.Do(req, &answer, http.StatusOK); err != nil {
-		return nil, err
-	}
-	out, err := readPayslipAnswer[sendAnswer](answer)
+	out, err := writePayslips[sendAnswer](c, req)
 	if err != nil {
-		return nil, payslipOutcomeError{err}
+		return nil, err
 	}
 	out.SendResult.EmployeesSent = *out.EmployeesSent
 
