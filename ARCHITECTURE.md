@@ -67,12 +67,12 @@ other clients. The value has one source, `internal/useragent`: the shared client
 `Client.Do`, `installment` and `jar` in each request they build. `monobank.WithUserAgent`
 replaces the whole value and ignores an empty one, and a `User-Agent` already on the request
 wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application's part in
-front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
-or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
-Those two take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to its
-targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
-for a request built without a path to the header.
+front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part or one
+with a line break or a control character (`ErrInvalidUserAgent`, without the value). Those two take
+no request from the caller, so there the `Transport` of the caller's `*http.Client` has the last
+word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to
+its targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails for a
+request built without a path to the header.
 
 Clients are configured with functional options. The options of `acquiring` that are not
 about HTTP (`WithMode`, `WithSplitOnTestToken`) are `monobank.Option`s too, because that is
@@ -286,23 +286,21 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
   order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
   letter calls, which then refuse an invoice number of whitespace only
-  (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
-  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
-  not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
-  (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
-  run in a fixed order, which the godoc states, and the first fault gives the error.
-  `acquiring` does the same with the limits its spec states, after its older checks
-  (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and
-  `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more than 10
-  `Metadata` entries, and a discount `Value` that is under 0.01, has more than two decimals
-  or, for `VALUE`, is not whole; a verification invoice has to save the card, and a
-  payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
-  are counted in the shortest text that reads back as the same number, which is what
-  `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
-  no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
-  The errors of these checks never hold a value. The older ones of `acquiring` do:
-  `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused value, and the basket
-  errors the item's name and numbers.
+  (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether the id is a
+  UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is not a real
+  `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit (`result_callback`,
+  `store_name`, `iban_account`) are left to the bank. The checks run in a fixed order, which the
+  godoc states, and the first fault gives the error. `acquiring` does the same with the limits its
+  spec states, after its older checks (payment type, amount, `ErrTestMode`): `CreateInvoice`,
+  `PaymentDirect` and `WalletPayment` refuse a `Destination` or `Comment` over 280 code points, more
+  than 10 `Metadata` entries, and a discount `Value` that is under 0.01, has more than two decimals
+  or, for `VALUE`, is not whole; a verification invoice has to save the card, and a payment-direct
+  by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals are counted in the
+  shortest text that reads back as the same number, which is what `encoding/json` sends. Rules the
+  bank may relax (hold only in UAH, debit only on a QR desk, no `withAppUrl` for either a QR desk or
+  a verification) are in the godoc and not checked. The errors of these checks never hold a value.
+  The older ones of `acquiring` do: `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused
+  value, and the basket errors the item's name and numbers.
 - `openbanking` checks what the spec states about a request before sending, plus a few rules of
   its own for values that cannot make a useful request, and returns
   `openbanking.ErrInvalidRequest`. In a payment: the amount pattern as written, with no
@@ -322,9 +320,9 @@ wait between their own requests, because the bank allows one statement call a mi
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
   of a consent without an IBAN, a consent without accounts. An id in a path and the CSR of
-  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the
-  body's fields, then the redirect address and the PSU. A PSU id without its type goes out
-  with `IBAN`, the only value of that enum.
+  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The
+  checks run in the order of the body's fields, then the redirect address and the PSU. A PSU id
+  without its type goes out with `IBAN`, the only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
   the rules look at the text and not at what `url.Parse` makes of it, in the order of the
   Rust SDK, and the error names the first one broken: ASCII; no whitespace or control

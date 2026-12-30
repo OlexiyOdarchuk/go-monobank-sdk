@@ -9,6 +9,9 @@
 
 ### Added
 
+- `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
+  формі `YYYY-MM-DD` (#497).
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -402,7 +405,7 @@
 
 ### Changed
 
-- **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту.**
+- **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту (#524).**
   Для виписок `personal` і `corporate` повертають `ErrEmptyID`, для `jar.ByLongID` —
   `jar.ErrEmptyJarID`. У `business` методи `Account`, `AccountBalances`, `PaymentState`,
   `Statement` і `StatementAll` повертають помилку, сумісну з `ErrInvalidRequest`.
