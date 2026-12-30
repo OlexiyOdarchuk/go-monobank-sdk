@@ -29,9 +29,13 @@ import (
 // with [ErrInvalidRequest] before sending a request.
 //
 // The spec does not say whether the bank includes the bounds it is sent.
-// The iterator therefore asks for a second more on each side and drops the
-// operations there; once a page shows that the lower bound is included, it
-// sends that one as it is.
+// The iterator therefore asks for a second more on each side, so a request
+// may be up to 2 s wider than the period, and drops the operations there;
+// once a page shows that the lower bound is included, it sends that one as it
+// is. With a zero to the upper bound is sent as it is, so as not to ask for a
+// second in the future, unless a single second is left to read: a bank that
+// leaves the bound out then returns the operations of the last second only
+// to a later call.
 //
 // Order: the iterator asks for direction=DOWN, which the spec
 // describes as "спочатку повертати старі операції" (oldest first), and
@@ -39,7 +43,8 @@ import (
 // operation. Operations of that second that come back on the next page
 // are skipped: by id, amount and the reverse flag, since the spec does not
 // say that a reversal has an id of its own, or as a whole when they have no
-// id. A page whose times go down is not what the spec
+// id. One without an id whose status or other field changes between two
+// pages can therefore come twice. A page whose times go down is not what the spec
 // promises, and the iterator then yields an error wrapping
 // [ErrStatementOrder] and stops rather than guess which operations it
 // would miss. Operations are yielded oldest first.
@@ -48,7 +53,8 @@ import (
 // iterator with an error wrapping [monobank.ErrEmptyResponse]. One outside
 // the period that was asked for ends it with [ErrStatementOrder]. Both
 // errors name the row of the page, counting from 1, and no operation of
-// that page is yielded.
+// that page is yielded. If the bank's answers have such operations, read the
+// period with [Client.Statement], which returns them as they came.
 //
 // A full page whose operations all share one second shows neither the
 // order nor what follows that second. The iterator then asks for the
@@ -85,6 +91,7 @@ func (c *Client) StatementAll(ctx context.Context, account string, from, to time
 			pageSize: pageSize,
 			lo:       from.Unix(),
 			hi:       end.Unix(),
+			openEnd:  to.IsZero(),
 		}
 		// The walk would end at once, which would read as an account
 		// without operations.
@@ -106,6 +113,8 @@ type statementWalk struct {
 	// lo and hi are the window still to read, in whole seconds, both
 	// inclusive.
 	lo, hi int64
+	// openEnd: hi is the current second, and the one after it is yet to come.
+	openEnd bool
 	// seen counts the operations already yielded at second lo.
 	seen map[statementKey]int
 	// fromIncluded: a page showed that the bank includes the lower bound.
@@ -137,6 +146,9 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 	limit := w.pageSize
 	for w.lo <= w.hi {
 		reqLo, reqHi := w.lo, w.hi+1
+		if w.openEnd && w.lo < w.hi {
+			reqHi = w.hi
+		}
 		// There is no second before 0.
 		if !w.fromIncluded && w.lo != 0 {
 			reqLo--

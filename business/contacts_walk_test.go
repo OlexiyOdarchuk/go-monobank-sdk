@@ -122,7 +122,7 @@ func TestContactsWalk_repeatedContactGivenOnce(t *testing.T) {
 	noID, blank := Contact{FullName: "same"}, Contact{ID: " ", FullName: "same"}
 	list := []Contact{a, b, b, x, noID, noID, blank, a, blank}
 	for name := range contactWalks(t.Context(), nil, 0) {
-		for _, pageSize := range []int{0, 2, 3} {
+		for _, pageSize := range []int{0, 1, 2, 3} {
 			calls := 0
 			got := collectContacts(t, contactWalks(t.Context(), fakeContacts(t, list, "auto", &calls), pageSize)[name])
 			assert.Equal(t, []Contact{a, b, x, noID, noID, blank, blank}, got, "%s by %d", name, pageSize)
@@ -130,21 +130,56 @@ func TestContactsWalk_repeatedContactGivenOnce(t *testing.T) {
 	}
 }
 
-// A server that ignores the offset sends the same page for ever.
+// A page can rightly equal the one before it: contacts without an id may be
+// alike, and a contact added at the front moves the list by one.
+func TestContactsWalk_pageThatRepeatsOnce(t *testing.T) {
+	a, b, x := Contact{ID: "a"}, Contact{ID: "b"}, Contact{ID: "c"}
+	alike := Contact{FullName: "same"}
+	for name := range contactWalks(t.Context(), nil, 0) {
+		for _, hasMore := range []string{"auto", ""} {
+			calls := 0
+			c := fakeContacts(t, []Contact{alike, alike, a, b}, hasMore, &calls)
+			assert.Equal(t, []Contact{alike, alike, a, b}, collectContacts(t, contactWalks(t.Context(), c, 1)[name]), name)
+
+			// The list grows at the front after the first and the third page.
+			list, pages := []Contact{a, b, x}, 0
+			c, _ = newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if pages++; pages == 2 || pages == 4 {
+					list = append([]Contact{{ID: fmt.Sprintf("new-%d", pages)}}, list...)
+				}
+				offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+				from := min(offset, len(list))
+				to := min(from+1, len(list))
+				contacts, err := json.Marshal(append(Contacts{}, list[from:to]...))
+				assert.NoError(t, err)
+				more := ""
+				if hasMore == "auto" {
+					more = fmt.Sprintf(`"hasMore":%t,`, to < len(list))
+				}
+				_, _ = fmt.Fprintf(w, `{%s"contacts":%s}`, more, contacts)
+			})
+			assert.Equal(t, []Contact{a, b, x}, collectContacts(t, contactWalks(t.Context(), c, 1)[name]), name)
+		}
+	}
+}
+
+// A server that ignores the offset sends the same page for ever. The third
+// one in a row ends the walk with an error, whatever hasMore says there.
 func TestContactsWalk_samePageAgain(t *testing.T) {
-	for _, hasMore := range []bool{true, false} {
+	for _, hasMore := range []string{`"hasMore":true,`, ``, `"hasMore":false,`} {
 		for name := range contactWalks(t.Context(), nil, 0) {
-			t.Run(fmt.Sprintf("%s/%t", name, hasMore), func(t *testing.T) {
+			t.Run(name+"/"+hasMore, func(t *testing.T) {
 				calls := 0
 				c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-					if calls++; calls > 3 {
+					calls++
+					more := hasMore
+					switch {
+					case calls > 3:
 						t.Error("the walk does not end")
 						w.WriteHeader(http.StatusBadRequest)
 
 						return
-					}
-					more := ""
-					if hasMore {
+					case calls < 3 && more != "":
 						more = `"hasMore":true,`
 					}
 					_, _ = w.Write([]byte(`{` + more + `"contacts":[{"id":"MARK"}]}`))
@@ -160,18 +195,23 @@ func TestContactsWalk_samePageAgain(t *testing.T) {
 					got++
 				}
 				assert.Equal(t, 1, got)
-				assert.Equal(t, 2, calls)
-				if !hasMore {
-					assert.Empty(t, errs)
-
-					return
-				}
-				// The bank says there is more, but it cannot be read.
+				assert.Equal(t, 3, calls)
 				require.Len(t, errs, 1)
 				require.ErrorIs(t, errs[0], monobank.ErrEmptyResponse)
 				assert.NotContains(t, errs[0].Error(), "MARK")
 			})
 		}
+	}
+}
+
+// Only repeats in a row count.
+func TestContactsWalk_repeatsNotInARow(t *testing.T) {
+	x, y := Contact{FullName: "x"}, Contact{FullName: "y"}
+	list := []Contact{x, x, y, y, x, x}
+	for name := range contactWalks(t.Context(), nil, 0) {
+		calls := 0
+		c := fakeContacts(t, list, "", &calls)
+		assert.Equal(t, list, collectContacts(t, contactWalks(t.Context(), c, 1)[name]))
 	}
 }
 
