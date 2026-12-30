@@ -14,6 +14,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -44,7 +45,7 @@ var ErrInsecureCallback = errors.New("personal: payment callback address must be
 // The error is also returned by [Client.PaymentStatus] and
 // [Client.CancelPayment] when the payment ID is empty, and by
 // [Client.Transactions], [Client.TransactionsRange] and
-// [Client.TransactionsRangeIter] when the account ID is empty; the text of
+// [Client.TransactionsRangeIter] when the account ID is empty or blank; the text of
 // that error ends with ": accountID". No request was sent.
 var ErrEmptyID = errors.New("personal: empty identifier")
 
@@ -469,5 +470,5 @@ func (c *Client) postPayment(ctx context.Context, path string, in, out any) erro
 	if err != nil {
 		return fmt.Errorf("create payment request: %w", err)
 	}
-	return c.c.Do(req, out, http.StatusOK)
+	return c.c.Do(req.WithContext(limitkey.With(ctx, path)), out, http.StatusOK)
 }

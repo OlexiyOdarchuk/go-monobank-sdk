@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -333,7 +334,7 @@ func (r *Relay) removeFailing(t *target) {
 	case err != nil:
 		r.reportError(err)
 	case removed:
-		r.reportError(fmt.Errorf("relay: the target at %s was removed: every delivery failed for %s", t.host, a.failureTTL))
+		r.reportError(fmt.Errorf("relay: the target at %s was removed: every delivery failed for %s", banktext.Line(t.host), a.failureTTL))
 	}
 }
 
@@ -446,7 +447,7 @@ func (a *api) restoreTargets(rows []storedTarget) error {
 		if aerr := a.notAllowed(a.targets, last); aerr != nil {
 			a.targets[last].heldBack = true
 			a.warnings = append(a.warnings, fmt.Errorf(
-				"relay: target %s of %s is paused, the options no longer allow it: %s", s.ID, s.Owner, aerr.text))
+				"relay: target %s of %s is paused, the options no longer allow it: %s", banktext.Line(s.ID), banktext.Line(s.Owner), aerr.text))
 		}
 		t.paused = a.targets[last].off()
 	}

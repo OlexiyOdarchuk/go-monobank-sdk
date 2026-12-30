@@ -80,8 +80,8 @@ const (
 // the key forever. The lease has to be longer than
 // [WebhookHandlerOptions.EventTimeout] plus 2 s (32 s with the default),
 // since OnEvent may run that long after Claim and Complete then gets 2 s,
-// and shorter than the 5 minutes or so after which the bank repeats a
-// delivery. With the default EventTimeout, 60 s is a good value. Complete
+// and shorter than the retry interval (4 minutes per bank support,
+// 2026-12-24). With the default EventTimeout, 60 s is a good value. Complete
 // marks the key done, for good if the store allows it; Release drops the
 // claim, so the next delivery runs OnEvent.
 //

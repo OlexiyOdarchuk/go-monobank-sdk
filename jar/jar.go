@@ -81,6 +81,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
@@ -112,7 +113,7 @@ var ErrNotFound = errors.New("jar: not found")
 // calling again.
 var ErrRateLimited = errors.New("jar: rate limited")
 
-// ErrEmptyJarID indicates that an empty longJarID was passed to
+// ErrEmptyJarID indicates that an empty or blank longJarID was passed to
 // [Client.ByLongID].
 var ErrEmptyJarID = errors.New("jar: empty longJarID")
 
@@ -474,7 +475,8 @@ func isInsecureBaseURL(u string) bool {
 
 // ByLongID returns the current info for a jar by its long (longJarId
 // / extJarId) identifier. You can find this ID in the jar widget URL
-// or obtain it from [Client.ByShortID].
+// or obtain it from [Client.ByShortID]. An empty or blank ID returns
+// [ErrEmptyJarID] without sending a request.
 //
 // A 429 or a 5xx answer is retried by default, up to 3 attempts in total
 // (see [WithRetry] for the numbers, and to turn that off). What comes back
@@ -491,7 +493,7 @@ func isInsecureBaseURL(u string) bool {
 // empty ErrCode and the error is neither [ErrRateLimited] nor
 // [ErrNotFound]. A null or empty errCode is no code.
 func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) {
-	if longJarID == "" {
+	if pathid.Invalid(longJarID) {
 		return nil, ErrEmptyJarID
 	}
 	var info *Info

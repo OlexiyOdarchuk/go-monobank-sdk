@@ -21,9 +21,10 @@ const StatementMaxRows = 500
 // The error is a [*StatementOverflowError].
 var ErrStatementOverflow = errors.New("bank: statement has too many transactions in one second")
 
-// ErrInvalidTimeRange is matched by [errors.Is] when the statement range
-// helpers of personal and corporate get a to before from, or a from more
-// than an hour in the future. Nothing is fetched.
+// ErrInvalidTimeRange is matched by [errors.Is] when to precedes from
+// in [DrainWindow] or the range helpers of personal and corporate. The
+// range helpers also reject a start more than an hour in the future.
+// Nothing is fetched.
 var ErrInvalidTimeRange = errors.New("bank: invalid statement time range")
 
 // StatementOverflowError reports a second that holds
@@ -56,8 +57,8 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 
 // DrainWindow yields every transaction in [from, to], working around
 // the [StatementMaxRows]-per-response cap. Both bounds are inclusive and
-// taken in whole Unix seconds; a to before from fetches nothing. The
-// window must fit one request (see [MaxStatementWindow]).
+// taken in whole Unix seconds. An earlier to returns [ErrInvalidTimeRange]
+// without calling fetch or yield. The window must fit one request (see [MaxStatementWindow]).
 //
 // The bank keeps the newest rows of a window when it cuts a response,
 // in an order it does not promise. So DrainWindow takes the oldest row
@@ -89,7 +90,7 @@ type StatementFetcher func(from, to time.Time) (Transactions, error)
 func DrainWindow(from, to time.Time, fetch StatementFetcher, yield func(Transaction) bool) (cont bool, err error) {
 	lo, hi := from.Unix(), to.Unix()
 	if hi < lo {
-		return true, nil
+		return true, fmt.Errorf("%w: to (%d) is before from (%d)", ErrInvalidTimeRange, hi, lo)
 	}
 	// seen holds the ids already passed on at second hi, once hi has
 	// been moved to the oldest second of a full page. Rows newer than

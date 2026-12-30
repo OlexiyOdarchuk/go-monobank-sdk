@@ -213,7 +213,18 @@ func checkLetter(in *OrderDataRequest) error {
 	case in.Invoice != nil && in.Invoice.Number != "" && isBlank(in.Invoice.Number):
 		return fmt.Errorf("%w: invoice.number is only whitespace", ErrInvalidInvoice)
 	}
+	if in.Invoice != nil && in.Invoice.Date != "" {
+		return checkInvoiceDate(in.Invoice.Date)
+	}
 
+	return nil
+}
+
+func checkInvoiceDate(date string) error {
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		// A parse error would quote the invoice date.
+		return fmt.Errorf("%w: invoice.date must be a date in the form YYYY-MM-DD", ErrInvalidInvoice)
+	}
 	return nil
 }
 
@@ -221,9 +232,8 @@ func checkInvoice(in *CreateOrderInvoice) error {
 	if isBlank(in.Number) {
 		return fmt.Errorf("%w: invoice.number is empty or only whitespace", ErrInvalidInvoice)
 	}
-	// The error of time.Parse quotes the value, so it is not wrapped.
-	if _, err := time.Parse(time.DateOnly, in.Date); err != nil {
-		return fmt.Errorf("%w: invoice.date must be a date in the form YYYY-MM-DD", ErrInvalidInvoice)
+	if err := checkInvoiceDate(in.Date); err != nil {
+		return err
 	}
 	if in.Source != SourceInternet && in.Source != SourceStore {
 		return fmt.Errorf("%w: invoice.source must be %s or %s", ErrInvalidInvoice, SourceInternet, SourceStore)

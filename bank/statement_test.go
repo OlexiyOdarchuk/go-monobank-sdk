@@ -350,3 +350,11 @@ func TestDrainWindow_EpochZeroRowIsNotMissing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, got, 1)
 }
+
+func TestDrainWindowReversed(t *testing.T) {
+	cont, err := DrainWindow(time.Unix(10, 0), time.Unix(9, 999999999),
+		func(time.Time, time.Time) (Transactions, error) { t.Fatal("unexpected fetch"); return nil, nil },
+		func(Transaction) bool { t.Fatal("unexpected row"); return false })
+	require.ErrorIs(t, err, ErrInvalidTimeRange)
+	assert.True(t, cont)
+}

@@ -40,7 +40,7 @@ type TransactionsResponse struct {
 // calling [Client.Balances] per account — one request against
 // frequencyPerDay instead of N+1.
 func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountList, error) {
-	if opts.ConsentID == "" {
+	if isBlank(opts.ConsentID) {
 		return nil, ErrMissingConsentID
 	}
 	psuIP, err := psuIPv4(opts.PSUIPAddress)
@@ -76,7 +76,7 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 	if badID(accountID) {
 		return nil, ErrEmptyID
 	}
-	if opts.ConsentID == "" {
+	if isBlank(opts.ConsentID) {
 		return nil, ErrMissingConsentID
 	}
 	psuIP, err := psuIPv4(opts.PSUIPAddress)
@@ -118,7 +118,7 @@ func (c *Client) Transactions(
 	if badID(accountID) {
 		return nil, ErrEmptyID
 	}
-	if opts.ConsentID == "" {
+	if isBlank(opts.ConsentID) {
 		return nil, ErrMissingConsentID
 	}
 	if opts.BookingStatus == "" {
