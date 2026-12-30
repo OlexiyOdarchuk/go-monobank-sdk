@@ -712,9 +712,11 @@ when nobody needs the event. The final one, in `enqueueAll`, is made under the h
 comes before both or after both: while another URL takes a slot, the event is queued for
 exactly one of the two. `Match` is the caller's function and is never called under a lock:
 its answers are kept from the first choice, and a target that a changed filter brings in
-later is asked with the locks released, before the choice is made again. If nobody needs the
-event by then, it is not recorded, so a later delivery of it can still be relayed. A repeat of an event already queued, such as the bank's redelivery after a failed
-`OnEvent`, is not queued again.
+later is asked with `gate` and `api.mu` released, before the choice is made again. Only the
+lock of the event's record key is held then, which nothing but a repeat of the event waits
+for. If nobody needs the event by then, it is not recorded, so a later delivery of it can
+still be relayed. A repeat of an event already queued, such as the bank's redelivery after a
+failed `OnEvent`, is not queued again.
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
 host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
@@ -762,9 +764,10 @@ filter into "unset". Keys are kept in a state file replaced atomically (temp fil
 included, under a lock that key checks do not take, so a slow disk holds up only other
 changes. A new or changed key is put in memory once the file has it; a revocation is in
 memory at once and is undone if it cannot be saved. Errors that do not undo a change are
-reported after that lock is released, so `OnError` may change keys. An expired key is treated as revoked: dropped at the next change and at
-load. The rules for
-target addresses are in `address.go`; targets registered over HTTP use them: IPv4 outside
+reported after that lock is released, so `OnError` may change keys. An expired key is treated
+as revoked: dropped at the next change, when a delivery to one of its targets is due, and at
+load. The rules for target addresses are in `address.go`; targets registered over HTTP use
+them: IPv4 outside
 the protocol's list of ranges, IPv6 only in `2000::/3` (less `2001::/23`, `2001:db8::/32`
 and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by the IPv4
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
@@ -797,9 +800,9 @@ published during the revocation; an attempt in flight may finish. A job taken fo
 that did not start goes back to its place in the queue; past 1024 the oldest job is dropped
 and counted, as always. Once the change is saved, by its own write or by another change's,
 the queues are dropped, each with one report (the target's id and the number of events), and
-nothing comes back; if the save fails, the store panics or
-Shutdown comes before it, the target stays, a revoked key works again, and its workers and
-pull are woken.
+nothing comes back; if the save fails, the store panics or Shutdown comes before it, the
+target stays, a revoked key works again, and its workers and pull are woken. Pausing a target
+drops its queue with such a report too. Deliveries in flight are not in the number.
 A pull that waited when the revocation began goes on waiting and gets no events during the save:
 403 once it is saved, an answer as usual, with the events queued meanwhile, if the save
 fails, and 204 if its own wait ends first, with the cursor of its last look before the save,
@@ -808,11 +811,17 @@ that arrives during the save, or has its turn but has not looked yet, is answere
 once. monobank-rs answers pulls the same way.
 A target that another URL replaces in its slot is not held: the new one gets no events
 before the save, so the old one gets them until then, and what it still has queued after the
-save is dropped. Targets of an expired key get nothing and are dropped with it. The
-validation GET runs without a lock, and slots, scope and key are checked again when the
-target is added. An event goes to a target if it passes the
-relay's account rule, the key's scope and the target's filter; that is asked again before
-each attempt, so a retry due after a change follows the change. Targets of keys and
+save is dropped. Targets of an expired key get nothing and are dropped with it. When a
+delivery is due and nobody has changed a key or target since, the target's worker does that
+(`dropExpiredKey`): it starts nothing, waits until the attempts that have not begun to send
+have put their jobs back, so that the report counts them, and then for the lock of the
+changes. A change being saved may give the key more time; the key is therefore looked at again
+under that lock, and one that is valid keeps its targets and the whole queue. The worker
+writes nothing itself: the state file loses the key at its next write. The validation GET runs
+without a lock, and slots, scope and key are checked again when the target is added. An event
+goes to a target if it passes the relay's account rule, the key's scope and the target's
+filter; that is asked again before each attempt, so a retry due after a change follows the
+change. Targets of keys and
 adopted ones share an HTTP client whose dialer refuses addresses that are not globally
 reachable; those of the account and the admin have their own, which
 `AllowPrivateTargets` relaxes. Validation GETs are limited (`checkLimiter`): one in flight
@@ -970,31 +979,33 @@ unsent jobs as dropped. When `Shutdown` returns, no goroutine of the relay is le
 call: a second `Shutdown` whose own context ends while it waits for the first
 returns at once with that error.
 
-`OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, a retry
-that overflows the full queue, or, when it saves the target's health or removes a failing
-target, what that change has to report: a state file directory that could not be synced,
-the queue of a removed target, the queues and mailbox events of a key that is gone),
-`Forward` (a full queue, events a mailbox dropped, client-info that could not be read, a
-failed `Record.Add`), the goroutine serving a request to `APIHandler` (a failed key change
-or account-token check, events a mailbox dropped, the queue of a removed target), the
-caller of `IssueKey`, `UpdateKey`, `RevokeKey` or `AdoptExisting` (a state file directory
-that could not be synced, the queues and mailbox events of a key that is gone, the queue of
-a removed target), the caller of `New` (a stored target the options no longer allow; the
-Relay is not returned yet), or the caller of `Shutdown` (for what it dropped). A panic in
-it is recovered, but a callback that blocks inside an `attempt` keeps that goroutine alive,
-so `Shutdown` keeps waiting for it even after its context has ended; a callback there that
-itself waits for `Shutdown` may never return. `Shutdown` makes its own reports while it
-holds the semaphore that a second call waits for: a callback that blocks there holds it up,
-and one that calls `Shutdown` again without a deadline never returns. A callback that runs
+`OnError` runs on the goroutine that met the problem: the worker of a target (the queues and
+mailbox events of its expired key), an `attempt` (a dropped job, a retry that overflows the
+full queue, or, when it saves the target's health or removes a failing target, what that
+change has to report: a state file directory that could not be synced, the queue of a removed
+target, the queues and mailbox events of a key that is gone), `Forward` (a full
+queue, events a mailbox dropped, client-info that could not be read, a failed `Record.Add`),
+the goroutine serving a request to `APIHandler` (a failed key change or account-token check,
+events a mailbox dropped, the queue of a removed or paused target), the caller of `IssueKey`,
+`UpdateKey`, `RevokeKey` or `AdoptExisting` (a state file directory that could not be synced,
+the queues and mailbox events of a key that is gone, the queue of a removed or paused
+target), the
+caller of `New` (a stored target the options no longer allow; the Relay is not returned yet),
+or the caller of `Shutdown` (for what it dropped). A panic in it is recovered, but a callback
+that blocks inside a worker or an `attempt` keeps that goroutine alive, so `Shutdown` keeps
+waiting for it even after its context has ended; a callback there that itself waits for
+`Shutdown` may never return. `Shutdown` makes its own reports while it holds the semaphore
+that a second call waits for: a callback that blocks there holds it up, and one that calls
+`Shutdown` again without a deadline never returns. A callback that runs
 in `Forward`, in a request to `APIHandler` or in one of those methods does not hold up
 `Shutdown`, and may still run after it has returned. Reports about the owner's client-info
 and about an account-token check are collected and made after the lock of the owner's list
 and the per-token check lock are released, so a callback that is slow, or that uses the
 relay itself, does not hold up other events or checks. The per-event record lock is the
-exception, by design: a full queue and a failed `Record.Add` are reported under it, and
-only a repeat of the same event waits for it (a `webhook.Handler` also holds a repeat until
-`Forward` returns, unless its `NoDedup` is set). That wait ends with the context of the
-delivery, and the handler answers it 503.
+exception, by design: a full queue and a failed `Record.Add` are reported under it, a target's
+late `Match` runs under it, and only a repeat of the same event waits for it (a
+`webhook.Handler` also holds a repeat until `Forward` returns, unless its `NoDedup` is set).
+That wait ends with the context of the delivery, and the handler answers it 503.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
