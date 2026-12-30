@@ -15,13 +15,13 @@ import (
 // error of the first (a nil request is [ErrNilRequest]):
 //
 //   - OrderID: not empty or only whitespace, [ErrEmptyOrderID];
-//   - Invoice.Number, when set: not only whitespace, [ErrInvalidInvoice].
+//   - Invoice.Number, when set: not only whitespace, [ErrInvalidInvoice];
+//   - Invoice.Date, when set: a real YYYY-MM-DD date, [ErrInvalidInvoice].
 //
 // The spec requires only OrderID. Invoice is optional and so are both its
 // fields: an empty one is left out of the request, so an invoice may have
 // only a Date. That whitespace names no order and no invoice is the SDK's
-// own rule. That OrderID is a UUID and the form of Invoice.Date are left to
-// the bank.
+// own rule. The bank checks whether OrderID is a UUID.
 //
 // A letter longer than [MaxPDFResponseBytes] is [ErrResponseTooLarge].
 // A 200 whose body begins like neither of the two, for example a

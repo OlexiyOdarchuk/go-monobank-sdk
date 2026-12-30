@@ -14,6 +14,9 @@ import (
 // via [Client.CreateInvoice] with QrID), "client" (the client enters
 // it), "fix" (a fixed amount).
 // https://monobank.ua/api-docs/acquiring/methods/qr/get--api--merchant--qr--list
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/merchant/qr/list", http.NoBody)
 	if err != nil {

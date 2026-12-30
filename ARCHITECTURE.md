@@ -88,7 +88,10 @@ obsolete. Another part is refused (`ErrInvalidUserAgent`, without the value). In
 `Client.Do` returns it first: the call is reported as not sent (see `internal/notsent`).
 `monobank.WithUserAgent` replaces the whole value, which monobank-rs does not offer; it ignores a
 blank one, and one `net/http` would refuse (a line break, an ASCII control character but a tab) is
-kept as an error in the same way. A `User-Agent` already on the request given to `Client.Do` wins.
+kept as an error in the same way. A valid `User-Agent` already on the request given to
+`Client.Do` wins. The client checks header names and values before the first attempt and again after the
+request hook. A local refusal never marks the transport as reached. The relay reports a
+bad user agent or base URL in `AccountCheck.Options` without exposing the value.
 `installment` and `jar` take no request from the caller, so there the `Transport` of the caller's
 `*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the
 version from the same package, to its targets, which are not the bank.
@@ -126,6 +129,12 @@ The limit and opaque cursor go in the query, outside the signature. A null or
 blank next cursor ends the list. Only a mask of each request ID comes back, so callers
 retain the original ID for revocation.
 
+`corporate.MonoID` and `corporate.ClientInfo` send the same signed client-info
+request. The caller chooses the response type according to the grant. For `MonoID` a
+200 without any monoID field is `ErrNoMonoIDData`, not an empty identity. Only
+`MonoIDInfo` holds identity documents and addresses, keeping them out of
+`bank.ClientInfo`. Its log and formatted views hide all fields.
+
 ## Retries and rate limits
 
 A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in
@@ -139,7 +148,10 @@ not begun either. That error, and the one of a context that ends or a rate limit
 fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. The method alone does not decide it: a package marks the context of a
+second payment. One read-only POST is explicitly safe per bank support (2026-12-24):
+`business.SearchSalaryRegistryRecipients`. Its `internal/readpost` mark belongs to the
+individual request so another call sharing its context cannot inherit retries. It never
+marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
 `Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
@@ -321,7 +333,8 @@ wait between their own requests, because the bank allows one statement call a mi
   order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
   letter calls, which then refuse an invoice number of whitespace only
   (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
-  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  the id is a the id is a UUID to the bank. A supplied invoice date must be a real
+  YYYY-MM-DD date after the number check (`ErrInvalidInvoice`). `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
   not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
@@ -362,10 +375,11 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. An id in a path and the CSR of
-  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The
-  checks run in the order of the body's fields, then the redirect address and the PSU. A PSU id
-  without its type goes out with `IBAN`, the only value of that enum.
+  of a consent without an IBAN, a consent without accounts. The Consent-ID header cannot be blank
+  (`ErrMissingConsentID`). An id in a path and the CSR of `TestCertificateStatus` are refused when
+  blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the body's
+  fields, then the redirect address and the PSU. A PSU id without its type goes out with `IBAN`, the
+  only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
   the rules look at the text and not at what `url.Parse` makes of it, in the order of the
   Rust SDK, and the error names the first one broken: ASCII; no whitespace or control
