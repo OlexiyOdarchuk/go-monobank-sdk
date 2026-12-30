@@ -706,6 +706,14 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 підписку скасовано, але не показує, чи зроблено повернення. Не робіть
 повернення ще раз, доки банк не підтвердить результат.
 
+Відповідь 200 без потрібного поля теж дає помилку, `errors.Is` знаходить у ній
+`monobank.ErrEmptyResponse`. Для запису (рахунок, списання, повернення) вона
+каже, що операцію могло бути виконано: це втрачена відповідь, правила ті самі.
+Так само, якщо відповідь обірвалася посередині або має `errCode`. `Statement`,
+`SubscriptionList`, `SubscriptionPayments` і `Wallet` пропускають рядок без
+потрібного поля (ID, статусу, суми, валюти) й повертають решту разом із помилкою; так
+само `InvoiceStatus` з історією повернень. Така відповідь неповна.
+
 Перш ніж вирішити, що замовлення оплачене або не оплачене:
 
 - **Виписка.** Статусу для повернення немає: воно є лише в `CancelList` рядка,
@@ -735,7 +743,7 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
   повернули, його період уже не оплачений.
 
 Покриті сценарії: одношагова оплата (debit), auth-then-capture (hold +
-`FinalizeInvoice`; часткове списання холду — `FinalizeInvoicePartial`),
+`FinalizeInvoice` із сумою; часткове списання холду — `FinalizeInvoicePartial`),
 рекурент через токенізовані картки, регулярні платежі
 (`SubscriptionCreate/Edit/Remove/Status/List/Payments`), QR-каси,
 повернення (повне — `CancelInvoice`, часткове — `CancelInvoicePartial`;
@@ -1171,7 +1179,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
-- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
+- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidRequest, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
@@ -1449,13 +1457,14 @@ mux.Handle("/mono/webhook", h)
 //    інвойсів статус треба опитувати. Плюс diff виписки.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
-}) // → термінальний стан або acquiring.ErrPollTimeout
+}) // → термінальний стан або acquiring.ErrPollTimeout; 408, 429, 5xx і обрив звʼязку перечікує
 if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Задайте LocalPayment.Status: без нього рядок hold чи failure вважається збігом.
-// LocalPayment.Refunded (може бути нульова сума) вмикає звірку повернень із cancelList.
+// Повернення звіряються лише із заданим LocalPayment.Refunded; якщо повернень не було,
+// Refunded: &money.Money{} покаже кожне з cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket-білдер із валідацією (найчастіша помилка — відсутній code або

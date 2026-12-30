@@ -210,10 +210,10 @@ their retries. Also marked are
 `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
 letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
-a grant or file a name change, where a repeat after a lost answer could report work
-that was done as a failure, and the three that create something, `Auth`, `Register` and
-`SignatureCreate`, where it could create a second one; `WithUnsafeRetries` does not turn
-these back on. So are
+a grant or file a name change, and `acquiring.Client.MonoPayKeyDelete`, where a repeat after a
+lost answer could report work that was done as a failure, and the ones that create something,
+`Auth`, `Register` and `SignatureCreate` in `corporate` and `acquiring.Client.MonoPayKeyImport`,
+where it could create a second one; `WithUnsafeRetries` does not turn these back on. So are
 `openbanking.Client.CreateConsent` and `StartConsentAuthorisation` (decision of 2026-12-30,
 parity with monobank-rs): a second consent may replace the first, and the spec does not say
 how. The `DELETE`s
@@ -400,6 +400,19 @@ three times in a row is `monobank.ErrEmptyResponse`.
   no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
   (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
   parses, or its base64. The block alone is sent, as base64.
+- `acquiring` checks a 200 answer in the call, not in an `UnmarshalJSON` (`answers.go`): the
+  webhook handler and callers decode the same types, and a method on one is promoted into
+  the structs that embed it. A write needs its id and status (or the page's URL), a row of
+  money its id, status, amount and currency, as far as the spec requires them there; any
+  other field may be absent or unreadable and stays empty. A missing field matches
+  `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
+  done and comes with what was read; so does that of a body that broke off, unless a whole
+  JSON value came before that. A write without a body in the spec fails only on an `errCode`
+  in it or on a body that broke off, which could have held one. A bad row of `Statement`, `SubscriptionList`,
+  `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
+  others are returned next to an error, so that the answer is not taken for a complete one.
+  `PollInvoice` waits out a 408, a 429, a 5xx and a request without a whole answer until its deadline;
+  any other error ends it.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),
@@ -497,7 +510,12 @@ three times in a row is `monobank.ErrEmptyResponse`.
   or, for `VALUE`, is not whole; a verification invoice has to save the card, and a
   payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
   are counted in the shortest text that reads back as the same number, which is what
-  `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
+  `encoding/json` sends. The other rules share `ErrInvalidRequest`: one source of payment in
+  `WalletPayment` and `SyncPayment`, their required fields, the form of a subscription's
+  interval, its only action, the page of a list, a blank monopay key or email, the two
+  languages of a POS refund. An initiation kind the SDK does not know goes out.
+  `FinalizeInvoice` needs an amount (`ErrInvalidAmount`), as the spec requires it (decision of
+  2026-12-30). Rules the bank may relax (hold only in UAH, debit only on a QR desk,
   no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
   The errors of these checks never hold a value, and neither do the older ones of
   `acquiring`: `ErrInvalidAmount` names the request field (`CancelRequest.Amount`) and the rule,

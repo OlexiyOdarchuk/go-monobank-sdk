@@ -19,11 +19,8 @@ func (c *Client) MerchantDetails(ctx context.Context) (*MerchantDetails, error) 
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out MerchantDetails
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readObject(c, req, new(MerchantDetails), "merchantId")
 }
 
 // Employees lists the merchant's active employees (for example,
@@ -46,11 +43,10 @@ func (c *Client) Employees(ctx context.Context) ([]Employee, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out EmployeeList
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return out.List, nil
+	var out []Employee
+	err = c.readList(req, &out, fieldList, false)
+
+	return out, err
 }
 
 // PubKey returns the merchant public key (a base64-encoded PEM x.509
@@ -66,11 +62,8 @@ func (c *Client) PubKey(ctx context.Context) (*ServerKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out ServerKey
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readObject(c, req, new(ServerKey), "key")
 }
 
 // Submerchants lists the submerchants configured under this
@@ -85,17 +78,17 @@ func (c *Client) Submerchants(ctx context.Context) ([]Submerchant, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubmerchantList
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return out.List, nil
+	var out []Submerchant
+	err = c.readList(req, &out, fieldList, false)
+
+	return out, err
 }
 
 // ErrInvalidPeriod is returned by [Client.Statement], before any
 // request is sent, when from is zero or before 1970 (the docs require
-// from as a Unix timestamp) or is after a non-zero to.
-var ErrInvalidPeriod = errors.New("acquiring: invalid statement period")
+// from as a Unix timestamp) or is after a non-zero to. The lists of
+// subscriptions and of their payments return it for a DateTo before DateFrom.
+var ErrInvalidPeriod = errors.New("acquiring: invalid period")
 
 // Statement returns the statement for the period for this merchant,
 // ordered from the newest date to the oldest. from is required; a zero
@@ -112,6 +105,11 @@ var ErrInvalidPeriod = errors.New("acquiring: invalid statement period")
 //
 // To look for a payment whose response was lost, see "Unknown outcomes" in
 // the package documentation.
+//
+// A row whose ID, status, amount or currency cannot be read, or one of its
+// refunds, is left out and named in the error, and the other rows are
+// returned with it. Do not take such a statement for a complete one. Any
+// other field that cannot be read is empty.
 //
 // The endpoint is not paginated: a very large range may need a higher
 // [monobank.WithMaxResponseSize] than the default 64 MiB and a longer
@@ -143,9 +141,14 @@ func (c *Client) Statement(ctx context.Context, from, to time.Time, code string)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out StatementResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
-	return out.List, nil
+	rows, err := o.list(fieldList, false)
+	if err != nil {
+		return nil, err
+	}
+
+	return readRows(fieldList, fieldInvoiceID, rows, readStatementRow)
 }
