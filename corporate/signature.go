@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -43,12 +43,11 @@ type HashType string
 // Possible HashType values.
 const (
 	// HashGost — ГОСТ 34.311-95. Mono applies it when the field is
-	// omitted, so leaving HashType unset also yields Gost.
+	// omitted, so [Client.SignatureCreate] refuses an unset HashType.
 	//
 	// Deprecated: the spec (v261113) calls Gost "застарілий, не
 	// використовуйте" (outdated, do not use it) and asks for
-	// [HashDstu256]. An omitted [Document.HashType] still means Gost,
-	// so set HashDstu256 explicitly.
+	// [HashDstu256].
 	HashGost HashType = "Gost"
 	// HashDstu256 — ДСТУ 7564:2014 "Купина-256". The spec says to send
 	// this value ("Передавайте Dstu256").
@@ -75,15 +74,15 @@ const (
 // current state (on a response). Status and Signers are populated
 // only in [Client.SignatureStatus] responses.
 //
-// On a request the spec requires Name, Hash and Type; HashType and
-// Link are optional. Hash is the document hash in HEX, computed with
+// On a request the spec requires Name, Hash and Type; Link is optional.
+// Hash is the document hash, 64 HEX digits, computed with
 // the algorithm named by [Document.HashType]. Set HashType to
-// [HashDstu256] and hash the document with DSTU 7564 (Kupyna-256): the
-// bank reads an omitted HashType as [HashGost], which the spec calls
-// outdated, and the SDK does not fill it in. Type is one of the
-// DocType constants ([DocTypePDF] and so on; the bank answers another
-// value with 400 "invalid document type"). The SDK does not check
-// Type and leaves an empty one out of the body, so set it.
+// [HashDstu256] and hash the document with DSTU 7564 (Kupyna-256). The
+// spec lets HashType be left out, but the bank then takes [HashGost], which
+// the spec calls outdated, so [Client.SignatureCreate] requires it. Type
+// is one of the DocType constants ([DocTypePDF] and so on). The SDK
+// refuses an empty Type and leaves the value to the bank, which answers
+// an unknown one with 400 "invalid document type". Link is not checked.
 type Document struct {
 	Name     string         `json:"name"`
 	Hash     string         `json:"hash"`
@@ -106,6 +105,26 @@ type Signer struct {
 	EDRPOU     string `json:"edrpou,omitempty"`
 	Company    string `json:"company,omitempty"`
 	Post       string `json:"post,omitempty"`
+}
+
+// UnmarshalJSON decodes Signer. The spec gives tin as text; a JSON number is
+// accepted too and kept as written.
+func (s *Signer) UnmarshalJSON(data []byte) error {
+	// encoding/json puts the name of the type into its errors, so the local
+	// type takes the public one.
+	type fields Signer
+	type Signer struct {
+		*fields
+		// Shallower than fields.TIN, so encoding/json fills this one.
+		TIN textOrNumber `json:"tin"`
+	}
+	r := Signer{(*fields)(s), textOrNumber(s.TIN)}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	s.TIN = string(r.TIN)
+
+	return nil
 }
 
 // SignatureCreateRequest is the body of POST
@@ -154,27 +173,72 @@ type SignatureStatusResponse struct {
 	Documents []Document `json:"documents"`
 }
 
+// IsSigned reports whether every document is signed. It is false when there
+// are no documents.
+func (r SignatureStatusResponse) IsSigned() bool {
+	return r.every(func(s DocumentStatus) bool { return s == DocSigned })
+}
+
+// IsFinished reports whether every document has a status it will not leave:
+// [DocSigned], [DocCanceled] or [DocExpired]. A poller of
+// [Client.SignatureStatus] stops on it. An unknown status is not final, so a
+// status the bank adds later keeps a poller waiting rather than stopping it
+// early; stop after [SignatureRequestTTL] in any case. It is false when there
+// are no documents.
+func (r SignatureStatusResponse) IsFinished() bool {
+	return r.every(func(s DocumentStatus) bool { return s == DocSigned || s == DocCanceled || s == DocExpired })
+}
+
+func (r SignatureStatusResponse) every(ok func(DocumentStatus) bool) bool {
+	return len(r.Documents) > 0 &&
+		!slices.ContainsFunc(r.Documents, func(d Document) bool { return !ok(d.Status) })
+}
+
 // SignatureCreate creates a request to sign documents via monoKEP.
 // The request is valid for 3 days. After creation pass
 // [SignatureCreateResponse.Deeplink] to the signer (as a QR code or
 // a clickable link).
+//
+// Nothing is sent, and the error matches [ErrInvalidSignatureRequest], when
+// there are not 1 to 10 documents, when one has no Name, Type or HashType or
+// a Hash that is not 64 hex digits, or when CallbackURL, if set, is not
+// an https URL (http on localhost or a loopback IP) without userinfo, a
+// fragment, whitespace or characters outside ASCII. RedirectURL and Link are
+// sent as given. A nil request is [ErrNilRequest].
+//
+// The request is sent once, also with monobank.WithUnsafeRetries: the spec
+// asks not to create a second request for a document while the first is not
+// finished. After a timeout or a 5xx the first may exist. An answer that
+// cannot be read, or has no requestId or deeplink, is an error that says so;
+// if it has the requestId, the response is returned with the error, so
+// that the request can be canceled with [Client.SignatureCancel].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1create/post
 func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest) (*SignatureCreateResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
 	}
+	if err := checkSignatureRequest(in); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/personal/signature/create", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	const what = "the monoKEP request"
 	var out SignatureCreateResponse
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	if err := c.create(req, c.authMaker.New(""), what, &out); err != nil {
 		return nil, err
+	}
+	if err := requireField("requestId", out.RequestID); err != nil {
+		return nil, mayExist(what, err)
+	}
+	if err := requireField("deeplink", out.Deeplink); err != nil {
+		return &out, mayExist(what, err)
 	}
 	return &out, nil
 }
@@ -187,10 +251,13 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 // are not signed. The same applies to [Client.SignatureCancel].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1status/get
 //
-// An empty or blank requestID returns [ErrEmptyID] before the request.
+// A requestID that is empty, blank, or has spaces at its ends or a control
+// character returns [ErrEmptyID] before the request. An answer without
+// requestId or the status of a document, which the spec requires, is an error
+// wrapping monobank.ErrEmptyResponse.
 func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*SignatureStatusResponse, error) {
-	if strings.TrimSpace(requestID) == "" {
-		return nil, fmt.Errorf("%w: requestID", ErrEmptyID)
+	if err := checkRequestID(requestID); err != nil {
+		return nil, err
 	}
 	u := url.URL{
 		Path:     "/personal/signature/status",
@@ -203,6 +270,14 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 	var out SignatureStatusResponse
 	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
 		return nil, err
+	}
+	if err := requireField("requestId", out.RequestID); err != nil {
+		return nil, err
+	}
+	for i := range out.Documents {
+		if err := requireField(fmt.Sprintf("documents[%d].status", i), string(out.Documents[i].Status)); err != nil {
+			return nil, err
+		}
 	}
 	return &out, nil
 }
@@ -218,10 +293,11 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 // shows whether it is.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1cancel/delete
 //
-// An empty or blank requestID returns [ErrEmptyID] before the request.
+// A requestID that is empty, blank, or has spaces at its ends or a control
+// character returns [ErrEmptyID] before the request.
 func (c *Client) SignatureCancel(ctx context.Context, requestID string) error {
-	if strings.TrimSpace(requestID) == "" {
-		return fmt.Errorf("%w: requestID", ErrEmptyID)
+	if err := checkRequestID(requestID); err != nil {
+		return err
 	}
 	u := url.URL{
 		Path:     "/personal/signature/cancel",

@@ -22,10 +22,14 @@ var ErrInvalidGrantCursor = errors.New("corporate: blank grant cursor")
 
 // GrantInfo describes an active grant. RequestIDMask contains only the first
 // and last four characters. Keep the original request ID for [Client.RevokeGrant].
-// ExpiresAt is nil when the bank sends null (no expiry) or leaves the field
-// out; the two are not told apart. An ExpiresAt that is not RFC 3339 is a
-// decode error of the whole page. GrantedAt is zero when the bank did not send
-// it or it could not be read; check it with IsZero.
+// GrantedAt is zero when the bank did not send it or it could not be read;
+// check it with IsZero.
+//
+// ExpiresAt is nil when the bank sends null, which the spec defines as no
+// expiry, or leaves the field out; the two are not told apart. When the bank
+// sends a value that is not RFC 3339, ExpiresAt points to the zero time, so a
+// check against the clock takes the grant as ended and never as one without
+// an end; ExpiresAt.IsZero() tells it from a real date.
 type GrantInfo struct {
 	RequestIDMask string     `json:"requestIdMask"`
 	Name          string     `json:"name"`
@@ -33,30 +37,52 @@ type GrantInfo struct {
 	SendIDs       []string   `json:"sendIds"` // Only with permission j.
 	GrantedAt     time.Time  `json:"grantedAt,omitzero"`
 	ExpiresAt     *time.Time `json:"expiresAt"`
+	// ExpiresAtText is expiresAt as the bank sent it: the text, or the JSON of
+	// a value of another type; empty for null and an absent field. It is not
+	// part of the wire format. It says what an unreadable ExpiresAt was.
+	ExpiresAtText string `json:"-"`
 }
 
-// UnmarshalJSON implements json.Unmarshaler. GrantedAt is read leniently: a
-// page is decoded as a whole, so an error would cost the caller every grant of
-// it. ExpiresAt stays strict, because an application decides by it.
+// UnmarshalJSON implements json.Unmarshaler. GrantedAt and ExpiresAt are read
+// leniently: a page is decoded as a whole, so an error would cost the caller
+// every grant of it.
 func (g *GrantInfo) UnmarshalJSON(data []byte) error {
 	// encoding/json puts the name of the type into its errors, which are
 	// read by the user of the SDK, so the local type takes the public one.
 	type GrantInfo struct {
-		RequestIDMask string      `json:"requestIdMask"`
-		Name          string      `json:"name"`
-		Permissions   string      `json:"permissions"`
-		SendIDs       []string    `json:"sendIds"`
-		GrantedAt     lenientTime `json:"grantedAt"`
-		ExpiresAt     *time.Time  `json:"expiresAt"`
+		RequestIDMask string          `json:"requestIdMask"`
+		Name          string          `json:"name"`
+		Permissions   string          `json:"permissions"`
+		SendIDs       []string        `json:"sendIds"`
+		GrantedAt     lenientTime     `json:"grantedAt"`
+		ExpiresAt     json.RawMessage `json:"expiresAt"`
 	}
-	r := GrantInfo{g.RequestIDMask, g.Name, g.Permissions, g.SendIDs, lenientTime(g.GrantedAt), g.ExpiresAt}
+	r := GrantInfo{g.RequestIDMask, g.Name, g.Permissions, g.SendIDs, lenientTime(g.GrantedAt), nil}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	g.RequestIDMask, g.Name, g.Permissions, g.SendIDs = r.RequestIDMask, r.Name, r.Permissions, r.SendIDs
-	g.GrantedAt, g.ExpiresAt = time.Time(r.GrantedAt), r.ExpiresAt
+	g.GrantedAt = time.Time(r.GrantedAt)
+	if len(r.ExpiresAt) > 0 { // the field is there
+		g.ExpiresAt, g.ExpiresAtText = readExpiry(r.ExpiresAt)
+	}
 
 	return nil
+}
+
+// readExpiry reads expiresAt: nil for null, the zero time for a value that
+// is not a date. text is the value as sent.
+func readExpiry(data json.RawMessage) (at *time.Time, text string) {
+	if string(data) == "null" {
+		return nil, ""
+	}
+	if json.Unmarshal(data, &text) != nil {
+		text = string(data)
+	}
+	var t lenientTime
+	_ = t.UnmarshalJSON(data)
+
+	return (*time.Time)(&t), text
 }
 
 // lenientTime is a time that is left zero when it cannot be read.
@@ -109,6 +135,7 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 // Grants lists one page of active grants for the company. Pass an empty
 // cursor for the first page and a limit of 1 to 100, or zero to use the
 // bank default (100). A whitespace-only cursor returns [ErrInvalidGrantCursor].
+// [Client.GrantsIter] reads all pages and keeps to the limit below.
 //
 // The bank allows 10 requests per minute per X-Key-Id. Every HTTP request
 // counts, invalid ones and automatic retries included, and with the default
@@ -120,7 +147,12 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 //
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants/get
 func (c *Client) Grants(ctx context.Context, limit int, cursor string) (*GrantsListResponse, error) {
-	if limit < 0 || limit > 100 {
+	return c.grantsPage(ctx, limit, cursor, c.grantsPace.note)
+}
+
+// grantsPage calls pace before each attempt.
+func (c *Client) grantsPage(ctx context.Context, limit int, cursor string, pace func(context.Context) error) (*GrantsListResponse, error) {
+	if limit < 0 || limit > maxGrantsLimit {
 		return nil, ErrInvalidGrantLimit
 	}
 	if cursor != "" && strings.TrimSpace(cursor) == "" {
@@ -139,7 +171,7 @@ func (c *Client) Grants(ctx context.Context, limit int, cursor string) (*GrantsL
 	}
 	req.URL.RawQuery = q.Encode()
 	var out GrantsListResponse
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	if err := c.do(req, pacedAuth{c.authMaker.New(""), pace}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	// An empty cursor asks for the first page, so a caller that loops until

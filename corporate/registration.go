@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 )
 
 // RegistrationState is the state of a corporate-API registration
@@ -233,10 +234,11 @@ func checkLogoType(logo []byte) error {
 // An empty Name or ContactPerson and a malformed Email, which the spec lists
 // as 400 errors too, are left to the bank: the format of Email is not checked.
 //
-// Pubkey is not parsed either, and is sent as given. The spec says the bank
-// answers 400 when it cannot parse the PEM block, and 500 when the key is not
-// secp256k1 or its structure is damaged; either comes back as the usual API
-// error.
+// An empty Pubkey means the key of the client's maker
+// ([github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth.CorpAuthMaker.PublicKeyPEM]); another key than the maker's is
+// [ErrPublicKeyMismatch]. A maker of your own without PublicKeyPEM cannot
+// tell its key: then Pubkey is required ([ErrNoPublicKey]) and is sent as
+// given, unparsed.
 type RegistrationRequest struct {
 	Pubkey        []byte `json:"pubkey"`
 	Name          string `json:"name"`
@@ -291,13 +293,18 @@ type RegistrationStatusResponse struct {
 // JPEG is [ErrLogoWrongType], and then a name, description, contactPerson or
 // phone outside the limits listed at [RegistrationRequest] is
 // [ErrInvalidRegistration], in that order; in each case nothing is sent.
-// The key and the email are not checked, see [RegistrationRequest].
+// The email is not checked, see [RegistrationRequest].
 //
 // The bank checks X-Sign with the public key from the body, so
-// [RegistrationRequest].Pubkey has to belong to the private key the
-// client signs with. The spec lists only X-Time and X-Sign here and
-// says X-Key-Id is not needed; the SDK still sends X-Key-Id, as on
-// every call.
+// [RegistrationRequest].Pubkey has to be the one the client signs with:
+// an empty one is filled in, another one is [ErrPublicKeyMismatch]
+// (see [RegistrationRequest]). As the spec says, X-Key-Id is not sent.
+//
+// The request is sent once, also with monobank.WithUnsafeRetries: the bank
+// refuses a second application with the same key. After a timeout or a 5xx
+// the application may have been saved, and [Client.RegistrationStatus] shows
+// it; the same holds for an answer that cannot be read or has no status,
+// which is an error that says so.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration/post
 func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error) {
 	if in == nil {
@@ -312,18 +319,28 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 	if err := checkRegistrationRequest(in); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	key, err := c.registrationKey(in.Pubkey)
+	if err != nil {
+		return nil, err
+	}
+	filled := *in
+	filled.Pubkey = key
+	body, err := json.Marshal(filled)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/personal/auth/registration", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	const what = "the application"
 	var out RegistrationResponse
-	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+	if err := c.create(req, withoutKeyID{c.authMaker.New("")}, what, &out); err != nil {
 		return nil, err
+	}
+	if err := requireField("status", string(out.Status)); err != nil {
+		return nil, mayExist(what, err)
 	}
 	if out.Status == RegistrationFailed {
 		return nil, ErrRegistrationFailed
@@ -338,14 +355,30 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 // [RegistrationCanceled]. Polling once a minute to once an hour is a
 // normal strategy (approval is manual, no point in rushing).
 //
-// As with [Client.Register], the bank checks X-Sign with pubkeyPEM from
-// the body, and the SDK sends X-Key-Id although the spec says it is not
-// needed.
+// The key is the application's identifier, and the bank checks X-Sign with
+// it. Pass nil to use the key the client signs with; another key is
+// [ErrPublicKeyMismatch]. If the client's maker cannot tell its key, a nil
+// one is [ErrNoPublicKey] and any other is sent as given. As the spec says,
+// X-Key-Id is not sent.
+//
+// The call only reads, so it is retried like a GET although it is a POST. An
+// answer without status, or without keyId when the status is
+// [RegistrationApproved], is an error wrapping monobank.ErrEmptyResponse. In
+// the other states an empty KeyID is not an error: the spec promises the
+// keyId after the approval.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1status/post
 func (c *Client) RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error) {
 	var out RegistrationStatusResponse
-	if err := c.registrationByKey(ctx, "/personal/auth/registration/status", pubkeyPEM, &out); err != nil {
+	if err := c.registrationByKey(ctx, "/personal/auth/registration/status", pubkeyPEM, readpost.Mark, &out); err != nil {
 		return nil, err
+	}
+	if err := requireField("status", string(out.Status)); err != nil {
+		return nil, err
+	}
+	if out.Status == RegistrationApproved {
+		if err := requireField("keyId", out.KeyID); err != nil {
+			return nil, err
+		}
 	}
 	return &out, nil
 }
@@ -358,8 +391,8 @@ type RegistrationCancelResponse struct {
 
 // RegistrationCancel cancels a draft or an application awaiting a
 // signature or review. The bank refuses approved or closed applications.
-// As with [Client.RegistrationStatus], pass the entire PEM public key
-// used for registration. The SDK also sends the optional X-Key-Id.
+// The key is given as in [Client.RegistrationStatus]: nil means the one the
+// client signs with. X-Key-Id is not sent.
 //
 // The request is sent once, without the client's automatic retries,
 // even with monobank.WithUnsafeRetries: if the bank canceled the
@@ -370,13 +403,21 @@ type RegistrationCancelResponse struct {
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1auth~1registration~1cancel/post
 func (c *Client) RegistrationCancel(ctx context.Context, pubkeyPEM []byte) (*RegistrationCancelResponse, error) {
 	var out RegistrationCancelResponse
-	if err := c.registrationByKey(noretry.With(ctx), "/personal/auth/registration/cancel", pubkeyPEM, &out); err != nil {
+	if err := c.registrationByKey(noretry.With(ctx), "/personal/auth/registration/cancel", pubkeyPEM, nil, &out); err != nil {
 		return nil, err
+	}
+	if err := requireField("status", string(out.Status)); err != nil {
+		return nil, fmt.Errorf("corporate: the application may have been canceled: %w", err)
 	}
 	return &out, nil
 }
 
-func (c *Client) registrationByKey(ctx context.Context, path string, pubkeyPEM []byte, out any) error {
+// registrationByKey calls mark, if any, on the request before it is sent.
+func (c *Client) registrationByKey(ctx context.Context, path string, pubkeyPEM []byte, mark func(*http.Request), out any) error {
+	pubkeyPEM, err := c.registrationKey(pubkeyPEM)
+	if err != nil {
+		return err
+	}
 	body, err := json.Marshal(RegistrationStatusRequest{Pubkey: pubkeyPEM})
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
@@ -385,5 +426,9 @@ func (c *Client) registrationByKey(ctx context.Context, path string, pubkeyPEM [
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.do(req, c.authMaker.New(""), out, http.StatusOK)
+	if mark != nil {
+		mark(req)
+	}
+
+	return c.do(req, withoutKeyID{c.authMaker.New("")}, out, http.StatusOK)
 }

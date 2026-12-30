@@ -13,8 +13,9 @@ import (
 // Rename requests a new company name (up to 200 characters). The
 // current name stays in effect until the owner signs in the app and
 // the bank approves the request. Use [Client.RenameCancel] to cancel.
-// The SDK does not check the name: the bank answers 400 for an invalid
-// name, one that is already taken or equal to the current one, a
+// An empty or blank name and one over 200 characters return
+// [ErrInvalidCompanyName], and nothing is sent. The bank answers 400 for
+// a name that is already taken or equal to the current one, a
 // request that is already open, or a rename that is not available.
 //
 // The request is sent once, without the client's automatic retries,
@@ -24,6 +25,9 @@ import (
 // After a timeout or a 5xx the request may already be open.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1rename/post
 func (c *Client) Rename(ctx context.Context, name string) (*ProviderInfo, error) {
+	if err := checkCompanyName(name); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(map[string]string{"name": name})
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)

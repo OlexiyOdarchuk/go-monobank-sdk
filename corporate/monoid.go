@@ -2,6 +2,7 @@ package corporate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,8 +12,8 @@ import (
 )
 
 // ErrNoMonoIDData is returned by [Client.MonoID] when the bank answered 200
-// but every field that the spec marks "Лише monoID" (monoID only) is absent
-// or empty. These are all fields of [MonoIDInfo] except ClientID, which
+// but every field that the spec marks "Лише monoID" (monoID only) is absent,
+// empty or blank. These are all fields of [MonoIDInfo] except ClientID, which
 // other grants can return too. The spec does not return these fields without
 // permission d, so check the scope of the grant: whether it was requested
 // with auth.PermMonoID. The data of any other grant is read by
@@ -57,8 +58,32 @@ type MonoIDInfo struct {
 	Email                 string             `json:"email"`
 }
 
-// empty reports whether no monoID field is set. ClientID does not count.
-func (v MonoIDInfo) empty() bool { return v == MonoIDInfo{ClientID: v.ClientID} }
+// UnmarshalJSON decodes MonoIDInfo. The spec gives inn as text; a JSON
+// number is accepted too and kept as written.
+func (v *MonoIDInfo) UnmarshalJSON(data []byte) error {
+	// encoding/json puts the name of the type into its errors, so the local
+	// type takes the public one.
+	type fields MonoIDInfo
+	type MonoIDInfo struct {
+		*fields
+		// Shallower than fields.INN, so encoding/json fills this one.
+		INN textOrNumber `json:"inn"`
+	}
+	r := MonoIDInfo{(*fields)(v), textOrNumber(v.INN)}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	v.INN = string(r.INN)
+
+	return nil
+}
+
+// empty reports whether every monoID field is blank. ClientID does not count.
+func (v MonoIDInfo) empty() bool {
+	return strings.TrimSpace(v.FirstName+v.LastName+v.MiddleName+v.BirthDay+string(v.Gender)+v.INN+
+		string(v.DocumentType)+v.PassportNumber+v.PassportSeries+v.AddressOfBirth+v.AddressOfRegistration+
+		v.PhoneNumber+v.Email) == ""
+}
 
 // LogValue hides the entire identity, including optional fields.
 func (MonoIDInfo) LogValue() slog.Value { return slog.StringValue("***") }
@@ -67,7 +92,8 @@ func (MonoIDInfo) LogValue() slog.Value { return slog.StringValue("***") }
 func (v MonoIDInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, v.LogValue()) }
 
 // MonoID reads identity data for a grant with permission d (auth.PermMonoID).
-// A missing or whitespace-only request ID returns [ErrEmptyID] locally.
+// A request ID that is empty, blank, or has spaces at its ends or a control
+// character returns [ErrEmptyID] locally.
 // The bank approves this permission separately. For ordinary grants use
 // [Client.ClientInfo]: here their response is [ErrNoMonoIDData].
 //
@@ -78,9 +104,6 @@ func (v MonoIDInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, v.Lo
 //
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) MonoID(ctx context.Context, requestID string) (*MonoIDInfo, error) {
-	if strings.TrimSpace(requestID) == "" {
-		return nil, fmt.Errorf("%w: requestID", ErrEmptyID)
-	}
 	var out MonoIDInfo
 	if err := c.clientInfo(ctx, requestID, &out); err != nil {
 		return nil, err

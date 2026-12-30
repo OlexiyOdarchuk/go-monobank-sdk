@@ -124,7 +124,23 @@ these answers as required, but an empty id, an empty state or a `false` nobody s
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 
-`corporate.Grants` reads one page per call. The company signs the time and path.
+A `corporate` answer without the id, link or status the call is made for is an error that
+wraps `ErrEmptyResponse`; after `Auth`, `Register` and `SignatureCreate` any 200 that cannot
+be used says that the request may have been created. `RegistrationStatus` requires `keyId`
+only with `Approved`: the spec promises it after the approval. The registration calls
+take the public key from the maker when none is given and refuse another one, because the
+bank checks the signature with the key from the body; they go without `X-Key-Id`.
+
+A date that decides access never reads as "without end" when it cannot be read. In
+`GrantInfo` such an `expiresAt` is a pointer to the zero time with the text beside it, and
+the rest of the page is kept; `CheckAuthStatus` returns `ErrAccessStatusUnreadable` with what
+could be read, and takes only a JSON object for an answer. A missing `expiresAt` is nil, like
+null (agreed with monobank-rs).
+
+`corporate.Grants` reads one page per call. `GrantsIter` reads them all, ends with an error on
+a cursor it has already used, and keeps to the documented 10 requests a minute: the client
+remembers when its last ten requests for grants were sent, retries and `Grants` included,
+and the iterator waits before each attempt, ahead of the signature. The company signs the time and path.
 The limit and opaque cursor go in the query, outside the signature. A null or
 blank next cursor ends the list. Only a mask of each request ID comes back, so callers
 retain the original ID for revocation.
@@ -179,7 +195,9 @@ their retries. Also marked are
 letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
 a grant or file a name change, where a repeat after a lost answer could report work
-that was done as a failure; `WithUnsafeRetries` does not turn these back on. The `DELETE`s
+that was done as a failure, and the three that create something, `Auth`, `Register` and
+`SignatureCreate`, where it could create a second one; `WithUnsafeRetries` does not turn
+these back on. The `DELETE`s
 in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
@@ -310,8 +328,14 @@ wait between their own requests, because the bank allows one statement call a mi
   before they look at the range. An empty or blank id in a query or a body is refused before
   the request too; it is trimmed only to decide, never in what is sent: `ErrEmptyID` in
   `acquiring`, `personal` and `corporate`, `ErrInvalidRequest` in `business`
-  (`ErrOperationRefRequired` for `Operation`). `corporate.RevokeGrant` also refuses a
-  request ID with spaces at its ends or control characters, and `business.PreparePayment`
+  (`ErrOperationRefRequired` for `Operation`). Every `corporate` call with a request ID
+  also refuses one with spaces at its ends or control characters. `corporate.Transactions`
+  refuses a period in reverse order or over 2 682 000 s (`bank.ErrInvalidTimeRange`),
+  `SignatureCreate` what the schema does not allow and an empty hash type
+  (`ErrInvalidSignatureRequest`), `Auth` permissions that are not letters and `sendIds` that are
+  not `jar/…` (`ErrInvalidPermissions`, `ErrInvalidSendID`), `Rename` a name that is blank or
+  over 200 characters (`ErrInvalidCompanyName`). `X-Callback` and the monoKEP `callbackUrl`
+  are checked like a webhook address and must be ASCII. `business.PreparePayment`
   blank IBANs, receiver code and name, payer id, destination and reference. `business.StatementAll` with
   `to` before `from` yields one error matching `bank.ErrInvalidTimeRange` and
   `business.ErrInvalidTimeRange`. `corporate.UpdateCompany` with no field set, or with an

@@ -9,6 +9,15 @@
 
 ### Added
 
+- `corporate.Client.GrantsIter` читає всі чинні доступи й тримається 10 запитів на хвилину
+  разом із повторами; повторений банком курсор завершує його помилкою
+  `ErrGrantCursorRepeated`. В інтерфейс `corporate.API` метод не додано (#596).
+- `corporate.SignatureStatusResponse.IsSigned` та `IsFinished`; `corporate.KeyReasonOf` з типом
+  `KeyReason` називає причину 403 (`KeyReasonUnknown`, `KeyReasonNotActive`,
+  `KeyReasonInvalidSign`) (#596).
+- `corporate` читає `inn` (`MonoID`) і `tin` підписанта також як число; `auth.Corp` маскується у
+  `fmt` і `slog`, як інші типи (#596).
+
 - `corporate.SignatureCallbackHandler` (`NewSignatureCallbackHandler`,
   `SignatureCallbackOptions`) приймає сповіщення monoКЕП, які банк надсилає на `callbackUrl`,
   на окремому маршруті й передає в `OnRequestID` лише неперевірений `requestId` (#321).
@@ -73,13 +82,15 @@
   На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
   рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
   `GrantedAt` нульовий, якщо банк не надіслав дати або її не вдалося прочитати;
-  `expiresAt`, що не є RFC 3339, лишається помилкою всієї сторінки.
+  `expiresAt`, що не є RFC 3339, не ламає сторінки: `ExpiresAt` вказує на нульовий час
+  (доступ читається як завершений, а не безстроковий), текст банку лежить у новому полі
+  `ExpiresAtText` (#596).
   Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
 
 - `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
   приховує всі поля у `fmt` та `slog`. Якщо у відповіді немає жодного поля monoID
   (сам `clientId` не рахується), метод повертає нову помилку `corporate.ErrNoMonoIDData`:
-  перевірте права доступу. Метод `ClientInfo` не змінився. Реалізаціям `corporate.API`
+  перевірте права доступу. Реалізаціям `corporate.API`
   і мокам треба додати метод `MonoID`.
 
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
@@ -496,6 +507,36 @@
 
 ### Changed
 
+- **Увага: `corporate` перевіряє запити до надсилання (#596).** Нічого не надсилається, а помилка
+  називає поле, якщо:
+  - `requestID` у `ClientInfo`, `MonoID`, `Transactions`, `TransactionsRange(Iter)`, `CheckAuth`,
+    `CheckAuthStatus`, `SignatureStatus` чи `SignatureCancel` порожній, має пробіли на краях або
+    керівні символи (`ErrEmptyID`);
+  - у `SignatureCreate` не від 1 до 10 документів, немає назви чи типу, геш не з 64
+    шістнадцяткових цифр, не задано `HashType` (банк узяв би застарілий Gost) або `CallbackURL`
+    не є адресою, придатною для вебхука (`ErrInvalidSignatureRequest`);
+  - період `Transactions` не йде від меншого до більшого або довший за 2 682 000 с
+    (`bank.ErrInvalidTimeRange`);
+  - право не є латинською літерою (`ErrInvalidPermissions`), `SendIDs` не мають вигляду `jar/…`
+    (`ErrInvalidSendID`), `X-Callback` містить пробіли, логін, фрагмент, не-ASCII символи чи
+    неможливий порт (`ErrInvalidCallback`, її текст тепер «corporate: invalid X-Callback»);
+  - назва в `Rename` порожня або довша за 200 символів (`ErrInvalidCompanyName`).
+- **Увага: неповна відповідь у `corporate` стала помилкою (#596).** Вона обгортає
+  `monobank.ErrEmptyResponse`, коли бракує `id` у `GetSettings`, `permissions` у `ClientInfo`,
+  `status` у `RegistrationStatus` і `RegistrationCancel` (а для `Approved` і `keyId`), `requestId`
+  чи статусу документа в `SignatureStatus`. Після `Auth`, `Register` і `SignatureCreate`
+  помилка каже, що запит міг бути створений; `SignatureCreate` разом із нею повертає відповідь,
+  якщо в ній є `requestId`. `CheckAuthStatus` вважає доступ безстроковим лише за `{}`: порожнє
+  тіло дає `ErrAccessStatusUnreadable`, а те, що вдалося прочитати, повертається з помилкою.
+  `MonoID` із самими пробілами в полях повертає `ErrNoMonoIDData`.
+- **Увага: `corporate.Auth`, `AuthWithOptions`, `Register` і `SignatureCreate` надсилаються один раз
+  і з `WithUnsafeRetries` (#596).** `RegistrationStatus` лише читає, тож повторюється, як `GET`.
+- **Увага: `corporate.Register`, `RegistrationStatus` і `RegistrationCancel` звіряють відкритий ключ
+  (#596).** Без ключа береться ключ, яким клієнт підписує запити; інший ключ відхиляється
+  (`ErrPublicKeyMismatch`). Якщо власна реалізація `auth.CorpAuthMakerAPI` не має `PublicKeyPEM`,
+  переданий ключ надсилається як є, а без ключа повертається `ErrNoPublicKey`. `X-Key-Id` у цих
+  запитах більше не надсилається: за специфікацією він не потрібен.
+
 - **Увага: виклики, що рухають гроші, надсилаються один раз і з `WithUnsafeRetries` (#577).**
   Банк не описує для них дедуплікації, тож автоматичний повтор після 5xx міг виконати операцію
   двічі. Опція більше не діє на: `acquiring` — `CreateInvoice`, `CancelInvoice`,
@@ -529,7 +570,7 @@
 - **Увага:** `acquiring.WalletPayment` відхиляє `ErrEmptyID` непорожні `CardToken`, `GToken` і
   `AToken` з самих пробілів.
 - **Увага:** `corporate.RevokeGrant` відхиляє `ErrEmptyID` також `requestID` з пробілами на
-  краях або керівними символами.
+  краях або керівними символами. Так само роблять решта викликів `corporate` з `requestID` (#596).
 - **Увага.** `bank.DrainWindow` повертає `ErrInvalidTimeRange` для `to < from` замість порожнього успішного результату. Запитів немає (#392).
 
 - **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту (#524).**

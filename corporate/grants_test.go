@@ -99,17 +99,6 @@ func TestGrantsDates(t *testing.T) {
 		require.Len(t, page.Grants, 1)
 		assert.Nil(t, page.Grants[0].ExpiresAt)
 	})
-	for name, dates := range map[string]string{
-		"malformed expiresAt": `"grantedAt":"2026-05-01T09:00:00Z","expiresAt":"2026-11-01"`,
-		"empty expiresAt":     `"grantedAt":"2026-05-01T09:00:00Z","expiresAt":""`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			page, err := grants(t, dates)
-			var parseErr *time.ParseError
-			require.ErrorAs(t, err, &parseErr)
-			assert.Nil(t, page)
-		})
-	}
 }
 
 // The time of the grant is for display, so a value that cannot be read must
@@ -145,6 +134,7 @@ func TestGrantsUnreadableGrantedAt(t *testing.T) {
 				Permissions:   "pj",
 				SendIDs:       []string{"id"},
 				ExpiresAt:     new(time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)),
+				ExpiresAtText: "2026-11-01T09:00:00Z",
 			}, page.Grants[0])
 			assert.True(t, page.Grants[0].GrantedAt.IsZero())
 			second := page.Grants[1]
@@ -155,13 +145,12 @@ func TestGrantsUnreadableGrantedAt(t *testing.T) {
 	}
 }
 
-// Only GrantedAt is read leniently.
+// Only the two dates are read leniently.
 func TestGrantInfoOtherFieldsStayStrict(t *testing.T) {
 	for name, body := range map[string]string{
-		"name":      `{"name":1}`,
-		"sendIds":   `{"sendIds":"id"}`,
-		"expiresAt": `{"grantedAt":1,"expiresAt":1}`,
-		"grant":     `"grant"`,
+		"name":    `{"name":1}`,
+		"sendIds": `{"sendIds":"id"}`,
+		"grant":   `"grant"`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var g GrantInfo
@@ -173,15 +162,25 @@ func TestGrantInfoOtherFieldsStayStrict(t *testing.T) {
 // A decode error is read by the user of the SDK, so it names only what they
 // can see.
 func TestGrantInfoDecodeErrorNames(t *testing.T) {
+	for body, into := range map[string]any{
+		`{"name":1}`:  &GrantInfo{},
+		`{"fName":1}`: &MonoIDInfo{},
+		`{"post":1}`:  &Signer{},
+		`{"tin":{}}`:  &Signer{},
+	} {
+		err := json.Unmarshal([]byte(body), into)
+		require.Error(t, err)
+		t.Log(err)
+		for _, private := range []string{"raw", "struct {", "lenient", "textOrNumber"} {
+			assert.NotContains(t, err.Error(), private, "%T", into)
+		}
+	}
 	var g GrantInfo
 	err := json.Unmarshal([]byte(`{"name":1}`), &g)
 	var typeErr *json.UnmarshalTypeError
 	require.ErrorAs(t, err, &typeErr)
 	assert.Equal(t, "GrantInfo", typeErr.Struct)
 	assert.Equal(t, "name", typeErr.Field)
-	for _, private := range []string{"raw", "struct {", "lenient"} {
-		assert.NotContains(t, err.Error(), private)
-	}
 }
 
 // The loop from the README ends on a blank cursor as it does on null.

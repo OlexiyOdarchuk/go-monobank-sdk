@@ -54,7 +54,7 @@ func TestRetrySignsEachAttempt(t *testing.T) {
 
 			return
 		}
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(`{"id":"key-1"}`))
 	}))
 	defer srv.Close()
 

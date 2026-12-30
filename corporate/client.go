@@ -49,14 +49,18 @@
 //     reviews; [Client.RenameCancel] withdraws that request.
 //   - [Client.RegistrationCancel] cancels an application that is not
 //     approved yet.
-//   - [Client.Grants] lists active grants with masked request IDs.
+//   - [Client.Grants] lists active grants with masked request IDs, one
+//     page per call; [Client.GrantsIter] reads all pages within the bank's
+//     limit.
 //   - [Client.RevokeGrant] takes back a client's access by its
 //     request-id.
 //   - monoKEP: [Client.SignatureCreate] / [Client.SignatureStatus] /
 //     [Client.SignatureCancel] — create a deeplink that the signer
 //     opens in the Mono mobile app to sign documents. Set
 //     [Document.HashType] to [HashDstu256]: the spec calls Gost
-//     deprecated and the bank reads an omitted hashType as Gost.
+//     outdated and the bank reads an omitted hashType as Gost, so the SDK
+//     refuses an empty one. [SignatureStatusResponse.IsFinished] says when
+//     to stop polling.
 //   - Webhook events the bank sends to you carry the bank's X-Key-Id
 //     and X-Sign: check them with [VerifyBankSignature] or serve them
 //     with [BankRequestHandler].
@@ -74,7 +78,14 @@
 // [Client.SignatureCancel], [Client.RegistrationCancel],
 // [Client.RenameCancel], [Client.Rename] and [Client.RevokeGrant] are
 // sent once, even with monobank.WithUnsafeRetries: a retry after a lost
-// answer would report work that was done as a failure.
+// answer would report work that was done as a failure. So are
+// [Client.Auth], [Client.Register] and [Client.SignatureCreate], where a
+// repeat could make a second request. [Client.RegistrationStatus] is a POST
+// that only reads and is retried like a GET.
+//
+// An answer without an id, a link or a status that the call is made for is an
+// error wrapping monobank.ErrEmptyResponse. After a create call it says that
+// the request may have been created.
 package corporate
 
 import (
@@ -98,11 +109,10 @@ var ErrNilRequest = errors.New("corporate: request body is nil")
 // and [Client.TransactionsRangeIter] when the account id is empty or blank.
 // No request is sent. The error text names the argument: "corporate: empty identifier:
 // accountID".
-// [Client.MonoID], [Client.RevokeGrant], [Client.SignatureStatus] and
-// [Client.SignatureCancel] return the same error for an empty or blank
-// request ID, and its text ends with ": requestID". [Client.RevokeGrant]
-// also returns it for a request ID with spaces at its ends or a control
-// character, and says so in the text.
+// Every call that takes a request ID returns the same error for an empty or
+// blank one, and its text ends with ": requestID". It also returns it for a
+// request ID with spaces at its ends or a control character, and says so in
+// the text.
 var ErrEmptyID = errors.New("corporate: empty identifier")
 
 // errEmptyAccountID is ErrEmptyID with the name of the argument, because the
@@ -116,6 +126,10 @@ type Client struct {
 	// allowInsecureCallback bypasses the https check for X-Callback
 	// in [Client.Auth]. Default false.
 	allowInsecureCallback bool
+
+	// grantsPace counts the requests of Grants and GrantsIter, which share
+	// one limit. A pointer, so copies of the client share it too.
+	grantsPace *grantsPace
 
 	// now is a test seam for the range helpers; nil means time.Now.
 	now func() time.Time
@@ -150,8 +164,9 @@ func New(authMaker auth.CorpAuthMakerAPI, opts ...monobank.Option) (*Client, err
 		return nil, ErrEmptyAuthMaker
 	}
 	return &Client{
-		c:         monobank.New(opts...),
-		authMaker: authMaker,
+		c:          monobank.New(opts...),
+		authMaker:  authMaker,
+		grantsPace: &grantsPace{},
 	}, nil
 }
 
