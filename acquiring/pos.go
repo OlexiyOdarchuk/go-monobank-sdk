@@ -14,7 +14,13 @@ import (
 // DefaultPOSLanguage is the Accept-Language sent on
 // POST /api/merchant/pos-transaction-cancel when
 // [POSTransactionCancelRequest.Language] is empty.
-const DefaultPOSLanguage = "uk"
+const DefaultPOSLanguage = POSLanguageUkrainian
+
+// Possible values of [POSTransactionCancelRequest.Language].
+const (
+	POSLanguageUkrainian = "uk"
+	POSLanguageEnglish   = "en"
+)
 
 // POSTransactionCancelRequest is the body of
 // POST /api/merchant/pos-transaction-cancel. RRN is the reference

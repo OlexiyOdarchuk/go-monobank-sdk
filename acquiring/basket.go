@@ -32,6 +32,8 @@ var (
 	// to a whole minor unit (down or up), or, from [Basket.Build], line
 	// totals that do not add up to the invoice amount.
 	ErrBasketTotal = errors.New("acquiring: basket item total must equal qty*sum")
+	// ErrBasketEmpty indicates a [Basket.Build] of a basket without lines.
+	ErrBasketEmpty = errors.New("acquiring: basket has no items")
 	// ErrBasketOverflow indicates a line whose Qty*Sum, or a basket
 	// whose sum of line totals, does not fit in int64 minor units.
 	ErrBasketOverflow = errors.New("acquiring: basket total overflows int64")

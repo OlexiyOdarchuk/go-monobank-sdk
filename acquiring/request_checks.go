@@ -57,6 +57,28 @@ var (
 	// only for the first two. The error names the adjustment, for example
 	// MerchantPaymInfo.BasketOrder[2].Discounts[0].
 	ErrInvalidDiscount = errors.New("acquiring: invalid discount")
+
+	// ErrInvalidRequest is returned for a request that breaks another rule
+	// of the spec, before it is sent. The text says which:
+	//
+	//   - [Client.WalletPayment]: not exactly one of CardToken, GToken and
+	//     AToken, no Currency or no InitiationKind;
+	//   - [Client.SyncPayment]: not exactly one of CardData, ApplePay and
+	//     GooglePay, or no Currency;
+	//   - [Client.SubscriptionCreate]: an Interval that is not a number
+	//     above 0 with one of d, w, m, y;
+	//   - [Client.SubscriptionEdit]: an Action other than
+	//     [SubscriptionCancel];
+	//   - [Client.SubscriptionList], [Client.SubscriptionPayments] and their
+	//     All forms: a negative Limit or Page;
+	//   - [Client.MonoPayKeyImport]: a blank KeyValue;
+	//   - [Client.Receipt]: an email of whitespace only;
+	//   - [Client.POSTransactionCancelWithResponse] and
+	//     [Client.POSTransactionCancel]: a Language other than
+	//     [POSLanguageUkrainian] and [POSLanguageEnglish];
+	//   - the calls that send the headers of [WithCMS], if it was given a
+	//     version without a name or a value of whitespace only.
+	ErrInvalidRequest = errors.New("acquiring: invalid request")
 )
 
 // checkVerification returns [ErrSaveCardRequired] for a verification

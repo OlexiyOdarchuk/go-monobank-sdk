@@ -34,6 +34,8 @@ var writesSentOnce = map[string]string{
 	"acquiring.RemoveInvoice":                    "finished work reported as a failure",
 	"acquiring.SubscriptionRemove":               "finished work reported as a failure",
 	"acquiring.DeleteCard":                       "finished work reported as a failure",
+	"acquiring.MonoPayKeyImport":                 "a second key",
+	"acquiring.MonoPayKeyDelete":                 "finished work reported as a failure",
 	"acquiring.QRResetAmount":                    "a newer amount removed",
 	"openbanking.CreatePayment":                  "a second payment",
 	"openbanking.StartPaymentAuthorisation":      "a second authorisation of a payment",
@@ -56,8 +58,6 @@ var writesSentOnce = map[string]string{
 // writesRepeatable are the methods whose request may be repeated, by
 // default or with WithUnsafeRetries, and why that is acceptable.
 var writesRepeatable = map[string]string{
-	"acquiring.MonoPayKeyImport":              "a key, no money",
-	"acquiring.MonoPayKeyDelete":              "a key, no money",
 	"business.PreparePayment":                 "documented Idempotency-Key",
 	"business.CreateSalaryRegistry":           "documented Idempotency-Key",
 	"business.SubmitSalaryRegistryBatch":      "documented Idempotency-Key",

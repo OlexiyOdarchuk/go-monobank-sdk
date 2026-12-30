@@ -45,11 +45,24 @@ type ServerKey struct {
 
 // QR is one row in /api/merchant/qr/list.
 type QR struct {
-	ShortQrID  string `json:"shortQrId"`
-	QrID       string `json:"qrId"`
-	AmountType string `json:"amountType"` // merchant | client | fix
+	ShortQrID string `json:"shortQrId"`
+	QrID      string `json:"qrId"`
+	// AmountType says who enters the amount: [QRAmountMerchant],
+	// [QRAmountClient] or [QRAmountFixed].
+	AmountType string `json:"amountType"`
 	PageURL    string `json:"pageUrl"`
 }
+
+// Possible values of [QR.AmountType].
+const (
+	// QRAmountMerchant: the merchant sets the amount, with
+	// [Client.CreateInvoice] and QrID.
+	QRAmountMerchant = "merchant"
+	// QRAmountClient: the client enters the amount.
+	QRAmountClient = "client"
+	// QRAmountFixed: the amount is fixed.
+	QRAmountFixed = "fix"
+)
 
 // QRList is the wire shape of /api/merchant/qr/list.
 type QRList struct {
