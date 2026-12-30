@@ -192,6 +192,11 @@ if err != nil {
 fmt.Println(status.Status)
 ```
 
+To choose the UAH account to debit, set `PaymentCreateRequest.Account` to its
+`AccountID` from `ClientInfo`. Otherwise the bank chooses the card. A sole proprietor
+paying from a `fop` account must use `PaymentReceiverCard` with their own card
+and provide a purpose of at least 6 characters.
+
 If you omit `CallbackURL`, the bank sends the final payment status to
 the token webhook if one is set. When using `webhook.Handler` for `StatementItem`
 events, set `CallbackURL` to a separate HTTPS endpoint. The notification

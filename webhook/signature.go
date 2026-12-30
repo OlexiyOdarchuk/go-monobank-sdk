@@ -9,7 +9,7 @@
 // /bank/sync ([bank.Client.ServerKey]). monobank support (December
 // 2026) said the signing key has changed once in all time, recently;
 // expect another change and keep checking. Note that the personal API
-// spec (v250818) documents neither these headers nor any signature on
+// spec (v261218) documents neither these headers nor any signature on
 // /personal/webhook events — it describes /bank/sync only as the
 // bank's public key, its id and the server time. The scheme follows
 // community documentation; if events arrive unsigned, [Handler]

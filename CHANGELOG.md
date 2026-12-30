@@ -78,6 +78,10 @@
   `GET /relay/v1/info` тепер містить `"features":["pull"]`. Протокол спільний з monobank-rs.
   Новий метод `Relay.CheckMaxBody` викликає лише сам SDK.
 
+- У `personal.PaymentCreateRequest` додано необов’язкове поле `Account` для вибору
+  рахунку списання. Без нього вибір залишається за банком. Додано `PaymentCardWhite`
+  і `PaymentCardFOP`. Якщо в літералі структури поля задано позиційно, вкажіть їхні назви.
+
 - **`openbanking`: `TransactionStatus.IsFinal`, `TransactionStatus.IsDebited` і `SCAStatus.IsFinal` (#427).**
   `TransactionStatus.IsFinal()` каже, коли припинити опитувати платіж (`ACSC`, `ACCC`,
   `RJCT`, `CANC`), `IsDebited()` — чи списано кошти з рахунку платника (`ACSC`, `ACCC`);

@@ -73,6 +73,41 @@ func TestCreatePayment(t *testing.T) {
 	}
 }
 
+func TestCreatePayment_account(t *testing.T) {
+	const want = `{"externalId":"order-private","account":"kKGVoZuHWzqVoZuH","receiver":{"type":"card","card":"4111111111111111"},
+ "amount":15000,"ccy":980,"purpose":"private-purpose","callbackUrl":"https://example.test/private-callback"}`
+	for wire, typ := range map[string]personal.PaymentCardType{
+		"white":  personal.PaymentCardWhite,
+		"fop":    personal.PaymentCardFOP,
+		"future": "future",
+	} {
+		t.Run(wire, func(t *testing.T) {
+			reply := `{"paymentId":"001","status":"awaiting_confirmation","payer":{"type":"` + wire + `"}}`
+			srv := monobanktest.NewServer(t).WithPaymentCreate(paymentWire(t, "create", want, reply))
+			req := paymentRequest()
+			req.Account = "kKGVoZuHWzqVoZuH"
+			req.Receiver = personal.PaymentReceiver{Type: personal.PaymentReceiverCard, Card: "4111111111111111"}
+			got, err := personal.New("test-token", srv.Option()).CreatePayment(t.Context(), req)
+			require.NoError(t, err)
+			assert.Equal(t, typ, got.Payer.Type)
+		})
+	}
+}
+
+// Without Account the body is byte for byte the one sent before the field
+// existed: no "account" key, not even an empty one.
+func TestCreatePayment_accountUnset(t *testing.T) {
+	const want = `{"externalId":"order-private","receiver":{"type":"phone","phone":"0500000000"},"amount":15000,"ccy":980,"purpose":"private-purpose","callbackUrl":"https://example.test/private-callback"}`
+	srv := monobanktest.NewServer(t).WithPaymentCreate(monobanktest.ResponderFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, want, string(data))
+		monobanktest.JSON(`{"paymentId":"001","status":"awaiting_confirmation"}`).RespondHTTP(w, r)
+	}))
+	_, err := personal.New("test-token", srv.Option()).CreatePayment(t.Context(), paymentRequest())
+	require.NoError(t, err)
+}
+
 func TestPaymentAmounts(t *testing.T) {
 	req := paymentRequest()
 	req.Amount = money.Money{Minor: 100}
@@ -190,6 +225,7 @@ func TestPaymentErrors(t *testing.T) {
 
 func TestPaymentRedaction(t *testing.T) {
 	req := paymentRequest()
+	req.Account = "private-source-account"
 	req.Receiver.Card = "private-card"
 	req.Receiver.IBAN = "private-account"
 	req.Receiver.Code = "private-code"
@@ -425,4 +461,16 @@ func TestPaymentLegs_LogValueUnderEveryHandler(t *testing.T) {
 	slog.New(slog.NewTextHandler(&buf, nil)).Info("x", "v", legs)
 	assert.Contains(t, buf.String(), "v.0.status=success v.1.status=failed")
 	assert.NotContains(t, buf.String(), "444111")
+}
+
+func TestCreatePaymentRejectsBlankAccount(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("blank account reached the bank") }))
+	defer srv.Close()
+	c := personal.New("test-token", monobank.WithBaseURL(srv.URL))
+	defer c.Close()
+	p := paymentRequest()
+	p.Account = " \t\u00a0"
+	out, err := c.CreatePayment(t.Context(), p)
+	require.ErrorIs(t, err, personal.ErrEmptyID)
+	assert.Nil(t, out)
 }
