@@ -729,15 +729,22 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   For a full middleware chain use `WithRoundTripper(http.RoundTripper)`:
   a clean slot for OpenTelemetry / Datadog / circuit-breaker that
   preserves the inner `*http.Client`'s timeout and cookie jar.
-- `WithUserAgent(string)` — overrides the default User-Agent
-  (`go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`). Mono uses it in
-  support to disambiguate your service from other SDK users.
-  Exported `monobank.UserAgent()` lets you keep the SDK part and
-  prepend your own prefix. `jar` and `installment` have options of
-  their own: `jar.WithUserAgentPrefix("acme/1.2.3")` and
-  `installment.WithUserAgentPrefix("acme/1.2.3")` put your
-  application's part in front of the SDK part. Keep secrets and
-  personal data out of it: the bank sees the value.
+- `WithUserAgentPrefix(string)` — puts your application's part in front
+  of the SDK part of the User-Agent:
+  `monobank.WithUserAgentPrefix("acme/1.2.3")` gives
+  `acme/1.2.3 go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`. Mono uses it in
+  support to disambiguate your service from other SDK users. `jar` and
+  `installment` have the same option. Only visible ASCII and spaces
+  inside are allowed (spaces and tabs around the value are dropped). An
+  empty value, or one with any other character, is refused: every call returns
+  `monobank.ErrInvalidUserAgent` and sends nothing (in `jar` and
+  `installment`, `New` returns the error). Keep secrets and personal data
+  out of it: the bank sees the value.
+- `WithUserAgent(string)` — replaces the whole User-Agent;
+  `monobank.UserAgent()` gives the SDK part for a value of your own. An
+  empty or whitespace-only value is ignored; with a line break or another
+  ASCII control character but a tab in it, every call returns
+  `monobank.ErrInvalidUserAgent`.
 - `Client.Close() error` — implements `io.Closer`; stops the
   background sweeper of a `KeyedLimiter`. Safe to call on a client
   without a limiter.
@@ -817,6 +824,10 @@ What is covered:
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
+- In `fmt` and slog, the clients in `jar`, `personal`, `corporate`,
+  `business`, `acquiring`, `openbanking` and `bank`, and `monobank.Client`
+  show only their type and masked base addresses. `acquiring` also shows the mode.
+  Tokens, keys and the User-Agent are hidden.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
   one of an app's own scheme only the scheme (`myapp://***`), and without
   `//` after the colon (`myapp:done`), or with an invisible or control
@@ -836,11 +847,9 @@ What the mask does not do:
   number.
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
-  and keys so that they do not show there either.
-- The other clients (`personal`, `corporate`, `business`, `acquiring`,
-  `openbanking`, `bank`, `jar` and `monobank.Client` itself) have no
-  `LogValue`: printed, they do not show the token or key, but the base URL
-  may print as it is (`jar` with any verb, the others with `%s` and `%q`).
+  and keys so that they do not show there either. Likewise, an SDK client
+  in an unexported field does not show its token or key, but its base
+  address and User-Agent may print as is.
 - A pointer to a plain slice, a map or a struct of your own with a DTO
   (`*[]installment.Product`) inside a struct, a slice or a map prints
   unmasked with `%s` and `%q`: the verb does not fit a pointer, and `fmt`
@@ -953,7 +962,7 @@ security telemetry can tell "malformed" from "forgery attempt".
 
 Other useful sentinel errors:
 
-- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
+- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
