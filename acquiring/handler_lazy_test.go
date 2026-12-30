@@ -386,7 +386,7 @@ func TestWebhookHandler_DedupContext_addFailureDoesNotRerun(t *testing.T) {
 }
 
 // A fetch Warm started goes on until the caller's deadline, when that is
-// later than the 60 s every fetch has.
+// later than the 45 s every fetch has.
 func TestWebhookHandler_WarmUsesCallerDeadline(t *testing.T) {
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
 	got := make(chan time.Time, 1)

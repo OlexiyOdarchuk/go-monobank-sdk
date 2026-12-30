@@ -47,7 +47,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | Start site | Work and exit condition |
 |---|---|
 | `NewKeyedLimiter` in `ratelimit.go` | With positive `idleTTL`, `sweep` evicts idle full buckets without waiters until `KeyedLimiter.Stop` signals it. |
-| `internal/keycache.Cache.startLocked` | `run` coordinates a shared key fetch and wakes waiters on a result or the fetch deadline (60 s, or a later one of `Warm`'s caller). A request stops waiting after 3 s. |
+| `internal/keycache.Cache.startLocked` | `run` coordinates a shared key fetch and wakes waiters on a result or the fetch deadline (45 s, or a later one of `Warm`'s caller). A request stops waiting after 3 s. |
 | `internal/keycache.Cache.run` | A separate goroutine calls the provider. It can outlive the deadline indefinitely if the provider never returns. |
 | `webhook/relay.Relay.enqueue` | `run` schedules deliveries for one target until idle, cancelled or left with only retries beyond the shutdown deadline. It stays alive while its nonempty queue is held for a removal or a revocation being saved. |
 | `webhook/relay.Relay.run` | Each `attempt` sends once and exits after recording the result, including any retry or drop. |

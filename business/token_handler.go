@@ -398,7 +398,7 @@ func (is *tokenIssuer) report(err error) {
 	apphook.Report(is.onError, err)
 }
 
-// tokenReadError hides the text of a failed read, as webhookReadError does,
+// tokenReadError hides the text of a failed read, as internal/bodyread does,
 // and matches both ErrTokenRequest and the cause.
 type tokenReadError struct{ cause error }
 

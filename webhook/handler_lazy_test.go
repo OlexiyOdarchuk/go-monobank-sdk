@@ -389,7 +389,7 @@ func TestHandler_DedupContext_addFailureDoesNotRerun(t *testing.T) {
 }
 
 // A fetch Warm started goes on until the caller's deadline, when that is
-// later than the 60 s every fetch has.
+// later than the 45 s every fetch has.
 func TestHandler_WarmUsesCallerDeadline(t *testing.T) {
 	got := make(chan time.Time, 1)
 	prov := funcKeyProvider(func(ctx context.Context) (*bank.ServerKey, error) {

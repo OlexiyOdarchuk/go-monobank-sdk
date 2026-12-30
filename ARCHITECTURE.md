@@ -699,7 +699,7 @@ address is set. A body of one space or `{}` is not empty and is verified as any
 other. Concurrent requests share one fetch, which is not tied to the request that
 started it. A request waits for it at most 3 s, inside monobank's 5 s budget for the whole
 response, and is then answered 503; `Warm` waits until the caller's deadline, or 10 s. The
-fetch itself goes on for up to 60 s (for `Warm`, until a later deadline of the caller), and
+fetch itself goes on for up to 45 s (for `Warm`, until a later deadline of the caller), and
 its key serves the next delivery. A provider that never returns is abandoned at that
 bound; after four such calls the
 handler stops calling it until one returns. Both handlers share this logic through
@@ -867,7 +867,7 @@ are adapted to it.
 
 `MemoryDeduper` (in `webhook`, `acquiring`, `installment` and `business`; `corporate` uses
 that of `webhook`) is a thin type over `internal/memdedup`: an LRU set whose zero value is
-ready to use, with a capacity of 100 000 (10 to 20 MB when full, by the length of the keys;
+ready to use, with a capacity of 100 000 (about 13 to 25 MB when full, by the length of the keys;
 it grows as keys come). It forgets its least recently used key at capacity and everything on
 restart, so a repeat whose key was forgotten runs the function again. When a key used within
 the time in which the bank repeats a delivery is forgotten (11 minutes for `webhook` and
@@ -1188,7 +1188,7 @@ The SDK starts goroutines in four packages, at seven `go` statements.
   stop channel. Stopping eviction leaves the limiter usable.
 - In `internal/keycache`, `Cache.startLocked` starts `run` to coordinate a shared key
   fetch. It records the result or timeout, wakes the waiters and returns. Each waiter
-  can leave independently, a request after 3 s. The fetch has its own deadline: 60 s, or
+  can leave independently, a request after 3 s. The fetch has its own deadline: 45 s, or
   for `Warm` the caller's when that is later.
 - `Cache.run` calls the key provider in a separate goroutine. It can send a late
   result to a buffered channel and exit even after the coordinator has returned.

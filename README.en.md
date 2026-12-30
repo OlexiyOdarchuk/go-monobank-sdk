@@ -1244,7 +1244,7 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   failing early, it keeps the key fetch out of the first delivery's 5 s.
   Bounded by `ctx`'s deadline, or 10 s without one.
 - Deduplication is on by default: without `Dedup`, `DedupContext` and
-  `DedupClaim` the handler uses its own `MemoryDeduper` of 100,000 events (about 10 MB when
+  `DedupClaim` the handler uses its own `MemoryDeduper` of 100,000 events (about 13 to 25 MB when
   full). It lives in one process: a restart empties it and other processes do not see
   it. `Options.NoDedup` turns deduplication off; together with a deduper it
   is `ErrDedupConflict`.
@@ -1270,7 +1270,7 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
 - ServerKey fetches are shared by concurrent requests and throttled:
   the next one starts no sooner than 30 s after a successful one and 5 s
   after a failed one. A delivery waits for it up to 3 s and then gets 503,
-  while the fetch goes on (up to 60 s), so the next delivery has the key.
+  while the fetch goes on (up to 45 s), so the next delivery has the key.
   The client's limiter (`WithRateLimiter`) does not hold these fetches back;
   a direct `ServerKey` or `PubKey` call waits for it.
 - Unless deduplication is off, concurrent deliveries of the same

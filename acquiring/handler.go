@@ -62,7 +62,7 @@ type WebhookHandlerOptions struct {
 	// requests) and throttled: the next refresh may start 30 s after a
 	// successful call and 5 s after a failed one. A request waits for a
 	// call at most 3 s, or until its own context ends, and is then
-	// answered 503; the call goes on, for up to 60 s, and its key serves
+	// answered 503; the call goes on, for up to 45 s, and its key serves
 	// the next delivery. These calls do not wait for a slot of the
 	// client's rate limiter (monobank.WithRateLimiter) and do not take one,
 	// their retries included; a direct call of the client does.
@@ -437,7 +437,7 @@ func (h *WebhookHandler) eventContext(r *http.Request) (context.Context, context
 // fetch: it is an explicit call and always tries. Warm usually runs
 // at startup, outside any webhook request, so it waits
 // until ctx's deadline, or 10 s when ctx has none. The fetch goes on after
-// that, for up to 60 s, and still loads the key. A webhook request that
+// that, for up to 45 s, and still loads the key. A webhook request that
 // arrives meanwhile shares the fetch but waits for it no longer than 3 s.
 func (h *WebhookHandler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
@@ -492,7 +492,7 @@ func (h *WebhookHandler) serve(w http.ResponseWriter, r *http.Request, reader *b
 
 	body, err := reader.Read(h.maxBodyBytes)
 	if err != nil {
-		h.reportError(fmt.Errorf("acquiring: rejected delivery: read body: %w", err))
+		h.reportError(fmt.Errorf("acquiring: rejected delivery: %w", err))
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)

@@ -390,7 +390,7 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 
 	body, err := reader.Read(h.maxBody)
 	if err != nil {
-		h.reportError(fmt.Errorf("installment: rejected callback: read body: %w", err))
+		h.reportError(fmt.Errorf("installment: rejected callback: %w", err))
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 		} else {

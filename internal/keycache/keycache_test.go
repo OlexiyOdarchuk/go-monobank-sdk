@@ -112,9 +112,9 @@ func TestCache_slowFetchFinishesAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var c Cache[key]
 		var calls atomic.Int32
-		fetch := slowFetch(&calls, 59*time.Second)
+		fetch := slowFetch(&calls, 44*time.Second)
 		require.ErrorIs(t, c.Warm(context.Background(), fetch), context.DeadlineExceeded)
-		time.Sleep(50 * time.Second)
+		time.Sleep(35 * time.Second)
 		require.NotNil(t, c.Get())
 		time.Sleep(28 * time.Second)
 		require.ErrorIs(t, c.Refresh(context.Background(), c.Mark(), fetch), ErrThrottled)
@@ -125,7 +125,7 @@ func TestCache_slowFetchFinishesAlone(t *testing.T) {
 	})
 }
 
-// A provider that ignores its ctx is given up after 60 s: its result is
+// A provider that ignores its ctx is given up after 45 s: its result is
 // dropped and the next fetch may start 5 s later.
 func TestCache_fetchHasItsOwnLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -133,14 +133,14 @@ func TestCache_fetchHasItsOwnLimit(t *testing.T) {
 		var calls atomic.Int32
 		_, err := c.Load(context.Background(), slowFetch(&calls, 70*time.Second))
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		time.Sleep(57 * time.Second) // 60 s
+		time.Sleep(42 * time.Second) // 45 s
 		synctest.Wait()
 		_, err = c.Load(context.Background(), slowFetch(&calls, 0))
 		require.ErrorIs(t, err, ErrBackoff)
 		time.Sleep(5*time.Second - time.Nanosecond)
 		_, err = c.Load(context.Background(), slowFetch(&calls, 0))
 		require.ErrorIs(t, err, ErrBackoff)
-		time.Sleep(6 * time.Second) // the old call has returned
+		time.Sleep(21 * time.Second) // the old call has returned
 		synctest.Wait()
 		assert.Nil(t, c.Get(), "a result after the limit is not cached")
 		_, err = c.Load(context.Background(), slowFetch(&calls, 0))
@@ -363,17 +363,25 @@ func deadlineOf(got chan<- time.Time) Fetcher[key] {
 	}
 }
 
+// The bank repeats a delivery 60 s after the first, or a little sooner by our
+// clock. A fetch that hangs must be given up, and the pause after it over, by
+// then: otherwise it costs the repeat too.
+func TestLimits_aHungFetchCostsOneDelivery(t *testing.T) {
+	assert.LessOrEqual(t, FetchLimit+FailureBackoff, 60*time.Second-2*RequestWait)
+	assert.Less(t, RefreshInterval, 60*time.Second)
+}
+
 func TestCache_fetchBounds(t *testing.T) {
 	for name, tt := range map[string]struct {
 		callerHas time.Duration
 		warm      bool
 		want      time.Duration
 	}{
-		"request":                       {0, false, time.Minute},
-		"request with a long deadline":  {time.Hour, false, time.Minute},
-		"Warm":                          {0, true, time.Minute},
-		"Warm with a short deadline":    {42 * time.Second, true, time.Minute},
-		"Warm with a deadline over 60s": {2 * time.Minute, true, 2 * time.Minute},
+		"request":                       {0, false, 45 * time.Second},
+		"request with a long deadline":  {time.Hour, false, 45 * time.Second},
+		"Warm":                          {0, true, 45 * time.Second},
+		"Warm with a short deadline":    {42 * time.Second, true, 45 * time.Second},
+		"Warm with a deadline over 45s": {2 * time.Minute, true, 2 * time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

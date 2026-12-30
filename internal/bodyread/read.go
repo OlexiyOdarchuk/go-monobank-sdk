@@ -3,6 +3,7 @@ package bodyread
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -56,7 +57,8 @@ func Begin(w http.ResponseWriter, r *http.Request, timeout time.Duration) *Body 
 }
 
 // Read reads the body, at most maxBytes of it. A Content-Length over
-// maxBytes is an *http.MaxBytesError without reading anything.
+// maxBytes is an *http.MaxBytesError without reading anything. The text of
+// another error does not quote the request.
 func (b *Body) Read(maxBytes int64) ([]byte, error) {
 	if b.r.ContentLength > maxBytes {
 		return nil, &http.MaxBytesError{Limit: maxBytes}
@@ -64,7 +66,11 @@ func (b *Body) Read(maxBytes int64) ([]byte, error) {
 	data, err := io.ReadAll(http.MaxBytesReader(b.w, b.r.Body, maxBytes))
 	if err != nil {
 		// The deadline and Connection stay.
-		return data, err
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return data, err
+		}
+
+		return data, &readError{err}
 	}
 	if b.limited {
 		// The server may already be waiting for another request. Leaving
@@ -86,6 +92,18 @@ func (b *Body) Read(maxBytes int64) ([]byte, error) {
 func Read(w http.ResponseWriter, r *http.Request, maxBytes int64, timeout time.Duration) ([]byte, error) {
 	return Begin(w, r, timeout).Read(maxBytes)
 }
+
+// readError hides the text of a failed read, in which net/http can quote a
+// part of the request, and keeps the cause for errors.Is and errors.As.
+type readError struct{ cause error }
+
+func (*readError) Error() string { return "the body did not arrive whole" }
+
+func (e *readError) Unwrap() error { return e.cause }
+
+// Format prints the text of Error for every verb: %#v and %d would show the
+// cause.
+func (e *readError) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, e.Error()) }
 
 // Status distinguishes a read deadline from another body read failure, for
 // the relay's API. The receivers of the bank's requests answer 408 to both.

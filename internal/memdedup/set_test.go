@@ -162,6 +162,8 @@ func TestSet_forgotTooEarly(t *testing.T) {
 
 // BenchmarkSet_memory shows what a full set of the default capacity takes, by
 // the length of a key: a personal id, a body's hash, an invoice id with a hash.
+// It goes on adding after the set is full, as a server does: the map then
+// takes more than when it was filled once.
 func BenchmarkSet_memory(b *testing.B) {
 	for _, length := range []int{16, 71, 101} {
 		b.Run(fmt.Sprint(length), func(b *testing.B) {
@@ -170,7 +172,7 @@ func BenchmarkSet_memory(b *testing.B) {
 				runtime.GC()
 				runtime.ReadMemStats(&before)
 				s := New(0)
-				for i := range DefaultCapacity {
+				for i := range 5 * DefaultCapacity {
 					s.Add(fmt.Sprintf("%0*d", length, i))
 				}
 				runtime.GC()

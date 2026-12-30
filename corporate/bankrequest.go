@@ -149,7 +149,7 @@ type BankRequestOptions struct {
 	// again when a request's X-Key-Id differs from the cached key's id.
 	// Concurrent requests share a call. The next one may start 30 s after a
 	// successful call and 5 s after a failed one. A request waits for it at
-	// most 3 s and is then answered 503; the call goes on, for up to 60 s,
+	// most 3 s and is then answered 503; the call goes on, for up to 45 s,
 	// and its key serves the next delivery. These calls do not wait for a
 	// slot of the client's rate limiter (monobank.WithRateLimiter) and do not
 	// take one; a direct call of the client does.
@@ -597,7 +597,7 @@ func (h *BankRequestHandler) otherAccount(account string) bool {
 
 // Warm loads the bank key if it is not loaded yet and returns the
 // fetch error, if any. It waits until ctx's deadline, or 10 s when
-// ctx has none; the fetch goes on after that, for up to 60 s.
+// ctx has none; the fetch goes on after that, for up to 45 s.
 func (h *BankRequestHandler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
 		return ErrNilBankKeyProvider
@@ -807,7 +807,7 @@ func (h *BankRequestHandler) readBody(w http.ResponseWriter, reader *bodyread.Bo
 	if err == nil {
 		return body, true
 	}
-	h.reportError(fmt.Errorf("corporate: rejected bank request: read body: %w", err))
+	h.reportError(fmt.Errorf("corporate: rejected bank request: %w", err))
 	var mbe *http.MaxBytesError
 	if errors.As(err, &mbe) {
 		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)

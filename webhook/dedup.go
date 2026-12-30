@@ -207,8 +207,8 @@ func NewMemoryDeduper(capacity int) *MemoryDeduper {
 
 // MemoryDeduper is a set of the last ids used, safe for concurrent use. The
 // zero value is ready to use, with a capacity of 100 000. A set grows as ids
-// come; a full one of that capacity takes about 10 MB with the ids of
-// transactions.
+// come; a full one of that capacity takes about 13 to 25 MB, by the
+// length of the ids.
 //
 // Once more ids are recorded than the capacity, the least recently used one
 // is forgotten, as is everything after a restart, and a delivery with that id

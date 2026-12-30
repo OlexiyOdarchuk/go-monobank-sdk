@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strconv"
 	"strings"
 	"sync"
@@ -510,9 +511,13 @@ func TestWebhookHandler_Body(t *testing.T) {
 		r.Body = raw.Body
 		run.wantRefusal(t, run.send(r), 408, nil)
 		reported := run.errs[0]
-		require.Contains(t, errors.Unwrap(reported).Error(), "PRIVATE", "the cause does not quote the trailer any more")
+		cause, ok := errors.AsType[textproto.ProtocolError](reported)
+		require.True(t, ok)
+		require.Contains(t, cause.Error(), "PRIVATE", "the cause does not quote the trailer any more")
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%q", "%x"} {
-			assert.Equal(t, reported.Error(), fmt.Sprintf(verb, reported), verb)
+			printed := fmt.Sprintf(verb, reported)
+			assert.NotContains(t, printed, "PRIVATE", verb)
+			assert.NotContains(t, printed, "50524956415445", verb) // in hex
 		}
 		assert.NotContains(t, whLogged(reported), "PRIVATE")
 	})

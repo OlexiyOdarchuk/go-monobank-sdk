@@ -137,6 +137,26 @@ func TestConnectionCloses(t *testing.T) {
 	}
 }
 
+// What middleware put into Connection comes back once the body was read.
+func TestConnectionOfMiddleware(t *testing.T) {
+	for body, want := range map[string][]string{"ok": {"X-Hop", "keep-alive"}, "larger": {"close"}} {
+		w := &writer{ResponseRecorder: httptest.NewRecorder()}
+		w.Header()["Connection"] = []string{"X-Hop", "keep-alive"}
+		_, err := Read(w, httptest.NewRequest("POST", "/", strings.NewReader(body)), 2, 0)
+		require.Equal(t, body == "larger", err != nil)
+		require.Equal(t, want, w.Header()["Connection"], body)
+	}
+}
+
+// A body over the limit is told from one that did not arrive.
+func TestOversizeKeepsItsText(t *testing.T) {
+	w := &writer{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequest("POST", "/", strings.NewReader("larger"))
+	r.ContentLength = -1
+	_, err := Read(w, r, 2, 0)
+	require.EqualError(t, err, "http: request body too large")
+}
+
 // Middleware may wrap a body of no bytes, so that it is no longer
 // http.NoBody.
 func TestWrappedEmptyBodyLeavesTheConnectionOpen(t *testing.T) {

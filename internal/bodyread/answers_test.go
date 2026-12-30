@@ -2,11 +2,13 @@ package bodyread_test
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strings"
 	"testing"
 	"time"
@@ -217,5 +219,26 @@ func TestEveryReceiverAnswers408ToABrokenBody(t *testing.T) {
 				assert.EqualValues(t, 1, e.reports.Load(), "OnError")
 			})
 		}
+	}
+}
+
+// net/http can quote a line of the request in the error of a read; OnError
+// gets the kind of the error without it.
+func TestEveryReceiverReportsABrokenBodyWithoutItsText(t *testing.T) {
+	for _, e := range receivers(t, 5*time.Second) {
+		t.Run(e.name, func(t *testing.T) {
+			t.Parallel()
+			c := dial(t, e.handler)
+			c.ask("POST", &e, e.header, "Transfer-Encoding: chunked\r\n", "1\r\n{\r\n0\r\nQUOTED line without a colon\r\n\r\n")
+			assert.Equal(t, http.StatusRequestTimeout, c.answer("POST").StatusCode)
+			require.EqualValues(t, 1, e.reports.Load())
+			err := *e.last.Load()
+			for _, verb := range []string{"%v", "%+v", "%#v", "%q", "%d"} {
+				assert.NotContains(t, fmt.Sprintf(verb, err), "QUOTED", verb)
+			}
+			assert.Contains(t, err.Error(), "the body did not arrive whole")
+			_, ok := errors.AsType[textproto.ProtocolError](err)
+			assert.True(t, ok, "the cause: %T", errors.Unwrap(err))
+		})
 	}
 }

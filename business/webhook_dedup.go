@@ -191,7 +191,7 @@ func NewMemoryDeduper(capacity int) *MemoryDeduper {
 
 // MemoryDeduper is a set of the last keys used, safe for concurrent use. The
 // zero value is ready to use, with a capacity of 100 000. A set grows as keys
-// come; a full one of that capacity takes about 10 to 20 MB.
+// come; a full one of that capacity takes about 13 to 25 MB.
 //
 // Once more keys are recorded than the capacity, the least recently used one
 // is forgotten, as is everything after a restart, and a delivery with that key

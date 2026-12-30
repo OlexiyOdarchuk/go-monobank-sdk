@@ -48,8 +48,10 @@ const (
 
 	// FetchLimit bounds the fetch itself. A fetch slower than
 	// [RequestWait] would otherwise never load a key, however often the
-	// bank repeats.
-	FetchLimit = time.Minute
+	// bank repeats. With [FailureBackoff] after it, it ends well before the
+	// repeat 60 s after a delivery: a fetch that hangs costs one delivery and
+	// not the next one too.
+	FetchLimit = 45 * time.Second
 
 	// DefaultWarmWait bounds how long [Cache.Warm] waits when the caller's
 	// context has no deadline. Warm runs at startup, outside any webhook's

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -597,22 +596,8 @@ func (rc *webhookReceiver) readWebhookBody(reader *bodyread.Body) ([]byte, *webh
 	}
 
 	// 408 and not 400: the bank repeats only the former.
-	return nil, &webhookProblem{http.StatusRequestTimeout, "request body did not arrive whole", &webhookReadError{err}}
+	return nil, &webhookProblem{http.StatusRequestTimeout, "request body did not arrive whole", fmt.Errorf("business: webhook refused: %w", err)}
 }
-
-// webhookReadError hides the text of a failed read, in which net/http can
-// quote a part of the request, and keeps the cause for [errors.Is].
-type webhookReadError struct{ cause error }
-
-func (*webhookReadError) Error() string {
-	return "business: webhook refused: the body did not arrive whole"
-}
-
-func (e *webhookReadError) Unwrap() error { return e.cause }
-
-// Format prints the text of Error for every verb: %#v and %d would show the
-// cause.
-func (e *webhookReadError) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, e.Error()) }
 
 // deliver runs the caller's function run (called name in errors) for a
 // verified event, with the deduper around it. Events that share lockKey run
