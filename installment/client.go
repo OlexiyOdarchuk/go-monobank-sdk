@@ -70,8 +70,15 @@ var ErrEmptyOrderID = errors.New("installment: order ID is empty")
 // Nothing is sent.
 var ErrEmptyStoreReturnID = errors.New("installment: store return ID is empty")
 
-// ErrEmptyDate is returned when a date argument is empty / zero.
+// ErrEmptyDate is returned by [Client.DailyReport] when the date is empty
+// or only whitespace. That whitespace counts as empty is the SDK's own
+// rule. Nothing is sent.
 var ErrEmptyDate = errors.New("installment: date is empty")
+
+// ErrInvalidDate is returned by [Client.DailyReport] when the date is set
+// but is not a real date in the form YYYY-MM-DD, which the published spec
+// asks for. Nothing is sent, and the error text does not repeat the value.
+var ErrInvalidDate = errors.New("installment: date must be a real date in the form YYYY-MM-DD")
 
 // ErrEmptyPhone is returned when a phone argument, or ClientPhone in
 // [Client.CreateOrder], is empty.
@@ -207,7 +214,8 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // ([Client.ValidateClient], [Client.ValidateClientLegacy]), no
 // fully_paid ([Client.CheckPaid]), no field of the order at all
 // ([Client.OrderData], [Client.OrderInfo]), or no orders or an operation
-// without order_id ([Client.DailyReport]). The cause is wrapped too, so errors.Is also
+// without order_id ([Client.DailyReport]). A string of whitespace only
+// counts as missing. The cause is wrapped too, so errors.Is also
 // matches, for example, [ErrResponseTooLarge] or [ErrInvalidMoney].
 //
 // The status says the bank accepted the request, so this error does
@@ -435,7 +443,11 @@ func isInsecureBaseURL(u string) bool {
 // Without it, `slog.Info("cli", "installment", cli)` would dump the
 // raw byte slice of the secret as the field value. The base URL keeps
 // only its scheme, host and port: it can carry user information.
-func (c *Client) LogValue() slog.Value {
+//
+// This method and the three below have value receivers, so that a copied
+// Client is masked like a pointer to one. The Client has no lock or other
+// state that must not be copied; if it gets one, go vet reports them.
+func (c Client) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("storeID", c.storeID),
 		slog.String("secret", "***"),
@@ -445,13 +457,13 @@ func (c *Client) LogValue() slog.Value {
 
 // String returns the store id and the origin of the base URL, with the
 // secret masked.
-func (c *Client) String() string { return redact.String(c.LogValue()) }
+func (c Client) String() string { return redact.String(c.LogValue()) }
 
 // GoString returns the same masked form as [Client.String].
-func (c *Client) GoString() string { return c.String() }
+func (c Client) GoString() string { return c.String() }
 
 // Format prints the masked form of [Client.String] for every verb.
-func (c *Client) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
+func (c Client) Format(f fmt.State, verb rune) { redact.Format(f, verb, c.LogValue()) }
 
 // key returns the HMAC key: the secret of a Client built by [New], or
 // [randomKey] for any other Client, including a nil one.

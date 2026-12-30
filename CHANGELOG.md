@@ -9,6 +9,15 @@
 
 ### Added
 
+- **Списки з персональними даними маскують себе у `fmt` самі (#505).** Метод `Format` отримали:
+  `bank.Accounts`, `bank.Jars`, `bank.ManagedClients`, `bank.Transactions`, `business.Accounts`,
+  `business.Contacts`, `business.SalaryRecipients`, `business.StatementItems`,
+  `business.BatchAttributes`, `business.BatchEmployees`, `business.FailedEmployees`,
+  `business.SalaryRegistryRecipients`, `business.SalaryRegistryRecipientErrors`,
+  `openbanking.AccountList`, `openbanking.TransactionList`, `personal.PaymentLegs` (`LogValue`
+  вони вже мали). Маска тепер діє з `%s` і `%q` й тоді, коли вказівник на список лежить у
+  структурі, зрізі чи map. JSON не змінився.
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -295,6 +304,8 @@
 - **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
   поведінку API monobank, а також тип `Report` і `Kind`. Поки що SDK нічого не виявляє й
   нічого не надсилає: `Configure` лише зберігає налаштування.
+- `laravelmonobank` тепер вимагає Laravel Go v0.7.0. Мінорна версія модуля відповідає версії фреймворку.
+
 - **`laravelmonobank`: пакет для [Laravel Go](https://github.com/laravel/go-framework),
   окремий модуль `github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank` (Go 1.27).**
   `laravelmonobank.New()` у `laravel.Options.Packages` створює клієнти з
@@ -410,6 +421,39 @@
 
 ### Changed
 
+- **Увага: `installment.Client`, надрукований або записаний у slog як значення (`*cli`), тепер
+  маскується, як і вказівник (#504).** Було: поля структури, зокрема базова адреса як є (ключ
+  магазину не показувався й раніше); стало:
+  `{storeID:… secret:*** baseURL:https://u2.monobank.com.ua}`, від адреси лише схема, хост і
+  порт. `LogValue`, `String`, `GoString` і `Format` мають тепер отримувач-значення; набір методів
+  `*installment.Client` не змінився, `installment.Client` отримав ці чотири методи.
+
+- **Увага: списки з маскою друкуються однаково з кожним дієсловом `fmt` (#505).** Було: вказівник
+  на `bank.Accounts` та інші списки з розділу Added — `&[{…}]`, а `%#v` — `bank.Accounts{{…}}`;
+  стало: `[{…}]`. `%v` самого списку не змінився.
+
+- **Увага: адреса, у хості якої є керівний, невидимий символ чи символ зміни напрямку або
+  хибний UTF-8, друкується в логах, `fmt` і текстах помилок як `***` (#505).** Було: хост як є;
+  стало: `***`. Хости звичайними літерами, зокрема кирилицею, друкуються, як і раніше.
+
+- **Увага: наявна маска в логах і `fmt` стала суворішою в `bank` і `business` (#503).** Було →
+  стало:
+  - імена: перша літера й стільки зірочок, скільки літер (`О*****`) → перша літера й `***`
+    (`О***`), ім'я з однієї літери — `***`;
+  - `bank.Transaction.CounterName`: перша літера → `***`;
+  - `bank.Account`: `id` видно → `***`, як у `webhook.Data`; `bank.Jar`: `id` видно → `***`;
+  - `business.SalaryRecipient`: `amount` видно → `amountSet:true`;
+  - `business.Contact`: `leClientID` видно → `leClientIDSet:true`;
+  - `business.SalaryRegistryStatus`: `declineReasonLen` показував довжину причини → поля нема,
+    лишилося `declineReasonSet`;
+  - `business.WebhookPayment` і `business.WebhookEvent`: IBAN показували країну й останні 4
+    символи, ім'я контрагента — першу літеру → `***`;
+  - IBAN із 7–8 символів і маска картки з 5–6, а також такі значення з не-ASCII символом:
+    було видно частину → приховано цілком.
+
+  Якщо ви шукаєте в логах за цими значеннями, записуйте потрібне поле окремо, наприклад
+  `slog.String("account", acc.AccountID)`. JSON не змінився, нових експортованих імен немає.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email
@@ -457,6 +501,18 @@
   `country`, `fee` і `agentFee`. У v2.3.0 ці типи друкувалися без маски. Якщо ви шукаєте в
   логах за `reference`, записуйте його окремим полем:
   `slog.String("reference", inv.Reference)`. JSON не змінився.
+
+- **Увага: `installment.DailyReport` і `openbanking` відхиляють значення, які не можуть бути
+  правильними (#497).** Запит не надсилається, помилка не повторює значення; раніше такі запити
+  йшли до банку.
+  - `installment.DailyReport`: дата із самих пробільних символів дає `ErrEmptyDate`, як і порожня,
+    а та, що не є справжньою датою у формі `YYYY-MM-DD` (`2024-1-15`, `2024-02-30`, дата з часом
+    чи з пробілами навколо), — нову `installment.ErrInvalidDate`. Беріть
+    `t.Format(time.DateOnly)`.
+  - `openbanking`: id згоди, рахунку, платежу й авторизації із самих пробільних символів дає
+    `ErrEmptyID`, як і порожній. Передавайте id таким, як його повернув банк.
+
+  Нове експортоване ім'я: `installment.ErrInvalidDate`. Інтерфейси `API` не змінено.
 
 - **Увага: `Error()` помилок банку екранує невидимі й керівні символи (#472).** Стосується
   `monobank.APIError`, `acquiring.APIError` і `jar.APIError`: текст помилки лишається в одному
@@ -1879,6 +1935,16 @@
   повертає наявну `business.ErrEmptyRegistryReference`, запит не надсилається; ця перевірка
   остання, після ключа, розміру пакета й сум. Код і тестові заглушки, що покладалися на
   відповідь `{}` або на пакет без `RegistryReference`, тепер отримають помилку. Нових експортованих імен немає.
+- **`business`, `installment`: значення з самих пробільних символів у відповіді тепер вважається
+  відсутнім (#420).** `{"id":"  "}` чи `{"state":" "}` дає ту саму помилку, що й відповідь
+  без цього поля: `monobank.ErrEmptyResponse` для `id`, `state` і `status` у викликах
+  `business` (`PreparePayment`, `PaymentState`, `PaymentStateByReference`,
+  `CreateSalaryRegistry`, `SalaryRegistryStatus`, `SubmitSalaryRegistryBatch`) і
+  `installment.ErrIncompleteResponse` для `order_id` (`CreateOrder`, `DailyReport`), `id`
+  (`CreateQRCartWithResponse`), `state` (`OrderState`, `ConfirmOrder`, `RejectOrder`) і
+  для `OrderData` та `OrderInfo`, якщо інших полів заявки немає. Раніше таке значення
+  поверталося як справжнє. Значення з пробілами навколо тексту повертається без змін. Нових
+  експортованих імен немає.
 - **`acquiring.AsAPIError` і `openbanking.Messages`: текст помилки не губиться, коли поле
   коду в тілі не рядок (#388).** В `acquiring` число в `errCode` потрапляє в `Code` як текст,
   яким його записано (`1001` дає `"1001"`, тож `acquiring.Code` повертає

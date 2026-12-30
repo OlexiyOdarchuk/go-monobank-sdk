@@ -35,7 +35,10 @@ func ExampleCorpAuthMaker_PublicKeyPEM() {
 		log.Fatal(err)
 	}
 
-	logo, _ := os.ReadFile("logo.png")
+	logo, err := os.ReadFile("logo.png")
+	if err != nil {
+		log.Fatal(err)
+	}
 	resp, err := cli.Register(context.Background(), &corporate.RegistrationRequest{
 		Pubkey:        pubPEM,
 		Name:          `ТОВ "Acme"`,
@@ -51,6 +54,9 @@ func ExampleCorpAuthMaker_PublicKeyPEM() {
 	fmt.Println("Registration status:", resp.Status)
 
 	// Згодом — періодично перевіряти схвалення:
-	st, _ := cli.RegistrationStatus(context.Background(), pubPEM)
+	st, err := cli.RegistrationStatus(context.Background(), pubPEM)
+	if err != nil {
+		log.Fatal(err)
+	}
 	fmt.Println("Current state:", st.Status, "KeyID:", st.KeyID)
 }
