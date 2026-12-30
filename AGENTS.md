@@ -172,7 +172,7 @@ GOWORK=off go test -race -coverpkg=./... -coverprofile=coverage.txt ./...
 (cd otelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)
 (cd laravelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)   # Go 1.27
 GOTOOLCHAIN=go1.27.5 GOWORK=off go test -race ./...   # job "test (1.27.x)": all of the above but laravelmonobank and 32-bit, on Go 1.27
-GOWORK=off go test -count=10 -race -timeout=300s ./...   # job race-stress
+GOWORK=off go test -count=10 -race -timeout=300s ./...   # job race-stress; CI deals the packages out to five runners
 govulncheck ./... && (cd otelmonobank && govulncheck ./...)   # job govulncheck, allowed to fail
 ```
 
