@@ -337,7 +337,10 @@ wait between their own requests, because the bank allows one statement call a mi
   ends on `SCAStatus.IsFinal` (`finalised`, `failed`).
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
-  `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
+  `%+v` and `%#v` print what slog prints. Both methods have value receivers, so that a value
+  is masked as well as a pointer, at the price that slog logs a panic text for a typed nil
+  pointer and the caller checks for nil; `auth.CorpAuthMaker` and `webhook/relay.Relay` are
+  the exceptions, and the same test lists them. A test in `internal/redact` checks that every
   type with `LogValue` has `Format`, that no struct inherits one by embedding, and that a
   named list of a masked type has both: its `Format` (`redact.FormatList`) prints
   `[a b]`, because fmt does not reach the elements of a list behind a nested pointer for

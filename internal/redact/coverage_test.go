@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
@@ -42,6 +43,7 @@ type pkgTypes struct {
 	lists     map[string]string // a named slice, array or map type and its element type
 	logValue  map[string]bool
 	formatter map[string]bool
+	pointer   map[string][]string // LogValue and Format declared on a pointer
 }
 
 func parsePackage(t *testing.T, dir string) pkgTypes {
@@ -51,6 +53,7 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 		lists:     map[string]string{},
 		logValue:  map[string]bool{},
 		formatter: map[string]bool{},
+		pointer:   map[string][]string{},
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -88,6 +91,10 @@ func parsePackage(t *testing.T, dir string) pkgTypes {
 					continue
 				}
 				recv := typeName(d.Recv.List[0].Type)
+				_, star := d.Recv.List[0].Type.(*ast.StarExpr)
+				if star && (d.Name.Name == "LogValue" || d.Name.Name == "Format") {
+					p.pointer[recv] = append(p.pointer[recv], d.Name.Name)
+				}
 				switch d.Name.Name {
 				case "LogValue":
 					p.logValue[recv] = true
@@ -122,6 +129,34 @@ func TestMaskedTypesFormat(t *testing.T) {
 				t.Errorf("%s.%s has LogValue but no Format", pkg, name)
 			}
 		}
+	}
+}
+
+// pointerMasks are the masked types whose methods are declared on a
+// pointer: each is only handed out as a pointer.
+var pointerMasks = map[string]bool{
+	"auth.CorpAuthMaker":  true,
+	"webhook/relay.Relay": true,
+}
+
+// TestMasksHaveValueReceivers keeps a value masked as well as a pointer:
+// a method declared on a pointer is not in the method set of a value.
+func TestMasksHaveValueReceivers(t *testing.T) {
+	listed := 0
+	for _, pkg := range maskedPackages {
+		p := parsePackage(t, filepath.Join("..", "..", pkg))
+		for name, methods := range p.pointer {
+			switch {
+			case !p.logValue[name]: // not a masked type, such as an error
+			case pointerMasks[pkg+"."+name]:
+				listed++
+			default:
+				t.Errorf("%s.%s has a pointer receiver on %v", pkg, name, methods)
+			}
+		}
+	}
+	if listed != len(pointerMasks) {
+		t.Errorf("%d of %d listed exceptions found", listed, len(pointerMasks))
 	}
 }
 
@@ -229,6 +264,7 @@ func isOpaque(st *ast.StructType) bool {
 // enter a value receiver, so pass its fmt representation to slog.
 func TestNilMaskBoundary(t *testing.T) {
 	cases := map[string]slog.LogValuer{
+		".":              (*monobank.Client)(nil),
 		"auth":           (*auth.Personal)(nil),
 		"bank":           (*bank.ClientInfo)(nil),
 		"personal":       (*personal.PaymentReceiver)(nil),
