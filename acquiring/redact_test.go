@@ -43,11 +43,11 @@ func TestErrors_doNotContainRequestValues(t *testing.T) {
 	clients := map[string]*Client{
 		"status":    New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client())),
 		"transport": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"), monobank.WithRetry(1, time.Millisecond, time.Millisecond)),
-		"round tripper": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"),
+		"round tripper": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"), monobank.WithRetry(3, time.Millisecond, time.Millisecond),
 			monobank.WithRoundTripper(rtFunc(func(r *http.Request) (*http.Response, error) {
 				return nil, fmt.Errorf("%s %s giving up after 3 attempt(s)", r.Method, r.URL)
 			}))),
-		"doer": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"),
+		"doer": New("tok", monobank.WithBaseURL("http://127.0.0.1:1"), monobank.WithRetry(3, time.Millisecond, time.Millisecond),
 			monobank.WithHTTPDoer(doerFn(func(r *http.Request) (*http.Response, error) {
 				return nil, fmt.Errorf("proxy refused: %s", r.URL)
 			}))),

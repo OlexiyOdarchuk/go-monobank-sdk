@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -29,7 +30,18 @@ const (
 	// InformationalThenRefused is a 103 response followed by RST_STREAM
 	// with REFUSED_STREAM.
 	InformationalThenRefused
+	// ResetInternalError is RST_STREAM with INTERNAL_ERROR.
+	ResetInternalError
+	// ResetCancel is RST_STREAM with CANCEL.
+	ResetCancel
+	// CloseAfterRequest closes the connection once the request is read.
+	CloseAfterRequest
+	// CloseBeforeRequest closes every connection before any request is read.
+	CloseBeforeRequest
 )
+
+// errClose makes serve close the connection.
+var errClose = errors.New("h2test: close the connection")
 
 // Faults names the faults without a response, for table tests.
 var Faults = map[string]Fault{
@@ -55,7 +67,9 @@ const (
 	flagEndHeaders = 0x4 // HEADERS
 
 	codeProtocolError = 0x1
+	codeInternalError = 0x2
 	codeRefusedStream = 0x7
+	codeCancel        = 0x8
 
 	prefaceLen = 24
 	// status200 is ":status: 200" in HPACK's static table.
@@ -175,6 +189,9 @@ func (s *Server) serve(conn *tls.Conn) {
 	if writeFrame(conn, frameSettings, 0, 0, nil) != nil {
 		return
 	}
+	if s.fault == CloseBeforeRequest {
+		return
+	}
 	requests := map[uint32]Request{}
 	for {
 		var head [9]byte
@@ -227,6 +244,12 @@ func (s *Server) answer(w io.Writer, stream uint32, req Request) error {
 	case GoAway:
 		// Last stream 0 and NO_ERROR, 4 bytes each.
 		return writeFrame(w, frameGoAway, 0, 0, make([]byte, 8))
+	case CloseAfterRequest:
+		return errClose
+	case ResetInternalError:
+		return writeFrame(w, frameRSTStream, 0, stream, binary.BigEndian.AppendUint32(nil, codeInternalError))
+	case ResetCancel:
+		return writeFrame(w, frameRSTStream, 0, stream, binary.BigEndian.AppendUint32(nil, codeCancel))
 	default:
 		return writeFrame(w, frameRSTStream, 0, stream, binary.BigEndian.AppendUint32(nil, codeProtocolError))
 	}

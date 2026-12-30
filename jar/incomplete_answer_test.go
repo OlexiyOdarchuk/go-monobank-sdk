@@ -3,6 +3,9 @@ package jar_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -134,4 +137,16 @@ func TestNewJarFieldsAreMasked(t *testing.T) {
 	assert.Contains(t, send, "currency:UAH")
 	assert.Contains(t, send, "jarAmountSet:false")
 	assert.Contains(t, fmt.Sprint(jar.SendInfo{HasJarAmount: true}), "jarAmountSet:true")
+}
+
+// The field that is named is the one that cannot be read.
+func TestByLongID_namesTheFieldThatIsWrong(t *testing.T) {
+	c, err := jar.New(jar.WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"jarId":"a","amount":"s3cret","currency":980,"title":"t","description":7,"closed":"x"}`
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})}))
+	require.NoError(t, err)
+	_, err = c.ByLongID(t.Context(), "a")
+	require.EqualError(t, err, `jar: decode response: field "amount" is not a whole number`)
 }
