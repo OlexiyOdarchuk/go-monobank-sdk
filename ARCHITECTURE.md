@@ -74,7 +74,8 @@ TLS handshake, and the authorizer only adds headers.
 
 `installment` and `jar` do not use it. Each is a small client on `net/http` with its own
 options and error type, so `monobank.Option`s (retries, hooks, tracing) do not apply to
-them. `jar` has a retry option of its own, `jar.WithRetry` (see "Retries and rate limits").
+them. Both have a retry option of their own, `jar.WithRetry` and `installment.WithRetry`
+(see "Retries and rate limits").
 
 Every request to the bank carries the SDK's `User-Agent`,
 `go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from other
@@ -106,7 +107,8 @@ changes nothing on the wire. It is a declaration by the caller, on which the cli
 a few calls before sending them (`acquiring.ErrTestMode`).
 
 A plain `http://` base URL is refused unless the host is loopback or the caller opts in:
-requests carry tokens and signatures, and responses carry balances. No client follows
+requests carry tokens and signatures, and responses carry balances. `installment.New` also
+refuses a base URL without a host or with user info, a query or a fragment. No client follows
 redirects, because the APIs do not redirect: a 3xx answer is an error. A caller's
 `*http.Client` is copied with its own `CheckRedirect`, and the caller's value is left as
 is; a custom `monobank.HTTPDoer` that is not an `*http.Client` keeps its own policy.
@@ -123,6 +125,8 @@ without the field the call is made for is `ErrIncompleteResponse`: the specs mar
 these answers as required, but an empty id, an empty state or a `false` nobody sent would
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
+After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
+bank may have done the work and that the order has to be read before a repeat.
 
 `corporate.Grants` reads one page per call. The company signs the time and path.
 The limit and opaque cursor go in the query, outside the signature. A null or
@@ -138,8 +142,8 @@ request. The caller chooses the response type according to the grant. For `MonoI
 ## Retries and rate limits
 
 A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in
-total, a backoff from 500 ms with jitter, at most 30 s per pause (`defaultRetry` in
-`retry.go`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
+total, a backoff from 500 ms with jitter, at most 30 s per pause (`Default` in
+`internal/retry`, the numbers of monobank-rs, agreed on 2026-12-24). `monobank.WithRetry` changes
 the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate option for
 that. Transport failures are returned without a retry. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
@@ -186,8 +190,8 @@ a 4xx on a repeated attempt is read as "already done" per endpoint (see their go
 The rule for `POST` and `PATCH` holds below the client too: one that has no
 `Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
 by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
-cost; `installment`, which has no retries and no idempotency key, does this for each request
-it sends (all of them are `POST`, so the default above would not retry any). Without a body
+cost; `installment`, whose API has no idempotency key, does this for each request it sends,
+reads included: their repeats are counted by its own retries (see below). Without a body
 it goes through `noretry.Guard`, marked or not, which leaves the
 request on the wire as it is and stops a second HTTP/2 attempt through
 `net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
@@ -196,15 +200,24 @@ clients of `webhook/relay` and `jar` are outside this rule. In `jar` the one `PO
 `ByShortID`, is treated as a read, so it is a safe request and is repeated on purpose (see
 below).
 
+`installment` uses the same loop, `internal/retry`, with the same numbers and the same rules
+for the pause and the deadline (decision of 2026-12-30). All its requests are `POST`, so the
+method says nothing; the calls that only read are repeated (state, data, info, paid check,
+client validation, report, guarantee letters), and those that create or change something carry
+the `internal/noretry` mark and are sent once. It retries after a 429, 500, 502, 503 or 504 and,
+unlike the root client and `jar`, after a transport failure: repeating a read is safe even if the
+bank did get the first one. An answer with the expected status whose body cannot be used is not
+asked for again. Each attempt has the timeout of the caller's HTTP client.
+`installment.WithRetry` has the arguments of `monobank.WithRetry`.
+
 `jar` retries both of its lookups, `ByLongID` (a `GET`) and `ByShortID` (a `POST`), by
 default, on 429 and 5xx, with the numbers and rules above: 3 attempts, 500 ms base, 30 s at
 most, a longer `Retry-After` ends the call at once, a pause that would reach the context's
 deadline is not begun, and an error that ends a wait wraps the reason and the last answer.
 `jar.WithRetry` has the meaning and arguments of `monobank.WithRetry`, and
 `WithRetry(1, 0, 0)` turns retries off. The loop is a private
-copy in `jar/retry.go`: the root's is unexported, and `jar` does not import the root
-package, so sharing it would take a new exported name or an import that undoes the point of
-a separate client. The two are kept alike by hand; they share only `internal/retrywait`.
+copy in `jar/retry.go`, older than `internal/retry`, which it could use. The two are kept
+alike by hand; they share only `internal/retrywait`.
 The copy leaves out what `jar` has no use for: a limiter, corp-api's
 `X-Rate-Limit-Retry-After-Seconds`, and the wait in the error (`jar.APIError` has no
 `RetryAfter`). The retry goes by the HTTP status only: a 200 with `errCode` `TMR` is an
@@ -266,6 +279,9 @@ wait between their own requests, because the bank allows one statement call a mi
 - Amounts are integer minor units. `money.Money` pairs them with an ISO 4217 code.
   `installment` has its own `Money`, because its API sends hryvnias as a JSON decimal;
   where corp-api sends a decimal balance, an accessor converts it to `money.Money`.
+  The bank's signature of an `installment` guarantee letter covers the values as they came, so
+  its types keep the text of every value, a number included, and an amount that is not exact
+  costs its `Money`, not the letter (`installment/decode.go`).
   A field gets a currency code only when the response names it. A statement row
   (`bank.Transaction`, shared by personal, corporate and the personal webhook) names
   only the operation's currency (`currencyCode`; checked live 2026-12-16, the spec

@@ -16,7 +16,7 @@ import (
 // and nested.
 func TestClientMaskByValueAndPointer(t *testing.T) {
 	cli, err := installment.New("store-1", "MARKsecret",
-		installment.WithBaseURL("https://MARKuser:MARKpass@proxy.example:8443/MARKpath"))
+		installment.WithBaseURL("https://proxy.example:8443/MARKpath"))
 	require.NoError(t, err)
 	const want = "{storeID:store-1 secret:*** baseURL:https://proxy.example:8443/***}"
 
