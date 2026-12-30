@@ -221,7 +221,7 @@ func TestClientInfo_UnmarshalJSON_managedClientsAbsent(t *testing.T) {
 }
 
 // specCardTypes is the corporate spec's Account.type enum (v261113),
-// in the spec's order. The personal spec's enum (v250818) is shorter:
+// in the spec's order. The personal spec's enum (v261218) is shorter:
 // black, white, platinum, iron, fop, yellow, eAid.
 var specCardTypes = []struct {
 	wire string

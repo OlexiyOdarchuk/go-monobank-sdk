@@ -13,7 +13,8 @@ import (
 )
 
 // ClientInfo returns the data of the client whose access was granted
-// via requestID. Per the spec Name is the client's surname and first
+// via requestID. For a monoID grant use [Client.MonoID].
+// Per the spec Name is the client's surname and first
 // name with [auth.PermPI] and a shortened name without it, so a
 // non-empty Name does not mean that the permission was granted.
 //
@@ -25,15 +26,19 @@ import (
 // [bank.ClientInfo.IsAdult] stays nil without it).
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
 	var out bank.ClientInfo
-	if err := c.do(req, c.authMaker.New(requestID), &out, http.StatusOK); err != nil {
+	if err := c.clientInfo(ctx, requestID, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+func (c *Client) clientInfo(ctx context.Context, requestID string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+	return c.do(req, c.authMaker.New(requestID), out, http.StatusOK)
 }
 
 // Transactions returns the statement for one of the accounts whose

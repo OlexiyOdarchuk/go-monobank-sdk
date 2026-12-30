@@ -101,9 +101,8 @@ func (it CancelItem) Format(f fmt.State, verb rune) { redact.Format(f, verb, it.
 
 // LogValue implements [slog.LogValuer]. fmt does not call methods on
 // unexported fields, so the basket masks its lines itself: it shows
-// their number and total. The text of a refused line's error quotes
-// its name, so only the presence of the error is shown;
-// [Basket.Build] returns it.
+// their number and total, and of a refused line only the presence of its
+// error, which [Basket.Build] returns.
 func (b Basket) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("items", len(b.items)),
