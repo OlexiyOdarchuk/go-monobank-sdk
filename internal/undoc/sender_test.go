@@ -383,16 +383,39 @@ func logText(h *records) string {
 	return b.String()
 }
 
+// hangsUp is the URL of a listener that closes every connection at once. It
+// stays open for the test: another process may get the port of a closed one.
+func hangsUp(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = l.Close()
+		<-done
+	})
+
+	return "http://" + l.Addr().String()
+}
+
 func TestPublish_FailureNamesOnlyItsClass(t *testing.T) {
 	fresh(t)
 	secure := httptest.NewUnstartedServer(http.NotFoundHandler())
 	secure.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelDebug)
 	secure.StartTLS()
 	t.Cleanup(secure.Close)
-	gone := httptest.NewServer(http.NotFoundHandler())
-	gone.Close()
 	for i, tt := range []struct{ url, want string }{
-		{secure.URL, "tls"}, {gone.URL, "connection"}, {"http://a b.invalid/", "connection"},
+		{secure.URL, "tls"}, {hangsUp(t), "connection"}, {"http://a b.invalid/", "connection"},
 	} {
 		var h records
 		autoreport(nil)
@@ -628,7 +651,7 @@ func FuzzSent(f *testing.F) {
 			Query: url.Values{value: {value}, "from": {value}}, Header: http.Header{value: {value}, "Content-Type": {value}},
 			RequestType: rt, RequestBody: body, BodyType: rt, Body: body,
 		}
-		hit, field := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), value), undoc.NewFieldHit(undoc.PathOf(value), undoc.Object)
+		hit, field := undoc.NewEnumHitAs(undoc.PathOf("accounts", "[]", "type"), value, []undoc.JSONType{undoc.String, undoc.Integer}[n%2]), undoc.NewFieldHit(undoc.PathOf(value), undoc.Object)
 		rep := r.Build(testEnv, k, where, actions[k], s, &hit, &field)
 		if undoc.Held(rep, undoc.Via{}, undoc.Program{}) != "" {
 			return

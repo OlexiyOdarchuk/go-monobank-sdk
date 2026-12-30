@@ -21,8 +21,10 @@ import (
 	"time"
 )
 
-// ReportURL is where reports go with Autoreport: the Worker of monobank-rs
-// that opens or updates an issue.
+// ReportURL is where reports go with Autoreport: the Worker of monobank-rs.
+// It only stores a report; a job of its own opens or updates the issues once
+// an hour, at most five new ones a day. It answers 503 when its queue is full
+// or it could not store the report.
 const ReportURL = "https://monobank.ishawyha.dev/report/v1"
 
 // reportURL is ReportURL but in this package's own tests, which replace it
@@ -96,7 +98,9 @@ type Via struct {
 	Options Options
 	// KeysFromBank is set by a webhook receiver whose bodies are known to
 	// be the bank's: it takes its keys from the SDK's own client, or checks
-	// a secret that only the bank has. With a key provider of the
+	// a secret that only the bank has. Options must then have what that
+	// client was built with, since a changed base URL or HTTP client holds
+	// the report back in both cases. With a key provider of the
 	// application it stays false, since anyone may be behind that. A
 	// webhook's report without it is not sent.
 	KeysFromBank bool
@@ -190,19 +194,25 @@ type process struct {
 // limit is dropped, and may go when it is seen again. With Autoreport and
 // OnReport both off there is no goroutine.
 func Publish(l *slog.Logger, rep *Report, via Via) {
-	publish(process{program: thisProgram(), url: reportURL, now: time.Now(), timeout: sendTimeout}, l, rep, via)
+	publish(thisProcess(), l, rep, via)
 }
 
-func publish(p process, l *slog.Logger, rep *Report, via Via) {
+func thisProcess() process {
+	return process{program: thisProgram(), url: reportURL, now: time.Now(), timeout: sendTimeout}
+}
+
+// publish returns why the report is not sent, "" when it may be or when
+// that did not have to be found out.
+func publish(p process, l *slog.Logger, rep *Report, via Via) (heldBy string) {
 	if rep == nil || stopped.Load() {
-		return
+		return ""
 	}
 	s, sig := Current(), rep.Signature()
 	// Most calls end here: with a behaviour the bank repeats in every
 	// answer, all is done the first time.
 	todo := pending(sig, rep.value, p.now, s)
 	if todo == (work{}) {
-		return
+		return ""
 	}
 	// A copy: the warn's text depends on the settings of this moment.
 	out := *rep
@@ -212,24 +222,26 @@ func publish(p process, l *slog.Logger, rep *Report, via Via) {
 	}
 	Notice(l, &out)
 	if stopped.Load() || capture(&out) {
-		return
+		return out.sending.held
 	}
 	call, send := todo.call && s.OnReport != nil, todo.send && out.sending.held == ""
 	if !call && !send {
-		return
+		return out.sending.held
 	}
 	select {
 	case slots <- struct{}{}:
 	default:
-		return
+		return out.sending.held
 	}
 	if call, send = begin(sig, p.now, call, send); !call && !send {
 		<-slots
 
-		return
+		return out.sending.held
 	}
 	started.Store(true)
 	go deliver(p, Logger(l), &out, s.OnReport, call, send)
+
+	return out.sending.held
 }
 
 // deliver runs in a goroutine of its own and frees its slot however it

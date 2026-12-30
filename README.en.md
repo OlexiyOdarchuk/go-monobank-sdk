@@ -1751,7 +1751,9 @@ undocumented.Configure(undocumented.Config{Autoreport: true})
 ```
 
 Reports then go to `https://monobank.ishawyha.dev/report/v1`, the server of the SDK's
-maintainer, which opens or updates a public issue in this repository. What is sent:
+maintainer. It stores a report, and once an hour it opens public issues in this repository from
+the stored reports, at most 5 new ones a day, or updates those there are. The counter in an
+issue is the number of days on which the behaviour was seen, not of reports. What is sent:
 
 - the SDK version, the OS and architecture, the UTC day;
 - the kind of report, the endpoint as the documentation spells it or the webhook's name, what

@@ -37,8 +37,8 @@ func sensitiveRegistry() *undoc.Registry {
 
 var whereContacts = undoc.WhereOf("GET", "/ext/v1/salary-contacts")
 
-func sensitiveReport(r *undoc.Registry, path undoc.Path, t reflect.Type, value string) *undoc.Report {
-	hit := r.EnumHit(t, path, value)
+func sensitiveReport(r *undoc.Registry, path undoc.Path, t reflect.Type, value string, got undoc.JSONType) *undoc.Report {
+	hit := r.EnumHit(t, path, value, got)
 	s := undoc.SeenParts{
 		Client: undoc.ClientBusiness, Attempt: 1, Status: 200, Header: header("Content-Type", "application/json"),
 		BodyType: reflect.TypeFor[contacts](),
@@ -52,7 +52,7 @@ func TestSensitiveEnum(t *testing.T) {
 	r := sensitiveRegistry()
 	path := undoc.PathOf("list", "[]", "documentType")
 	docs := reflect.TypeFor[documentType]()
-	rep := sensitiveReport(r, path, docs, "newCard")
+	rep := sensitiveReport(r, path, docs, "newCard", undoc.String)
 	assert.Contains(t, string(rep.JSON()), `"expected":{"enum":true,"path":"list[].documentType","type":"string"},"got":{"type":"string"},`)
 	require.NoError(t, rep.Validate(undoc.SharedVocab()))
 	sum := sha256.Sum256([]byte(`v1|unknown-value|GET /ext/v1/salary-contacts|{"enum":true,"path":"list[].documentType","type":"string"}|` +
@@ -91,14 +91,17 @@ func TestSensitiveEnum_NothingOfTheValue(t *testing.T) {
 			var log strings.Builder
 			l := slog.New(slog.NewTextHandler(&log, noTime))
 			for _, value := range append([]string{"", "x", "newCard", "SCREAMING_CASE", "12", strings.Repeat("a", 70), "а б"}, markers...) {
-				rep := sensitiveReport(r, tt.path, tt.typ, value)
+				rep := sensitiveReport(r, tt.path, tt.typ, value, undoc.String)
 				out := string(rep.JSON()) + rep.Warn() + rep.IssueURL() + rep.Title() + rep.Signature()
 				outputs[out] = true
+				// Not even that it came as a number.
+				number := sensitiveReport(r, tt.path, tt.typ, value, undoc.Integer)
+				outputs[string(number.JSON())+number.Warn()+number.IssueURL()+number.Title()+number.Signature()] = true
 				assert.NotContains(t, rep.Warn(), "newCard")
 				assert.NotContains(t, string(rep.JSON()), `"class"`)
 				assert.NotContains(t, string(rep.JSON()), `"length"`)
 				assertNoMarker(t, "report", out)
-				hit := r.EnumHit(tt.typ, tt.path, value)
+				hit := r.EnumHit(tt.typ, tt.path, value, undoc.String)
 				assert.Empty(t, hit.Value(), "the value is not even kept")
 				undoc.Notice(l, rep)
 			}
@@ -107,7 +110,7 @@ func TestSensitiveEnum_NothingOfTheValue(t *testing.T) {
 		})
 	}
 	// Any other field is told as before.
-	other := sensitiveReport(r, undoc.PathOf("list", "[]", "type"), reflect.TypeFor[accountType](), "newCard")
+	other := sensitiveReport(r, undoc.PathOf("list", "[]", "type"), reflect.TypeFor[accountType](), "newCard", undoc.String)
 	assert.Contains(t, string(other.JSON()), `"got":{"class":"camelCase","length":7,"type":"string"}`)
 	assert.Contains(t, other.Warn(), `"newCard"`)
 }
@@ -142,8 +145,60 @@ func TestValidate_SensitiveFields(t *testing.T) {
 			assert.ErrorIs(t, err, undoc.ErrInvalid, "%s %s", tt.path, tt.got)
 		}
 	}
-	// Other kinds have the bare type as they always had.
-	unparsed := strings.NewReplacer(`"unknown-value"`, `"unparsed"`, "decoded-as-unknown", "returned-decode-error",
-		bare, `"got":{"type":"integer"}`).Replace(base)
-	assert.NoError(t, undoc.Validate([]byte(unparsed), undoc.SharedVocab()))
+	// Other kinds have the bare type too, and it is a string.
+	for got, ok := range map[string]bool{bare: true, `"got":{"type":"integer"}`: false, full: false} {
+		unparsed := strings.NewReplacer(`"unknown-value"`, `"unparsed"`, "decoded-as-unknown", "returned-decode-error",
+			bare, got).Replace(base)
+		assert.Equal(t, ok, undoc.Validate([]byte(unparsed), undoc.SharedVocab()) == nil, got)
+	}
+	// So is the field in a body.
+	require.Contains(t, base, `"gender":"string"`)
+	for _, shape := range []string{`"null"`, `"integer"`, `"integer|string"`, `["string"]`, `{}`, `null`} {
+		payload := strings.Replace(base, `"gender":"string"`, `"gender":`+shape, 1)
+		assert.ErrorIs(t, undoc.Validate([]byte(payload), undoc.SharedVocab()), undoc.ErrInvalid, shape)
+	}
+}
+
+// A hidden field is always shown as a string, in every kind of report.
+func TestSensitiveField_AlwaysAString(t *testing.T) {
+	type row struct {
+		Gender gender `json:"gender"`
+		Type   string `json:"type"`
+	}
+	type list struct {
+		List []row `json:"list"`
+	}
+	r := registry()
+	undoc.SensitiveEnum[gender](r, "man")
+	where, listType := undoc.WhereOf("GET", "/ext/v1/salary-contacts"), reflect.TypeFor[list]()
+	for kind, action := range map[undoc.Kind]undoc.Action{
+		undoc.UnknownValue: undoc.DecodedAsUnknown, undoc.Unparsed: undoc.ReturnedDecodeError,
+		undoc.UnexpectedStatus: undoc.ReturnedAPIError, undoc.NewField: undoc.DecodedAsUnknown,
+	} {
+		outputs := map[string]bool{}
+		for _, value := range []string{`7`, `7.5`, `true`, `[]`, `["x",[5]]`, `{}`, `{"gender":{"type":5}}`, `[{"type":1}]`} {
+			body := []byte(`{"list":[{"GENDER":` + value + `,"type":"x"}]}`)
+			s := undoc.SeenParts{
+				Client: undoc.ClientBusiness, Attempt: 1, Status: 418, Header: header("Content-Type", "application/json"),
+				RequestType: listType, RequestBody: body, BodyType: listType, Body: body,
+			}
+			hit := r.EnumHit(reflect.TypeFor[gender](), undoc.PathOf("list", "[]", "gender"), value, undoc.Integer)
+			field := undoc.NewFieldHit(undoc.PathOf("list", "[]"), undoc.Object)
+			rep := r.Build(testEnv, kind, where, action, s, &hit, &field)
+			outputs[string(rep.JSON())+rep.Warn()+rep.IssueURL()] = true
+			assert.Equal(t, 2, strings.Count(string(rep.JSON()), `{"list":[{"gender":"string","type":"string"}]}`),
+				"%s: %s", kind, rep.JSON())
+			require.NoError(t, rep.Validate(undoc.SharedVocab()), "%s: %s", kind, rep.JSON())
+			if kind == undoc.Unparsed {
+				assert.Contains(t, rep.Reason(), "list[].gender was a value, which the SDK could not read;")
+			}
+		}
+		assert.Len(t, outputs, 1, kind.String())
+	}
+	for _, value := range []string{`null`, `"x"`, `{"a":[{}]}`} {
+		shape, ok, cut := r.Shape(listType, []byte(`{"list":[{"gender":`+value+`},{"gender":5}]}`))
+		assert.True(t, ok)
+		assert.False(t, cut)
+		assert.Equal(t, `{"list":[{"gender":"string"}]}`, shape)
+	}
 }
