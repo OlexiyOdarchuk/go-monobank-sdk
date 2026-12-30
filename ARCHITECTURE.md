@@ -26,7 +26,7 @@ webhook                personal webhooks                                     ban
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
 undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
-internal/banktext      escapes and cuts the bank's text for the errors      -
+internal/banktext      escapes and cuts bank text; relay names use its set  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
@@ -70,7 +70,7 @@ wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application
 front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
 or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
 Those two take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>` to its
+`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to its
 targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
 for a request built without a path to the header.
 
@@ -97,7 +97,7 @@ decode. A `business` answer without the `id` of what the call made, or without t
 the payment or salary registry it asks about, is the same error, and an `installment` answer
 without the field the call is made for is `ErrIncompleteResponse`: the specs mark no field of
 these answers as required, but an empty id, an empty state or a `false` nobody sent would
-look like a result. The details of an installment order are refused only when they have no
+look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 
 ## Retries and rate limits
@@ -286,8 +286,9 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
   order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
   letter calls, which then refuse an invoice number of whitespace only
-  (`ErrInvalidInvoice`; an empty one is not set and is left out); that the id is a UUID is
-  left to the bank. The other fields without a stated limit
+  (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
+  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
@@ -320,8 +321,8 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. `TestCertificateStatus` refuses a
-  blank CSR like an empty one (`openbanking.ErrEmptyID`). The checks run in the order of the
+  of a consent without an IBAN, a consent without accounts. An id in a path and the CSR of
+  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the
   body's fields, then the redirect address and the PSU. A PSU id without its type goes out
   with `IBAN`, the only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
@@ -337,10 +338,13 @@ wait between their own requests, because the bank allows one statement call a mi
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
-  struct with `LogValue` has `Format` and that none inherits one by embedding. slog does
+  type with `LogValue` has `Format`, that no struct inherits one by embedding, and that a
+  named list of a masked type has both: its `Format` (`redact.FormatList`) prints
+  `[a b]`, because fmt does not reach the elements of a list behind a nested pointer for
+  `%s` and `%q`. slog does
   not consult the `LogValue` of a nested field, so a type that holds such data masks
   itself as a whole; for the API packages with nested types (`acquiring`, `installment`,
-  `openbanking`, `corporate`, `business`) the same test checks that a struct with a field
+  `openbanking`, `corporate`, `business`, `bank`) the same test checks that a struct with a field
   of a masked type has `LogValue` too. JSON is the wire format and is not masked, except for the types
   that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
   unexported fields, and for a verb that does not fit it dereferences a pointer to a
@@ -685,11 +689,19 @@ and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by th
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
-string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`); DEL and the C1
-controls (U+0080 to U+009F) are written as `\u007f`, `\u0080` ... `\u009f` too, so the text is
-unambiguous and on one line. A path with a malformed percent escape gets no protocol answer:
-`net/http` refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset
-over HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
+string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). The
+characters that `internal/banktext.IsHidden` names, which are also the ones the text of a
+bank error escapes (controls including DEL and the C1 controls, U+2028 and U+2029, the
+Default_Ignorable_Code_Point characters such as zero-width characters, bidirectional
+controls, variation selectors and tag characters, and U+FFF9 to U+FFFB), are written as JSON
+escapes too: `\uXXXX`, lowercase hex, four digits, and a character above U+FFFF as a
+lowercase surrogate pair (U+E0001 is `\udb40\udc01`), so the text stays valid JSON,
+unambiguous and on one line. `quoteName` and the bank-error text call the same function, so
+the two cannot drift. The set and the form are agreed with monobank-rs (monobank-rs#362,
+#368). The bank-error text keeps its own form (`\u{200b}`, which is not JSON); only the set
+is shared. A path with a malformed percent escape gets no protocol answer: `net/http`
+refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset over
+HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
 starts no goroutines; one timer callback is described under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
