@@ -321,6 +321,9 @@ type Report struct {
 	// allow it, with the depths of the shapes in it.
 	payload             []byte
 	respDepth, reqDepth int
+
+	// sending is what the warn says about sending; [Publish] sets it.
+	sending sending
 }
 
 // Unparsed is the report of a body that does not decode into

@@ -103,9 +103,10 @@ var writesRepeatable = map[string]string{
 
 // writesElsewhere are the packages whose writes are not in the lists.
 var writesElsewhere = map[string]string{
-	"examples":      "programs, not the SDK",
-	"monobanktest":  "requests to the caller's own handler",
-	"webhook/relay": "deliveries to the caller's own targets",
+	"examples":       "programs, not the SDK",
+	"internal/undoc": "a report for the maintainer's server, sent once by a client of its own",
+	"monobanktest":   "requests to the caller's own handler",
+	"webhook/relay":  "deliveries to the caller's own targets",
 }
 
 // TestEveryWriteIsSentOnceOrRepeatable fails for an exported method that

@@ -12,8 +12,8 @@ import (
 // Settings is the process-wide configuration that the public package
 // undocumented stores. It is replaced whole, never changed in place.
 type Settings struct {
-	// Autoreport and OnReport are kept for the sender, which reads them
-	// when it decides to start a send.
+	// Autoreport is the consent to send reports, and OnReport the callback
+	// that gets them; [Publish] reads both.
 	Autoreport bool
 	OnReport   func(*Report)
 	// Logger is used where the caller gives none. Nil: slog.Default(),
@@ -26,7 +26,7 @@ type Settings struct {
 // say more about the process than about the API.
 const maxSeen = 1024
 
-// hourlyCap is how many sends may start in one window of an hour.
+// hourlyCap is how many deliveries may start in one window of an hour.
 const hourlyCap = 20
 
 var (
@@ -35,6 +35,8 @@ var (
 	// in report code, or when a set is full. It is atomic so that the hot
 	// path reads it without taking mu.
 	stopped atomic.Bool
+	// started is set once a delivery has started, for the tests.
+	started atomic.Bool
 
 	// mu guards st. It is held only for lookups and inserts, never around
 	// a log call, a user callback or I/O.
@@ -46,19 +48,20 @@ type state struct {
 	// warned are the keys of the warns already given: the signature and
 	// the value the warn shows.
 	warned map[string]struct{}
-	// sent are the signatures whose send was started.
-	sent   map[string]struct{}
-	window window
+	// sent are the signatures whose send was started, and called those
+	// OnReport was called with.
+	sent, called map[string]struct{}
+	window       window
 }
 
-// window counts the sends started since start. A window lasts an hour
-// from its first send; the next send after that opens a new one.
+// window counts the deliveries started since start. A window lasts an hour
+// from the first; the next one after that opens a new window.
 type window struct {
 	start time.Time
 	count int
 }
 
-// take reports whether one more send fits the window at now, and counts
+// take reports whether one more fits the window at now, and counts
 // it if so. A clock that went back opens a new window too.
 func (w *window) take(now time.Time, limit int) bool {
 	if w.count == 0 || now.Sub(w.start) >= time.Hour || now.Before(w.start) {
@@ -129,23 +132,24 @@ func Guard(l *slog.Logger, f func()) {
 		if stopped.Swap(true) {
 			return
 		}
-		logQuietly(Logger(l), slog.String("stopped", "internal error in the report code"),
+		logQuietly(Logger(l), slog.LevelWarn, WarnMessage, slog.String("stopped", "internal error in the report code"),
 			slog.String("panic", fmt.Sprintf("%T", v)))
 	}()
 	f()
 }
 
-// logQuietly logs a Warn and drops a panic from the logger: the SDK call
-// that got here must return as if nothing happened.
-func logQuietly(l *slog.Logger, attrs ...slog.Attr) {
+// logQuietly logs and drops a panic from the logger: the SDK call that got
+// here must return as if nothing happened, and a delivery must not end the
+// program.
+func logQuietly(l *slog.Logger, level slog.Level, msg string, attrs ...slog.Attr) {
 	defer func() { _ = recover() }()
-	l.LogAttrs(context.Background(), slog.LevelWarn, WarnMessage, attrs...)
+	l.LogAttrs(context.Background(), level, msg, attrs...)
 }
 
 // Notice gives the warn for rep once per process: once per signature and
 // shown value, so that two unknown values of the same class and length,
 // which share a signature, are each named once. The warn goes to
-// Logger(l), outside mu. Call it inside [Guard].
+// Logger(l), outside mu. [Publish] calls it.
 func Notice(l *slog.Logger, rep *Report) {
 	if rep == nil || stopped.Load() {
 		return
@@ -168,35 +172,48 @@ func Notice(l *slog.Logger, rep *Report) {
 
 		return
 	}
-	if st.warned == nil {
-		st.warned = map[string]struct{}{}
-	}
-	st.warned[key] = struct{}{}
+	put(&st.warned, key)
 	mu.Unlock()
 
 	attrs := append(rep.LogAttrs(), slog.String("text", rep.Warn()))
 	Logger(l).LogAttrs(context.Background(), slog.LevelWarn, WarnMessage, attrs...)
 }
 
-// startSend reports whether a send of the report with signature sig may
-// start at now: not sent before in this process, the sent set not full,
-// and the hourly cap not reached. If so, it is marked sent and counted.
-// The sender (a later step) calls it; nothing does yet.
-func startSend(sig string, now time.Time) bool {
+// begin decides at now which deliveries of the report with signature sig
+// start: call to OnReport, send to the report server. Each happens once
+// per process, and together they take one place of the hourly window. What
+// it allows is marked as done; what the window refuses is not.
+func begin(sig string, now time.Time, call, send bool) (doCall, doSend bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	if _, ok := st.sent[sig]; ok || len(st.sent) >= maxSeen {
-		return false
+	doCall = call && !has(st.called, sig)
+	doSend = send && !has(st.sent, sig)
+	if !doCall && !doSend || !st.window.take(now, hourlyCap) {
+		return false, false
 	}
-	if !st.window.take(now, hourlyCap) {
-		return false
+	if doCall {
+		put(&st.called, sig)
 	}
-	if st.sent == nil {
-		st.sent = map[string]struct{}{}
+	if doSend {
+		put(&st.sent, sig)
 	}
-	st.sent[sig] = struct{}{}
 
-	return true
+	return doCall, doSend
+}
+
+// has reports whether set has key, or can take no more: a full set counts
+// as having seen everything.
+func has(set map[string]struct{}, key string) bool {
+	_, ok := set[key]
+
+	return ok || len(set) >= maxSeen
+}
+
+func put(set *map[string]struct{}, key string) {
+	if *set == nil {
+		*set = map[string]struct{}{}
+	}
+	(*set)[key] = struct{}{}
 }
 
 // ResetForTests forgets the settings and every set, and starts
@@ -207,4 +224,5 @@ func ResetForTests() {
 	mu.Unlock()
 	settings.Store(nil)
 	stopped.Store(false)
+	started.Store(false)
 }

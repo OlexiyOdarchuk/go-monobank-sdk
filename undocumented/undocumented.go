@@ -5,13 +5,17 @@
 //
 // For each such behaviour the SDK logs one warn per process, at level
 // Warn, with a link to a prefilled issue. The link and the warn are
-// built in the process and nothing is sent. A report holds names and
-// JSON types only, never a value from a request or a response; the one
-// exception is an unknown enum value that is a plain short word, which
-// the local link and warn show.
+// built in the process. A report holds names and JSON types only, never a
+// value from a request or a response; the one exception is an unknown enum
+// value that is a plain short word, which the local link and warn show, and
+// which is never sent. An unknown gender or kind of identity document is not
+// shown either.
+//
+// Nothing is sent unless the application asks for it with
+// [Config].Autoreport.
 //
 // No client or handler produces reports yet: this version has the
-// configuration and the [Report] type.
+// configuration, the [Report] type and the sender.
 package undocumented
 
 import (
@@ -41,19 +45,35 @@ func Configure(c Config) {
 
 // Config is the process-wide configuration that [Configure] sets.
 type Config struct {
-	// Autoreport, when set, is consent to send each report (names and
-	// JSON types only, no values) in the background. It is accepted
-	// now, but sending arrives later: for now the SDK only logs the
-	// warn. Off by default.
+	// Autoreport is the application's consent to send each report (names
+	// and JSON types only, no values; [Report.JSON] is the exact payload) to
+	// https://monobank.ishawyha.dev/report/v1, the server of the SDK's
+	// maintainer, not of the bank. It opens or updates a public issue. Off
+	// by default.
 	//
-	// Reports go to the SDK's maintainers, not to the bank. The sender,
-	// when it exists, identifies itself with the SDK's own User-Agent
-	// ([monobank.UserAgent]) and never with the application's part set on
-	// a client.
+	// A report is sent once per process, in the background, at most two at a
+	// time and 20 an hour, each within 5 seconds. A report over a limit is
+	// dropped, and may go when the SDK sees the behaviour again. The call
+	// that saw it does not wait and is not changed. A failed send is not
+	// repeated and is logged at level Debug only. The request goes through
+	// an HTTP client of its own, with the proxy of the environment, and
+	// identifies itself by the SDK's name and version. Like any request, it
+	// shows the server the program's IP address.
+	//
+	// Not sent, and the warn then says why: a report from a test binary,
+	// from a program that go run started or that is built for a debugger or
+	// with a sanitizer, with an SDK version that is not a release (a
+	// commit, a pre-release or a replaced module), of a client whose base
+	// URL or HTTP client was changed, or with a part the server does not
+	// know, such as an endpoint that is not in its list.
 	Autoreport bool
-	// OnReport, when set, is to receive every report, for applications
-	// that collect reports themselves. It is accepted now, but it is
-	// not called yet: it arrives with sending.
+	// OnReport, when set, gets every report, for applications that collect
+	// reports themselves, with or without Autoreport and also when the
+	// report is not sent. It is called once per report and process, in a
+	// background goroutine and under the same limits: while it runs it holds
+	// one of the two places, and reports are dropped while both are busy, so
+	// keep it quick. If it panics, the SDK logs the panic's type at Warn and
+	// goes on.
 	OnReport func(Report)
 	// Logger receives the warn and any message about the reports where
 	// the code that noticed the behaviour has no logger of its own.
@@ -145,7 +165,8 @@ func (r Report) IssueURL() string {
 	return rep.IssueURL()
 }
 
-// Message is the text of the warn the SDK logs for the report.
+// Message is the text of the warn the SDK logs for the report, which also
+// says whether Autoreport sends it.
 func (r Report) Message() string {
 	rep := r.report()
 	if rep == nil {
@@ -155,8 +176,8 @@ func (r Report) Message() string {
 	return rep.Warn()
 }
 
-// JSON is the report's payload, as sending would send it: names and JSON
-// types only. Each call returns a new copy.
+// JSON is the report's payload, exactly as Autoreport sends it: names and
+// JSON types only. Each call returns a new copy.
 func (r Report) JSON() []byte {
 	rep := r.report()
 	if rep == nil {

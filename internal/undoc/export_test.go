@@ -1,6 +1,11 @@
 package undoc
 
-import "reflect"
+import (
+	"log/slog"
+	"reflect"
+	"runtime/debug"
+	"time"
+)
 
 // Test hooks: the endpoint table and the walks that make hits come
 // later, so tests build these parts directly.
@@ -97,3 +102,57 @@ func EndpointList() []string {
 // SharedWhere and SharedFields are the lists of the report server.
 func SharedWhere() []string  { return sharedWhere }
 func SharedFields() []string { return sharedFields }
+
+// Program is what kind of build the process is.
+type Program struct{ Test, GoRun, Debug bool }
+
+// Process is a process that reports are published from.
+type Process struct {
+	Program Program
+	URL     string
+	Now     time.Time
+	Timeout time.Duration
+}
+
+func (p Program) program() program { return program{test: p.Test, goRun: p.GoRun, debug: p.Debug} }
+
+// Publish is [Publish] from the process p.
+func (p Process) Publish(l *slog.Logger, rep *Report, via Options) {
+	publish(process{program: p.Program.program(), url: p.URL, now: p.Now, timeout: p.Timeout}, l, rep, via)
+}
+
+// ProgramOf and ThisProgram tell what kind of build a process is.
+func ProgramOf(info *debug.BuildInfo, exe string, testFlags bool) Program {
+	p := programOf(info, exe, testFlags)
+
+	return Program{p.test, p.goRun, p.debug}
+}
+
+func ThisProgram() Program {
+	p := thisProgram()
+
+	return Program{p.test, p.goRun, p.debug}
+}
+
+// Held says why rep is not sent.
+func Held(rep *Report, via Options, p Program) string { return held(rep, via, p.program()) }
+
+const SendTimeout = sendTimeout
+
+var FailureClass = failureClass
+
+// Busy is how many deliveries run, Started whether one ever did, and
+// WaitIdle waits until none does.
+func Busy() int     { return len(slots) }
+func Started() bool { return started.Load() }
+func WaitIdle() {
+	for range cap(slots) {
+		slots <- struct{}{}
+	}
+	for range cap(slots) {
+		<-slots
+	}
+}
+
+// CurrentReportURL is where [Publish] would send in these tests.
+func CurrentReportURL() string { return reportURL }

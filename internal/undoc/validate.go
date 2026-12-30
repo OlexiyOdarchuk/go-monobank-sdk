@@ -223,14 +223,14 @@ func boolean(raw json.RawMessage) error {
 }
 
 // semver is a plain release version without a leading "v": no
-// pre-release tag, no build metadata, so no pseudo-version either. A
-// build of anything else only warns.
+// pre-release tag, no build metadata, so no pseudo-version either, and
+// not 0.0.0, which no release has. A build of anything else only warns.
 var semver = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$`)
 
 func validSDK(s string) bool {
 	v, ok := strings.CutPrefix(s, sdkName+" ")
 
-	return ok && len(v) <= 64 && semver.MatchString(v)
+	return ok && len(v) <= 64 && v != "0.0.0" && semver.MatchString(v)
 }
 
 func validPlatform(raw json.RawMessage) error {

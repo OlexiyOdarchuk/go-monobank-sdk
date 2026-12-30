@@ -1,0 +1,261 @@
+package undoc
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ReportURL is where reports go with Autoreport: the Worker of monobank-rs
+// that opens or updates an issue.
+const ReportURL = "https://monobank.ishawyha.dev/report/v1"
+
+// reportURL is ReportURL but in this package's own tests, which replace it
+// so that no mistake in them can reach the server.
+var reportURL = ReportURL
+
+const (
+	// sendTimeout bounds one send, from the dial to the end of the answer.
+	sendTimeout = 5 * time.Second
+	// maxAnswer is how much of the server's answer is read. Nothing in it is
+	// used.
+	maxAnswer = 1 << 10
+)
+
+// SendMessage is the message of the Debug record of a failed send.
+const SendMessage = "monobank: a report of undocumented API behaviour was not sent"
+
+// slots are the goroutines that deliver reports: two at a time.
+var slots = make(chan struct{}, 2)
+
+// program is what kind of build is running, as far as sending depends on
+// it.
+type program struct {
+	// test is a test binary, goRun one that go run started, and debug one
+	// built for a debugger or with the race, memory or address sanitizer.
+	test, goRun, debug bool
+}
+
+var thisProgram = sync.OnceValue(func() program {
+	info, _ := debug.ReadBuildInfo()
+	exe, _ := os.Executable()
+
+	return programOf(info, exe, flag.Lookup("test.v") != nil)
+})
+
+var (
+	// go run builds into $GOTMPDIR/go-build<number>/b001/exe/, or, since Go
+	// 1.24, may take the program from the build cache, where its directory
+	// is named after a hash.
+	goRunPath = regexp.MustCompile(`[/\\]go-build\d+[/\\].*[/\\]exe[/\\][^/\\]+$|[/\\][0-9a-f]{64}-d[/\\][^/\\]+$`)
+	// noOptimisation is -N in -gcflags, as debuggers build.
+	noOptimisation = regexp.MustCompile(`(^|[\s=])-N($|\s)`)
+)
+
+func programOf(info *debug.BuildInfo, exe string, testFlags bool) program {
+	p := program{
+		test:  testFlags || strings.HasSuffix(strings.TrimSuffix(exe, ".exe"), ".test"),
+		goRun: goRunPath.MatchString(exe),
+	}
+	if info == nil {
+		return p
+	}
+	p.test = p.test || strings.HasSuffix(info.Path, ".test")
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "-gcflags":
+			p.debug = p.debug || noOptimisation.MatchString(s.Value)
+		case "-race", "-msan", "-asan":
+			p.debug = p.debug || s.Value == "true"
+		}
+	}
+
+	return p
+}
+
+// held says why rep is not sent though Autoreport is on, or "" when it may
+// be. These are all the conditions; the slots and the limits of [begin]
+// come on top. The texts are for the warn and hold nothing of the report.
+func held(rep *Report, via Options, p program) string {
+	opts := rep.options | via
+	switch {
+	case p.test:
+		return "the program is a test binary"
+	case p.goRun:
+		return "the program was started by go run"
+	case p.debug:
+		return "the program is a debug build"
+	case !validSDK(rep.env.sdk()):
+		return "the SDK's version is not a release"
+	case opts&(OptBaseURL|OptInsecureBaseURL) != 0:
+		return "the client's base URL is changed"
+	case opts&OptHTTPClient != 0:
+		return "the client's HTTP client is changed"
+	case rep.Validate(SharedVocab()) != nil:
+		return "a part of it is outside the shared vocabulary"
+	default:
+		return ""
+	}
+}
+
+// sending is what the warn says about sending.
+type sending struct {
+	// on is Autoreport, and held the reason the report is not sent.
+	on   bool
+	held string
+}
+
+// process is what [Publish] takes from the running process; tests give
+// another.
+type process struct {
+	program program
+	url     string
+	now     time.Time
+	timeout time.Duration
+}
+
+// Publish gives rep to everyone who should have it: the warn, once per
+// process (see [Notice]), then, as the [Settings] say, OnReport and the
+// report server. Call it inside [Guard], on the goroutine of the SDK call,
+// with every report: it leaves out the repeats itself.
+//
+// l is the logger of the client, or nil. via are the options of a client
+// that rep does not name: of the one a webhook receiver fetches keys with.
+// It is zero for a client's call, whose options are in rep, and for a
+// receiver without a client. A changed base URL or HTTP client in either
+// keeps the report from being sent; [held] has the other conditions.
+//
+// It never waits. OnReport and the send run in a goroutine of their own, at
+// most two at a time, and at most 20 start in an hour. A report over a
+// limit is dropped, and may go when it is seen again. With Autoreport and
+// OnReport both off there is no goroutine.
+func Publish(l *slog.Logger, rep *Report, via Options) {
+	publish(process{program: thisProgram(), url: reportURL, now: time.Now(), timeout: sendTimeout}, l, rep, via)
+}
+
+func publish(p process, l *slog.Logger, rep *Report, via Options) {
+	if rep == nil || stopped.Load() {
+		return
+	}
+	s := Current()
+	// A copy: the warn's text depends on the settings of this moment.
+	out := *rep
+	out.sending.on = s.Autoreport
+	if s.Autoreport {
+		out.sending.held = held(rep, via, p.program)
+	}
+	Notice(l, &out)
+	if stopped.Load() || capture(&out) {
+		return
+	}
+	call, send := s.OnReport != nil, s.Autoreport && out.sending.held == ""
+	if !call && !send {
+		return
+	}
+	select {
+	case slots <- struct{}{}:
+	default:
+		return
+	}
+	if call, send = begin(rep.Signature(), p.now, call, send); !call && !send {
+		<-slots
+
+		return
+	}
+	started.Store(true)
+	go deliver(p, Logger(l), &out, s.OnReport, call, send)
+}
+
+// deliver runs in a goroutine of its own and frees its slot however it
+// ends. The send goes first: it is bounded in time, and OnReport is not.
+func deliver(p process, l *slog.Logger, rep *Report, onReport func(*Report), call, send bool) {
+	defer func() { <-slots }()
+	if send {
+		if failure := post(p, rep); failure != nil {
+			logQuietly(l, slog.LevelDebug, SendMessage, failure...)
+		}
+	}
+	if !call {
+		return
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			logQuietly(l, slog.LevelWarn, "monobank: OnReport panicked", slog.String("panic", fmt.Sprintf("%T", v)))
+		}
+	}()
+	onReport(rep)
+}
+
+// reportClient sends the reports. Nothing of the application is in it: not
+// http.DefaultTransport, which the application may have changed, no hooks
+// and no cookies. The proxy of the environment is used, as by the SDK's
+// clients. A redirect is not followed and no connection is kept.
+var reportClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:                  http.ProxyFromEnvironment,
+		DisableKeepAlives:      true,
+		DisableCompression:     true,
+		MaxResponseHeaderBytes: 64 << 10,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// post sends the payload and says how it failed, if it did: the class of
+// the error or the status. An error's text may name a proxy, so it is
+// left out.
+func post(p process, rep *Report) []slog.Attr {
+	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(rep.payload))
+	if err != nil {
+		return []slog.Attr{slog.String("failure", failureClass(err))}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	// Only what the payload says too: the clients' User-Agent has the Go
+	// version, and may have the application's name.
+	req.Header.Set("User-Agent", sdkName+"/"+strings.TrimPrefix(rep.env.version, "v"))
+	resp, err := reportClient.Do(req)
+	if err != nil {
+		return []slog.Attr{slog.String("failure", failureClass(err))}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.CopyN(io.Discard, resp.Body, maxAnswer)
+	if resp.StatusCode/100 != 2 {
+		return []slog.Attr{slog.String("failure", "status"), slog.Int("status", resp.StatusCode)}
+	}
+
+	return nil
+}
+
+func failureClass(err error) string {
+	var (
+		dns     *net.DNSError
+		cert    *tls.CertificateVerificationError
+		record  tls.RecordHeaderError
+		alert   tls.AlertError
+		timeout net.Error
+	)
+	switch {
+	case errors.As(err, &dns):
+		return "dns"
+	case errors.As(err, &cert), errors.As(err, &record), errors.As(err, &alert):
+		return "tls"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "timeout"
+	default:
+		return "connection"
+	}
+}
