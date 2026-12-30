@@ -51,7 +51,8 @@ The default delay cap of 30 seconds
 can be shorter than a personal quota window. Budget for both waits and requests.
 POST and PATCH normally require an Idempotency-Key for retries. Some calls are
 explicitly sent only once, even with `monobank.WithUnsafeRetries`: the calls that move
-money or create something that can be paid, and a few more whose godoc says so. The three
+money or create something that can be paid, Open Banking consents, and a few more whose
+godoc says so. The three
 business calls with an Idempotency-Key are retried.
 
 A timeout or an undecodable success response can leave a write's outcome unknown.

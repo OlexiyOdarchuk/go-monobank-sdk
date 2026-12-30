@@ -19,6 +19,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -119,6 +120,9 @@ type HTTPDoer interface {
 // ErrorDescription, so [APIError.Error] shows such a body itself, with
 // the code and the text; the acquiring package parses it into its own
 // APIError. The original bytes remain in [APIError.Body].
+//
+// Package openbanking fills ErrorCode and ErrorDescription from the first
+// message of the body, and its errors show these two only, as "code: text".
 type APIError struct {
 	Method string
 	// URL is the request URL as sent, with the values in its path and
@@ -141,7 +145,8 @@ type APIError struct {
 	//
 	// A code longer than 512 characters (not bytes) is cut to its first
 	// 512, as in monobank-rs; its form is not checked, so it may hold
-	// control characters. Error() does not use this field.
+	// control characters. Error() does not use this field, except in
+	// package openbanking.
 	//
 	// Differences from monobank-rs: the names of the fields match in any
 	// letter case (ERRCODE too), as encoding/json does, where monobank-rs
@@ -161,6 +166,10 @@ type APIError struct {
 	// at once, and the caller decides whether to come back after
 	// RetryAfter.
 	RetryAfter time.Duration
+
+	// messageOnly makes Error() show the code and the description and
+	// never the body: see package errmessage.
+	messageOnly bool
 }
 
 // maxErrorBodySize bounds the body read for an [APIError]. monobank's
@@ -173,10 +182,20 @@ const maxErrorBodySize = 64 << 10
 const maxErrorCodeCharacters = banktext.MaxCodeCharacters
 
 func (e *APIError) Error() string {
-	// ErrorCode is left out. If it is ever added, it has to be escaped
-	// here like the rest.
 	detail := banktext.Line(e.ErrorDescription)
-	if detail == "" {
+	switch {
+	case e.messageOnly:
+		code := banktext.Line(e.ErrorCode)
+		switch {
+		case code == "" && detail == "":
+			detail = "no readable message"
+		case detail == "":
+			detail = code
+		case code != "":
+			detail = code + ": " + detail
+		}
+	case detail == "":
+		// ErrorCode is left out here.
 		detail = banktext.Escape(truncate(e.Body, 256))
 	}
 	return fmt.Sprintf("%s %s: HTTP %d (expected %v): %s",
@@ -804,6 +823,14 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 			ErrorDescription:    parsed.ErrorDescription,
 			ErrorCode:           parsed.ErrorCode,
 			Body:                body,
+		}
+		// The caller's context: a request hook may replace the request's.
+		if read := errmessage.From(p.ctx); read != nil {
+			apiErr.messageOnly = true
+			if code, text := read(body); code != "" || text != "" {
+				apiErr.ErrorCode = banktext.First(code, maxErrorCodeCharacters)
+				apiErr.ErrorDescription = text
+			}
 		}
 		if retryAfter > 0 {
 			apiErr.RetryAfter = retryAfter

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
@@ -106,6 +107,9 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 // a repeat could register a second payment. After a timeout or a 5xx the
 // payment may be registered.
 //
+// After a 201 whose answer cannot be used the error is an [AcceptedError],
+// and the result has what could be read. Do not repeat the call then.
+//
 // product selects the rail: [CreditTransfers] or
 // [InstantCreditTransfers]. opts.PSU.IPAddress is mandatory.
 //
@@ -169,12 +173,7 @@ func (c *Client) CreatePayment(
 	opts.PSU.apply(req.Header)
 	setIfNotEmpty(req.Header, HeaderTPPRedirectURI, opts.TPPRedirectURI)
 
-	var out CreatePaymentResponse
-	if err := c.c.Do(req, &out, http.StatusCreated); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return create[CreatePaymentResponse](c, req, "CreatePayment", "paymentId", "transactionStatus")
 }
 
 // Payment reads back a payment: its status, amount and both parties.
@@ -189,12 +188,7 @@ func (c *Client) Payment(ctx context.Context, product PaymentProduct, paymentID 
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out Payment
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return read[Payment](c, req, "transactionStatus", "paymentId")
 }
 
 // PaymentStatus reads only the transaction status. Use it for
@@ -214,12 +208,7 @@ func (c *Client) PaymentStatus(
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out PaymentStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return read[PaymentStatusResponse](c, req, "transactionStatus")
 }
 
 // CancelPayment cancels a payment; [StatusCancelled] is the state
@@ -234,8 +223,9 @@ func (c *Client) PaymentStatus(
 // CancelPayment reads [Client.PaymentStatus]: [StatusCancelled] is
 // success, any other status returns the bank's 4xx, and a failed read
 // returns an error wrapping [ErrOutcomeUnknown], the 4xx
-// [monobank.APIError] and the read's error. A 4xx on the first
-// attempt is returned as it is. After any other error, a timeout or a
+// [monobank.APIError] and the read's error. An id set with
+// [ContextWithRequestID] goes with the DELETE; the read has its own. A 4xx on
+// the first attempt is returned as it is. After any other error, a timeout or a
 // 5xx included, the payment may or may not have been cancelled: read
 // its status before acting.
 func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paymentID string) error {
@@ -252,7 +242,7 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 	if !repeated || !isClientError(err) {
 		return err
 	}
-	st, stErr := c.PaymentStatus(ctx, product, paymentID)
+	st, stErr := c.PaymentStatus(ownRequestID(ctx), product, paymentID)
 	if stErr != nil {
 		return fmt.Errorf("%w: %w; status read: %w", ErrOutcomeUnknown, err, stErr)
 	}
@@ -268,6 +258,9 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 // The request is sent once, also with [monobank.WithUnsafeRetries]:
 // a repeat could start a second process. After a timeout or a 5xx
 // [Client.PaymentAuthorisations] lists the processes that were started.
+//
+// After a 201 whose answer cannot be used the error is an [AcceptedError],
+// and the result has what could be read. Do not repeat the call then.
 //
 // Under [SCARedirect] the response carries Links.SCARedirect — send
 // the PSU there. Under [SCADecoupled] it does not: the PSU confirms
@@ -293,12 +286,7 @@ func (c *Client) StartPaymentAuthorisation(
 	}
 	setIfNotEmpty(req.Header, HeaderTPPSCAApproachPreference, string(opts.SCAApproachPreference))
 
-	var out StartAuthorisationResponse
-	if err := c.c.Do(req, &out, http.StatusCreated); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return create[StartAuthorisationResponse](c, req, "StartPaymentAuthorisation", "authorisationId", "scaStatus")
 }
 
 // PaymentAuthorisations lists the ids of the authorisation processes
@@ -316,9 +304,13 @@ func (c *Client) PaymentAuthorisations(
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out PaymentAuthorisationsResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	out, err := read[PaymentAuthorisationsResponse](c, req, "authorisationIds")
+	if err != nil {
 		return nil, err
+	}
+
+	if slices.ContainsFunc(out.AuthorisationIDs, isBlank) {
+		return nil, noFieldError("authorisationIds")
 	}
 
 	return out.AuthorisationIDs, nil
@@ -345,10 +337,5 @@ func (c *Client) PaymentAuthorisationStatus(
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out AuthorisationStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return read[AuthorisationStatusResponse](c, req, "scaStatus")
 }

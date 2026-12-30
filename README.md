@@ -875,7 +875,7 @@ if err != nil { return err }
   POST/PATCH (наприклад, адрес вебхуків чи контактів), крім тих, чий godoc каже,
   що запит надсилається один раз. Виклики, що рухають гроші
   або створюють те, що можна оплатити (рахунки, повернення, платежі, підписки),
-  надсилаються один раз і з нею. Виняток —
+  і згоди Open Banking надсилаються один раз і з нею. Виняток —
   `business.SearchSalaryRegistryRecipients`: він лише читає й повторюється
   без `WithUnsafeRetries`.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
@@ -1115,6 +1115,11 @@ if errors.As(err, &apiErr) {
 }
 ```
 
+Open Banking повертає список повідомлень. Код і текст першого стоять у `ErrorCode` і
+`ErrorDescription` та в тексті помилки, усі дає `openbanking.Messages(err)`. Якщо банк
+прийняв запит на створення (201), а відповідь неповна, помилка — `*openbanking.AcceptedError`:
+не повторюйте виклик, прочитане лежить у результаті, який метод повертає разом із нею.
+
 `installment` має власний формат і власний `installment.APIError` з полями
 `Message`, `TraceID`. Підпис callback порівнюється або з
 `installment.ErrCallbackBadLength` (для wrong-length header), або з
@@ -1131,7 +1136,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrUnreadablePageLink}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 

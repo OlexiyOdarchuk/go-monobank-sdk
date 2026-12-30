@@ -117,7 +117,7 @@ func (c *Client) RequestTestCertificate(
 	}
 
 	var out CertificateRequestResponse
-	if err := c.c.Do(req, &out, http.StatusCreated); err != nil {
+	if err := c.do(req, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
 
@@ -150,13 +150,13 @@ func (c *Client) TestCertificateStatus(ctx context.Context, csrPEM string) (*Cer
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	var out CertificateStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	out, err := read[CertificateStatusResponse](c, req, "status")
+	if err != nil {
 		return nil, err
 	}
 	out.Certificate = certificatePEM(out.Certificate)
 
-	return &out, nil
+	return out, nil
 }
 
 // certificatePEM decodes s if it is the base64 of PEM and returns it

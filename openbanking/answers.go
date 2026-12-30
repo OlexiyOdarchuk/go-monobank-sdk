@@ -1,0 +1,187 @@
+package openbanking
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+)
+
+// ErrUnreadablePageLink is wrapped in the error of [Client.Transactions] for
+// a page whose _links.next is there but gives no pageId. The spec sends that
+// link only when there is a next page, so the statement goes on and the SDK
+// cannot follow it.
+var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable pageId, the statement goes on")
+
+// AcceptedError is returned by [Client.CreateConsent],
+// [Client.StartConsentAuthorisation], [Client.CreatePayment] and
+// [Client.StartPaymentAuthorisation] when the bank answered 201 and the
+// answer cannot be used: a field the spec requires is missing, or the body
+// is not the JSON of the spec or broke off. What the call creates may exist,
+// so do not repeat the call.
+//
+// The method also returns its result, with the fields that could be read:
+// the id is often there. The text of the error does not repeat the body.
+type AcceptedError struct {
+	// Call is the name of the method, for example "CreateConsent".
+	Call string
+	// Body is the answer as far as it was received.
+	Body []byte
+	// Err says what is wrong with the answer. For a missing field and an
+	// empty body it wraps [monobank.ErrEmptyResponse].
+	Err error
+}
+
+// Error implements error.
+func (e *AcceptedError) Error() string {
+	return fmt.Sprintf("openbanking: %s: the bank accepted the request, do not repeat it: %v", e.Call, e.Err)
+}
+
+// Unwrap returns Err.
+func (e *AcceptedError) Unwrap() error { return e.Err }
+
+// LogValue implements [slog.LogValuer] with the text of the error, which
+// leaves the body out.
+func (e AcceptedError) LogValue() slog.Value { return slog.StringValue(e.Error()) }
+
+// Format prints, for every verb, the text [AcceptedError.LogValue] gives slog.
+func (e AcceptedError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
+
+// noFieldError reports a field the spec requires that a successful answer
+// does not have, or has as null or blank. It wraps
+// [monobank.ErrEmptyResponse] with a message of its own, because the answer
+// may have a body.
+type noFieldError string
+
+func (field noFieldError) Error() string { return "openbanking: the response has no " + string(field) }
+
+func (noFieldError) Unwrap() error { return monobank.ErrEmptyResponse }
+
+// answer receives the body of an answer with the expected status. received
+// is set once there is one, even if reading its body then fails:
+// [monobank.Client.Do] copies only such a body, and [io.Copy] calls ReadFrom
+// before the first read.
+type answer struct {
+	body     bytes.Buffer
+	received bool
+}
+
+func (a *answer) ReadFrom(r io.Reader) (int64, error) {
+	a.received = true
+
+	return a.body.ReadFrom(r)
+}
+
+func (a *answer) Write(p []byte) (int, error) { return a.body.Write(p) }
+
+// do sends req and has the error of another status take its code and text
+// from the bank's first message.
+func (c *Client) do(req *http.Request, v any, expected int) error {
+	*req = *req.WithContext(errmessage.With(req.Context(), firstMessage))
+
+	return c.c.Do(req, v, expected)
+}
+
+// read sends a request for data and returns the answer, which has to have
+// the required fields.
+func read[T any](c *Client, req *http.Request, required ...string) (*T, error) {
+	var (
+		a   answer
+		out T
+	)
+	sendErr := c.do(req, &a, http.StatusOK)
+	if !a.received {
+		return nil, sendErr
+	}
+	if err := a.decode(sendErr, &out, required); err != nil {
+		return nil, err
+	}
+
+	return &out, nil
+}
+
+// create sends a request that creates or starts something. When the bank
+// accepted it and the answer is not usable, the error is an
+// [AcceptedError] and the result has what could be read.
+func create[T any](c *Client, req *http.Request, call string, required ...string) (*T, error) {
+	var (
+		a   answer
+		out T
+	)
+	sendErr := c.do(req, &a, http.StatusCreated)
+	if !a.received {
+		return nil, sendErr
+	}
+	if err := a.decode(sendErr, &out, required); err != nil {
+		return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: err}
+	}
+
+	return &out, nil
+}
+
+// decode reads the JSON of the answer into out and checks the required
+// fields. readErr is the error of reading the body; it does not matter when
+// what came is complete. After an error out has the fields that could be
+// read.
+func (a *answer) decode(readErr error, out any, required []string) error {
+	var value json.RawMessage
+	if err := json.NewDecoder(bytes.NewReader(a.body.Bytes())).Decode(&value); err != nil {
+		switch {
+		case readErr != nil:
+			return readErr
+		case errors.Is(err, io.EOF):
+			err = monobank.ErrEmptyResponse
+		}
+
+		return fmt.Errorf("decode response: %w", err)
+	}
+	if err := json.Unmarshal(value, out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(value, &fields); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	for _, name := range required {
+		if !hasField(fields, name) {
+			return noFieldError(name)
+		}
+	}
+
+	return nil
+}
+
+// hasField reports whether the object has the field with a value that is
+// neither null nor a blank string. Names match in any case, as they do when
+// encoding/json fills a struct.
+func hasField(fields map[string]json.RawMessage, name string) bool {
+	for key, value := range fields {
+		if !strings.EqualFold(key, name) || string(value) == "null" {
+			continue
+		}
+		var s string
+		if json.Unmarshal(value, &s) != nil || !isBlank(s) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// firstMessage is the [errmessage.Reader] of this API: the first of the
+// messages [Messages] returns.
+func firstMessage(body []byte) (code, text string) {
+	if msgs := messagesIn(body); len(msgs) > 0 {
+		return msgs[0].Code, msgs[0].Text
+	}
+
+	return "", ""
+}

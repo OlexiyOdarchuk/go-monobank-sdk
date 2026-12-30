@@ -153,18 +153,6 @@ func TestTransactions_badCardTimeKeepsThePage(t *testing.T) {
 	}
 }
 
-// Only the dates are read this way: a field of another type elsewhere still
-// refuses the page.
-func TestTransactions_otherFieldsStayStrict(t *testing.T) {
-	for _, row := range []string{
-		`{"transactionId":5}`, `{"transactionAmount":"1"}`, `{"cardTransaction":{"tradeName":5}}`,
-		`{"bookingDate":"bad","transactionId":5}`,
-	} {
-		_, err := statementPage(t, BookingBooked, `{"booked":[`+row+`]}`)
-		assert.Error(t, err, row)
-	}
-}
-
 // Decoding into a value that is already filled keeps, as encoding/json does,
 // what the JSON does not name, and replaces what it does.
 func TestTransaction_decodeIntoAFilledValue(t *testing.T) {

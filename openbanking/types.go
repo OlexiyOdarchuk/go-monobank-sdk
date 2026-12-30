@@ -358,6 +358,22 @@ type Amount struct {
 	Value string `json:"amount"`
 }
 
+// UnmarshalJSON implements json.Unmarshaler. The spec makes both fields
+// texts; a number is kept as it was written, and a value of any other type
+// leaves the field empty.
+func (a *Amount) UnmarshalJSON(data []byte) error {
+	r := struct {
+		Currency lenient.Text `json:"currency"`
+		Value    lenient.Text `json:"amount"`
+	}{lenient.Text(a.Currency), lenient.Text(a.Value)}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	*a = Amount{Currency: string(r.Currency), Value: string(r.Value)}
+
+	return nil
+}
+
 // Account identifies an account inside a consent request.
 type Account struct {
 	IBAN     string `json:"iban,omitempty"`
@@ -409,6 +425,23 @@ type AccountReference struct {
 	Product  string `json:"product,omitempty"`
 }
 
+// UnmarshalJSON implements json.Unmarshaler. A number in place of a text is
+// kept as it was written, and a value of any other type leaves the field
+// empty.
+func (a *AccountReference) UnmarshalJSON(data []byte) error {
+	r := struct {
+		IBAN     lenient.Text `json:"iban"`
+		Currency lenient.Text `json:"currency"`
+		Product  lenient.Text `json:"product"`
+	}{lenient.Text(a.IBAN), lenient.Text(a.Currency), lenient.Text(a.Product)}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	*a = AccountReference{IBAN: string(r.IBAN), Currency: string(r.Currency), Product: string(r.Product)}
+
+	return nil
+}
+
 // PaymentAccountReference names the payer or beneficiary account of a
 // payment. Unlike [AccountReference] it carries no product name.
 type PaymentAccountReference struct {
@@ -429,6 +462,20 @@ type Balance struct {
 // Party is a counterparty of a statement entry.
 type Party struct {
 	Name string `json:"name,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler. A number in Name is kept as it
+// was written, and a value of any other type leaves it empty.
+func (p *Party) UnmarshalJSON(data []byte) error {
+	r := struct {
+		Name lenient.Text `json:"name"`
+	}{lenient.Text(p.Name)}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	p.Name = string(r.Name)
+
+	return nil
 }
 
 // Creditor is the beneficiary of a payment. All three fields are
@@ -459,21 +506,22 @@ type CardTransactionDetails struct {
 	MerchantCategoryCode string `json:"merchantCategoryCode,omitempty"`
 }
 
-// UnmarshalJSON implements json.Unmarshaler. TransactionDateTime is read
-// leniently: see [Transaction.UnmarshalJSON].
+// UnmarshalJSON implements json.Unmarshaler. The fields are read leniently:
+// see [Transaction.UnmarshalJSON].
 func (d *CardTransactionDetails) UnmarshalJSON(data []byte) error {
-	type raw CardTransactionDetails
 	r := struct {
-		raw
-		// Shallower than the same-named field of raw, so encoding/json
-		// fills this one.
-		TransactionDateTime lenientTime `json:"transactionDateTime"`
-	}{raw(*d), lenientTime(d.TransactionDateTime)}
+		TransactionDateTime  lenientTime  `json:"transactionDateTime"`
+		TradeName            lenient.Text `json:"tradeName"`
+		MerchantCategoryCode lenient.Text `json:"merchantCategoryCode"`
+	}{lenientTime(d.TransactionDateTime), lenient.Text(d.TradeName), lenient.Text(d.MerchantCategoryCode)}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*d = CardTransactionDetails(r.raw)
-	d.TransactionDateTime = time.Time(r.TransactionDateTime)
+	*d = CardTransactionDetails{
+		TransactionDateTime:  time.Time(r.TransactionDateTime),
+		TradeName:            string(r.TradeName),
+		MerchantCategoryCode: string(r.MerchantCategoryCode),
+	}
 
 	return nil
 }
@@ -495,22 +543,81 @@ type Transaction struct {
 	RemittanceInformationUnstructured []string `json:"remittanceInformationUnstructured,omitempty"`
 }
 
-// UnmarshalJSON implements json.Unmarshaler. A BookingDate that does not
-// parse is left zero: a page is decoded as a whole, so an error would cost
-// the caller every other row of it. The other fields are read as usual.
+// UnmarshalJSON implements json.Unmarshaler. A page is decoded as a whole, so
+// an error in one field would cost the caller every other row of it. So a
+// field of another type than the spec's is read as far as it can be: a number
+// in place of a text is kept as it was written, a purpose that is a text
+// becomes a list of that text, and anything else, like a BookingDate that does
+// not parse, leaves the field empty. An empty TransactionAmount.Value is an
+// amount that could not be read, never a zero. A row that is not an object is
+// an error.
 func (t *Transaction) UnmarshalJSON(data []byte) error {
-	type raw Transaction
 	r := struct {
-		raw
-		// Shallower than the same-named field of raw, so encoding/json
-		// fills this one.
-		BookingDate lenientDate `json:"bookingDate"`
-	}{raw(*t), lenientDate(t.BookingDate)}
+		TransactionID     lenient.Text                          `json:"transactionId"`
+		BookingDate       lenientDate                           `json:"bookingDate"`
+		TransactionAmount lenientObject[Amount]                 `json:"transactionAmount"`
+		Creditor          lenientObject[Party]                  `json:"creditor"`
+		Debtor            lenientObject[Party]                  `json:"debtor"`
+		CardTransaction   lenientObject[CardTransactionDetails] `json:"cardTransaction"`
+		Remittance        lenientTexts                          `json:"remittanceInformationUnstructured"`
+	}{
+		lenient.Text(t.TransactionID), lenientDate(t.BookingDate),
+		lenientObject[Amount]{&t.TransactionAmount},
+		lenientObject[Party]{t.Creditor}, lenientObject[Party]{t.Debtor},
+		lenientObject[CardTransactionDetails]{t.CardTransaction},
+		t.RemittanceInformationUnstructured,
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*t = Transaction(r.raw)
-	t.BookingDate = Date(r.BookingDate)
+	*t = Transaction{
+		TransactionID: string(r.TransactionID), BookingDate: Date(r.BookingDate),
+		Creditor: r.Creditor.value, Debtor: r.Debtor.value, CardTransaction: r.CardTransaction.value,
+		RemittanceInformationUnstructured: r.Remittance,
+	}
+	if r.TransactionAmount.value != nil {
+		t.TransactionAmount = *r.TransactionAmount.value
+	}
+
+	return nil
+}
+
+// lenientObject is an object of a statement row; value is nil when there is
+// none.
+type lenientObject[T any] struct{ value *T }
+
+// UnmarshalJSON never fails: what is not an object leaves no value.
+func (o *lenientObject[T]) UnmarshalJSON(data []byte) error {
+	var v T
+	if o.value != nil {
+		v = *o.value
+	}
+	o.value = nil
+	if string(data) != "null" && json.Unmarshal(data, &v) == nil {
+		o.value = &v
+	}
+
+	return nil
+}
+
+// lenientTexts is a list of texts of a statement row.
+type lenientTexts []string
+
+// UnmarshalJSON never fails: a text or a number alone is a list of one, and
+// what is neither that nor a list leaves none.
+func (l *lenientTexts) UnmarshalJSON(data []byte) error {
+	*l = nil
+	var list []lenient.Text
+	if json.Unmarshal(data, &list) != nil {
+		var one lenient.Text
+		if json.Unmarshal(data, &one) != nil || one == "" {
+			return nil
+		}
+		list = []lenient.Text{one}
+	}
+	for _, text := range list {
+		*l = append(*l, string(text))
+	}
 
 	return nil
 }
@@ -552,6 +659,37 @@ type AccountReportLinks struct {
 	// carries the pageId to feed back into
 	// [TransactionsOptions.PageID].
 	Next *Href `json:"next,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler. It never fails, so that the rows
+// of the page are kept: a First that is not a link is left out, and a Next
+// that is not one, or links that are not an object, give a Next without an
+// address, for which [Client.Transactions] returns [ErrUnreadablePageLink].
+func (l *AccountReportLinks) UnmarshalJSON(data []byte) error {
+	var r struct {
+		First lenientObject[Href] `json:"first"`
+		Next  json.RawMessage     `json:"next"`
+	}
+	r.First.value = l.First
+	if json.Unmarshal(data, &r) != nil {
+		*l = AccountReportLinks{Next: &Href{}}
+
+		return nil
+	}
+	l.First = r.First.value
+	switch {
+	case r.Next == nil:
+	case string(r.Next) == "null":
+		l.Next = nil
+	default:
+		next := &Href{}
+		if json.Unmarshal(r.Next, next) != nil {
+			next.Href = ""
+		}
+		l.Next = next
+	}
+
+	return nil
 }
 
 // AccountReport is one page of a statement.
@@ -640,8 +778,11 @@ func messagesOf(field json.RawMessage) []ClientMessage {
 //		log.Println(msgs[0].Code, msgs[0].Text)
 //	}
 //
-// The envelope is not the {"errorDescription": ...} of the bank's other
-// APIs, so [monobank.APIError.ErrorDescription] stays empty here.
+// The first message is also in [monobank.APIError.ErrorCode] and
+// [monobank.APIError.ErrorDescription], and the text of the error is made of
+// these two: "CURRENCY_MISMATCH: Currency mismatch: expected UAH, got USD".
+// When the body has no message, the text says so; the body itself stays in
+// [monobank.APIError.Body].
 //
 // The spec gives the bodies of 400, 401 and 500 one list,
 // apiClientMessages, and never mentions tppMessages, the name of the same
@@ -664,11 +805,17 @@ func messagesOf(field json.RawMessage) []ClientMessage {
 // [monobank.ErrTooManyRequests] — still match via errors.Is.
 func Messages(err error) []ClientMessage {
 	var apiErr *monobank.APIError
-	if !errors.As(err, &apiErr) || len(apiErr.Body) == 0 {
+	if !errors.As(err, &apiErr) {
 		return nil
 	}
+
+	return messagesIn(apiErr.Body)
+}
+
+// messagesIn is [Messages] for the body itself.
+func messagesIn(body []byte) []ClientMessage {
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(apiErr.Body, &fields) != nil {
+	if json.Unmarshal(body, &fields) != nil {
 		return nil
 	}
 	msgs := messagesOf(fields["apiClientMessages"])
@@ -703,7 +850,8 @@ func Messages(err error) []ClientMessage {
 // not match [A-Z]{2}[0-9]{2}[a-zA-Z0-9]{1,30}, or a type other than
 // [PSUIDTypeIBAN], is [ErrInvalidRequest] too. All four may be empty; the
 // header is then left out. An id without its type is sent with
-// [PSUIDTypeIBAN], so the type need not be set.
+// [PSUIDTypeIBAN], so the type need not be set; a type without its id names
+// nobody and is [ErrInvalidRequest].
 type PSU struct {
 	ID              string
 	IDType          PSUIDType
