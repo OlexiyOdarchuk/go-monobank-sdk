@@ -316,6 +316,17 @@ wait between their own requests, because the bank allows one statement call a mi
 - A date of an Open Banking statement row that does not parse is left empty, so it does not
   cost the caller the rest of the page. `openbanking.Date` itself, and with it the end of a
   consent, refuses a malformed value.
+- `acquiring` checks a 200 answer in the call, not in an `UnmarshalJSON` (`answers.go`): the
+  webhook handler and callers decode the same types, and a method on one is promoted into
+  the structs that embed it. A write needs its id and status (or the page's URL), a row of
+  money its id, status, amount and currency, as far as the spec requires them there; any
+  other field may be absent or unreadable and stays empty. A missing field matches
+  `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
+  done and comes with what was read. A bad row of `Statement`, `SubscriptionList`,
+  `SubscriptionPayments` or of the refund history in `InvoiceStatus` is left out, and the
+  others are returned next to an error, so that the answer is not taken for a complete one.
+  `PollInvoice` waits out a 429, a 5xx and a request without an answer until its deadline;
+  any other error ends it.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),

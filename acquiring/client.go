@@ -104,6 +104,24 @@
 //     [Client.PaymentDirect], [Client.WalletPayment] or
 //     [Client.SyncPayment]: they charge at once.
 //
+// # Unusable answers
+//
+// A 200 can still lack what the caller needs. A call checks that and
+// returns an error that matches [monobank.ErrEmptyResponse] when a field is
+// absent, null or blank; the text names the field.
+//
+//   - A write needs the ID and the status it returns, or the ID and the
+//     PageURL. Its error says that the operation may have been done, names
+//     its ID if it is known, and comes with what could be read of the
+//     answer. Treat it as a lost response, see "Unknown outcomes".
+//   - A row with money needs its ID, status, amount and currency, as far as
+//     the docs require them there. [Client.Statement],
+//     [Client.SubscriptionList], [Client.SubscriptionPayments] and the
+//     refund history of [Client.InvoiceStatus] leave out a row that cannot
+//     be read and return the others together with an error.
+//   - Any other field may be absent or unreadable, dates included, and is
+//     then empty.
+//
 // # Helpers
 //
 // Beyond the raw endpoints, the package ships server-side batteries for

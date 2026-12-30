@@ -704,6 +704,14 @@ lost response the outcome is unknown. `SubscriptionStatus` shows whether it is
 cancelled, but not whether the refund was made. Do not refund again until the
 bank confirms the outcome.
 
+A 200 without a field the call needs is an error too, and `errors.Is` finds
+`monobank.ErrEmptyResponse` in it. For a write (an invoice, a charge, a refund)
+it says that the operation may have been done: that is a lost response, and the
+same rules apply. `Statement`, `SubscriptionList` and `SubscriptionPayments` leave
+out a row without its ID, status, amount or currency and return the other rows
+together with the error; so does `InvoiceStatus` with the refund history. Such an
+answer is not complete.
+
 Before you decide that an order is paid or unpaid:
 
 - **Statement.** No status shows a refund: refunds are only in the row's
@@ -1442,13 +1450,14 @@ mux.Handle("/mono/webhook", h)
 //    invoice poll the status. Plus diff a statement.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
-}) // → terminal state or acquiring.ErrPollTimeout
+}) // → terminal state or acquiring.ErrPollTimeout; waits out a 429, a 5xx and a lost connection
 if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Set LocalPayment.Status: without it a hold or failure row passes as a match.
-// Set LocalPayment.Refunded (a zero amount counts) to check refunds against cancelList.
+// Refunds are checked only with LocalPayment.Refunded set; when there were none,
+// Refunded: &money.Money{} reports every one in cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket builder with validation (the classic mistakes: missing code, or

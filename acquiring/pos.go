@@ -100,6 +100,9 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // for that webhook, and offer [Client.POSTransactionCancelStatus] for
 // when it was not received.
 //
+// A 200 with no body at all is a success with an empty response. An answer
+// without a status gives an error that says the refund may have been done.
+//
 // Partial refunds are allowed: Amount must not exceed what remains
 // after previous refunds. A zero or negative Amount returns
 // [ErrInvalidAmount] and nothing is sent. Documented errors: 400 (invalid parameters,
@@ -126,7 +129,7 @@ func (c *Client) POSTransactionCancelWithResponse(
 }
 
 func (c *Client) posTransactionCancel(
-	ctx context.Context, in *POSTransactionCancelRequest, decode bool,
+	ctx context.Context, in *POSTransactionCancelRequest, readBody bool,
 ) (*POSTransactionCancelResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -151,15 +154,26 @@ func (c *Client) posTransactionCancel(
 		lang = DefaultPOSLanguage
 	}
 	req.Header.Set("Accept-Language", lang)
-	if !decode {
+	if !readBody {
 		return nil, c.c.Do(req, nil, http.StatusOK)
 	}
-	var out POSTransactionCancelResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	resp, err := c.send(req)
+	if err != nil {
 		return nil, err
 	}
+	if len(bytes.TrimSpace(resp)) == 0 {
+		// A 200 says that the refund has been started. An error here could
+		// make the caller refund twice.
+		return &POSTransactionCancelResponse{}, nil
+	}
+	o, err := parseAnswer(resp)
+	if err != nil {
+		return nil, mayBeDone("", err)
+	}
+	out, bad := decode[wirePOSCancel](o)
 
-	return &out, nil
+	return &POSTransactionCancelResponse{Status: out.Status, TranID: string(out.TranID)},
+		mayBeDone("", o.need(bad, fieldStatus))
 }
 
 // POSTransactionCancelStatus returns a refund created by
@@ -193,10 +207,18 @@ func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef strin
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out POSTransactionCancelStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
+	out, bad := decode[wirePOSStatus](o)
+	// The spec requires no field, but without any of these the answer is
+	// not about a refund.
+	if err := o.needAny(bad, fieldStatus, "cancelRef", "originalTranId", "rrn", fieldAmount); err != nil {
+		return nil, err
+	}
+	res := out.POSTransactionCancelStatusResponse
+	res.CancelRef, res.OriginalTranID, res.RRN = string(out.CancelRef), string(out.OriginalTranID), string(out.RRN)
 
-	return &out, nil
+	return &res, nil
 }

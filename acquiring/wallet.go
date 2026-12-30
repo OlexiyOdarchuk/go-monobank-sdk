@@ -36,11 +36,17 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out WalletResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	var wire []wireWalletCard
+	if err := c.readList(req, &wire, "wallet", true); err != nil || wire == nil {
 		return nil, err
 	}
-	return out.Wallet, nil
+	cards := make([]WalletCard, 0, len(wire))
+	for _, w := range wire {
+		w.WalletCard.Country = string(w.Country)
+		cards = append(cards, w.WalletCard)
+	}
+
+	return cards, nil
 }
 
 // DeleteCard removes a tokenized card from a wallet. Afterwards its
@@ -139,9 +145,6 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out WalletPaymentResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(WalletPaymentResponse), "", fieldInvoiceID, fieldStatus)
 }

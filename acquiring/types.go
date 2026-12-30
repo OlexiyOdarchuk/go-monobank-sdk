@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -66,11 +67,15 @@ type QRDetails struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (q *QRDetails) UnmarshalJSON(data []byte) error {
 	type raw QRDetails
-	var r raw
+	var r struct {
+		raw
+		Currency wireCurrency `json:"ccy"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*q = QRDetails(r)
+	*q = QRDetails(r.raw)
+	q.Currency = currency.Code(r.Currency)
 	q.Amount.Code = q.Currency
 	return nil
 }
@@ -420,7 +425,9 @@ const (
 	StatusHold       ProcessingStatus = "hold"
 )
 
-// CancelOp is one element in the cancel history of an invoice.
+// CancelOp is one element in the cancel history of an invoice. The spec
+// does not require Amount and Currency here: when both are zero, the bank
+// did not say how much was returned, which is not the same as nothing.
 type CancelOp struct {
 	Status       ProcessingStatus `json:"status"`
 	Amount       money.Money      `json:"amount,omitempty"`
@@ -435,11 +442,18 @@ type CancelOp struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (c *CancelOp) UnmarshalJSON(data []byte) error {
 	type raw CancelOp
-	var r raw
+	var r struct {
+		raw
+		Currency     wireCurrency `json:"ccy"`
+		ApprovalCode lenient.Text `json:"approvalCode"`
+		RRN          lenient.Text `json:"rrn"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*c = CancelOp(r)
+	*c = CancelOp(r.raw)
+	c.Currency = currency.Code(r.Currency)
+	c.ApprovalCode, c.RRN = string(r.ApprovalCode), string(r.RRN)
 	c.Amount.Code = c.Currency
 	return nil
 }
@@ -472,11 +486,19 @@ type InvoiceStatusResponse struct {
 // its own Currency and is populated by its UnmarshalJSON.
 func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 	type raw InvoiceStatusResponse
-	var r raw
+	var r struct {
+		raw
+		Currency    wireCurrency     `json:"ccy"`
+		ErrCode     lenient.Text     `json:"errCode"`
+		PaymentInfo *wirePaymentInfo `json:"paymentInfo"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*i = InvoiceStatusResponse(r)
+	*i = InvoiceStatusResponse(r.raw)
+	i.Currency = currency.Code(r.Currency)
+	i.ErrCode = string(r.ErrCode)
+	i.PaymentInfo = r.PaymentInfo.info()
 	c := i.Currency
 	i.Amount.Code = c
 	i.FinalAmount.Code = c
@@ -701,11 +723,15 @@ type PaymentDirectResponse struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (p *PaymentDirectResponse) UnmarshalJSON(data []byte) error {
 	type raw PaymentDirectResponse
-	var r raw
+	var r struct {
+		raw
+		Currency wireCurrency `json:"ccy"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*p = PaymentDirectResponse(r)
+	*p = PaymentDirectResponse(r.raw)
+	p.Currency = currency.Code(r.Currency)
 	p.Amount.Code = p.Currency
 	return nil
 }
@@ -829,9 +855,9 @@ type StatementInvoice struct {
 	SplitReceiverList []StatementSplitReceiver `json:"splitReceiverList,omitempty"`
 	// Metadata echoes back the key→value map (string values) sent in
 	// MerchantPaymInfo.Metadata when the invoice was created. The docs
-	// type it only as "object", so a row whose metadata is anything other
-	// than an object of strings (a string, an array, a number as a value)
-	// gets a nil Metadata, and the rest of the row decodes as usual.
+	// type it only as "object", so a value that is not a string is left
+	// out, and metadata without a string value or of another type (a
+	// string, an array) is nil. The rest of the row decodes as usual.
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
@@ -844,13 +870,18 @@ func (s *StatementInvoice) UnmarshalJSON(data []byte) error {
 	var r struct {
 		raw
 		// Shadows raw.Metadata: the shallower field wins in encoding/json.
-		Metadata json.RawMessage `json:"metadata"`
+		Metadata     json.RawMessage `json:"metadata"`
+		Currency     wireCurrency    `json:"ccy"`
+		ApprovalCode lenient.Text    `json:"approvalCode"`
+		RRN          lenient.Text    `json:"rrn"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	*s = StatementInvoice(r.raw)
 	s.Metadata = stringMapOrNil(r.Metadata)
+	s.Currency = currency.Code(r.Currency)
+	s.ApprovalCode, s.RRN = string(r.ApprovalCode), string(r.RRN)
 	c := s.Currency
 	s.Amount.Code = c
 	s.ProfitAmount.Code = c
@@ -864,14 +895,25 @@ func (s *StatementInvoice) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// stringMapOrNil decodes an object of strings and returns nil for
-// anything else, null and an absent field included.
+// stringMapOrNil returns the string values of an object. Values of other
+// types are left out: the caller sent strings, so any other value is not
+// one of them. It returns nil if there was something but no string, and for
+// anything that is not an object, null and an absent field included.
 func stringMapOrNil(b json.RawMessage) map[string]string {
 	if len(b) == 0 {
 		return nil
 	}
-	var m map[string]string
-	if err := json.Unmarshal(b, &m); err != nil {
+	var values map[string]any
+	if err := json.Unmarshal(b, &values); err != nil || values == nil {
+		return nil
+	}
+	m := make(map[string]string, len(values))
+	for k, v := range values {
+		if s, ok := v.(string); ok {
+			m[k] = s
+		}
+	}
+	if len(m) == 0 && len(values) > 0 {
 		return nil
 	}
 	return m
@@ -906,11 +948,18 @@ type StatementRefund struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (s *StatementRefund) UnmarshalJSON(data []byte) error {
 	type raw StatementRefund
-	var r raw
+	var r struct {
+		raw
+		Currency     wireCurrency `json:"ccy"`
+		ApprovalCode lenient.Text `json:"approvalCode"`
+		RRN          lenient.Text `json:"rrn"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*s = StatementRefund(r)
+	*s = StatementRefund(r.raw)
+	s.Currency = currency.Code(r.Currency)
+	s.ApprovalCode, s.RRN = string(r.ApprovalCode), string(r.RRN)
 	s.Amount.Code = s.Currency
 	return nil
 }

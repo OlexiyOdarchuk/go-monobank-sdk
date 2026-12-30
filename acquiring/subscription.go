@@ -278,11 +278,8 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionCreateResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(SubscriptionCreateResponse), "", fieldSubscriptionID, fieldPageURL)
 }
 
 // SubscriptionEdit manages an existing subscription. The only
@@ -371,16 +368,21 @@ func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) 
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	out, err := readObject(c, req, new(wireSubscription), fieldSubscriptionID, fieldStatus, fieldAmount, fieldCurrency)
+	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	out.SubscriptionStatusResponse.Currency = currency.Code(out.Currency)
+
+	return &out.SubscriptionStatusResponse, nil
 }
 
 // SubscriptionList returns a page of the merchant's subscriptions
 // for the given period. opts.DateFrom is required. Limit/Page drive
 // pagination (API defaults: limit=20, page=1).
+//
+// A row whose ID, status or amount cannot be read is left out and named in
+// the error, which comes together with the rest of the page.
 func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOptions) (*SubscriptionsListResponse, error) {
 	if opts.DateFrom.IsZero() {
 		return nil, fmt.Errorf("SubscriptionList: DateFrom is required")
@@ -408,11 +410,21 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionsListResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	rows, err := o.list(fieldList, false)
+	if err != nil {
+		return nil, err
+	}
+	read, err := readRows(fieldList, fieldSubscriptionID, rows, readSubscriptionListItem)
+	// The rows are in read, and the rest of the page is not money.
+	o.drop(fieldList)
+	out, _ := decode[SubscriptionsListResponse](o)
+	out.List = read
+
+	return &out, err
 }
 
 // SubscriptionPayments returns a page of charges for a specific
@@ -428,6 +440,9 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 // The docs do not state the order of the charges, and a page holds 20 by
 // default. To find the latest one, read every page with
 // [Client.SubscriptionPaymentsAll] and compare ChargedAt.
+//
+// A charge whose status, amount or currency cannot be read is left out and
+// named in the error, which comes together with the rest of the page.
 func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, error) {
 	if blankID(opts.SubscriptionID) {
 		return nil, fmt.Errorf("%w: SubscriptionPayments: SubscriptionID is required", ErrEmptyID)
@@ -453,11 +468,21 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionPaymentsResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	rows, err := o.list("payments", true)
+	if err != nil {
+		return nil, err
+	}
+	read, err := readRows("payments", fieldSubscriptionID, rows, readSubscriptionPayment)
+	// The rows are in read, and the rest of the page is not money.
+	o.drop("payments")
+	out, _ := decode[SubscriptionPaymentsResponse](o)
+	out.Payments = read
+
+	return &out, err
 }
 
 // SubscriptionListAll lazily iterates every page of
@@ -469,6 +494,11 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 //	    if err != nil { return err }
 //	    process(s)
 //	}
+//
+// An error for rows that cannot be read comes after the readable rows of
+// the page; a caller that does not stop at it gets the next page. Any other
+// error is the last item. That includes a page with rows but without
+// TotalPages, since there may be more rows.
 func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListOptions) iter.Seq2[SubscriptionListItem, error] {
 	return func(yield func(SubscriptionListItem, error) bool) {
 		page := opts.Page
@@ -483,7 +513,7 @@ func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListO
 			cur := opts
 			cur.Page = page
 			resp, err := c.SubscriptionList(ctx, cur)
-			if err != nil {
+			if resp == nil {
 				_ = yield(SubscriptionListItem{}, err)
 				return
 			}
@@ -492,7 +522,18 @@ func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListO
 					return
 				}
 			}
-			if len(resp.List) == 0 || page >= resp.Pagination.TotalPages {
+			if err != nil && !yield(SubscriptionListItem{}, err) {
+				return
+			}
+			if len(resp.List) == 0 && err == nil {
+				return
+			}
+			if resp.Pagination.TotalPages < 1 {
+				_ = yield(SubscriptionListItem{}, errNoPageCount())
+
+				return
+			}
+			if page >= resp.Pagination.TotalPages {
 				return
 			}
 			page++
@@ -501,7 +542,8 @@ func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListO
 }
 
 // SubscriptionPaymentsAll lazily iterates every page of
-// [Client.SubscriptionPayments] for a specific subscription.
+// [Client.SubscriptionPayments] for a specific subscription. Errors come as
+// in [Client.SubscriptionListAll].
 func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionPaymentsOptions) iter.Seq2[SubscriptionPayment, error] {
 	return func(yield func(SubscriptionPayment, error) bool) {
 		page := opts.Page
@@ -516,7 +558,7 @@ func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionP
 			cur := opts
 			cur.Page = page
 			resp, err := c.SubscriptionPayments(ctx, cur)
-			if err != nil {
+			if resp == nil {
 				_ = yield(SubscriptionPayment{}, err)
 				return
 			}
@@ -525,7 +567,18 @@ func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionP
 					return
 				}
 			}
-			if len(resp.Payments) == 0 || page >= resp.Pagination.TotalPages {
+			if err != nil && !yield(SubscriptionPayment{}, err) {
+				return
+			}
+			if len(resp.Payments) == 0 && err == nil {
+				return
+			}
+			if resp.Pagination.TotalPages < 1 {
+				_ = yield(SubscriptionPayment{}, errNoPageCount())
+
+				return
+			}
+			if page >= resp.Pagination.TotalPages {
 				return
 			}
 			page++

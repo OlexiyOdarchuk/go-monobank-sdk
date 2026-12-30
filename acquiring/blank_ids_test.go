@@ -191,7 +191,7 @@ func TestWalletPayment_blankToken(t *testing.T) {
 			var body map[string]any
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-				_, _ = w.Write([]byte(`{}`))
+				_, _ = w.Write([]byte(anyAnswer))
 			}))
 			defer srv.Close()
 			cli = acquiring.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))

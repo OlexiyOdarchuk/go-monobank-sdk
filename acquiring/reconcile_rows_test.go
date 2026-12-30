@@ -1,0 +1,153 @@
+package acquiring_test
+
+import (
+	"math"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
+)
+
+func refundOf(minor int64, code currency.Code) acquiring.StatementRefund {
+	return acquiring.StatementRefund{Amount: money.New(minor, code), Currency: code}
+}
+
+func paidRow(refunds ...acquiring.StatementRefund) acquiring.StatementInvoice {
+	return acquiring.StatementInvoice{
+		InvoiceID: reconcileInvoiceID, Status: acquiring.StatusSuccess,
+		Amount: uah(4200), Currency: currency.UAH, CancelList: refunds,
+	}
+}
+
+func reconcileOne(lp acquiring.LocalPayment, rows ...acquiring.StatementInvoice) *acquiring.Reconciliation {
+	return acquiring.ReconcileStatement(rows, map[string]acquiring.LocalPayment{reconcileInvoiceID: lp})
+}
+
+func TestReconcileStatement_refundInAnotherCurrency(t *testing.T) {
+	refunded := uah(4200)
+	lp := acquiring.LocalPayment{Amount: uah(4200), Refunded: &refunded}
+
+	rec := reconcileOne(lp, paidRow(refundOf(4200, currency.USD)))
+	require.Len(t, rec.Mismatches, 1)
+	assert.Equal(t, "refund", rec.Mismatches[0].Reason)
+	assert.Equal(t, uah(0), rec.Mismatches[0].RemoteRefunded)
+
+	// The rest adds up, and yet there is a refund that nobody knows of.
+	rec = reconcileOne(lp, paidRow(refundOf(4200, currency.UAH), refundOf(1, currency.USD)))
+	require.Len(t, rec.Mismatches, 1)
+	assert.Equal(t, uah(4200), rec.Mismatches[0].RemoteRefunded)
+
+	// The row built by hand has the code in Amount only.
+	row := paidRow(acquiring.StatementRefund{Amount: money.New(4200, currency.USD)})
+	row.Currency = 0
+	require.Len(t, reconcileOne(lp, row).Mismatches, 1)
+
+	// Without the row's currency that of the local record counts.
+	row = paidRow(refundOf(4200, currency.USD))
+	row.Currency, row.Amount.Code = 0, 0
+	require.Len(t, reconcileOne(lp, row).Mismatches, 1)
+
+	// Refunds without a code are in the currency of the invoice.
+	assert.True(t, reconcileOne(lp, paidRow(refundOf(4200, 0))).Clean())
+}
+
+func TestReconcileStatement_localRefundInAnotherCurrency(t *testing.T) {
+	usd, none := money.New(4200, currency.USD), money.New(0, currency.USD)
+	require.Len(t, reconcileOne(acquiring.LocalPayment{Amount: uah(4200), Refunded: &usd},
+		paidRow(refundOf(4200, currency.UAH))).Mismatches, 1)
+	assert.True(t, reconcileOne(acquiring.LocalPayment{Amount: uah(4200), Refunded: &none}, paidRow()).Clean(),
+		"nothing refunded is the same in any currency")
+}
+
+// Two's complement would make these sums 0 and -2.
+func TestReconcileStatement_refundsOverflow(t *testing.T) {
+	half := int64(math.MinInt64 / 2)
+	none := uah(0)
+	for _, refunds := range [][]acquiring.StatementRefund{
+		{refundOf(math.MaxInt64, currency.UAH), refundOf(math.MaxInt64, currency.UAH), refundOf(2, currency.UAH)},
+		{refundOf(half, currency.UAH), refundOf(half, currency.UAH), refundOf(half, currency.UAH), refundOf(half, currency.UAH)},
+	} {
+		rec := reconcileOne(acquiring.LocalPayment{Amount: uah(4200), Refunded: &none}, paidRow(refunds...))
+		require.Len(t, rec.Mismatches, 1)
+		assert.Equal(t, "refund", rec.Mismatches[0].Reason)
+	}
+	huge := uah(math.MaxInt64)
+	rec := reconcileOne(acquiring.LocalPayment{Amount: uah(4200), Refunded: &huge},
+		paidRow(refundOf(math.MaxInt64, currency.UAH), refundOf(1, currency.UAH)))
+	require.Len(t, rec.Mismatches, 1, "a sum that does not fit equals nothing")
+	assert.Equal(t, huge, rec.Mismatches[0].RemoteRefunded)
+}
+
+func TestReconcileStatement_severalRowsOfOneInvoice(t *testing.T) {
+	row := func(status acquiring.ProcessingStatus, date string, minor int64) acquiring.StatementInvoice {
+		return acquiring.StatementInvoice{
+			InvoiceID: reconcileInvoiceID, Status: status, Date: date, Amount: uah(minor), Currency: currency.UAH,
+		}
+	}
+	const (
+		failure = acquiring.StatusFailure
+		success = acquiring.StatusSuccess
+		hold    = acquiring.StatusHold
+		nine    = "2026-06-01T09:00:00Z"
+		// Half past nine in UTC, although the text sorts after "10:".
+		halfPast = "2026-06-01T12:30:00+03:00"
+		ten      = "2026-06-01T10:00:00Z"
+	)
+	paid := acquiring.LocalPayment{Amount: uah(100), Status: success}
+	for name, tc := range map[string]struct {
+		rows  []acquiring.StatementInvoice
+		clean bool
+	}{
+		"failed, then paid":                  {[]acquiring.StatementInvoice{row(success, ten, 100), row(failure, nine, 100)}, true},
+		"the older row first":                {[]acquiring.StatementInvoice{row(failure, nine, 100), row(success, ten, 100)}, true},
+		"a failed attempt takes no money":    {[]acquiring.StatementInvoice{row(failure, ten, 100), row(success, nine, 100)}, true},
+		"held, then captured":                {[]acquiring.StatementInvoice{row(success, ten, 100), row(hold, nine, 200)}, true},
+		"held in the later row":              {[]acquiring.StatementInvoice{row(hold, ten, 100), row(success, nine, 100)}, false},
+		"zones are compared as moments":      {[]acquiring.StatementInvoice{row(hold, halfPast, 100), row(success, ten, 100)}, true},
+		"no dates: the statement's order":    {[]acquiring.StatementInvoice{row(success, "", 100), row(hold, "", 100)}, true},
+		"no dates, the other way":            {[]acquiring.StatementInvoice{row(hold, "", 100), row(success, "", 100)}, false},
+		"one date unreadable":                {[]acquiring.StatementInvoice{row(success, "yesterday", 100), row(hold, ten, 100)}, true},
+		"same moment: the statement's order": {[]acquiring.StatementInvoice{row(success, ten, 100), row(hold, ten, 100)}, true},
+		"only failures":                      {[]acquiring.StatementInvoice{row(failure, ten, 100), row(failure, nine, 100)}, false},
+		"the same row twice":                 {[]acquiring.StatementInvoice{row(success, ten, 100), row(success, ten, 100)}, true},
+		"the paid amount differs":            {[]acquiring.StatementInvoice{row(success, ten, 90), row(failure, nine, 100)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := reconcileOne(paid, tc.rows...)
+			if tc.clean {
+				assert.Empty(t, rec.Mismatches)
+			} else {
+				assert.Len(t, rec.Mismatches, 1, "one difference is reported once")
+			}
+		})
+	}
+
+	// Without a local record nothing is compared, so every row is shown.
+	rec := acquiring.ReconcileStatement([]acquiring.StatementInvoice{row(success, ten, 100), row(failure, nine, 100)}, nil)
+	assert.Len(t, rec.OnlyRemote, 2)
+}
+
+// The statement has no "reversed": a paid row with its whole amount
+// returned is what it says instead.
+func TestReconcileStatement_reversedLocally(t *testing.T) {
+	reversed := acquiring.LocalPayment{Amount: uah(4200), Status: acquiring.ProcessingStatus(acquiring.InvoiceReversed)}
+	assert.True(t, reconcileOne(reversed, paidRow(refundOf(4000, currency.UAH), refundOf(200, currency.UAH))).Clean())
+
+	failed := paidRow(refundOf(4200, currency.UAH))
+	failed.Status = acquiring.StatusFailure
+	for name, row := range map[string]acquiring.StatementInvoice{
+		"a part returned":    paidRow(refundOf(4199, currency.UAH)),
+		"nothing returned":   paidRow(),
+		"another currency":   paidRow(refundOf(4200, currency.USD)),
+		"more than was paid": paidRow(refundOf(4201, currency.UAH)),
+		"not a paid row":     failed,
+	} {
+		rec := reconcileOne(reversed, row)
+		require.Len(t, rec.Mismatches, 1, name)
+		assert.Equal(t, "status", rec.Mismatches[0].Reason)
+	}
+}
