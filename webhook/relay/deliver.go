@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"runtime/debug"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
@@ -33,19 +33,7 @@ const (
 var retryDelays = [...]time.Duration{60 * time.Second, 600 * time.Second}
 
 // userAgent is "monobank-relay/<version of this module>".
-var userAgent = sync.OnceValue(func() string {
-	v := "(devel)"
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, dep := range info.Deps {
-			if dep.Path == "github.com/OlexiyOdarchuk/go-monobank-sdk/v2" {
-				v = dep.Version
-				break
-			}
-		}
-	}
-
-	return "monobank-relay/" + v
-})
+func userAgent() string { return "monobank-relay/" + useragent.Version() }
 
 // forward is one event to forward, shared by the targets that get it.
 type forward struct {
