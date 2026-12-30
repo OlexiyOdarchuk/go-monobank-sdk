@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
@@ -175,4 +178,45 @@ func TestBankRequestHandler_forgedRequestLeavesNoKey(t *testing.T) {
 	assert.Equal(t, http.StatusOK, s.post(eventOp1))
 	assert.Len(t, s.bodies, 1)
 	assert.Equal(t, 1, d.claims)
+}
+
+// An OnRequest that used EventTimeout up is still recorded: the store has a
+// time limit of its own. One that panics releases the key.
+func TestBankRequestHandler_recordAfterTheTimeoutAndPanic(t *testing.T) {
+	d := &storeDeduper{state: webhook.ClaimAcquired}
+	b := newBankSigner(t, testBankKeyID)
+	var errs []error
+	broken := false
+	h, err := NewBankRequestHandler(BankRequestOptions{
+		Keys:         &fakeKeys{keys: []*bank.ServerKey{b.key}},
+		DedupClaim:   claimStore{d},
+		EventTimeout: time.Millisecond,
+		OnError:      func(err error) { errs = append(errs, err) },
+		OnRequest: func(ctx context.Context, _ []byte) error {
+			if broken {
+				panic("broken")
+			}
+			<-ctx.Done()
+
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	serve := func() int {
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(eventOp1))
+		r.Header.Set("X-Key-Id", testBankKeyID)
+		r.Header.Set("X-Sign", b.sign([]byte(eventOp1)))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+
+		return w.Code
+	}
+	assert.Equal(t, http.StatusOK, serve())
+	assert.Equal(t, 1, d.done)
+	assert.Empty(t, errs)
+
+	broken = true
+	assert.PanicsWithValue(t, "broken", func() { serve() })
+	assert.Equal(t, 1, d.released)
+	assert.Equal(t, 0, h.inflight.Len())
 }
