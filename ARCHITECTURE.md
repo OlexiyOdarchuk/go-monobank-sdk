@@ -229,7 +229,9 @@ evicted only when it is full again and has no waiter, so eviction does not reset
 
 The personal client supplies one default limiter key for all statement calls
 and one per payment route. Explicit caller keys take precedence. Client info
-and webhook calls still share the empty default key.
+and webhook calls still share the empty default key. The account calls of `openbanking`
+(accounts, balances, transactions) use the consent id, because `frequencyPerDay` is a field of
+the consent.
 
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
@@ -298,6 +300,17 @@ wait between their own requests, because the bank allows one statement call a mi
   exist and the call must not be repeated. `_links.next` without a readable `pageId` is
   `ErrUnreadablePageLink`, returned with the page: the spec sends that link only when there is a
   next page. (Decision of 2026-12-30, the same in monobank-rs.)
+- `openbanking.Client.TransactionsAll` follows the `pageId` cursors, gives the rows of a page
+  before any error about its link, and ends with `ErrRepeatedPage` at a cursor it has followed,
+  as nothing else would end it. It and `NewSandbox` are not in the `API` interface, so
+  implementations of it keep compiling.
+- `ASPSP-SCA-Approach` and `Location` are fields of the results where the spec lists them, outside
+  the JSON. They reach the call through its context (`internal/answerheader`), not a hook of the
+  client, so concurrent calls do not mix.
+- The test-certificate desk has its own server in the spec, so `RequestTestCertificate` refuses the
+  production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
+  no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
+  (`internal/readpost`). A CSR that is PEM is sent as its base64.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),

@@ -1100,7 +1100,8 @@ The statement limit counts per token, so use one `Limiter` per token for all
 its statement calls, whatever the account. `KeyedLimiter` creates one bucket
 per key. Without an explicit key the personal client sets a route default:
 one bucket for all statements of a client, one per payment route, while
-`ClientInfo` and the other calls share the empty key. An explicit
+`ClientInfo` and the other calls share the empty key. The accounts, balances and
+statement calls of `openbanking` use the consent id. An explicit
 `monobank.WithLimiterKey` wins over the route default, so one `KeyedLimiter`
 used for several tokens needs an explicit key per token. With a positive
 `idleTTL`, buckets idle for longer are evicted by a background sweeper so
@@ -1158,7 +1159,7 @@ Other useful sentinel errors:
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrUnreadablePageLink}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
@@ -1581,6 +1582,9 @@ Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:
   a second that does not fit in a page is read with one page of 500,
   and a second with 500 operations or more is reported with
   `business.ErrStatementOverflow`.
+- `openbanking.Client.TransactionsAll` — a statement by its `pageId` cursor: of each page
+  the booked entries, then the pending ones. A cursor that repeats is
+  `openbanking.ErrRepeatedPage`, a link without one is `openbanking.ErrUnreadablePageLink`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
   subscriptions and their payments.
 

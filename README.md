@@ -1078,7 +1078,8 @@ cli := personal.New(token,
 для всіх його викликів виписки, незалежно від рахунку. `KeyedLimiter` створює
 окрему корзину на кожен ключ. Без явного ключа персональний клієнт задає
 типовий ключ маршруту: одна корзина на всі виписки клієнта, окрема на кожен
-маршрут платежів, а `ClientInfo` та решта викликів ділять порожній ключ. Явний
+маршрут платежів, а `ClientInfo` та решта викликів ділять порожній ключ. Для рахунків,
+балансів і виписки `openbanking` типовий ключ — ID згоди. Явний
 `monobank.WithLimiterKey` має пріоритет над ключем маршруту. Тому, якщо один
 `KeyedLimiter` обслуговує кілька токенів, задавайте явний ключ на кожен токен.
 За `idleTTL > 0` корзини, до яких не зверталися довше, видаляє фоновий
@@ -1136,7 +1137,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrUnreadablePageLink}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
@@ -1551,6 +1552,9 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
   секунду, що не вмістилась у сторінку, дочитує однією сторінкою на 500,
   а про секунду з 500 операціями й більше повідомляє помилкою
   `business.ErrStatementOverflow`.
+- `openbanking.Client.TransactionsAll` — виписка за курсором `pageId`: на кожній сторінці
+  спершу проведені записи, потім ті, що в обробці. Курсор, що повторився, — помилка
+  `openbanking.ErrRepeatedPage`, посилання без курсора — `openbanking.ErrUnreadablePageLink`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
   списки підписок та їх платежів.
 

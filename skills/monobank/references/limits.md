@@ -6,8 +6,8 @@ so share one limiter across accounts.
 Range helpers pace requests within one invocation. Coordinate concurrent jobs separately
 with `monobank.WithRateLimiter` and `monobank.NewLimiter`. With
 `monobank.NewKeyedLimiter`, the personal client uses one bucket for all statements
-of a client and one per payment route; client info and the other calls share the
-empty key. A key set with `monobank.WithLimiterKey` wins over the route default,
+of a client and one per payment route; the Open Banking account calls use one
+per consent; client info and the other calls share the empty key. A key set with `monobank.WithLimiterKey` wins over the route default,
 so one keyed limiter used for several tokens needs an explicit key per token.
 Call `monobank.KeyedLimiter.Stop` when finished.
 

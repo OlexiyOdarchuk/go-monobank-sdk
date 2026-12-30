@@ -5,19 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/mcc"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
-// Berlin Group header names. They are exported because two of them
-// only ever arrive on the response and the base [monobank.Client]
-// decodes bodies, not headers — see the package documentation for the
-// [monobank.WithResponseHook] recipe that reads
-// [HeaderASPSPSCAApproach] and [HeaderLocation].
+// Berlin Group header names, for a hook or a transport of your own. The two
+// that arrive on the response are also in the results: see "Response headers"
+// in the package documentation.
 const (
 	HeaderRequestID                = "X-Request-ID"
 	HeaderConsentID                = "Consent-ID"
@@ -174,6 +174,27 @@ const (
 	// ConsentReplacedByTPP — superseded by a newer consent.
 	ConsentReplacedByTPP ConsentStatus = "replacedByTpp"
 )
+
+// IsValid reports whether the consent can be used for the account calls:
+// valid. A value the SDK does not know is not taken as valid.
+func (s ConsentStatus) IsValid() bool { return s == ConsentValid }
+
+// IsFinal reports whether the consent can no longer become valid: rejected,
+// expired, revokedByPsu, terminatedByTpp or replacedByTpp. received is not
+// final, and neither is valid, which ends later, nor a value the SDK does not
+// know. So a poll after [Client.StartConsentAuthorisation] goes on until
+// IsValid or IsFinal, with a time limit of its own.
+//
+// The spec (components/schemas/consentStatus) lists the values and does not
+// say which are final.
+func (s ConsentStatus) IsFinal() bool {
+	switch s {
+	case ConsentRejected, ConsentExpired, ConsentRevokedByPSU, ConsentTerminatedByTPP, ConsentReplacedByTPP:
+		return true
+	default:
+		return false
+	}
+}
 
 // AccessRight is a single permission granted on one account inside a
 // consent.
@@ -349,7 +370,7 @@ type Href struct {
 // separator (up to 14 integer and 3 fractional digits), so the SDK
 // keeps it a string: a float64 would silently round, and the repo's
 // money.Money is a minor-unit integer with no room for the third
-// decimal this API allows. The field is named Value to avoid the
+// decimal this API allows. [Amount.Money] converts it when it fits. The field is named Value to avoid the
 // stutter of Amount.Amount; the wire tag is the spec's "amount".
 type Amount struct {
 	// Currency is the ISO 4217 alpha-3 code, e.g. "UAH".
@@ -976,6 +997,26 @@ func setIfNotEmpty(h http.Header, name, value string) {
 // here. ok=false for a code the SDK does not know.
 func (a Amount) CurrencyCode() (currency.Code, bool) {
 	return currency.FromAlpha3(a.Currency)
+}
+
+// Money returns the amount as [money.Money], exactly or not at all. ok is
+// false for a currency the SDK does not know, for a Value that does not match
+// the spec's pattern (an empty one of a statement entry that could not be read
+// too), and for one with a part smaller than the currency's minor unit: the
+// API allows three decimals, so "1.005" UAH has no exact form, while "1.500"
+// is 150 kopecks.
+func (a Amount) Money() (m money.Money, ok bool) {
+	code, known := a.CurrencyCode()
+	if !known || !amountPattern.MatchString(a.Value) {
+		return money.Money{}, false
+	}
+	value := a.Value
+	if strings.Contains(value, ".") {
+		value = strings.TrimRight(value, "0")
+	}
+	m, err := money.ParseMajor(value, code)
+
+	return m, err == nil
 }
 
 // MCCCode returns the typed MCC of a card entry, for chaining

@@ -55,6 +55,10 @@ type CreatePaymentResponse struct {
 	TransactionStatus TransactionStatus `json:"transactionStatus"`
 	PaymentID         string            `json:"paymentId"`
 	Links             PaymentLinks      `json:"_links,omitzero"`
+	// SCAApproach is the approach the bank chose, from the
+	// ASPSP-SCA-Approach header; empty when there is none. It is not part of
+	// the body, so it is not in the JSON either.
+	SCAApproach SCAApproach `json:"-"`
 }
 
 // PaymentStatusResponse is the status-only projection of a payment.

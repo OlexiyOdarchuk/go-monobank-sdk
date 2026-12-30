@@ -50,9 +50,10 @@
 //   - Account information: [Client.CreateConsent] listing the exact
 //     accounts and rights → [Client.StartConsentAuthorisation] →
 //     send the PSU to _links.scaRedirect → poll
-//     [Client.ConsentStatus] until [ConsentValid] → call
-//     [Client.Accounts], [Client.Balances], [Client.Transactions]
-//     with that consent id.
+//     [Client.ConsentStatus] until [ConsentStatus.IsValid] or
+//     [ConsentStatus.IsFinal] → call [Client.Accounts],
+//     [Client.Balances], [Client.TransactionsAll] with that consent
+//     id.
 //   - Payment initiation: [Client.CreatePayment] →
 //     [Client.StartPaymentAuthorisation] → the PSU confirms (by
 //     redirect, or in their own app when the approach is
@@ -62,7 +63,7 @@
 //   - Housekeeping: [Client.RevokeConsent] when the customer
 //     unsubscribes, [Client.CancelPayment] while a payment is still
 //     cancellable.
-//   - Onboarding in the sandbox:
+//   - Onboarding with a client of [NewSandbox]:
 //     [Client.RequestTestCertificate] →
 //     [Client.TestCertificateStatus] until the CSR is approved.
 //
@@ -81,21 +82,11 @@
 //
 // Two pieces of protocol data arrive in headers rather than bodies:
 // ASPSP-SCA-Approach (which approach the bank chose) and Location
-// (the URI of a created resource). The shared [monobank.Client]
-// decodes bodies, so read them with a response hook:
+// (the URI of a created resource). Where the spec lists them, they are in the
+// SCAApproach and Location fields of [CreateConsentResponse],
+// [CreatePaymentResponse] and [StartAuthorisationResponse].
 //
-//	var approach string
-//	cli := openbanking.New(
-//		monobank.WithHTTPClient(tls),
-//		monobank.WithResponseHook(func(resp *http.Response, err error) {
-//			if resp != nil {
-//				approach = resp.Header.Get(openbanking.HeaderASPSPSCAApproach)
-//			}
-//		}),
-//	)
-//
-// For the common case the body is enough: for a payment
-// authorisation the spec states that _links.scaRedirect is present
+// For a payment authorisation the spec states that _links.scaRedirect is present
 // only under the [SCARedirect] approach. It does not repeat that
 // guarantee for a consent authorisation, so treat the link there as
 // present-or-not rather than as a signal of the approach.
@@ -111,6 +102,10 @@
 // waiting for a status code to tell you. A read that keeps getting a 5xx
 // is sent up to 3 times by default, so one call can spend 3 requests of
 // that budget; [monobank.WithRetry](1, 0, 0) turns the repeats off.
+//
+// With a [monobank.KeyedLimiter] these calls use the consent id as the
+// default key, so each consent has a bucket of its own; the other calls share
+// the empty one. A key set with [monobank.WithLimiterKey] wins.
 package openbanking
 
 import (
@@ -217,10 +212,8 @@ type Client struct {
 
 // New returns a [Client] aimed at [BaseURLProduction].
 //
-// New does not require a client certificate, because the
-// test-certificate desk ([Client.RequestTestCertificate],
-// [Client.TestCertificateStatus]) is served without one. Every other
-// operation authenticates in the TLS handshake: without a transport
+// New does not require a client certificate. Every operation but the two of
+// the test-certificate desk (see [NewSandbox]) authenticates in the TLS handshake: without a transport
 // that presents the QWAC, the first such call fails there. For those
 // operations prefer [NewMTLS], which takes the certificate as an
 // argument. Use New with a transport of your own when you need to wrap
@@ -257,6 +250,17 @@ func New(opts ...monobank.Option) *Client {
 	cl.c.ChainRequestHook(countAttempt)
 
 	return cl
+}
+
+// NewSandbox returns a [Client] aimed at [BaseURLSandbox], for
+// [Client.RequestTestCertificate] and [Client.TestCertificateStatus]. The
+// desk is served without a client certificate, so none is needed. Consents,
+// accounts and payments are tested with the issued certificate against
+// [BaseURLStage], with a client of [NewMTLS].
+//
+// opts are applied after the address, as by [New].
+func NewSandbox(opts ...monobank.Option) *Client {
+	return New(append([]monobank.Option{monobank.WithBaseURL(BaseURLSandbox)}, opts...)...)
 }
 
 // NewMTLS returns a [Client] aimed at [BaseURLProduction] that presents

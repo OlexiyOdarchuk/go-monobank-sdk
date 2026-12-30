@@ -3,7 +3,10 @@ package openbanking_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"time"
 
@@ -130,6 +133,42 @@ func ExampleClient_Transactions() {
 		}
 		opts.PageID = next
 	}
+}
+
+func ExampleClient_TransactionsAll() {
+	// A fake bank with a statement of two pages. A real client is made with
+	// [openbanking.NewMTLS].
+	bank := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("pageId") == "" {
+			_, _ = io.WriteString(w, `{"account":{},"transactions":{
+				"booked":[{"bookingDate":"2024-01-02","transactionAmount":{"currency":"UAH","amount":"-100.02"}}],
+				"_links":{"next":{"href":"/ext/v2/accounts/hH1eKFyoP/transactions?pageId=2"}}}}`)
+
+			return
+		}
+		_, _ = io.WriteString(w, `{"account":{},"transactions":{
+			"booked":[{"bookingDate":"2024-01-01","transactionAmount":{"currency":"UAH","amount":"50"}}]}}`)
+	}))
+	defer bank.Close()
+	cli := openbanking.New(monobank.WithBaseURL(bank.URL))
+
+	opts := openbanking.TransactionsOptions{
+		AccountOptions: openbanking.AccountOptions{ConsentID: "2409105jHHToBoHe3Lqw"},
+		BookingStatus:  openbanking.BookingBooked,
+	}
+	for tx, err := range cli.TransactionsAll(context.Background(), "hH1eKFyoP", opts) {
+		if err != nil {
+			fmt.Println("the statement is not complete:", err)
+
+			break
+		}
+		if amount, ok := tx.TransactionAmount.Money(); ok {
+			fmt.Println(tx.BookingDate, amount)
+		}
+	}
+	// Output:
+	// 2024-01-02 -100.02 UAH
+	// 2024-01-01 50.00 UAH
 }
 
 func ExampleClient_CreatePayment() {

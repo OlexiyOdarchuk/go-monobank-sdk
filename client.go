@@ -18,7 +18,9 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/answerheader"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
@@ -547,6 +549,12 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	if c.baseURL == nil {
 		return ErrInvalidURL
 	}
+	if err := basecheck.Check(req.Context(), c.baseURL); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return err
+	}
 	if err := checkRequestHeaders(req); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
@@ -844,6 +852,9 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 		}
 		return apiErr
 	}
+
+	// The caller's context, as above.
+	answerheader.Record(p.ctx, resp.Header)
 
 	return c.readBody(req, resp, v)
 }
