@@ -30,7 +30,9 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 }
 
 // QRDetails returns the details of a single activated QR cash desk. The
-// bank sends InvoiceID only while an amount is set on the desk.
+// bank sends InvoiceID only while an amount is set on the desk. After a lost
+// [Client.CreateInvoice] response read it before the statement; see
+// [Client.QRResetAmount].
 // https://monobank.ua/api-docs/acquiring/methods/qr/get--api--merchant--qr--details
 func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error) {
 	if qrID == "" {
@@ -58,7 +60,8 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 //
 // A [Client.CreateInvoice] with QrID whose response was lost may have set
 // the amount, and a buyer who scans the printed code can pay it. Before
-// sending again, call [Client.QRDetails]:
+// sending again, call [Client.QRDetails], and only then the statement: read
+// in the other order, a payment made between the two reads shows in neither.
 //   - It shows an InvoiceID, and [Client.InvoiceStatus] of it shows your
 //     Reference: keep that invoice. Or reset the amount, invalidate the
 //     invoice with [Client.RemoveInvoice] and check with InvoiceStatus
@@ -67,9 +70,14 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 //   - The reset returns [CodeOrderInProgress]: create no other invoice,
 //     follow that InvoiceID with InvoiceStatus.
 //   - No InvoiceID: this does not prove that the request was lost, the
-//     buyer may have paid already. Look for your Reference in
-//     [Client.Statement]. A missing row there proves nothing either, so
-//     check both again later.
+//     buyer may have paid already. Look at every row of
+//     [Client.Statement] with your Reference and skip those with
+//     [StatusFailure]: each tells only about its own invoice, and another
+//     one may still be payable. Only [StatusSuccess] is a payment; follow
+//     [StatusHold] and [StatusProcessing] by their InvoiceID.
+//   - Nothing on the desk and in the statement, or one of the reads failed
+//     and the other shows nothing: the result is unknown, not "not found".
+//     Do not issue again, check both later.
 //
 // https://monobank.ua/api-docs/acquiring/methods/qr/post--api--merchant--qr--reset-amount
 func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {

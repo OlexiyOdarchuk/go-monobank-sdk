@@ -79,7 +79,8 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 // After a lost response, reconcile before sending again. A missing
 // statement entry alone cannot rule out a successful operation. With QrID
 // the amount may already be on the QR cash desk, where a buyer can pay it:
-// see [Client.QRResetAmount].
+// see [Client.QRResetAmount]. A failed row with the same Reference tells
+// only about its own invoice; see [Client.Statement] for how to search.
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -148,7 +149,10 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // the length of CancelList or generate a new random ID per attempt.
 // Keep it on every retry and check [InvoiceStatusResponse].CancelList for
 // it first. The bank documents no deduplication by ExtRef, so sending the
-// same request twice can refund twice.
+// same request twice can refund twice. Mark the ExtRef as sent in your
+// records before the request: CancelList alone does not show an attempt
+// whose response was lost. If it is marked, not listed and
+// got no refusal as below, do not send again.
 //
 // Whether the bank reverses or refunds depends on the state of the
 // invoice, the amount and the day; no field of the request selects it.
@@ -173,14 +177,16 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 //     requests of the same call: with [monobank.WithUnsafeRetries] a 4xx
 //     can follow a 5xx the bank had already acted on.
 //   - any other error, a timeout, a 408, a 429 or a 5xx included: treat
-//     the outcome as unknown. Do not resend automatically; a refund that is under way
-//     may not be listed yet. Wait, call [Client.InvoiceStatus] again,
-//     and check every CancelList entry with your ExtRef. A processing
+//     the outcome as unknown. Do not resend automatically; a refund that
+//     is under way may not be listed yet. Wait, call
+//     [Client.InvoiceStatus] again, and check every CancelList entry with
+//     your ExtRef. A processing
 //     or successful entry rules out another attempt. A failure may
 //     belong to an earlier attempt. Retry only when every attempt
 //     either is listed there as failed or got its own answer with a 4xx
-//     other than 408 and 429. A missing entry leaves the outcome of an
-//     attempt without such an answer unknown.
+//     other than 408 and 429. An attempt without such an answer that
+//     never appears in the list stays unknown for good: a person checks
+//     the merchant cabinet or asks the bank's support.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--cancel
 func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelResponse, error) {
@@ -520,7 +526,9 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 //
 // After a lost response, reconcile before sending again. A missing
 // statement entry alone cannot rule out a successful operation, and an
-// entry proves a payment only with [StatusSuccess].
+// entry proves a payment only with [StatusSuccess]. A failed entry with the
+// same Reference tells only about its own invoice; see [Client.Statement]
+// for how to search.
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -586,8 +594,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 //
 // After a lost response there is no InvoiceID to follow: look for your
 // Reference in [Client.Statement] before sending again. An entry proves a
-// payment only with [StatusSuccess], and a missing one cannot rule out a
-// successful operation.
+// payment only with [StatusSuccess], a failed one tells only about its own
+// invoice, and a missing one cannot rule out a successful operation; see
+// [Client.Statement] for how to search.
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest

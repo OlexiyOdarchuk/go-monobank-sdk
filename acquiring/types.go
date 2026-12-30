@@ -485,15 +485,16 @@ func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 // CancelRequest is the body of POST /api/merchant/invoice/cancel.
 type CancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	// ExtRef identifies one refund in your records. Reuse it on retries
-	// and check [InvoiceStatusResponse].CancelList for it first (the
-	// CancelList of a statement row has neither ExtRef nor Status).
-	// Retry only when every attempt either is listed there as failed or
-	// got its own answer with a 4xx other than 408 and 429; a refused
-	// repeat says nothing about an earlier attempt whose answer was
-	// lost. An attempt that is not listed may still be under way. Never
-	// derive ExtRef from the list length or generate a new value per
-	// attempt.
+	// ExtRef identifies one refund in your records. Mark it there as
+	// sent before the request: if it is marked, not in CancelList and
+	// got no refusal, do not send again, see [Client.CancelInvoice].
+	// Reuse it on retries and check [InvoiceStatusResponse].CancelList
+	// for it first (the CancelList of a statement row has neither ExtRef
+	// nor Status). Retry only when every attempt either is listed there
+	// as failed or got its own answer with a 4xx other than 408 and 429;
+	// a refused repeat says nothing about an earlier attempt whose
+	// answer was lost. Never derive ExtRef from the list length or
+	// generate a new value per attempt.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units, for a partial
 	// refund. Zero is left off the wire, and the bank then refunds the
@@ -515,15 +516,16 @@ type CancelResponse struct {
 // to POST /api/merchant/invoice/cancel.
 type PartialCancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	// ExtRef identifies one refund in your records. Reuse it on retries
-	// and check [InvoiceStatusResponse].CancelList for it first (the
-	// CancelList of a statement row has neither ExtRef nor Status).
-	// Retry only when every attempt either is listed there as failed or
-	// got its own answer with a 4xx other than 408 and 429; a refused
-	// repeat says nothing about an earlier attempt whose answer was
-	// lost. An attempt that is not listed may still be under way. Never
-	// derive ExtRef from the list length or generate a new value per
-	// attempt.
+	// ExtRef identifies one refund in your records. Mark it there as
+	// sent before the request: if it is marked, not in CancelList and
+	// got no refusal, do not send again, see [Client.CancelInvoice].
+	// Reuse it on retries and check [InvoiceStatusResponse].CancelList
+	// for it first (the CancelList of a statement row has neither ExtRef
+	// nor Status). Retry only when every attempt either is listed there
+	// as failed or got its own answer with a 4xx other than 408 and 429;
+	// a refused repeat says nothing about an earlier attempt whose
+	// answer was lost. Never derive ExtRef from the list length or
+	// generate a new value per attempt.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units. Required: zero or
 	// a negative value is rejected with [ErrInvalidAmount] before

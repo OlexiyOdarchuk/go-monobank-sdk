@@ -642,17 +642,20 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // off: modifiedDate is when the invoice changed, not when it was sent.
 ```
 
-Use a stable refund ID from your records as `ExtRef` for every attempt.
-The length of `CancelList` can miss a pending refund, and a fresh random
-ID on each retry prevents lookup. After losing a response, check
-every entry with the original `ExtRef` in `CancelList` from `InvoiceStatus`
-(the statement's `CancelList` has neither `ExtRef` nor a status). An earlier
-failure can hide a later success if you stop at the first match. Retry only
-when every attempt either is listed there as failed or got its own answer
-with a 4xx other than 408 and 429. A refused repeat says nothing about an
-earlier attempt whose answer was lost. The bank documents no
-deduplication by ExtRef. A missing list or statement entry leaves
-the outcome unknown. Confirm it before repeating any payment or refund.
+Use a stable refund ID from your records as `ExtRef` for every attempt. The
+length of `CancelList` can miss a pending refund, and a fresh random ID on each
+retry prevents lookup. After losing a response, check every entry with the
+original `ExtRef` in `CancelList` from `InvoiceStatus` (the statement's
+`CancelList` has neither `ExtRef` nor a status). An earlier failure can hide a
+later success if you stop at the first match. Retry only when every attempt
+either is listed there as failed or got its own answer with a 4xx other than
+408 and 429. A refused repeat says nothing about an earlier attempt whose
+answer was lost. The bank documents no deduplication by ExtRef. Mark the
+`ExtRef` as sent in your records before the request: `CancelList` alone does
+not show an attempt whose answer was lost. If it is marked, not listed and got
+no such 4xx, do not send again. An attempt answered with 408, 429 or 5xx, or
+not at all, that never appears in the list stays unknown for good: a person
+checks the merchant cabinet or asks the bank's support.
 
 The same applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
 lost response the outcome is unknown. Do not resend automatically; check
@@ -665,18 +668,28 @@ Before you decide that an order is paid or unpaid:
 - **Statement.** A row can be `hold`, `processing`, `success` or `failure`.
   Only `success` means that the invoice was paid. No status shows a refund:
   refunds are only in the row's `CancelList`, so check it before you ship.
-  A missing row proves nothing.
+  A missing row proves nothing. When you search by `Reference`, look at every
+  row, not only the first, and skip those with `failure`: each tells only about
+  its own invoice. Follow `hold` and `processing` by their `InvoiceID`. The docs
+  leave the value of `Reference` to the merchant, so a new one for every attempt,
+  stored before sending, tells the attempts apart. Keep the link from the order
+  to all its attempts and check every earlier one before a new attempt, or two
+  payments of one order go unnoticed.
 - **QR cash desk.** If the response to `CreateInvoice` with `QrID` was lost,
-  the amount may be on the printed code, and a buyer can pay it. Before
-  sending again, read `QRDetails`. If it shows your invoice (compare
-  `Reference` in `InvoiceStatus`), keep it. Or reset the amount with
-  `QRResetAmount`, invalidate the invoice with `RemoveInvoice` and check with
-  `InvoiceStatus` that it was not paid, before you create a new one: the docs
-  do not say that a reset makes the invoice unpayable. After
-  `ORDER_IN_PROGRESS` create no other invoice, follow that `InvoiceID`. No
-  `InvoiceID` does not prove that the request was lost, the buyer may have
-  paid already: look for your `Reference` in the statement. A missing row
-  there proves nothing either.
+  the amount may be on the printed code, and a buyer can pay it. Before sending
+  again, read `QRDetails`, and only then the statement: read in the other
+  order, a payment made between the two reads shows in neither. If the desk
+  shows your invoice (compare `Reference` in `InvoiceStatus`), keep it. Or
+  reset the amount with `QRResetAmount`, invalidate the invoice with
+  `RemoveInvoice` and check with `InvoiceStatus` that it was not paid, before
+  you create a new one: the docs do not say that a reset makes the invoice
+  unpayable. After `ORDER_IN_PROGRESS` create no other invoice, follow that
+  `InvoiceID`. No `InvoiceID` does not prove that the request was lost, the
+  buyer may have paid already: look in the statement for a row with your
+  `Reference` that is not `failure`. A failed row tells only about its own
+  invoice, and another one may still be payable. If both show nothing, or one
+  read failed and the other shows nothing, the result is unknown, not "not
+  found": do not issue again, check both later.
 - **3-D Secure.** In the response of `PaymentDirect` and `WalletPayment`
   check `Status` first: `success` and `failure` are final. Send the buyer to
   `TDSUrl` only when `Status` is `processing` and `TDSUrl` is not empty;

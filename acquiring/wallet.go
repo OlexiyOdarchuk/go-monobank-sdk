@@ -90,7 +90,9 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 //
 // After a lost response, reconcile before sending again. A missing
 // statement entry alone cannot rule out a successful operation, and an
-// entry proves a payment only with [StatusSuccess].
+// entry proves a payment only with [StatusSuccess]. A failed entry with the
+// same Reference tells only about its own invoice; see [Client.Statement]
+// for how to search.
 func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*WalletPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest

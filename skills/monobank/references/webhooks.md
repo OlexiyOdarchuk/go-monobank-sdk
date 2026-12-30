@@ -13,21 +13,32 @@ When an acquiring response or webhook is missing:
 - A row of `acquiring.Client.Statement` means that the invoice was paid only with status
   `success`; it can also be `hold`, `processing` or `failure`. No status shows a refund:
   refunds are only in the row's `CancelList`, so check it before shipping. A missing row
-  proves nothing.
-- Repeat a refund only with the same `ExtRef`, and only when every attempt with it either
-  is listed as failed in `CancelList` of `acquiring.Client.InvoiceStatus` or got its own
-  answer with a 4xx other than 408 and 429. A refused repeat says nothing about an earlier
-  attempt whose answer was lost, and an attempt that is not listed may still be under way.
-  The statement's `CancelList` has neither `ExtRef` nor a status.
+  proves nothing. When searching by `Reference`, look at every row, not only the first, and
+  skip those with `failure`: each tells only about its own invoice. Follow `hold` and
+  `processing` by their invoice ID. The docs leave the value of `Reference` to the merchant,
+  so a new one for every attempt, stored before sending, tells the attempts apart. Keep the
+  link from the order to all its attempts and check every earlier one before a new attempt,
+  or two payments of one order go unnoticed.
+- Repeat a refund only with the same `ExtRef`, and only when every attempt with it either is
+  listed as failed in `CancelList` of `acquiring.Client.InvoiceStatus` or got its own answer
+  with a 4xx other than 408 and 429. A refused repeat says nothing about an earlier attempt
+  whose answer was lost. Mark the `ExtRef` as sent in your records before the request: if it
+  is marked, not listed and got no such 4xx, do not send again. An attempt answered with
+  408, 429 or 5xx, or not at all, that never appears in the list stays unknown for good: a
+  person checks the merchant cabinet or asks the bank's support. The statement's
+  `CancelList` has neither `ExtRef` nor a status.
 - After a lost response to an invoice for a QR cash desk, read `acquiring.Client.QRDetails`
-  before sending again. If it shows your invoice, keep it. Or reset the amount with
-  `acquiring.Client.QRResetAmount`, invalidate the invoice with
+  before sending again, and only then the statement: read in the other order, a payment made
+  between the two reads shows in neither. If the desk shows your invoice, keep it. Or reset
+  the amount with `acquiring.Client.QRResetAmount`, invalidate the invoice with
   `acquiring.Client.RemoveInvoice` and check with `acquiring.Client.InvoiceStatus` that it
   was not paid, before creating a new one: the docs do not say that a reset makes the
   invoice unpayable. After `ORDER_IN_PROGRESS` create no other invoice and follow that
   invoice ID. No invoice ID does not prove that the request was lost, the buyer may have
-  paid already: look for your `Reference` in the statement. A missing row there proves
-  nothing either.
+  paid already: look in the statement for a row with your `Reference` that is not `failure`.
+  A failed row tells only about its own invoice, and another one may still be payable. If
+  both show nothing, or one read failed and the other shows nothing, the result is unknown,
+  not "not found": do not issue again, check both later.
 - In the response of `acquiring.Client.PaymentDirect` or `acquiring.Client.WalletPayment`
   `success` and `failure` are final. Send the buyer to `TDSUrl` only when the status is
   `processing` and `TDSUrl` is not empty. Otherwise, while the status is not final, use
