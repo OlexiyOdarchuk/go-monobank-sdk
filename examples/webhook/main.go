@@ -7,7 +7,9 @@
 // bank know. Generate it once (openssl rand -hex 32) and give the bank the
 // full address:
 //
-//	personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)
+//	if err := personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret); err != nil {
+//		log.Fatal(err)
+//	}
 package main
 
 import (

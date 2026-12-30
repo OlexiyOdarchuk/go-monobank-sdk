@@ -649,10 +649,13 @@ func TestNewCorpAuthMaker_notEncryptedKey(t *testing.T) {
 	}
 
 	for name, in := range map[string][]byte{
-		"no headers":                               key,
-		"another header":                           withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Comment": "ENCRYPTED"}),
-		"Proc-Type MIC-ONLY":                       withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,MIC-ONLY"}),
-		"Proc-Type MIC-CLEAR":                      withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,MIC-CLEAR"}),
+		"no headers":          key,
+		"another header":      withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Comment": "ENCRYPTED"}),
+		"empty Proc-Type":     withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": ""}),
+		"lowercase":           withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,encrypted"}),
+		"CRL":                 withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,CRL"}),
+		"Proc-Type MIC-ONLY":  withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,MIC-ONLY"}),
+		"Proc-Type MIC-CLEAR": withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,MIC-CLEAR"}),
 		"Proc-Type that does not end in ENCRYPTED": withHeaders(ecPrivateKeyBlockType, der, map[string]string{"Proc-Type": "4,ENCRYPTED-X"}),
 		"DEK-Info without Proc-Type":               withHeaders(ecPrivateKeyBlockType, der, map[string]string{"DEK-Info": "AES-256-CBC,00112233445566778899AABBCCDDEEFF"}),
 		"an empty line where the headers were":     bytes.Replace(key, []byte("-----\n"), []byte("-----\n\n"), 1),
@@ -895,6 +898,10 @@ func TestNewCorpAuthMaker_pkcs8TaggedElements(t *testing.T) {
 		"[0] with several attributes": tagged(t, 0, append(sequence(t, integer), sequence(t, integer)...)),
 	} {
 		for place, after := range places(element) {
+			if strings.HasPrefix(name, "[0]") && place != "alone" {
+				requireRefused(t, pkcs8With(t, 1, pkcs8Algorithm(t), der, after...), "attributes out of order", f[1])
+				continue
+			}
 			t.Run("loads, "+name+", "+place, func(t *testing.T) {
 				m, err := NewCorpAuthMaker(pkcs8With(t, 1, pkcs8Algorithm(t), der, after...))
 				require.NoError(t, err)
@@ -937,8 +944,9 @@ func TestNewCorpAuthMaker_pkcs8TaggedElements(t *testing.T) {
 // SEC1 key that has only its own fields, in order, and whose stored
 // public key, when there is one, is the maker's. The PKCS#8 around it has
 // version 0 or 1, an AlgorithmIdentifier of two elements and only
-// context-specific elements after the key: a [1] is the maker's too, the
-// others are constructed, and those besides [0] hold one element.
+// context-specific elements after the key: at most one [0], right after
+// the key, then at most one [1], the maker's too, then the others. All
+// but [1] are constructed, and those besides [0] hold one element.
 func FuzzNewCorpAuthMaker(f *testing.F) {
 	for _, in := range [][]byte{
 		secKey, secKeyPKCS8, secKeyNoPublic, secKeyCompressed, secKeyExplicit, secKeyExplicitPKCS8,
@@ -1039,6 +1047,9 @@ func pkcs8Seeds(f *testing.F) [][]byte {
 		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0}, point)),
 		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0xa0, null), wrap(0x81, []byte{0}, point)),
 		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0, 4}, point[:64])),
+		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0}, point), wrap(0xa0, null)),
+		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0x81, []byte{0}, point), wrap(0x81, []byte{0}, point)),
+		wrap(0x30, v(1), algo.FullBytes, key.FullBytes, wrap(0xa2, null), wrap(0x81, []byte{0}, point)),
 		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0x80, null)),
 		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0xa2, null)),
 		wrap(0x30, v(0), algo.FullBytes, key.FullBytes, wrap(0x82, null)),
@@ -1067,8 +1078,15 @@ func requireStrictPKCS8(t *testing.T, der []byte, pub *ecdsa.PublicKey) {
 	require.GreaterOrEqual(t, len(elements), 3)
 	require.Contains(t, []string{"\x00", "\x01"}, string(elements[0].Bytes))
 	require.Len(t, children(elements[1].FullBytes), 2)
-	for _, e := range elements[3:] {
+	for i, e := range elements[3:] {
 		require.Equal(t, asn1.ClassContextSpecific, e.Class)
+		switch e.Tag {
+		case 0:
+			require.Zero(t, i, "[0] is not right after the key")
+		case 1:
+			// The element before [1] is the key itself or a [0].
+			require.True(t, i == 0 || i == 1 && elements[3].Tag == 0, "[1] is not right after the key or [0]")
+		}
 		if e.Tag != 1 {
 			require.True(t, e.IsCompound)
 			if e.Tag != 0 {
@@ -1082,5 +1100,35 @@ func requireStrictPKCS8(t *testing.T, der []byte, pub *ecdsa.PublicKey) {
 		point, err := secp256k1.ParsePubKey(e.Bytes[1:])
 		require.NoError(t, err)
 		require.True(t, point.ToECDSA().Equal(pub))
+	}
+}
+
+func TestPKCS8OptionalFieldOrder(t *testing.T) {
+	f, id := sec1Fields(t, false)
+	der := sequence(t, f[:]...)
+	own := outerPublicKey(t, append([]byte{0}, pointOf(t, f[3])...)...)
+	attr := tagged(t, 0, nil)
+	ext := tagged(t, 2, mustMarshal(t, 1))
+	for _, v := range []int{0, 1} {
+		for name, fields := range map[string][][]byte{
+			"duplicate public key":                   {own, own},
+			"constructed public key after primitive": {own, f[3]},
+			"late attributes":                        {own, attr},
+			"repeated attributes":                    {attr, attr},
+			"public key after extension":             {ext, own},
+			"attributes after extension":             {ext, attr},
+		} {
+			t.Run(fmt.Sprintf("%d/%s", v, name), func(t *testing.T) {
+				in := pkcs8With(t, v, pkcs8Algorithm(t), der, fields...)
+				requireRefused(t, in, "export", f[1])
+			})
+		}
+		for _, fields := range [][][]byte{{attr, own, ext}, {own}, {tagged(t, 2, []byte{0x0e, 0})}} {
+			maker, err := NewCorpAuthMaker(pkcs8With(t, v, pkcs8Algorithm(t), der, fields...))
+			require.NoError(t, err)
+			require.Equal(t, id, maker.KeyID)
+		}
+		huge := []byte{0xbf, 0x88, 0x80, 0x80, 0x80, 0x00, 0x03, 2, 1, 1}
+		requireRefused(t, pkcs8With(t, v, pkcs8Algorithm(t), der, huge), "unreadable", f[1])
 	}
 }
