@@ -127,8 +127,7 @@ const BaseURL = "https://api.monobank.ua"
 // error mapping) plus typed methods and DTOs for acquiring.
 type Client struct {
 	c monobank.Client
-	// mode is a string so that fmt, which calls no methods on unexported
-	// fields, prints it by name.
+	// mode is empty in a zero Client; read it through [Client.Mode].
 	mode             Mode
 	splitOnTestToken bool
 }

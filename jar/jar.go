@@ -121,8 +121,9 @@ var ErrEmptyJarID = errors.New("jar: empty longJarID")
 var ErrEmptyClientID = errors.New("jar: empty clientID")
 
 // ErrInvalidUserAgent is returned by [New] when the application part given
-// to [WithUserAgentPrefix] is empty or only whitespace, or has a line break
-// or a control character. The error text does not repeat the value.
+// to [WithUserAgentPrefix] is empty or only spaces and tabs, or has a
+// character other than a space and visible ASCII. The error text does not
+// repeat the value.
 var ErrInvalidUserAgent = errors.New("jar: invalid User-Agent")
 
 // ErrInsecureBaseURL indicates [WithAPIBaseURL] / [WithSendBaseURL]
@@ -393,8 +394,12 @@ func WithInsecureBaseURL(allow bool) Option {
 //
 // Give the application's name and version. The bank sees and may keep the
 // value, so it must not hold a token, another secret or personal data.
-// [New] refuses a part that is empty or only whitespace, or has a line
-// break or a control character, with [ErrInvalidUserAgent].
+//
+// Spaces and tabs around the part are dropped. What is left has to be
+// visible ASCII, spaces inside allowed: [New] refuses an empty part and one
+// with any other character, a letter outside ASCII, a tab or a line break
+// included, with [ErrInvalidUserAgent]. Parentheses make a comment in this
+// header; that they are balanced is not checked and is yours to see to.
 //
 // To replace the header, set it in the Transport of the client given to
 // [WithHTTPClient]: it has the last word.

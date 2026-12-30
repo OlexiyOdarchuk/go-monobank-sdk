@@ -51,6 +51,7 @@ func TestUserAgent(t *testing.T) {
 	sdk := monobank.UserAgent()
 	assertAll(t, sdk, userAgents(t))
 	assertAll(t, "acme/1.2.3 "+sdk, userAgents(t, jar.WithUserAgentPrefix("acme/1.2.3")))
+	assertAll(t, "Acme Shop/2 "+sdk, userAgents(t, jar.WithUserAgentPrefix(" Acme Shop/2\t")))
 	// The last one counts, a refused earlier one included.
 	assertAll(t, "b/2 "+sdk, userAgents(t, jar.WithUserAgentPrefix("a\n"), jar.WithUserAgentPrefix("b/2")))
 }
@@ -71,7 +72,7 @@ func TestUserAgent_transportWins(t *testing.T) {
 }
 
 func TestWithUserAgentPrefix_refused(t *testing.T) {
-	for _, app := range []string{"", " ", "MARK\n", "MARK\r\nX: y", "MARK\x00", "MARK\t1", "MARK\u0085"} {
+	for _, app := range []string{"", " ", "MARK\n", "MARK\r\nX: y", "MARK\x00", "MARK\t1", "MARK\x7f", "MARK\u0085", "MARK\u2028", "MARK-крамниця/1"} {
 		c, err := jar.New(jar.WithUserAgentPrefix(app))
 		require.ErrorIs(t, err, jar.ErrInvalidUserAgent, "%q", app)
 		assert.Nil(t, c)
@@ -80,5 +81,5 @@ func TestWithUserAgentPrefix_refused(t *testing.T) {
 	_, err := jar.New(jar.WithUserAgentPrefix(""))
 	require.EqualError(t, err, "jar: invalid User-Agent: the application part is empty")
 	_, err = jar.New(jar.WithUserAgentPrefix("a\n"))
-	require.EqualError(t, err, "jar: invalid User-Agent: the application part has a line break or a control character")
+	require.EqualError(t, err, "jar: invalid User-Agent: the application part has a character other than a space and visible ASCII")
 }
