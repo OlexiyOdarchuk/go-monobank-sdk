@@ -559,11 +559,10 @@ func isInsecureBaseURL(u string) bool {
 // [ErrEmptyJarID] without sending a request.
 //
 // A 429, a 5xx answer and a failure of the network (a refused connection, a
-// timeout) are retried by default, up to 3 attempts in total (see
+// timeout, an answer that breaks off) are retried by default, up to 3 attempts in total (see
 // [WithRetry] for the numbers, and to turn that off). What comes back after
-// the last attempt is the error of that attempt. A 404, any other status, a
-// 200 that reports an error and an answer that breaks off are returned at
-// once.
+// the last attempt is the error of that attempt. A 404, any other status and
+// a 200 that reports an error are returned at once.
 //
 // A 200 answer with a non-empty errCode, or with an errCode that is
 // neither a string nor null, or without jarId, amount or currency (null
@@ -740,8 +739,7 @@ type shortIDRequest struct {
 // turn that off). A 429 can cost up to two more requests to this host, which
 // has stricter limits; WithRetry(1, 0, 0) switches that off. What comes back
 // after the last attempt is the error of that attempt. A 404, any other
-// status, a 200 that reports an error and an answer that breaks off are
-// returned at once.
+// status and a 200 that reports an error are returned at once.
 //
 // A 200 answer with a non-empty errCode, or with an errCode that is
 // neither a string nor null, or without any of extJarId, longJarId,

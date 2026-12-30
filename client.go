@@ -515,6 +515,16 @@ func (c Client) StatementPacing() time.Duration {
 // io.Writer mode the Writer has by then received the bytes up to the
 // limit.
 //
+// If such a body breaks off, the call is retried as after any failure of the
+// network, see [WithRetry]. A Writer gets the body of the last attempt only if
+// it has Len() int and Truncate(int), as [bytes.Buffer] does; one without them
+// that has already received a part gets the error instead. A request that
+// changes something (not GET, HEAD, OPTIONS or a read-only POST) succeeds if
+// the part that came is whole JSON, except into a Writer. Any other error after
+// an expected status then ends with "the operation may have been done", also
+// when v is nil: the bank has accepted the request. For a Writer the caller has
+// to say so.
+//
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
 // turns retries off, and says what is retried after a failure of the

@@ -299,7 +299,10 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 // from a proxy after the bank has deleted the contact; the repeated
 // attempt then gets 404. DeleteContact returns nil for a 404 on a
 // repeated attempt, since the contact is gone either way, and the 404
-// error only when the first attempt got it. After any other error the
+// error when the first attempt got it or the earlier ones were refused with
+// 429. The 404 has to have an empty or JSON body; one with another body, or
+// another 4xx on a repeated attempt, is returned wrapped in
+// [ErrOutcomeUnknown]. After any other error the
 // contact may or may not have been deleted; deleting it again is
 // safe.
 // https://corp-api.monobank.ua/docs/#operation/delete-salary-contact-by-id
@@ -351,10 +354,10 @@ func (c *Client) sendDelete(req *http.Request, expected ...int) (repeated.Outcom
 // is made; the error names the position of the first such id, counting from 1,
 // and does not repeat it.
 //
-// By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
-// repeated attempt does not tell whether the earlier attempt deleted
+// By default a 5xx is retried ([monobank.WithRetry]). A 404 or another 4xx on
+// a repeated attempt does not tell whether the earlier attempt deleted
 // the contacts or one of the ids does not exist, so it is returned
-// wrapped in [ErrOutcomeUnknown] as well as the 404
+// wrapped in [ErrOutcomeUnknown] as well as the
 // [monobank.APIError]: look the contacts up ([Client.ContactByID])
 // before acting on it. After any other error some or all of the
 // contacts may have been deleted.

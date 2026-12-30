@@ -326,8 +326,8 @@ func isInsecureBaseURL(uri string) bool {
 // once never is. A 4xx other than 429 is returned without a retry, because
 // it is an answer and not an accident.
 //
-// After a failure of the network (a connection that breaks, a timeout of
-// the attempt) it is not known whether the server got the request, so fewer
+// After a failure of the network (a connection that breaks, before the
+// answer or in the middle of it, a timeout of the attempt) it is not known whether the server got the request, so fewer
 // are retried: GET, HEAD, OPTIONS, the read-only POST and requests with
 // an Idempotency-Key. PUT, DELETE and what only [WithUnsafeRetries] allows are
 // returned. A request that could not connect at all (a failed lookup, a
@@ -340,8 +340,8 @@ func isInsecureBaseURL(uri string) bool {
 // that is sent once, and any other write without a key, is not repeated after
 // a failed connection. An *http.Transport with a function of yours in
 // TLSNextProto counts as another one; so should one with RegisterProtocol for
-// https, but the SDK cannot see that. An answer that breaks off is returned as
-// an error, and nothing is retried once the caller's context has ended.
+// https, but the SDK cannot see that. Nothing is retried once the caller's context
+// has ended.
 //
 // When the attempts are used up, the error is that of the last one.
 //

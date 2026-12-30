@@ -228,8 +228,9 @@ func (c *Client) PaymentStatus(
 // success, any other status returns the bank's 4xx, and a failed read
 // returns an error wrapping [ErrOutcomeUnknown], the 4xx
 // [monobank.APIError] and the read's error. An id set with
-// [ContextWithRequestID] goes with the DELETE; the read has its own. A 4xx on
-// the first attempt is returned as it is. After any other error, a timeout or a
+// [ContextWithRequestID] goes with the DELETE; the read has its own. A 404 of that
+// read, after a 404 with an empty or JSON body too, is success. A 4xx is returned
+// as it is on the first attempt and after attempts refused with 429. After any other error, a timeout or a
 // 5xx included, the payment may or may not have been cancelled: read
 // its status before acting.
 func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paymentID string) error {

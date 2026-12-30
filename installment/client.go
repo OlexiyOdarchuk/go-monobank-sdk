@@ -242,7 +242,11 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // out as well. The methods that change an order say what to do then, and
 // this error of [Client.ConfirmOrder], [Client.RejectOrder] and
 // [Client.ReturnOrder] says it in its text: read the state of the order
-// before repeating the call.
+// before repeating the call. Of the other calls that create or cancel something
+// it ends with "the operation may have been done", unless the bank says why
+// there is no order. An answer whose JSON came whole before the connection broke
+// is no error. A call that only reads is repeated after an answer that broke
+// off, see [WithRetry].
 //
 // The text of an answer that does not decode names the field, never its
 // value.
@@ -752,7 +756,7 @@ func (c *Client) scrubURL(err error, path string) error {
 // A temporary failure is repeated as [WithRetry] says, unless ctx is marked
 // with [noretry.With]: every method that creates or changes something marks
 // it, and TestEveryWriteIsSentOnceOrRepeatable of the root package has the
-// list. The errors of read are not repeated.
+// list. Of the errors of read only a body that broke off is repeated.
 func (c *Client) post(ctx context.Context, path, accept string, in any, wantStatus []int, read func(*http.Response) error) error {
 	body, err := json.Marshal(in)
 	if err != nil {

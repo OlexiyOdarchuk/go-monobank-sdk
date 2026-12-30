@@ -156,7 +156,10 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 //
 // By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
 // repeated attempt is success: the payslips are not in the import
-// either way. A 404 on the first attempt is returned as an error.
+// either way. The 404 has to have an
+// empty or JSON body, and the earlier attempt an answer that was lost, a 408 or
+// a 5xx; after another 4xx, or a 404 with another body, the error wraps
+// [ErrOutcomeUnknown]. A 404 on the first attempt is returned as an error.
 // https://corp-api.monobank.ua/docs/#operation/batchDeletePayslips
 func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) error {
 	if in == nil {
@@ -230,7 +233,10 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 //
 // By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
 // repeated attempt is success: an earlier attempt that got a 5xx
-// deleted the import. A 404 on the first attempt is returned as an
+// deleted the import. The 404 has to have an
+// empty or JSON body, and the earlier attempt an answer that was lost, a 408 or
+// a 5xx; after another 4xx, or a 404 with another body, the error wraps
+// [ErrOutcomeUnknown]. A 404 on the first attempt is returned as an
 // error.
 // https://corp-api.monobank.ua/docs/#operation/deleteImport
 func (c *Client) DeleteImport(ctx context.Context, period string) error {

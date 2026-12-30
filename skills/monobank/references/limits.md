@@ -43,7 +43,7 @@ func TestRateLimit(t *testing.T) {
 ```
 
 Safe requests are retried by default on 429 and 5xx: 3 attempts in total, 500 ms base
-delay. After a network failure only reads and requests with an Idempotency-Key are
+delay. After a network failure, an answer that breaks off included, only reads and requests with an Idempotency-Key are
 retried; a request that could not connect was not sent, so any request is, a write
 only with the standard transport (an `*http.Transport` that nothing wraps). The
 installment client repeats only the calls that read, with the same
@@ -60,7 +60,8 @@ money or create something that can be paid, Open Banking consents, and a few mor
 godoc says so. The three
 business calls with an Idempotency-Key are retried.
 
-A timeout or an undecodable success response can leave a write's outcome unknown.
+A timeout or an unusable success response can leave a write's outcome unknown; the error of
+the latter says "may have been done".
 For a business payment generate a key with `business.NewIdempotencyKey` once,
 store it with the logical payment and pass it to `business.Client.PreparePayment`.
 Reuse that key only for the same operation. Reconcile with
