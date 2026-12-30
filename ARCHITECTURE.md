@@ -570,14 +570,17 @@ three times in a row is `monobank.ErrEmptyResponse`.
 ## Webhooks and callbacks
 
 `internal/bodyread` applies one read deadline to the whole body (10 s by default) for the
-SDK handlers and the relay API; a body that does not arrive in time is answered 408, and
-the receivers of the bank's requests answer 408 to one that breaks off too. They set the
-limits before their first check: an answer given before the body is read closes the HTTP/1
-connection (over HTTP/2 only the stream ends). The deadline is cleared once the body was
-read to its end. A `Content-Length`
-over the limit is refused with 413 without reading. A deadline set by middleware is
-replaced. A method a receiver does not take is answered 405 with `Allow`; only the personal
-one takes `GET` and `HEAD`, as only its spec describes a check with `GET`. Where the deadline cannot be set, the body is read without it and the server's own
+SDK handlers and the relay API; a body that does not arrive in time or breaks off is
+answered 408 (in the relay API with one text for both, as `relay/1` has it). The receivers
+of the bank's requests set the limits before their first check: an answer given before the
+body is read closes the HTTP/1 connection (over HTTP/2 only the stream ends). The deadline
+is cleared once the body was read to its end and stays after a failed read, so it also
+bounds what net/http reads before it sends the answer. A `Content-Length` over the limit is
+refused without reading: 413, in the relay API its own answer for a body that is too large.
+A deadline set by middleware is replaced. A method a receiver does not take is answered 405
+with `Allow`; only the personal one takes `GET` and `HEAD`, as only its spec describes a
+check with `GET`. Where the deadline cannot be set, the body is read without it and the
+server's own
 timeouts apply. The routes of `laravelmonobank` have the same default, but Laravel reads a
 JSON body before the handler, so only Laravel's limit applies to it: `SERVER_BODY_TIMEOUT`,
 how long a body may go without new data. When the handler reads the body, the earlier of the
@@ -927,7 +930,9 @@ after a failed `OnEvent`, is not queued again.
 host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
 and is recognized in a fixed order: a relay key (`mrk_` + 10-character id + `_` + 43
 characters, parsed by position; stored as its SHA-256), the admin secret (kept as its
-SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank's
+SHA-256; `New` refuses one with a space or a tab at either end or another control
+character anywhere, because no header carries it), the account's token (only with
+`AccountCheck`: the relay asks the bank's
 client-info with it, at most once per 5 s for the whole relay and without any
 `monobank.WithRateLimiter` from its `Options`, and caches the answer by the
 token's SHA-256; a token the bank accepted in the last 24 hours, remembered in memory by
@@ -941,11 +946,13 @@ valid relay key is accepted, checked in memory and not counted. The limiter hold
 clients with failures in the last minute or an attempt in progress, in the order of their
 last failure, so a full table (10 000) forgets the oldest without a scan. The address is
 `RemoteAddr`, or from `X-Forwarded-For` only behind `TrustedProxies` (a hop may carry a
-port; a hop that is not an address is counted per proxy). The account check takes the
-expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
+port; a hop that is not an address is counted per proxy). `New` refuses an IPv6 prefix over
+the whole IPv4-mapped range, such as `::/0`, which would match no IPv4 proxy. The account
+check takes the expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
 account token while the two disagree; of the bank's answers only 401 and 403 refuse a token, and
 any other answer holds back checks of that token for the bank's `Retry-After` (5 s to
-5 minutes). A 403 with an HTML page (`Content-Type: text/html`), or with another body that
+5 minutes), a client-info with a top-level member twice or not in UTF-8 included.
+A 403 with an HTML page (`Content-Type: text/html`), or with another body that
 is not JSON, is such an other answer, but it holds back the checks of every token, because
 the bank's edge sends it when it blocks an address: until the same wait has passed, a check
 that needs the bank, also of a token remembered for 24 hours, gets 503 `BANK_UNAVAILABLE`
@@ -965,7 +972,14 @@ A 403 with no body refuses. Request bodies are
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
 filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,
-`Sync`, rename, directory sync). Changes of the keys are made one at a time, the write
+`Sync`, rename, directory sync). `parseState` reads it with the filter's own JSON reader, not
+`encoding/json`, so that a damaged file stops `New` and no missing field is read as "unset":
+all fields but the two the writer leaves out when empty are required, and an error has the
+field and the entry's index only. A negative `expiresAt` is refused too.
+One over the maximum, 253402207200 as in monobank-rs, is read as the maximum, and a
+target whose URL the rules now refuse is held back.
+Files that relays wrote are in `webhook/relay/testdata/interop`, for the tests of both SDKs.
+Changes of the keys are made one at a time, the write
 included, under a lock that key checks do not take, so a slow disk holds up only other
 changes. A new or changed key is put in memory once the file has it; a revocation is in
 memory at once and is undone if it cannot be saved. Errors that do not undo a change are
@@ -1232,6 +1246,16 @@ because a warn is given once per process: the settings from `undocumented.Config
 (each at most 1024, under one mutex that is never held around a log call), and a flag
 that stops detection after a panic in report code or when a set is full. No goroutine
 is started for them.
+
+A report names an endpoint by the row of a generated table (`endpoints_gen.go`), never by
+the path of the request. `scripts/check-undocumented.py` writes the table from the pinned
+specs, with the statuses each lists for a route, and from the two lists that monobank-rs
+owns and the report server checks reports against: the endpoints and webhooks, and the JSON
+names. The copies are in `testdata/undocumented/shared/`. CI checks offline that the table is
+what these files give and that its specs are the pinned ones, and a test calls every method
+of every client and looks its requests up in the table. A weekly workflow compares the copies
+with monobank-rs. An endpoint outside the shared list (today `GET /bank/jar/{longJarId}`)
+will give the warn and never be sent. No client or handler makes a report yet.
 
 ## Staying true to the API
 
