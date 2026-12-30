@@ -304,7 +304,8 @@ type LocalPayment struct {
 //   - "refund": LocalRefunded and RemoteRefunded (the sum of
 //     CancelList) differ. RemoteRefunded has only the refunds in the
 //     currency of the invoice; one in another currency, or a sum over
-//     int64, or one that no compared row has, is always a mismatch, even if the two look equal.
+//     int64, or one that no compared row has, is always a mismatch,
+//     even if the two look equal.
 type Mismatch struct {
 	InvoiceID      string
 	Reason         string
@@ -367,6 +368,7 @@ func (r *Reconciliation) Clean() bool {
 // rows is not found. OnlyRemote has all the rows. A local Status of
 // "reversed" ([InvoiceReversed]) matches a [StatusSuccess] row whose refunds
 // add up to its amount.
+//
 // A refund that only a row left out has is a "refund" mismatch, even if the
 // sum is that of the local record. Two different rows with [StatusHold] that
 // match the local record are read as clean.

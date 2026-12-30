@@ -757,6 +757,19 @@ func TestSubscriptionsAll_emptyPagesInARow(t *testing.T) {
 	}
 }
 
+// A page of rows that cannot be read is not an empty one.
+func TestSubscriptionsAll_badPagesInARow(t *testing.T) {
+	bad := `{"list":[{}],"pagination":{"totalPages":5}}`
+	cli, asked := countedPages(t, bad, bad, bad, bad, bad)
+	errs := 0
+	for _, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}) {
+		require.ErrorContains(t, err, "list[0]")
+		errs++
+	}
+	assert.Equal(t, 5, errs)
+	assert.Equal(t, 5, *asked)
+}
+
 func TestWallet_badRowKeepsTheOthers(t *testing.T) {
 	const good = `{"cardToken":"tok-good","maskedPan":"424242******4242"}`
 	for _, row := range []string{
