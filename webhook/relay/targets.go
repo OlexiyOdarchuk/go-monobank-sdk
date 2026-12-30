@@ -78,13 +78,18 @@ func (a *api) newDynamicTarget(owner, raw string) (*target, *apiError) {
 	if err != nil {
 		return nil, badRequest("the target's URL cannot be used")
 	}
+	a.asDynamic(t, owner)
+
+	return t, nil
+}
+
+// asDynamic gives t an id and the client for targets of owner.
+func (a *api) asDynamic(t *target, owner string) {
 	t.id = newTargetID()
 	t.client = a.strictClient
 	if privileged(owner) {
 		t.client = a.privilegedClient
 	}
-
-	return t, nil
 }
 
 // notAllowed tells why the options, or the slots of its owner, do not

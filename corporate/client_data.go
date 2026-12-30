@@ -24,7 +24,8 @@ import (
 // [auth.PermFOP] (with "S" or "F" alone, [auth.PermAccountList] or
 // [auth.PermFOPList], the accounts come without them, see
 // [bank.Account.HasBalance]), and isAdult only with "A" ([auth.PermAdult];
-// [bank.ClientInfo.IsAdult] stays nil without it).
+// [bank.ClientInfo.IsAdult] stays nil without it). The spec does not require
+// clientId either, so an empty ID is not an error here.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
 	var out bank.ClientInfo
@@ -60,6 +61,10 @@ func (c *Client) clientInfo(ctx context.Context, requestID string, out any) erro
 // out escaped but is signed unescaped, and the spec does not say
 // which form the bank verifies: see [auth.Corp.SetAuth].
 //
+// An answer of null, not a list, is an error wrapping
+// [monobank.ErrEmptyResponse]. A row without id, time or amount, which the
+// spec requires, is an error that names its place in the answer.
+//
 // The rows do not carry the account currency, so Amount and Balance
 // may come with a zero Code; [bank.Transaction] says when, and
 // [bank.Transactions.SetAccountCurrency] sets it.
@@ -78,11 +83,12 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out bank.Transactions
+	var out statement.Page
 	if err := c.do(req, c.authMaker.New(requestID), &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return out, nil
+
+	return out.Rows, nil
 }
 
 // TransactionsRange paginates [Client.Transactions] over an
@@ -109,7 +115,7 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // together with the error, so a caller can keep them. Rows come newest
 // first, so only rows at the time of the last one or older are missing:
 // call again with the same from and with to set to the time of the last
-// row, and drop the duplicates by [bank.Transaction.ID].
+// row, and drop the rows of that second you already have.
 //
 // A 400 "Value field 'to' out of bounds" can mean the window ends
 // before the account was opened, according to the corporate spec.

@@ -16,8 +16,8 @@ import (
 
 // ErrInvalidWebHook is returned by [Client.SetWebHook] when the address
 // is empty or blank, cannot be parsed, is not an absolute http(s) URL
-// with a host, or contains userinfo or a fragment. The error text does
-// not contain the address.
+// with a host, or contains whitespace, userinfo, a fragment, or a host or
+// port that cannot be. The error text does not contain the address.
 var ErrInvalidWebHook = errors.New("corporate: invalid webhook address")
 
 // ErrInsecureWebHook is returned by [Client.SetWebHook] when the
