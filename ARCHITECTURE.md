@@ -400,6 +400,19 @@ three times in a row is `monobank.ErrEmptyResponse`.
   no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
   (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
   parses, or its base64. The block alone is sent, as base64.
+- `acquiring` checks a 200 answer in the call, not in an `UnmarshalJSON` (`answers.go`): the
+  webhook handler and callers decode the same types, and a method on one is promoted into
+  the structs that embed it. A write needs its id and status (or the page's URL), a row of
+  money its id, status, amount and currency, as far as the spec requires them there; any
+  other field may be absent or unreadable and stays empty. A missing field matches
+  `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
+  done and comes with what was read; so does that of a body that broke off, unless a whole
+  JSON value came before that. A write without a body in the spec fails only on an `errCode`
+  in it or on a body that broke off, which could have held one. A bad row of `Statement`, `SubscriptionList`,
+  `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
+  others are returned next to an error, so that the answer is not taken for a complete one.
+  `PollInvoice` waits out a 408, a 429, a 5xx and a request without a whole answer until its deadline;
+  any other error ends it.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),

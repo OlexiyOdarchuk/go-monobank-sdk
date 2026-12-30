@@ -52,7 +52,8 @@ var (
 	// the state of a payment or a salary registry, wrap it for a body
 	// without that field too. So do the calls of personal, corporate and
 	// bank that say so in their godoc, for a body without the field or the
-	// list they read.
+	// list they read. Package acquiring wraps it for a body without a field
+	// that the call needs, and for an errCode with an expected status.
 	ErrEmptyResponse = errors.New("monobank: empty response body")
 	// ErrResponseTooLarge indicates that a response body with an
 	// expected status was longer than the limit set by

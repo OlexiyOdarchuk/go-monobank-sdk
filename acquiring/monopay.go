@@ -62,10 +62,14 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)
 	}
-	var out MonoPayKeyImportResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	out, err := readWrite(c, req, new(MonoPayKeyImportResponse), "", "result")
+	if err != nil {
 		return "", err
 	}
+	if blankID(out.Result.KeyID) {
+		return "", mayBeDone("", incomplete("the answer has no result.keyId"))
+	}
+
 	return out.Result.KeyID, nil
 }
 
@@ -85,7 +89,7 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, keyID)
 }
 
 // MonoPayKeyList returns every imported merchant key.
@@ -98,9 +102,8 @@ func (c *Client) MonoPayKeyList(ctx context.Context) ([]MonoPayKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out MonoPayKeyListResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return out.Result, nil
+	var out []MonoPayKey
+	err = c.readList(req, &out, "result", false)
+
+	return out, err
 }

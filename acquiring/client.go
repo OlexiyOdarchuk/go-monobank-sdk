@@ -104,6 +104,36 @@
 //     [Client.PaymentDirect], [Client.WalletPayment] or
 //     [Client.SyncPayment]: they charge at once.
 //
+// # Unusable answers
+//
+// A 200 can still lack what the caller needs. A call checks that and
+// returns an error that matches [monobank.ErrEmptyResponse] when a field is
+// absent, null or blank; the text names the field.
+//
+//   - A write needs the ID and the status it returns, or the ID and the
+//     PageURL. Its error says that the operation may have been done, names
+//     its ID if it is known, and comes with what could be read of the
+//     answer. Treat it as a lost response, see "Unknown outcomes". The
+//     same goes for an answer that broke off, or was longer than
+//     [monobank.WithMaxResponseSize], unless a whole JSON value came before
+//     that.
+//   - A write whose 200 has no body in the docs, such as
+//     [Client.RemoveInvoice], needs nothing, and an empty body or a 204 is a
+//     success. An errCode in the body is an error with the same text and
+//     sentinel. So is a body that broke off, even before its first byte,
+//     since it could have held one; that error matches the cause.
+//   - A row with money needs its ID, status, amount and currency, as far as
+//     the docs require them there. [Client.Statement],
+//     [Client.SubscriptionList], [Client.SubscriptionPayments],
+//     [Client.Wallet] (a card needs its token and masked number) and the
+//     refund history of [Client.InvoiceStatus] leave out a row that cannot
+//     be read and return the others together with an error.
+//   - A FinalAmount of [Client.InvoiceStatus], and a ProfitAmount or an
+//     AgentFee of a statement row, may be absent, but one that cannot be
+//     read is such an error too.
+//   - Any other field may be absent or unreadable, dates included, and is
+//     then empty.
+//
 // # Helpers
 //
 // Beyond the raw endpoints, the package ships server-side batteries for

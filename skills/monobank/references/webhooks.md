@@ -52,6 +52,9 @@ Also:
 
 - In `acquiring.Client.Statement` no status shows a refund: refunds are only in the row's
   `CancelList`, so check it before shipping.
+- `acquiring.Client.Statement` can return rows together with an error: a row that cannot
+  be read was left out, so do not treat the statement as complete. An error of a write
+  that says the operation may have been done is a lost response.
 - An invoice on a QR cash desk is yours if `acquiring.Client.InvoiceStatus` shows your
   `Reference`; do not reset the amount of another one. The docs do not say that
   `acquiring.Client.QRResetAmount` makes an invoice unpayable, so close it too (rule 1).

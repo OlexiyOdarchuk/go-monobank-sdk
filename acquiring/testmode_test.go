@@ -46,7 +46,7 @@ func newRecorder(t *testing.T) *recorder {
 		rec.mu.Lock()
 		rec.requests = append(rec.requests, string(dump))
 		rec.mu.Unlock()
-		_, _ = w.Write([]byte(`{}`))
+		_, _ = w.Write([]byte(anyAnswer))
 	}))
 	t.Cleanup(rec.srv.Close)
 
