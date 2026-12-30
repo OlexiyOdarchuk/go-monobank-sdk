@@ -9,6 +9,17 @@
 
 ### Added
 
+- `corporate.SignatureCallbackHandler` (`NewSignatureCallbackHandler`,
+  `SignatureCallbackOptions`) приймає сповіщення monoКЕП, які банк надсилає на `callbackUrl`,
+  на окремому маршруті й передає в `OnRequestID` лише неперевірений `requestId` (#321).
+  Специфікація (v261113) не згадує підпису; співробітники monobank написали в чаті
+  розробників 2026-12-14, що сповіщення не має `X-Key-Id` і `X-Sign`. Стан власних запитів
+  читайте через `SignatureStatus`; сповіщення може й не надійти, тож опитуйте стан і без
+  нього. `EventTimeout` (0 означає 30 с) обмежує `OnRequestID`, `BodyTimeout` (0 означає
+  10 с, після нього 408) читання тіла, `MaxBodyBytes`
+  (`DefaultSignatureCallbackMaxBodyBytes`, 1 МіБ) його розмір. Без `OnRequestID` конструктор
+  повертає `ErrNilOnRequestID`. `BankRequestHandler` і далі вимагає підпису.
+
 - `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
   формі `YYYY-MM-DD` (#497).
 
@@ -1789,10 +1800,11 @@
 - **Перевірка підпису запитів банку в `corporate`:** `VerifyBankSignature`
   і `BankRequestHandler` (`NewBankRequestHandler`, `BankRequestOptions`)
   для подій corporate-вебхука. Специфікація (v261113) описує підпис для
-  подій вебхука; про запит на `callbackUrl` monoKEP вона не каже ні що він
-  підписаний, ні що не підписаний, а обробник відповідає 401 на запит без
-  `X-Sign`, тож такий callback приймайте власним обробником як підказку й
-  звіряйте стан через `SignatureStatus`. За специфікацією
+  подій вебхука. Запит на `callbackUrl` monoKEP сюди не належить:
+  специфікація не згадує підпису, співробітники monobank написали в чаті
+  розробників 2026-12-14, що він не має `X-Key-Id` і `X-Sign`, а обробник
+  відповідає 401 на запит без `X-Sign`. Для нього є
+  `SignatureCallbackHandler`. За специфікацією
   (опис `GET /bank/sync`): `X-Key-Id` має збігатися з `serverKeyId`,
   `X-Sign` — base64 від 64 байтів `r||s` ECDSA secp256k1 над SHA-256
   сирого тіла. Обробник кешує ключ і перезапитує його, коли `X-Key-Id`

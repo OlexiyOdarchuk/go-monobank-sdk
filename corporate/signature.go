@@ -112,13 +112,11 @@ type Signer struct {
 // /personal/signature/create. Documents must contain 1..10 elements.
 // CallbackURL (optional) — Mono POSTs to it on status changes, with a
 // body shaped like [SignatureStatusResponse]. The spec (v261113) does
-// not say that this request is signed, and does not say it is
-// unsigned. [BankRequestHandler] answers a request without X-Sign with
-// 401 and is not meant for this callback; take it on your own
-// endpoint, treat it as a hint and confirm the state with
-// [Client.SignatureStatus] before acting on it. Look up only a
-// requestId that you got from [Client.SignatureCreate]; ignore any
-// other value. RedirectURL (optional) is where the client is sent
+// not mention a signature; monobank staff said in the developer chat on
+// 2026-12-14 that the callback carries no X-Key-Id or X-Sign. Serve it
+// with [SignatureCallbackHandler] on a path of its own with a random
+// segment, and read the state with [Client.SignatureStatus]. A callback
+// may never arrive, so poll the state as well. RedirectURL (optional) is where the client is sent
 // after signing.
 //
 // OneSigner is not in the published spec (v261113): the request
