@@ -177,60 +177,140 @@ func (r *Relay) registrations(live bool) []registration {
 	return out
 }
 
-// matching returns the targets that get e.
-func (r *Relay) matching(e *event) []*target {
-	var out []*target
+// choose returns the targets that get e, and apart from them those whose
+// filter lets it through but whose Match has no answer in asked. With the
+// API a.mu is held.
+func (r *Relay) choose(e *event, asked matchAnswers, now time.Time) (wanted, unasked []*target) {
+	add := func(t *target) {
+		yes, known := asked[t]
+		switch {
+		case t.match == nil || yes:
+			wanted = append(wanted, t)
+		case !known:
+			unasked = append(unasked, t)
+		}
+	}
 	a := r.api
 	if a == nil {
 		for _, t := range r.targets {
 			if t.filter.matches(e) {
-				out = append(out, t)
+				add(t)
 			}
 		}
 
-		return out
+		return wanted, unasked
 	}
-	now := time.Now()
-	a.mu.RLock()
-	defer a.mu.RUnlock()
 	for i := range a.targets {
 		if a.passes(&a.targets[i], e, now) {
-			out = append(out, a.targets[i].target)
+			add(a.targets[i].target)
 		}
 	}
 
-	return out
+	return wanted, unasked
 }
 
 // stillGets reports whether t gets e now: it is asked before each
 // attempt, because a retry may be due after the key was revoked or the
-// target changed.
-func (r *Relay) stillGets(t *target, e *event) bool {
+// target changed. expired is whether t's key has expired; then t gets
+// nothing. Both are one look: a change in between would lose the event.
+func (r *Relay) stillGets(t *target, e *event) (gets, expired bool) {
 	a := r.api
 	if a == nil {
-		return true
+		return true, false
 	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	for i := range a.targets {
 		if a.targets[i].target == t {
-			return a.passes(&a.targets[i], e, time.Now())
+			now := time.Now()
+			k := a.queueKey(a.targets[i].owner)
+
+			return a.passes(&a.targets[i], e, now), k != nil && k.expired(now)
 		}
 	}
 
-	return false
+	return false, false
 }
 
-// close drops what t has queued. A target that is removed gets nothing
-// more; a paused one does after reopen.
-func (t *target) close(removed bool) {
+// keyOf returns the key t belongs to, also while its revocation is being
+// saved; nil for a target without one. a.mu is held.
+func (a *api) keyOf(t *target) *apiKey {
+	for i := range a.targets {
+		if a.targets[i].target == t {
+			return a.queueKey(a.targets[i].owner)
+		}
+	}
+
+	return nil
+}
+
+// keyExpired reports whether t belongs to a key that has expired.
+func (r *Relay) keyExpired(t *target) bool {
+	a := r.api
+	if a == nil {
+		return false
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	k := a.keyOf(t)
+
+	return k != nil && k.expired(time.Now())
+}
+
+// dropExpiredKey does what dropExpired does, for the key of t only: the
+// worker of t reports it, and is not to wait for reports about others. It
+// first waits for the change being saved, which may give the key more time;
+// then nothing is dropped. It writes nothing itself: the state file loses
+// the key at its next write, and New drops an expired one.
+func (r *Relay) dropExpiredKey(t *target) {
+	a := r.api
+	if err := a.lockChanges(r.ctx); err != nil {
+		return // Shutdown ran out of time
+	}
+	defer a.unlockChanges()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// One that is being revoked is not in a.keys: its targets are on hold,
+	// and RevokeKey drops them or brings the key back.
+	if k := a.keyOf(t); k != nil && a.keys[k.id] == k && k.expired(time.Now()) {
+		delete(a.keys, k.id)
+		a.forgetTargets(k.id)
+	}
+}
+
+// close drops what t has queued, and returns how many events that was, with
+// those taken from the queue whose attempt has not begun to send. A target
+// that is removed gets nothing more; a paused one does after reopen.
+func (t *target) close(removed bool, why string) int {
 	t.mu.Lock()
 	t.removed = t.removed || removed
-	t.paused = true
-	t.dropped += uint64(len(t.waiting))
-	t.waiting = nil
+	t.paused, t.why = true, why
+	n := len(t.waiting) + len(t.starting)
+	t.dropped += uint64(n)
+	for _, j := range t.starting {
+		j.lost = true
+	}
+	t.waiting, t.starting = nil, nil
 	t.mu.Unlock()
 	t.signal() // the worker ends once nothing is in flight
+
+	return n
+}
+
+// Why the queue of a target was dropped; with its key gone it is
+// whyKeyGone.
+const (
+	whyRemoved = "the target was removed"
+	whyPaused  = "the target was paused"
+)
+
+// closeQueue closes t, for good if it is removed. What it had queued is one
+// report, made with the other warnings of the change. a.changing is held.
+func (a *api) closeQueue(t *target, removed bool, why string) {
+	if n := t.close(removed, why); n > 0 {
+		a.warnings = append(a.warnings,
+			fmt.Errorf("relay: events dropped from the queue of target %s: %d (%s)", banktext.Line(t.id), n, why))
+	}
 }
 
 // forgive forgets since when t has failed.
@@ -256,7 +336,7 @@ func (a *api) forgetTargets(owner string) {
 		if g.owner != owner {
 			return false
 		}
-		g.target.close(true)
+		a.closeQueue(g.target, true, whyKeyGone)
 
 		return true
 	})
@@ -266,10 +346,18 @@ func (a *api) forgetTargets(owner string) {
 // list, under a.mu, and returns it changed; the change is in memory only
 // once the state file has it, and an error leaves everything as it was.
 func (a *api) changeTargets(ctx context.Context, edit func([]registration) ([]registration, error)) error {
+	return a.changeTargetsThen(ctx, a.reportAll, edit)
+}
+
+// changeTargetsThen is changeTargets that gives the warnings of the change,
+// once it has ended, to report.
+func (a *api) changeTargetsThen(ctx context.Context, report func([]error),
+	edit func([]registration) ([]registration, error),
+) error {
 	if err := a.startChange(ctx); err != nil {
 		return err
 	}
-	defer a.unlockChanges()
+	defer func() { report(a.endChange()) }()
 
 	return a.applyTargets(edit)
 }
@@ -330,7 +418,7 @@ func (a *api) publish(next []registration, kept map[*target]bool) {
 	for _, g := range a.targets {
 		was[g.target] = g.off()
 		if !kept[g.target] {
-			g.target.close(true)
+			a.closeQueue(g.target, true, whyRemoved)
 		}
 	}
 	for i := range next {
@@ -345,7 +433,7 @@ func (a *api) publish(next []registration, kept map[*target]bool) {
 		}
 		switch {
 		case g.off() && !was[g.target]:
-			g.target.close(false)
+			a.closeQueue(g.target, false, whyPaused)
 		case !g.off() && was[g.target]:
 			g.target.reopen()
 		}

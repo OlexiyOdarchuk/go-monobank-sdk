@@ -298,9 +298,10 @@ func (k *apiKey) expired(now time.Time) bool {
 
 // dropExpired forgets the keys that have expired, and their targets: an
 // expired key is as good as revoked, so it cannot be changed back to life,
-// and it does not count toward MaxKeys. The state file loses them at its next write.
-// a.changing is held, so a key whose expiry is just being changed is not
-// dropped, and a.mu for writing.
+// and it does not count toward MaxKeys. The state file loses them at its
+// next write. a.changing is held, so a key whose expiry is just being
+// changed is not dropped, and a.mu for writing. Between changes the worker
+// of a target does it for its key: see dropExpiredKey.
 func (a *api) dropExpired(now time.Time) {
 	for id, k := range a.keys {
 		if k.expired(now) {
@@ -544,9 +545,10 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 // refused and its targets get nothing, at once, even while the state file
 // is being written. The change is then saved in the state file, whether or
 // not ctx has ended, and the key's targets are removed with their queued
-// deliveries. A pull of the key that waits then ends with 403 (with 204
-// if its own wait ends before the save), and the events waiting to be
-// pulled are dropped and reported to [Options.OnError].
+// deliveries, one report to [Options.OnError] for each queue. A pull of
+// the key that waits then ends with 403 (with 204 if its own wait ends
+// before the save), and the events waiting to be pulled are dropped and
+// reported to [Options.OnError].
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], [webhook.ErrShuttingDown]
 // once Shutdown was called, or the error of the state file; then the key

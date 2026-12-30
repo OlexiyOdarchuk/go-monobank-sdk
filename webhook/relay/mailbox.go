@@ -241,11 +241,12 @@ func (m *mailboxes) largest() string {
 }
 
 // push puts f in the mailboxes of those of keys that have one and wakes
-// their pulls. It returns what was dropped, for the caller to report.
-func (m *mailboxes) push(keys []string, f *forward, now time.Time) []mailLoss {
+// their pulls. It reports whether there was one, and returns what was
+// dropped, for the caller to report.
+func (m *mailboxes) push(keys []string, f *forward, now time.Time) (taken bool, lost []mailLoss) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	lost := m.tidy(now)
+	lost = m.tidy(now)
 	full, capped := make(map[string]int), make(map[string]int)
 	for _, key := range keys {
 		b := m.boxes[key]
@@ -253,6 +254,7 @@ func (m *mailboxes) push(keys []string, f *forward, now time.Time) []mailLoss {
 			continue
 		}
 		m.add(b, f)
+		taken = true
 		if len(b.events) > m.maxEvents {
 			m.dropOldest(b)
 			full[key]++
@@ -267,7 +269,7 @@ func (m *mailboxes) push(keys []string, f *forward, now time.Time) []mailLoss {
 		capped[key]++
 	}
 
-	return append(append(lost, losses(full, whyFull)...), losses(capped, whyBytes)...)
+	return taken, append(append(lost, losses(full, whyFull)...), losses(capped, whyBytes)...)
 }
 
 // errPullBusy and errMailStopped are why a pull does not begin.

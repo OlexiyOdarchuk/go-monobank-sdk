@@ -311,10 +311,10 @@ func TestFailedGrantCannotWidenDelivery(t *testing.T) {
 	done := make(chan error)
 	go func() { _, err := r.UpdateKey(t.Context(), id, KeyUpdate{Scope: &Filter{}}); done <- err }()
 	<-entered
-	assert.Empty(t, r.wanted(&e, nil))
+	assert.Empty(t, r.wanted(&e, nil, matchAnswers{}))
 	close(release)
 	require.ErrorIs(t, <-done, errState)
-	assert.Empty(t, r.wanted(&e, nil))
+	assert.Empty(t, r.wanted(&e, nil, matchAnswers{}))
 }
 
 func TestReAdoptionValidatesAndRestoresSettings(t *testing.T) {
@@ -412,7 +412,7 @@ func heldKeyTarget(t *testing.T, slots int) (r *Relay, key, id string, w *heldWr
 func wantedHosts(r *Relay) []string {
 	e := readEvent([]byte(stmt("jar", "x", 5)))
 	hosts := []string{}
-	for _, t := range r.wanted(&e, nil) {
+	for _, t := range r.wanted(&e, nil, matchAnswers{}) {
 		hosts = append(hosts, t.host)
 	}
 

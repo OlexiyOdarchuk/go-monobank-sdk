@@ -156,7 +156,9 @@
 //     for monobank-rs compatibility. An event without an id, or one the
 //     SDK could not parse, is keyed by "relay|sha256:<hex of the body>".
 //     The record is kept in memory (the last 10 000), and in
-//     [Options.Record] when set.
+//     [Options.Record] when set. An event that nobody needs any more when it
+//     is to be queued, because the targets or keys changed meanwhile, is not
+//     recorded.
 //   - A handler with a relay ignores events older than
 //     [webhook.Options.MaxEventAge] (24 h unless set): answered 200, not
 //     processed, not relayed. So someone who captured a signed event
@@ -325,8 +327,11 @@
 //
 //   - With one slot, a new URL takes the place of the old one, as at the
 //     bank; the old one gets the events until the change is saved, and
-//     what it still has queued then is dropped. With more, it takes a free
-//     slot.
+//     what it still has queued then is dropped and reported. An event that
+//     comes meanwhile is queued for exactly one of the two, which does not
+//     mean delivered: one queued for the old URL and not sent before the
+//     save is dropped with its queue, not moved to the new URL. With more,
+//     it takes a free slot.
 //   - The same URL again without a filter keeps the filter it has, so a
 //     program that sets its webhook at each start does not widen it.
 //   - An empty URL empties the credential's slots.
@@ -358,8 +363,8 @@
 // key's scope and its own filter. POST /relay/v1/targets with {"url",
 // "filter"} adds a target of the account or the admin that takes no slot.
 // PATCH /relay/v1/targets/<id> changes "filter" or "paused"; a paused
-// target gets nothing, and nothing is queued for it. Changes of targets
-// from [Options.Targets] last until the process ends.
+// target gets nothing, and nothing is queued for it: what it had queued is
+// dropped. Changes of targets from [Options.Targets] last until the process ends.
 //
 // A URL has to be https, on port 443 or above 1024, without user info,
 // not IngressURL (however its path is spelled, with any query), and its
@@ -379,6 +384,14 @@
 // with another, the queues are dropped. If it cannot be saved, also because
 // Shutdown was called, the target stays, a revoked key works again, and the
 // deliveries go on. See [Relay.RevokeKey].
+//
+// The queue of a target that is removed, replaced by another URL or paused,
+// or whose key is revoked or expires, is dropped with one report to
+// [Options.OnError] if it had events: the target's id, their number and the
+// reason. For an expired key that is at the next change of a key or target,
+// or when the next delivery to the target is due. Deliveries in flight at
+// that moment are not in the number, because they may still succeed; one
+// that fails is not tried again, and is a report of its own.
 //
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and

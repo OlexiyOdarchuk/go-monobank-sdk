@@ -317,10 +317,14 @@ func TestTakenJobOfAClosedTargetIsDropped(t *testing.T) {
 			r, _, _, _ := heldKeyTarget(t, 1)
 			sends := countDeliveries(r)
 			tg := r.registrations(false)[0].target
-			tg.close(removed)
-			tg.inFlight = 1
+			tg.push(&job{fwd: &forward{event: readEvent([]byte(stmt("jar", "x", 5)))}})
+			j := tg.take(0)
+			assert.Equal(t, 1, tg.close(removed, ""), "it is counted with the queue")
+			if !removed {
+				tg.reopen() // the report cannot be taken back
+			}
 			r.wg.Add(1)
-			r.attempt(tg, &job{fwd: &forward{event: readEvent([]byte(stmt("jar", "x", 5)))}})
+			r.attempt(tg, j)
 			assert.Zero(t, sends.Load())
 			assert.Zero(t, tg.inFlight)
 			assert.Empty(t, tg.waiting)
@@ -526,6 +530,7 @@ func TestShutdownWhileHeld(t *testing.T) {
 				r, _, id, w := heldKeyTarget(t, 1)
 				var log errs
 				r.onError = log.add
+				target := r.Targets()[0].ID
 				sends := countDeliveries(r)
 				revoked := make(chan error, 1)
 				go func() { revoked <- r.RevokeKey(context.Background(), id) }()
@@ -544,7 +549,7 @@ func TestShutdownWhileHeld(t *testing.T) {
 				require.ErrorIs(t, <-revoked, result)
 				require.ErrorIs(t, <-stopped, context.DeadlineExceeded)
 				assert.Zero(t, sends.Load())
-				want := ""
+				want := "relay: events dropped from the queue of target " + target + ": 1 (the key was revoked or expired)\n"
 				if result != nil {
 					want = "relay: 1 deliveries to tickets.example not sent before Shutdown ended were dropped\n"
 				}
