@@ -106,7 +106,7 @@ func TestUnmarshal_namesTheFieldNotTheValue(t *testing.T) {
 		"a key of a map": {`{"tags":{"` + secret + `":"` + secret + `"}}`, `field "tags" is not a whole number`},
 		"a repeated key": {`{"rate":"` + secret + `","rate":1}`, ``},
 		"an error of its own": {
-			`{"phone":"` + secret + `x"}`, `field "phone": not a phone: strconv.Atoi: parsing "***": invalid syntax`,
+			`{"phone":"x` + secret + `"}`, `field "phone": not a phone: strconv.Atoi: parsing "***": invalid syntax`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
