@@ -214,6 +214,10 @@ corporate signature and its `X-Time` are never older than that attempt; `corpora
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.
 
+The personal client supplies one default limiter key for all statement calls
+and one per payment route. Explicit caller keys take precedence. Client info
+and webhook calls still share the empty default key.
+
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
@@ -232,7 +236,9 @@ Statements have no cursor. The range helpers of `personal` and `corporate` share
 and never sends a request with `from` equal to `to`, which the bank answers with 400. It
 walks the windows from `to` backwards, so the whole range comes newest first, the same
 order as in monobank-rs, and a caller can go on after a failure from the last row it got.
-A `to` before `from` is `bank.ErrInvalidTimeRange`, without a request. A `to` more than an
+Both the range helpers and `bank.DrainWindow` return `bank.ErrInvalidTimeRange` without
+a request when `to` precedes `from`. A later HTTP 400 remains an error alongside the rows
+already delivered. The SDK cannot infer the end of history from a range error. A `to` more than an
 hour past the client's clock is cut to that hour, because the walk starts there and the
 bank refuses a window that starts in the future. Each
 window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in

@@ -111,10 +111,10 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // call again with the same from and with to set to the time of the last
 // row, and drop the duplicates by [bank.Transaction.ID].
 //
-// A 400 "Value field 'to' out of bounds" after some rows is not such a
-// failure: by the spec the window ends before the account was opened. The
-// beginning of the account's history was reached, and calling again does
-// not help.
+// A 400 "Value field 'to' out of bounds" can mean the window ends
+// before the account was opened, according to the corporate spec.
+// The SDK returns this error even after delivering rows because it
+// cannot reliably distinguish the end of history from an invalid range.
 //
 // When one second holds [bank.StatementMaxRows] transactions or more,
 // a retry does not help: the rest of that second cannot be fetched, and

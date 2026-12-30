@@ -984,15 +984,18 @@ controls. Retries wait for the limiter too: if the bank keeps answering
 503, a call with this example takes about 2 minutes, up to 3 if the token
 was just spent, so set a context deadline.
 
-The statement limit counts per token, so use one `Limiter` per token for
-all its statement calls, whatever the account. `KeyedLimiter` creates one
-bucket per context key, for limits that really count per key; for
-statements, per-account buckets risk `429`. With a positive `idleTTL`,
-buckets idle for longer are evicted by a background sweeper so the map
-stays bounded under churn (pass `idleTTL <= 0` to disable eviction;
+The statement limit counts per token, so use one `Limiter` per token for all
+its statement calls, whatever the account. `KeyedLimiter` creates one bucket
+per key. Without an explicit key the personal client sets a route default:
+one bucket for all statements of a client, one per payment route, while
+`ClientInfo` and the other calls share the empty key. An explicit
+`monobank.WithLimiterKey` wins over the route default, so one `KeyedLimiter`
+used for several tokens needs an explicit key per token. With a positive
+`idleTTL`, buckets idle for longer are evicted by a background sweeper so
+the map stays bounded under churn (pass `idleTTL <= 0` to disable eviction;
 long-running services should always pass a sensible TTL, e.g. ~10× the
-`every` interval). A bucket is removed only once it is full again and
-nobody waits on it, so eviction never lets a request skip the limit.
+`every` interval). A bucket is removed only once it is full again and nobody
+waits on it, so eviction never lets a request skip the limit.
 
 ### Structured errors
 
