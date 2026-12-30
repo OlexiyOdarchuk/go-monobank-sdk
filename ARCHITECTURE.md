@@ -530,11 +530,12 @@ never from the decoder's error text, which can quote a value. The deduper keys i
 body's SHA-256. With `Accounts`, its account is read from the body as the relay reads it
 (`internal/eventjson`); one that can be read and is not listed skips `OnUnparsed`, one that
 cannot be read reaches it. A body whose `type` is a string other than `StatementItem` is an
-unknown type whatever its `data`, and goes to `OnUnknownEvent`, or to its older form `OnUnknownType`, which
-cannot return an error; without either `OnError` hears of it. The final state of a payment, which the personal spec sends to the
-token's webhook when the payment has no `callbackUrl`, has a `paymentId` and no `type` and
-goes to `OnPayment`. The spec does not say whether that request is signed; without a valid
-`X-Sign` it is refused like any other. The deduper has the hash of both bodies as the key.
+unknown type whatever its `data`, and goes to `OnUnknownEvent`, or to its older form
+`OnUnknownType`, which cannot return an error; without either `OnError` hears of it. The
+final state of a payment, which the personal spec sends to the token's webhook when the
+payment has no `callbackUrl`, has a `paymentId` and no `type` and goes to `OnPayment`. The
+spec does not say whether that request is signed; without a valid `X-Sign` it is refused
+like any other. The deduper has the hash of both bodies as the key.
 
 The acquiring handler does the same with an invoice state it cannot read or that lacks
 `invoiceId`, `status`, `amount` or `ccy`: it goes to `OnUnparsed`, and without that function
