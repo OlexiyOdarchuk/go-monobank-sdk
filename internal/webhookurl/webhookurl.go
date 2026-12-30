@@ -106,12 +106,19 @@ func split(raw string) (host, path string) {
 	return host, path
 }
 
+// inNames are the middle dot of Catalan, the middle dot of Japanese and the
+// Chinese zero. They are no letters, digits or marks to Unicode, but names
+// have them (RFC 5892, appendix A.3 and A.7, and section 2.6).
+const inNames = "\u00b7\u30fb\u3007"
+
 // misreadHost returns the rule by which host may be read as another one, or
 // "". Before a lookup, clients map a name (UTS #46): they drop invisible
 // characters, turn full-width ones into ASCII and take three more characters
 // for a dot. Some decode escapes too. Outside ASCII only letters, decimal
-// digits and marks pass, which names of every script are written with; the
-// mapping turns many of the others, circled letters for example, into ASCII.
+// digits, marks and the characters of inNames pass, which names of every
+// script are written with; the mapping turns many of the others, circled
+// letters for example, into ASCII. It does so with the digits of two blocks
+// too, so they are refused: with them a name becomes an IPv4 address.
 //
 // Letters that only the mapping table tells from the others still pass,
 // U+2102 (a double-struck C) for example: the standard library has no such
@@ -123,9 +130,11 @@ func misreadHost(host string) string {
 			return "the host has a %"
 		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
 			return "the host has an invisible character"
-		case r >= '\uff01' && r <= '\uff5e', r == '\u3002', r == '\uff61':
-			return "the host has a full-width character or a dot that is not ASCII"
-		case r >= utf8.RuneSelf && !unicode.In(r, unicode.L, unicode.Nd, unicode.M):
+		case r >= '\uff01' && r <= '\uff5e', r == '\u3002', r == '\uff61',
+			r >= '\U0001d7ce' && r <= '\U0001d7ff', r >= '\U0001fbf0' && r <= '\U0001fbf9':
+			return "the host has a full-width or styled character, or a dot that is not ASCII"
+		case r >= utf8.RuneSelf && !unicode.In(r, unicode.L, unicode.Nd, unicode.M) &&
+			!strings.ContainsRune(inNames, r):
 			return "the host has a character that is not a letter, a digit or a mark"
 		}
 	}
@@ -149,9 +158,9 @@ const (
 
 // validHost reports whether host can be an IPv4 address or a DNS name. A
 // name whose last label is a number, "0x" and hexadecimal digits included, is
-// read as an IPv4 address (WHATWG URL), so it must be a whole one. The underscore is not of a host name but
-// occurs in the names of containers; characters outside ASCII are left to
-// the bank.
+// read as an IPv4 address (WHATWG URL), so it must be a whole one. The
+// underscore is not of a host name but occurs in the names of containers.
+// Characters outside ASCII are for misreadHost.
 func validHost(host string) bool {
 	host = strings.TrimSuffix(host, ".")
 	if utf8.RuneCountInString(host) > maxHostLength {

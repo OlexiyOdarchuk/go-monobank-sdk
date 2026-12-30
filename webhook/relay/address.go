@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
@@ -146,6 +147,11 @@ func checkPort(u *url.URL) error {
 func targetHost(u *url.URL, allowPrivate bool) (netip.Addr, error) {
 	if strings.ContainsRune(u.Host, '%') {
 		return netip.Addr{}, fmt.Errorf("%w: the host must not be escaped", errAddressForbidden)
+	}
+	// Before ToLower, which makes two characters ASCII: U+212A is k and U+0130
+	// is i in lower case.
+	if strings.ContainsFunc(u.Host, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		return netip.Addr{}, fmt.Errorf("%w: the host must be ASCII, a name in its xn-- form", errAddressForbidden)
 	}
 	host := strings.ToLower(u.Hostname())
 	if strings.HasPrefix(u.Host, "[") {

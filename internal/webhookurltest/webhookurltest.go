@@ -52,6 +52,8 @@ var Refused = []Case{
 	{"Roman numeral", "https://example\u2163.com/s3cret", other, false},
 	{"one dot leader", "https://example\u2024com/s3cret", other, false},
 	{"fraction slash", "https://example.com\u2044a.example/s3cret", other, false},
+	{"U+FF65, half-width middle dot", "https://a\uff65b.example/s3cret", other, false},
+	{"U+2160, a letter number like U+3007", "https://a\u2160.example/s3cret", other, false},
 	{"emoji", "https://\U0001f4b3.example.com/s3cret", other, false},
 	{"replacement character", "https://exam\ufffdple.com/s3cret", other, false},
 
@@ -63,6 +65,12 @@ var Refused = []Case{
 	{"full-width digits", "https://\uff11.2.3.4/s3cret", lookalike, false},
 	{"full-width, the first", "https://a\uff01.com/s3cret", lookalike, false},
 	{"full-width, the last", "https://a\uff5e.com/s3cret", lookalike, false},
+
+	{"U+1D7CF as the last digit of an IPv4", "https://127.0.0.\U0001d7cf/s3cret", lookalike, false},
+	{"styled digits, the first", "https://a\U0001d7ce.com/s3cret", lookalike, false},
+	{"styled digits, the last", "https://a\U0001d7ff.com/s3cret", lookalike, false},
+	{"segmented digits, the first", "https://127.0.0.\U0001fbf0/s3cret", lookalike, false},
+	{"segmented digits, the last", "https://127.0.0.\U0001fbf9/s3cret", lookalike, false},
 
 	{"escaped letter in the host", "https://%65xample.com/s3cret", escaped, false},
 	{"escaped U+200B in the host", "https://exam%E2%80%8Bple.com/s3cret", escaped, false},
@@ -111,6 +119,8 @@ var Allowed = []Case{
 	{Name: "escaped escape", URL: "https://example.com/%252e%252e/s3cret"},
 	{Name: "dots in the query", URL: "https://example.com/s3cret?a=/../b"},
 	{Name: "empty segments", URL: "https://example.com//a//s3cret"},
+	{Name: "xn-- form of a name with U+00DF", URL: "https://xn--strae-oqa.example/s3cret"},
+	{Name: "xn-- form of a refused name", URL: "https://xn--ls8h.example/s3cret"},
 	{Name: "hexadecimal in another label", URL: "https://0x7f.example.com/s3cret"},
 	{Name: "a last label that begins as hexadecimal", URL: "https://example.0xyz/s3cret"},
 }
@@ -124,6 +134,9 @@ var AllowedNonASCII = []Case{
 	{Name: "Thai name, with marks", URL: "https://ที่นี่.ไทย/s3cret"},
 	{Name: "decomposed letter, as macOS copies it", URL: "https://и\u0306од.укр/s3cret"},
 	{Name: "ASCII letter and a combining mark", URL: "https://cafe\u0301.example/s3cret"},
+	{Name: "U+30FB in a Japanese name", URL: "https://ア\u30fbイ.example/s3cret"},
+	{Name: "U+3007 in a Chinese name", URL: "https://二\u3007.example/s3cret"},
+	{Name: "U+00B7 in a Catalan name", URL: "https://col\u00b7lega.example/s3cret"},
 	{Name: "digits of another script", URL: "https://a\u0661\u0662.example/s3cret"},
 	{Name: "Japanese and Chinese names", URL: "https://例え.中国/s3cret"},
 	{Name: "invisible, full-width and other characters in the path", URL: "https://example.com/a\u200b\uff0e\ufe0f\u24d4/s3cret"},

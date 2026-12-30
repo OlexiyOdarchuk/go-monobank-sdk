@@ -32,8 +32,8 @@ var ErrInsecureCallback = errors.New("corporate: X-Callback must be https for no
 // callbackURL fails to parse, is not an absolute http(s) URL with a
 // host, or contains whitespace, userinfo, a fragment, characters outside
 // ASCII or a port that cannot be, or may be read as another address (see
-// [Client.SetWebHook]). The error text does not contain the address. An empty callbackURL is valid: it means "no callback, I will
-// poll".
+// [Client.SetWebHook]). The error text does not contain the address. An
+// empty callbackURL is valid: it means "no callback, I will poll".
 var ErrInvalidCallback = errors.New("corporate: invalid X-Callback")
 
 // ErrInvalidPermissions is returned by [Client.Auth] and

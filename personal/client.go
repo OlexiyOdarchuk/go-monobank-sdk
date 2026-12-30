@@ -335,7 +335,8 @@ type webhookRequest struct {
 // an [ErrInvalidWebHook]: with a backslash or text that is not UTF-8; with a
 // % in the host, or a character outside ASCII there that is not a letter, a
 // digit or a mark, or is invisible or full-width; or with a path segment "."
-// or ".." (also written with %2e).
+// or ".." (also written with %2e). A name that is refused, or that has a
+// letter clients read differently (ß), can be given in its xn-- form.
 //
 // Per the spec, Mono first sends a GET to the URI and the server must
 // answer "строго HTTP статус-кодом 200"; only then do POST events
