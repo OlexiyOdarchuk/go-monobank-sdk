@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -19,17 +20,18 @@ import (
 // paymentIDCalls are the calls that put a payment id into the body.
 var paymentIDCalls = []struct {
 	name, field string
+	arg         string // the name the error gives
 	call        func(ctx context.Context, c *personal.Client, id string) error
 }{
-	{"PaymentStatus", "paymentId", func(ctx context.Context, c *personal.Client, id string) error {
+	{"PaymentStatus", "paymentId", "paymentID", func(ctx context.Context, c *personal.Client, id string) error {
 		_, err := c.PaymentStatus(ctx, id)
 		return err
 	}},
-	{"CancelPayment", "paymentId", func(ctx context.Context, c *personal.Client, id string) error {
+	{"CancelPayment", "paymentId", "paymentID", func(ctx context.Context, c *personal.Client, id string) error {
 		_, err := c.CancelPayment(ctx, id)
 		return err
 	}},
-	{"CreatePayment", "externalId", func(ctx context.Context, c *personal.Client, id string) error {
+	{"CreatePayment", "externalId", "ExternalID", func(ctx context.Context, c *personal.Client, id string) error {
 		req := paymentRequest()
 		req.ExternalID = id
 		_, err := c.CreatePayment(ctx, req)
@@ -45,7 +47,9 @@ func TestBlankPaymentIDs_refusedBeforeRequest(t *testing.T) {
 
 	for _, tc := range paymentIDCalls {
 		for _, id := range pathidtest.Blank() {
-			require.ErrorIs(t, tc.call(t.Context(), cli, id), personal.ErrEmptyID, "%s %q", tc.name, id)
+			err := tc.call(t.Context(), cli, id)
+			require.ErrorIs(t, err, personal.ErrEmptyID, "%s %q", tc.name, id)
+			require.EqualError(t, err, "personal: empty identifier: "+tc.arg)
 		}
 	}
 	assert.Equal(t, int32(0), sent.Load(), "requests sent")
@@ -70,4 +74,20 @@ func TestBlankPaymentIDs_surroundingSpacesAreSent(t *testing.T) {
 			assert.Equal(t, []any{id}, got)
 		})
 	}
+}
+
+// The length is checked first: an ExternalID that is both blank and too
+// long keeps the error it had.
+func TestCreatePayment_longBlankExternalID(t *testing.T) {
+	var sent atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+	defer srv.Close()
+	cli := personal.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
+	req := paymentRequest()
+	req.ExternalID = strings.Repeat(" ", 51)
+
+	_, err := cli.CreatePayment(t.Context(), req)
+
+	require.ErrorIs(t, err, personal.ErrInvalidExternalID)
+	assert.Equal(t, int32(0), sent.Load(), "requests sent")
 }
