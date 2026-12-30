@@ -168,6 +168,8 @@ type node struct {
 	// structs' fields in their place.
 	fields []field
 	byName map[string]int
+	// raw is a struct with the same names whose values are not decoded.
+	raw reflect.Type
 	// elem is the value of a map or the element of a list.
 	elem *node
 }
@@ -299,6 +301,11 @@ func (r *Registry) fillStruct(n *node, w reflect.Type, memo map[reflect.Type]*no
 		n.byName[k] = len(n.fields)
 		n.fields = append(n.fields, f)
 	}
+	names := make([]string, len(n.fields))
+	for i, f := range n.fields {
+		names[i] = f.name
+	}
+	n.raw = rawStruct(names...)
 }
 
 // candidate is a field encoding/json may decode into, by its name.

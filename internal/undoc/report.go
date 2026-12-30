@@ -401,6 +401,9 @@ func (r *Registry) report(e env, kind Kind, where Where, action Action, seen See
 	case NewField:
 		rep.path, rep.expected, rep.got = fh.path, Object, fh.got
 	}
+	if rep.got != 0 && sensitivePath(rep.path.String()) {
+		rep.got = String // as in the shape
+	}
 	rep.fit()
 
 	return rep

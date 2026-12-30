@@ -213,13 +213,13 @@ func (p Process) process() process {
 	return process{program: p.Program.program(), url: p.URL, now: p.Now, timeout: p.Timeout}
 }
 
-// Finish is what [Answer] does after it published rep, and reports whether
-// rep will be passed over from now on.
-func Finish(rep *Report, heldBy string) bool {
+// PassedOver remembers rep as [Answer] does after it published it, held or
+// not, and reports whether the next answer passes it over.
+func (p Process) PassedOver(rep *Report, held bool) bool {
 	key := answerKey(sha256.Sum256(rep.payload))
-	finish(key, rep, heldBy)
+	remember(key, behaviour{sig: rep.Signature(), value: rep.value, held: held})
 
-	return isDone(key)
+	return passOver(p.process(), key)
 }
 
 // Built counts the reports that [Answer] built.

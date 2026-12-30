@@ -80,6 +80,7 @@ func TestAnswerValues(t *testing.T) {
 		"unknown":          {accounts("black", "newCard"), []string{`accounts[].type was "newCard"`}},
 		"the same twice":   {accounts("newCard", "black", "newCard"), []string{`accounts[].type was "newCard"`}},
 		"two":              {accounts("a", "b"), []string{`accounts[].type was "a"`, `accounts[].type was "b"`}},
+		"many and one":     {accounts("x", "x", "x", "x", "y"), []string{`accounts[].type was "x"`, `accounts[].type was "y"`}},
 		"another case":     {accounts("BLACK"), []string{`accounts[].type was "BLACK"`}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -236,6 +237,35 @@ func TestAnswerValues_AnotherWhere(t *testing.T) {
 	assert.Len(t, c.look(t, new(clientInfo), body), 1)
 	c.Where = whereStatement
 	assert.Len(t, c.look(t, new(clientInfo), body), 1)
+	c.Action = undoc.Answered200ToOnUnknownType
+	assert.Len(t, c.look(t, new(clientInfo), body), 1)
+}
+
+// What the process remembers is bounded; past that a report is built each
+// time.
+func TestAnswerValues_BoundedMemory(t *testing.T) {
+	fresh(t)
+	body := accounts("newCard")
+	var v clientInfo
+	require.NoError(t, json.Unmarshal([]byte(body), &v))
+	c := answerOf(registry(), 200, clientInfo{}, body)
+	seen := c.Seen()
+	all := func() int {
+		before := undoc.Built()
+		for n := range 1024 + 5 {
+			c.Answer.Seen = func() undoc.SeenParts {
+				s := seen
+				s.Options = undoc.Options(n)
+
+				return s
+			}
+			c.at.Values(c.Answer, &v)
+		}
+
+		return undoc.Built() - before
+	}
+	assert.Equal(t, 1024+5, all())
+	assert.Equal(t, 5, all())
 }
 
 func TestAnswerValues_EnumRegisteredLater(t *testing.T) {
@@ -274,6 +304,11 @@ func TestAnswerValues_DroppedByALimit(t *testing.T) {
 	c := answerOf(registry(), 200, clientInfo{}, body)
 	assert.Len(t, c.look(t, new(clientInfo), body), 3)
 	first, second := <-entered, <-entered
+	built := undoc.Built()
+	assert.Empty(t, c.look(t, new(clientInfo), body))
+	assert.Equal(t, built, undoc.Built(), "no slot is free, so nothing is built")
+	assert.Equal(t, []string{`accounts[].type was "white_2"`}, c.look(t, new(clientInfo), accounts("a", "white_2")),
+		"a warn needs no slot")
 	close(release)
 	undoc.WaitIdle()
 	assert.Empty(t, entered, "two at a time")
@@ -282,8 +317,11 @@ func TestAnswerValues_DroppedByALimit(t *testing.T) {
 	undoc.WaitIdle()
 	require.Len(t, entered, 1)
 	assert.NotContains(t, []string{first, second}, <-entered)
+	c.look(t, new(clientInfo), accounts("white_2"))
+	undoc.WaitIdle()
+	require.Len(t, entered, 1)
 
-	built := undoc.Built()
+	built = undoc.Built()
 	c.look(t, new(clientInfo), body)
 	assert.Equal(t, built, undoc.Built())
 }
@@ -303,8 +341,10 @@ func TestAnswerValues_FullHour(t *testing.T) {
 		one(n + 1)
 	}
 	require.Equal(t, 20, got)
+	built := undoc.Built()
 	one(21)
 	require.Equal(t, 20, got)
+	assert.Equal(t, built, undoc.Built(), "nothing is built for a full hour")
 	c.at.Now = c.at.Now.Add(time.Hour)
 	one(21)
 	assert.Equal(t, 21, got)
@@ -335,21 +375,25 @@ func TestAnswerValues_Held(t *testing.T) {
 	c.Via.KeysFromBank = true
 	c.look(t, new(clientInfo), body)
 	assert.Equal(t, built+2, undoc.Built())
+	c.Via.Options = undoc.OptBaseURL
+	c.look(t, new(clientInfo), body)
+	assert.Equal(t, built+3, undoc.Built())
 }
 
 // The version of a test binary is never sent, so this looks at the last step
 // alone.
-func TestFinish(t *testing.T) {
+func TestPassedOver(t *testing.T) {
 	fresh(t)
 	rep := snapshotReports()["unknown-value"]
-	assert.False(t, undoc.Finish(rep, ""), "no warn yet")
-	autoreport(nil)
+	p := undoc.Process{Now: sendDay}
+	assert.False(t, p.PassedOver(rep, false), "no warn yet")
 	undoc.Notice(silent, rep)
-	assert.False(t, undoc.Finish(rep, ""), "still to be sent")
-	assert.True(t, undoc.Finish(rep, "a reason"))
+	assert.True(t, p.PassedOver(rep, false), "nothing is to be sent")
 	autoreport(nil)
-	require.True(t, undoc.Process{Now: sendDay}.Begin(rep))
-	assert.True(t, undoc.Finish(rep, ""))
+	assert.False(t, p.PassedOver(rep, false), "still to be sent")
+	assert.True(t, p.PassedOver(rep, true), "held")
+	require.True(t, p.Begin(rep))
+	assert.True(t, p.PassedOver(rep, false))
 }
 
 func TestAnswerValues_NewSettings(t *testing.T) {
@@ -427,7 +471,6 @@ func TestAnswerUnparsed(t *testing.T) {
 		`{"accounts":{}}`,
 		`{"clientId":5}`,
 		`[]`,
-		`{"accounts":`, // not JSON
 	} {
 		got, _ = try(body)
 		assert.Len(t, got, 1, body)
@@ -438,20 +481,80 @@ func TestAnswerUnparsed(t *testing.T) {
 	assert.Len(t, got, 1)
 	_, built = try(`{"accounts":[{"currencyCode":2.5}]}`)
 	assert.Zero(t, built, "the error quotes the number")
-	_, built = try(`{"accoun`)
-	assert.Zero(t, built)
+}
 
-	// An error that tells nothing of the place has no shortcut, so another
-	// field is not lost behind the first.
-	c := answerOf(registry(), 200, clientInfo{}, `{"clientId":[]}`)
-	before := undoc.Built()
-	for range 2 {
-		c.at.Unparsed(c.Answer, errors.New("x"))
+// unparsedAt looks at body, which does not decode, after a time since the
+// start of the test.
+func unparsedAt(t *testing.T, body string, after time.Duration, err error) (reasons []string, built int) {
+	t.Helper()
+	c := answerOf(registry(), 200, clientInfo{}, body)
+	c.Action = undoc.ReturnedDecodeError
+	c.at.Now = c.at.Now.Add(after)
+	if err == nil {
+		err = json.Unmarshal([]byte(body), new(clientInfo))
+		require.Error(t, err)
 	}
-	assert.Equal(t, before+2, undoc.Built())
-	assert.Equal(t, 1, c.log.len())
-	assert.NotPanics(t, func() { c.at.Unparsed(c.Answer, &json.UnmarshalTypeError{Field: "x"}) })
-	assert.NotPanics(t, func() { c.at.Unparsed(c.Answer, fmt.Errorf("x: %w", io.ErrUnexpectedEOF)) })
+	before := undoc.Built()
+	c.at.Unparsed(c.Answer, err)
+
+	return c.named(0), undoc.Built() - before
+}
+
+// An error that does not say where it is may hide another behaviour each
+// time, so its reports are built again, once a minute.
+func TestAnswerUnparsed_WithoutAPlace(t *testing.T) {
+	for name, err := range map[string]error{
+		"own error":   errors.New("x"),
+		"syntax":      &json.SyntaxError{},
+		"cut":         fmt.Errorf("x: %w", io.ErrUnexpectedEOF),
+		"no field":    &json.UnmarshalTypeError{Value: "string", Type: reflect.TypeFor[int]()},
+		"no type":     &json.UnmarshalTypeError{Value: "string", Field: "clientId"},
+		"other field": &json.UnmarshalTypeError{Value: "string", Field: "balance", Type: reflect.TypeFor[int]()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fresh(t)
+			got, built := unparsedAt(t, `{"clientId":[]}`, 0, err)
+			assert.Len(t, got, 1)
+			assert.Equal(t, 1, built)
+			_, built = unparsedAt(t, `{"name":[]}`, time.Minute-1, err)
+			assert.Zero(t, built)
+			got, built = unparsedAt(t, `{"name":[]}`, time.Minute, err)
+			assert.Len(t, got, 1)
+			assert.Equal(t, 1, built)
+			_, built = unparsedAt(t, `{"name":[]}`, 2*time.Minute-1, err)
+			assert.Zero(t, built)
+			_, built = unparsedAt(t, `{"name":[]}`, 0, err)
+			assert.Equal(t, 1, built, "the clock went back")
+
+			got, _ = unparsedAt(t, `{"accounts":[{"id":5}]}`, 0, nil)
+			assert.Len(t, got, 1, "an error with a place does not wait")
+		})
+	}
+}
+
+// The key is that of the error, and the report may be about something else.
+func TestAnswerUnparsed_ReportOfAnotherPlace(t *testing.T) {
+	const both, one = `{"accounts":[{"iban":5,"id":5}]}`, `{"accounts":[{"iban":5}]}`
+	fresh(t)
+	got, _ := unparsedAt(t, both, 0, nil)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "accounts[].id was")
+	_, built := unparsedAt(t, both, time.Second, nil)
+	assert.Zero(t, built, "once a minute")
+	got, _ = unparsedAt(t, one, time.Minute, nil)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "accounts[].iban was")
+	_, built = unparsedAt(t, one, time.Hour, nil)
+	assert.Zero(t, built, "now the place is known")
+
+	fresh(t)
+	const small = `{"accounts":[{"balance":"x"}]}`
+	long := `{"accounts":[{"balance":"x"}],"pad":"` + strings.Repeat("a", undoc.MaxScan) + `"}`
+	got, _ = unparsedAt(t, long, 0, nil)
+	assert.Len(t, got, 1)
+	got, _ = unparsedAt(t, small, time.Minute, nil)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "accounts[].balance was")
 }
 
 func TestAnswerStatus(t *testing.T) {
@@ -494,13 +597,30 @@ func TestUndescribed(t *testing.T) {
 		G   gender       `json:"g"`
 	}
 	r := registry()
+	inMaps := []string{
+		"undoc_test.model.map{}: an enum the walk does not reach",
+		"undoc_test.model.self.map{}: an enum the walk does not reach",
+	}
 	assert.Equal(t, []string{
 		"undoc_test.model.g: the enum undoc_test.gender",
+		inMaps[0],
+		"undoc_test.model.own.type: an enum the schema does not have",
 		"undoc_test.model.own: the decoder of undoc_test.readsNumbers",
+		inMaps[1],
 	}, r.Undescribed(reflect.TypeFor[model]()))
 	r.Keys(reflect.TypeFor[readsNumbers](), reflect.TypeFor[readsNumbers]())
 	undoc.Enum[gender](r, "man")
-	assert.Empty(t, r.Undescribed(reflect.TypeFor[model]()))
+	assert.Equal(t, inMaps, r.Undescribed(reflect.TypeFor[model]()))
+
+	// The schema of a type may be that of another, which the walk never sees.
+	type wire struct {
+		Type  accountType `json:"type"`
+		State accountType `json:"state"`
+	}
+	r = registry()
+	r.Keys(reflect.TypeFor[readsNumbers](), reflect.TypeFor[wire]())
+	assert.Equal(t, []string{"undoc_test.readsNumbers.state: an enum the walk does not reach"},
+		r.Undescribed(reflect.TypeFor[readsNumbers]()))
 }
 
 func statement(n int, last string) (v clientInfo, body []byte) {

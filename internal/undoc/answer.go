@@ -4,13 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // maxValues is how many unknown values of one answer are reported at once.
@@ -18,8 +18,9 @@ const maxValues = 4
 
 // Answer is an answer of the bank, or a webhook delivery, that a hook looks
 // at. Its methods build a report when there is something to report, and
-// publish it. They run inside [Guard], and a behaviour this process has
-// finished with is passed over before a report is built.
+// publish it. They run inside [Guard], and a behaviour whose report has
+// nothing left to do, or cannot do it now, is passed over before a report is
+// built.
 type Answer struct {
 	// Logger is that of the client, or nil, and Via as for [Publish].
 	Logger *slog.Logger
@@ -34,8 +35,8 @@ type Answer struct {
 
 // Values reports the values in v, what the answer was decoded into, that
 // their enums do not know: one report for each path and value, at most four
-// at once. Values this process has finished with do not count, so the next
-// answer brings the fifth. An empty string is not reported, one of spaces is.
+// at once. Values that are passed over do not count, so the next answer
+// brings the fifth. An empty string is not reported, one of spaces is.
 //
 // v has the names of the answer's body in its JSON tags: the response type
 // itself, not a list taken out of it.
@@ -88,7 +89,7 @@ func (a Answer) values(p process, v any) {
 			s, here = &parts, map[[2]string]struct{}{}
 		}
 		here[[2]string{path, value}] = struct{}{}
-		if key := a.key(UnknownValue, s, path, value); !isDone(key) {
+		if key := a.key(UnknownValue, s, path, value); !passOver(p, key) {
 			news = append(news, found{enum, Path{slices.Clone(segs)}, value, key})
 		}
 
@@ -102,18 +103,35 @@ func (a Answer) values(p process, v any) {
 
 func (a Answer) unparsed(p process, err error) {
 	s := a.Seen()
-	place := placeOf(err)
-	key := a.key(Unparsed, &s, place...)
-	if len(place) > 0 && isDone(key) {
+	at := placeOf(err)
+	key, unplaced := a.key(Unparsed, &s, at.parts...), a.key(Unparsed, &s)
+	if at.parts != nil && passOver(p, key) {
 		return
 	}
-	a.publish(p, a.Models.Unparsed(a.Where, a.Action, s.Seen()), key)
+	if (at.parts == nil || isElsewhere(key)) && !due(unplaced, p.now) {
+		return
+	}
+	rep := a.Models.Unparsed(a.Where, a.Action, s.Seen())
+	if at.parts != nil && (rep.got == 0 || rep.path.fields() != at.field) {
+		// The report is about another field than the error. The next one with
+		// this error may be about the error's own.
+		remember(key, behaviour{elsewhere: true})
+		due(unplaced, p.now)
+		key = unplaced
+	}
+	if key == unplaced {
+		built.Add(1)
+		publish(p, a.Logger, rep, a.Via)
+
+		return
+	}
+	a.publish(p, rep, key)
 }
 
 func (a Answer) status(p process, e Endpoint, knownFormat bool) {
 	s := a.Seen()
 	key := a.key(UnexpectedStatus, &s, strconv.Itoa(s.Status), strconv.FormatBool(knownFormat), typeOf(s.Body).String())
-	if isDone(key) || !e.Unexpected(s.Status, knownFormat, s.Body) {
+	if passOver(p, key) || !e.Unexpected(s.Status, knownFormat, s.Body) {
 		return
 	}
 	a.publish(p, a.Models.UnexpectedStatus(a.Where, a.Action, s.Seen()), key)
@@ -121,34 +139,49 @@ func (a Answer) status(p process, e Endpoint, knownFormat bool) {
 
 func (a Answer) publish(p process, rep *Report, key answerKey) {
 	built.Add(1)
-	finish(key, rep, publish(p, a.Logger, rep, a.Via))
+	heldBy := publish(p, a.Logger, rep, a.Via)
+	remember(key, behaviour{sig: rep.Signature(), value: rep.value, held: heldBy != ""})
 }
 
-// placeOf tells apart the errors of encoding/json that give different
-// reports, or is nil for an error that does not say where it is. Only the
-// type in Value is taken: a number may follow it.
-func placeOf(err error) []string {
-	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
-		if te.Field == "" || te.Type == nil {
-			return nil
-		}
-		got, _, _ := strings.Cut(te.Value, " ")
+// place is where a decoding error says it is.
+type place struct {
+	// field is the path of the field, without the lists on the way.
+	field string
+	// parts tell apart the errors that give different reports; nil when the
+	// error does not say where it is.
+	parts []string
+}
 
-		return []string{te.Struct, te.Field, te.Type.String(), got}
+// placeOf reads the place out of an error of encoding/json. Only the type in
+// Value is taken: a number may follow it.
+func placeOf(err error) place {
+	te, ok := errors.AsType[*json.UnmarshalTypeError](err)
+	if !ok || te.Field == "" || te.Type == nil {
+		return place{}
 	}
-	if _, ok := errors.AsType[*json.SyntaxError](err); ok || errors.Is(err, io.ErrUnexpectedEOF) {
-		return []string{"syntax"}
-	}
+	got, _, _ := strings.Cut(te.Value, " ")
 
-	return nil
+	return place{te.Field, []string{te.Struct, te.Field, te.Type.String(), got}}
+}
+
+// fields is the path without its lists, as encoding/json names a field.
+func (p Path) fields() string {
+	return strings.Join(slices.DeleteFunc(slices.Clone(p.segs), func(s string) bool { return s == elemSeg }), ".")
 }
 
 // answerKey names a behaviour before its report is built. It is a hash, so
-// the set of them holds no value of an answer.
+// it holds no value of an answer.
 type answerKey [sha256.Size]byte
 
 // key is the key of a behaviour told by parts. It has all that decides
-// whether the report may be sent, since that is part of being done.
+// whether the report may be sent: the options and where the keys come from.
+//
+// It is coarser than the report's signature in two places. The JSON type a
+// value or a number came as is known only from the body, so "7" and then 7,
+// or 5 and then 5.5 in a text field, are one behaviour here, and only the
+// first is reported. And an error names one field: once that field was
+// reported, a second one that is wrong in the same bodies is seen only when
+// it comes alone.
 func (a Answer) key(kind Kind, s *SeenParts, parts ...string) answerKey {
 	b := make([]byte, 0, 256)
 	for _, part := range append([]string{
@@ -164,33 +197,79 @@ func (a Answer) key(kind Kind, s *SeenParts, parts ...string) answerKey {
 	return sha256.Sum256(b)
 }
 
-func isDone(key answerKey) bool {
-	mu.Lock()
-	defer mu.Unlock()
-	_, ok := st.done[key]
-
-	return ok
+// behaviour is what the process remembers of a report it built, so as not to
+// build the next one for nothing.
+type behaviour struct {
+	// sig and value are the report's signature and the value its warn shows.
+	sig, value string
+	// held is set when the report is not to be sent.
+	held bool
+	// elsewhere is set for a decoding error whose report was about another
+	// field; the rest is then empty.
+	elsewhere bool
+	// built is when the last report without a place was built.
+	built time.Time
 }
 
-// finish marks key as done when nothing is left to do for rep: the warn was
-// given, OnReport called, and the report sent or held by heldBy. What a
-// limit dropped is not done, so it is built again. When the set is full, the
-// reports are built as if there were none.
-func finish(key answerKey, rep *Report, heldBy string) {
-	sig := rep.Signature()
+// remember keeps b under key. When the set is full, the reports are built
+// each time.
+func remember(key answerKey, b behaviour) {
 	mu.Lock()
 	defer mu.Unlock()
-	s := settings.Load() // under mu: Configure stores them and then forgets the keys
-	switch _, warned := st.warned[warnKey(sig, rep.value)]; {
-	case !warned, len(st.done) >= maxSeen:
-		return
-	case s != nil && (s.OnReport != nil && !has(st.called, sig) || s.Autoreport && heldBy == "" && !has(st.sent, sig)):
+	if _, ok := st.behaviours[key]; !ok && len(st.behaviours) >= maxSeen {
 		return
 	}
-	if st.done == nil {
-		st.done = map[answerKey]struct{}{}
+	if st.behaviours == nil {
+		st.behaviours = map[answerKey]behaviour{}
 	}
-	st.done[key] = struct{}{}
+	st.behaviours[key] = b
+}
+
+func recall(key answerKey) (behaviour, bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	b, ok := st.behaviours[key]
+
+	return b, ok
+}
+
+// passOver reports whether building the report of key again would bring
+// nothing now: it was warned about, and there is nothing to send or to call,
+// the hour is full, or no slot is free. What a limit held back is thus built
+// again when it can go.
+func passOver(p process, key answerKey) bool {
+	b, ok := recall(key)
+	if !ok || b.elsewhere {
+		return false
+	}
+	todo := pending(b.sig, b.value, p.now, Current())
+	if todo.warn {
+		return false
+	}
+
+	return !todo.call && (!todo.send || b.held) || len(slots) == cap(slots)
+}
+
+func isElsewhere(key answerKey) bool {
+	b, _ := recall(key)
+
+	return b.elsewhere
+}
+
+// unplacedEvery is how often a report is built for errors that do not say
+// where they are: each may hide another behaviour, and building one can take
+// tens of milliseconds.
+const unplacedEvery = time.Minute
+
+// due reports whether a report of key may be built at now, and counts it as
+// built if so.
+func due(key answerKey, now time.Time) bool {
+	if b, ok := recall(key); ok && now.Sub(b.built) < unplacedEvery && !now.Before(b.built) {
+		return false
+	}
+	remember(key, behaviour{built: now})
+
+	return true
 }
 
 // built counts the reports built here, for the tests.

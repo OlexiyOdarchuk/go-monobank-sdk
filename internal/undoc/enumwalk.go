@@ -175,32 +175,72 @@ func textOf(raw []byte) string {
 // Undescribed lists what the registry does not say about the models types,
 // for a test of the package they are in: each field with a string type of its
 // own that is not a registered enum, and each with a decoder of its own that
-// neither [Registry.Keys] nor [Registry.Leaf] describes.
+// neither [Registry.Keys] nor [Registry.Leaf] describes. It also compares
+// the enums the schema has with those the walk over a decoded value reaches:
+// one in a map, or only in the type a decoder reads, would never be looked
+// at.
 func (r *Registry) Undescribed(types ...reflect.Type) []string {
 	var out []string
-	var visit func(n *node, path string)
-	seen := map[*node]bool{}
-	visit = func(n *node, path string) {
-		if n == nil || seen[n] {
-			return
-		}
-		seen[n] = true
-		switch {
-		case n.kind != leafNode:
-		case n.jt == 0:
-			out = append(out, path+": the decoder of "+n.typ.String())
-		case !n.enum && n.typ.Kind() == reflect.String && n.typ != reflect.TypeFor[string]():
-			out = append(out, path+": the enum "+n.typ.String())
-		}
-		for _, f := range n.fields {
-			visit(f.node, path+"."+f.name)
-		}
-		visit(n.elem, path+elemSeg)
-	}
 	for _, t := range types {
-		visit(r.schema(t), t.String())
+		schema, walked := map[string]bool{}, map[string]bool{}
+		out = append(out, r.schema(t).undescribed(t.String(), schema, map[*node]bool{})...)
+		r.plan(t).paths(t.String(), walked, map[*enumPlan]bool{})
+		for path := range schema {
+			if !walked[path] {
+				out = append(out, path+": an enum the walk does not reach")
+			}
+		}
+		for path := range walked {
+			if !schema[path] {
+				out = append(out, path+": an enum the schema does not have")
+			}
+		}
 	}
 	slices.Sort(out)
 
 	return out
+}
+
+// undescribed adds the paths of the enums under n to enums. above are the
+// nodes n is in.
+func (n *node) undescribed(path string, enums map[string]bool, above map[*node]bool) (out []string) {
+	if n == nil || above[n] {
+		return nil
+	}
+	above[n] = true
+	defer delete(above, n)
+	switch {
+	case n.enum:
+		enums[path] = true
+	case n.kind != leafNode:
+	case n.jt == 0:
+		out = append(out, path+": the decoder of "+n.typ.String())
+	case n.typ.Kind() == reflect.String && n.typ != reflect.TypeFor[string]():
+		out = append(out, path+": the enum "+n.typ.String())
+	}
+	for _, f := range n.fields {
+		out = append(out, f.node.undescribed(path+"."+f.name, enums, above)...)
+	}
+	elem := elemSeg
+	if n.kind == mapNode {
+		elem = "{}"
+	}
+
+	return append(out, n.elem.undescribed(path+elem, enums, above)...)
+}
+
+// paths adds the paths the walk looks at to enums.
+func (p *enumPlan) paths(path string, enums map[string]bool, above map[*enumPlan]bool) {
+	if p == nil || above[p] {
+		return
+	}
+	above[p] = true
+	defer delete(above, p)
+	if p.enum != nil {
+		enums[path] = true
+	}
+	for _, f := range p.fields {
+		f.plan.paths(path+"."+f.name, enums, above)
+	}
+	p.elem.paths(path+elemSeg, enums, above)
 }

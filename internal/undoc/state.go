@@ -55,8 +55,8 @@ type state struct {
 	window       window
 	// outside are the payloads the report server would refuse.
 	outside map[[sha256.Size]byte]struct{}
-	// done are the [answerKey]s whose report has nothing left to do.
-	done map[answerKey]struct{}
+	// behaviours are what [Answer] has built a report for.
+	behaviours map[answerKey]behaviour
 }
 
 // window counts the deliveries started since start. A window lasts an hour
@@ -86,17 +86,13 @@ func (w *window) over(now time.Time) bool {
 
 // Configure replaces the settings. A nil s restores the defaults. The
 // sets of reports already warned about or sent are kept: a later call
-// changes what happens next, not what has happened. Only the shortcut past
-// building a report is forgotten: the new settings may want it.
+// changes what happens next, not what has happened.
 func Configure(s *Settings) {
 	if s != nil {
 		c := *s
 		s = &c
 	}
 	settings.Store(s)
-	mu.Lock()
-	st.done = nil
-	mu.Unlock()
 }
 
 // Current is the settings in force; the zero Settings when Configure was
