@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
 type doerFunc func(*http.Request) (*http.Response, error)
@@ -49,47 +51,120 @@ func TestTransactionsRange_pacingCountsFromLastAttempt(t *testing.T) {
 }
 
 func TestPersonalLimiterKeys(t *testing.T) {
+	customer, empty := "customer", ""
 	for _, tc := range []struct {
-		name                        string
-		plain, perAccount, explicit bool
-		first, second               time.Duration
+		name  string
+		plain bool
+		key   *string
+		first time.Duration
 	}{
-		{"per token", false, false, false, 0, time.Minute},
-		{"per account", false, true, false, 0, 0},
-		{"explicit key", false, true, true, time.Minute, time.Minute},
-		{"plain limiter", true, false, false, time.Minute, time.Minute},
+		{name: "route default"},
+		{name: "explicit key", key: &customer, first: time.Minute},
+		{name: "explicit empty key", key: &empty, first: time.Minute},
+		{name: "plain limiter", plain: true, first: time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx := t.Context()
-				if tc.perAccount {
-					ctx = WithStatementLimitPerAccount(ctx)
-				}
-				if tc.explicit {
-					ctx = monobank.WithLimiterKey(ctx, "customer")
+				if tc.key != nil {
+					ctx = monobank.WithLimiterKey(ctx, *tc.key)
 				}
 				var limiter monobank.RateLimiter = monobank.NewKeyedLimiter(time.Minute, 1, 0)
 				if tc.plain {
 					limiter = monobank.NewLimiter(time.Minute, 1)
 				}
-				c := New("test", monobank.WithRateLimiter(limiter), monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
-					body := "[]"
-					if r.URL.Path == "/personal/client-info" {
-						body = "{}"
-					}
-					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
-				})))
+				c := limitedClient(limiter)
 				_, err := c.ClientInfo(ctx)
 				require.NoError(t, err)
+				// The first statement waits only if it shares the bucket
+				// of client-info; the next ones, for any account, wait.
 				for i, id := range []string{"a", "b", "b"} {
 					start := time.Now()
 					_, err = c.Transactions(ctx, id, start, time.Time{})
 					require.NoError(t, err)
-					assert.Equal(t, []time.Duration{tc.first, tc.second, time.Minute}[i], time.Since(start))
+					want := time.Minute
+					if i == 0 {
+						want = tc.first
+					}
+					assert.Equal(t, want, time.Since(start))
 				}
 			})
 		})
 	}
+}
+
+func TestPersonalRouteLimiterKeys(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		c := limitedClient(monobank.NewKeyedLimiter(time.Minute, 1, 0))
+		waited := func(call func() error) time.Duration {
+			start := time.Now()
+			require.NoError(t, call())
+
+			return time.Since(start)
+		}
+		clientInfo := func() error {
+			_, err := c.ClientInfo(ctx)
+
+			return err
+		}
+		statement := func() error {
+			_, err := c.Transactions(ctx, "a", time.Now(), time.Time{})
+
+			return err
+		}
+		payments := []func() error{
+			func() error {
+				_, err := c.CreatePayment(ctx, PaymentCreateRequest{
+					ExternalID:  "order",
+					Receiver:    PaymentReceiver{Type: PaymentReceiverPhone, Phone: "0500000000"},
+					Amount:      money.New(15000, currency.UAH),
+					Purpose:     "purpose",
+					CallbackURL: "https://example.test/callback",
+				})
+
+				return err
+			},
+			func() error {
+				_, err := c.PaymentStatus(ctx, "001")
+
+				return err
+			},
+			func() error {
+				_, err := c.CancelPayment(ctx, "001")
+
+				return err
+			},
+		}
+
+		// Client-info goes first: a payment route without its own key
+		// would share its bucket.
+		for _, call := range append([]func() error{clientInfo, statement}, payments...) {
+			assert.Zero(t, waited(call))
+		}
+		time.Sleep(time.Minute)
+		for _, call := range payments {
+			assert.Zero(t, waited(call))
+			assert.Equal(t, time.Minute, waited(call))
+		}
+	})
+}
+
+// limitedClient returns a client behind limiter whose requests all succeed
+// at once, so that any time a call takes is the limiter's.
+func limitedClient(limiter monobank.RateLimiter) *Client {
+	return New("test", monobank.WithRateLimiter(limiter), monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+		body := "{}"
+		switch r.URL.Path {
+		case "/personal/payment/create":
+			body = `{"paymentId":"001"}`
+		case "/personal/payment/status", "/personal/payment/cancel", "/personal/client-info":
+		default:
+			body = "[]"
+		}
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})))
 }
 
 // Disable range pacing to isolate the limiter on each attempt and page.

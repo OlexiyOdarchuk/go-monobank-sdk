@@ -101,11 +101,11 @@ type limiterKeyType struct{}
 
 // WithLimiterKey returns a copy of ctx carrying key, which
 // [KeyedLimiter] uses to pick the matching per-key bucket. If the
-// key is absent from the context, KeyedLimiter treats the request as
-// the route default. Personal statements share one key per limiter
-// unless [personal.WithStatementLimitPerAccount] is used. Personal
-// payments use one key per route. Other calls share the empty key.
-// An explicit key, including "", overrides these defaults.
+// key is absent from the context, KeyedLimiter uses the default of the
+// route: all personal statement calls share one key, each personal
+// payment route has its own, and the other calls share "". An explicit
+// key, including "", overrides these defaults, so one KeyedLimiter used
+// for several tokens needs an explicit key per token.
 //
 //	ctx = monobank.WithLimiterKey(ctx, accountID)
 //	cli.Transactions(ctx, accountID, from, to)
@@ -262,7 +262,7 @@ func (k *KeyedLimiter) WaitKey(ctx context.Context, key string) error {
 
 // Wait implements [RateLimiter]. It extracts the key from the
 // context via [WithLimiterKey]; if no key is present, it uses the
-// shared bucket with the "" key.
+// default of the route, which is "" for most calls.
 func (k *KeyedLimiter) Wait(ctx context.Context) error {
 	return k.WaitKey(ctx, limiterKeyFrom(ctx))
 }

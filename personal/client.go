@@ -20,11 +20,12 @@
 // on the pacing [Client.TransactionsRange] applies between its own
 // requests ([monobank.WithStatementPacing]).
 //
-// With [monobank.KeyedLimiter], statements share one bucket across
-// accounts. Use one limiter per token. [WithStatementLimitPerAccount]
-// opts into separate account buckets. ClientInfo and webhook calls keep
-// the default bucket. Each payment route has its own. An explicit
-// [monobank.WithLimiterKey] wins. A plain [monobank.Limiter] is unchanged.
+// With [monobank.KeyedLimiter], all statement calls share one bucket,
+// whatever the account, and each payment route has its own. ClientInfo
+// and the other calls share the empty key. An explicit
+// [monobank.WithLimiterKey] wins over the route default, so one
+// KeyedLimiter used for several tokens needs an explicit key per token.
+// A plain [monobank.Limiter] has one bucket for every call.
 //
 // The spec allows a statement window of up to 31 days + 1 hour
 // (2682000 s) per call; monobank support (December 2026) said that
@@ -161,16 +162,6 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 	return &out, nil
 }
 
-type perAccountKey struct{}
-
-// WithStatementLimitPerAccount gives each account its own statement
-// bucket with [monobank.KeyedLimiter], including range pages and retries.
-// This can cause 429 responses if the bank limits the token as a whole.
-// An explicit [monobank.WithLimiterKey] takes precedence.
-func WithStatementLimitPerAccount(ctx context.Context) context.Context {
-	return context.WithValue(ctx, perAccountKey{}, true)
-}
-
 // Transactions returns statement entries for account accountID
 // within [from, to] (inclusive). accountID is an account or jar id
 // from [bank.ClientInfo], or "0" for the default account; an empty or blank one
@@ -200,11 +191,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	key := "/personal/statement"
-	if perAccount, _ := ctx.Value(perAccountKey{}).(bool); perAccount {
-		key += "/" + accountID
-	}
-	req = req.WithContext(limitkey.With(ctx, key))
+	req = req.WithContext(limitkey.With(ctx, "/personal/statement"))
 	var out bank.Transactions
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
