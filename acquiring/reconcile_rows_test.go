@@ -175,4 +175,7 @@ func TestReconcileStatement_refundsWithoutACurrency(t *testing.T) {
 	rec := reconcileOne(local, row)
 	require.Len(t, rec.Mismatches, 1)
 	assert.Equal(t, "refund", rec.Mismatches[0].Reason)
+
+	row.CancelList = []acquiring.StatementRefund{refundOf(200, currency.UAH), refundOf(300, currency.UAH)}
+	assert.True(t, reconcileOne(local, row).Clean())
 }
