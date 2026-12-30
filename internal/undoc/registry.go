@@ -19,9 +19,11 @@ import (
 // safe to register while another goroutine reads. Reading from several
 // goroutines is safe.
 type Registry struct {
-	enums  map[reflect.Type]map[string]struct{}
-	wire   map[reflect.Type]reflect.Type
-	leaves map[reflect.Type]JSONType
+	enums map[reflect.Type]map[string]struct{}
+	// sensitive are the enums whose unknown values no report describes.
+	sensitive map[reflect.Type]struct{}
+	wire      map[reflect.Type]reflect.Type
+	leaves    map[reflect.Type]JSONType
 
 	// schemas caches each type's schema; a schema is never changed once
 	// built. Registering clears it.
@@ -32,9 +34,10 @@ type Registry struct {
 // NewRegistry is an empty Registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		enums:  map[reflect.Type]map[string]struct{}{},
-		wire:   map[reflect.Type]reflect.Type{},
-		leaves: map[reflect.Type]JSONType{},
+		enums:     map[reflect.Type]map[string]struct{}{},
+		sensitive: map[reflect.Type]struct{}{},
+		wire:      map[reflect.Type]reflect.Type{},
+		leaves:    map[reflect.Type]JSONType{},
 	}
 }
 
@@ -58,6 +61,29 @@ func Enum[T ~string](r *Registry, values ...T) {
 		set[string(v)] = struct{}{}
 	}
 	r.changed()
+}
+
+// SensitiveEnum is [Enum] for a T that tells something about a person, such
+// as a gender or a kind of identity document. A report says only that the
+// value is unknown: not the value, its length or its character class.
+//
+// The report server takes such a report only for the fields in
+// sensitiveNames (maintainer, 2026-12-30). One for a field of another name
+// gives the warn and is not sent, until both lists have the name.
+func SensitiveEnum[T ~string](r *Registry, values ...T) {
+	r.sensitive[reflect.TypeFor[T]()] = struct{}{}
+	Enum(r, values...)
+}
+
+// EnumHit is the value of the enum t at path, which [Registry.EnumKnown]
+// does not know. Nothing of the value is kept when t is a [SensitiveEnum],
+// or when the field has a name in sensitiveNames, marked or not.
+func (r *Registry) EnumHit(t reflect.Type, path Path, value string) EnumHit {
+	if _, ok := r.sensitive[t]; ok {
+		return EnumHit{path: path, withheld: true}
+	}
+
+	return newEnumHit(path, value)
 }
 
 // EnumTypes lists the registered enum types.

@@ -716,6 +716,15 @@ lost response the outcome is unknown. `SubscriptionStatus` shows whether it is
 cancelled, but not whether the refund was made. Do not refund again until the
 bank confirms the outcome.
 
+A 200 without a field the call needs is an error too, and `errors.Is` finds
+`monobank.ErrEmptyResponse` in it. For a write (an invoice, a charge, a refund)
+it says that the operation may have been done: that is a lost response, and the
+same rules apply. So it does for an answer that broke off in the middle or has an
+`errCode`. `Statement`, `SubscriptionList`, `SubscriptionPayments` and `Wallet`
+leave out a row without a field it needs (ID, status, amount, currency) and return
+the other rows together with the error; so does `InvoiceStatus` with the refund history. Such an
+answer is not complete.
+
 Before you decide that an order is paid or unpaid:
 
 - **Statement.** No status shows a refund: refunds are only in the row's
@@ -744,7 +753,7 @@ Before you decide that an order is paid or unpaid:
   `ChargedAt`. If you refunded that charge, its period is no longer paid.
 
 Covered scenarios: one-shot debit, auth-then-capture (hold +
-`FinalizeInvoice`; a partial capture with `FinalizeInvoicePartial`),
+`FinalizeInvoice` and the amount; a partial capture with `FinalizeInvoicePartial`),
 recurrent payments via tokenized cards, scheduled subscriptions
 (`SubscriptionCreate/Edit/Remove/Status/List/Payments`), QR cashboxes,
 refunds (full with `CancelInvoice`, partial with `CancelInvoicePartial`;
@@ -1194,7 +1203,7 @@ Other useful sentinel errors:
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
-- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
+- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidRequest, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
@@ -1479,13 +1488,14 @@ mux.Handle("/mono/webhook", h)
 //    invoice poll the status. Plus diff a statement.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
-}) // → terminal state or acquiring.ErrPollTimeout
+}) // → terminal state or acquiring.ErrPollTimeout; waits out a 408, a 429, a 5xx and a lost connection
 if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Set LocalPayment.Status: without it a hold or failure row passes as a match.
-// Set LocalPayment.Refunded (a zero amount counts) to check refunds against cancelList.
+// Refunds are checked only with LocalPayment.Refunded set; when there were none,
+// Refunded: &money.Money{} reports every one in cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket builder with validation (the classic mistakes: missing code, or
@@ -1713,6 +1723,51 @@ cli := personal.New(token, otelmonobank.WithTracer(otel.Tracer("my-app")))
 Every HTTP call (retries included) becomes its own span with attributes
 `http.method`, `http.url`, `http.status_code`. Lives in a separate
 sub-module so OTel doesn't get pulled into projects that don't use it.
+
+### Undocumented behaviour reports
+
+The [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
+package sets what the SDK does when monobank answers in a way its documentation does not
+describe: a body that does not decode, an unknown enum value, an undocumented status or error
+body, a new field. **No client or handler makes these reports yet**; the settings and the
+sender are ready for them.
+
+By default the SDK logs one warning per report and process, with a link to a prefilled issue,
+and sends nothing. Only the application turns sending on, in `main`:
+
+```go
+undocumented.Configure(undocumented.Config{Autoreport: true})
+```
+
+Reports then go to `https://monobank.ishawyha.dev/report/v1`, the server of the SDK's
+maintainer, which opens or updates a public issue in this repository. What is sent:
+
+- the SDK version, the OS and architecture, the UTC day;
+- the kind of report, the endpoint as the documentation spells it or the webhook's name, what
+  the SDK did and, for a webhook, the status it answered;
+- the client's package and the names of the options set, the names of the query parameters,
+  the attempt number;
+- the status, the content type and the header names from fixed lists, how many other headers
+  there were, whether there were rate limit headers and `Retry-After`;
+- the request's and the answer's bodies as JSON types under the names the SDK knows; any other
+  key is `?`;
+- for a webhook, that its signature was valid; and whether a body was cut to fit the size
+  limit;
+- the field and the JSON types expected and received; for an unknown enum value also its
+  length and character class (`camelCase`), except for `gender` and `documentType`.
+
+Never sent: values, ids, names, amounts, tokens, header and query values, unknown key names.
+As with any request, the server sees the IP address: the program's, or that of the proxy set
+in the environment (`HTTPS_PROXY`), which reports go through too.
+
+Each report goes once per process, in the background, at most 2 at a time and 20 an hour,
+within 5 s. Nothing is sent from test binaries, `go run`, debug builds, an SDK version that is
+not a release, a client with a changed base URL or HTTP client, or a webhook receiver whose
+keys do not come from the SDK's own client. A report with an endpoint or a field name outside
+the list shared with the server is not sent either.
+
+`Config.OnReport` gives the reports to your code, with or without `Autoreport`;
+`monobanktest.CaptureReports(t)` gives them to a test.
 
 ## Examples
 

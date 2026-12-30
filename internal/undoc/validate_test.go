@@ -83,6 +83,8 @@ func TestValidate_RejectsEachField(t *testing.T) {
 		{"sdk", set("sdk", "go-monobank-sdk 2.4.0+dirty")},
 		{"sdk", set("sdk", "go-monobank-sdk 02.4.0")},
 		{"sdk", set("sdk", "go-monobank-sdk 2.4.0 IvanPetrenko")},
+		{"sdk", set("sdk", "go-monobank-sdk 0.0.0")},
+		{"sdk", set("sdk", "go-monobank-sdk 2.4.10000")},
 		{"platform", in("platform", "os", "haiku")},
 		{"platform", in("platform", "arch", "x86_64")},
 		{"platform", in("platform", "host", "leak.example.com")},

@@ -706,6 +706,14 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 підписку скасовано, але не показує, чи зроблено повернення. Не робіть
 повернення ще раз, доки банк не підтвердить результат.
 
+Відповідь 200 без потрібного поля теж дає помилку, `errors.Is` знаходить у ній
+`monobank.ErrEmptyResponse`. Для запису (рахунок, списання, повернення) вона
+каже, що операцію могло бути виконано: це втрачена відповідь, правила ті самі.
+Так само, якщо відповідь обірвалася посередині або має `errCode`. `Statement`,
+`SubscriptionList`, `SubscriptionPayments` і `Wallet` пропускають рядок без
+потрібного поля (ID, статусу, суми, валюти) й повертають решту разом із помилкою; так
+само `InvoiceStatus` з історією повернень. Така відповідь неповна.
+
 Перш ніж вирішити, що замовлення оплачене або не оплачене:
 
 - **Виписка.** Статусу для повернення немає: воно є лише в `CancelList` рядка,
@@ -735,7 +743,7 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
   повернули, його період уже не оплачений.
 
 Покриті сценарії: одношагова оплата (debit), auth-then-capture (hold +
-`FinalizeInvoice`; часткове списання холду — `FinalizeInvoicePartial`),
+`FinalizeInvoice` із сумою; часткове списання холду — `FinalizeInvoicePartial`),
 рекурент через токенізовані картки, регулярні платежі
 (`SubscriptionCreate/Edit/Remove/Status/List/Payments`), QR-каси,
 повернення (повне — `CancelInvoice`, часткове — `CancelInvoicePartial`;
@@ -1171,7 +1179,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
-- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
+- `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidRequest, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
@@ -1449,13 +1457,14 @@ mux.Handle("/mono/webhook", h)
 //    інвойсів статус треба опитувати. Плюс diff виписки.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
-}) // → термінальний стан або acquiring.ErrPollTimeout
+}) // → термінальний стан або acquiring.ErrPollTimeout; 408, 429, 5xx і обрив звʼязку перечікує
 if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Задайте LocalPayment.Status: без нього рядок hold чи failure вважається збігом.
-// LocalPayment.Refunded (може бути нульова сума) вмикає звірку повернень із cancelList.
+// Повернення звіряються лише із заданим LocalPayment.Refunded; якщо повернень не було,
+// Refunded: &money.Money{} покаже кожне з cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket-білдер із валідацією (найчастіша помилка — відсутній code або
@@ -1682,6 +1691,48 @@ cli := personal.New(token, otelmonobank.WithTracer(otel.Tracer("my-app")))
 Кожен HTTP-виклик (включно з ретраями) стає окремим span-ом із атрибутами
 `http.method`, `http.url`, `http.status_code`. Винесено в окремий
 sub-module, щоб OTel не тягнувся у проєкти, які його не використовують.
+
+### Звіти про незадокументовану поведінку
+
+Пакет [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
+визначає, що робить SDK, коли monobank відповідає не так, як описує документація: тіло не
+декодується, значення enum невідоме, статус або тіло помилки не описані, з'явилося нове поле.
+**Поки що жоден клієнт чи обробник таких звітів не створює**; налаштування й надсилання вже
+готові.
+
+За замовчуванням SDK один раз на звіт і процес пише попередження в лог із посиланням на
+заповнене issue й нічого не надсилає. Надсилання вмикає лише застосунок, у `main`:
+
+```go
+undocumented.Configure(undocumented.Config{Autoreport: true})
+```
+
+Тоді звіти йдуть на `https://monobank.ishawyha.dev/report/v1`, сервер супровідника SDK, який
+відкриває або оновлює публічне issue в цьому репозиторії. Що надсилається:
+
+- версія SDK, ОС і архітектура, день за UTC;
+- вид звіту, ендпоінт у написанні документації або назва вебхука, що зробив SDK, а для
+  вебхука ще й статус відповіді;
+- пакет клієнта й назви заданих опцій, назви параметрів запиту, номер спроби;
+- статус, тип вмісту й назви заголовків із фіксованих списків, скільки було інших
+  заголовків, чи були заголовки ліміту запитів і `Retry-After`;
+- тіла запиту й відповіді як JSON-типи під іменами, які знає SDK; будь-який інший ключ — `?`;
+- для вебхука — що підпис дійсний; чи обрізано тіло, щоб звіт уклався в ліміт розміру;
+- поле, очікуваний і отриманий JSON-типи; для невідомого значення enum ще його довжина й
+  клас символів (`camelCase`), крім `gender` і `documentType`.
+
+Ніколи не надсилаються значення, ідентифікатори, імена, суми, токени, значення заголовків і
+параметрів, назви невідомих ключів. Як і в будь-якому запиті, сервер бачить IP-адресу: програми
+або проксі, заданого в середовищі (`HTTPS_PROXY`), через який ідуть і звіти.
+
+Кожен звіт іде один раз на процес, у фоні, щонайбільше 2 одночасно й 20 на годину, до 5 с.
+Нічого не надсилається з тестових бінарників, `go run`, debug-збірок, версії SDK, що не є
+релізом, від клієнта зі зміненою базовою адресою чи HTTP-клієнтом і від приймача вебхуків,
+ключі якого надходять не від клієнта SDK. Не надсилається й звіт з ендпоінтом або назвою поля
+поза спільним із сервером списком.
+
+`Config.OnReport` передає звіти вашому коду, з `Autoreport` чи без нього;
+`monobanktest.CaptureReports(t)` передає їх тесту.
 
 ## Приклади
 

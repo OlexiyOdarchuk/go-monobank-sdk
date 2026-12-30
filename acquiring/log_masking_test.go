@@ -128,6 +128,8 @@ func maskCases() []maskCase {
 		{acquiring.EmployeeList{List: []acquiring.Employee{{Name: "MARKname"}}}, "{list:1}"},
 		{acquiring.Submerchant{Code: "code-1", EDRPOU: "MARKedrpou", IBAN: "MARKUA213223130000026007233566001", Owner: "MARKowner"},
 			"{code:code-1 edrpou:*** iban:*** owner:***}"},
+		{acquiring.Terminal{Code: "code-1", Name: "MARKname", Terminal: "MT1"}, "{code:code-1 name:*** terminal:MT1}"},
+		{acquiring.TerminalListResponse{List: []acquiring.Terminal{{Name: "MARKname"}}}, "{list:1}"},
 		{acquiring.SubmerchantList{List: []acquiring.Submerchant{{Owner: "MARKowner"}}}, "{list:1}"},
 		{receiver, "{id:split-1 edrpou:*** name:***}"},
 		{acquiring.SplitReceiverListResponse{List: []acquiring.SplitReceiver{receiver}}, "{list:1}"},
