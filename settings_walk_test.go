@@ -40,6 +40,10 @@ func (f *filler) fill(v reflect.Value, depth int) {
 		v.Set(reflect.ValueOf(f.at))
 
 		return
+	case time.Duration: // long enough not to end the call
+		v.SetInt(int64(time.Minute))
+
+		return
 	}
 	switch v.Kind() {
 	case reflect.String:
