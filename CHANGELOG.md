@@ -296,7 +296,7 @@
 - **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
   поведінку API monobank, а також тип `Report` і `Kind`. Поки що SDK нічого не виявляє й
   нічого не надсилає: `Configure` лише зберігає налаштування.
-- `laravelmonobank` тепер вимагає Laravel Go v0.5.0. Мінорна версія модуля відповідає версії фреймворку.
+- `laravelmonobank` тепер вимагає Laravel Go v0.6.0. Мінорна версія модуля відповідає версії фреймворку.
 
 - **`laravelmonobank`: пакет для [Laravel Go](https://github.com/laravel/go-framework),
   окремий модуль `github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank` (Go 1.27).**

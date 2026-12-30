@@ -3,7 +3,7 @@
 [🇺🇦 Українська](README.md) · 🇬🇧 English
 
 monobank for [Laravel Go](https://github.com/laravel/go-framework) (`go.laravel.com`
-v0.5): SDK clients from environment variables, webhook routes outside CSRF, startup
+v0.6): SDK clients from environment variables, webhook routes outside CSRF, startup
 checks and 502 for the bank's errors. Needs Go 1.27, as Laravel Go does.
 
 ```go
