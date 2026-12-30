@@ -254,7 +254,9 @@ const (
 // A PKCS#8 key is refused when its version is not 0 or 1, when its
 // AlgorithmIdentifier has elements besides the algorithm and the curve,
 // and when the private key is followed by an element that is not
-// context-specific. The content of the attributes ([0]) and of unknown
+// context-specific. Attributes [0] can appear once, immediately after
+// the private key. The optional public key [1] can appear once, before
+// unknown extensions. The content of the attributes ([0]) and of unknown
 // context-specific elements after the private key is ignored, but both
 // must be constructed, and an unknown one must hold exactly one readable
 // element.
@@ -512,14 +514,14 @@ func parsePKCS8PrivateKey(b []byte) (*ecdsa.PrivateKey, error) {
 }
 
 // checkAfterPKCS8Key checks what follows the private key in the PKCS#8
-// SEQUENCE in der: only context-specific elements, each public key among
-// them is pub, and the others pass checkTaggedElement. The version does
+// SEQUENCE in der. The optional public key must match pub. The version does
 // not matter here: a stored public key is checked with version 0 too.
 func checkAfterPKCS8Key(der []byte, pub *ecdsa.PublicKey) error {
 	rest, err := afterElements(der, pkcs8PrivateKeyFields)
 	if err != nil {
 		return errors.New("unreadable PKCS#8 private key")
 	}
+	previousTag := -1
 	for len(rest) > 0 {
 		var element asn1.RawValue
 		if rest, err = asn1.Unmarshal(rest, &element); err != nil {
@@ -532,9 +534,16 @@ func checkAfterPKCS8Key(der []byte, pub *ecdsa.PublicKey) error {
 			if err := checkTaggedElement(element); err != nil {
 				return err
 			}
-
+			if element.Tag == pkcs8AttributesTag && previousTag >= 0 {
+				return errors.New("PKCS#8 attributes out of order: export the key again")
+			}
+			previousTag = element.Tag
 			continue
 		}
+		if previousTag >= pkcs8PublicKeyTag {
+			return fmt.Errorf("%w: repeated or misplaced stored public key in PKCS#8: export the key again", ErrInvalidEC)
+		}
+		previousTag = element.Tag
 		var stored asn1.BitString
 		_, err := asn1.UnmarshalWithParams(element.FullBytes, &stored, fmt.Sprintf("tag:%d", pkcs8PublicKeyTag))
 		if err != nil || stored.BitLength%8 != 0 {

@@ -43,7 +43,7 @@ var ErrInvalidAmount = errors.New("acquiring: invalid amount")
 // [PaymentVerification]. The spec lists only debit and hold for
 // paymentType on those endpoints. Any other value, including one this
 // SDK does not know, is sent as is, since the bank may add types. The
-// error wraps the field name and the refused value.
+// text of the error names the field, not a value.
 var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 
 // CreateInvoice creates a new invoice and returns its id and the URL
@@ -182,7 +182,7 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 		return nil, ErrEmptyID
 	}
 	if in.Amount < 0 {
-		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
+		return nil, fmt.Errorf("%w: CancelRequest.Amount must not be negative", ErrInvalidAmount)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -235,7 +235,7 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 		return nil, ErrEmptyID
 	}
 	if in.Amount < 0 {
-		return nil, fmt.Errorf("%w: %d", ErrInvalidAmount, in.Amount)
+		return nil, fmt.Errorf("%w: FinalizeRequest.Amount must not be negative", ErrInvalidAmount)
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -277,7 +277,7 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 		return nil, ErrEmptyID
 	}
 	if in.Amount <= 0 {
-		return nil, fmt.Errorf("%w: a partial refund needs a positive amount, got %d", ErrInvalidAmount, in.Amount)
+		return nil, fmt.Errorf("%w: PartialCancelRequest.Amount must be positive", ErrInvalidAmount)
 	}
 	var out CancelResponse
 	if err := c.postJSON(ctx, "/api/merchant/invoice/cancel", in, &out); err != nil {
@@ -309,7 +309,7 @@ func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalize
 		return nil, ErrEmptyID
 	}
 	if in.Amount <= 0 {
-		return nil, fmt.Errorf("%w: a partial capture needs a positive amount, got %d", ErrInvalidAmount, in.Amount)
+		return nil, fmt.Errorf("%w: PartialFinalizeRequest.Amount must be positive", ErrInvalidAmount)
 	}
 	var out FinalizeResponse
 	if err := c.postJSON(ctx, "/api/merchant/invoice/finalize", in, &out); err != nil {
@@ -325,18 +325,22 @@ func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalize
 // (the API default is debit), and a non-zero amount for verification.
 // A type it does not list is only checked for a negative amount: the
 // bank may add types, and refusing a value this SDK has not heard of
-// would block them.
+// would block them. It is the check of [Client.CreateInvoice], so its
+// texts name that request's field.
 func checkInvoiceAmount(t PaymentType, amount int64) error {
 	switch t {
 	case "", PaymentDebit, PaymentHold:
-		return requirePositiveAmount("a debit or hold invoice", amount)
+		if amount <= 0 {
+			return fmt.Errorf("%w: CreateInvoiceRequest.Amount must be positive unless PaymentType is verification",
+				ErrInvalidAmount)
+		}
 	case PaymentVerification:
 		if amount != 0 {
-			return fmt.Errorf("%w: a verification invoice needs an amount of 0, got %d", ErrInvalidAmount, amount)
+			return fmt.Errorf("%w: CreateInvoiceRequest.Amount must be 0 for a verification invoice", ErrInvalidAmount)
 		}
 	default:
 		if amount < 0 {
-			return fmt.Errorf("%w: %d", ErrInvalidAmount, amount)
+			return fmt.Errorf("%w: CreateInvoiceRequest.Amount must not be negative", ErrInvalidAmount)
 		}
 	}
 
@@ -351,8 +355,8 @@ func checkInvoiceAmount(t PaymentType, amount int64) error {
 // in [checkInvoiceAmount].
 func checkDirectPaymentType(t PaymentType) error {
 	if t == PaymentVerification {
-		return fmt.Errorf("%w: PaymentType %q is for CreateInvoice only, use %q or %q",
-			ErrInvalidPaymentType, t, PaymentDebit, PaymentHold)
+		return fmt.Errorf("%w: PaymentType must be %s or %s here, a verification is for CreateInvoice only",
+			ErrInvalidPaymentType, PaymentDebit, PaymentHold)
 	}
 
 	return nil
@@ -360,10 +364,11 @@ func checkDirectPaymentType(t PaymentType) error {
 
 // requirePositiveAmount returns [ErrInvalidAmount] for an amount of zero
 // or less, so that a bug which computes such an amount stops before the
-// request is sent.
-func requirePositiveAmount(what string, amount int64) error {
+// request is sent. field is the path of the amount in the request, as the
+// caller writes it; the text names it and never the amount.
+func requirePositiveAmount(field string, amount int64) error {
 	if amount <= 0 {
-		return fmt.Errorf("%w: %s needs a positive amount, got %d", ErrInvalidAmount, what, amount)
+		return fmt.Errorf("%w: %s must be positive", ErrInvalidAmount, field)
 	}
 
 	return nil
@@ -505,7 +510,7 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 	if err := c.guardSplitLines("PaymentDirect", in.MerchantPaymInfo); err != nil {
 		return nil, err
 	}
-	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
+	if err := requirePositiveAmount("PaymentDirectRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
 	if err := checkOrderData(in.MerchantPaymInfo); err != nil {
@@ -556,7 +561,7 @@ func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*Sync
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
+	if err := requirePositiveAmount("SyncPaymentRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
