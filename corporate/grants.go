@@ -7,12 +7,16 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // ErrInvalidGrantLimit means a nonzero page size is outside 1..100.
 var ErrInvalidGrantLimit = errors.New("corporate: grant limit must be 1 to 100 or zero for the default")
+
+// ErrInvalidGrantCursor means the supplied cursor contains only whitespace.
+var ErrInvalidGrantCursor = errors.New("corporate: blank grant cursor")
 
 // GrantInfo describes an active grant. RequestIDMask contains only the first
 // and last four characters. Keep the original request ID for [Client.RevokeGrant].
@@ -60,12 +64,16 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 
 // Grants lists one page of active grants for the company. Pass an empty
 // cursor for the first page and a limit of 1 to 100, or zero to use the
-// bank default (100). The bank counts even invalid requests towards
+// bank default (100). A whitespace-only cursor returns [ErrInvalidGrantCursor].
+// The bank counts even invalid requests towards
 // the limit of 10 requests per minute per X-Key-Id.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants/get
 func (c *Client) Grants(ctx context.Context, limit int, cursor string) (*GrantsListResponse, error) {
 	if limit < 0 || limit > 100 {
 		return nil, ErrInvalidGrantLimit
+	}
+	if cursor != "" && strings.TrimSpace(cursor) == "" {
+		return nil, ErrInvalidGrantCursor
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/corp/grants", http.NoBody)
 	if err != nil {
