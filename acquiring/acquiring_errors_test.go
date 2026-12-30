@@ -67,7 +67,7 @@ func TestAcquiring_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("FinalizeInvoice", func(t *testing.T) {
-		_, err := errorClient(t).FinalizeInvoice(ctx, &FinalizeRequest{InvoiceID: "i1"})
+		_, err := errorClient(t).FinalizeInvoice(ctx, &FinalizeRequest{InvoiceID: "i1", Amount: 100})
 		assertAPIError(t, err)
 	})
 	t.Run("RemoveInvoice", func(t *testing.T) {
@@ -99,7 +99,9 @@ func TestAcquiring_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("WalletPayment", func(t *testing.T) {
-		_, err := errorClient(t).WalletPayment(ctx, &WalletPaymentRequest{CardToken: "tok", Amount: 100})
+		_, err := errorClient(t).WalletPayment(ctx, &WalletPaymentRequest{
+			CardToken: "tok", Amount: 100, Currency: 980, InitiationKind: InitMerchant,
+		})
 		assertAPIError(t, err)
 	})
 	t.Run("MonoPayKeyImport", func(t *testing.T) {
@@ -147,7 +149,7 @@ func TestAcquiring_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("SubscriptionEdit", func(t *testing.T) {
-		err := errorClient(t).SubscriptionEdit(ctx, &SubscriptionEditRequest{SubscriptionID: "s"})
+		err := errorClient(t).SubscriptionEdit(ctx, &SubscriptionEditRequest{SubscriptionID: "s", Action: SubscriptionCancel})
 		assertAPIError(t, err)
 	})
 	t.Run("SubscriptionRemove", func(t *testing.T) {
@@ -173,7 +175,7 @@ func TestAcquiring_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("SyncPayment", func(t *testing.T) {
-		_, err := errorClient(t).SyncPayment(ctx, &SyncPaymentRequest{Amount: 100, Currency: 980})
+		_, err := errorClient(t).SyncPayment(ctx, &SyncPaymentRequest{Amount: 100, Currency: 980, CardData: &SyncCardData{}})
 		assertAPIError(t, err)
 	})
 	t.Run("PaymentDirect", func(t *testing.T) {
