@@ -176,6 +176,14 @@ func TestReconcileStatement_twoPaidRowsOfOneInvoice(t *testing.T) {
 	assert.Equal(t, uah(200), rec.Mismatches[0].RemoteAmount)
 	assert.Equal(t, extra(300), rec.Mismatches[1])
 
+	rec = reconcileOne(local(100, 0), paid(nine, 300), paid(ten, 200))
+	require.Len(t, rec.Mismatches, 2)
+	assert.Equal(t, uah(200), rec.Mismatches[0].RemoteAmount, "by date, whatever the order")
+	assert.Equal(t, extra(300), rec.Mismatches[1])
+	rec = reconcileOne(local(100, 0), paid("", 200), paid("", 300))
+	require.Len(t, rec.Mismatches, 2)
+	assert.Equal(t, uah(200), rec.Mismatches[0].RemoteAmount, "without dates the first one")
+
 	// The refunds of both rows count.
 	rec = reconcileOne(local(100, 0), paid(ten, 100), paid(nine, 100, refund))
 	require.Len(t, rec.Mismatches, 2)
