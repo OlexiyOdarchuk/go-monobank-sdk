@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // paymentsPath is the payment-initiation collection; the payment
@@ -100,6 +102,10 @@ func paymentPath(product PaymentProduct, paymentID, suffix string) (string, erro
 // only registered here — no money moves until the PSU authorises it
 // through [Client.StartPaymentAuthorisation].
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// a repeat could register a second payment. After a timeout or a 5xx the
+// payment may be registered.
+//
 // product selects the rail: [CreditTransfers] or
 // [InstantCreditTransfers]. opts.PSU.IPAddress is mandatory.
 //
@@ -156,7 +162,7 @@ func (c *Client) CreatePayment(
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
 	uri := paymentsPath + "/" + url.PathEscape(string(product))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, uri, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -259,6 +265,10 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 
 // StartPaymentAuthorisation opens the SCA process for a payment.
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// a repeat could start a second process. After a timeout or a 5xx
+// [Client.PaymentAuthorisations] lists the processes that were started.
+//
 // Under [SCARedirect] the response carries Links.SCARedirect — send
 // the PSU there. Under [SCADecoupled] it does not: the PSU confirms
 // in their own banking app, and the TPP polls
@@ -277,7 +287,7 @@ func (c *Client) StartPaymentAuthorisation(
 	if err := checkSCAPreference(opts.SCAApproachPreference); err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, http.NoBody)
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}

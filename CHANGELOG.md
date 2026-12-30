@@ -485,6 +485,18 @@
 
 ### Changed
 
+- **Увага: виклики, що рухають гроші, надсилаються один раз і з `WithUnsafeRetries` (#577).**
+  Банк не описує для них дедуплікації, тож автоматичний повтор після 5xx міг виконати операцію
+  двічі. Опція більше не діє на: `acquiring` — `CreateInvoice`, `CancelInvoice`,
+  `CancelInvoicePartial`, `FinalizeInvoice`, `FinalizeInvoicePartial`, `RemoveInvoice`,
+  `PaymentDirect`, `SyncPayment`, `WalletPayment`, `POSTransactionCancel`,
+  `POSTransactionCancelWithResponse`, `QRResetAmount`, `SubscriptionCreate`,
+  `SubscriptionEdit`, `SubscriptionRemove`; `openbanking` — `CreatePayment`,
+  `StartPaymentAuthorisation`; `personal` — `CancelPayment` (`CreatePayment` уже був таким).
+  Якщо ви вмикали опцію, тепер отримаєте 429 чи 5xx після першого запиту: перевірте стан
+  операції, перш ніж повторювати. Без опції нічого не змінюється. Три виклики `business` із
+  `Idempotency-Key` повторюються, як і раніше; решту `POST` опція повторює.
+
 - **Увага: порожній або з самих пробілів ID у запиті чи тілі відхиляється до запиту (#563).** Інші
   значення надсилаються без змін. `acquiring`: `ErrEmptyID` для всіх обов'язкових ID, а
   `SubscriptionEdit`, який ID не перевіряв, тепер теж; помилка `SubscriptionPayments` без
@@ -1640,7 +1652,7 @@
   повторно автоматично, а зачекайте й перевірте `InvoiceStatus`
   (статус запису з вашим `ExtRef` у `CancelList`; відсутність запису ще
   нічого не доводить, як і статус `hold` одразу після `finalize`);
-  4xx означає відмову лише без `WithUnsafeRetries`; відповідь без
+  4xx, крім 408 і 429, означає відмову; відповідь без
   помилки зі статусом `failure` означає, що повернення не вдалося.
 
 - **Увага: `acquiring.ReconcileStatement` порівнює валюту.** Якщо і в

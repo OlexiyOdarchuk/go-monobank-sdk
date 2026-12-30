@@ -645,6 +645,12 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 
 Payments and refunds with an unknown outcome:
 
+The client sends the calls that charge, refund, capture, create or close an
+invoice once, whatever the retry options. Only a retry layer of your own (a
+`RoundTripper`, `WithHTTPDoer`, a proxy) can repeat one. Then any error after
+sending means unknown, and neither a 4xx nor a `failure` entry closes an
+attempt: go to rule 4.
+
 1. **One open attempt.** Before a new charge for an order, every earlier
    invoice whose ID you know must be closed: `failure`, `expired`, `reversed`
    with the whole amount returned (add up the `success` entries of
@@ -652,22 +658,20 @@ Payments and refunds with an unknown outcome:
    `processing`, `hold` or `success`. One in `created` can still be paid. The
    docs do not say this about `failure`, so call `RemoveInvoice` for it too if
    the buyer has its page, then check the status again.
-2. **A lost response** (no answer, 408, 429, 5xx; with `WithUnsafeRetries`, any
-   error) means unknown, not failed. Give every attempt a new `Reference`,
-   stored with the order before sending. Look at all rows with that `Reference`
-   in `Statement`, from before the first attempt until now, with the `code` the
-   invoice was created with; for a QR cash desk read `QRDetails` first, or a
-   payment made between the two reads shows in neither. `success` proves a
-   payment, `hold` and `processing` are followed by invoice ID, `failure`
-   closes the attempt only if its `Reference` was sent once, without
-   `WithUnsafeRetries`. Nothing found, or a failed read, is still unknown: do
-   not charge again, look later, then rule 4.
+2. **A lost response** (no answer, 408, 429, 5xx) means unknown, not failed.
+   Give every attempt a new `Reference`, stored with the order before sending.
+   Look at all rows with that `Reference` in `Statement`, from before the first
+   attempt until now, with the `code` the invoice was created with; for a QR
+   cash desk read `QRDetails` first, or a payment made between the two reads
+   shows in neither. `success` proves a payment, `hold` and `processing` are
+   followed by invoice ID, `failure` closes the attempt only if its `Reference`
+   was sent once. Nothing found, or a failed read, is still unknown: do not
+   charge again, look later, then rule 4.
 3. **Refunds.** One `ExtRef` per refund, every attempt recorded before sending.
    `success` with it in `CancelList` of `InvoiceStatus`: never send it again;
    `processing`: wait. Otherwise send again only when every attempt has failed:
-   by its own 4xx other than 408 and 429, or by a `failure` entry, one entry
-   for one attempt. With `WithUnsafeRetries` neither is proof, since one
-   attempt may be several requests: go to rule 4.
+   by its own 4xx other than 408 and 429, or by a `failure` entry, one entry for
+   one attempt.
 4. **Way out.** A person checks an attempt that stays unknown in the merchant
    cabinet or with the bank's support. Exception: after a lost `CreateInvoice`
    without `QrID` you can create a new invoice, since the buyer never got the
@@ -875,8 +879,10 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 - `WithUnsafeRetries(bool)` — by default POST/PATCH retries are gated on
   the `Idempotency-Key` header (a load-balancer 502 may arrive after the
   upstream already processed the request, so a blind retry would create
-  a duplicate). Enable when you know your endpoint is idempotent or
-  duplicates are acceptable. The read-only
+  a duplicate). The option turns retries on for the other POST/PATCH calls,
+  such as webhook addresses or contacts. Calls that move money or create
+  something that can be paid (invoices, refunds, payments, subscriptions) are
+  sent once with it too. The read-only
   `business.SearchSalaryRegistryRecipients` is the exception: it is retried
   without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,

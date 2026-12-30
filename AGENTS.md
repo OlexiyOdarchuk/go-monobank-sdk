@@ -91,7 +91,10 @@ A pull (`GET /relay/v1/events/next`) starts none: it waits on its request's goro
   caller-supplied identifiers in URL paths.
 - Do not make a request retryable if repeating it is not safe: `POST` and `PATCH` are
   retried only with an `Idempotency-Key` header or `WithUnsafeRetries`. The exception
-  is a read-only `POST` marked by `internal/readpost`.
+  is a read-only `POST` marked by `internal/readpost`. A method that moves money or creates
+  something that can be paid is marked with `internal/noretry`, so not even the option
+  repeats it, unless the API documents an `Idempotency-Key` for it; add it to the package's
+  test of calls sent once.
 - Amounts are integer minor units (`money.Money`; `installment.Money` in installment).
   A decimal from the wire is converted once, at the boundary.
 - Values the bank may extend (statuses, types) are string types: a new value must still

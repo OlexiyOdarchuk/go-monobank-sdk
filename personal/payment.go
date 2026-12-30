@@ -447,12 +447,18 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 // returns its updated status. A prompt already sent may remain in the app.
 // An empty or blank paymentID returns [ErrEmptyID] and nothing is sent.
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// the bank answers 400 to a cancel of a payment that no longer awaits
+// confirmation, so a repeat would report a cancel that worked as a
+// failure. After a timeout, a 408, a 429 or a 5xx read
+// [Client.PaymentStatus].
+//
 // The spec marks no response field as required. A {} answer is not an
 // error and gives a zero [PaymentStatus]: unless Status is
 // [PaymentCancelled], check the payment with [Client.PaymentStatus].
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1cancel/post
 func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentStatus, error) {
-	return c.paymentByID(ctx, "/personal/payment/cancel", paymentID)
+	return c.paymentByID(noretry.With(ctx), "/personal/payment/cancel", paymentID)
 }
 
 func (c *Client) paymentByID(ctx context.Context, path, id string) (*PaymentStatus, error) {
