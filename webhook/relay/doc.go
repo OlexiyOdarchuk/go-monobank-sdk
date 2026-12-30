@@ -224,12 +224,18 @@
 // the year 9999. Every answer of the handler carries [ProtocolHeader]; an
 // error is the bank's {"errCode", "errText"}. The errText for an unknown
 // field of a body or a filter quotes the field's name as a JSON string,
-// cut to 64 characters, with DEL and the C1 controls (U+0080 to U+009F)
-// written as \u007f, \u0080 ... \u009f too, so the text is unambiguous and on
-// one line. A path with a malformed percent escape (such as /relay/v1/%zz)
-// does not reach the handler: [net/http.Server] refuses it itself, over
-// HTTP/1.1 with 400 in plain text without [ProtocolHeader], over HTTP/2 by
-// resetting the stream.
+// cut to 64 characters. The characters that are not drawn as themselves
+// are written as JSON escapes too (\uXXXX, lowercase hex, four digits, and
+// a pair of surrogates above U+FFFF, as \udb40\udc01 for U+E0001): the
+// controls with DEL and the C1 controls, U+2028 and U+2029, the
+// Default_Ignorable_Code_Point characters such as zero-width characters,
+// bidirectional controls, variation selectors and tag characters, and the
+// interlinear annotation characters U+FFF9 to U+FFFB. It is the set that
+// the text of a bank error is escaped by, so the text is unambiguous and
+// on one line. A path with a malformed percent escape (such as
+// /relay/v1/%zz) does not reach the handler: [net/http.Server] refuses it
+// itself, over HTTP/1.1 with 400 in plain text without [ProtocolHeader],
+// over HTTP/2 by resetting the stream.
 //
 // Successful answers:
 //
@@ -270,6 +276,7 @@
 //	403  OUT_OF_SCOPE              no event can pass both the filter and the key's scope
 //	404  NOT_FOUND                 no such endpoint, key or target; any /bank/* path
 //	405  METHOD_NOT_ALLOWED        another method on a known path; Allow lists its methods
+//	408  BAD_REQUEST               the body did not arrive within APIOptions.BodyTimeout
 //	409  KEY_FULL                  a key with more than one slot has them all taken
 //	409  PULL_IN_PROGRESS          the key already has a pull waiting; with Retry-After: 1
 //	409  TOO_MANY_KEYS             the relay holds APIOptions.MaxKeys keys

@@ -26,7 +26,7 @@ webhook                personal webhooks                                     ban
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
 undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
-internal/banktext      escapes and cuts the bank's text for the errors      -
+internal/banktext      escapes and cuts bank text; relay names use its set  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
@@ -70,7 +70,7 @@ wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application
 front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
 or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
 Those two take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>` to its
+`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to its
 targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
 for a request built without a path to the header.
 
@@ -97,7 +97,7 @@ decode. A `business` answer without the `id` of what the call made, or without t
 the payment or salary registry it asks about, is the same error, and an `installment` answer
 without the field the call is made for is `ErrIncompleteResponse`: the specs mark no field of
 these answers as required, but an empty id, an empty state or a `false` nobody sent would
-look like a result. The details of an installment order are refused only when they have no
+look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 
 ## Retries and rate limits
@@ -286,8 +286,9 @@ wait between their own requests, because the bank allows one statement call a mi
   (`ErrBelowMinimum`), in this order, the one of monobank-rs. The calls that take only an
   order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
   letter calls, which then refuse an invoice number of whitespace only
-  (`ErrInvalidInvoice`; an empty one is not set and is left out); that the id is a UUID is
-  left to the bank. The other fields without a stated limit
+  (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
+  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
@@ -320,8 +321,8 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. `TestCertificateStatus` refuses a
-  blank CSR like an empty one (`openbanking.ErrEmptyID`). The checks run in the order of the
+  of a consent without an IBAN, a consent without accounts. An id in a path and the CSR of
+  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the
   body's fields, then the redirect address and the PSU. A PSU id without its type goes out
   with `IBAN`, the only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
@@ -337,10 +338,13 @@ wait between their own requests, because the bank allows one statement call a mi
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
   `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
-  struct with `LogValue` has `Format` and that none inherits one by embedding. slog does
+  type with `LogValue` has `Format`, that no struct inherits one by embedding, and that a
+  named list of a masked type has both: its `Format` (`redact.FormatList`) prints
+  `[a b]`, because fmt does not reach the elements of a list behind a nested pointer for
+  `%s` and `%q`. slog does
   not consult the `LogValue` of a nested field, so a type that holds such data masks
   itself as a whole; for the API packages with nested types (`acquiring`, `installment`,
-  `openbanking`, `corporate`, `business`) the same test checks that a struct with a field
+  `openbanking`, `corporate`, `business`, `bank`) the same test checks that a struct with a field
   of a masked type has `LogValue` too. JSON is the wire format and is not masked, except for the types
   that only hold a credential (`TokenAuth`, `MTLSConfig`). fmt does not call methods on
   unexported fields, and for a verb that does not fit it dereferences a pointer to a
@@ -353,13 +357,13 @@ wait between their own requests, because the bank allows one statement call a mi
 
 ## Webhooks and callbacks
 
-`internal/bodyread` applies one read deadline to the whole body (10 s by default)
-for the SDK handlers and relay API. It clears the deadline only after a successful
-read. On failure net/http could otherwise wait indefinitely for the remaining
-bytes before replying. For an oversized HTTP/1 request the handler asks the
-server to close the connection even behind middleware. Server timeouts cover
-wrappers without deadline support.
-Laravel retains its framework settings.
+`internal/bodyread` applies one read deadline to the whole body (10 s by default) for the
+SDK handlers and the relay API; a body that does not arrive in time is answered 408. It
+clears the deadline after a successful read and keeps it after a failed one, so it also
+bounds what net/http reads before it sends the answer. For an oversized HTTP/1 body the
+handler sets `Connection: close`, also behind middleware. Where the deadline cannot be set,
+the body is read without it and the server's own timeouts apply. `laravelmonobank` sets no
+limit unless the application does: Laravel has its own (`SERVER_BODY_TIMEOUT`).
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, without
@@ -487,13 +491,13 @@ The checks run in this order, and the first that fails gives the answer: method 
 bearer token present (401); `Tokens` gave at least one (503); the token is one of them
 (401); signature version known (503; 401 when missing or malformed); the other headers
 (401); body size (413) and a body that broke off (408); signature with any of the secrets
-(401); time within 300 s (503). The bank repeats a delivery after a
-timeout, a connection error, a 3xx, 408, 429 or 5xx, and never after another 4xx. So 401 is
-kept for what a repeat cannot fix, and what can pass later (no tokens after a restart, a
-clock that is off, a newer signature version) is answered 503. The time is checked after
-the signature, so only a genuine delivery is asked for again. `Content-Type` refuses
-nothing; an unusual one goes to `OnError`. The answer's body has a fixed text; the header's
-name and the difference between the clocks go only to `OnError`.
+(401); time within 300 s (503). The bank repeats a delivery after a timeout, a connection
+error, a 3xx, 408, 429 or 5xx, and never after another 4xx. So 401 is kept for what a repeat
+cannot fix, and what can pass later (no tokens after a restart, a clock that is off, a newer
+signature version) is answered 503. The time is checked after the signature, so only a
+genuine delivery is asked for again. `Content-Type` refuses nothing; an unusual one goes to
+`OnError`. The answer's body has a fixed text; the header's name and the difference between
+the clocks go only to `OnError`.
 
 A verified body is read by a table of fields over `internal/eventjson`, not
 `encoding/json`: a missing `reverse` must not read as `false`. What cannot be read goes to
@@ -697,11 +701,19 @@ and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by th
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
-string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`); DEL and the C1
-controls (U+0080 to U+009F) are written as `\u007f`, `\u0080` ... `\u009f` too, so the text is
-unambiguous and on one line. A path with a malformed percent escape gets no protocol answer:
-`net/http` refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset
-over HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
+string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). The
+characters that `internal/banktext.IsHidden` names, which are also the ones the text of a
+bank error escapes (controls including DEL and the C1 controls, U+2028 and U+2029, the
+Default_Ignorable_Code_Point characters such as zero-width characters, bidirectional
+controls, variation selectors and tag characters, and U+FFF9 to U+FFFB), are written as JSON
+escapes too: `\uXXXX`, lowercase hex, four digits, and a character above U+FFFF as a
+lowercase surrogate pair (U+E0001 is `\udb40\udc01`), so the text stays valid JSON,
+unambiguous and on one line. `quoteName` and the bank-error text call the same function, so
+the two cannot drift. The set and the form are agreed with monobank-rs (monobank-rs#362,
+#368). The bank-error text keeps its own form (`\u{200b}`, which is not JSON); only the set
+is shared. A path with a malformed percent escape gets no protocol answer: `net/http`
+refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset over
+HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
 starts no goroutines; one timer callback is described under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
@@ -807,13 +819,14 @@ An error from the caller's function is answered with 500, so monobank delivers t
 again:
 
 - personal: two more attempts, after 60 s and 600 s. If the third attempt fails too,
-  the spec says monobank disables the webhook. Bank support (2026-12-24) says sending stops.
-  Set the webhook again.
+  monobank switches the webhook off. Bank support (2026-12-30) confirmed that it then has to
+  be registered again to receive later transactions;
 - corporate: right away, after 60 s and after 600 s, then no more; the webhook is not
   switched off;
-- business: five attempts four minutes apart per bank support (2026-12-24). The spec
-  gives no guarantee. Support also confirmed that the bank ignores `Retry-After`, stops
-  delivery on a receiver token change and assigns a fresh `X-Bank-Delivery-Id` per attempt.
+- business: up to five attempts, four minutes apart, per bank support (2026-12-24); the spec
+  guarantees neither. Support also said that the bank ignores `Retry-After`, stops sending
+  when the token changes (not which token) and gives each attempt its own
+  `X-Bank-Delivery-Id`;
 - acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
   retries" on another and give no timing, so nothing in the SDK depends on the number.
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a

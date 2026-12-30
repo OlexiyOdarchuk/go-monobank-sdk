@@ -218,8 +218,8 @@ fmt.Println(status.Status)
 ## Швидкий старт: Webhook (приймати події)
 
 В обробниках вебхуків, callback, токенів і API relay поле `BodyTimeout` обмежує
-читання всього тіла запиту. Нуль задає 10 с, від’ємне значення вимикає власний
-ліміт. Після таймауту обробник відповідає 408. Задайте `ReadHeaderTimeout` і
+читання всього тіла запиту. Нуль означає типові 10 с, від’ємне значення вимикає
+власний ліміт. Після таймауту обробник відповідає 408. Задайте `ReadHeaderTimeout` і
 `ReadTimeout` сервера. Якщо додатний `ReadTimeout` не перевищує ліміту обробника,
 його збережено. Інакше обробник починає відлік заново з читання тіла.
 Щоб завжди зберігати наявний дедлайн, задайте від’ємний `BodyTimeout`.
@@ -497,21 +497,22 @@ http.Handle("/webhooks/monobank-business", h)
 переживає перезапуск. Якщо екземплярів кілька, беріть `DedupClaim`: з двома
 іншими два екземпляри все ще можуть обробити одну подію одночасно.
 
-За відповіддю підтримки банку від 24.12.2026, банк робить 5 спроб з інтервалом
-4 хвилини, ігнорує `Retry-After` і припиняє надсилання після зміни токена
-отримувача. `X-Bank-Delivery-Id` унікальний для кожної спроби. Переказ між
-рахунками однієї компанії дає дві події. Відповідь про `reverse` неоднозначна,
-тому обробляйте сторно окремо. Версія підпису одна, про нову повідомлять
-заздалегідь. У призначенні платежу підтримка радить уникати переносів рядка.
-Одиниці довжини й допустимість порожнього рядка залишилися без відповіді.
+За відповіддю підтримки банку від 24.12.2026, банк робить до 5 спроб з
+інтервалом 4 хвилини, ігнорує `Retry-After` і припиняє надсилання після зміни
+токена; якого саме токена, підтримка не уточнила. `X-Bank-Delivery-Id`
+унікальний для кожної спроби. Переказ між рахунками однієї компанії дає дві
+події. Відповідь про `reverse` неоднозначна, тому обробляйте сторно окремо.
+Версія підпису одна, про нову повідомлять заздалегідь. У призначенні платежу
+підтримка радить уникати переносів рядка. Одиниці довжини й допустимість
+порожнього рядка залишилися без відповіді.
 
-Банк повторює доставку лише після таймауту, помилки
-зʼєднання, 3xx, 408, 429 і 5xx; будь-яка інша відмова 4xx остаточна: подія не
-прийде знову, і шукати її треба у виписці. Ні інтервалу, ні кількості спроб банк
-не гарантує. На помилку з `OnEvent` обробник відповідає 500, і банк повторює
-доставку. Для тестів без банку є `monobanktest.NewBusinessWebhookSigner`: він
-підписує запит так, як це робить банк, а `monobanktest.BusinessTokenRequest`
-будує запит до токен-ендпоінта. Робочий приклад —
+Банк повторює доставку лише після таймауту, помилки зʼєднання, 3xx, 408, 429 і
+5xx; будь-яка інша відмова 4xx остаточна: подія не прийде знову, і шукати її
+треба у виписці. Ні інтервалу, ні кількості спроб специфікація не гарантує. На
+помилку з `OnEvent` обробник відповідає 500, і банк повторює доставку. Для
+тестів без банку є `monobanktest.NewBusinessWebhookSigner`: він підписує запит
+так, як це робить банк, а `monobanktest.BusinessTokenRequest` будує запит до
+токен-ендпоінта. Робочий приклад —
 [`examples/business-webhook`](examples/business-webhook).
 
 ## Швидкий старт: Acquiring (еквайринг)
@@ -770,7 +771,7 @@ cli := personal.New(token,
 ```go
 slog.Info("auth", "creds", auth.NewPersonal(token))
 // → ... creds=auth.Personal{token:***}
-fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
+fmt.Printf("%+v\n", account) // {id:*** … iban:UA***6001 cardMasks:[****1234] …}
 ```
 
 Що покрито:
@@ -778,7 +779,7 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - **Секрети.** `auth.Personal`, `auth.CorpAuthMaker`,
   `business.TokenAuth`, `business.WebhookHandlerOptions` (підписні секрети),
   `business.TokenCredentials`, `business.TokenHandlerOptions`,
-  `acquiring.TokenAuth`, `*installment.Client`,
+  `acquiring.TokenAuth`, `installment.Client` (значення й вказівник),
   `openbanking.MTLSConfig`: у slog і в `fmt` з будь-яким дієсловом
   (`%v`, `%+v`, `%#v`, `%s`…). `json.Marshal` дає `{"Token":"***"}` для
   обох `TokenAuth`, маскує обидва поля `business.TokenCredentials`, а для
@@ -789,11 +790,15 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - **Персональні й карткові дані.** Типи з `LogValue` у `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
   `jar`, `webhook`: IBAN → країна й останні 4, номер картки →
-  останні 4, імʼя → перша літера, РНОКПП/ЄДРПОУ, номери документів,
-  `clientId`, CVV, термін дії й токени карток → `***`, `sendId` і id
-  квитанцій не показуються, вільний текст (призначення, коментарі), а в
-  `jar` і назва банки, імʼя власника та зображення → лише ознака
-  наявності. `acquiring` маскує запити, відповіді, позиції кошика, рядки
+  останні 4, імʼя → перша літера й `***` (довжини не видно), РНОКПП/ЄДРПОУ,
+  номери документів, `clientId`, id рахунків і банок у `bank`, CVV, термін
+  дії й токени карток → `***`, `sendId` і id квитанцій не показуються,
+  вільний текст (призначення, коментарі), зарплата й `leClientID` у
+  `business`, а в `jar` і назва банки, імʼя власника та зображення → лише
+  ознака наявності. IBAN до 8 символів, маска картки до 6 або значення з
+  не-ASCII символом приховується цілком. Імʼя контрагента в
+  `bank.Transaction` і `business.WebhookPayment`, а в останньому й обидва
+  IBAN → `***`. `acquiring` маскує запити, відповіді, позиції кошика, рядки
   виписки, дані мерчанта, співробітників, субмерчантів і отримувачів
   спліту: імена, IBAN і маски карток (`maskedPan`) → `***` цілком, тексти
   замовлення (`reference`, `destination`, `comment`, `extRef`), назви
@@ -807,7 +812,8 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
   `LogValue` у godoc.
 - **Адреси.** У тих самих типах від URL лишаються схема, хост і порт,
   від адреси власної схеми застосунку — лише схема (`myapp://***`), а без
-  `//` після двокрапки (`myapp:done`) — `***`. Посилання `openbanking`
+  `//` після двокрапки (`myapp:done`) або з невидимим чи керівним символом
+  або хибним UTF-8 у хості — `***`. Посилання `openbanking`
   (`_links`) показуються лише ознакою наявності. Так само, як адреси,
   показуються посилання `acquiring` на сторінки оплати, QR, 3-D Secure і
   чека. Де адреса сама є
@@ -824,6 +830,16 @@ fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
 - `fmt` не викликає методів у неекспортованих полях. DTO в
   неекспортованому полі вашої структури друкується як є. Токени й
   ключі SDK зберігає так, що їх не видно й там.
+- Решта клієнтів (`personal`, `corporate`, `business`, `acquiring`,
+  `openbanking`, `bank`, `jar` і сам `monobank.Client`) не мають
+  `LogValue`: при друку токена й ключа не видно, а базова адреса може
+  друкуватися як є (`jar` — з будь-яким дієсловом, решта — з `%s` і `%q`).
+- Вказівник на звичайний зріз, map чи власну структуру з DTO
+  (`*[]installment.Product`), який лежить у структурі, зрізі чи map,
+  `fmt` з `%s` і `%q` друкує без маски: дієслово вказівнику не підходить,
+  і методи елементів не викликаються. Беріть `%v` або іменований тип
+  списку з SDK (`bank.Accounts`, `business.Contacts`,
+  `openbanking.AccountList`), який маскує себе сам.
 - `%p` і `%w` зі значенням, яке не є помилкою, `fmt` обробляє сам, без
   `Format`, тож маска не діє. Це стосується всіх типів SDK.
 - Маскування працює для `fmt` і slog. Інструменти, що читають поля
@@ -934,7 +950,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — порожній X-Token відхиляється з першого `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
@@ -972,10 +988,11 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `Options.DedupContext` (`ContextDeduper`) — дедуп для сховищ із
   контекстом і помилками (Redis, SQL). Помилка `Has` → 503 без виклику
   `OnEvent`; помилка `Add` після успішного `OnEvent` → 200 і `OnError`.
-  За відповіддю підтримки банку від 24.12.2026, після трьох невдач надсилання
-  припиняється. За специфікацією Mono повторює вебхук через 60 і 600 с, а тоді вимикає його, тож збій
-  сховища на ~11 хвилин і довше може вимкнути вебхук. Разом із `Dedup`
-  задавати не можна (`ErrDedupConflict`).
+  Mono повторює вебхук через 60 і 600 с, а тоді вимикає його, тож збій
+  сховища на ~11 хвилин і довше може вимкнути вебхук. Підтримка банку
+  підтвердила (30.12.2026): після трьох невдалих доставок його треба
+  зареєструвати знову через `SetWebHook`, щоб отримувати наступні
+  транзакції. Разом із `Dedup` задавати не можна (`ErrDedupConflict`).
 - `NewMemoryDeduper(n)` — LRU-set на `Data.Transaction.ID` (id транзакції
   з payload-у); підставте власну реалізацію `Deduper` для Redis/SQL —
   in-memory deduper втрачає стан при рестарті, що дозволяє replay

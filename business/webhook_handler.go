@@ -53,15 +53,6 @@ var ErrInvalidWebhookHandler = errors.New("business: invalid webhook handler opt
 // [WebhookHandlerOptions.LogValue] and [WebhookHandlerOptions.Format] hide
 // the signing secrets.
 type WebhookHandlerOptions struct {
-	// BodyTimeout bounds the whole body read (default 10 s). A timeout
-	// returns 408. A negative value disables the handler deadline.
-	// A positive server ReadTimeout no longer than this limit is kept.
-	// Otherwise the handler sets a fresh deadline when reading starts.
-	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
-	// latter bounds the body if a wrapper hides SetReadDeadline and
-	// does not implement Unwrap() http.ResponseWriter.
-	BodyTimeout time.Duration
-
 	// SigningSecrets is required: the [WebhookRequest.SigningSecret] given
 	// to [Client.SaveWebhook], exactly the same text. Normally it is one
 	// secret. While you replace it, list both the new and the old one: the
@@ -86,7 +77,8 @@ type WebhookHandlerOptions struct {
 
 	// OnEvent is required. It receives a verified payment event. A nil error
 	// is answered 200. An error is answered 500, and the bank delivers the
-	// event again after 4 minutes (bank support, 2026-12-24).
+	// event again: per bank support (2026-12-24) after 4 minutes, up to five
+	// attempts in all; the spec guarantees neither.
 	//
 	// Store the event or put it in a queue, and return: the bank waits 15 s
 	// for the whole response. Return nil only once the event is safe,
@@ -101,6 +93,15 @@ type WebhookHandlerOptions struct {
 	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, event *WebhookEvent) error
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
+	// too: only the latter bounds the body behind a ResponseWriter that has
+	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// OnUnparsed is required. It receives an event the bank signed and this
 	// SDK could not read, see [UnparsedWebhook]. Answers are as for OnEvent:
@@ -246,16 +247,16 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 // event is being processed elsewhere. An unusual Content-Type is only
 // reported to OnError.
 //
-// Per bank support (2026-12-24), the bank makes five attempts four
-// minutes apart, ignores Retry-After and stops sending when the receiver's
-// token changes. Only one signature version is in use. Support said a
-// new version would be announced in advance.
+// Per bank support (2026-12-24), the bank makes up to five attempts four
+// minutes apart, ignores Retry-After and stops sending when the token
+// changes; support did not say which token. Only one signature version is
+// in use, and a new one would be announced in advance.
 //
-// The bank delivers an event again after a timeout,
-// a connection error, a 3xx, 408, 429 or 5xx. Any other 4xx is final: the
-// event does not come again and has to be found in the statement. The body
-// of a refusal is {"error":"…"} with a fixed text, for the bank's support;
-// details go only to OnError.
+// The bank delivers an event again after a timeout, a connection error, a
+// 3xx, 408, 429 or 5xx. Any other 4xx is final: the event does not come
+// again and has to be found in the statement. The body of a refusal is
+// {"error":"…"} with a fixed text, for the bank's support; details go only
+// to OnError.
 //
 // # Amounts
 //

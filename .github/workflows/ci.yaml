@@ -63,7 +63,7 @@ jobs:
       # Keep the uploads last: the action writes the Codecov token to
       # $GITHUB_ENV, so every later step would inherit it.
       - if: matrix.go == '1.26.x'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: ./coverage.txt
           disable_search: true
@@ -71,7 +71,7 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
       - if: matrix.go == '1.26.x'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: ./otelmonobank/coverage.txt
           disable_search: true
@@ -111,7 +111,7 @@ jobs:
       # code. continue-on-error there keeps this step running.
       # The job default directory is laravelmonobank/: set the action's own
       # explicitly so the paths it sends are relative to the repository root.
-      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           working-directory: ${{ github.workspace }}
           files: laravelmonobank/coverage.txt

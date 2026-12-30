@@ -83,6 +83,11 @@
 // meant for this store. [InstallmentCallbackRoute] builds the address with
 // urls.Route.
 //
+// How long a request body may take is Laravel's own limit
+// (SERVER_BODY_TIMEOUT). The SDK's default of 10 s does not apply to these
+// routes; set BodyTimeout in a webhook's options to add a limit for the
+// whole body.
+//
 // The bank gets 200 for an event OnEvent handled or a repeat of one, 401
 // for a missing or wrong signature, 500 when OnEvent returned an error (the
 // bank then sends the event again), and the other statuses the SDK's
