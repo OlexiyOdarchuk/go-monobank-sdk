@@ -401,11 +401,11 @@ type Client struct {
 //
 // New returns an error when storeID is empty, only whitespace
 // ([ErrEmptyStoreID]) or cannot be sent in a header ([ErrInvalidStoreID]),
-// when secret is empty or only whitespace ([ErrEmptySecret]), when the configured base URL has
-// an http:// scheme on a non-loopback host ([ErrInsecureBaseURL], opt out
-// with [WithInsecureBaseURL]) or is not a plain absolute URL
-// ([ErrInvalidBaseURL]), or when [WithUserAgentPrefix] was given a value
-// that cannot be sent ([ErrInvalidUserAgent]).
+// when secret is empty or only whitespace ([ErrEmptySecret]), when the
+// configured base URL has an http:// scheme on a non-loopback host
+// ([ErrInsecureBaseURL], opt out with [WithInsecureBaseURL]) or is not a
+// plain absolute URL ([ErrInvalidBaseURL]), or when [WithUserAgentPrefix]
+// was given a value that cannot be sent ([ErrInvalidUserAgent]).
 //
 // CAUTION: the default is production. Forgetting [WithBaseURL] in a
 // test environment makes the first call hit the live API. Sandbox

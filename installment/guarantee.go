@@ -21,7 +21,8 @@ import (
 // The spec requires only OrderID. Invoice is optional and so are both its
 // fields: an empty one is left out of the request, so an invoice may have
 // only a Date, and an invoice with neither is left out as a whole. That
-// whitespace names no order and no invoice is the SDK's own rule. The bank checks whether OrderID is a UUID.
+// whitespace names no order and no invoice is the SDK's own rule. The bank
+// checks whether OrderID is a UUID.
 //
 // A letter longer than [MaxPDFResponseBytes] is [ErrResponseTooLarge].
 // A 200 whose body begins like neither of the two, for example a
@@ -52,8 +53,8 @@ func letterBody(in *OrderDataRequest) OrderDataRequest {
 // The texts of the letter are returned as the bank sent them, because its
 // signature covers them: a number in place of a text is the text of that
 // number. Decoding an [OrderData] yourself does not do that: outside [Invoice]
-// and [Bank] such a number is then an error. An amount that is not an exact number of kopecks does not fail the
-// letter; see [Invoice.InvoiceAmountRaw].
+// and [Bank] such a number is then an error. An amount that is not an exact
+// number of kopecks does not fail the letter; see [Invoice.InvoiceAmountRaw].
 //
 // POST /api/order/data/for/guarantee/letter  (200 → OrderData)
 //

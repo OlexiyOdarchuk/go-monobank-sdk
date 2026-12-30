@@ -534,14 +534,22 @@ the same key cache and the same 503 rule below, but it does not parse or dedupli
 passes the verified raw body to the caller. With `Accounts` set it reads only
 `data.account` of a body with `"type": "StatementItem"`, the event the spec describes;
 other bodies and event types added later pass unfiltered. The handler is not meant for a
-monoKEP callback (`SignatureCreateRequest.CallbackURL`): the corporate spec (v261113) does
-not say that request is signed, and does not say it is unsigned, and a request without
-`X-Sign` gets 401. The application takes that callback on its own endpoint, as a hint, and
-confirms the state through `Client.SignatureStatus`, looking up only a `requestId` it got
-from `Client.SignatureCreate`. Unlike the personal handler it requires `X-Key-Id`, as the
+monoKEP callback, which has a handler of its own (below). Unlike the personal handler, `BankRequestHandler` requires `X-Key-Id`, as the
 corporate spec does, and accepts only the 64-byte `r||s` signature. Like the personal
 handler it answers an empty `POST` (the bank's test request when the webhook is set) with
 200 without checking it.
+
+`corporate.SignatureCallbackHandler` serves the request to a monoKEP callback URL
+(`SignatureCreateRequest.CallbackURL`), on a path of its own. The spec (v261113) does not
+mention a signature; monobank staff said in the developer chat on 2026-12-14 that the
+callback carries no `X-Key-Id` or `X-Sign`. So the handler checks none, reads a single
+`requestId` with `internal/eventjson` and passes on nothing else: the documents and their
+status are not given to the caller, who ignores ids not received from
+`Client.SignatureCreate` and reads the state with `Client.SignatureStatus`. An id with a
+control character or over 1 KiB is refused with 400. `OnRequestID` runs like `OnRequest`
+above, bounded by `EventTimeout` (30 s) and not by the request, but repeats and parallel
+callbacks of one id are not merged. A callback may never arrive, so the caller also polls
+the state while the request is valid (72 h).
 
 `installment.CallbackHandler` serves Покупка частинами callbacks. Its signature is an HMAC
 with the store's secret, so it needs no key cache: it checks the `signature` header with

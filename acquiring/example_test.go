@@ -35,7 +35,7 @@ func ExampleClient_CreateInvoice() {
 		Amount:   4200, // 42.00 UAH in kopecks
 		Currency: 980,
 		MerchantPaymInfo: &acquiring.MerchantPaymInfo{
-			Reference:   "order-2026-42",
+			Reference:   "order-2026-42-1", // new for every payment attempt
 			Destination: "Замовлення №42",
 		},
 		RedirectURL: "https://yourapp.example.com/done",
@@ -226,7 +226,7 @@ func ExampleSignMonoPayOrder() {
 		Amount:   5000, // 50.00 UAH in kopecks
 		Currency: currency.UAH,
 		MerchantPaymInfo: &acquiring.MerchantPaymInfo{
-			Reference:   "order_123456",
+			Reference:   "order_123456-1", // new for every payment attempt
 			Destination: "Чай & кава <100 г>",
 		},
 	}); err != nil {
@@ -245,5 +245,5 @@ func ExampleSignMonoPayOrder() {
 	fmt.Println(string(payload))
 	// Output:
 	// true
-	// {"amount":5000,"ccy":980,"merchantPaymInfo":{"reference":"order_123456","destination":"Чай & кава <100 г>"}}
+	// {"amount":5000,"ccy":980,"merchantPaymInfo":{"reference":"order_123456-1","destination":"Чай & кава <100 г>"}}
 }
