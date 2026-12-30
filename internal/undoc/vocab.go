@@ -312,6 +312,20 @@ var queryNames = []string{
 	"subscriptionId", "to", "walletId", "withBalance",
 }
 
+// sensitiveNames are the fields whose unknown values no report describes,
+// the same two in monobank-rs and in the report server.
+var sensitiveNames = []string{"documentType", "gender"}
+
+// sensitivePath reports whether the field at path, as [Path.String] writes
+// it, is one of sensitiveNames, or an element of it.
+func sensitivePath(path string) bool {
+	for strings.HasSuffix(path, elemSeg) {
+		path = strings.TrimSuffix(path, elemSeg)
+	}
+
+	return index(sensitiveNames, path[strings.LastIndexByte(path, '.')+1:]) >= 0
+}
+
 // The platforms Go builds for (go tool dist list).
 var (
 	knownOS = []string{

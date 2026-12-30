@@ -146,13 +146,13 @@ func TestPollInvoice_retryPausePastDeadline(t *testing.T) {
 // A request that timed out by the HTTP client's own limit is not the end
 // of the poll: its deadline is still ahead.
 func TestPollInvoice_requestTimeoutIsNotPollTimeout(t *testing.T) {
-	cli := acquiring.New("tok", monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
-		return nil, context.DeadlineExceeded
-	})))
+	synctest.Test(t, func(t *testing.T) {
+		cli, _ := pollClient(reply{err: context.DeadlineExceeded}, reply{body: invoiceAnswer})
 
-	_, err := cli.PollInvoice(context.Background(), "p2_x", acquiring.PollOptions{Timeout: time.Minute})
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
+		inv, err := cli.PollInvoice(t.Context(), "p2_x", acquiring.PollOptions{Timeout: time.Minute})
+		require.NoError(t, err)
+		assert.Equal(t, acquiring.InvoiceSuccess, inv.Status)
+	})
 }
 
 // A caller's limiter may wrap *rate.Limiter and add its own words.

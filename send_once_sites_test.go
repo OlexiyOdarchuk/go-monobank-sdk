@@ -34,6 +34,8 @@ var writesSentOnce = map[string]string{
 	"acquiring.RemoveInvoice":                    "finished work reported as a failure",
 	"acquiring.SubscriptionRemove":               "finished work reported as a failure",
 	"acquiring.DeleteCard":                       "finished work reported as a failure",
+	"acquiring.MonoPayKeyImport":                 "a second key",
+	"acquiring.MonoPayKeyDelete":                 "finished work reported as a failure",
 	"acquiring.QRResetAmount":                    "a newer amount removed",
 	"openbanking.CreateConsent":                  "a second consent",
 	"openbanking.StartConsentAuthorisation":      "a second authorisation of a consent",
@@ -61,8 +63,6 @@ var writesSentOnce = map[string]string{
 // writesRepeatable are the methods whose request may be repeated, by
 // default or with WithUnsafeRetries, and why that is acceptable.
 var writesRepeatable = map[string]string{
-	"acquiring.MonoPayKeyImport":              "a key, no money",
-	"acquiring.MonoPayKeyDelete":              "a key, no money",
 	"business.PreparePayment":                 "documented Idempotency-Key",
 	"business.CreateSalaryRegistry":           "documented Idempotency-Key",
 	"business.SubmitSalaryRegistryBatch":      "documented Idempotency-Key",
@@ -103,9 +103,10 @@ var writesRepeatable = map[string]string{
 
 // writesElsewhere are the packages whose writes are not in the lists.
 var writesElsewhere = map[string]string{
-	"examples":      "programs, not the SDK",
-	"monobanktest":  "requests to the caller's own handler",
-	"webhook/relay": "deliveries to the caller's own targets",
+	"examples":       "programs, not the SDK",
+	"internal/undoc": "a report for the maintainer's server, sent once by a client of its own",
+	"monobanktest":   "requests to the caller's own handler",
+	"webhook/relay":  "deliveries to the caller's own targets",
 }
 
 // TestEveryWriteIsSentOnceOrRepeatable fails for an exported method that
