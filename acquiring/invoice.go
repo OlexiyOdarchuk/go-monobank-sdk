@@ -151,7 +151,8 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // with your own ID of the refund. A new ExtRef does not make a repeat safe:
 // the bank documents no deduplication by it, so a second request can refund
 // twice. When a new attempt is allowed: "Unknown outcomes" in the package
-// documentation.
+// documentation. An entry of CancelList with an ExtRef you do not know may
+// be a refund made by hand.
 //
 // Whether the bank reverses or refunds depends on the state of the
 // invoice, the amount and the day; no field of the request selects it.

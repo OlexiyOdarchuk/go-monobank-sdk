@@ -648,8 +648,8 @@ Payments and refunds with an unknown outcome:
 The client sends the calls that charge, refund, capture, create or close an
 invoice once, whatever the retry options. Only a retry layer of your own (a
 `RoundTripper`, `WithHTTPDoer`, a proxy) can repeat one. If you have such a
-layer, any error after sending means unknown, and neither a 4xx nor a `failure`
-entry closes an attempt: go to rule 4.
+layer, any error after sending means unknown, and neither a 4xx, a `failure`
+answer nor a `failure` entry closes an attempt: go to rule 4.
 
 1. **One open attempt.** Before a new charge for an order, every earlier
    invoice whose ID you know must be closed: `failure`, `expired`, `reversed`
@@ -669,17 +669,19 @@ entry closes an attempt: go to rule 4.
    charge again, look later, then rule 4.
 3. **Refunds.** Give every attempt of a refund its own new `ExtRef`, stored
    before sending together with your own ID of that refund. Look up all its
-   attempts in `CancelList` of `InvoiceStatus`, not only the last. A `success`
-   entry for any of them: the refund is done, send nothing more. `processing`:
-   wait. Send a new attempt only when every earlier one has failed: by its own
-   4xx other than 408 and 429, or by a `failure` entry with its `ExtRef`. A new
-   `ExtRef` does not make a repeat safe: the bank documents no deduplication by
-   it. An attempt that none of this explains blocks every new refund of that
-   invoice, partial ones included: look later, then rule 4.
+   attempts in `CancelList` of `InvoiceStatus`. A `success` entry for any of
+   them: the refund is done, send nothing more for it. `processing`: wait. Send
+   a new attempt only when every earlier one has failed: by its own answer
+   (status `failure`, or a 4xx other than 408 and 429), or by a `failure` entry
+   with its `ExtRef`, if that `ExtRef` was sent once. The bank documents no
+   deduplication by `ExtRef`. An attempt in `processing`, or one that none of
+   this explains, blocks every new refund of that invoice, partial ones
+   included: look later; if it stays unknown, rule 4.
 4. **Way out.** A person checks an attempt that stays unknown in the merchant
-   cabinet or with the bank's support. Exception: after a lost `CreateInvoice`
-   without `QrID` you can create a new invoice, since the buyer never got the
-   lost `PageURL`. This does not apply to `PaymentDirect`, `WalletPayment` or
+   cabinet or with the bank's support. Record the answer: the attempt then
+   counts as done or failed. Exception: after a lost `CreateInvoice` without
+   `QrID` you can create a new invoice, since the buyer never got the lost
+   `PageURL`. This does not apply to `PaymentDirect`, `WalletPayment` or
    `SyncPayment`: they charge at once.
 
 The same caution applies to `SubscriptionEdit` with `RefundAmount > 0`: after a

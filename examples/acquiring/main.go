@@ -75,8 +75,8 @@ func main() {
 		fmt.Printf("  status=%s amount=%s finalAmount=%s\n",
 			st.Status, st.Amount, st.FinalAmount)
 
-		// These statuses end the polling. A shop does not charge again for
-		// the order yet: see "Unknown outcomes" in the package
+		// These statuses end the polling. Before charging again for the
+		// order, a shop follows "Unknown outcomes" in the package
 		// documentation of acquiring.
 		switch st.Status {
 		case acquiring.InvoiceSuccess, acquiring.InvoiceFailure,

@@ -26,19 +26,25 @@ func TestRefundExample(t *testing.T) {
 		list     []acquiring.CancelOp
 		want     string
 	}{
-		{"no attempt yet", nil, nil, refundFailed},
-		{"refused", []refundAttempt{refused}, nil, refundFailed},
+		{"no attempt yet", nil, nil, refundMaySend},
+		{"refused", []refundAttempt{refused}, nil, refundMaySend},
 		{"lost, not listed", []refundAttempt{lost}, nil, refundUnknown},
 		{"lost, another refund listed", []refundAttempt{lost}, []acquiring.CancelOp{op("other", success)}, refundUnknown},
-		{"lost, then listed as failed", []refundAttempt{lost}, []acquiring.CancelOp{op("r-2", failure)}, refundFailed},
+		{"lost, then listed as failed", []refundAttempt{lost}, []acquiring.CancelOp{op("r-2", failure)}, refundMaySend},
 		// The failed entry is of the refused attempt and says nothing about
 		// the lost one.
 		{"refused and listed, then lost", []refundAttempt{refused, lost}, []acquiring.CancelOp{op("r-1", failure)}, refundUnknown},
-		{"refused, then listed as failed", []refundAttempt{refused, lost}, []acquiring.CancelOp{op("r-2", failure)}, refundFailed},
+		{"refused, then listed as failed", []refundAttempt{refused, lost}, []acquiring.CancelOp{op("r-2", failure)}, refundMaySend},
 		{"earlier attempt done", []refundAttempt{{ExtRef: "r-0"}, lost}, []acquiring.CancelOp{op("r-2", failure), op("r-0", success)}, refundDone},
 		{"later attempt done", []refundAttempt{refused, lost}, []acquiring.CancelOp{op("r-2", success)}, refundDone},
 		{"in progress", []refundAttempt{refused, lost}, []acquiring.CancelOp{op("r-2", processing)}, refundWait},
 		{"one in progress, one lost", []refundAttempt{{ExtRef: "r-0"}, lost}, []acquiring.CancelOp{op("r-2", processing)}, refundWait},
+		// Two attempts sent with one ExtRef: the entry may be of either.
+		{"one ExtRef for both, one failed entry", []refundAttempt{{ExtRef: "r", Refused: true}, {ExtRef: "r"}},
+			[]acquiring.CancelOp{op("r", failure)}, refundUnknown},
+		{"one in progress, then one done", []refundAttempt{{ExtRef: "r-0"}, lost},
+			[]acquiring.CancelOp{op("r-0", processing), op("r-2", success)}, refundDone},
+		{"refused, listed with an unknown status", []refundAttempt{refused}, []acquiring.CancelOp{op("r-1", "new-status")}, refundUnknown},
 		{"a status the SDK does not know", []refundAttempt{lost}, []acquiring.CancelOp{op("r-2", "new-status")}, refundUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
