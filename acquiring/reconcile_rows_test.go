@@ -145,9 +145,34 @@ func TestReconcileStatement_reversedLocally(t *testing.T) {
 		"another currency":   paidRow(refundOf(4200, currency.USD)),
 		"more than was paid": paidRow(refundOf(4201, currency.UAH)),
 		"not a paid row":     failed,
+		"two currencies":     paidRow(refundOf(4200, currency.UAH), refundOf(100, currency.USD)),
 	} {
 		rec := reconcileOne(reversed, row)
 		require.Len(t, rec.Mismatches, 1, name)
 		assert.Equal(t, "status", rec.Mismatches[0].Reason)
 	}
+}
+
+// An amount of zero with no refunds is not a reversed payment.
+func TestReconcileStatement_reversedNeedsARefund(t *testing.T) {
+	row := paidRow()
+	row.Amount.Minor = 0
+	rec := reconcileOne(acquiring.LocalPayment{
+		Amount: uah(0), Status: acquiring.ProcessingStatus(acquiring.InvoiceReversed),
+	}, row)
+	require.Len(t, rec.Mismatches, 1)
+	assert.Equal(t, "status", rec.Mismatches[0].Reason)
+}
+
+// A currency that one side does not state is not compared, but two refunds
+// in different currencies are never one sum.
+func TestReconcileStatement_refundsWithoutACurrency(t *testing.T) {
+	local := acquiring.LocalPayment{Amount: money.New(4200, 0), Refunded: &money.Money{Minor: 500}}
+	assert.True(t, reconcileOne(local, paidRow(refundOf(500, currency.UAH))).Clean())
+
+	row := paidRow(refundOf(200, currency.UAH), refundOf(300, currency.USD))
+	row.Currency, row.Amount.Code = 0, 0
+	rec := reconcileOne(local, row)
+	require.Len(t, rec.Mismatches, 1)
+	assert.Equal(t, "refund", rec.Mismatches[0].Reason)
 }
