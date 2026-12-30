@@ -153,7 +153,7 @@ func TestCreateOrder_200WithAnIDIsAnOrder(t *testing.T) {
 		require.EqualError(t, err, "installment: incomplete response: no order_id: limit\\nis used up")
 	}
 	_, err = clientReturning(t, http.StatusOK, `{"message":{"a":"MARK"}}`).CreateOrder(t.Context(), minimumsOrder())
-	require.EqualError(t, err, "installment: incomplete response: no order_id")
+	require.EqualError(t, err, "installment: incomplete response: no order_id; the operation may have been done")
 }
 
 // Only for an order: the spec makes a 201 with an id the proof of a cart.
