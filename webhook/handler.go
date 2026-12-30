@@ -48,15 +48,6 @@ type KeyProvider interface {
 
 // Options configures [NewHandler].
 type Options struct {
-	// BodyTimeout bounds the whole body read (default 10 s). A timeout
-	// returns 408. A negative value disables the handler deadline.
-	// A positive server ReadTimeout no longer than this limit is kept.
-	// Otherwise the handler sets a fresh deadline when reading starts.
-	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
-	// latter bounds the body if a wrapper hides SetReadDeadline and
-	// does not implement Unwrap() http.ResponseWriter.
-	BodyTimeout time.Duration
-
 	// Keys is required. The handler calls Keys.ServerKey on the first
 	// POST that needs the key (or in [Handler.Warm]) to load the
 	// current bank public key, and again whenever an incoming X-Key-Id
@@ -90,6 +81,15 @@ type Options struct {
 	// відповість протягом 5с…"). Hand slow work off to a queue. Its
 	// context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, event *Response) error
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
+	// too: only the latter bounds the body behind a ResponseWriter that has
+	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// Accounts, when non-nil, limits OnEvent to events on these accounts
 	// and jars (the event's data.account). Nil, the default, delivers
@@ -341,10 +341,9 @@ type Options struct {
 //     payload and runs OnEvent. Missing or bad signature → 401, but
 //     503 for a bad signature under a changed X-Key-Id when the key
 //     cannot be refetched yet (below); key unavailable → 503;
-//     body too large → 413; a read timeout → 408, other read errors → 400; an
-//     account outside [Options.Accounts] → 200 without OnEvent or
-//     OnUnparsed; OnEvent
-//     returned an error → 500; otherwise 200. A signed body [Parse]
+//     body too large → 413; a read timeout → 408, other read errors
+//     → 400; an account outside [Options.Accounts] → 200 without
+//     OnEvent or OnUnparsed; OnEvent returned an error → 500; otherwise 200. A signed body [Parse]
 //     refuses goes to [Options.OnUnparsed] in place of OnEvent: 200, or
 //     500 when it returns an error.
 //   - An event already processed → 200 without OnEvent, OnUnparsed or

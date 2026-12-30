@@ -53,15 +53,6 @@ var ErrInvalidWebhookHandler = errors.New("business: invalid webhook handler opt
 // [WebhookHandlerOptions.LogValue] and [WebhookHandlerOptions.Format] hide
 // the signing secrets.
 type WebhookHandlerOptions struct {
-	// BodyTimeout bounds the whole body read (default 10 s). A timeout
-	// returns 408. A negative value disables the handler deadline.
-	// A positive server ReadTimeout no longer than this limit is kept.
-	// Otherwise the handler sets a fresh deadline when reading starts.
-	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
-	// latter bounds the body if a wrapper hides SetReadDeadline and
-	// does not implement Unwrap() http.ResponseWriter.
-	BodyTimeout time.Duration
-
 	// SigningSecrets is required: the [WebhookRequest.SigningSecret] given
 	// to [Client.SaveWebhook], exactly the same text. Normally it is one
 	// secret. While you replace it, list both the new and the old one: the
@@ -102,6 +93,15 @@ type WebhookHandlerOptions struct {
 	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, event *WebhookEvent) error
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
+	// too: only the latter bounds the body behind a ResponseWriter that has
+	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// OnUnparsed is required. It receives an event the bank signed and this
 	// SDK could not read, see [UnparsedWebhook]. Answers are as for OnEvent:

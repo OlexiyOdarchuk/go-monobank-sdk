@@ -276,6 +276,7 @@
 //	403  OUT_OF_SCOPE              no event can pass both the filter and the key's scope
 //	404  NOT_FOUND                 no such endpoint, key or target; any /bank/* path
 //	405  METHOD_NOT_ALLOWED        another method on a known path; Allow lists its methods
+//	408  BAD_REQUEST               the body did not arrive within APIOptions.BodyTimeout
 //	409  KEY_FULL                  a key with more than one slot has them all taken
 //	409  PULL_IN_PROGRESS          the key already has a pull waiting; with Retry-After: 1
 //	409  TOO_MANY_KEYS             the relay holds APIOptions.MaxKeys keys

@@ -216,8 +216,8 @@ and `WithPaymentCancel` to test without real payments. Each accepts a
 ## Quick start: Webhook (receive events)
 
 Webhook, callback, token and relay API handlers use `BodyTimeout` for the
-whole body read. Zero means 10 s, a negative value disables the handler
-deadline, and a timeout returns 408. Set the server's `ReadHeaderTimeout`
+whole body read. Zero is the default of 10 s, a negative value disables the
+handler deadline, and a timeout returns 408. Set the server's `ReadHeaderTimeout`
 and `ReadTimeout`. A positive `ReadTimeout` no longer than the handler limit
 is kept. Otherwise the handler starts a fresh deadline at the body read.
 Use a negative `BodyTimeout` to preserve an existing deadline unconditionally.

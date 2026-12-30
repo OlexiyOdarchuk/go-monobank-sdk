@@ -552,6 +552,7 @@ func TestMaxPullBytesOption(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidAPIOptions)
 	assert.ErrorContains(t, err, "MaxPullBytes")
 	assert.Contains(t, fmt.Sprintf("%v", APIOptions{MaxPullBytes: 4096}), "maxPullBytes:4096")
+	assert.Contains(t, fmt.Sprintf("%v", APIOptions{BodyTimeout: 3 * time.Second}), "bodyTimeout:3s")
 }
 
 // The handler knows how large an event may be, so it refuses a relay whose

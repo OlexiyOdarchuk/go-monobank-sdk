@@ -97,15 +97,6 @@ func (c TokenCredentials) MarshalJSON() ([]byte, error) {
 // [TokenHandlerOptions.LogValue] and [TokenHandlerOptions.Format] show how
 // many credentials there are, not the credentials.
 type TokenHandlerOptions struct {
-	// BodyTimeout bounds the whole body read (default 10 s). A timeout
-	// returns 408. A negative value disables the handler deadline.
-	// A positive server ReadTimeout no longer than this limit is kept.
-	// Otherwise the handler sets a fresh deadline when reading starts.
-	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
-	// latter bounds the body if a wrapper hides SetReadDeadline and
-	// does not implement Unwrap() http.ResponseWriter.
-	BodyTimeout time.Duration
-
 	// Credentials is required. Normally it is one pair; while you replace the
 	// secret it is two, see [TokenHandler]. Both fields of a pair have to be
 	// non-empty and valid UTF-8, and TokenSecret at least 32 bytes long.
@@ -114,6 +105,15 @@ type TokenHandlerOptions struct {
 	// All pairs are of one company: Tokens returns the tokens of each. For
 	// several companies build a handler for each one.
 	Credentials []TokenCredentials
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
+	// too: only the latter bounds the body behind a ResponseWriter that has
+	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// OnError is optional. It receives the reason of every refusal, except
 	// the 405 for another method, and a Content-Type other than

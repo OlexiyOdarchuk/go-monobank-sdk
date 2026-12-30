@@ -309,7 +309,9 @@
   `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET`), перевіряє змінні на старті й
   відповідає 502 на помилку банку. Кореневий модуль Laravel Go не імпортує й далі
   збирається на Go 1.26.
-- Опція `BodyTimeout` обмежує читання тіла вебхуків, callback, запитів токена та API relay (#521).
+- **Опція `BodyTimeout` обмежує читання тіла вебхуків, callback, запитів токена та API
+  relay (#521).** Нуль означає типові 10 с. Маршрути `laravelmonobank` власної межі не
+  ставлять, доки застосунок її не задасть: діє `SERVER_BODY_TIMEOUT` Laravel.
 
 - **`installment.NewCallbackHandler`: готовий `http.Handler` для callback-ів Покупки
   частинами (#191).** Обмежує тіло (`DefaultCallbackMaxBodyBytes`, 1 MiB), перевіряє

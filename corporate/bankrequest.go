@@ -116,15 +116,6 @@ const defaultBankRequestEventTimeout = 30 * time.Second
 
 // BankRequestOptions configures [NewBankRequestHandler].
 type BankRequestOptions struct {
-	// BodyTimeout bounds the whole body read (default 10 s). A timeout
-	// returns 408. A negative value disables the handler deadline.
-	// A positive server ReadTimeout no longer than this limit is kept.
-	// Otherwise the handler sets a fresh deadline when reading starts.
-	// Set ReadHeaderTimeout and ReadTimeout on the server. Only the
-	// latter bounds the body if a wrapper hides SetReadDeadline and
-	// does not implement Unwrap() http.ResponseWriter.
-	BodyTimeout time.Duration
-
 	// Keys is required. The handler calls Keys.ServerKey on the first
 	// request that needs the key (or in [BankRequestHandler.Warm]), and
 	// again when a request's X-Key-Id differs from the cached key's id.
@@ -173,6 +164,15 @@ type BankRequestOptions struct {
 	//
 	// Its context does not end when the request does; see EventTimeout.
 	OnRequest func(ctx context.Context, body []byte) error
+
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
+	// too: only the latter bounds the body behind a ResponseWriter that has
+	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
 
 	// Accounts, when non-nil, limits the webhook events OnRequest gets to
 	// those on these accounts and jars (the event's data.account). Nil,
@@ -263,6 +263,8 @@ var (
 //   - X-Key-Id differs from the cached key and the key cannot be
 //     fetched again yet → 503, so the bank retries later;
 //   - body over the limit → 413;
+//   - body not read within [BankRequestOptions.BodyTimeout] → 408, another
+//     read error → 400;
 //   - an event on an account outside [BankRequestOptions.Accounts] →
 //     200 without OnRequest;
 //   - a retry of an event whose request ends while it waits for the
