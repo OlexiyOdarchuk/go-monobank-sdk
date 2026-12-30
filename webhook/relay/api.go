@@ -67,9 +67,9 @@ type APIOptions struct {
 
 	// AdminSecret is the operator's credential: everything over
 	// /relay/v1 without the bank token. Optional; at least 32 characters,
-	// not in the form of a relay key, and with no space, tab or line break
-	// at either end: X-Token cannot carry them, so the secret would never
-	// match. The relay keeps only its SHA-256.
+	// not in the form of a relay key, with no space or tab at either end
+	// and no other control character anywhere: X-Token cannot carry them,
+	// so the secret would never match. The relay keeps only its SHA-256.
 	//
 	// Removing it pauses the admin's targets at the next start. Changing
 	// its value does not: delete by hand the targets that were added with
@@ -284,10 +284,14 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 			return nil, fmt.Errorf("%w: AdminSecret has the form of a relay key", ErrInvalidAPIOptions)
 		}
 		// RFC 9110, 5.5: whitespace around a header's value is not part of
-		// it, and a line break cannot be in it.
-		if strings.Trim(s, " \t\r\n") != s {
-			return nil, fmt.Errorf("%w: AdminSecret begins or ends with a space or a line break, which no X-Token can carry",
+		// it.
+		if strings.Trim(s, " \t") != s {
+			return nil, fmt.Errorf("%w: AdminSecret begins or ends with a space or a tab, which no X-Token can carry",
 				ErrInvalidAPIOptions)
+		}
+		// net/http answers 400 to a request with one of these in a header.
+		if strings.ContainsFunc(s, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
+			return nil, fmt.Errorf("%w: AdminSecret has a control character, which no X-Token can carry", ErrInvalidAPIOptions)
 		}
 		d := sha256.Sum256([]byte(s))
 		a.admin = &d
@@ -310,7 +314,7 @@ func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (
 			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 		} else if p.Contains(mappedRange) {
 			return nil, fmt.Errorf("%w: TrustedProxies[%d] covers the IPv4-mapped range but matches no IPv4 proxy; "+
-				"write IPv4 proxies as IPv4 prefixes", ErrInvalidAPIOptions, i)
+				"write IPv4 proxies as IPv4 prefixes, and one IPv6 address with /128, as ::1/128", ErrInvalidAPIOptions, i)
 		}
 		a.trustedProxies = append(a.trustedProxies, p.Masked())
 	}

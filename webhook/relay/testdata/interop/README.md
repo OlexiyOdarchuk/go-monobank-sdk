@@ -18,9 +18,10 @@ stored, only the public key and the SHA-256 digests that the formats hold.
 
 Exactly as the relay wrote it. The times are in January 2000.
 
-- Keys: with every field set (a scope with every filter field, 3 targets, an expiry in the
-  year 9999, later than the maximum is now, so it is read as the maximum; used); with nothing set; one that pulled events; one that expired in 2000, which
-  a relay drops at start together with its target.
+- Keys: with every field set (a scope with every filter field, 3 targets, used, and an
+  `expiresAt` later than the maximum is now, 253402207200, so it is read as the maximum; a
+  file written again has 253402207200 there); with nothing set; one that pulled events; one
+  that expired in 2000, which a relay drops at start together with its target.
 - Targets: of keys, of the account token and the admin with a slot and without one, adopted;
   two paused, one with a last success, one that is failing; one target for each filter field.
   A target set in code (`static`) was there too, and is never in the file.

@@ -74,7 +74,7 @@ func TestStateFileOfAnEarlierVersionLoads(t *testing.T) {
 	named := byName[`Бот "Донатики" 🥰`]
 	assert.Equal(t, 3, named.MaxTargets)
 	// The file has the last second of the year 9999, later than the maximum.
-	assert.EqualValues(t, 253402207200, named.ExpiresAt.Unix())
+	assert.Equal(t, int64(253402207200), named.ExpiresAt.Unix())
 	assert.EqualValues(t, 946684800, named.CreatedAt.Unix())
 	assert.EqualValues(t, 946684800, named.LastUsedAt.Unix())
 	assert.Equal(t, Filter{

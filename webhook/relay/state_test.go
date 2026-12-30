@@ -222,6 +222,11 @@ func TestStateFileWithEveryFieldLoads(t *testing.T) {
 	_, _, err = loadText(t, stateText(with(fullKey(), "createdAt", "-5"), with(fullTarget(), "createdAt", "-5")))
 	require.NoError(t, err)
 
+	// The earliest expiry that is no damage; the key has expired since.
+	keys, _, err = loadText(t, stateText(with(fullKey(), "expiresAt", "0"), fullTarget()))
+	require.NoError(t, err)
+	assert.Empty(t, keys)
+
 	// The writer leaves these out when they are empty.
 	_, targets, err = loadText(t, `{"version":1,"keys":[]}`)
 	require.NoError(t, err)
@@ -335,6 +340,8 @@ func TestStateFileFieldsAreRequiredAndExact(t *testing.T) {
 		{"null targets", `{"version":1,"keys":[],"targets":null}`, `the field "targets" must be`},
 		{"version as text", `{"version":"1","keys":[]}`, `the field "version" must be`},
 		{"another version", `{"version":2,"rows":[]}`, "version 2 is not 1"},
+		{"version 0", `{"version":0,"keys":[]}`, "version 0 is not 1"},
+		{"a negative version", `{"version":-1,"keys":[]}`, "version -1 is not 1"},
 		{"version twice", `{"version":1,"version":1,"keys":[]}`, `the field "version" appears more than once`},
 		{"keys twice", `{"version":1,"keys":[` + key + `],"keys":[]}`, `the field "keys" appears more than once`},
 		{"targets twice", `{"version":1,"keys":[],"targets":[],"targets":[]}`, `the field "targets" appears more than once`},
@@ -353,6 +360,15 @@ func TestStateFileFieldsAreRequiredAndExact(t *testing.T) {
 		{
 			"more targets than a key may have", stateText(with(fullKey(), "maxTargets", "2147483648"), fullTarget()),
 			`key 0: the field "maxTargets" must be an integer from 1 to 2147483647`,
+		},
+		{
+			"an expiry before 1970", stateText(with(fullKey(), "expiresAt", "-1"), fullTarget()),
+			`key 0: the field "expiresAt" must be unix seconds from 0, or null`,
+		},
+		{
+			// The zero time.Time, which would mean a key that never expires.
+			"an expiry in the year 1", stateText(with(fullKey(), "expiresAt", "-62135596800"), fullTarget()),
+			`key 0: the field "expiresAt" must be unix seconds from 0, or null`,
 		},
 		{
 			"a repeat inside a scope", stateText(with(fullKey(), "scope", `{"hold":true,"hold":true}`), fullTarget()),

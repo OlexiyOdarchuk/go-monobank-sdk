@@ -153,7 +153,7 @@ func (sk *stateKey) key() (*apiKey, error) {
 	expiresAt := sk.ExpiresAt
 	if expiresAt != nil && *expiresAt > maxExpiry {
 		// Written when the maximum was later.
-		latest := int64(maxExpiry)
+		latest := maxExpiry
 		expiresAt = &latest
 	}
 	// parseState has checked maxTargets and the scope.

@@ -39,8 +39,9 @@ const (
 	// maxKeyName bounds KeyRequest.Name, in bytes.
 	maxKeyName = 256
 	// maxExpiry is 9999-12-30T22:00:00Z in unix seconds: the latest whole
-	// second that both this SDK and monobank-rs can hold.
-	maxExpiry = 253402207200
+	// second that both this SDK and monobank-rs can hold. It has a type
+	// because it does not fit the int of a 32-bit platform.
+	maxExpiry int64 = 253402207200
 )
 
 // Errors of the key methods.

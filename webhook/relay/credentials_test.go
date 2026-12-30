@@ -810,7 +810,7 @@ func TestNewNormalizesIPv4MappedTrustedProxies(t *testing.T) {
 // network over all of it looks as if it had every IPv4 proxy, and has none.
 func TestNewRefusesProxiesOverTheMappedRange(t *testing.T) {
 	for in, refused := range map[string]bool{
-		"::/0": true, "::/1": true, "::/79": true, "::/80": true, "2001:db8::/0": true, "::fffe:0:0/95": true,
+		"::/0": true, "::/1": true, "::/79": true, "::/80": true, "2001:db8::/0": true, "::fffe:0:0/95": true, "::1/64": true,
 		"::/81": false, "::/96": false, "::1/128": false, "8000::/1": false, "::fffe:0:0/96": false,
 		"fd00::/8": false, "::ffff:0:0/96": false, "0.0.0.0/0": false,
 	} {
@@ -825,6 +825,7 @@ func TestNewRefusesProxiesOverTheMappedRange(t *testing.T) {
 		}
 		require.ErrorIs(t, err, ErrInvalidAPIOptions, in)
 		assert.Contains(t, err.Error(), "TrustedProxies[1]")
+		assert.Contains(t, err.Error(), "::1/128", "how to write one address")
 	}
 }
 
@@ -832,7 +833,8 @@ func TestNewRefusesProxiesOverTheMappedRange(t *testing.T) {
 // line break cannot be in one.
 func TestNewRefusesAdminSecretThatNoHeaderCarries(t *testing.T) {
 	for _, secret := range []string{
-		adminSecret + " ", " " + adminSecret, adminSecret + "\t", "\t" + adminSecret, adminSecret + "\n", adminSecret + "\r\n",
+		adminSecret + " ", " " + adminSecret, adminSecret + "\t", "\t" + adminSecret, adminSecret + "\n", adminSecret + "\r\n", adminSecret + "\r",
+		adminSecret + "\x00", adminSecret + "\x7f" + adminSecret, adminSecret + "\x1f" + adminSecret, adminSecret + "\n" + adminSecret,
 		strings.Repeat(" ", 32),
 	} {
 		_, err := New(Options{AnyAccount: true, API: &APIOptions{
@@ -842,9 +844,21 @@ func TestNewRefusesAdminSecretThatNoHeaderCarries(t *testing.T) {
 		assert.Contains(t, err.Error(), "AdminSecret")
 		assert.NotContains(t, err.Error(), adminSecret)
 	}
-	const inside = "admin secret with spaces inside 0123456789"
-	h := newAPIRelay(t, APIOptions{AdminSecret: NewSecret(inside)}).APIHandler()
-	assert.Equal(t, http.StatusOK, call(t, h, http.MethodGet, "/relay/v1/whoami", inside, "").Code)
+	// These reach the relay as they are, also through net/http.
+	for _, inside := range []string{
+		"admin secret with spaces inside 0123456789", "admin\tsecret with a tab inside 0123456789",
+		"адмін-секрет із літерами поза ASCII 012345", "\u00a0" + adminSecret + "\u00a0",
+	} {
+		srv := httptest.NewServer(newAPIRelay(t, APIOptions{AdminSecret: NewSecret(inside)}).APIHandler())
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/relay/v1/whoami", http.NoBody)
+		require.NoError(t, err)
+		req.Header.Set("X-Token", inside)
+		resp, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		srv.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode, "%q", inside)
+	}
 }
 
 // A client-info with a top-level member twice, or that is not UTF-8, counts

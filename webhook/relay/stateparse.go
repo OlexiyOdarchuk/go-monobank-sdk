@@ -69,7 +69,7 @@ func parseStateKey(v any) (stateKey, error) {
 		Name:       readField(o, "name", mustString, readAs[string]),
 		Scope:      readField(o, "scope", mustFilter, readFilter),
 		MaxTargets: readField(o, "maxTargets", fmt.Sprintf("must be an integer from 1 to %d", maxKeyTargets), readMaxTargets),
-		ExpiresAt:  readField(o, "expiresAt", mustTime, readTime),
+		ExpiresAt:  readField(o, "expiresAt", mustExpiry, readExpiry),
 		CreatedAt:  readField(o, "createdAt", mustInteger, eventjson.Int64),
 		LastUsedAt: readField(o, "lastUsedAt", mustTime, readTime),
 	}
@@ -144,6 +144,7 @@ const (
 	mustString  = "must be a string"
 	mustInteger = "must be an integer"
 	mustTime    = "must be unix seconds or null"
+	mustExpiry  = "must be unix seconds from 0, or null"
 	mustBool    = "must be true or false"
 	mustList    = "must be a list"
 	mustFilter  = "is not a filter that this version reads"
@@ -187,6 +188,14 @@ func readMaxTargets(v any) (int, bool) {
 	}
 
 	return int(n), true
+}
+
+// readExpiry is [readTime] without the times before 1970. The first second
+// of the year 1 is the zero [time.Time], which means a key that never expires.
+func readExpiry(v any) (*int64, bool) {
+	t, ok := readTime(v)
+
+	return t, ok && (t == nil || *t >= 0)
 }
 
 // readTime reads unix seconds, nil for null.
