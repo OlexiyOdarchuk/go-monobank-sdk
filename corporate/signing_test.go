@@ -107,6 +107,9 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/personal/statement/") {
 			return `[]`
 		}
+		if r.URL.Path == "/personal/client-info" {
+			return `{"fName":"test"}` // MonoID refuses a response without monoID data.
+		}
 
 		return `{}`
 	})
@@ -141,6 +144,10 @@ func TestEveryEndpointSignatureVerifies(t *testing.T) {
 		{"RevokeGrant", "/personal/corp/grants/revoke", "", "", func() error {
 			_, err := c.RevokeGrant(ctx, "rq-1")
 
+			return err
+		}},
+		{"MonoID", "/personal/client-info", "rq-1", "", func() error {
+			_, err := c.MonoID(ctx, "rq-1")
 			return err
 		}},
 		{"ClientInfo", "/personal/client-info", "rq-1", "", func() error {

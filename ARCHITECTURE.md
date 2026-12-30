@@ -126,6 +126,12 @@ The limit and opaque cursor go in the query, outside the signature. A null or
 blank next cursor ends the list. Only a mask of each request ID comes back, so callers
 retain the original ID for revocation.
 
+`corporate.MonoID` and `corporate.ClientInfo` send the same signed client-info
+request. The caller chooses the response type according to the grant. For `MonoID` a
+200 without any monoID field is `ErrNoMonoIDData`, not an empty identity. Only
+`MonoIDInfo` holds identity documents and addresses, keeping them out of
+`bank.ClientInfo`. Its log and formatted views hide all fields.
+
 ## Retries and rate limits
 
 A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in

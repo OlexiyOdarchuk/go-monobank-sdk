@@ -389,6 +389,11 @@ func main() {
 Збережіть повний `RequestID` під час авторизації. Для відкликання доступу
 через `RevokeGrant` маски зі списку недостатньо.
 
+Для доступу з правом `auth.PermMonoID` викличте `cli.MonoID(ctx, requestID)`.
+Банк погоджує це право окремо. Якщо доступ його не має, метод повертає
+`corporate.ErrNoMonoIDData`. Повернений `MonoIDInfo` приховує дані у `fmt`
+та `slog`. JSON містить відкриті персональні дані, тому не записуйте його в логи.
+
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
