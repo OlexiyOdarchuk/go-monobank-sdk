@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -105,7 +106,7 @@ func TestLimiter_burst(t *testing.T) {
 	join(t, l, at(time.Hour))
 
 	// A burst that does not fit into a time is as good as no limit.
-	l = NewLimiter(time.Hour, 1<<62)
+	l = NewLimiter(time.Hour, math.MaxInt)
 	for range 1000 {
 		goes(t, l, t0)
 	}
