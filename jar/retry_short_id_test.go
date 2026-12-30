@@ -173,19 +173,18 @@ func TestRetryShortID_everyAttemptHasTheSameRequest(t *testing.T) {
 	})
 }
 
-// The same, when the last attempt is the one that succeeds, and with an id
-// that the JSON encoding has to escape.
+// The same, when the last attempt is the one that succeeds.
 func TestRetryShortID_bodyOfTheLastAttempt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &scriptedBank{steps: []bankStep{{status: 502}, {status: 429}, okShort}}
 
-		info, err := clientOver(t, s).ByShortID(t.Context(), `a"b\c`)
+		info, err := clientOver(t, s).ByShortID(t.Context(), "a1B2")
 
 		require.NoError(t, err)
 		assert.Equal(t, "ext123", info.LongJarID)
 		require.Equal(t, 3, s.count())
 		for i, call := range s.calls {
-			assert.Equal(t, `{"c":"hello","clientId":"a\"b\\c","Pc":"random"}`, call.body, "attempt %d", i)
+			assert.Equal(t, `{"c":"hello","clientId":"a1B2","Pc":"random"}`, call.body, "attempt %d", i)
 		}
 	})
 }

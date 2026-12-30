@@ -25,17 +25,32 @@ import (
 // [auth.PermFOPList], the accounts come without them, see
 // [bank.Account.HasBalance]), and isAdult only with "A" ([auth.PermAdult];
 // [bank.ClientInfo.IsAdult] stays nil without it). The spec does not require
-// clientId either, so an empty ID is not an error here.
+// clientId either, so an empty ID is not an error here. A grant with only
+// [auth.PermMonoID] gives none of these fields; read it with [Client.MonoID].
+//
+// requestID is required: empty, blank, or with spaces at its ends or a control
+// character, it returns [ErrEmptyID] and nothing is sent. An answer
+// without permissions, which the spec requires, is an error wrapping
+// monobank.ErrEmptyResponse; the [bank.ClientInfo] beside it holds what could
+// be read. For permission "c" (Checkbox) the spec says that the answer has
+// a format of its own and does not describe it, so it may end in that error.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
 	var out bank.ClientInfo
 	if err := c.clientInfo(ctx, requestID, &out); err != nil {
 		return nil, err
 	}
+	if err := requireField("permissions", out.Permissions); err != nil {
+		return &out, err
+	}
+
 	return &out, nil
 }
 
 func (c *Client) clientInfo(ctx context.Context, requestID string, out any) error {
+	if err := checkRequestID(requestID); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/client-info", http.NoBody)
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
@@ -55,7 +70,17 @@ func (c *Client) clientInfo(ctx context.Context, requestID string, out any) erro
 // uses the current time ("if not exist, will be using current
 // time").
 //
-// An empty or blank accountID returns [ErrEmptyID] and nothing is sent.
+// A to that is not after from in whole seconds, or is more than 2682000 s
+// after it, is an error matching [bank.ErrInvalidTimeRange], and nothing is
+// sent. A period with a zero to is not checked: it ends by the bank's clock.
+//
+// The spec gives no rate limit for this call. All statement calls share one
+// key of a monobank.KeyedLimiter; to limit each client separately, set
+// a key per requestID and accountID with monobank.WithLimiterKey.
+//
+// An empty or blank accountID returns [ErrEmptyID] and nothing is sent. So
+// does a requestID that is empty, blank, or has spaces at its ends or a
+// control character.
 // accountID is escaped into the path. An id that escaping changes
 // (with "/", "%" or a space; the ids the bank issues have none) goes
 // out escaped but is signed unescaped, and the spec does not say
@@ -72,6 +97,12 @@ func (c *Client) clientInfo(ctx context.Context, requestID string, out any) erro
 func (c *Client) Transactions(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if pathid.Invalid(accountID) {
 		return nil, errEmptyAccountID
+	}
+	if err := checkRequestID(requestID); err != nil {
+		return nil, err
+	}
+	if err := checkPeriod(from, to); err != nil {
+		return nil, err
 	}
 	uri := "/personal/statement/" + url.PathEscape(accountID) +
 		"/" + strconv.FormatInt(from.Unix(), 10)
@@ -96,7 +127,8 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // the range into consecutive [bank.MaxStatementWindow] windows and reads
 // them from to backwards.
 //
-// An empty or blank accountID returns [ErrEmptyID], before the range is looked at.
+// An invalid accountID or requestID returns [ErrEmptyID], before the range is
+// looked at.
 //
 // A zero to means "until now", as in [Client.Transactions]. Both bounds
 // are inclusive and counted in whole Unix seconds, as the API counts
@@ -137,6 +169,9 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
 	if pathid.Invalid(accountID) {
 		return nil, errEmptyAccountID
+	}
+	if err := checkRequestID(requestID); err != nil {
+		return nil, err
 	}
 	now := c.clock()
 	if to.IsZero() {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
@@ -319,8 +320,8 @@ func isInsecureBaseURL(uri string) bool {
 // earlier WithRetry, else the default.
 //
 // Not every request is retried. GET, HEAD, PUT, DELETE and OPTIONS are;
-// so are the read-only salary registry recipient search and
-// personal.Client.PaymentStatus. Other POST
+// so are the read-only salary registry recipient search,
+// personal.Client.PaymentStatus and corporate.Client.RegistrationStatus. Other POST
 // and PATCH requests require an Idempotency-Key header or
 // [WithUnsafeRetries]; and a method whose godoc says its request is sent
 // once never is. A 4xx other than 429 is returned without a retry, because
@@ -328,15 +329,22 @@ func isInsecureBaseURL(uri string) bool {
 //
 // After a failure of the network (a connection that breaks, a timeout of
 // the attempt) it is not known whether the server got the request, so fewer
-// are retried: GET, HEAD, OPTIONS, the two read-only POST and requests with
+// are retried: GET, HEAD, OPTIONS, the read-only POST and requests with
 // an Idempotency-Key. PUT, DELETE and what only [WithUnsafeRetries] allows are
 // returned. A request that could not connect at all (a failed lookup, a
 // refused connection, a failed TLS handshake) was not sent, so it is retried
 // whatever it is. A request that is sent once is retried only then: when no
-// connection was made. With an [HTTPDoer] that does not report its
-// connections through net/http/httptrace this is not known, and the rule
-// before this one applies. An answer that breaks off is returned as
+// connection was made. This last rule holds only with the standard transport:
+// the default client, or an *http.Client whose Transport is nil or an
+// *http.Transport itself. Another one, a wrapper that adds tracing for
+// example, or an [HTTPDoer] may not report its connections, so with it a call
+// that is sent once, and any other write without a key, is not repeated after
+// a failed connection. An *http.Transport with TLSNextProto filled counts as
+// another one; so should one with RegisterProtocol for https, but the SDK
+// cannot see that. An answer that breaks off is returned as
 // an error, and nothing is retried once the caller's context has ended.
+//
+// When the attempts are used up, the error is that of the last one.
 //
 // Each attempt has its own timeout, takes its own token from
 // [WithRateLimiter] and runs the hooks again, so bound the whole call with
@@ -446,15 +454,16 @@ func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 // an Idempotency-Key header after a 5xx or a 429; [WithRetry] says what
 // happens after a failure of the network. By default those are not retried,
 // because a 502/504 from the load balancer can arrive AFTER upstream has already
-// processed the request — a retry then does the operation twice (for
-// example, two signing requests via [corporate.Client.SignatureCreate]).
+// processed the request — a retry then does the operation twice.
 //
 // The option does not cover the SDK methods whose godoc says the request
 // is sent once. Those are the calls that move money or create something
 // that can be paid ([acquiring.Client.CreateInvoice],
 // [acquiring.Client.CancelInvoice], [openbanking.Client.CreatePayment],
 // [personal.Client.CreatePayment] and the like), the two that create and
-// start an Open Banking consent ([openbanking.Client.CreateConsent]), and the
+// start an Open Banking consent ([openbanking.Client.CreateConsent]), the
+// corporate calls that make a request ([corporate.Client.Auth],
+// [corporate.Client.Register], [corporate.Client.SignatureCreate]), and the
 // calls where a repeat could report work that was done as a failure, such as
 // [acquiring.Client.RemoveInvoice]. A request you build yourself for
 // [Client.Do] is not one of them, whatever its path.
@@ -468,7 +477,7 @@ func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 // bank does not deduplicate, so a request built by hand for
 // [Client.Do] with the header is retried without that protection. For
 // the remaining POST methods (webhook addresses, contacts, payslips,
-// keys, signing requests), if you are sure the endpoint is
+// keys), if you are sure the endpoint is
 // idempotent on Mono's side or are happy to live with duplicates, set
 // WithUnsafeRetries(true).
 func WithUnsafeRetries(enabled bool) Option {
@@ -591,5 +600,7 @@ func New(opts ...Option) Client {
 	for _, opt := range opts {
 		opt(&c)
 	}
+	c.connections = notsent.Reports(c.http)
+
 	return c
 }

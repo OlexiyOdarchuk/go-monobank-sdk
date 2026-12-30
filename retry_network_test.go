@@ -33,6 +33,7 @@ type callClass struct {
 	key, body    bool
 	read, marked bool
 	unsafe       bool
+	otherKey     bool // X-Idempotency-Key, which promises nothing
 	afterNetwork int
 }
 
@@ -45,6 +46,7 @@ var callClasses = []callClass{
 	{name: "keyed POST without a body", method: http.MethodPost, key: true, afterNetwork: 3},
 	{name: "keyed PATCH", method: http.MethodPatch, body: true, key: true, afterNetwork: 3},
 	{name: "POST", method: http.MethodPost, body: true, afterNetwork: 1},
+	{name: "POST with X-Idempotency-Key", method: http.MethodPost, body: true, otherKey: true, afterNetwork: 1},
 	{name: "POST without a body", method: http.MethodPost, afterNetwork: 1},
 	{name: "PATCH", method: http.MethodPatch, body: true, afterNetwork: 1},
 	{name: "PUT", method: http.MethodPut, body: true, afterNetwork: 1},
@@ -77,6 +79,9 @@ func (cc callClass) request(t *testing.T, ctx context.Context) *http.Request { /
 	require.NoError(t, err)
 	if cc.key {
 		req.Header.Set("Idempotency-Key", "k1")
+	}
+	if cc.otherKey {
+		req.Header.Set("X-Idempotency-Key", "k1")
 	}
 	if cc.read {
 		readpost.Mark(req)
@@ -391,14 +396,15 @@ func TestNetworkFailure_couldNotConnectIsSettled(t *testing.T) {
 	ctx, call := notsent.Track(t.Context())
 	require.Error(t, c.Do(callClass{method: http.MethodPost, body: true}.request(t, ctx), nil))
 	assert.False(t, call.Unsettled())
-	assert.Equal(t, 3, call.Unconnected())
+	assert.Zero(t, call.Sent())
 }
 
 // A transport of the caller's that reads the body before it connects, to sign
-// it for example, gets the whole body on the next attempt too.
+// it for example, gets the whole body on the next attempt too, if the call
+// may be repeated.
 func TestNetworkFailure_bodyReadBeforeConnecting(t *testing.T) {
 	for _, cc := range callClasses {
-		if !cc.body {
+		if !cc.body || cc.afterNetwork == 1 {
 			continue
 		}
 		t.Run(cc.name, func(t *testing.T) {

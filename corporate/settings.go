@@ -80,7 +80,8 @@ func (s Settings) Format(f fmt.State, verb rune) {
 // [Settings.RenameRequest]).
 //
 // This is a company-level call: it has no X-Request-Id, and X-Sign
-// covers X-Time and the path.
+// covers X-Time and the path. An answer without id, which the spec
+// requires, is an error wrapping monobank.ErrEmptyResponse.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1settings/get
 func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/corp/settings", http.NoBody)
@@ -89,6 +90,9 @@ func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	}
 	var out Settings
 	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	if err := requireField("id", out.ID); err != nil {
 		return nil, err
 	}
 	return &out, nil

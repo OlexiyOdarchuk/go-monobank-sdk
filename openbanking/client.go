@@ -121,7 +121,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"sync/atomic"
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -247,12 +246,7 @@ func New(opts ...monobank.Option) *Client {
 		monobank.WithAuth(RequestIDAuth{}),
 	}
 
-	cl := &Client{c: monobank.New(append(base, opts...)...)}
-	// Chained after the options, so a hook from WithRequestHook still
-	// runs, first. See countAttempt.
-	cl.c.ChainRequestHook(countAttempt)
-
-	return cl
+	return &Client{c: monobank.New(append(base, opts...)...)}
 }
 
 // NewSandbox returns a [Client] aimed at [BaseURLSandbox], for
@@ -414,31 +408,13 @@ func badPathSegment(s string) bool { return pathid.InvalidSegment(s) }
 
 func badID(id string) bool { return pathid.Invalid(id) }
 
-// attemptsKey keys the per-call attempt counter in a request's
-// context.
-type attemptsKey struct{}
-
-// countAttempt is the request hook [New] chains after the caller's
-// own. Client.Do calls the hook once per attempt, right before the
-// request is sent, so it counts sends; a caller's hook or doer that
-// reads the body does not. Every way the count can go wrong leaves it
-// too low (a context replaced by one not derived from it, a resend
-// inside the transport), and a low count only keeps a 4xx an error
-// without reading the status back.
-func countAttempt(r *http.Request) {
-	if n, ok := r.Context().Value(attemptsKey{}).(*atomic.Int32); ok {
-		n.Add(1)
-	}
-}
-
 // sendCounted sends req through c.do and reports whether it was sent
 // more than once. An attempt that could not connect was not sent.
 func (c *Client) sendCounted(req *http.Request, expected int) (repeated bool, err error) {
-	var attempts atomic.Int32
-	ctx, call := notsent.Track(context.WithValue(req.Context(), attemptsKey{}, &attempts))
+	ctx, call := notsent.Track(req.Context())
 	err = c.do(req.WithContext(ctx), nil, expected)
 
-	return int(attempts.Load())-call.Unconnected() > 1, err
+	return call.Sent() > 1, err
 }
 
 // isClientError reports whether err is a 4xx answer of the bank.

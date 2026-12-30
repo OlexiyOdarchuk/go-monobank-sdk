@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,4 +149,66 @@ func TestUnmarshal_success(t *testing.T) {
 	var out answer
 	require.NoError(t, jsonfield.Unmarshal([]byte(`{"id":"a","rate":1.5,"strict":{"count":2},"phone":"12"}`), &out))
 	assert.Equal(t, answer{base: base{ID: "a"}, Rate: 1.5, Strict: strict{Count: 2}, Phone: "12"}, out)
+}
+
+// rows decodes itself and counts how often.
+type rows struct{ Items []item }
+
+var rowsDecoded int
+
+func (r *rows) UnmarshalJSON(data []byte) error {
+	rowsDecoded++
+
+	return json.Unmarshal(data, &r.Items)
+}
+
+// The field is found in few steps however long the list is, wherever the bad
+// row stands, and when another row is bad in the same way.
+func TestUnmarshal_longList(t *testing.T) {
+	const n = 5000
+	for _, bad := range []int{0, 1, n / 3, n - 1} {
+		var in strings.Builder
+		in.WriteString("[")
+		for i := range n {
+			sum := `7`
+			if i == bad || i == n-1 {
+				sum = `"s3cret"`
+			}
+			if i > 0 {
+				in.WriteString(",")
+			}
+			fmt.Fprintf(&in, `{"name":"a","sum":%s,"paid":true}`, sum)
+		}
+		in.WriteString("]")
+		rowsDecoded = 0
+		var out rows
+		err := jsonfield.Unmarshal([]byte(in.String()), &out)
+		require.EqualError(t, err, fmt.Sprintf(`field "[%d].sum" is not a whole number`, bad))
+		assert.LessOrEqual(t, rowsDecoded, 40)
+	}
+}
+
+// An object with very many keys is not searched to the end.
+func TestUnmarshal_manyKeys(t *testing.T) {
+	var in strings.Builder
+	in.WriteString(`{`)
+	for i := range 5000 {
+		fmt.Fprintf(&in, `"a%d":1,`, i)
+	}
+	in.WriteString(`"name":7}`)
+	keysDecoded = 0
+	err := jsonfield.Unmarshal([]byte(in.String()), new(keys))
+	require.ErrorAs(t, err, new(*json.UnmarshalTypeError))
+	assert.LessOrEqual(t, keysDecoded, 300)
+}
+
+type keys struct{ Name string }
+
+var keysDecoded int
+
+func (k *keys) UnmarshalJSON(data []byte) error {
+	keysDecoded++
+	type plain keys
+
+	return json.Unmarshal(data, (*plain)(k))
 }

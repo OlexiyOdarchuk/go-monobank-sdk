@@ -263,3 +263,33 @@ func TestDelete_404AfterNoConnectionIsError(t *testing.T) {
 		})
 	}
 }
+
+// A call that a request hook makes with the context of the delete is not an
+// attempt of the delete.
+func TestDelete_hookWithACallOfItsOwn(t *testing.T) {
+	refused := New("t", monobank.WithRetry(3, time.Millisecond, time.Millisecond), monobank.WithHTTPClient(&http.Client{
+		Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("connection refused")
+		}},
+	}))
+	answered, _ := newRetryingClient(t, http.StatusOK)
+	for name, other := range map[string]*Client{"answered": answered, "refused": refused} {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				statuses []int
+				gone     bool
+			}{{[]int{http.StatusNotFound}, false}, {[]int{http.StatusBadGateway, http.StatusNotFound}, true}} {
+				c, _ := newRetryingClient(t, tc.statuses...)
+				c.c.ChainRequestHook(func(r *http.Request) {
+					_, _ = other.Accounts(r.Context())
+				})
+				err := c.DeleteContact(t.Context(), testContactID)
+				if tc.gone {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, monobank.ErrNotFound)
+				}
+			}
+		})
+	}
+}

@@ -3,6 +3,7 @@ package notsent
 import (
 	"net/http"
 	"net/http/httptrace"
+	"sync"
 	"sync/atomic"
 )
 
@@ -16,9 +17,8 @@ import (
 // net/http/httptrace when it begins to look for a connection and when it has
 // one, on HTTP/1.1 and on HTTP/2, so both are watched.
 //
-// A transport that does not report, or that drops the request's context,
-// leaves it unknown, which is not a failure to connect. One that sends the
-// request without its context and then again with it is outside this.
+// Only the transport of net/http itself is known to report every connection
+// of a request, see [Reports]. What another one shows is not a proof.
 type Connection struct {
 	asked, used atomic.Bool
 }
@@ -35,7 +35,46 @@ func Watch(req *http.Request) (*http.Request, *Connection) {
 	return req.WithContext(ctx), c
 }
 
-// Failed reports whether the attempt certainly had no connection. Ask only
-// after the attempt returned an error. A connection that was got, or anything
-// written, settles the answer, whatever is asked for later.
+// Failed reports whether the attempt had no connection, by what its transport
+// reported. Ask only after the attempt returned an error. A connection that
+// was got, or anything written, settles the answer, whatever is asked for
+// later.
 func (c *Connection) Failed() bool { return c.asked.Load() && !c.used.Load() }
+
+// Reports returns a function that reports whether doer sends its requests
+// through a plain [http.Transport], so that [Connection.Failed] can be relied
+// on. It is false for any other client and any other RoundTripper, one that
+// wraps an http.Transport included, and for an http.Transport whose
+// TLSNextProto the caller filled, because that hands requests to code of the
+// caller's.
+//
+// A protocol registered with [http.Transport.RegisterProtocol] cannot be
+// seen from outside: a transport that has one for https is taken for a plain
+// one.
+//
+// The answer is found on the first call and kept. A client without a
+// transport uses [http.DefaultTransport], which a program may replace at any
+// time, so for one the variable is read on each call, as net/http does.
+func Reports(doer any) func() bool {
+	c, ok := doer.(*http.Client)
+	if !ok || c == nil {
+		return func() bool { return false }
+	}
+	if c.Transport == nil {
+		return func() bool { return plain(http.DefaultTransport) }
+	}
+
+	return sync.OnceValue(func() bool { return plain(c.Transport) })
+}
+
+func plain(rt http.RoundTripper) bool {
+	tr, ok := rt.(*http.Transport)
+	if !ok || tr == nil {
+		return false
+	}
+
+	// net/http puts an entry of its own into TLSNextProto on first use, and
+	// Clone leaves that one out. Clone also waits for that first use, so this
+	// does not race with a request.
+	return len(tr.Clone().TLSNextProto) == 0
+}

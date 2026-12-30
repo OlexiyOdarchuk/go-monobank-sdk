@@ -15,13 +15,10 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/h2test"
 )
 
-// countAttempts counts the attempts of the client on their way to base.
-func countAttempts(base http.RoundTripper, n *atomic.Int32) http.RoundTripper {
-	return roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		n.Add(1)
-
-		return base.RoundTrip(r)
-	})
+// countAttempts counts the attempts of the client. A wrapper around its
+// transport would do so too, but the rules differ for one.
+func countAttempts(n *atomic.Int32) Option {
+	return WithRequestHook(func(*http.Request) { n.Add(1) })
 }
 
 func forSentOnce(t *testing.T, test func(t *testing.T, cc callClass)) {
@@ -50,11 +47,9 @@ func TestSentOnce_http2(t *testing.T) {
 			forSentOnce(t, func(t *testing.T, cc callClass) {
 				// Every request meets the fault, so a repeat cannot hide in a success.
 				srv := h2test.NewAlways(t, fault)
-				hc := srv.Client(t)
 				var attempts atomic.Int32
-				hc.Transport = countAttempts(hc.Transport, &attempts)
 
-				err := cc.client(WithBaseURL(srv.URL), WithHTTPClient(hc)).Do(cc.request(t, t.Context()), nil)
+				err := cc.client(WithBaseURL(srv.URL), WithHTTPClient(srv.Client(t)), countAttempts(&attempts)).Do(cc.request(t, t.Context()), nil)
 
 				require.Error(t, err)
 				assert.EqualValues(t, 1, attempts.Load())
@@ -99,7 +94,7 @@ func TestSentOnce_http1(t *testing.T) {
 				defer tr.CloseIdleConnections()
 
 				err = cc.client(WithBaseURL("http://"+l.Addr().String()),
-					WithHTTPClient(&http.Client{Transport: countAttempts(tr, &attempts)})).Do(cc.request(t, t.Context()), nil)
+					WithHTTPClient(&http.Client{Transport: tr}), countAttempts(&attempts)).Do(cc.request(t, t.Context()), nil)
 
 				require.Error(t, err)
 				assert.EqualValues(t, 1, attempts.Load())
@@ -130,14 +125,14 @@ func TestSentOnce_proxy(t *testing.T) {
 		require.NoError(t, err)
 		tr := &http.Transport{Proxy: http.ProxyURL(at)}
 		defer tr.CloseIdleConnections()
-		hc := &http.Client{Transport: countAttempts(tr, &attempts)}
+		hc := &http.Client{Transport: tr}
 
-		require.Error(t, cc.client(WithBaseURL("https://bank.example"), WithHTTPClient(hc)).Do(cc.request(t, t.Context()), nil))
+		require.Error(t, cc.client(WithBaseURL("https://bank.example"), WithHTTPClient(hc), countAttempts(&attempts)).Do(cc.request(t, t.Context()), nil))
 		assert.EqualValues(t, 3, tunnels.Load(), "no tunnel, nothing sent")
 		assert.Zero(t, requests.Load())
 
 		attempts.Store(0)
-		require.Error(t, cc.client(WithBaseURL("http://bank.example"), WithInsecureBaseURL(true), WithHTTPClient(hc)).
+		require.Error(t, cc.client(WithBaseURL("http://bank.example"), WithInsecureBaseURL(true), WithHTTPClient(hc), countAttempts(&attempts)).
 			Do(cc.request(t, t.Context()), nil))
 		assert.EqualValues(t, 1, attempts.Load())
 		assert.EqualValues(t, 1, requests.Load(), "the proxy got the request")

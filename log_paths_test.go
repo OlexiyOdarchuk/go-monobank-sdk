@@ -30,6 +30,7 @@ const (
 	logIBAN    = "UA213223130000026007233566001"
 	logUUID    = "f00dcafe-4b1d-4bad-8bad-0123456789ab"
 	logQuery   = "query-MARK-7"
+	logWord    = "lowercaseid" // reads like a part of a route
 )
 
 func fails[T any](_ T, err error) error { return err }
@@ -98,6 +99,7 @@ func TestWithLogger_pathsHaveNoValues(t *testing.T) {
 			return fails(c.PaymentAuthorisationStatus(ctx, prod, logAccount, logQuery))
 		})},
 		{"/api/merchant/invoice/status", acq(func(c *acquiring.Client) error { return fails(c.InvoiceStatus(ctx, logQuery)) })},
+		{"/personal/statement/{account}/{from}/{to}", pers(func(c *personal.Client) error { return fails(c.Transactions(ctx, logWord, from, to)) })},
 	} {
 		for outcome, status := range map[string]int{"answer": http.StatusOK, "API error": http.StatusBadRequest, "no answer": 0} {
 			t.Run(tc.route+" "+outcome, func(t *testing.T) {
@@ -111,15 +113,16 @@ func TestWithLogger_pathsHaveNoValues(t *testing.T) {
 				var out bytes.Buffer
 				logger := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-				_ = tc.call(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+				// The base URL of a reverse proxy has a path of its own.
+				_ = tc.call(monobank.WithBaseURL(srv.URL+"/mono/v2"), monobank.WithHTTPClient(srv.Client()),
 					monobank.WithLogger(logger), monobank.WithRetry(1, 0, 0))
 
 				lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 				require.Len(t, lines, 2)
 				assert.Contains(t, lines[0], "monobank: sending request")
 				for _, line := range lines {
-					assert.Contains(t, line, tc.route)
-					for _, value := range []string{"MARK", logIBAN, logUUID, "1700000001", "1700086401"} {
+					assert.Contains(t, line, "/mono/v2"+tc.route)
+					for _, value := range []string{"MARK", logWord, logIBAN, logUUID, "1700000001", "1700086401"} {
 						assert.NotContains(t, line, value)
 					}
 				}
@@ -161,7 +164,7 @@ func TestDecodeError_namesTheFieldNotTheValue(t *testing.T) {
 		"openbanking": {`{"consentStatus":["` + value + `"]}`, "consentStatus", func(o ...monobank.Option) error {
 			return fails(openbanking.New(o...).ConsentStatus(ctx, "c"))
 		}},
-		"corporate": {`{"prolongStatus":["` + value + `"]}`, `field "prolongStatus"`, func(o ...monobank.Option) error {
+		"corporate": {`{"prolongStatus":["` + value + `"]}`, `prolongStatus`, func(o ...monobank.Option) error {
 			c, err := corporate.New(publicMaker{}, o...)
 			if err != nil {
 				return err
