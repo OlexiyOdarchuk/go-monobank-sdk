@@ -172,7 +172,7 @@ func TestHandler_refreshIsBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h)
-	h.keys.Timeout = 20 * time.Millisecond
+	h.keys.Wait = 20 * time.Millisecond
 
 	assert.Equal(t, http.StatusServiceUnavailable, recv(t, serveAsync(h, validPOST())))
 	mu.Lock()

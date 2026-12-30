@@ -50,6 +50,7 @@ type endpoint struct {
 	body    string
 	want    int
 	reports *atomic.Int32
+	last    *atomic.Pointer[error] // of OnError
 }
 
 // endpoints are every handler of the SDK that reads a request body.
@@ -59,15 +60,15 @@ func endpoints(t *testing.T, limit time.Duration) []endpoint {
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
 	fake := monobanktest.NewServer(t).
 		WithServerKey(map[string]any{
-			"serverKeyId": personalKeyID, "serverPubKey": personalPubKey, "serverTimeMsec": 1778612175000,
+			"serverKeyId": personalKeyID, "serverPubKey": personalPubKey, "serverTimeMsec": int64(1778612175000),
 		}).
 		WithAcquiringPubKey(signer)
 	var out []endpoint
 	add := func(name string, req *http.Request, body string, want int, build func(onError func(error)) (http.Handler, error)) {
-		reports := new(atomic.Int32)
-		h, err := build(func(error) { reports.Add(1) })
+		reports, last := new(atomic.Int32), new(atomic.Pointer[error])
+		h, err := build(func(err error) { last.Store(&err); reports.Add(1) })
 		require.NoError(t, err)
-		out = append(out, endpoint{name, h, req.Method, req.URL.Path, req.Header, body, want, reports})
+		out = append(out, endpoint{name, h, req.Method, req.URL.Path, req.Header, body, want, reports, last})
 	}
 	post := func(path string, header ...string) *http.Request {
 		req := httptest.NewRequest(http.MethodPost, path, http.NoBody)
