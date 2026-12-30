@@ -402,6 +402,24 @@
 
 ### Changed
 
+- **Увага: наявна маска в логах і `fmt` стала суворішою в `bank` і `business` (#503).** Було →
+  стало:
+  - імена: перша літера й стільки зірочок, скільки літер (`О*****`) → перша літера й `***`
+    (`О***`), ім'я з однієї літери — `***`;
+  - `bank.Transaction.CounterName`: перша літера → `***`;
+  - `bank.Account`: `id` видно → `***`, як у `webhook.Data`; `bank.Jar`: `id` видно → `***`;
+  - `business.SalaryRecipient`: `amount` видно → `amountSet:true`;
+  - `business.Contact`: `leClientID` видно → `leClientIDSet:true`;
+  - `business.SalaryRegistryStatus`: `declineReasonLen` показував довжину причини → поля нема,
+    лишилося `declineReasonSet`;
+  - `business.WebhookPayment` і `business.WebhookEvent`: IBAN показували країну й останні 4
+    символи, ім'я контрагента — першу літеру → `***`;
+  - IBAN із 7–8 символів і маска картки з 5–6, а також такі значення з не-ASCII символом:
+    було видно частину → приховано цілком.
+
+  Якщо ви шукаєте в логах за цими значеннями, записуйте потрібне поле окремо, наприклад
+  `slog.String("account", acc.AccountID)`. JSON не змінився, нових експортованих імен немає.
+
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
   `ValidateClientRequest.Phone`, `RegistrationRequest.Phone`) та email

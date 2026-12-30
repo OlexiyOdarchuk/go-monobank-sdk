@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
-	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -42,46 +41,11 @@ func listValue(n int, at func(i int) slog.Value) slog.Value {
 	return slog.GroupValue(attrs...)
 }
 
-// maskName keeps the first character and stars out the rest, leaving
-// the length visible without naming the person.
-func maskName(name string) string {
-	if name == "" {
-		return ""
-	}
-	r := []rune(name)
-	if len(r) <= 1 {
-		return "*"
-	}
-	return string(r[0]) + strings.Repeat("*", len(r)-1)
-}
-
-// redactIBAN keeps the country prefix and the last four digits.
-func redactIBAN(iban string) string {
-	if iban == "" {
-		return ""
-	}
-	if len(iban) <= 6 {
-		return "***"
-	}
-	return iban[:2] + "***" + iban[len(iban)-4:]
-}
-
-// redactID drops an ІНН / РНОКПП / ЄДРПОУ or a document number
-// entirely. These are bare identifiers with no non-identifying prefix
-// to anchor on, so keeping any digits would narrow the search space
-// enough to re-identify the holder.
-func redactID(id string) string {
-	if id == "" {
-		return ""
-	}
-	return "***"
-}
-
 // LogValue implements [slog.LogValuer], hiding the IBAN. The balance
 // stays readable — it is the reason to log an account at all.
 func (a Account) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("iban", redactIBAN(a.IBAN)),
+		slog.String("iban", redact.IBAN(a.IBAN)),
 		slog.Int("currency", a.Currency),
 		slog.String("balance", a.BalanceMoney().String()),
 	)
@@ -101,17 +65,17 @@ func (as Accounts) LogValue() slog.Value {
 
 // LogValue implements [slog.LogValuer]. A payroll contact is a named
 // person with their tax number, identity document, account and card —
-// only the opaque ids survive.
+// only the contact's own id survives.
 func (c Contact) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("id", c.ID),
-		slog.Int64("leClientID", c.LEClientID),
-		slog.String("fullName", maskName(c.FullName)),
-		slog.String("inn", redactID(c.INN)),
+		slog.Bool("leClientIDSet", c.LEClientID != 0),
+		slog.String("fullName", redact.Name(c.FullName)),
+		slog.String("inn", redact.ID(c.INN)),
 		slog.String("documentType", string(c.DocumentType)),
-		slog.String("documentNumber", redactID(c.DocumentNumber)),
-		slog.String("documentSeries", redactID(c.DocumentSeries)),
-		slog.String("iban", redactIBAN(c.IBAN)),
+		slog.String("documentNumber", redact.ID(c.DocumentNumber)),
+		slog.String("documentSeries", redact.ID(c.DocumentSeries)),
+		slog.String("iban", redact.IBAN(c.IBAN)),
 		slog.Bool("panSet", c.PAN != ""),
 	)
 }
@@ -144,14 +108,14 @@ func (p ContactsPage) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.
 // is the same personal data as [Contact] on the way in.
 func (r CreateContactRequest) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("firstName", maskName(r.FirstName)),
-		slog.String("lastName", maskName(r.LastName)),
-		slog.String("middleName", maskName(r.MiddleName)),
-		slog.String("inn", redactID(r.INN)),
+		slog.String("firstName", redact.Name(r.FirstName)),
+		slog.String("lastName", redact.Name(r.LastName)),
+		slog.String("middleName", redact.Name(r.MiddleName)),
+		slog.String("inn", redact.ID(r.INN)),
 		slog.String("documentType", string(r.DocumentType)),
-		slog.String("documentNumber", redactID(r.DocumentNumber)),
-		slog.String("documentSeries", redactID(r.DocumentSeries)),
-		slog.String("iban", redactIBAN(r.IBAN)),
+		slog.String("documentNumber", redact.ID(r.DocumentNumber)),
+		slog.String("documentSeries", redact.ID(r.DocumentSeries)),
+		slog.String("iban", redact.IBAN(r.IBAN)),
 		slog.Bool("panSet", r.PAN != ""),
 	)
 }
@@ -160,19 +124,19 @@ func (r CreateContactRequest) LogValue() slog.Value {
 // [CreateContactRequest.LogValue] gives slog.
 func (r CreateContactRequest) Format(f fmt.State, verb rune) { redact.Format(f, verb, r.LogValue()) }
 
-// LogValue implements [slog.LogValuer]. Amount stays readable: on its
-// own, with the person masked, it is a figure rather than a salary
-// attributable to anyone. AdditionalPurpose is free text that may name
+// LogValue implements [slog.LogValuer]. Amount is one person's
+// salary, and the rest of the row can still tell a colleague whose it
+// is, so only its presence is logged. AdditionalPurpose is free text that may name
 // the person, so only its presence is logged.
 func (r SalaryRecipient) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("fullName", maskName(r.FullName)),
-		slog.String("inn", redactID(r.INN)),
+		slog.String("fullName", redact.Name(r.FullName)),
+		slog.String("inn", redact.ID(r.INN)),
 		slog.String("documentType", string(r.DocumentType)),
-		slog.String("documentNumber", redactID(r.DocumentNumber)),
-		slog.String("documentSeries", redactID(r.DocumentSeries)),
-		slog.String("iban", redactIBAN(r.IBAN)),
-		slog.Int64("amount", r.Amount),
+		slog.String("documentNumber", redact.ID(r.DocumentNumber)),
+		slog.String("documentSeries", redact.ID(r.DocumentSeries)),
+		slog.String("iban", redact.IBAN(r.IBAN)),
+		slog.Bool("amountSet", r.Amount != 0),
 		slog.Bool("additionalPurposeSet", r.AdditionalPurpose != ""),
 	)
 }
@@ -193,7 +157,7 @@ func (rs SalaryRecipients) LogValue() slog.Value {
 // run, so only its shape is logged.
 func (r CreateSalaryRegistryRequest) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("senderIban", redactIBAN(r.SenderIBAN)),
+		slog.String("senderIban", redact.IBAN(r.SenderIBAN)),
 		slog.Int("recipients", len(r.Recipients)),
 	)
 }
@@ -209,7 +173,7 @@ func (r CreateSalaryRegistryRequest) Format(f fmt.State, verb rune) {
 func (r SubmitSalaryRegistryBatchRequest) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("registryReference", r.RegistryReference),
-		slog.String("senderIban", redactIBAN(r.SenderIBAN)),
+		slog.String("senderIban", redact.IBAN(r.SenderIBAN)),
 		slog.Int("recipients", len(r.Recipients)),
 	)
 }
@@ -232,9 +196,9 @@ func (s StatementItem) LogValue() slog.Value {
 		slog.String("status", string(s.Status)),
 		slog.Bool("reverse", s.Reverse),
 		slog.Bool("descriptionSet", s.Description != ""),
-		slog.String("counterIban", redactIBAN(s.CounterIBAN)),
-		slog.String("counterEdrpou", redactID(s.CounterEdrpou)),
-		slog.String("counterName", maskName(s.CounterName)),
+		slog.String("counterIban", redact.IBAN(s.CounterIBAN)),
+		slog.String("counterEdrpou", redact.ID(s.CounterEdrpou)),
+		slog.String("counterName", redact.Name(s.CounterName)),
 		slog.Bool("ultimateDebitSet", s.UltimateDebit != nil),
 	)
 }
@@ -254,8 +218,8 @@ func (ss StatementItems) LogValue() slog.Value {
 // LogValue implements [slog.LogValuer].
 func (u UltimateDebit) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("id", redactID(u.ID)),
-		slog.String("name", maskName(u.Name)),
+		slog.String("id", redact.ID(u.ID)),
+		slog.String("name", redact.Name(u.Name)),
 	)
 }
 
@@ -266,8 +230,8 @@ func (u UltimateDebit) Format(f fmt.State, verb rune) { redact.Format(f, verb, u
 // LogValue implements [slog.LogValuer].
 func (u StatementUltimateDebit) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("idCode", redactID(u.IDCode)),
-		slog.String("name", maskName(u.Name)),
+		slog.String("idCode", redact.ID(u.IDCode)),
+		slog.String("name", redact.Name(u.Name)),
 	)
 }
 
@@ -278,9 +242,9 @@ func (u StatementUltimateDebit) Format(f fmt.State, verb rune) { redact.Format(f
 // LogValue implements [slog.LogValuer].
 func (r PaymentReceiver) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("iban", redactIBAN(r.IBAN)),
-		slog.String("edrpou", redactID(r.EDRPOU)),
-		slog.String("name", maskName(r.Name)),
+		slog.String("iban", redact.IBAN(r.IBAN)),
+		slog.String("edrpou", redact.ID(r.EDRPOU)),
+		slog.String("name", redact.Name(r.Name)),
 	)
 }
 
@@ -292,7 +256,7 @@ func (r PaymentReceiver) Format(f fmt.State, verb rune) { redact.Format(f, verb,
 // purpose — free text that routinely names a person or a contract.
 func (r PaymentRequest) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("senderIban", redactIBAN(r.SenderIBAN)),
+		slog.String("senderIban", redact.IBAN(r.SenderIBAN)),
 		slog.Attr{Key: "receiver", Value: r.Receiver.LogValue()},
 		slog.Bool("destinationSet", r.Destination != ""),
 		slog.Int64("amount", r.Amount),
@@ -333,7 +297,7 @@ func (as BatchAttributes) LogValue() slog.Value {
 // employee's tax number.
 func (e BatchEmployee) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("identification", redactID(e.Identification)),
+		slog.String("identification", redact.ID(e.Identification)),
 		slog.Int("attributes", len(e.Attributes)),
 	)
 }
@@ -378,7 +342,7 @@ func (r DeletePayslipsRequest) Format(f fmt.State, verb rune) { redact.Format(f,
 // LogValue implements [slog.LogValuer].
 func (e FailedEmployee) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("identification", redactID(e.Identification)),
+		slog.String("identification", redact.ID(e.Identification)),
 		slog.String("reason", string(e.Reason)),
 	)
 }
@@ -432,13 +396,12 @@ func (r ImportStatusResponse) Format(f fmt.State, verb rune) { redact.Format(f, 
 
 // LogValue implements [slog.LogValuer]. DeclineReason is free text
 // from the bank and can name an employee, so only whether it is set
-// and its length are logged.
+// is logged.
 func (s SalaryRegistryStatus) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("status", string(s.Status)),
 		slog.String("updatedAt", s.UpdatedAt),
 		slog.Bool("declineReasonSet", s.DeclineReason != ""),
-		slog.Int("declineReasonLen", len([]rune(s.DeclineReason))),
 	)
 }
 
