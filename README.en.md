@@ -421,6 +421,15 @@ returns `corporate.ErrNoMonoIDData`. `MonoIDInfo` masks its fields in
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
+For `CallbackURL` mount `corporate.NewSignatureCallbackHandler` on a separate path
+with a random segment. The spec (v261113) does not mention a signature; monobank
+staff said in the developer chat on 2026-12-14 that the callback carries no
+`X-Key-Id` or `X-Sign`. The handler passes on only the unverified `requestId` and
+does not merge repeats or parallel calls. Ignore IDs you did not get from
+`SignatureCreate`; for your own, read the state with `SignatureStatus` before
+acting. A callback may never arrive, so also poll the state while the request is
+valid (72 hours).
+
 ## Quick start: Business API (legal entities)
 
 ```go
@@ -594,7 +603,7 @@ inv, err := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
     Amount:   10000,           // minor units → 100.00 UAH
     Currency: currency.UAH,    // or just 980
     MerchantPaymInfo: &acquiring.MerchantPaymInfo{
-        Reference:   "order-42",
+        Reference:   "order-42-1", // new for every payment attempt
         Destination: "Order #42",
     },
     Validity:    600,
@@ -648,8 +657,8 @@ Payments and refunds with an unknown outcome:
 The client sends the calls that charge, refund, capture, create or close an
 invoice once, whatever the retry options. Only a retry layer of your own (a
 `RoundTripper`, `WithHTTPDoer`, a proxy) can repeat one. If you have such a
-layer, any error after sending means unknown, and neither a 4xx nor a `failure`
-entry closes an attempt: go to rule 4.
+layer, any error after sending means unknown, and neither a 4xx, a `failure`
+answer nor a `failure` entry closes an attempt: go to rule 4.
 
 1. **One open attempt.** Before a new charge for an order, every earlier
    invoice whose ID you know must be closed: `failure`, `expired`, `reversed`
@@ -667,15 +676,21 @@ entry closes an attempt: go to rule 4.
    followed by invoice ID, `failure` closes the attempt only if its `Reference`
    was sent once. Nothing found, or a failed read, is still unknown: do not
    charge again, look later, then rule 4.
-3. **Refunds.** One `ExtRef` per refund, every attempt recorded before sending.
-   `success` with it in `CancelList` of `InvoiceStatus`: never send it again;
-   `processing`: wait. Otherwise send again only when every attempt has failed:
-   by its own 4xx other than 408 and 429, or by a `failure` entry, one entry for
-   one attempt.
+3. **Refunds.** Give every attempt of a refund its own new `ExtRef`, stored
+   before sending together with your own ID of that refund. Look up all its
+   attempts in `CancelList` of `InvoiceStatus`. A `success` entry for any of
+   them: the refund is done, send nothing more for it. `processing`: wait. Send
+   a new attempt only when every earlier one has failed: by its own answer
+   (status `failure`, or a 4xx other than 408 and 429), or by a `failure` entry
+   with its `ExtRef`, if that `ExtRef` was sent once. The bank documents no
+   deduplication by `ExtRef`. An attempt in `processing`, or one that none of
+   this explains, blocks every new refund of that invoice, partial ones
+   included: look later; if it stays unknown, rule 4.
 4. **Way out.** A person checks an attempt that stays unknown in the merchant
-   cabinet or with the bank's support. Exception: after a lost `CreateInvoice`
-   without `QrID` you can create a new invoice, since the buyer never got the
-   lost `PageURL`. This does not apply to `PaymentDirect`, `WalletPayment` or
+   cabinet or with the bank's support. Record the answer: the attempt then
+   counts as done or failed. Exception: after a lost `CreateInvoice` without
+   `QrID` you can create a new invoice, since the buyer never got the lost
+   `PageURL`. This does not apply to `PaymentDirect`, `WalletPayment` or
    `SyncPayment`: they charge at once.
 
 The same caution applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
@@ -733,7 +748,7 @@ cli, err := installment.New(
     os.Getenv("CHAST_SECRET"),
     installment.WithBaseURL(installment.BaseURLSandbox),
 )
-if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
+if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInvalidBaseURL / …
 
 order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
@@ -868,7 +883,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   500 ms, at most 30 s, honoring `Retry-After`. `WithRetry(attempts, base,
   max)` changes the numbers, `WithRetry(1, 0, 0)` turns retries off (for
   example, when your own `*http.Client` already retries). `installment` has
-  its own client and retries nothing; `jar` retries `ByLongID` and
+  its own client and `installment.WithRetry` with the same numbers: it
+  repeats only the calls that read, after a transport failure too, and sends
+  those that create or change something once; `jar` retries `ByLongID` and
   `ByShortID` itself, see the Jar section.
 - `WithRateLimiter(RateLimiter)` — client-side throttle (see "Rate limits"
   below).
@@ -1132,7 +1149,7 @@ if errors.As(err, &apiErr) {
 ```
 
 `installment` has its own format and its own `installment.APIError` with
-`Message`, `TraceID` fields. Callback failures expose two sentinels:
+`Message`, `TraceID`, `RetryAfter` and `Route` fields. Callback failures expose two sentinels:
 `installment.ErrCallbackBadLength` (wrong-length header) and
 `installment.ErrCallbackSignatureMismatch` (wrong MAC) — separate so
 security telemetry can tell "malformed" from "forgery attempt".
@@ -1142,7 +1159,7 @@ Other useful sentinel errors:
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
@@ -1661,7 +1678,7 @@ the API itself uses them.
 ## Compatibility
 
 - Go: 1.26+ for both modules, the root one and `otelmonobank`.
-- Verified on 1.26.x in CI.
+- Verified on 1.26.x and 1.27.x in CI.
 - Race-clean — `go test -race ./...` passes.
 
 ## Relation to vtopc/go-monobank

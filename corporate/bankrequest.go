@@ -46,11 +46,11 @@ const rawSignatureLen = 64
 // received, and key is the bank key from GET /bank/sync
 // ([bank.Client.ServerKey]).
 //
-// The spec describes these headers for webhook events. It does not say
-// whether the request to a monoKEP callbackUrl
-// ([SignatureCreateRequest.CallbackURL]) carries them; the function
-// checks whatever body and headers it is given and says nothing about
-// that callback.
+// It is not for the request to a monoKEP callbackUrl
+// ([SignatureCreateRequest.CallbackURL]). The spec (v261113) does not
+// mention a signature; monobank staff said in the developer chat on
+// 2026-12-14 that the callback carries no X-Key-Id or X-Sign. Serve it
+// with [SignatureCallbackHandler].
 //
 // It follows the steps the corporate spec (v261113) gives under GET
 // /bank/sync: X-Key-Id must equal the key's serverKeyId, and X-Sign is
@@ -128,15 +128,11 @@ type BankRequestOptions struct {
 	// the handler answer 500, so the bank delivers it again; nil answers
 	// 200.
 	//
-	// The spec describes the signature for webhook events: a body with
-	// "type" and "data". It does not say that a monoKEP callback (a body
-	// with "requestId" and "documents") is signed, so the handler is for
-	// webhook events; take a callback on your own endpoint and confirm
-	// the state with [Client.SignatureStatus], looking up only a
-	// requestId that you got from [Client.SignatureCreate] and ignoring
-	// any other value. The signature proves only that the bank sent the
-	// body, so give the bank an address that cannot be guessed, with a
-	// random segment in the path. To receive the events of some accounts
+	// The handler is for webhook events: a body with "type" and "data".
+	// A monoKEP callback (a body with "requestId" and "documents") goes
+	// to [SignatureCallbackHandler]. The signature proves only that the
+	// bank sent the body, so give the bank an address that cannot be
+	// guessed, with a random segment in the path. To receive the events of some accounts
 	// only, set Accounts; when an event should trigger something of its
 	// own, check what that depends on.
 	//
@@ -248,13 +244,11 @@ var (
 // BankRequestHandler is an http.Handler for the webhook events the bank
 // signs and sends to your corporate webhook (X-Key-Id and X-Sign).
 //
-// It is not meant for monoKEP callbacks ([SignatureCreateRequest.CallbackURL]):
-// the spec (v261113) does not say that request is signed, and does not
-// say it is unsigned, and the handler answers a request without X-Sign
-// with 401. Take that callback on your own endpoint, treat it as a hint
-// and confirm the state with [Client.SignatureStatus], looking up only
-// a requestId that you got from [Client.SignatureCreate] and ignoring
-// any other value.
+// It is not meant for monoKEP callbacks ([SignatureCreateRequest.CallbackURL]).
+// The spec (v261113) does not mention a signature; monobank staff said in
+// the developer chat on 2026-12-14 that the callback carries no X-Key-Id
+// or X-Sign, and this handler answers a request without X-Sign with 401.
+// Serve the callback with [SignatureCallbackHandler] on a path of its own.
 //
 // For a POST it reads the body, checks it with [VerifyBankSignature]
 // and passes it to [BankRequestOptions.OnRequest]:

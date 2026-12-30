@@ -93,7 +93,7 @@ func (b *endlessBody) Close() error { return nil }
 // not with the 50 MiB one.
 func TestGuaranteeLetterPDF_errorBodyReadIsBounded(t *testing.T) {
 	body := &endlessBody{}
-	cli, err := installment.New(testStoreID, testSecret, installment.WithHTTPClient(&http.Client{
+	cli, err := installment.New(testStoreID, testSecret, installment.WithRetry(1, 0, 0), installment.WithHTTPClient(&http.Client{
 		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusBadGateway, Header: http.Header{}, Body: body}, nil
 		}),
