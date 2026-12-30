@@ -103,8 +103,7 @@ func TestIntegration_Statement_directionOrder(t *testing.T) {
 			t.Skipf("%s: %d operations in the window, not enough to see an order", dir, len(items))
 		}
 		first, last := items[0].Time.Time, items[len(items)-1].Time.Time
-		t.Logf("%s: %d items, first %s, last %s", dir, len(items),
-			first.Format(time.RFC3339), last.Format(time.RFC3339))
+		t.Logf("%s: %d items", dir, len(items))
 		if first.After(last) {
 			return "newest first"
 		}
