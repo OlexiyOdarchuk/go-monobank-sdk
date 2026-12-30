@@ -100,6 +100,9 @@ func (a *answer) Truncate(n int) {
 	a.received = false
 }
 
+// WholeAnswer tells it that no other answer is needed.
+func (a *answer) WholeAnswer() bool { return jsonfield.Whole(a.body.Bytes()) }
+
 // do sends req and has the error of another status take its code and text
 // from the bank's first message.
 func (c *Client) do(req *http.Request, v any, expected int) error {

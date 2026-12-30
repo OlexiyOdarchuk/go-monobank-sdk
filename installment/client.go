@@ -23,6 +23,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -244,7 +245,7 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // [Client.ReturnOrder] says it in its text: read the state of the order
 // before repeating the call. Of the other calls that create or cancel something
 // it ends with "the operation may have been done", unless the bank says why
-// there is no order. An answer whose JSON came whole before the connection broke
+// there is no order. An answer whose JSON object came whole before the connection broke
 // is no error. A call that only reads is repeated after an answer that broke
 // off, see [WithRetry].
 //
@@ -860,7 +861,7 @@ func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error 
 		r, limit = io.LimitReader(r, limit), limit+1
 	}
 	body, err := c.readResponse(r, path, limit)
-	if err != nil && !json.Valid(body) { // whole JSON before a break is enough
+	if err != nil && !jsonfield.Whole(body) { // whole JSON before a break is enough
 		return err
 	}
 	if out == nil {

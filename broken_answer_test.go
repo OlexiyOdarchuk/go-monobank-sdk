@@ -150,6 +150,71 @@ func TestBrokenAnswer_wholeJSONBeforeTheBreak(t *testing.T) {
 	assert.EqualValues(t, 2, calls.Load())
 }
 
+// Only an object, a list and a string have an end of their own: a number may
+// have lost digits, and true, false and null are no answer.
+func TestBrokenAnswer_whichJSONIsWhole(t *testing.T) {
+	post := callClass{method: http.MethodPost, body: true, marked: true}
+	for body, whole := range map[string]bool{
+		`{}`: true, ` [1] `: true, `"id"`: true, "\n{\"a\":1}": true,
+		`1`: false, `12 `: false, `true`: false, `false `: false, `null`: false, ` null `: false, ``: false, ` `: false,
+		`{"a":1`: false, `[1`: false, `"i`: false, `{}{`: false, `<html>`: false,
+	} {
+		for _, length := range []bool{true, false} {
+			for name, out := range map[string]any{"none": nil, "bytes": new([]byte), "decoded": new(any), "raw": new(json.RawMessage)} {
+				base, _ := brokenBank(t, 1, body, length)
+				c := post.client(base)
+				err := c.Do(post.request(t, t.Context()), out)
+				if whole {
+					assert.NoError(t, err, "%q %s", body, name)
+
+					continue
+				}
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF, "%q %s", body, name)
+				assert.True(t, strings.HasSuffix(err.Error(), mayBeDoneNote), err.Error())
+			}
+		}
+	}
+}
+
+// After an attempt that may have been carried out a 4xx on a later one does not
+// say that nothing was done. The key makes one more call safe.
+func TestIdempotencyKey_refusalAfterAnAttempt(t *testing.T) {
+	const note = "; the operation may have been done by an earlier attempt: repeat it only with the same Idempotency-Key"
+	keyed := callClass{method: http.MethodPost, body: true, key: true}
+	for _, tc := range []struct {
+		class    callClass
+		statuses []int
+		noted    bool
+	}{
+		{keyed, []int{502, 403}, true},
+		{keyed, []int{0, 400}, true}, // 0 is an answer that broke off
+		{keyed, []int{503, 429, 409}, true},
+		{keyed, []int{502, 429, 429}, true},
+		{keyed, []int{403}, false},
+		{keyed, []int{429, 403}, false},
+		{keyed, []int{429, 502, 502}, false}, // says itself that it is open
+		{callClass{method: http.MethodGet}, []int{502, 404}, false},
+	} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			status := tc.statuses[calls.Add(1)-1]
+			if status == 0 {
+				cutAnswer(w, http.StatusOK, `{`, true)
+			}
+			w.WriteHeader(status)
+		}))
+		c := tc.class.client(WithBaseURL(srv.URL))
+		err := c.Do(tc.class.request(t, t.Context()), &struct{}{})
+		srv.Close()
+		var answer *APIError
+		require.ErrorAs(t, err, &answer, "%v", tc.statuses)
+		assert.Equal(t, tc.statuses[len(tc.statuses)-1], answer.StatusCode)
+		assert.EqualValues(t, len(tc.statuses), calls.Load())
+		assert.Equal(t, tc.noted, strings.HasSuffix(err.Error(), note), err.Error())
+	}
+}
+
 // An answer over the limit is not asked for again: it would be as long.
 func TestBrokenAnswer_tooLarge(t *testing.T) {
 	for _, cc := range callClasses {

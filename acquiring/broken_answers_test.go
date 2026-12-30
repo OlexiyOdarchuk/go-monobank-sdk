@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -29,7 +30,7 @@ func breakingOff(t *testing.T, body string) *acquiring.Client {
 	}))
 	t.Cleanup(srv.Close)
 
-	return acquiring.New("tok", monobank.WithBaseURL(srv.URL))
+	return acquiring.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithRetry(1, 0, 0))
 }
 
 // bothProtocols returns clients of a server with handler over HTTP/1.1 and
@@ -69,6 +70,42 @@ func TestAnswers_connectionBreaksOff(t *testing.T) {
 				assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone), "%s: %v", name, err)
 			}
 		})
+	}
+}
+
+// A read is asked for again only if its JSON did not come whole.
+func TestReads_brokenAnswerIsRepeated(t *testing.T) {
+	for _, tc := range answerCases() {
+		if tc.write {
+			continue
+		}
+		for name, c := range map[string]struct {
+			first  string
+			status int // of the second answer
+			sent   int
+		}{
+			"whole": {tc.good, 500, 1}, "cut": {tc.good[:1], 200, 2}, "cut, then 404": {tc.good[:1], 404, 2},
+		} {
+			sent := 0
+			cli := acquiring.New("tok", monobank.WithRetry(3, time.Nanosecond, time.Nanosecond), monobank.WithHTTPDoer(
+				doerFunc(func(*http.Request) (*http.Response, error) {
+					sent++
+					if sent == 1 {
+						body := io.MultiReader(strings.NewReader(c.first), iotest.ErrReader(io.ErrUnexpectedEOF))
+						return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(body)}, nil
+					}
+
+					return &http.Response{StatusCode: c.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.good))}, nil
+				})))
+			err := tc.call(t.Context(), cli)
+			assert.Equal(t, c.sent, sent, "%s, %s", tc.name, name)
+			if c.status == http.StatusNotFound {
+				require.ErrorIs(t, err, monobank.ErrNotFound)
+				assert.NotErrorIs(t, err, io.ErrUnexpectedEOF)
+			} else {
+				require.NoError(t, err, "%s, %s", tc.name, name)
+			}
+		}
 	}
 }
 
@@ -205,12 +242,12 @@ func TestWritesWithoutAnAnswer(t *testing.T) {
 			} {
 				require.NoError(t, tc.call(t.Context(), answering(body)), body)
 			}
-			for _, body := range []string{`{}`, `null`, `[]`, `"ok"`, `{"status":"ok"} `, `{"errCode":""}`} {
+			for _, body := range []string{`{}`, `[]`, `"ok"`, `{"status":"ok"} `, `{"errCode":""}`} {
 				require.NoError(t, tc.call(t.Context(), breakingOff(t, body)), "a whole value came: %s", body)
 			}
 			// What was cut off may have been an errCode.
 			for _, body := range []string{
-				``, ` \n`, `{`, `<html>`, `{"status":`, `{"status":"ok"`, `{"errCode":59`, `{"errCode":"INTERNAL_ER`, `{"errCode":"INTERNAL_ERROR"`,
+				``, ` \n`, `{`, `<html>`, `null`, `true`, `false`, `12`, `{"status":`, `{"status":"ok"`, `{"errCode":59`, `{"errCode":"INTERNAL_ER`, `{"errCode":"INTERNAL_ERROR"`,
 			} {
 				err := tc.call(t.Context(), breakingOff(t, body))
 				require.ErrorIs(t, err, io.ErrUnexpectedEOF, body)

@@ -521,10 +521,12 @@ func (c Client) StatementPacing() time.Duration {
 // it has Len() int and Truncate(int), as [bytes.Buffer] does; one without them
 // that has already received a part gets the error instead. A request that
 // changes something (not GET, HEAD, OPTIONS or a read-only POST) succeeds if
-// the part that came is whole JSON, except into a Writer. Any other error after
+// the part that came is a whole JSON object, list or string, except into a
+// Writer. Any other error after
 // an expected status then ends with "the operation may have been done", also
 // when v is nil: the bank has accepted the request. For a Writer the caller has
-// to say so.
+// to say so. A 4xx that follows an attempt with an Idempotency-Key that may have
+// been carried out, a 502 for example, says so too.
 //
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
@@ -596,6 +598,9 @@ type progress struct {
 	header *http.Header
 	// undo takes back what an attempt wrote to the caller's writer.
 	undo func()
+	// pending says that the last attempt may have been carried out, earlier that
+	// one before it may.
+	pending, earlier bool
 }
 
 func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
@@ -734,7 +739,15 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		return c.attempt(p, req, route, v, expectedStatusCodes, r)
 	}
 
-	return c.retry.Run(req.Context(), attemptFn)
+	keyed := req.Header.Get("Idempotency-Key") != "" // the caller's, not a hook's
+	err = c.retry.Run(req.Context(), attemptFn)
+	var answer *APIError
+	if keyed && p.earlier && errors.As(err, &answer) && answer.StatusCode >= 400 && answer.StatusCode <= 499 {
+		err = fmt.Errorf("%w; the operation may have been done by an earlier attempt: "+
+			"repeat it only with the same Idempotency-Key", err)
+	}
+
+	return err
 }
 
 // shouldRetry reports whether req may be automatically retried after a
@@ -904,7 +917,9 @@ func (c *Client) attempt(
 	if write && !unconnected && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
 		notsent.Unsettled(p.ctx)
 	}
-	notsent.Attempted(p.ctx, write && !unconnected && (rawErr != nil || mayBeDone(resp.StatusCode)))
+	open := write && !unconnected && (rawErr != nil || mayBeDone(resp.StatusCode))
+	notsent.Attempted(p.ctx, open)
+	p.earlier, p.pending = p.earlier || p.pending, open
 	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)
 	err := redactError(rawErr, req.URL)
@@ -1046,13 +1061,13 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		}
 		// The bank says "done" with the whole answer: the part that did not
 		// come could have held an error.
-		if b, err := io.ReadAll(body); err != nil && !json.Valid(b) {
+		if b, err := io.ReadAll(body); err != nil && !jsonfield.Whole(b) {
 			return &answerError{"read response body", redactError(err, req.URL), body.cut()}
 		}
 		return nil
 	case *[]byte:
 		b, err := io.ReadAll(body)
-		if err != nil && !(write && json.Valid(b)) {
+		if err != nil && !(write && jsonfield.Whole(b)) {
 			return &answerError{"read response body", redactError(err, req.URL), body.cut()}
 		}
 		*out = b
@@ -1068,7 +1083,12 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			p.undo = func() { back.Truncate(had) }
 		}
 		if n, err := io.Copy(out, body); err != nil {
-			return &answerError{"copy response body", redactError(err, req.URL), body.cut() && (n == 0 || back != nil)}
+			again := body.cut() && (n == 0 || back != nil)
+			// A package that takes what came needs no other answer.
+			if part, ok := v.(interface{ WholeAnswer() bool }); ok && part.WholeAnswer() {
+				again = false
+			}
+			return &answerError{"copy response body", redactError(err, req.URL), again}
 		}
 		return nil
 	default:
@@ -1077,7 +1097,16 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		// 0 and an empty chunked body thus end up here alike.
 		const doing = "decode response"
 		var value json.RawMessage
-		dec := json.NewDecoder(body)
+		var in io.Reader = body
+		if write {
+			// What came before a break counts only if it is whole.
+			b, err := io.ReadAll(body)
+			if err != nil && !jsonfield.Whole(b) {
+				return &answerError{doing, redactError(err, req.URL), body.cut()}
+			}
+			in = bytes.NewReader(b)
+		}
+		dec := json.NewDecoder(in)
 		if err := dec.Decode(&value); err != nil {
 			if errors.Is(err, io.EOF) {
 				return &answerError{doing, ErrEmptyResponse, false}

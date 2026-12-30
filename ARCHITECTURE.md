@@ -201,15 +201,16 @@ caller's (`notsent.Reports`; decision of 2026-12-30). A protocol added with
 Such an attempt, like one answered with 429 or another refusal, does not count as carried out
 where `business` and `openbanking` read a 4xx on a repeated `DELETE`. `internal/repeated` has
 the rules (decision of 2026-12-30): after an attempt that may have been carried out a 404 with
-an empty or JSON body means "already gone", and any other 4xx leaves the outcome open.
+an empty body or a JSON object means "already gone", and any other 4xx leaves the outcome open.
 `DeleteContactsBatch` takes every such 4xx for an unknown outcome, and `openbanking` reads the state.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated.
 For a call that changes something, an unusable answer with an expected status (broken off, over
 the limit, not the JSON expected) is an error that says that the operation may have been done.
 The root client adds it once, also for a call without a response body; a package that
-words it itself passes an `io.Writer`, and then the client adds nothing. Whole JSON before the
-break is enough for such a call. A `Retry-After` within the cap is
+words it itself passes an `io.Writer`, and then the client adds nothing. A whole JSON object, list
+or string before the break is enough for such a call (`jsonfield.Whole`). A 4xx after an attempt with an
+`Idempotency-Key` that may have been carried out says so and asks for the same key. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
 (`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
 not begun either. That error, and the one of a context that ends or a rate limiter that

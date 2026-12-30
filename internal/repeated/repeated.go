@@ -24,7 +24,7 @@ const (
 	// there is nothing left to remove.
 	Gone
 	// Unknown is another 4xx after such an attempt, or a 404 that may not be of
-	// the API: its body is neither empty nor JSON, or broke off.
+	// the API: its body is neither empty nor a JSON object, or broke off.
 	Unknown
 )
 
@@ -54,7 +54,8 @@ func Read(ctx context.Context, do func(context.Context) error) (gone bool, err e
 }
 
 // noneLeft reports whether err, of call, is a 404 of the API and not of
-// something in front of it, by its body: a whole one that is empty or JSON.
+// something in front of it, by its body: a whole one that is empty or a JSON
+// object.
 func noneLeft(call *notsent.Tracker, err error) bool {
 	var answer *monobank.APIError
 	if !errors.As(err, &answer) || answer.StatusCode != http.StatusNotFound || call.ErrorBodyCut() {
@@ -62,5 +63,5 @@ func noneLeft(call *notsent.Tracker, err error) bool {
 	}
 	body := bytes.TrimSpace(answer.Body)
 
-	return len(body) == 0 || json.Valid(body)
+	return len(body) == 0 || body[0] == '{' && json.Valid(body)
 }

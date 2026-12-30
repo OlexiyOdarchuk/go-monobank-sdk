@@ -427,7 +427,7 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 		switch {
 		case !answer.received:
 			return nil, err
-		case !json.Valid(answer.body.Bytes()): // whole JSON is enough
+		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
 			return nil, outcomeUnknown(err)
 		}
 	}
@@ -582,7 +582,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 		switch {
 		case !answer.received:
 			return nil, err
-		case !json.Valid(answer.body.Bytes()): // whole JSON is enough
+		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
 			return nil, maybeCancelled(err)
 		}
 	}

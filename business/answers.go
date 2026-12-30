@@ -191,7 +191,7 @@ func (c *Client) writePayslips(req *http.Request) ([]byte, error) {
 		switch {
 		case !body.received:
 			return nil, err
-		case !json.Valid(body.Bytes()): // whole JSON is enough
+		case !jsonfield.Whole(body.Bytes()): // whole JSON is enough
 			return nil, payslipOutcomeError{err}
 		}
 	}

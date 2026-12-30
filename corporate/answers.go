@@ -37,7 +37,7 @@ func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out a
 		switch {
 		case !answer.received:
 			return err
-		case !json.Valid(answer.body.Bytes()): // whole JSON is enough
+		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
 			return mayExist(what, err)
 		}
 	}

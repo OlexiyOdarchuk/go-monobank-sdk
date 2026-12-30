@@ -300,8 +300,8 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 // attempt then gets 404. DeleteContact returns nil for a 404 on a
 // repeated attempt, since the contact is gone either way, and the 404
 // error when the first attempt got it or the earlier ones were refused with
-// 429. The 404 has to have an empty or JSON body; one with another body, or
-// another 4xx on a repeated attempt, is returned wrapped in
+// 429. The 404 has to have an empty body or a JSON object; one with another
+// body, or another 4xx on a repeated attempt, is returned wrapped in
 // [ErrOutcomeUnknown]. After any other error the
 // contact may or may not have been deleted; deleting it again is
 // safe.
