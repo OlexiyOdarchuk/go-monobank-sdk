@@ -235,3 +235,26 @@ func TestCreatePayment_sentOnceOnDroppedConnection(t *testing.T) {
 	}
 	t.Fatal("the create call never reused a connection")
 }
+
+// A cancel is sent once too: the bank answers 400 to a repeat of a cancel
+// that worked. The status call, a read sent as a POST, is still retried
+// with WithUnsafeRetries.
+func TestCancelPayment_sentOnce(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	c := personal.New("test-token", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()),
+		monobank.WithUnsafeRetries(true), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
+
+	_, err := c.CancelPayment(t.Context(), "p1")
+	require.Error(t, err)
+	assert.EqualValues(t, 1, requests.Load(), "cancel")
+
+	requests.Store(0)
+	_, err = c.PaymentStatus(t.Context(), "p1")
+	require.Error(t, err)
+	assert.EqualValues(t, 3, requests.Load(), "status")
+}

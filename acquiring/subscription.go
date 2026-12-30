@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -258,6 +259,7 @@ type SubscriptionPaymentsOptions struct {
 // [SubscriptionWebHookURLs] for how to handle them. A zero or negative
 // Amount returns [ErrInvalidAmount] and nothing is sent.
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response, a missing list entry does not rule out an
 // active subscription. Confirm the outcome before creating another.
 func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateRequest) (*SubscriptionCreateResponse, error) {
@@ -271,7 +273,7 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/subscription/create", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -290,6 +292,10 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // along with the cancellation. A zero RefundAmount stays off the wire,
 // which the docs define as no refund; a negative one returns
 // [ErrInvalidAmount] and nothing is sent.
+//
+// The request is sent once, also with [monobank.WithUnsafeRetries],
+// with or without a refund: a repeat could refund twice, or report a
+// cancellation that worked as a failure.
 //
 // With RefundAmount > 0, the outcome is unknown after a lost response.
 // Do not resend automatically; check the subscription first
@@ -314,7 +320,7 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/subscription/edit", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
@@ -328,6 +334,10 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 // [Client.SubscriptionEdit] with [SubscriptionCancel], optionally with
 // RefundAmount.
 //
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// if the bank removed the subscription and only the answer was lost, a
+// repeat could report that as a failure.
+//
 // An empty or blank subscriptionID returns [ErrEmptyID] before the request.
 func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) error {
 	if blankID(subscriptionID) {
@@ -337,7 +347,7 @@ func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) 
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/subscription/remove", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)

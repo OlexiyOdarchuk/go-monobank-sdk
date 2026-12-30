@@ -4,7 +4,8 @@
 // The root client decides retries by method: GET and DELETE are
 // repeated after a 5xx, POST and PATCH only with an Idempotency-Key or
 // WithUnsafeRetries. Some endpoints are not safe to repeat even though
-// their method is, for example a GET that makes the bank send an email.
+// their method is, for example a GET that makes the bank send an email,
+// and a call that moves money must not be repeated on any setting.
 // The package that owns such an endpoint marks the request's context,
 // and Client.Do sends a marked request once. The key is unexported and
 // the package is internal, so only the SDK can set the mark: it is not

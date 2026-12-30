@@ -45,13 +45,10 @@ func flakyServer(t *testing.T, method, path, body string, opts ...monobank.Optio
 	return cli, &n
 }
 
-// sendOnce lists every acquiring endpoint whose method the root client
-// would retry but which is not safe to repeat, so it is sent once. Add
+// sendOnce lists every acquiring GET and DELETE that is not safe to
+// repeat, so it is sent once; sendOnceMoney has the POST requests. Add
 // an endpoint here when marking it.
-var sendOnce = []struct {
-	name, method, path, body string
-	call                     func(*acquiring.Client) error
-}{
+var sendOnce = []onceCase{
 	// The email variant makes the bank send a letter, so a retry after
 	// a 502 the bank had already acted on would send the customer a
 	// second one.
@@ -68,9 +65,9 @@ var sendOnce = []struct {
 }
 
 // Each marked endpoint reaches the server once after a 502, also with
-// WithUnsafeRetries, which covers only POST and PATCH.
+// WithUnsafeRetries, which covers the other POST and PATCH requests.
 func TestSendOnceEndpoints(t *testing.T) {
-	for _, tc := range sendOnce {
+	for _, tc := range append(sendOnceMoney(), sendOnce...) {
 		for _, unsafe := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/unsafe=%t", tc.name, unsafe), func(t *testing.T) {
 				cli, n := flakyServer(t, tc.method, tc.path, tc.body, monobank.WithUnsafeRetries(unsafe))

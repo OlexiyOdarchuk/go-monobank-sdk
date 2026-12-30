@@ -164,7 +164,17 @@ request now gets an error instead; the repeat that Go 1.26 makes after a `PROTOC
 reset, which the server may have processed, is closed too. A `RoundTripper` of the
 caller's that replaces the body or
 `GetBody`, or a retry layer of the caller's own (`WithHTTPDoer`), is outside the mark. The
-mark is internal, so it adds no public API. Marked are
+mark is internal, so it adds no public API. Marked are, first,
+the writes that move money or create something that can be paid and have no documented
+`Idempotency-Key` (decision of 2026-12-30): in `acquiring` `CreateInvoice`, `CancelInvoice`,
+`CancelInvoicePartial`, `FinalizeInvoice`, `FinalizeInvoicePartial`, `PaymentDirect`,
+`SyncPayment`, `WalletPayment`, both `POSTransactionCancel` methods, `SubscriptionCreate` and
+`SubscriptionEdit`; in `openbanking` `CreatePayment` and `StartPaymentAuthorisation`;
+`personal.Client.CreatePayment`. Then the calls that take back something payable, where a
+repeat after a lost answer could report work that was done as a failure or undo a newer
+state: `RemoveInvoice`, `QRResetAmount` and `SubscriptionRemove` in `acquiring`,
+`personal.Client.CancelPayment`. The three `business` calls with an `Idempotency-Key` keep
+their retries. Also marked are
 `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
 letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke

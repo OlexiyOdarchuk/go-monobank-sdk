@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
 // DefaultPOSLanguage is the Accept-Language sent on
@@ -79,7 +81,7 @@ type POSTransactionCancelStatusResponse struct {
 //
 // Deprecated: use [Client.POSTransactionCancelWithResponse], which
 // returns the documented 200 body (the refund transaction id and the
-// initiation status).
+// initiation status). Like it, this method sends the request once.
 func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCancelRequest) error {
 	_, err := c.posTransactionCancel(ctx, in, false)
 
@@ -106,13 +108,10 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // ([IsNotFound]: no transaction with this RRN), 429
 // ([IsTooManyRequests]).
 //
-// This call moves money outward, so the retry rules matter. Being a
-// POST it is not retried automatically, and monobank documents no
-// idempotency key for it — the bank has nothing to deduplicate
-// against. Enabling [monobank.WithUnsafeRetries] therefore makes a
-// timed-out refund eligible for a second attempt that the bank may
-// well honor a second time. Leave it off for this client, and on an
-// ambiguous failure check the refund's status instead of retrying.
+// The request is sent once, also with [monobank.WithUnsafeRetries]:
+// it moves money outward, and monobank documents no idempotency key for
+// it, so a repeat could refund twice. A retry layer of your own must not
+// repeat it either.
 //
 // After a lost response, check [Client.POSTransactionCancelStatus].
 // A missing record alone cannot justify another refund.
@@ -140,7 +139,7 @@ func (c *Client) posTransactionCancel(
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/pos-transaction-cancel", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
