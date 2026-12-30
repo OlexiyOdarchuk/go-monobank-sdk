@@ -170,10 +170,10 @@ func (c *Client) posTransactionCancel(
 	if err != nil {
 		return nil, mayBeDone("", err)
 	}
-	out, bad := decode[wirePOSCancel](o)
+	o.asText("tranId")
+	out, bad := decode[POSTransactionCancelResponse](o)
 
-	return &POSTransactionCancelResponse{Status: out.Status, TranID: string(out.TranID)},
-		mayBeDone("", o.need(bad, fieldStatus))
+	return &out, mayBeDone("", o.need(bad, fieldStatus))
 }
 
 // POSTransactionCancelStatus returns a refund created by
@@ -211,14 +211,13 @@ func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef strin
 	if err != nil {
 		return nil, err
 	}
-	out, bad := decode[wirePOSStatus](o)
+	o.asText("cancelRef", "originalTranId", "rrn")
+	out, bad := decode[POSTransactionCancelStatusResponse](o)
 	// The spec requires no field, but without any of these the answer is
 	// not about a refund.
 	if err := o.needAny(bad, fieldStatus, "cancelRef", "originalTranId", "rrn", fieldAmount); err != nil {
 		return nil, err
 	}
-	res := out.POSTransactionCancelStatusResponse
-	res.CancelRef, res.OriginalTranID, res.RRN = string(out.CancelRef), string(out.OriginalTranID), string(out.RRN)
 
-	return &res, nil
+	return &out, nil
 }

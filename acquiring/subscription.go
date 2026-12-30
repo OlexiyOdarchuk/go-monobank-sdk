@@ -368,13 +368,9 @@ func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) 
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	out, err := readObject(c, req, new(wireSubscription), fieldSubscriptionID, fieldStatus, fieldAmount, fieldCurrency)
-	if err != nil {
-		return nil, err
-	}
-	out.SubscriptionStatusResponse.Currency = currency.Code(out.Currency)
 
-	return &out.SubscriptionStatusResponse, nil
+	return readObject(c, req, new(SubscriptionStatusResponse),
+		fieldSubscriptionID, fieldStatus, fieldAmount, fieldCurrency)
 }
 
 // SubscriptionList returns a page of the merchant's subscriptions
