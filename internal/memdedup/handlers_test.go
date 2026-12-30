@@ -64,22 +64,32 @@ func (d *tokens[S]) Release(_ context.Context, _, token string) error {
 
 // options are the settings the packages have under the same names.
 type options struct {
-	token    any // *tokens of the package, or its MemoryDeduper
-	memory   int // capacity of a MemoryDeduper in Dedup, 0 for none
-	also     string
-	onEvent  func() error
-	onError  func(error)
-	capacity int
+	token   any // *tokens of the package, or its MemoryDeduper
+	memory  int // capacity of a MemoryDeduper in Dedup, 0 for none
+	also    string
+	onEvent func() error
+	onError func(error)
+	// onUnparsed is OnUnparsed where the package has one.
+	onUnparsed func() error
 }
 
 type receiver struct {
 	name string
 	new  func(t *testing.T, o options) (http.Handler, error)
-	// request is delivery number n; with forged its signature is another
+	body func(n int) string
+	// deliver is a delivery of body; with forged its signature is another
 	// key's.
-	request func(t *testing.T, n int, forged bool) *http.Request
-	fake    func() (d any, calls func() []string, set func(state int, fail map[string]error))
-	mem     func(capacity int) any
+	deliver   func(t *testing.T, body string, forged bool) *http.Request
+	signature string // the header with the signature
+	fake      func() (d any, calls func() []string, set func(state int, fail map[string]error))
+	mem       func(capacity int) any
+}
+
+// request is delivery number n.
+func (rc *receiver) request(t *testing.T, n int, forged bool) *http.Request {
+	t.Helper()
+
+	return rc.deliver(t, rc.body(n), forged)
 }
 
 func fakeOf[S ~int]() (any, func() []string, func(int, map[string]error)) {
@@ -117,9 +127,11 @@ func receivers(t *testing.T) []receiver {
 	other, err := secp256k1.GeneratePrivateKey()
 	require.NoError(t, err)
 	provider := keyOnly{&bank.ServerKey{ID: "k", PubKey: mine.PubKey().ToECDSA()}}
-	statement := func(_ *testing.T, n int, forged bool) *http.Request {
-		body := fmt.Sprintf(`{"type":"StatementItem","data":{"account":"a","statementItem":`+
+	statement := func(n int) string {
+		return fmt.Sprintf(`{"type":"StatementItem","data":{"account":"a","statementItem":`+
 			`{"id":"id-%d","time":1789043696,"amount":-100,"operationAmount":-100,"currencyCode":980}}}`, n)
+	}
+	signed := func(_ *testing.T, body string, forged bool) *http.Request {
 		key := mine
 		if forged {
 			key = other
@@ -140,12 +152,13 @@ func receivers(t *testing.T) []receiver {
 
 	return []receiver{
 		{
-			name: "webhook", request: statement, fake: fakeOf[webhook.ClaimState],
+			name: "webhook", body: statement, deliver: signed, signature: "X-Sign", fake: fakeOf[webhook.ClaimState],
 			mem: func(n int) any { return webhook.NewMemoryDeduper(n) },
 			new: func(t *testing.T, o options) (http.Handler, error) {
 				opts := webhook.Options{
 					Keys: provider, OnError: o.onError, NoDedup: o.also == "NoDedup",
-					OnEvent: func(context.Context, *webhook.Response) error { return o.onEvent() },
+					OnEvent:    func(context.Context, *webhook.Response) error { return o.onEvent() },
+					OnUnparsed: func(context.Context, *webhook.Unparsed) error { return o.onUnparsed() },
 				}
 				if o.token != nil {
 					opts.DedupToken = o.token.(webhook.TokenDeduper)
@@ -158,7 +171,7 @@ func receivers(t *testing.T) []receiver {
 			},
 		},
 		{
-			name: "corporate", request: statement, fake: fakeOf[webhook.ClaimState],
+			name: "corporate", body: statement, deliver: signed, signature: "X-Sign", fake: fakeOf[webhook.ClaimState],
 			mem: func(n int) any { return webhook.NewMemoryDeduper(n) },
 			new: func(_ *testing.T, o options) (http.Handler, error) {
 				opts := corporate.BankRequestOptions{
@@ -178,9 +191,12 @@ func receivers(t *testing.T) []receiver {
 		{
 			name: "acquiring", fake: fakeOf[acquiring.ClaimState],
 			mem: func(n int) any { return acquiring.NewMemoryDeduper(n) },
-			request: func(t *testing.T, n int, forged bool) *http.Request {
-				body := fmt.Sprintf(`{"invoiceId":"i-%d","status":"success","amount":100,"ccy":980,`+
+			body: func(n int) string {
+				return fmt.Sprintf(`{"invoiceId":"i-%d","status":"success","amount":100,"ccy":980,`+
 					`"modifiedDate":"2026-12-30T10:00:00Z"}`, n)
+			},
+			signature: "X-Sign",
+			deliver: func(t *testing.T, body string, forged bool) *http.Request {
 				s := merchant
 				if forged {
 					s = otherMerchant
@@ -191,7 +207,8 @@ func receivers(t *testing.T) []receiver {
 			new: func(t *testing.T, o options) (http.Handler, error) {
 				opts := acquiring.WebhookHandlerOptions{
 					Keys: merchantKey{merchant}, OnError: o.onError, NoDedup: o.also == "NoDedup",
-					OnEvent: func(context.Context, *acquiring.InvoiceStatusResponse) error { return o.onEvent() },
+					OnEvent:    func(context.Context, *acquiring.InvoiceStatusResponse) error { return o.onEvent() },
+					OnUnparsed: func(context.Context, *acquiring.UnparsedWebhook) error { return o.onUnparsed() },
 				}
 				if o.token != nil {
 					opts.DedupToken = o.token.(acquiring.TokenDeduper)
@@ -206,9 +223,12 @@ func receivers(t *testing.T) []receiver {
 		{
 			name: "business", fake: fakeOf[business.ClaimState],
 			mem: func(n int) any { return business.NewMemoryDeduper(n) },
-			request: func(t *testing.T, n int, forged bool) *http.Request {
-				body := fmt.Sprintf(`{"version":1,"payment":{"id":"p-%d","time":1789043696,"amount":1.00,`+
+			body: func(n int) string {
+				return fmt.Sprintf(`{"version":1,"payment":{"id":"p-%d","time":1789043696,"amount":1.00,`+
 					`"currencyCode":"UAH","reverse":false,"status":"DONE"}}`, n)
+			},
+			signature: "X-Bank-Signature",
+			deliver: func(t *testing.T, body string, forged bool) *http.Request {
 				s := company
 				if forged {
 					s = otherCompany
@@ -221,7 +241,7 @@ func receivers(t *testing.T) []receiver {
 					SigningSecrets: []string{"secret"}, OnError: o.onError,
 					Tokens:     func(context.Context) ([]string, error) { return []string{"token"}, nil },
 					OnEvent:    func(context.Context, *business.WebhookEvent) error { return o.onEvent() },
-					OnUnparsed: func(context.Context, *business.UnparsedWebhook) error { return errors.New("unparsed") },
+					OnUnparsed: func(context.Context, *business.UnparsedWebhook) error { return o.onUnparsed() },
 				}
 				if o.token != nil {
 					opts.DedupToken = o.token.(business.TokenDeduper)
@@ -236,8 +256,11 @@ func receivers(t *testing.T) []receiver {
 		{
 			name: "installment", fake: fakeOf[installment.ClaimState],
 			mem: func(n int) any { return installment.NewMemoryDeduper(n) },
-			request: func(_ *testing.T, n int, forged bool) *http.Request {
-				body := fmt.Sprintf(`{"order_id":"o-%d","state":"SUCCESS","order_sub_state":"ACTIVE"}`, n)
+			body: func(n int) string {
+				return fmt.Sprintf(`{"order_id":"o-%d","state":"SUCCESS","order_sub_state":"ACTIVE"}`, n)
+			},
+			signature: installment.HeaderSignature,
+			deliver: func(_ *testing.T, body string, forged bool) *http.Request {
 				c := store
 				if forged {
 					c = otherStore
@@ -265,16 +288,18 @@ func receivers(t *testing.T) []receiver {
 
 // run is a handler under test with what its functions saw.
 type run struct {
-	h      http.Handler
-	events int
-	result error
-	errs   []error
+	h        http.Handler
+	events   int
+	unparsed int
+	result   error
+	errs     []error
 }
 
 func start(t *testing.T, rc *receiver, o options) *run {
 	t.Helper()
 	r := &run{}
 	o.onEvent = func() error { r.events++; return r.result }
+	o.onUnparsed = func() error { r.unparsed++; return nil }
 	o.onError = func(err error) { r.errs = append(r.errs, err) }
 	h, err := rc.new(t, o)
 	require.NoError(t, err)
@@ -389,6 +414,53 @@ func TestHandlers_reportAKeyForgottenTooEarly(t *testing.T) {
 					assert.NotContains(t, text, value)
 				}
 			})
+		}
+	}
+}
+
+// The signature is checked before the body is parsed: a body that cannot be
+// read says nothing about itself to a sender who did not sign it.
+func TestHandlers_signatureIsCheckedBeforeTheBodyIsParsed(t *testing.T) {
+	for _, rc := range receivers(t) {
+		for _, body := range []string{`{`, `[]`, `{}`, `{"type":"StatementItem","data":{}}`} {
+			for forgery, forge := range map[string]func() *http.Request{
+				"missing": func() *http.Request {
+					r := rc.deliver(t, body, false)
+					r.Header.Del(rc.signature)
+
+					return r
+				},
+				"wrong": func() *http.Request {
+					r := rc.deliver(t, body, false)
+					r.Header.Set(rc.signature, "AAAA")
+
+					return r
+				},
+				"foreign": func() *http.Request { return rc.deliver(t, body, true) },
+				"valid over another body": func() *http.Request {
+					r := rc.deliver(t, body, false)
+					r.Header.Set(rc.signature, rc.deliver(t, body+" ", false).Header.Get(rc.signature))
+
+					return r
+				},
+			} {
+				t.Run(rc.name+"/"+body+"/"+forgery, func(t *testing.T) {
+					d, calls, _ := rc.fake()
+					// A new handler has no recently fetched key, so a wrong
+					// signature gets the final 401 and not a 503.
+					r := start(t, &rc, options{token: d})
+					assert.Equal(t, http.StatusUnauthorized, r.send(forge()))
+					assert.Zero(t, r.events)
+					assert.Zero(t, r.unparsed)
+					assert.Empty(t, calls(), "the deduper was asked")
+					assert.Len(t, r.errs, 1)
+				})
+			}
+
+			// Signed, the same body gets past the check.
+			d, _, _ := rc.fake()
+			assert.NotEqual(t, http.StatusUnauthorized,
+				start(t, &rc, options{token: d}).send(rc.deliver(t, body, false)), rc.name+" "+body)
 		}
 	}
 }
