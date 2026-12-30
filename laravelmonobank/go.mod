@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/OlexiyOdarchuk/go-monobank-sdk/v2 v2.3.0
-	go.laravel.com v0.4.0
+	go.laravel.com v0.5.0
 )
 
 require (
