@@ -96,7 +96,7 @@ func main() {
 	fmt.Printf("State → %s/%s — %s\n", state.State, state.OrderSubState, state.Message)
 
 	// 4. Якщо банк просить підтвердити — підтверджуємо (товар видано).
-	if state.State == installment.StateInProcess && state.OrderSubState == installment.SubWaitingForStoreConfirm {
+	if state.IsWaitingForStoreConfirm() {
 		confirmed, err := cli.ConfirmOrder(ctx, order.OrderID)
 		if err != nil {
 			log.Fatalf("ConfirmOrder: %v", err)

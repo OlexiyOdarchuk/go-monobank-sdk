@@ -11,6 +11,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
@@ -356,21 +357,7 @@ func isInsecureBaseURL(uri string) bool {
 // [WithRateLimiter] / [WithStatementPacing].
 func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
 	return func(c *Client) {
-		if attempts == 0 {
-			c.retry = defaultRetry
-			return
-		}
-		c.retry.maxAttempts = attempts
-		if baseDelay > 0 {
-			c.retry.baseDelay = baseDelay
-		} else if c.retry.baseDelay == 0 {
-			c.retry.baseDelay = defaultRetry.baseDelay
-		}
-		if maxDelay > 0 {
-			c.retry.maxDelay = maxDelay
-		} else if c.retry.maxDelay == 0 {
-			c.retry.maxDelay = defaultRetry.maxDelay
-		}
+		c.retry = c.retry.With(attempts, baseDelay, maxDelay)
 	}
 }
 
@@ -580,7 +567,7 @@ func New(opts ...Option) Client {
 		http:    &http.Client{CheckRedirect: noRedirect, Timeout: defaultTimeout},
 		auth:    publicAuth(),
 		baseURL: base,
-		retry:   defaultRetry,
+		retry:   retry.Default,
 	}
 	// First pass: discover allowInsecureBaseURL on a throwaway probe
 	// so the real apply can already see it when WithBaseURL fires.

@@ -3,6 +3,7 @@ package installment_test
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"testing"
@@ -75,9 +76,16 @@ func assertBelowMinimum(t *testing.T, field string, call func(*installment.Clien
 	assert.Empty(t, sent, "a refused request is not sent")
 }
 
+// assertSentUnchanged checks that the body sent is in, except for a group
+// with every field empty, which is left out.
 func assertSentUnchanged(t *testing.T, in any, call func(*installment.Client) error) {
 	t.Helper()
-	want, err := json.Marshal(in)
+	b, err := json.Marshal(in)
+	require.NoError(t, err)
+	fields := map[string]json.RawMessage{}
+	require.NoError(t, json.Unmarshal(b, &fields))
+	maps.DeleteFunc(fields, func(_ string, v json.RawMessage) bool { return string(v) == "{}" })
+	want, err := json.Marshal(fields)
 	require.NoError(t, err)
 	sent, err := send(t, call)
 	require.NoError(t, err)

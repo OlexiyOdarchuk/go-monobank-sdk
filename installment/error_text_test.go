@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -61,9 +60,9 @@ var refuseConn = roundTripFunc(func(*http.Request) (*http.Response, error) {
 
 func TestTransportErrorMasksBaseURL(t *testing.T) {
 	const host = "inst.example"
-	base := "https://" + baseUser + ":" + basePass + "@" + host + "/" + basePrefix
+	base := "https://" + host + "/" + basePrefix
 
-	c, err := installment.New(testStoreID, testSecret,
+	c, err := installment.New(testStoreID, testSecret, installment.WithRetry(1, 0, 0),
 		installment.WithBaseURL(base),
 		installment.WithHTTPClient(&http.Client{Transport: refuseConn}),
 	)
@@ -86,7 +85,7 @@ func TestTransportTimeoutMasksBaseURL(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-block }))
 	defer srv.Close()
 	defer close(block)
-	base := strings.Replace(srv.URL, "http://", "http://"+baseUser+":"+basePass+"@", 1) + "/" + basePrefix
+	base := srv.URL + "/" + basePrefix
 
 	c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(base))
 	require.NoError(t, err)
@@ -105,17 +104,9 @@ func TestTransportTimeoutMasksBaseURL(t *testing.T) {
 
 func TestUnparsableBaseURLErrorMasksURL(t *testing.T) {
 	base := "https://" + baseUser + ":" + basePass + "@inst example.com/" + basePrefix
-	c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(base))
-	require.NoError(t, err)
-
-	_, err = c.OrderState(context.Background(), "order-1")
+	_, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(base))
 	assertBaseURLMasked(t, err)
-	var ue *url.Error
-	assert.ErrorAs(t, err, &ue)
-
-	_, err = c.GuaranteeLetterPDF(context.Background(), &installment.OrderDataRequest{OrderID: "order-1"})
-	assertBaseURLMasked(t, err)
-	assert.ErrorAs(t, err, &ue)
+	assert.ErrorIs(t, err, installment.ErrInvalidBaseURL)
 }
 
 // markedPanicError is an error whose Error panics with a marked value.
@@ -125,9 +116,9 @@ func (markedPanicError) Error() string { panic("MARK-1") }
 
 // A custom transport may return an error whose Error panics, or a typed
 // nil *url.Error. Every level of the returned error prints without the
-// base URL's userinfo and without the panic value.
+// base URL's path and without the panic value.
 func TestTransportErrorThatPanicsPrintsEveryLevel(t *testing.T) {
-	base := "https://" + baseUser + ":" + basePass + "@inst.example"
+	base := "https://inst.example/" + basePrefix
 	for name, transportErr := range map[string]error{
 		"Error panics":        markedPanicError{},
 		"wrapped Error panic": fmt.Errorf("proxy %s: %w", base, markedPanicError{}),
@@ -135,12 +126,12 @@ func TestTransportErrorThatPanicsPrintsEveryLevel(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rt := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, transportErr })
-			c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(base),
+			c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(base), installment.WithRetry(1, 0, 0),
 				installment.WithHTTPClient(&http.Client{Transport: rt}))
 			require.NoError(t, err)
 			require.NotPanics(t, func() { _, err = c.OrderState(context.Background(), "order-1") })
 			require.Error(t, err)
-			assertEveryLevelPrints(t, err, "MARK", "PANIC", baseUser, basePass)
+			assertEveryLevelPrints(t, err, "MARK", "PANIC", basePrefix)
 		})
 	}
 }
