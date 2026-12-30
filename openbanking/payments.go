@@ -242,19 +242,14 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	repeated, err := c.sendCounted(req, http.StatusNoContent)
-	if !repeated || !isClientError(err) {
-		return err
-	}
-	st, stErr := c.PaymentStatus(ownRequestID(ctx), product, paymentID)
-	if stErr != nil {
-		return fmt.Errorf("%w: %w; status read: %w", ErrOutcomeUnknown, err, stErr)
-	}
-	if st.TransactionStatus == StatusCancelled {
-		return nil
-	}
+	return c.remove(req, func(ctx context.Context) (bool, error) {
+		st, err := c.PaymentStatus(ctx, product, paymentID)
+		if err != nil {
+			return false, err
+		}
 
-	return err
+		return st.TransactionStatus == StatusCancelled, nil
+	})
 }
 
 // StartPaymentAuthorisation opens the SCA process for a payment.

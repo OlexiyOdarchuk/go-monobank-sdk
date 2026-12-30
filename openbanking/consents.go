@@ -258,17 +258,12 @@ func (c *Client) RevokeConsent(ctx context.Context, consentID string) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	repeated, err := c.sendCounted(req, http.StatusNoContent)
-	if !repeated || !isClientError(err) {
-		return err
-	}
-	st, stErr := c.ConsentStatus(ownRequestID(ctx), consentID)
-	if stErr != nil {
-		return fmt.Errorf("%w: %w; status read: %w", ErrOutcomeUnknown, err, stErr)
-	}
-	if st.ConsentStatus == ConsentTerminatedByTPP {
-		return nil
-	}
+	return c.remove(req, func(ctx context.Context) (bool, error) {
+		st, err := c.ConsentStatus(ctx, consentID)
+		if err != nil {
+			return false, err
+		}
 
-	return err
+		return st.ConsentStatus == ConsentTerminatedByTPP, nil
+	})
 }

@@ -124,9 +124,9 @@ import (
 	"time"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 )
 
@@ -409,20 +409,29 @@ func badPathSegment(s string) bool { return pathid.InvalidSegment(s) }
 
 func badID(id string) bool { return pathid.Invalid(id) }
 
-// sendCounted sends req through c.do and reports whether it was sent
-// more than once. An attempt that could not connect was not sent.
-func (c *Client) sendCounted(req *http.Request, expected int) (repeated bool, err error) {
-	ctx, call := notsent.Track(req.Context())
-	err = c.do(req.WithContext(ctx), nil, expected)
+// remove sends req, a DELETE, and reads the state back with done when the
+// error leaves open whether an earlier attempt was carried out.
+func (c *Client) remove(req *http.Request, done func(ctx context.Context) (bool, error)) error {
+	outcome, err := repeated.Send(req, func(req *http.Request) error { return c.do(req, nil, http.StatusNoContent) })
+	if outcome == repeated.Plain {
+		return err
+	}
+	var ok bool
+	gone, readErr := repeated.Read(ownRequestID(req.Context()), func(ctx context.Context) (err error) {
+		ok, err = done(ctx)
 
-	return call.Sent() > 1, err
-}
-
-// isClientError reports whether err is a 4xx answer of the bank.
-func isClientError(err error) bool {
-	var apiErr *monobank.APIError
-
-	return errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500
+		return err
+	})
+	switch {
+	case readErr == nil && ok:
+		return nil
+	case readErr == nil:
+		return err
+	case outcome == repeated.Gone && gone:
+		return nil
+	default:
+		return fmt.Errorf("%w: %w; status read: %w", ErrOutcomeUnknown, err, readErr)
+	}
 }
 
 // MTLSConfig describes the QWAC the TPP presents to the bank.

@@ -11,8 +11,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
 )
 
 // ErrNilRequest is returned from endpoints when a nil body
@@ -325,24 +324,21 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 // giving up on it.
 var ErrOutcomeUnknown = errors.New("business: an earlier attempt may have applied the request")
 
-// sendCounted sends req through c.c.Do and reports whether it was sent
-// more than once. An attempt that could not connect was not sent.
-func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
-	ctx, call := notsent.Track(req.Context())
-	err = c.c.Do(req.WithContext(ctx), nil, expected...)
-
-	return call.Sent() > 1, err
-}
-
 // doDelete sends a DELETE of a single target, which is gone once any
 // attempt succeeds, so a 404 on a repeated attempt is success.
 func (c *Client) doDelete(req *http.Request, expected ...int) error {
-	repeated, err := c.sendCounted(req, expected...)
-	if repeated && errors.Is(err, monobank.ErrNotFound) {
+	switch outcome, err := c.sendDelete(req, expected...); outcome {
+	case repeated.Gone:
 		return nil
+	case repeated.Unknown:
+		return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
+	default:
+		return err
 	}
+}
 
-	return err
+func (c *Client) sendDelete(req *http.Request, expected ...int) (repeated.Outcome, error) {
+	return repeated.Send(req, func(req *http.Request) error { return c.c.Do(req, nil, expected...) })
 }
 
 // DeleteContactsBatch removes a batch of contacts by their UUIDs.
@@ -381,8 +377,8 @@ func (c *Client) DeleteContactsBatch(ctx context.Context, ids []string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	repeated, err := c.sendCounted(req, http.StatusOK)
-	if repeated && errors.Is(err, monobank.ErrNotFound) {
+	outcome, err := c.sendDelete(req, http.StatusOK)
+	if outcome != repeated.Plain {
 		return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
 	}
 

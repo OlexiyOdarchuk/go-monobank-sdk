@@ -582,6 +582,8 @@ type progress struct {
 	// header gets the headers of an answer with an expected status, if the
 	// call asked for them.
 	header *http.Header
+	// undo takes back what an attempt wrote to the caller's writer.
+	undo func()
 }
 
 func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
@@ -815,6 +817,10 @@ type rules struct {
 func (c *Client) attempt(
 	p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int, r rules,
 ) error {
+	if p.undo != nil {
+		p.undo()
+		p.undo = nil
+	}
 	// Reset the body before each attempt — http.Transport fully
 	// consumes Body during the previous Do.
 	if req.GetBody != nil {
@@ -876,11 +882,11 @@ func (c *Client) attempt(
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
 	unconnected := rawErr != nil && conn.Failed() && c.connections != nil && c.connections()
-	if unconnected {
-		notsent.Unconnected(p.ctx)
-	} else if !readOnly(req.Method) && !readpost.Is(req) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
+	write := !readOnly(req.Method) && !readpost.Is(req)
+	if write && !unconnected && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
 		notsent.Unsettled(p.ctx)
 	}
+	notsent.Attempted(p.ctx, write && !unconnected && (rawErr != nil || mayBeDone(resp.StatusCode)))
 	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)
 	err := redactError(rawErr, req.URL)
@@ -921,7 +927,10 @@ func (c *Client) attempt(
 		// The status is what matters here, so a longer body is cut, not
 		// turned into a different error: errors.Is against the sentinels
 		// and retries of 5xx and 429 keep working behind a proxy page.
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
+		body, cut := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
+		if cut != nil {
+			notsent.CutErrorBody(p.ctx)
+		}
 		parsed := parseErrorBody(body)
 		retryAfter := retry.ParseHint(resp.Header)
 		apiErr := &APIError{
@@ -954,12 +963,28 @@ func (c *Client) attempt(
 		*p.header = resp.Header.Clone()
 	}
 
-	if err := c.readBody(req, resp, v); err != nil {
+	if failed := c.readBody(p, req, resp, v, write); failed != nil {
 		// The answer had an expected status, so the text says which it was.
-		return fmt.Errorf("%s of %s %s (HTTP %d): %w", err.doing, req.Method, templateURL(req.URL), resp.StatusCode, err.cause)
+		err := fmt.Errorf("%s of %s %s (HTTP %d): %w",
+			failed.doing, req.Method, templateURL(req.URL), resp.StatusCode, failed.cause)
+		// A caller that gave a writer sees what came and says it in its own words.
+		if _, own := v.(io.Writer); write && !own {
+			err = fmt.Errorf("%w; the operation may have been done", err)
+		}
+		if failed.cut && r.repeat && p.ctx.Err() == nil {
+			return &retry.Transient{RetryAfter: retry.NoHint, Cause: err}
+		}
+
+		return err
 	}
 
 	return nil
+}
+
+// mayBeDone reports whether a write that got an answer with status may have
+// been carried out. Unlike [notsent.Refusal] it takes a 429 for a refusal.
+func mayBeDone(status int) bool {
+	return status < 400 || status == http.StatusRequestTimeout || status >= 500
 }
 
 // blank reports whether what a decoder has read and not used is only space.
@@ -974,12 +999,15 @@ func blank(rest io.Reader) bool {
 type answerError struct {
 	doing string
 	cause error
+	// cut says that the body broke off and that the next attempt can start
+	// anew. A body over the limit is not cut: the next one would be as long.
+	cut bool
 }
 
 // readBody reads the body of a response with an expected status into v
 // (see [Client.Do] for the modes). Its errors go through [redactError],
-// as transport errors do.
-func (c *Client) readBody(req *http.Request, resp *http.Response, v any) *answerError {
+// as transport errors do. write says that the request changes something.
+func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v any, write bool) *answerError {
 	limit := c.maxResponseSize()
 	body := &limitedReader{r: resp.Body, left: limit, limit: limit}
 	// Draining lets net/http reuse the connection. It goes through the
@@ -994,18 +1022,35 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) *answer
 
 	switch out := v.(type) {
 	case nil:
-		drain()
+		if !write {
+			drain()
+			return nil
+		}
+		// The bank says "done" with the whole answer: the part that did not
+		// come could have held an error.
+		if b, err := io.ReadAll(body); err != nil && !json.Valid(b) {
+			return &answerError{"read response body", redactError(err, req.URL), body.cut()}
+		}
 		return nil
 	case *[]byte:
 		b, err := io.ReadAll(body)
-		if err != nil {
-			return &answerError{"read response body", redactError(err, req.URL)}
+		if err != nil && !(write && json.Valid(b)) {
+			return &answerError{"read response body", redactError(err, req.URL), body.cut()}
 		}
 		*out = b
 		return nil
 	case io.Writer:
-		if _, err := io.Copy(out, body); err != nil {
-			return &answerError{"copy response body", redactError(err, req.URL)}
+		// The next attempt must not add to what this one wrote.
+		back, _ := v.(interface {
+			Len() int
+			Truncate(n int)
+		})
+		if back != nil {
+			had := back.Len()
+			p.undo = func() { back.Truncate(had) }
+		}
+		if n, err := io.Copy(out, body); err != nil {
+			return &answerError{"copy response body", redactError(err, req.URL), body.cut() && (n == 0 || back != nil)}
 		}
 		return nil
 	default:
@@ -1017,25 +1062,25 @@ func (c *Client) readBody(req *http.Request, resp *http.Response, v any) *answer
 		dec := json.NewDecoder(body)
 		if err := dec.Decode(&value); err != nil {
 			if errors.Is(err, io.EOF) {
-				return &answerError{doing, ErrEmptyResponse}
+				return &answerError{doing, ErrEmptyResponse, false}
 			}
 
-			return &answerError{doing, redactError(err, req.URL)}
+			return &answerError{doing, redactError(err, req.URL), body.cut()}
 		}
 		if string(value) == "null" {
 			if _, raw := v.(*json.RawMessage); !raw {
-				return &answerError{doing, errNullAnswer}
+				return &answerError{doing, errNullAnswer, false}
 			}
 		}
 		// The value is whole here. What ends the body after it, a broken
 		// connection included, does not take it back.
 		var more json.RawMessage
 		if err := dec.Decode(&more); err == nil || !blank(dec.Buffered()) {
-			return &answerError{doing, errDataAfterJSON}
+			return &answerError{doing, errDataAfterJSON, false}
 		}
 		drain()
 		if err := jsonfield.Unmarshal(value, v); err != nil {
-			return &answerError{doing, err}
+			return &answerError{doing, err, false}
 		}
 
 		return nil
@@ -1072,9 +1117,24 @@ type limitedReader struct {
 	r     io.Reader
 	left  int64
 	limit int64
+	err   error // that ended the body, io.EOF included
+}
+
+// cut reports whether the body broke off.
+func (l *limitedReader) cut() bool {
+	return l.err != nil && l.err != io.EOF && !errors.Is(l.err, ErrResponseTooLarge) //nolint:errorlint // io.EOF is never wrapped here
 }
 
 func (l *limitedReader) Read(p []byte) (int, error) {
+	n, err := l.read(p)
+	if err != nil {
+		l.err = err
+	}
+
+	return n, err
+}
+
+func (l *limitedReader) read(p []byte) (int, error) {
 	if l.left <= 0 {
 		var probe [1]byte
 		n, err := l.r.Read(probe[:])
