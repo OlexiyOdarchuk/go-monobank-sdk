@@ -197,13 +197,7 @@ func (r *Relay) nextEvent(ctx context.Context, key string, q pullQuery) (_ pulle
 	}
 	defer turn.end()
 	for last := false; ; {
-		// The scope is read before the mailbox is locked: api.mu comes
-		// first.
-		scope, ok := r.api.liveScope(key)
-		if !ok {
-			return pulled{}, lost, errForbidden
-		}
-		got, skipped := turn.step(q.after, time.Now(), func(f *forward) bool { return scope.matches(&f.event) })
+		got, skipped := r.api.pullStep(turn, q.after)
 		lost = append(lost, skipped...)
 		switch got.kind {
 		case pullEvent:
@@ -257,23 +251,32 @@ func (r *Relay) beginPull(key string) (*pullTurn, []mailLoss, *apiError) {
 	return turn, lost, nil
 }
 
-// liveScope is the scope of the key as it is now; ok is false once the key
-// was revoked or has expired.
-func (a *api) liveScope(key string) (scope Filter, ok bool) {
+// pullStep checks access and reads the mailbox under the same lock, so a
+// revocation cannot begin in between. While the revocation of the key is
+// being saved a pull that has looked before finds nothing: it waits on, and
+// gets the events if the save fails. One that has not is refused.
+func (a *api) pullStep(turn *pullTurn, after cursor) (pulled, []mailLoss) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	k := a.keys[key]
-	if k == nil || k.expired(time.Now()) {
-		return Filter{}, false
+	if a.stopping() {
+		return pulled{kind: pullStopped}, nil
+	}
+	now := time.Now()
+	k := a.queueKey(turn.key)
+	if k == nil || k.expired(now) {
+		return pulled{kind: pullGone}, nil
+	}
+	if a.keys[turn.key] == nil {
+		return turn.withhold(now), nil
 	}
 
-	return k.meta.scope, true
+	return turn.step(after, now, func(f *forward) bool { return k.meta.scope.matches(&f.event) })
 }
 
 // pullKeys returns the keys whose mailbox gets e. a.mu is held.
 func (a *api) pullKeys(e *event, now time.Time) []string {
 	return slices.DeleteFunc(a.mail.keys(), func(id string) bool {
-		k := a.keys[id]
+		k := a.queueKey(id)
 
 		return k == nil || k.expired(now) || !k.meta.scope.matches(e)
 	})
