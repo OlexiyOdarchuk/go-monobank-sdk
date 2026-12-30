@@ -573,8 +573,10 @@ handler stops calling it until one returns. Both handlers share this logic throu
 `internal/keycache`.
 
 `corporate` has a third handler, `BankRequestHandler`, for corporate webhook events. It uses
-the same key cache and the same 503 rule below, but it does not parse or deduplicate: it
-passes the verified raw body to the caller. With `Accounts` set it reads only
+the same key cache and the same 503 rule below, but it does not parse: it passes the
+verified raw body to the caller. It deduplicates like `webhook`, with the types of that
+package, so one store can serve both; the key is `statementItem.id`, which the spec names
+for filtering repeats out, or the body's SHA-256. With `Accounts` set it reads only
 `data.account` of a body with `"type": "StatementItem"`, the event the spec describes;
 such an event without an account, other bodies and event types added later pass unfiltered,
 as only the raw body is passed on and the caller can judge it. The handler is not meant for a
@@ -692,11 +694,8 @@ values but not its cancellation, bounded by `EventTimeout` (30 s by default, und
 after which monobank delivers a personal event again). monobank hangs up after 5 s; without
 this a database write in the function would stop halfway and the event would not be
 recorded. The corporate webhook retries right away, so its first retry can arrive while the
-first `OnRequest` still runs. The corporate handler has no deduper, but it serializes
-`StatementItem` events by `statementItem.id` within the process (`internal/keylock`), as
-below; other bodies are not serialized. Across replicas the two can still overlap, so
-`OnRequest` has to take its dedup key atomically before acting. In
-`webhook` and `acquiring` the same context covers the deduper's check, so once a delivery
+first `OnRequest` still runs; the retry waits for it and finds the event recorded. In
+`webhook`, `acquiring` and `corporate` the same context covers the deduper's check, so once a delivery
 holds its key, a hang-up cannot leave it claimed but neither completed nor released;
 `Complete` and `Release` get their own 2 s on a detached context. Waiting for a concurrent
 duplicate still runs on the request's context. The handler answers only after the function
@@ -706,7 +705,7 @@ The dedup key of a personal webhook is the transaction id. An acquiring webhook 
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a
 delivery by the invoice id and the SHA-256 of the verified body.
 
-`webhook`, `acquiring` and `installment` deduplicate by default: when none of `Dedup`,
+`webhook`, `acquiring`, `corporate` and `installment` deduplicate by default: when none of `Dedup`,
 `DedupContext` and `DedupClaim` is set, the constructor gives the handler its own
 `MemoryDeduper`, because every receiver has to expect a repeat. It is per handler and per
 process, so several replicas or a restart need a store of the caller's. `NoDedup` turns

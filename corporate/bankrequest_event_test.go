@@ -166,7 +166,7 @@ type serialRun struct {
 	errs      []error
 }
 
-func newSerialRun(t *testing.T) *serialRun {
+func newSerialRun(t *testing.T, noDedup bool) *serialRun {
 	t.Helper()
 	s := &serialRun{
 		b:       newBankSigner(t, testBankKeyID),
@@ -175,7 +175,8 @@ func newSerialRun(t *testing.T) *serialRun {
 		waiting: make(chan struct{}, 8),
 	}
 	h, err := NewBankRequestHandler(BankRequestOptions{
-		Keys: &fakeKeys{keys: []*bank.ServerKey{s.b.key}},
+		Keys:    &fakeKeys{keys: []*bank.ServerKey{s.b.key}},
+		NoDedup: noDedup,
 		OnRequest: func(_ context.Context, body []byte) error {
 			s.mu.Lock()
 			s.running++
@@ -238,9 +239,10 @@ const (
 )
 
 // A retry of an event that arrives while OnRequest runs for the first
-// delivery waits for it, then runs OnRequest itself.
+// delivery waits for it, then runs OnRequest itself, with deduplication
+// off.
 func TestBankRequestHandler_serializesSameEvent(t *testing.T) {
-	s := newSerialRun(t)
+	s := newSerialRun(t, true)
 	first := s.post(context.Background(), eventOp1)
 	assert.Equal(t, eventOp1, recv(t, s.entered, "the first OnRequest"))
 
@@ -262,6 +264,20 @@ func TestBankRequestHandler_serializesSameEvent(t *testing.T) {
 	assert.Equal(t, 0, s.h.inflight.Len(), "no per-id state left behind")
 }
 
+// With a deduper the waiting retry finds the first delivery recorded.
+func TestBankRequestHandler_waitingRetryIsRecognised(t *testing.T) {
+	s := newSerialRun(t, false)
+	first := s.post(context.Background(), eventOp1)
+	recv(t, s.entered, "the first OnRequest")
+	retry := s.post(context.Background(), eventOp1Retry)
+	recv(t, s.waiting, "the retry to wait")
+	s.release <- struct{}{}
+	assert.Equal(t, http.StatusOK, recv(t, first, "the first answer"))
+	assert.Equal(t, http.StatusOK, recv(t, retry, "the retry's answer"))
+	assert.Empty(t, s.entered, "the retry did not run OnRequest")
+	assert.Equal(t, 0, s.h.inflight.Len())
+}
+
 // Only deliveries of one event wait for each other: another id, a
 // monoKEP callback and an event without an id run alongside.
 func TestBankRequestHandler_otherBodiesDoNotWait(t *testing.T) {
@@ -273,7 +289,7 @@ func TestBankRequestHandler_otherBodiesDoNotWait(t *testing.T) {
 		"unknown type":  `{"type":"SomethingNew","data":{"statementItem":{"id":"op-1"}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newSerialRun(t)
+			s := newSerialRun(t, true)
 			first := s.post(context.Background(), eventOp1)
 			recv(t, s.entered, "the first OnRequest")
 
@@ -292,7 +308,7 @@ func TestBankRequestHandler_otherBodiesDoNotWait(t *testing.T) {
 // A retry whose request ends while it waits is answered 503 without
 // OnRequest, so the bank delivers it again.
 func TestBankRequestHandler_waitingRetryGivesUp(t *testing.T) {
-	s := newSerialRun(t)
+	s := newSerialRun(t, true)
 	first := s.post(context.Background(), eventOp1)
 	recv(t, s.entered, "the first OnRequest")
 

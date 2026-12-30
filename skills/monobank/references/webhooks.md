@@ -99,7 +99,7 @@ accounts. The personal bank request can time out after five seconds and return a
 60 and 600 seconds. If the third attempt fails too, monobank switches the personal
 webhook off. Bank support (2026-12-30) confirmed that it then has to be registered again,
 with `personal.Client.SetWebHook`, to receive later transactions.
-Persist work promptly. The personal, acquiring, business and installment handlers skip
+Persist work promptly. The personal, corporate, acquiring, business and installment handlers skip
 repeated deliveries by default, with a memory deduper that only covers one process until
 eviction or restart. For multiple replicas, use a shared atomic claim and make the business
 transition idempotent. Distinct invoice updates can share an ID.

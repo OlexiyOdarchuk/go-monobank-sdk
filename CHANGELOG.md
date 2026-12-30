@@ -20,6 +20,11 @@
   `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`; `installment.ErrInvalidBaseURL` і
   `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
 
+- **Увага: `corporate.BankRequestHandler` дедуплікує за замовчуванням (#604).** Повтор
+  отримує 200 без `OnRequest`. Ключ — `statementItem.id`, як радить специфікація, а без нього
+  хеш тіла. Нові поля `BankRequestOptions`: `Dedup`, `DedupContext`, `DedupClaim` (типи з
+  пакета `webhook`) і `NoDedup`, що вимикає дедуплікацію; більше ніж одне з них — помилка
+  `corporate.ErrDedupConflict`. Без власного сховища ключі живуть у пам'яті процесу.
 - `corporate.SignatureCallbackHandler` (`NewSignatureCallbackHandler`,
   `SignatureCallbackOptions`) приймає сповіщення monoКЕП, які банк надсилає на `callbackUrl`,
   на окремому маршруті й передає в `OnRequestID` лише неперевірений `requestId` (#321).
