@@ -168,6 +168,18 @@ func parseModifiedDate(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%w: %q", ErrWebhookNoTimestamp, s)
 }
 
+// bodyModifiedDate reads just modifiedDate, without a full ParseWebhook.
+func bodyModifiedDate(body []byte) (time.Time, error) {
+	var probe struct {
+		ModifiedDate string `json:"modifiedDate"`
+	}
+	if err := json.Unmarshal(body, &probe); err != nil {
+		return time.Time{}, fmt.Errorf("%w: %v", ErrWebhookNoTimestamp, err)
+	}
+
+	return parseModifiedDate(probe.ModifiedDate)
+}
+
 // VerifyWebhookFresh is VerifyWebhook plus a check that the payload's
 // modifiedDate is no more than maxAge in the past.
 //
@@ -192,15 +204,7 @@ func VerifyWebhookFresh(pub *ecdsa.PublicKey, body []byte, xSign string, maxAge 
 	if err := VerifyWebhook(pub, body, xSign); err != nil {
 		return err
 	}
-	// Parse just modifiedDate without forcing a full ParseWebhook so
-	// callers cannot accidentally rely on partially-trusted data.
-	var probe struct {
-		ModifiedDate string `json:"modifiedDate"`
-	}
-	if err := json.Unmarshal(body, &probe); err != nil {
-		return fmt.Errorf("%w: %v", ErrWebhookNoTimestamp, err)
-	}
-	t, err := parseModifiedDate(probe.ModifiedDate)
+	t, err := bodyModifiedDate(body)
 	if err != nil {
 		return err
 	}

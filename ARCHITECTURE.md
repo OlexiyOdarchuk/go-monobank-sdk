@@ -1020,8 +1020,9 @@ again:
 - acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
   retries" on another and give no timing, so nothing in the SDK depends on the number.
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a
-  delivery that arrives late fails it on every attempt; its godoc recommends leaving it
-  off.
+  delivery that arrives late fails it on every attempt. A stale event is therefore answered
+  200 and reported, not refused; one without a date that can be read is handled, and
+  reported too. The godoc recommends leaving `MaxAge` off.
 
 ## Background work
 

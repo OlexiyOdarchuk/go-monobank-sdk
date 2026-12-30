@@ -1322,6 +1322,10 @@
   кодів невдачі (`noFopCard`, `notDirector`, `internal`; для схваленого й
   відхиленого запиту це вільний коментар оператора). `ProviderInfo.CanRename` —
   `*bool`, `nil` означає, що банк прапорця не надіслав.
+- **Увага: `acquiring.WebhookHandlerOptions.MaxAge` відповідає 200, а не 401 (#604).** Стан,
+  старший за `MaxAge`, не доходить до `OnEvent` і дедуплікатора, а `OnError` отримує
+  `ErrWebhookStale`: повтор приніс би той самий стан. Стан без `modifiedDate` тепер
+  обробляється, а `OnError` отримує `ErrWebhookNoTimestamp`. `VerifyWebhookFresh` не змінено.
 - **`webhook.Handler` відповідає 200 на порожній POST ще до перевірки підпису (#204).**
   Так банк перевіряє адресу корпоративного вебхука (специфікація: «тестовий POST без
   тіла», 5 с), як уже робить `corporate.BankRequestHandler`; раніше обробник давав 401

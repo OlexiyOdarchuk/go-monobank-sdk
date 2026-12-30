@@ -1515,8 +1515,9 @@ case acquiring.HealthActive:       // ok
   fetched again: 5 s after any key fetch (including right after `Warm`)
   or while the key provider fails. Mono delivers it again.
 - `MaxAge` is off by default and best left off: it measures
-  `modifiedDate`, so a delivery that arrives late is rejected on every
-  retry.
+  `modifiedDate`, so a delivery that arrives late gets 200 without `OnEvent`,
+  and `OnError` gets `ErrWebhookStale`. A state without a `modifiedDate` is
+  handled, and `OnError` gets `ErrWebhookNoTimestamp`.
 - `NewWebhookHandler` does no network I/O; `WebhookHandler.Warm(ctx)`
   loads the key now and returns an error if it cannot be fetched. Call it
   at startup so the key fetch is not part of the first delivery.
