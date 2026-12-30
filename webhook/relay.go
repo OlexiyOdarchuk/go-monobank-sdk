@@ -32,14 +32,14 @@ var (
 // relay.New in the webhook/relay package returns one; see that package
 // for what it does. The interface is sealed: only this module implements
 // it. To pass events on in your own way, do it in OnEvent (and
-// OnUnknownType, OnOtherAccount).
+// OnUnknownType, OnPayment, OnUnparsed, OnOtherAccount).
 //
 // The handler's [Options.Accounts] does not limit what is relayed: the
 // relay applies its own account rule.
 //
 // The handler calls Stopping at the start of every POST and answers 503
 // while it returns true. For each verified, new event it calls Forward
-// once, before OnEvent, OnUnknownType, OnOtherAccount or OnUnparsed;
+// once, before OnEvent or any other function of the caller;
 // unless [Options.NoDedup] is set, after the event's id is claimed, so
 // a delivery already processed is not passed on. A nil error lets the
 // handler go on. An error wrapping [ErrShuttingDown] is answered 503,

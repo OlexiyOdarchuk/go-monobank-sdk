@@ -213,6 +213,12 @@ func parseFilter(data []byte) (Filter, error) {
 	if err != nil {
 		return Filter{}, fmt.Errorf("%w: the filter is not valid JSON", errBadFilter)
 	}
+
+	return filterFrom(tree)
+}
+
+// filterFrom reads a filter from the tree readJSON made of it.
+func filterFrom(tree any) (Filter, error) {
 	// Checked over the whole tree before any field is read, so a repeat
 	// is reported as one whatever else is wrong, as in monobank-rs.
 	if hasRepeatedKey(tree) {

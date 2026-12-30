@@ -50,6 +50,7 @@
    make bench                             # нічого не сповільнилося
    make fuzz-all FUZZTIME=10s             # fuzz-прогін усіх цілей
    govulncheck ./... && (cd otelmonobank && govulncheck ./...)   # CVE-сканер
+   python3 scripts/check-undocumented.py --upstream   # чи не змінилися спільні списки звітів
    python3 scripts/check-spec-drift.py    # чи не змінилися доки monobank
    ```
 

@@ -83,12 +83,7 @@ func New(token string, opts ...monobank.Option) *Client {
 		monobank.WithBaseURL(BaseURL),
 		monobank.WithAuth(heldToken{token: &token}),
 	}
-	cl := &Client{c: monobank.New(append(base, opts...)...)}
-	// Chained after the options, so a hook from WithRequestHook still
-	// runs, first. See countAttempt.
-	cl.c.ChainRequestHook(countAttempt)
-
-	return cl
+	return &Client{c: monobank.New(append(base, opts...)...)}
 }
 
 // Close releases the client's background resources (see

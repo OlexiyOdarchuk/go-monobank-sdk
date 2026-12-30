@@ -36,6 +36,7 @@ func assertNoMarks(t *testing.T, s string) {
 
 func TestRouteTemplate(t *testing.T) {
 	cases := map[string]string{
+		"/tenant42/v2/personal/statement/abc/1/2":            "/{id}/v2" + wantRoute, // a base path
 		"/personal/statement/abc/1/2":                        wantRoute,
 		"/personal/statement/abc/1":                          "/personal/statement/{account}/{from}",
 		"/ext/v1/accounts/UA213223130000026007233566001":     "/ext/v1/accounts/{iban}",

@@ -380,6 +380,10 @@ type Client struct {
 	// [New] rather than mutating in place.
 	optErr error
 
+	// connections reports whether what c.http reports of its connections can
+	// be relied on, see [notsent.Reports]. nil means no.
+	connections func() bool
+
 	logger *slog.Logger
 	onReq  func(*http.Request)
 	onResp func(*http.Response, error)
@@ -514,8 +518,9 @@ func (c Client) StatementPacing() time.Duration {
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
 // turns retries off, and says what is retried after a failure of the
 // network): GET, HEAD, PUT, DELETE and OPTIONS requests,
-// the read-only POST of the salary registry recipient search and of
-// personal.Client.PaymentStatus, and other POST and
+// the read-only POST of the salary registry recipient search, of
+// personal.Client.PaymentStatus and of
+// corporate.Client.RegistrationStatus, and other POST and
 // PATCH as [WithUnsafeRetries] describes. An SDK method whose endpoint
 // is not safe to repeat sends its request once and says so in its
 // godoc. Context cancellation exits immediately.
@@ -665,12 +670,19 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// What a sub-package put into the context is for this call alone. A hook
 	// can reuse the request context for a different endpoint, so none of it
 	// stays there. Explicit caller keys still follow it.
+	//
+	// The rules of the repeats are asked now too: a key that a hook sets may be
+	// a new one for each attempt, which protects from nothing.
+	r := rules{marked: noretry.Is(req.Context()), retry: c.shouldRetry(req)}
+	r.repeat = r.retry && repeatable(req)
 	routeKey := limitkey.From(req.Context())
 	p.errorMessage = errmessage.From(req.Context())
 	p.header = answerheader.From(req.Context())
-	if routeKey != "" || p.errorMessage != nil || p.header != nil || basecheck.From(req.Context()) != nil {
+	if routeKey != "" || p.errorMessage != nil || p.header != nil || r.marked ||
+		basecheck.From(req.Context()) != nil || notsent.Tracked(req.Context()) {
 		ctx := errmessage.With(limitkey.With(req.Context(), ""), nil)
 		ctx = basecheck.With(answerheader.Capture(ctx, nil), nil)
+		ctx = noretry.Without(notsent.Untrack(ctx))
 		own := req.WithContext(ctx)
 		if readpost.Is(req) {
 			readpost.Mark(own) // the mark is for one *http.Request
@@ -682,11 +694,6 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// a token. Without that, a burst of retries after a 502/429 would
 	// blow past the limiter the moment the upstream comes back —
 	// exactly the situation a client-side throttle should smooth out.
-	//
-	// The rules are asked now: a key that a request hook sets may be a new
-	// one for each attempt, which protects from nothing.
-	mayRetry := c.shouldRetry(req)
-	mayRepeat := mayRetry && repeatable(req)
 	attemptFn := func() error {
 		if c.limiter != nil {
 			ctx := req.Context()
@@ -700,7 +707,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 			}
 		}
 
-		return c.attempt(p, req, route, v, expectedStatusCodes, mayRetry, mayRepeat)
+		return c.attempt(p, req, route, v, expectedStatusCodes, r)
 	}
 
 	return c.retry.Run(req.Context(), attemptFn)
@@ -789,13 +796,20 @@ func checkHeaderFields(kind string, headers http.Header) error {
 	return nil
 }
 
+// rules are what a call allows, asked before its first attempt.
+type rules struct {
+	marked bool // by [noretry.With]: sent once
+	retry  bool // after a transient status
+	repeat bool // after a failure of the network too
+}
+
 // attempt sends req once. route is the request URL without the base
 // URL's path prefix. A failure worth another attempt is a
-// [*retry.Transient]: a transient status if mayRetry, a failure of the
-// network if mayRepeat, and a failure to connect whatever the request, one
-// that is sent once included, since nothing of it was sent.
+// [*retry.Transient]: a transient status if r.retry, a failure of the
+// network if r.repeat, and a failure to connect whatever the request, one
+// that is sent once included, if the transport can be relied on to report it.
 func (c *Client) attempt(
-	p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int, mayRetry, mayRepeat bool,
+	p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int, r rules,
 ) error {
 	// Reset the body before each attempt — http.Transport fully
 	// consumes Body during the previous Do.
@@ -833,9 +847,9 @@ func (c *Client) attempt(
 	// net/http's transport has retries of its own below this client's.
 	// Checked here, after the hooks, because they may set the key.
 	send := req
-	marked, keyless := noretry.Is(req.Context()), keylessPost(req)
+	keyless := keylessPost(req)
 	switch hasBody := req.Body != nil && req.Body != http.NoBody; {
-	case !marked && (c.unsafeRetries || readpost.Is(req) || !keyless):
+	case !r.marked && (c.unsafeRetries || readpost.Is(req) || !keyless):
 		// The transport may repeat it.
 	case hasBody || !keyless:
 		// A copy, so that a next attempt can reopen the body.
@@ -855,7 +869,7 @@ func (c *Client) attempt(
 	resp, rawErr := c.http.Do(send)
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
-	unconnected := rawErr != nil && conn.Failed()
+	unconnected := rawErr != nil && conn.Failed() && c.connections != nil && c.connections()
 	if unconnected {
 		notsent.Unconnected(p.ctx)
 	} else if !readOnly(req.Method) && !readpost.Is(req) && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
@@ -889,7 +903,7 @@ func (c *Client) attempt(
 	}
 
 	if err != nil {
-		if (mayRepeat || unconnected) && p.ctx.Err() == nil {
+		if (r.repeat || unconnected) && p.ctx.Err() == nil {
 			return &retry.Transient{RetryAfter: retry.NoHint, Cause: err}
 		}
 
@@ -924,7 +938,7 @@ func (c *Client) attempt(
 		if retryAfter > 0 {
 			apiErr.RetryAfter = retryAfter
 		}
-		if mayRetry && isTransientStatus(resp.StatusCode) {
+		if r.retry && isTransientStatus(resp.StatusCode) {
 			return &retry.Transient{RetryAfter: retryAfter, Cause: apiErr}
 		}
 		return apiErr

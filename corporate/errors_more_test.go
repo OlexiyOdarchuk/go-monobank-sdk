@@ -50,7 +50,7 @@ func TestCorporate_errorPaths(t *testing.T) {
 		assertCorpAPIError(t, err)
 	})
 	t.Run("SignatureCreate", func(t *testing.T) {
-		_, err := newErrorClient(t).SignatureCreate(ctx, &SignatureCreateRequest{Documents: []Document{{}}})
+		_, err := newErrorClient(t).SignatureCreate(ctx, &SignatureCreateRequest{Documents: []Document{goodDocument()}})
 		assertCorpAPIError(t, err)
 	})
 	t.Run("SignatureStatus", func(t *testing.T) {

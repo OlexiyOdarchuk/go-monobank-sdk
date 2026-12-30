@@ -44,7 +44,8 @@ func TestRateLimit(t *testing.T) {
 
 Safe requests are retried by default on 429 and 5xx: 3 attempts in total, 500 ms base
 delay. After a network failure only reads and requests with an Idempotency-Key are
-retried; a request that could not connect was not sent, so any request is. The
+retried; a request that could not connect was not sent, so any request is, a write
+only with the standard transport (an `*http.Transport` that nothing wraps). The
 installment client repeats only the calls that read, with the same
 numbers (`installment.WithRetry` changes them); calls that
 create or change something are sent once. The jar client retries `ByLongID` and

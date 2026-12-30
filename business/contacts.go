@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"sync/atomic"
 	"unicode/utf8"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -326,31 +325,13 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 // giving up on it.
 var ErrOutcomeUnknown = errors.New("business: an earlier attempt may have applied the request")
 
-// attemptsKey keys the per-call attempt counter in a request's
-// context.
-type attemptsKey struct{}
-
-// countAttempt is the request hook [New] chains after the caller's
-// own. Client.Do calls the hook once per attempt, right before the
-// request is sent, so it counts sends; a caller's hook or doer that
-// reads the body does not. Every way the count can go wrong leaves it
-// too low (a hook-less Client, a context replaced by one not derived
-// from it, a resend inside the transport), and a low count only keeps
-// a 404 an error.
-func countAttempt(r *http.Request) {
-	if n, ok := r.Context().Value(attemptsKey{}).(*atomic.Int32); ok {
-		n.Add(1)
-	}
-}
-
 // sendCounted sends req through c.c.Do and reports whether it was sent
 // more than once. An attempt that could not connect was not sent.
 func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
-	var attempts atomic.Int32
-	ctx, call := notsent.Track(context.WithValue(req.Context(), attemptsKey{}, &attempts))
+	ctx, call := notsent.Track(req.Context())
 	err = c.c.Do(req.WithContext(ctx), nil, expected...)
 
-	return int(attempts.Load())-call.Unconnected() > 1, err
+	return call.Sent() > 1, err
 }
 
 // doDelete sends a DELETE of a single target, which is gone once any
