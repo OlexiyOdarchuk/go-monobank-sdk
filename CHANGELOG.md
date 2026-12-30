@@ -9,6 +9,11 @@
 
 ### Added
 
+- Методи `LogValue` і `Format` для `monobank.Client`, `jar.Client`,
+  `personal.Client`, `corporate.Client`, `business.Client`, `acquiring.Client`,
+  `openbanking.Client` і `bank.Client` показують тип і замасковані базові
+  адреси, `acquiring` також режим. Токени, ключі та User-Agent приховано (#523).
+
 - **Списки з персональними даними маскують себе у `fmt` самі (#505).** Метод `Format` отримали:
   `bank.Accounts`, `bank.Jars`, `bank.ManagedClients`, `bank.Transactions`, `business.Accounts`,
   `business.Contacts`, `business.SalaryRecipients`, `business.StatementItems`,
@@ -45,6 +50,11 @@
   `jar.WithUserAgentPrefix`, `jar.ErrInvalidUserAgent`, `installment.WithUserAgentPrefix`,
   `installment.ErrInvalidUserAgent`. Докладніше — у розділі Changed.
 
+- `corporate.Client.Grants` повертає сторінку чинних доступів компанії з курсором.
+  На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
+  рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
+  Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
+
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
   `CancelItem`, `Basket`, `CreateInvoiceRequest`, `CreateInvoiceResponse`, `PaymentInfo`,
@@ -72,6 +82,10 @@
   `OnError`. Другий одночасний запит того самого ключа — `409 PULL_IN_PROGRESS`.
   `GET /relay/v1/info` тепер містить `"features":["pull"]`. Протокол спільний з monobank-rs.
   Новий метод `Relay.CheckMaxBody` викликає лише сам SDK.
+
+- У `personal.PaymentCreateRequest` додано необов’язкове поле `Account` для вибору
+  рахунку списання. Без нього вибір залишається за банком. Додано `PaymentCardWhite`
+  і `PaymentCardFOP`. Якщо в літералі структури поля задано позиційно, вкажіть їхні назви.
 
 - **`openbanking`: `TransactionStatus.IsFinal`, `TransactionStatus.IsDebited` і `SCAStatus.IsFinal` (#427).**
   `TransactionStatus.IsFinal()` каже, коли припинити опитувати платіж (`ACSC`, `ACCC`,
@@ -171,6 +185,18 @@
   або звірити до оновлення: після нього повтор із тим самим ключем відхиляється локально, а
   новий ключ означає нову операцію (захист від дубліката банк обіцяє лише для запиту з тим
   самим ключем).
+
+- У `acquiring` дати підписок, скасування POS та ключів MonoPay можна читати як
+  `time.Time` (#426). Нові методи:
+  - `MonoPayKey.ExpiresAtTime`, `MonoPayKeyImportRequest.ExpiresAtTime`;
+  - `POSTransactionCancelStatusResponse.CreateTimeParsed` і `ModifyTimeParsed`;
+  - `SubscriptionStatusResponse.StartDateTime`, `EndDateTime` і `NextChargeDateTime`;
+  - `SubscriptionPayment.ChargedAtTime`;
+  - `SubscriptionListItem.StartDateTime`, `CreatedTime`, `NextChargeDateTime` і
+    `EndDateTime`.
+
+  Самі поля лишаються рядками. Приймається лише RFC 3339: порожній або некоректний рядок,
+  зокрема без часової зони, дає помилку.
 
 - **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
   приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
@@ -421,6 +447,13 @@
 
 ### Changed
 
+- Увага: клієнти інакше друкуються у `fmt` і slog (#523). Весь вивід `fmt` — тепер лише
+  маскований вигляд; наприклад, у текстовому slog режим `acquiring.Client` — це
+  `client.mode=test`. Типізований nil-вказівник на клієнт у slog дає значення
+  «LogValue panicked» замість `<nil>`, тож перевіряйте на nil перед записом. Структура, що
+  вбудовує клієнта, успадковує його `Format` і `LogValue`: `fmt` друкує лише клієнта, без
+  решти полів структури.
+
 - **Увага: `installment.Client`, надрукований або записаний у slog як значення (`*cli`), тепер
   маскується, як і вказівник (#504).** Було: поля структури, зокрема базова адреса як є (ключ
   магазину не показувався й раніше); стало:
@@ -484,15 +517,6 @@
   виклик тепер відхиляється: передайте id заявки, який повернув `CreateOrder`, і справжній
   номер рахунку або лишіть номер порожнім. Нових експортованих імен немає.
 
-- **Увага: `webhook/relay`: назва невідомого поля в тексті помилки екранує також DEL і керівні
-  символи C1 (#492).** В `errText` відповідей `400 BAD_REQUEST` і `400 BAD_FILTER`, а також у
-  помилці `relay.Filter.UnmarshalJSON` символ DEL (U+007F) і керівні символи U+0080–U+009F
-  (разом із NEL, U+0085) тепер записано як `\u007f`, `\u0080` … `\u009f` (малі шістнадцяткові
-  цифри, чотири знаки), а не як є; текст лишається однозначним і в одному рядку. Коди помилок,
-  решта тексту, `<` і обрізання назви до 64 символів не змінилися. Якщо ви порівнюєте текст
-  помилки з рядком, у якому є такий символ, оновіть порівняння або порівнюйте `errCode`. Нових
-  експортованих імен немає.
-
 - **Увага: `acquiring`: наявна маска в логах і `fmt` стала суворішою (#463).** `CardData` і
   `SyncCardData` показують лише останні 4 цифри номера картки, `ApplePayPayload` і
   `GooglePayPayload` приховують `Token` цілком, `WalletCard` і `InvoiceStatusResponse` —
@@ -527,6 +551,10 @@
   байтів більше не розрізає символ. Поля (`ErrorDescription`, `ErrorCode`, `Body`, `Code`,
   `Text`, `ErrCode`, `ErrText`), `errors.Is` і `errors.As` не змінилися: якщо код порівнює чи
   розбирає текст `Error()`, переведіть його на поля.
+
+- **Увага: `installment.APIError.Message` зберігає повний текст поля JSON (#502).**
+  Межа читання тіла помилки залишається 1 МіБ. Для логів використовуйте `Error()`,
+  що екранує керівні символи й обмежує текст до 512 символів.
 
 - **Увага: `installment.APIError.Error()` екранує невидимі й керівні символи (#484).** Тепер
   так само, як у `monobank`, `acquiring` і `jar` (#472): `Message` і `TraceID` лишаються в
@@ -757,6 +785,9 @@
   обов'язкове; в `UpdateCompany` він, як і раніше, означає «не задано». Тип перевіряється після
   розміру (`ErrLogoTooLarge`) і до решти полів. Пропорції перевіряє банк. Нове експортоване ім'я:
   `ErrLogoWrongType`.
+- **Увага: `auth.NewCorpAuthMaker` відхиляє повторені або переставлені поля
+  атрибутів і відкритого ключа PKCS#8 (#462).** Експортуйте ключ повторно й звірте KeyID.
+
 - **Увага: `auth.NewCorpAuthMaker` суворіше читає файл ключа (#413).** Ключ SEC1
   (`EC PRIVATE KEY`, сам чи всередині PKCS#8) може містити лише версію, приватне значення,
   криву й публічний ключ, у цьому порядку. Функція повертає `ErrDecodePrivateKey` для ключа
@@ -1892,13 +1923,19 @@
   фрагмент замінено на `/***`, дані користувача перед хостом пропущено, від адреси власної схеми
   застосунку лишається тільки схема (`myapp://***`), а адреса, яка не розбирається, — це `***`. Порожнє значення лишається порожнім.
   Банку адреса, як і раніше, надсилається повністю.
-- **`webhook/relay`: назва невідомого поля в тексті помилки екранована за правилами JSON (#402).**
-  В `errText` відповідей `400 BAD_REQUEST` і `400 BAD_FILTER`, а також у помилці
-  `relay.Filter.UnmarshalJSON` керівний символ тепер записано як `\u0001`, а не `\x01`
-  (у `BAD_REQUEST` так само робить monobank-rs). Інші недруковані символи, які JSON не
-  вимагає екранувати (DEL, U+0080–U+009F, U+00A0, U+200B, U+202E, U+FEFF), тепер записано як
-  є, без екранування. Коди помилок, решта тексту й обрізання назви до 64 символів не
-  змінилися.
+- **`webhook/relay`: назва невідомого поля в тексті помилки екранована за правилами JSON
+  (#402, #492, #500).** В `errText` відповідей `400 BAD_REQUEST` і `400 BAD_FILTER`, а також у
+  помилці `relay.Filter.UnmarshalJSON` керівний символ тепер записано як `\u0001`, а не `\x01`
+  (у `BAD_REQUEST` так само робить monobank-rs). Символи, які не відображаються самі, записано
+  як `\uXXXX` (малі шістнадцяткові цифри, чотири знаки; символ вище U+FFFF — парою сурогатів,
+  як `\udb40\udc01` для U+E0001): DEL і керівні символи C1 (U+0080–U+009F), U+2028 і U+2029,
+  символи нульової ширини, керівні символи напрямку тексту, селектори варіантів, символи-теги
+  та інші з Default_Ignorable_Code_Point, а також U+FFF9–U+FFFB. Це набір, який
+  `internal/banktext` екранує в тексті помилок банку; його узгоджено з monobank-rs
+  (monobank-rs#362, #368). Текст лишається коректним JSON, однозначним і в одному рядку.
+  Українські літери, U+00A0 і самі емодзі лишаються як є, а U+FE0F і U+200D усередині емодзі
+  (вибір зображення, послідовності зі з'єднувачем) екрановано. Коди помилок, решта тексту й
+  обрізання назви до 64 символів не змінилися.
   Документацію доповнено: шлях із хибним `%`-екрануванням (`/relay/v1/%zz`) `net/http`
   відхиляє сам, без `X-Mono-Relay`: у HTTP/1.1 відповіддю `400` звичайним текстом, у HTTP/2
   скиданням потоку.

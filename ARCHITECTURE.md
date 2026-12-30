@@ -26,7 +26,7 @@ webhook                personal webhooks                                     ban
 webhook/relay          relay/1 filter and forwarding (with monobank-rs)      webhook, bank, internal
 undocumented           Configure and Report for undocumented API behaviour   internal
 internal/acquiringopt  carries acquiring's own options in a monobank.Client  -
-internal/banktext      escapes and cuts the bank's text for the errors      -
+internal/banktext      escapes and cuts bank text; relay names use its set  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
@@ -47,6 +47,21 @@ monobanktest           fake server and helpers for users' tests              mon
 otelmonobank/          OpenTelemetry tracing, a separate Go module           monobank
 laravelmonobank/       Laravel Go package, a separate Go module (Go 1.27)    monobank, its API packages
 ```
+
+## Corporate key formats
+
+The SEC1 sequence follows RFC 5915. In the PKCS#8 envelope the optional fields
+follow RFC 5958 section 2. Attributes [0] appear at most once directly after
+the private key and may contain several attributes. A single primitive [1]
+may follow, before any extensions. A second [1], including a constructed one,
+is refused even if the point matches. A [2] before [1] is out of order.
+
+Unknown constructed extensions wrap one readable element. Its universal tag
+need not be known to the SDK. Go's ASN.1 reader bounds tag numbers, excluding
+2^31. For compatibility both versions 0 and 1 load with or without the outer
+public key. Stored points, including supported hybrid encodings, must match.
+A PEM Proc-Type ending in ENCRYPTED indicates encryption. Other values and
+DEK-Info alone do not establish that the key is encrypted.
 
 ## Requests
 
@@ -108,6 +123,11 @@ without the field the call is made for is `ErrIncompleteResponse`: the specs mar
 these answers as required, but an empty id, an empty state or a `false` nobody sent would
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
+
+`corporate.Grants` reads one page per call. The company signs the time and path.
+The limit and opaque cursor go in the query, outside the signature. A null or
+blank next cursor ends the list. Only a mask of each request ID comes back, so callers
+retain the original ID for revocation.
 
 ## Retries and rate limits
 
@@ -192,7 +212,9 @@ Personal payments are three POST requests through the shared client. `CreatePaym
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
 unknown the caller repeats the call with the same `externalId`, which the bank refuses for
-24 hours. Of the responses only `paymentId` and `status` are decoded strictly; any other
+24 hours. The optional `account` is an opaque debit account ID. The bank checks
+account eligibility, ownership and the stricter purpose rule for `fop` payments.
+The client makes no extra lookup. Of the responses only `paymentId` and `status` are decoded strictly; any other
 field that does not fit is left at its zero value, so it cannot cost the caller the
 `paymentId`. Status and cancellation use the same model, with the response currency applied
 to the total and to each card debit. The bank sends the final status to `callbackUrl`, or to
@@ -349,7 +371,10 @@ wait between their own requests, because the bank allows one statement call a mi
   ends on `SCAStatus.IsFinal` (`finalised`, `failed`).
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
-  `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
+  `%+v` and `%#v` print what slog prints. Both methods have value receivers, so that a value
+  is masked as well as a pointer, at the price that slog logs a panic text for a typed nil
+  pointer and the caller checks for nil; `auth.CorpAuthMaker` and `webhook/relay.Relay` are
+  the exceptions, and the same test lists them. A test in `internal/redact` checks that every
   type with `LogValue` has `Format`, that no struct inherits one by embedding, and that a
   named list of a masked type has both: its `Format` (`redact.FormatList`) prints
   `[a b]`, because fmt does not reach the elements of a list behind a nested pointer for
@@ -701,11 +726,19 @@ and `3fff::/20`) and `64:ff9b::/96`, with NAT64 and 6to4 addresses checked by th
 address they carry, IP literals in canonical form, and a dialer that resolves and checks
 on every connection. The table of answers and error codes is in the package
 documentation ("HTTP API"). An error text quotes the name of an unknown field as a JSON
-string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`); DEL and the C1
-controls (U+0080 to U+009F) are written as `\u007f`, `\u0080` ... `\u009f` too, so the text is
-unambiguous and on one line. A path with a malformed percent escape gets no protocol answer:
-`net/http` refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset
-over HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
+string, cut to 64 characters, as monobank-rs does in body errors (`BAD_REQUEST`). The
+characters that `internal/banktext.IsHidden` names, which are also the ones the text of a
+bank error escapes (controls including DEL and the C1 controls, U+2028 and U+2029, the
+Default_Ignorable_Code_Point characters such as zero-width characters, bidirectional
+controls, variation selectors and tag characters, and U+FFF9 to U+FFFB), are written as JSON
+escapes too: `\uXXXX`, lowercase hex, four digits, and a character above U+FFFF as a
+lowercase surrogate pair (U+E0001 is `\udb40\udc01`), so the text stays valid JSON,
+unambiguous and on one line. `quoteName` and the bank-error text call the same function, so
+the two cannot drift. The set and the form are agreed with monobank-rs (monobank-rs#362,
+#368). The bank-error text keeps its own form (`\u{200b}`, which is not JSON); only the set
+is shared. A path with a malformed percent escape gets no protocol answer: `net/http`
+refuses it before any handler runs (a plain-text 400 over HTTP/1.1, a stream reset over
+HTTP/2), while monobank-rs answers `400 BAD_REQUEST` in JSON with `X-Mono-Relay`. The API
 starts no goroutines; one timer callback is described under "Background work".
 
 Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
