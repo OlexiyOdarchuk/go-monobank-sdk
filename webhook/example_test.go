@@ -61,8 +61,9 @@ func ExampleNewHandler() {
 	stop() // a second signal ends the process at once
 
 	// Shutdown waits for OnEvent: give it more than the default EventTimeout
-	// of 30 s, and the container a grace period longer than that. Docker
-	// gives 10 s by default, Kubernetes 30 s.
+	// of 30 s, and the container a grace period longer than that. The defaults
+	// are too short: Docker gives 10 s (docker stop --timeout,
+	// stop_grace_period), Kubernetes 30 s (terminationGracePeriodSeconds).
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {

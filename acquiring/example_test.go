@@ -104,7 +104,15 @@ func ExampleClient_Statement() {
 		log.Fatal(err)
 	}
 	for _, op := range items {
+		// A row can also be hold, processing or failure.
+		if op.Status != acquiring.StatusSuccess {
+			continue
+		}
 		fmt.Printf("%s · %s · %s\n", op.InvoiceID, op.Amount, op.Status)
+		// No status shows a refund: check CancelList before shipping.
+		for _, refund := range op.CancelList {
+			fmt.Printf("  refunded %s\n", refund.Amount)
+		}
 	}
 }
 
@@ -129,7 +137,8 @@ func ExampleReconcileStatement() {
 		{InvoiceID: "inv-1", Amount: money.New(14999, currency.UAH), Status: acquiring.StatusSuccess},
 	}
 	local := map[string]acquiring.LocalPayment{
-		"inv-1": {Amount: money.New(9999, currency.UAH)}, // локально інша сума
+		// Локально інша сума. Без Status рядок hold чи failure теж збігся б.
+		"inv-1": {Amount: money.New(9999, currency.UAH), Status: acquiring.StatusSuccess},
 	}
 
 	rec := acquiring.ReconcileStatement(stmt, local)

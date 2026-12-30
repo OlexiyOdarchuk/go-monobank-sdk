@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
@@ -82,6 +82,16 @@ type Options struct {
 	// context does not end when the request does; see EventTimeout.
 	OnEvent func(ctx context.Context, event *Response) error
 
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
+
 	// Accounts, when non-nil, limits OnEvent to events on these accounts
 	// and jars (the event's data.account). Nil, the default, delivers
 	// every event. An empty non-nil list, or an empty id in it, makes
@@ -140,11 +150,12 @@ type Options struct {
 	// The handler answers after OnEvent returns. http.Server.Shutdown
 	// waits for it, so give Shutdown's context more than EventTimeout to
 	// let deliveries finish, and a container a grace period longer than
-	// that (Docker gives 10 s by default, Kubernetes 30 s); a server
-	// WriteTimeout or the bank hanging up
-	// only means the answer does not arrive. A delivery still waiting
-	// for a concurrent duplicate (see Dedup) waits on its own request and
-	// gets 503 when that ends.
+	// that. The defaults are too short: Docker gives 10 s (docker stop
+	// --timeout, stop_grace_period), Kubernetes 30 s
+	// (terminationGracePeriodSeconds). A server WriteTimeout or the bank
+	// hanging up only means the answer does not arrive. A delivery still
+	// waiting for a concurrent duplicate (see Dedup) waits on its own
+	// request and gets 503 when that ends.
 	EventTimeout time.Duration
 
 	// OnUnknownType is optional. It is invoked for payloads that
@@ -334,10 +345,9 @@ type Options struct {
 //     payload and runs OnEvent. Missing or bad signature → 401, but
 //     503 for a bad signature under a changed X-Key-Id when the key
 //     cannot be refetched yet (below); key unavailable → 503;
-//     body too large → 413; a body that cannot be read → 400; an
-//     account outside [Options.Accounts] → 200 without OnEvent or
-//     OnUnparsed; OnEvent
-//     returned an error → 500; otherwise 200. A signed body [Parse]
+//     body too large → 413; a read timeout → 408, other read errors
+//     → 400; an account outside [Options.Accounts] → 200 without
+//     OnEvent or OnUnparsed; OnEvent returned an error → 500; otherwise 200. A signed body [Parse]
 //     refuses goes to [Options.OnUnparsed] in place of OnEvent: 200, or
 //     500 when it returns an error.
 //   - An event already processed → 200 without OnEvent, OnUnparsed or
@@ -591,8 +601,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limited := http.MaxBytesReader(w, r.Body, h.maxBodyBytes)
-	body, err := io.ReadAll(limited)
+	body, err := bodyread.Read(w, r, h.maxBodyBytes, h.opts.BodyTimeout)
 	if err != nil {
 		h.reportError(fmt.Errorf("webhook: rejected delivery: read body: %w", err))
 		// MaxBytesReader returns *http.MaxBytesError on overflow.
@@ -601,7 +610,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		http.Error(w, "read body", http.StatusBadRequest)
+		http.Error(w, "read body", bodyread.Status(err))
 		return
 	}
 

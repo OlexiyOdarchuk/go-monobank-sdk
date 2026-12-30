@@ -220,6 +220,16 @@ and `WithPaymentCancel` to test without real payments. Each accepts a
 
 ## Quick start: Webhook (receive events)
 
+Webhook, callback, token and relay API handlers use `BodyTimeout` for the
+whole body read. Zero is the default of 10 s, a negative value disables the
+handler deadline, and a timeout returns 408. Set the server's `ReadHeaderTimeout`
+and `ReadTimeout`. The deadline from `ReadTimeout` is never extended only when
+`ReadTimeout` is no longer than the handler limit. Otherwise the handler starts a
+fresh deadline at the body read, and a deadline set by middleware is replaced.
+Use a negative `BodyTimeout` to preserve an existing deadline unconditionally.
+Only `ReadTimeout` bounds the body when a wrapper hides
+`SetReadDeadline` without implementing `Unwrap() http.ResponseWriter`.
+
 ```go
 package main
 
@@ -275,9 +285,9 @@ progress finish, as [`examples/webhook`](examples/webhook) does:
   timeout of its own before it;
 - after the first signal call the `stop` of `signal.NotifyContext`, so that a
   second signal ends the process at once;
-- set the container's grace period longer than the sum of both timeouts: Docker
-  gives 10 s by default (`docker stop --time`, `stop_grace_period`), Kubernetes
-  30 s (`terminationGracePeriodSeconds`).
+- set the container's grace period longer than the sum of both timeouts. The
+  defaults are too short: Docker gives 10 s (`docker stop --timeout`,
+  `stop_grace_period`), Kubernetes 30 s (`terminationGracePeriodSeconds`).
 
 Subscribe a URL once: `personal.New(token).SetWebHook(ctx, "https://example.com/webhook/"+secret)`.
 To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an empty URL.
@@ -501,24 +511,36 @@ The order is this: the bank calls the token endpoint (`TokenURL`) while
 `SaveWebhook` runs and may deliver events right after it. So first start both
 handlers, and only then call `SaveWebhook`. Both addresses must be `https` and
 must not redirect: the bank does not follow redirects. Set `ReadHeaderTimeout`
-and `ReadTimeout` on the `http.Server`: the handlers set no deadline for
-reading a request.
+and `ReadTimeout` on the `http.Server`.
 
 Tokens are not stored but computed from `TokenSecret` and the current minute,
 so an issued token is accepted after a restart and by other instances with the
 same secret. Keep the clocks of the instances synchronised. To replace the
 secret:
 
-1. Add the new pair to `Credentials` beside the old one in every instance.
-2. Call `SaveWebhook` with the new pair when no delivery waits for a repeat:
-   for the last 30 minutes none got an answer that the bank repeats after, and
-   no instance was down.
-3. Keep the old pair for at least 30 minutes more. The 12 minutes a token can
-   last are not enough: five attempts 4–5 minutes apart take 16–20 minutes, and
-   a repeat answered 401 does not come again. The docs do not say whether a
-   repeat carries a new token.
-4. Then compare the statement with the payments received: an event the bank
-   gave up on is only there.
+1. Add the new pair to `Credentials` beside the old one in every instance. If
+   the signing secret changes too, add the new one to `SigningSecrets` beside
+   the old one.
+2. Wait until no delivery waits for a repeat: for 30 minutes after that rollout
+   no instance was down, and every delivery was answered within 15 s and not
+   with a 3xx, 408, 429 or 5xx. Then call `SaveWebhook` with the new values. If
+   the signing secret stays, pass the current one.
+3. If `SaveWebhook` returned an error, keep the old values and call it again:
+   the old settings may still be in force. After it succeeds, wait at least 30
+   minutes more, then remove the old pair and the old signing secret from every
+   instance.
+4. Compare the statement with the payments received since before the change: an
+   event the bank gave up on is only there.
+
+Keeping the old pair does not extend a token that was already issued: it is
+refused after at most 12 minutes, and a repeat answered 401 does not come again.
+The old pair stays because the bank may still ask for a token with it.
+
+The 30 minutes are a margin, not a number from the bank: five attempts (bank
+support) 4–5 minutes apart take 16–20 minutes, and the specification guarantees
+neither number. The docs do not say whether a repeat carries a new token, so
+step 2 matters. For a leaked secret do not wait in step 2: replace it at once
+and rely on the statement.
 
 If you have your own token endpoint, give `Tokens` a function that
 returns every token it issued that has not expired; it runs for every delivery.
@@ -555,7 +577,9 @@ so the bank repeats the delivery. For tests without the bank,
 `monobanktest.NewBusinessWebhookSigner` signs a request the way the bank does,
 and `monobanktest.BusinessTokenRequest` builds a request to the token
 endpoint. A runnable program is
-[`examples/business-webhook`](examples/business-webhook).
+[`examples/business-webhook`](examples/business-webhook); it also shows how to
+stop the server on SIGTERM. Set the container's grace period longer than its
+40 s: the defaults of Docker (10 s) and Kubernetes (30 s) are too short.
 
 ## Quick start: Acquiring
 
@@ -620,15 +644,56 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 Use a stable refund ID from your records as `ExtRef` for every attempt.
 The length of `CancelList` can miss a pending refund, and a fresh random
 ID on each retry prevents lookup. After losing a response, check
-every entry in `CancelList` with the original `ExtRef`. An earlier failure
-can hide a later success if you stop at the first match. Retry only after
-confirming that every attempt failed. The bank documents no
+every entry with the original `ExtRef` in `CancelList` from `InvoiceStatus`
+(the statement's `CancelList` has neither `ExtRef` nor a status). An earlier
+failure can hide a later success if you stop at the first match. Retry only
+when every attempt either is listed there as failed or got its own answer
+with a 4xx other than 408 and 429. A refused repeat says nothing about an
+earlier attempt whose answer was lost. The bank documents no
 deduplication by ExtRef. A missing list or statement entry leaves
 the outcome unknown. Confirm it before repeating any payment or refund.
 
 The same applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
 lost response the outcome is unknown. Do not resend automatically; check
-the subscription first.
+the subscription first. `SubscriptionStatus` shows whether it is cancelled,
+but not whether the refund was made. Do not refund again until the bank
+confirms the outcome.
+
+Before you decide that an order is paid or unpaid:
+
+- **Statement.** A row can be `hold`, `processing`, `success` or `failure`.
+  Only `success` means that the invoice was paid. No status shows a refund:
+  refunds are only in the row's `CancelList`, so check it before you ship.
+  A missing row proves nothing.
+- **QR cash desk.** If the response to `CreateInvoice` with `QrID` was lost,
+  the amount may be on the printed code, and a buyer can pay it. Before
+  sending again, read `QRDetails`. If it shows your invoice (compare
+  `Reference` in `InvoiceStatus`), keep it. Or reset the amount with
+  `QRResetAmount`, invalidate the invoice with `RemoveInvoice` and check with
+  `InvoiceStatus` that it was not paid, before you create a new one: the docs
+  do not say that a reset makes the invoice unpayable. After
+  `ORDER_IN_PROGRESS` create no other invoice, follow that `InvoiceID`. No
+  `InvoiceID` does not prove that the request was lost, the buyer may have
+  paid already: look for your `Reference` in the statement. A missing row
+  there proves nothing either.
+- **3-D Secure.** In the response of `PaymentDirect` and `WalletPayment`
+  check `Status` first: `success` and `failure` are final. Send the buyer to
+  `TDSUrl` only when `Status` is `processing` and `TDSUrl` is not empty;
+  otherwise, while the status is not final, call `PollInvoice`. The docs do
+  not say whether `TDSUrl` can come with a final status.
+- **`SyncPayment`.** The request has no `webHookUrl`, so do not wait for a
+  webhook: read `Status` in the response, and while it is not final, call
+  `PollInvoice`. Only `success` is a payment. `PollInvoice` stops at `hold`
+  only with `TreatHoldAsTerminal`.
+- **Subscriptions.** If the list of charges is empty, first try an earlier
+  `DateFrom`. Then pass `""` as the charge status to `ClassifyChargeWithPaid`:
+  with `Summary.TotalPaid` of 1 or more the result is `HealthUnknown`, which
+  does not revoke access, or `HealthWalletDead`. `TotalPaid` counts every
+  charge ever made, so it does not show that the current period is paid.
+  After a cancellation count the paid period from the latest successful
+  charge. The docs do not state the order of charges and a page holds 20 by
+  default, so read every page with `SubscriptionPaymentsAll` and compare
+  `ChargedAt`. If you refunded that charge, its period is no longer paid.
 
 Covered scenarios: one-shot debit, auth-then-capture (hold +
 `FinalizeInvoice`; a partial capture with `FinalizeInvoicePartial`),
@@ -1193,7 +1258,8 @@ if err != nil { return err }
 // When stopping, before http.Server.Shutdown:
 if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
 // Then srv.Shutdown with a timeout of its own. The container's grace period
-// has to be longer than the sum of both.
+// has to be longer than the sum of both; the defaults of Docker (10 s) and
+// Kubernetes (30 s) are too short.
 ```
 
 - A target gets the bank's request unchanged: the body byte for byte,
@@ -1338,6 +1404,7 @@ if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
+// Set LocalPayment.Status: without it a hold or failure row passes as a match.
 // Set LocalPayment.Refunded (a zero amount counts) to check refunds against cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
@@ -1360,10 +1427,12 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
 
 // 5. Subscription lifecycle classifier that drives grace logic.
 // Keep access during grace only for subscribers who have paid at least once.
+// It does not see a cancellation: check sub.Status first.
+if sub.Status == acquiring.SubscriptionCancelled { /* keep access until the paid period ends */ return nil }
 switch acquiring.ClassifyChargeWithPaid(payment.Status, sub.WalletData.Status, sub.Summary.TotalPaid) {
 case acquiring.HealthAwaitingFirstPayment: // wait for the first payment
 case acquiring.HealthChargeFailed: // transient — keep access in a grace window
-case acquiring.HealthWalletDead:   // token dead — prompt the customer to re-link
+case acquiring.HealthWalletDead:   // card token failed: cancel this subscription, then ask the customer for a new one
 case acquiring.HealthActive:       // ok
 }
 ```

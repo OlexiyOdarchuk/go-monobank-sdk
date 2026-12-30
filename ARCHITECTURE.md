@@ -415,6 +415,17 @@ wait between their own requests, because the bank allows one statement call a mi
 
 ## Webhooks and callbacks
 
+`internal/bodyread` applies one read deadline to the whole body (10 s by default) for the
+SDK handlers and the relay API; a body that does not arrive in time is answered 408. It
+clears the deadline after a successful read and keeps it after a failed one, so it also
+bounds what net/http reads before it sends the answer. A deadline set by middleware is
+replaced. The handlers close the HTTP/1 connection after any body that was not read to the
+end. Where the deadline cannot be set, the body is read without it and the server's own
+timeouts apply. The routes of `laravelmonobank` have the same default, but Laravel reads a
+JSON body before the handler, so only Laravel's limit applies to it: `SERVER_BODY_TIMEOUT`,
+how long a body may go without new data. When the handler reads the body, the earlier of the
+two ends the read.
+
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, without
 userinfo or a fragment. An empty one is refused too, because to the bank it means "remove
@@ -568,14 +579,15 @@ function still finishes and is recorded.
 `business.TokenHandler` is that token endpoint. It holds only an immutable copy of the
 `Login` and `TokenSecret` pairs, behind a function value as above: no store, lock or
 goroutine. A token is HMAC-SHA256 with `TokenSecret` as the key over the label
-`monobank/business/token/1`, the number of the minute and `Login`, so every instance with the
-same secret computes the same tokens, also after a restart. `expires_in` is 600 s. `Tokens`
-returns, for each pair, the tokens of the current minute, the 11 before it and the next one:
-a token issued at any second of a minute lasts over its `expires_in` and at most 12 minutes,
-and an instance whose clock is up to a minute behind accepts it. Several pairs are for
-replacing the secret; the old one stays for at least 30 minutes, because the repeats of a
-delivery take longer than a token lasts (see the godoc). A new number in the label is for a
-change of the rule.
+`monobank/business/token/1`, the number of the minute and `Login`, so every instance with
+the same secret computes the same tokens, also after a restart. `expires_in` is 600 s.
+`Tokens` returns, for each pair, the tokens of the current minute, the 11 before it and the
+next one: a token issued at any second of a minute lasts over its `expires_in` and at most
+12 minutes, and an instance whose clock is up to a minute behind accepts it. Several pairs
+are for replacing the secret: the old one stays because the bank may still ask for a token
+with it. It does not extend an issued token, so the godoc says to call `SaveWebhook` when no
+delivery waits for a repeat, and to remove the old pair at least 30 minutes after that call
+succeeded. A new number in the label is for a change of the rule.
 
 A request is read by `internal/eventjson`, which sees a repeated name and does not ignore the
 case of one. The answers are 405 (method), 413 and 408 (body, at most 64 KiB), 400 (not an
@@ -774,9 +786,26 @@ Targets registered over HTTP (`/personal/webhook`, `/relay/v1/targets`) and by
 `account`, `admin`, `adopted` or `static`. The list changes under the same lock as the
 keys: a copy is edited and written to the state file, and only then takes the list's
 place, so a failed write leaves nothing. Revoking a key stops its targets at once; they
-are removed when the file has the revocation. Targets of an expired key get nothing and
-are dropped with it. The validation GET runs without a lock, and slots, scope and key are
-checked again when the target is added. An event goes to a target if it passes the
+are removed when the file has the revocation. While a revocation or the removal of a
+target is being saved, events that pass the scope and the filters still enter the queues,
+under the usual limits, but no new attempt starts, also for a target whose registration is
+published during the revocation; an attempt in flight may finish. A job taken for an attempt
+that did not start goes back to its place in the queue; past 1024 the oldest job is dropped
+and counted, as always. Once the change is saved, by its own write or by another change's,
+the queues are dropped and nothing comes back; if the save fails, the store panics or
+Shutdown comes before it, the target stays, a revoked key works again, and its workers and
+pull are woken.
+A pull that waited when the revocation began goes on waiting and gets no events during the save:
+403 once it is saved, an answer as usual, with the events queued meanwhile, if the save
+fails, and 204 if its own wait ends first, with the cursor of its last look before the save,
+so those events are not acknowledged and a dropped one leaves a gap in the numbers. A pull
+that arrives during the save, or has its turn but has not looked yet, is answered 403 at
+once. monobank-rs answers pulls the same way.
+A target that another URL replaces in its slot is not held: the new one gets no events
+before the save, so the old one gets them until then, and what it still has queued after the
+save is dropped. Targets of an expired key get nothing and are dropped with it. The
+validation GET runs without a lock, and slots, scope and key are checked again when the
+target is added. An event goes to a target if it passes the
 relay's account rule, the key's scope and the target's filter; that is asked again before
 each attempt, so a retry due after a change follows the change. Targets of keys and
 adopted ones share an HTTP client whose dialer refuses addresses that are not globally
@@ -811,8 +840,8 @@ leaves a target to delete by id, or it gets events once the bank sends them to t
 Set a `StateFile` when adopting: without one a restart loses the old URL. Its errors have
 the bank's status and error code, never the bank's text, which may repeat a webhook's URL.
 Changes of keys and targets are refused once `Shutdown` was called, checked under the change
-lock, and `Shutdown` waits for the one that has the lock, so the state file is not written
-after it returns.
+lock (a revocation also before it holds anything), and `Shutdown` waits for the one that has
+the lock, so the state file is not written after it returns.
 
 Pull mode (`GET /relay/v1/events/next`, a feature of `relay/1` that `GET /relay/v1/info`
 names in `"features":["pull"]`) lets a program that cannot accept connections ask for its
@@ -907,8 +936,8 @@ The SDK starts goroutines in three packages, at six `go` statements.
 - In `webhook/relay`, `Relay.enqueue` starts one `run` worker per active target. It
   schedules deliveries and waits for retries, up to 600 s per wait. It exits on
   cancellation or when no attempts are in flight and the queue is empty or holds
-  only retries due after the shutdown deadline. A target with nothing queued or in
-  flight has no goroutines, so an idle relay has none of its own; the next delivery
+  only retries due after the shutdown deadline; a nonempty queue held during a save
+  otherwise keeps it alive. A target with nothing queued or in flight has no goroutines, so an idle relay has none of its own; the next delivery
   starts a worker again. Idle keep-alive connections of its HTTP client have
   `net/http` goroutines of their own until `Shutdown` closes them.
 - `Relay.run` starts an `attempt` for each due delivery, up to four in flight per
@@ -924,18 +953,18 @@ The SDK starts goroutines in three packages, at six `go` statements.
   serves its request, at most 25 s. `Relay.Shutdown` ends the wait but does not wait for
   the answer to be written; `http.Server.Shutdown` does.
 
-Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for
-relay work. Give each a context with a timeout, and a container a grace period longer than
-the sum of the two (Docker gives 10 s by default, Kubernetes 30 s). The relay sets its stop flag under a lock that `Forward` holds for
-reading from its stop check through its last enqueue; a full queue is reported to
-`OnError` after that lock is released, so `Shutdown` does not wait for the callback.
-A delivery is either queued before draining starts or refused with 503. If the
-shutdown context ends first, the relay cancels in-flight attempts and still waits
-for the workers and attempts to exit. It closes idle HTTP connections and counts
-unsent jobs as dropped. When `Shutdown` returns, no goroutine of the relay is left
-(nor an idle connection of its HTTP client). The one exception is a concurrent
-call: a second `Shutdown` whose own context ends while it waits for the first
-returns at once with that error.
+Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for relay
+work. Give each a context with a timeout, and a container a grace period longer than the
+sum of the two. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
+relay sets its stop flag under a lock that `Forward` holds for reading from its stop
+check through its last enqueue; a full queue is reported to `OnError` after that lock is
+released, so `Shutdown` does not wait for the callback. A delivery is either queued
+before draining starts or refused with 503. If the shutdown context ends first, the
+relay cancels in-flight attempts and still waits for the workers and attempts to exit.
+It closes idle HTTP connections and counts unsent jobs as dropped. When `Shutdown`
+returns, no goroutine of the relay is left (nor an idle connection of its HTTP client).
+The one exception is a concurrent call: a second `Shutdown` whose own context ends while
+it waits for the first returns at once with that error.
 
 `OnError` runs on the goroutine that met the problem: an `attempt` (a dropped job, a retry
 that overflows the full queue, or, when it saves the target's health or removes a failing

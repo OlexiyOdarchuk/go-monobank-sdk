@@ -77,6 +77,13 @@
 // meant for this store. [InstallmentCallbackRoute] builds the address with
 // urls.Route.
 //
+// Laravel reads a JSON body before the SDK's handler runs, so only
+// Laravel's limit applies to it: SERVER_BODY_TIMEOUT, how long a body may go
+// without new data (60 s by default, 0 disables it), not the total time. A
+// body the handler reads itself is also limited by BodyTimeout in the
+// webhook's options, for the whole body: 0 means 10 s, a negative value no
+// limit of the handler's own. The limit that ends first applies.
+//
 // The bank gets 200 for an event OnEvent handled or a repeat of one, 401
 // for a missing or wrong signature, 500 when OnEvent returned an error (the
 // bank then sends the event again), and the other statuses the SDK's

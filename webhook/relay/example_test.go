@@ -118,7 +118,9 @@ func ExampleNew() {
 	// The relay first (the bank gets 503 and delivers again later), then the
 	// server, which waits for OnEvent: give it more than the default
 	// EventTimeout of 30 s. The grace period of a container has to be longer
-	// than the sum, 50 s here: Docker gives 10 s by default, Kubernetes 30 s.
+	// than the sum, 50 s here. The defaults are too short: Docker gives 10 s
+	// (docker stop --timeout, stop_grace_period), Kubernetes 30 s
+	// (terminationGracePeriodSeconds).
 	relayCtx, cancelRelay := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelRelay()
 	if err := r.Shutdown(relayCtx); err != nil {

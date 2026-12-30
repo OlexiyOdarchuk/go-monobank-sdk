@@ -13,7 +13,9 @@
 //
 // On SIGTERM or an interrupt the program waits up to 40 s for the events in
 // progress; a second signal ends it at once. In a container set a grace
-// period longer than 40 s: Docker gives 10 s by default, Kubernetes 30 s.
+// period longer than 40 s. The defaults are too short: Docker gives 10 s
+// (docker stop --timeout, stop_grace_period), Kubernetes 30 s
+// (terminationGracePeriodSeconds).
 package main
 
 import (

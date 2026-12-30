@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -105,6 +106,16 @@ type TokenHandlerOptions struct {
 	// several companies build a handler for each one.
 	Credentials []TokenCredentials
 
+	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
+	// it ends first the answer is 408. A negative value means no limit of
+	// the handler's own. A positive server ReadTimeout no longer than this
+	// limit is kept. Otherwise the handler sets a fresh deadline when
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
+	BodyTimeout time.Duration
+
 	// OnError is optional. It receives the reason of every refusal, except
 	// the 405 for another method, and a Content-Type other than
 	// application/json, which refuses nothing. Refusals match
@@ -119,6 +130,7 @@ type TokenHandlerOptions struct {
 func (o TokenHandlerOptions) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("credentials", len(o.Credentials)),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
 		slog.Bool("onErrorSet", o.OnError != nil),
 	)
 }
@@ -160,21 +172,31 @@ func (o TokenHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f, v
 //
 // # Replacing the secret
 //
-// The 12 minutes a token can last do not cover the repeats of a delivery.
-// Per bank support (2026-12-24) the bank makes up to five attempts four
-// minutes apart, and the specification says about every five minutes, so the
-// last one comes 16 to 20 minutes after the first; the specification
-// guarantees neither number. The docs do not say whether a repeat carries a
-// new token, and support said that the bank stops sending when the token
-// changes, not which token. A repeat answered 401 does not come again. So:
+// Keeping the old pair does not extend a token that was already issued: it
+// is refused after at most 12 minutes, and a repeat answered 401 does not
+// come again. The old pair stays because the bank may still ask for a token
+// with it. So:
 //
-//  1. List the new pair beside the old one in every instance.
-//  2. Call SaveWebhook with the new pair when no delivery waits for a repeat:
-//     for the last 30 minutes none got an answer that the bank repeats after
-//     (see [WebhookHandler]) and no instance was down.
-//  3. Keep the old pair for at least 30 minutes more, then remove it.
+//  1. Add the new pair to Credentials beside the old one in every instance.
+//     If the signing secret changes too, add the new one to
+//     [WebhookHandlerOptions.SigningSecrets] beside the old one.
+//  2. Wait until no delivery waits for a repeat: for 30 minutes after that
+//     rollout no instance was down, and every delivery was answered within
+//     15 s and not with a 3xx, 408, 429 or 5xx. Then call
+//     [Client.SaveWebhook] with the new values. If the signing secret stays,
+//     pass the current one.
+//  3. If SaveWebhook returned an error, keep the old values and call it
+//     again: the old settings may still be in force. After it succeeds, wait
+//     at least 30 minutes more, then remove the old pair and the old signing
+//     secret from every instance.
 //  4. Compare the statement ([Client.Statement]) with the payments received
 //     since before the change: an event the bank gave up on is only there.
+//
+// The 30 minutes are a margin, not a number from the bank: five attempts
+// (bank support, 2026-12-24) 4 to 5 minutes apart take 16 to 20 minutes, and
+// the specification guarantees neither number. The docs do not say whether a
+// repeat carries a new token, so step 2 matters. For a leaked secret do not
+// wait in step 2: replace it at once and rely on the statement.
 //
 // # Answers
 //
@@ -191,8 +213,7 @@ func (o TokenHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f, v
 // error code [ErrCodeWebhookTokenUnauthorized] and the other refusals as
 // [ErrCodeWebhookTokenUnreachable].
 //
-// The handler starts no goroutines and sets no deadline for reading a
-// request, so set ReadHeaderTimeout and ReadTimeout of the http.Server.
+// The handler starts no goroutines. See [TokenHandlerOptions.BodyTimeout].
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type TokenHandler struct {
@@ -205,6 +226,7 @@ type TokenHandler struct {
 // tokenIssuer is what a [TokenHandler] does and holds. Nothing in it changes
 // after the constructor.
 type tokenIssuer struct {
+	bodyTimeout time.Duration
 	credentials []tokenCredential
 	onError     func(err error)
 }
@@ -240,7 +262,7 @@ func NewTokenHandler(opts TokenHandlerOptions) (*TokenHandler, error) {
 	if err := checkTokenCredentials(opts.Credentials); err != nil {
 		return nil, err
 	}
-	issuer := &tokenIssuer{credentials: newTokenCredentials(opts.Credentials), onError: opts.OnError}
+	issuer := &tokenIssuer{bodyTimeout: opts.BodyTimeout, credentials: newTokenCredentials(opts.Credentials), onError: opts.OnError}
 
 	return &TokenHandler{issuer: func() *tokenIssuer { return issuer }}, nil
 }
@@ -315,7 +337,7 @@ func (is *tokenIssuer) serve(w http.ResponseWriter, r *http.Request) {
 	if text := webhookContentTypeProblem(r.Header); text != "" {
 		is.report(errors.New("business: unusual token request, not refused for it: " + text))
 	}
-	accessToken, problem := is.issue(http.MaxBytesReader(w, r.Body, maxTokenRequestBytes))
+	accessToken, problem := is.issue(w, r)
 	if problem != nil {
 		is.report(problem.err)
 		writeWebhookProblem(w, problem)
@@ -332,8 +354,8 @@ func (is *tokenIssuer) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // issue reads a request and returns the token of the pair it presents.
-func (is *tokenIssuer) issue(limited io.Reader) (string, *webhookProblem) {
-	body, err := io.ReadAll(limited)
+func (is *tokenIssuer) issue(w http.ResponseWriter, r *http.Request) (string, *webhookProblem) {
+	body, err := bodyread.Read(w, r, maxTokenRequestBytes, is.bodyTimeout)
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return "", &webhookProblem{
