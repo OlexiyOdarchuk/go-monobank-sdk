@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -229,6 +230,17 @@ func TestDroppedQueueIsReportedOnce(t *testing.T) {
 			_, err = r.IssueKey(context.Background(), KeyRequest{})
 			require.NoError(t, err)
 		}, "the key was revoked or expired"},
+		"paused": {2, nil, pauseTarget, "the target was paused"},
+		"paused twice": {2, nil, func(t *testing.T, r *Relay, key, id, target string) {
+			pauseTarget(t, r, key, id, target)
+			pauseTarget(t, r, key, id, target)
+		}, "the target was paused"},
+		"paused, then removed": {2, nil, func(t *testing.T, r *Relay, key, id, target string) {
+			pauseTarget(t, r, key, id, target)
+			removeTarget(t, r, key, id, target)
+		}, "the target was paused"},
+		"paused, nothing queued":         {0, nil, pauseTarget, ""},
+		"the pause cannot be saved":      {2, errState, pauseTarget, ""},
 		"removed, nothing queued":        {0, nil, removeTarget, ""},
 		"revoked, nothing queued":        {0, nil, revokeForTarget, ""},
 		"the revocation cannot be saved": {2, errState, revokeForTarget, ""},
@@ -255,7 +267,8 @@ func TestDroppedQueueIsReportedOnce(t *testing.T) {
 				if tt.why != "" {
 					want = "relay: events dropped from the queue of target " + target + ": 2 (" + tt.why + ")\n"
 				}
-				assert.Equal(t, want, log.text())
+				// The API reports a state file it could not write, too.
+				assert.Equal(t, want, strings.ReplaceAll(log.text(), errState.Error()+"\n", ""))
 				shutdownNow(t, r)
 			})
 		})
@@ -267,6 +280,11 @@ func removeTarget(t *testing.T, r *Relay, key, _, target string) {
 	call(t, r.APIHandler(), http.MethodDelete, pathTargets+"/"+target, key, "")
 }
 
+func pauseTarget(t *testing.T, r *Relay, key, _, target string) {
+	t.Helper()
+	call(t, r.APIHandler(), http.MethodPatch, pathTargets+"/"+target, key, `{"paused":true}`)
+}
+
 func revokeForTarget(_ *testing.T, r *Relay, _, id, _ string) {
 	_ = r.RevokeKey(context.Background(), id)
 }
@@ -276,7 +294,88 @@ func TestReportOfADroppedQueueEscapesTheID(t *testing.T) {
 	var log errs
 	r.onError = log.add
 	require.NoError(t, r.api.lockChanges(context.Background()))
-	r.api.discard(&target{id: "a\u0085b", host: "host.example", waiting: []*job{{}}}, whyRemoved)
+	r.api.closeQueue(&target{id: "a\u0085b", host: "host.example", waiting: []*job{{}}}, true, whyRemoved)
 	r.api.unlockChanges()
 	assert.Equal(t, `relay: events dropped from the queue of target a\u{85}b: 1 (the target was removed)`+"\n", log.text())
+}
+
+// lateMatch is a relay with two targets from code, which no event passes
+// until late lets them have it, and a key that pulls. Each target's Match
+// calls its function.
+func lateMatch(t *testing.T, match ...func() bool) (r *Relay, l *attemptLog, key string, late func(i int)) {
+	t.Helper()
+	opts := Options{
+		Accounts: []string{"jar"},
+		API:      &APIOptions{IngressURL: "https://relay.example/hook", AdminSecret: NewSecret(adminSecret)},
+	}
+	for i, f := range match {
+		opts.Targets = append(opts.Targets, Target{
+			URL:    "https://" + string(rune('a'+i)) + ".example/",
+			Filter: Filter{Direction: Debit},
+			Match:  func(*webhook.Response) bool { return f() },
+		})
+	}
+	r, err := New(opts)
+	require.NoError(t, err)
+	l = &attemptLog{answer: answerWith(ok200)}
+	r.send = l.send
+	key = issueForTarget(t, r, 1)
+	require.Equal(t, http.StatusNoContent, pullNow(t, r, key, "").Code)
+
+	return r, l, key, func(i int) {
+		path := pathTargets + "/" + r.Targets()[i].ID
+		require.Equal(t, http.StatusOK, call(t, r.APIHandler(), http.MethodPatch, path, adminSecret, `{"filter":{}}`).Code)
+	}
+}
+
+// Each round of late answers may bring in one more target. The event is
+// queued once, after the last of them.
+func TestFiltersChangeWhileLateMatchesAreAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var late func(int)
+		var asked []string
+		r, l, key, change := lateMatch(t,
+			func() bool { asked = append(asked, "a"); late(1); return true },
+			func() bool { asked = append(asked, "b"); return true },
+		)
+		late = change
+		record := &changingRecord{change: func() { late(0) }}
+		r.record = record
+		body := bankSends(t, r, "jar", "1")
+		synctest.Wait()
+		assert.Equal(t, []string{"a", "b"}, asked)
+		assert.ElementsMatch(t, []string{"a.example", "b.example"}, l.hosts)
+		assert.Len(t, record.added, 1)
+
+		got := pullNow(t, r, key, "")
+		assert.Equal(t, body, got.Body.String())
+		assert.Regexp(t, `\.1$`, cursorOf(got), "numbered once")
+		assert.Equal(t, http.StatusNoContent, pullNow(t, r, key, "after="+cursorOf(got)).Code)
+	})
+}
+
+// An event whose late Match outlasts the relay is refused whole: the bank
+// delivers it to the next instance.
+func TestShutdownDuringALateMatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var r *Relay
+		var log errs
+		built, l, _, late := lateMatch(t, func() bool {
+			assert.NoError(t, r.Shutdown(context.Background()))
+
+			return true
+		})
+		r = built
+		r.onError = log.add
+		record := &changingRecord{change: func() { late(0) }}
+		r.record = record
+		d := delivery(t, stmt("jar", "1", 100))
+		require.ErrorIs(t, r.Forward(context.Background(), d), webhook.ErrShuttingDown)
+		synctest.Wait()
+		assert.Empty(t, l.hosts)
+		assert.Zero(t, r.Targets()[0].Queued)
+		assert.Empty(t, record.added)
+		assert.False(t, r.memory.Has(recordKey(d)))
+		assert.Empty(t, log.text(), "nothing was queued, so nothing is dropped")
+	})
 }

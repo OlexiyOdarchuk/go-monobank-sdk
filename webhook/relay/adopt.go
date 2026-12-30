@@ -221,7 +221,8 @@ func (r *Relay) BankWebhookPointsHere(ctx context.Context, c ClientInfoReader) (
 // Set [APIOptions.StateFile]: without it a restart after the bank switched
 // loses the old webhook's URL.
 //
-// Calls run one after another. Once [Relay.Shutdown] was called, nothing
+// Calls run one after another, so an [Options.OnError] that this one calls
+// must not wait for another. Once [Relay.Shutdown] was called, nothing
 // is added or removed: the error is [webhook.ErrShuttingDown].
 //
 // No error holds the webhook's URL, so of the bank's answer it has only

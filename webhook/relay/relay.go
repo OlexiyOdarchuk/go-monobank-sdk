@@ -139,16 +139,16 @@ type Options struct {
 	Record webhook.ContextDeduper
 
 	// OnError is optional. It receives what the relay cannot answer the
-	// bank with: an event dropped for a target, the queue dropped with a
-	// target that was removed or whose key was revoked or expired (once per
-	// queue, with the target's id and the number of events), events dropped
-	// before a relay key pulled them (with the key's id), deliveries lost at
-	// Shutdown, client-info that could not be read, a Record.Add that
-	// failed; and from the HTTP API, a state file that could not be
-	// written and a bank that could not check an account token. The
-	// errors name a target by its host or its id only, and hold no
-	// credential, path or client address. A panic in it is recovered. It may be called
-	// from several goroutines at once.
+	// bank with: an event dropped for a target, the queue dropped when a
+	// target was removed or paused or its key was revoked or expired (once
+	// per queue, with the target's id and the number of events), events
+	// dropped before a relay key pulled them (with the key's id),
+	// deliveries lost at Shutdown, client-info that could not be read, a
+	// Record.Add that failed; and from the HTTP API, a state file that
+	// could not be written and a bank that could not check an account
+	// token. The errors name a target by its host or its id only, and hold
+	// no credential, path or client address. A panic in it is recovered.
+	// It may be called from several goroutines at once.
 	//
 	// It runs on the goroutine that met the problem, so it should return
 	// soon and must not wait for [Relay.Shutdown]: Shutdown waits for the

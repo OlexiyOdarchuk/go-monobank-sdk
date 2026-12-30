@@ -354,8 +354,8 @@
 // key's scope and its own filter. POST /relay/v1/targets with {"url",
 // "filter"} adds a target of the account or the admin that takes no slot.
 // PATCH /relay/v1/targets/<id> changes "filter" or "paused"; a paused
-// target gets nothing, and nothing is queued for it. Changes of targets
-// from [Options.Targets] last until the process ends.
+// target gets nothing, and nothing is queued for it: what it had queued is
+// dropped. Changes of targets from [Options.Targets] last until the process ends.
 //
 // A URL has to be https, on port 443 or above 1024, without user info,
 // not IngressURL (however its path is spelled, with any query), and its
@@ -372,11 +372,17 @@
 // matching events still enter the queues, under the usual limits, but no
 // new send starts; a delivery taken for a send that did not start goes back
 // to its place in the queue. Once the change is saved, alone or together
-// with another, the queues are dropped, with one report to
-// [Options.OnError] for each that had events: the target's id and their
-// number. If it cannot be saved, also because
+// with another, the queues are dropped. If it cannot be saved, also because
 // Shutdown was called, the target stays, a revoked key works again, and the
 // deliveries go on. See [Relay.RevokeKey].
+//
+// The queue of a target that is removed, replaced by another URL or paused,
+// or whose key is revoked or expires, is dropped with one report to
+// [Options.OnError] if it had events: the target's id, their number and the
+// reason. For an expired key that is at the next change of a key or target,
+// or when the next delivery to the target is due. Deliveries in flight at
+// that moment are not in the number: they may still succeed, and one that
+// fails is lost without a retry or a report.
 //
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and

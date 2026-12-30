@@ -297,11 +297,7 @@ func (r *Relay) isPulled(e *event) bool {
 // pushMail puts f in the mailboxes that get it, and reports whether there
 // was one. Relay.gate and a.mu are held.
 func (a *api) pushMail(f *forward, now time.Time) (taken bool, lost []mailLoss) {
-	// First, so that a mailbox about to be removed does not count.
-	lost = a.mail.dropIdle(now)
-	keys := a.pullKeys(&f.event, now)
-
-	return len(keys) > 0, append(lost, a.mail.push(keys, f, now)...)
+	return a.mail.push(a.pullKeys(&f.event, now), f, now)
 }
 
 func (r *Relay) reportLosses(lost []mailLoss) {
