@@ -2,6 +2,7 @@ package corporate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,8 +22,10 @@ var ErrInvalidGrantCursor = errors.New("corporate: blank grant cursor")
 
 // GrantInfo describes an active grant. RequestIDMask contains only the first
 // and last four characters. Keep the original request ID for [Client.RevokeGrant].
-// A nil ExpiresAt means no expiry. A date that is not RFC 3339 is a decode
-// error of the whole page.
+// ExpiresAt is nil when the bank sends null (no expiry) or leaves the field
+// out; the two are not told apart. An ExpiresAt that is not RFC 3339 is a
+// decode error of the whole page. GrantedAt is zero when the bank did not send
+// it or it could not be read; check it with IsZero.
 type GrantInfo struct {
 	RequestIDMask string     `json:"requestIdMask"`
 	Name          string     `json:"name"`
@@ -30,6 +33,44 @@ type GrantInfo struct {
 	SendIDs       []string   `json:"sendIds"` // Only with permission j.
 	GrantedAt     time.Time  `json:"grantedAt,omitzero"`
 	ExpiresAt     *time.Time `json:"expiresAt"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler. GrantedAt is read leniently: a
+// page is decoded as a whole, so an error would cost the caller every grant of
+// it. ExpiresAt stays strict, because an application decides by it.
+func (g *GrantInfo) UnmarshalJSON(data []byte) error {
+	// encoding/json puts the name of the type into its errors, which are
+	// read by the user of the SDK, so the local type takes the public one.
+	type GrantInfo struct {
+		RequestIDMask string      `json:"requestIdMask"`
+		Name          string      `json:"name"`
+		Permissions   string      `json:"permissions"`
+		SendIDs       []string    `json:"sendIds"`
+		GrantedAt     lenientTime `json:"grantedAt"`
+		ExpiresAt     *time.Time  `json:"expiresAt"`
+	}
+	r := GrantInfo{g.RequestIDMask, g.Name, g.Permissions, g.SendIDs, lenientTime(g.GrantedAt), g.ExpiresAt}
+	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	g.RequestIDMask, g.Name, g.Permissions, g.SendIDs = r.RequestIDMask, r.Name, r.Permissions, r.SendIDs
+	g.GrantedAt, g.ExpiresAt = time.Time(r.GrantedAt), r.ExpiresAt
+
+	return nil
+}
+
+// lenientTime is a time that is left zero when it cannot be read.
+type lenientTime time.Time
+
+// UnmarshalJSON never fails.
+func (t *lenientTime) UnmarshalJSON(data []byte) error {
+	var v time.Time
+	if json.Unmarshal(data, &v) != nil {
+		v = time.Time{}
+	}
+	*t = lenientTime(v)
+
+	return nil
 }
 
 // LogValue omits names, identifiers and grant details.
@@ -68,8 +109,15 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 // Grants lists one page of active grants for the company. Pass an empty
 // cursor for the first page and a limit of 1 to 100, or zero to use the
 // bank default (100). A whitespace-only cursor returns [ErrInvalidGrantCursor].
-// The bank counts even invalid requests towards
-// the limit of 10 requests per minute per X-Key-Id.
+//
+// The bank allows 10 requests per minute per X-Key-Id. Every HTTP request
+// counts, invalid ones and automatic retries included, and with the default
+// retry policy one call makes up to three attempts (see [monobank.WithRetry]).
+// A limiter set with [monobank.WithRateLimiter] is waited on before each
+// attempt, so it counts attempts rather than calls. A request that net/http's
+// transport sends again by itself within an attempt, for example after a
+// reused connection breaks, does not pass through the limiter.
+//
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants/get
 func (c *Client) Grants(ctx context.Context, limit int, cursor string) (*GrantsListResponse, error) {
 	if limit < 0 || limit > 100 {

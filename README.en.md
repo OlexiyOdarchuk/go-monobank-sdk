@@ -409,6 +409,7 @@ func main() {
 `cli.Grants(ctx, 0, "")` returns the first page of active company grants.
 While `page.NextCursor != nil`, fetch the next page with
 `cli.Grants(ctx, 0, *page.NextCursor)`. The bank allows 10 requests per minute per key.
+Every HTTP request counts, the SDK's automatic retries included.
 Save the full `RequestID` during authorization. The mask in the list cannot be
 used with `RevokeGrant`.
 
