@@ -164,11 +164,9 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 // encoding/json fills a struct.
 func hasField(fields map[string]json.RawMessage, name string) bool {
 	for key, value := range fields {
-		if !strings.EqualFold(key, name) || string(value) == "null" {
-			continue
-		}
+		// null leaves s empty.
 		var s string
-		if json.Unmarshal(value, &s) != nil || !isBlank(s) {
+		if strings.EqualFold(key, name) && (json.Unmarshal(value, &s) != nil || !isBlank(s)) {
 			return true
 		}
 	}

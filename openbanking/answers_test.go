@@ -136,6 +136,15 @@ func TestReads_requiredFields(t *testing.T) {
 	}
 }
 
+// encoding/json fills a struct field from a name in any case, so such a
+// field is not missing.
+func TestReads_fieldNameInAnotherCase(t *testing.T) {
+	cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"ConsentStatus":"valid"}`))
+	st, err := cli.ConsentStatus(t.Context(), "c1")
+	require.NoError(t, err)
+	assert.Equal(t, ConsentValid, st.ConsentStatus)
+}
+
 func TestPaymentAuthorisations_blankID(t *testing.T) {
 	for _, ids := range []string{`[""]`, `["a1"," "]`, `[null]`} {
 		cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"authorisationIds":`+ids+`}`))
@@ -271,6 +280,15 @@ func TestCreates_bodyBreaksOff(t *testing.T) {
 			})
 		}
 	}
+}
+
+// An answer over the limit of the client is an accepted one too.
+func TestCreates_answerTooLarge(t *testing.T) {
+	const body = `{"consentId":"new1"}`
+	cli, _ := newTestClient(t, jsonHandler(http.StatusCreated, body), monobank.WithMaxResponseSize(5))
+	_, err := cli.CreateConsent(t.Context(), validConsent(), testConsentOptions())
+	requireAccepted(t, err, body[:5])
+	assert.ErrorIs(t, err, monobank.ErrResponseTooLarge)
 }
 
 // Any other status stays the APIError of that status, without a result.
