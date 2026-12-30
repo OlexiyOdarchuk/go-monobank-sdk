@@ -256,11 +256,11 @@ const MaxResponseBytes = MaxPDFResponseBytes
 
 // APIError is the server-error shape (response body
 // {"message": "..."}). Message keeps the decoded field unchanged within
-// the error body read limit ([MaxJSONResponseBytes]). For logging use Error().
-// For a JSON body without it, or one that cannot be
-// decoded, Message is empty, and for a body that is not JSON (a
-// gateway page) it holds the first 64 bytes on one line. TraceID is
-// the Trace-Id response header, the reference to give support.
+// the error body read limit ([MaxJSONResponseBytes]). For logging use
+// Error(). For a JSON body without the field, or one that cannot be
+// decoded, Message is empty, and for a body that is not JSON (a gateway
+// page) it holds the first 64 bytes on one line. TraceID is the Trace-Id
+// response header, the reference to give support.
 type APIError struct {
 	StatusCode int
 	Message    string `json:"message"`
