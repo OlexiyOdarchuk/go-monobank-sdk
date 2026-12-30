@@ -828,8 +828,15 @@ queue whose attempt has not begun to send: closing the target marks them (`job.l
 they are not sent even if it opens again at once. An attempt being sent is not in it, because
 it may succeed; if it fails and only the closed target keeps it from a retry, `finish` reports
 it on its own. So closing a target loses no queued event without a report, and reports none
-twice. Only an event that a changed filter or scope no longer lets through is dropped at its
-next attempt without one, and counted in `Dropped`.
+twice. An event that a changed filter or scope no longer lets through is dropped when its next
+attempt is due, not when the change is saved: a filter widened again in time still saves it.
+Such retries are due one by one, so the target sums them up by reason (`target.refused`), and
+each attempt ends with a look (`reportRefused`): when the target is idle, with no job waiting
+or in flight, the sum is reported, usually one report for a change. A target that is never
+idle reports it with the first attempt that ends `sumFor` (605 s, the longest retry pause and
+one attempt) or more after the first drop; `Dropped` is right at once. What takes the jobs
+away otherwise, closing the target or `Shutdown`, reports the sum itself. The report is made
+by the attempt, not by the worker, so a slow `OnError` does not hold up the target's queue.
 A pull that waited when the revocation began goes on waiting and gets no events during the save:
 403 once it is saved, an answer as usual, with the events queued meanwhile, if the save
 fails, and 204 if its own wait ends first, with the cursor of its last look before the save,
