@@ -448,6 +448,7 @@ func TestWalletPayment_orderOfChecks(t *testing.T) {
 		split,
 		{acquiring.ErrInvalidAmount, func() { in.Amount = 1 }},
 	}, infoSteps...)
+	steps = append(steps, step{acquiring.ErrInvalidRequest, func() { in.Currency = currency.UAH }})
 
 	requireOrder(t, func(c *acquiring.Client) error { return errOf(c.WalletPayment(context.Background(), in)) }, steps)
 }

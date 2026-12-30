@@ -253,3 +253,71 @@ func TestUnmarshal_rowsWithRulesOfTheirOwn(t *testing.T) {
 	require.ErrorIs(t, err, errTooMany)
 	require.EqualError(t, err, "more than 2 rows")
 }
+
+// counted is a type that decodes itself and notes how much it was given.
+type counted struct {
+	A, B, C int
+	Rows    []struct{ Sum int }
+}
+
+var countedBytes, countedCalls int
+
+func (c *counted) UnmarshalJSON(data []byte) error {
+	countedBytes += len(data)
+	countedCalls++
+	type plain counted
+
+	return json.Unmarshal(data, (*plain)(c))
+}
+
+// With two faults the one that is named is one of them, whatever the order of
+// the keys.
+func TestUnmarshal_twoFaults(t *testing.T) {
+	for _, body := range []string{
+		`{"C":1,"B":"s3cret","A":"s3cret"}`, `{"A":"s3cret","B":"s3cret","C":1}`,
+		`{"Rows":[{"Sum":1},{"Sum":"s3cret"},{"Sum":"s3cret"}],"B":"s3cret"}`,
+		`{"Rows":[{"Sum":1,"Sun":2},{"Sum":"s3cret"}],"C":"s3cret","A":0,"B":0}`,
+	} {
+		err := jsonfield.Unmarshal([]byte(body), new(counted))
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "s3cret")
+		assert.Regexp(t, `^field "(A|B|C|Rows\[1\]\.Sum)" is not a whole number$`, err.Error())
+		for _, fine := range []string{`"A":0`, `"B":0`, `"C":1`} {
+			if strings.Contains(body, fine) {
+				assert.NotContains(t, err.Error(), `"`+fine[1:2]+`"`, body)
+			}
+		}
+	}
+}
+
+// The search costs a bounded amount of decoding, and a large value is not
+// looked through for texts to hide.
+func TestUnmarshal_largeAnswer(t *testing.T) {
+	const limit = 24 << 20
+	for _, rows := range []int{1000, 100_000} {
+		body := `{"Rows":[` + strings.Repeat(`{"Sum":1234567},`, rows) + `{"Sum":"s3cret"}]}`
+		countedBytes, countedCalls = 0, 0
+		start := time.Now()
+		err := jsonfield.Unmarshal([]byte(body), new(counted))
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "s3cret")
+		assert.Less(t, countedBytes, limit+2*len(body), "%d bytes, %d calls, %s", len(body), countedCalls, time.Since(start))
+		if rows == 1000 {
+			require.EqualError(t, err, `field "Rows[1000].Sum" is not a whole number`)
+		} else {
+			require.EqualError(t, err, `a value inside field "Rows" has another type`)
+		}
+	}
+}
+
+// quoting is a type whose error repeats a part of a long value.
+type quoting string
+
+func (*quoting) UnmarshalJSON(data []byte) error { return fmt.Errorf("odd: %.12s", data) }
+
+func TestUnmarshal_errorOfALongValue(t *testing.T) {
+	var out struct{ Text quoting }
+	err := jsonfield.Unmarshal([]byte(`{"Text":"s3cret `+strings.Repeat("x", 100_000)+`"}`), &out)
+	require.ErrorContains(t, err, `field "Text"`)
+	assert.NotContains(t, err.Error(), "s3cret")
+}

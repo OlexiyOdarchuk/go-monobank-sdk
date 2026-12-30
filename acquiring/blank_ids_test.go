@@ -180,7 +180,7 @@ func TestWalletPayment_blankToken(t *testing.T) {
 				if blank == "" {
 					continue
 				}
-				in := acquiring.WalletPaymentRequest{Amount: 1}
+				in := acquiring.WalletPaymentRequest{Amount: 1, Currency: 980, InitiationKind: acquiring.InitMerchant}
 				set(&in, blank)
 				_, err := cli.WalletPayment(t.Context(), &in)
 				require.ErrorIs(t, err, acquiring.ErrEmptyID, "%q", blank)
@@ -191,11 +191,11 @@ func TestWalletPayment_blankToken(t *testing.T) {
 			var body map[string]any
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-				_, _ = w.Write([]byte(`{}`))
+				_, _ = w.Write([]byte(anyAnswer))
 			}))
 			defer srv.Close()
 			cli = acquiring.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()))
-			in := acquiring.WalletPaymentRequest{Amount: 1}
+			in := acquiring.WalletPaymentRequest{Amount: 1, Currency: 980, InitiationKind: acquiring.InitMerchant}
 			set(&in, " a b ")
 			_, err := cli.WalletPayment(t.Context(), &in)
 			require.NoError(t, err)

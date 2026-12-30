@@ -3,7 +3,9 @@ package notsent
 import (
 	"net/http"
 	"net/http/httptrace"
-	"sync"
+	"reflect"
+	"runtime"
+	"strings"
 	"sync/atomic"
 )
 
@@ -52,9 +54,9 @@ func (c *Connection) Failed() bool { return c.asked.Load() && !c.used.Load() }
 // seen from outside: a transport that has one for https is taken for a plain
 // one.
 //
-// The answer is found on the first call and kept. A client without a
-// transport uses [http.DefaultTransport], which a program may replace at any
-// time, so for one the variable is read on each call, as net/http does.
+// The transport is looked at on each call: a program may fill TLSNextProto or
+// replace [http.DefaultTransport], which a client without a transport uses, at
+// any time.
 func Reports(doer any) func() bool {
 	c, ok := doer.(*http.Client)
 	if !ok || c == nil {
@@ -64,7 +66,7 @@ func Reports(doer any) func() bool {
 		return func() bool { return plain(http.DefaultTransport) }
 	}
 
-	return sync.OnceValue(func() bool { return plain(c.Transport) })
+	return func() bool { return plain(c.Transport) }
 }
 
 func plain(rt http.RoundTripper) bool {
@@ -73,8 +75,17 @@ func plain(rt http.RoundTripper) bool {
 		return false
 	}
 
-	// net/http puts an entry of its own into TLSNextProto on first use, and
-	// Clone leaves that one out. Clone also waits for that first use, so this
-	// does not race with a request.
-	return len(tr.Clone().TLSNextProto) == 0
+	// net/http puts entries of its own into TLSNextProto on first use, and
+	// they are told apart by the package of the function. Clone waits for that
+	// first use, after which net/http only reads the map, so this does not race
+	// with a request.
+	_ = tr.Clone()
+	for _, next := range tr.TLSNextProto {
+		// A nil function has no name.
+		if !strings.HasPrefix(runtime.FuncForPC(reflect.ValueOf(next).Pointer()).Name(), "net/http.") {
+			return false
+		}
+	}
+
+	return true
 }

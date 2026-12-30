@@ -58,6 +58,21 @@ func explicitCalls(t *testing.T) map[string]func(context.Context, any) error {
 		"acquiring.WalletPayment": on(func(ctx context.Context, c *acquiring.Client) error {
 			return fails(c.WalletPayment(ctx, &acquiring.WalletPaymentRequest{Amount: 100, Currency: currency.UAH, CardToken: "t", InitiationKind: acquiring.InitMerchant}))
 		}),
+		"acquiring.POSTransactionCancel": on(func(ctx context.Context, c *acquiring.Client) error {
+			return c.POSTransactionCancel(ctx, &acquiring.POSTransactionCancelRequest{RRN: "a", Amount: 100})
+		}),
+		"acquiring.POSTransactionCancelWithResponse": on(func(ctx context.Context, c *acquiring.Client) error {
+			return fails(c.POSTransactionCancelWithResponse(ctx, &acquiring.POSTransactionCancelRequest{RRN: "a", Amount: 100}))
+		}),
+		"acquiring.SubscriptionCreate": on(func(ctx context.Context, c *acquiring.Client) error {
+			return fails(c.SubscriptionCreate(ctx, &acquiring.SubscriptionCreateRequest{Amount: 100, Interval: "1m"}))
+		}),
+		"acquiring.SubscriptionEdit": on(func(ctx context.Context, c *acquiring.Client) error {
+			return c.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{SubscriptionID: "a", Action: acquiring.SubscriptionCancel})
+		}),
+		"acquiring.SyncPayment": on(func(ctx context.Context, c *acquiring.Client) error {
+			return fails(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 100, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "a"}}))
+		}),
 		"business.CreateSalaryRegistry": on(func(ctx context.Context, c *business.Client) error {
 			return fails(c.CreateSalaryRegistry(ctx, uuid, &business.CreateSalaryRegistryRequest{RegistryName: "a", SenderIBAN: iban, SalaryRegistryType: "salary", From: "2026-01-01", To: "2026-01-31", Recipients: recipients}))
 		}),

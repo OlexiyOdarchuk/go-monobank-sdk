@@ -73,9 +73,9 @@ type SubscriptionWebHookURLs struct {
 //	"1m"  — monthly
 //	"1y"  — yearly
 //
-// The docs give only these examples and no further rules (whether N
-// may be 0 or how large it may be is not stated). The SDK does not
-// pre-validate the format — stick to the documented shape.
+// The docs give only these examples and no further rules. Another form, and
+// an N of 0, which names no interval, returns [ErrInvalidRequest] before
+// the request; how large N may be is left to the bank.
 type SubscriptionCreateRequest struct {
 	Amount      int64                    `json:"amount"`
 	Currency    currency.Code            `json:"ccy,omitempty"`
@@ -269,6 +269,9 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 	if err := requirePositiveAmount("SubscriptionCreateRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
+	if err := checkInterval(in.Interval); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
@@ -278,11 +281,8 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionCreateResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(SubscriptionCreateResponse), "", fieldSubscriptionID, fieldPageURL)
 }
 
 // SubscriptionEdit manages an existing subscription. The only
@@ -304,8 +304,8 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 // not prove that the refund was made. Do not refund again until the bank
 // confirms the outcome.
 //
-// An empty or blank SubscriptionID returns [ErrEmptyID] and nothing is
-// sent.
+// An empty or blank SubscriptionID returns [ErrEmptyID], an Action other
+// than cancel [ErrInvalidRequest], and nothing is sent.
 func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditRequest) error {
 	if in == nil {
 		return ErrNilRequest
@@ -316,6 +316,9 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 	if in.RefundAmount < 0 {
 		return fmt.Errorf("%w: SubscriptionEditRequest.RefundAmount must not be negative", ErrInvalidAmount)
 	}
+	if in.Action != SubscriptionCancel {
+		return invalid("SubscriptionEditRequest.Action must be cancel")
+	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return fmt.Errorf("marshal: %w", err)
@@ -325,7 +328,7 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, in.SubscriptionID)
 }
 
 // SubscriptionRemove invalidates a subscription that has not been
@@ -352,7 +355,7 @@ func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) 
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, subscriptionID)
 }
 
 // SubscriptionStatus returns the subscription's current state:
@@ -371,19 +374,25 @@ func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) 
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readObject(c, req, new(SubscriptionStatusResponse),
+		fieldSubscriptionID, fieldStatus, fieldAmount, fieldCurrency)
 }
 
 // SubscriptionList returns a page of the merchant's subscriptions
 // for the given period. opts.DateFrom is required. Limit/Page drive
-// pagination (API defaults: limit=20, page=1).
+// pagination (API defaults: limit=20, page=1); zero leaves it to the
+// default. A DateTo before DateFrom returns [ErrInvalidPeriod] and a
+// negative Limit or Page [ErrInvalidRequest], before the request.
+//
+// A row whose ID, status or amount cannot be read is left out and named in
+// the error, which comes together with the rest of the page.
 func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOptions) (*SubscriptionsListResponse, error) {
 	if opts.DateFrom.IsZero() {
 		return nil, fmt.Errorf("SubscriptionList: DateFrom is required")
+	}
+	if err := checkPage(opts.DateFrom, opts.DateTo, opts.Limit, opts.Page); err != nil {
+		return nil, err
 	}
 	q := url.Values{}
 	// The docs ask for RFC 3339 and their example carries an offset
@@ -408,16 +417,27 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionsListResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	rows, err := o.list(fieldList, false)
+	if err != nil {
+		return nil, err
+	}
+	read, err := readRows(fieldList, fieldSubscriptionID, rows, readSubscriptionListItem)
+	// The rows are in read, and the rest of the page is not money.
+	o.drop(fieldList)
+	out, _ := decode[SubscriptionsListResponse](o)
+	out.List = read
+
+	return &out, err
 }
 
 // SubscriptionPayments returns a page of charges for a specific
 // subscription. opts.SubscriptionID and opts.DateFrom are required. An
-// empty or blank SubscriptionID returns [ErrEmptyID] before the request.
+// empty or blank SubscriptionID returns [ErrEmptyID] before the request. The
+// period and the page are checked as in [Client.SubscriptionList].
 //
 // A missing charge in this list does not establish that the buyer was
 // never charged. Reconcile before initiating another payment. If the list
@@ -428,12 +448,18 @@ func (c *Client) SubscriptionList(ctx context.Context, opts SubscriptionListOpti
 // The docs do not state the order of the charges, and a page holds 20 by
 // default. To find the latest one, read every page with
 // [Client.SubscriptionPaymentsAll] and compare ChargedAt.
+//
+// A charge whose status, amount or currency cannot be read is left out and
+// named in the error, which comes together with the rest of the page.
 func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaymentsOptions) (*SubscriptionPaymentsResponse, error) {
 	if blankID(opts.SubscriptionID) {
 		return nil, fmt.Errorf("%w: SubscriptionPayments: SubscriptionID is required", ErrEmptyID)
 	}
 	if opts.DateFrom.IsZero() {
 		return nil, fmt.Errorf("SubscriptionPayments: DateFrom is required")
+	}
+	if err := checkPage(opts.DateFrom, opts.DateTo, opts.Limit, opts.Page); err != nil {
+		return nil, err
 	}
 	q := url.Values{}
 	q.Set("subscriptionId", opts.SubscriptionID)
@@ -453,11 +479,21 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SubscriptionPaymentsResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+	rows, err := o.list("payments", true)
+	if err != nil {
+		return nil, err
+	}
+	read, err := readRows("payments", fieldSubscriptionID, rows, readSubscriptionPayment)
+	// The rows are in read, and the rest of the page is not money.
+	o.drop("payments")
+	out, _ := decode[SubscriptionPaymentsResponse](o)
+	out.Payments = read
+
+	return &out, err
 }
 
 // SubscriptionListAll lazily iterates every page of
@@ -469,66 +505,42 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 //	    if err != nil { return err }
 //	    process(s)
 //	}
+//
+// An error for rows that cannot be read comes after the readable rows of
+// the page; a caller that does not stop at it gets the next page. Any other
+// error is the last item. That includes a page with rows if no page said
+// what TotalPages is, since there may be more rows. An empty page before the
+// last one does not end the walk, but three of them in a row do, with an
+// error that matches [monobank.ErrEmptyResponse].
 func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListOptions) iter.Seq2[SubscriptionListItem, error] {
 	return func(yield func(SubscriptionListItem, error) bool) {
-		page := opts.Page
-		if page < 1 {
-			page = 1
-		}
-		for {
-			if err := ctx.Err(); err != nil {
-				_ = yield(SubscriptionListItem{}, err)
-				return
-			}
+		walkPages(ctx, opts.Page, yield, func(page int) ([]SubscriptionListItem, int, bool, error) {
 			cur := opts
 			cur.Page = page
 			resp, err := c.SubscriptionList(ctx, cur)
-			if err != nil {
-				_ = yield(SubscriptionListItem{}, err)
-				return
+			if resp == nil {
+				return nil, 0, false, err
 			}
-			for _, s := range resp.List {
-				if !yield(s, nil) {
-					return
-				}
-			}
-			if len(resp.List) == 0 || page >= resp.Pagination.TotalPages {
-				return
-			}
-			page++
-		}
+
+			return resp.List, resp.Pagination.TotalPages, true, err
+		})
 	}
 }
 
 // SubscriptionPaymentsAll lazily iterates every page of
-// [Client.SubscriptionPayments] for a specific subscription.
+// [Client.SubscriptionPayments] for a specific subscription. Errors come as
+// in [Client.SubscriptionListAll].
 func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionPaymentsOptions) iter.Seq2[SubscriptionPayment, error] {
 	return func(yield func(SubscriptionPayment, error) bool) {
-		page := opts.Page
-		if page < 1 {
-			page = 1
-		}
-		for {
-			if err := ctx.Err(); err != nil {
-				_ = yield(SubscriptionPayment{}, err)
-				return
-			}
+		walkPages(ctx, opts.Page, yield, func(page int) ([]SubscriptionPayment, int, bool, error) {
 			cur := opts
 			cur.Page = page
 			resp, err := c.SubscriptionPayments(ctx, cur)
-			if err != nil {
-				_ = yield(SubscriptionPayment{}, err)
-				return
+			if resp == nil {
+				return nil, 0, false, err
 			}
-			for _, p := range resp.Payments {
-				if !yield(p, nil) {
-					return
-				}
-			}
-			if len(resp.Payments) == 0 || page >= resp.Pagination.TotalPages {
-				return
-			}
-			page++
-		}
+
+			return resp.Payments, resp.Pagination.TotalPages, true, err
+		})
 	}
 }

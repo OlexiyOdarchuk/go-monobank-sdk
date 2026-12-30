@@ -16,6 +16,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
@@ -155,7 +156,32 @@ func TestDecodeError_namesTheFieldNotTheValue(t *testing.T) {
 				Amount: money.New(15000, currency.UAH), Purpose: "purpose", CallbackURL: "https://example.test/callback",
 			}))
 		}},
-		"acquiring": {`{"invoiceId":"a","amount":"` + value + `"}`, `field "amount"`, func(o ...monobank.Option) error {
+		"canceled payment": {`["` + value + `"]`, "not a JSON object", func(o ...monobank.Option) error {
+			return fails(personal.New("tok", o...).CancelPayment(ctx, "p"))
+		}},
+		"payslips": {`{"result":{"totalEmployees":["` + value + `"]}}`, `field "result.totalEmployees"`, func(o ...monobank.Option) error {
+			return fails(business.New("tok", o...).ImportStatus(ctx, "2026-01"))
+		}},
+		"payslips, not JSON": {`Ж` + value, "not JSON", func(o ...monobank.Option) error {
+			return fails(business.New("tok", o...).ImportStatus(ctx, "2026-01"))
+		}},
+		"bank, not JSON": {`Ж` + value, "not JSON", func(o ...monobank.Option) error { return fails(bank.New(o...).Rates(ctx)) }},
+		"openbanking, not JSON": {`Ж` + value, "not JSON", func(o ...monobank.Option) error {
+			return fails(openbanking.New(o...).ConsentStatus(ctx, "c"))
+		}},
+		"openbanking, not an object": {`["` + value + `"]`, "not a JSON object", func(o ...monobank.Option) error {
+			return fails(openbanking.New(o...).ConsentStatus(ctx, "c"))
+		}},
+		"acquiring, not JSON": {`Ж` + value, "not JSON", func(o ...monobank.Option) error {
+			return fails(acquiring.New("tok", o...).InvoiceStatus(ctx, "a"))
+		}},
+		"acquiring, not an object": {`["` + value + `"]`, "not a JSON object", func(o ...monobank.Option) error {
+			return fails(acquiring.New("tok", o...).InvoiceStatus(ctx, "a"))
+		}},
+		"acquiring, a list": {`{"list":[{"qrId":["` + value + `"]}]}`, `field "[0].qrId"`, func(o ...monobank.Option) error {
+			return fails(acquiring.New("tok", o...).QRList(ctx))
+		}},
+		"acquiring": {`{"invoiceId":"a","status":"success","amount":"` + value + `"}`, "amount that cannot be read", func(o ...monobank.Option) error {
 			return fails(acquiring.New("tok", o...).InvoiceStatus(ctx, "a"))
 		}},
 		"business": {`{"id":["` + value + `"]}`, `field "id"`, func(o ...monobank.Option) error {
@@ -181,6 +207,7 @@ func TestDecodeError_namesTheFieldNotTheValue(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
+			assert.NotRegexp(t, "json:|invalid character|Go value", err.Error())
 			for level := err; level != nil; level = errors.Unwrap(level) {
 				assert.NotContains(t, level.Error(), value)
 			}

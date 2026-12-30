@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
@@ -27,6 +28,8 @@ var ErrNilRequest = errors.New("acquiring: request body is nil")
 //     zero for debit and hold, and any other amount for verification.
 //     A PaymentType this SDK does not know is checked only for a
 //     negative Amount, since the bank may add types;
+//   - by [Client.FinalizeInvoice] when Amount is zero or negative: the
+//     spec requires it;
 //   - by [Client.SubscriptionEdit] when RefundAmount is negative (zero
 //     means no refund);
 //   - by [Client.CancelInvoicePartial], [Client.FinalizeInvoicePartial],
@@ -96,7 +99,7 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 	if err := checkOrderData(in.MerchantPaymInfo); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
@@ -105,11 +108,8 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out CreateInvoiceResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(CreateInvoiceResponse), "", fieldInvoiceID, fieldPageURL)
 }
 
 // InvoiceStatus returns the invoice's current state: status (created
@@ -120,6 +120,11 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 // service as the main mechanism for checking an invoice's status after
 // an operation" — prefer webhooks, and call this when you suspect you
 // missed one (see also [Client.PollInvoice]).
+//
+// If an entry of the refund history cannot be read, the state comes with
+// the other entries and an error: do not decide on a refund by it. Without
+// a readable ID, status, amount or currency the error comes with whatever
+// was read.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--status
 //
 // An empty or blank invoiceID returns [ErrEmptyID] before the request.
@@ -134,14 +139,16 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out InvoiceStatusResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
-	return &out, nil
+
+	return readInvoice(o)
 }
 
-// CancelInvoice refunds a paid invoice in full: leave Amount zero, and
+// CancelInvoice refunds a paid invoice in full. For an amount your code
+// computed always use [Client.CancelInvoicePartial]. Leave Amount zero, and
 // it stays off the wire, which the docs define as a full refund. For a
 // partial refund use [Client.CancelInvoicePartial], which refuses a
 // zero amount; here a bug that computes a partial amount of 0 refunds
@@ -204,21 +211,16 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out CancelResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(CancelResponse), in.InvoiceID, fieldStatus)
 }
 
 // FinalizeInvoice finalizes (captures) a hold invoice in full: it
-// captures the previously authorized amount. For a partial capture,
-// where the rest of the authorized funds is released, use
-// [Client.FinalizeInvoicePartial], which refuses a zero amount instead
-// of leaving it off the wire. The current spec marks Amount as
-// required, so pass it explicitly. The SDK still accepts a zero Amount
-// and leaves it off the wire, but neither spec says what the bank does
-// then; see [FinalizeRequest.Amount]. Items are needed for
+// captures the previously authorized amount, given as Amount. The spec
+// marks it required, and a zero or negative one returns
+// [ErrInvalidAmount] before the request. For a partial capture, where
+// the rest of the authorized funds is released, use
+// [Client.FinalizeInvoicePartial]. Items are needed for
 // fiscalization when the finalized amount differs from the original
 // payment.
 //
@@ -229,7 +231,7 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 // What each outcome means:
 //   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
 //     InvoiceID) or
-//     [ErrInvalidAmount] (a negative Amount): nothing was sent.
+//     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
 //   - nil error: Status success means the bank accepted the request,
 //     not that the funds have been captured.
 //   - an [*monobank.APIError] with a 4xx status other than 408 and 429:
@@ -248,8 +250,8 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 	if blankID(in.InvoiceID) {
 		return nil, emptyID("InvoiceID")
 	}
-	if in.Amount < 0 {
-		return nil, fmt.Errorf("%w: FinalizeRequest.Amount must not be negative", ErrInvalidAmount)
+	if err := requirePositiveAmount("FinalizeRequest.Amount", in.Amount); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -260,11 +262,8 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out FinalizeResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(FinalizeResponse), in.InvoiceID, fieldStatus)
 }
 
 // CancelInvoicePartial refunds part of a paid invoice: exactly in.Amount,
@@ -296,12 +295,7 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 	if in.Amount <= 0 {
 		return nil, fmt.Errorf("%w: PartialCancelRequest.Amount must be positive", ErrInvalidAmount)
 	}
-	var out CancelResponse
-	if err := c.postJSON(ctx, "/api/merchant/invoice/cancel", in, &out); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return moveMoney(ctx, c, "/api/merchant/invoice/cancel", in, new(CancelResponse), in.InvoiceID)
 }
 
 // FinalizeInvoicePartial captures part of a hold: exactly in.Amount, in
@@ -331,12 +325,7 @@ func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalize
 	if in.Amount <= 0 {
 		return nil, fmt.Errorf("%w: PartialFinalizeRequest.Amount must be positive", ErrInvalidAmount)
 	}
-	var out FinalizeResponse
-	if err := c.postJSON(ctx, "/api/merchant/invoice/finalize", in, &out); err != nil {
-		return nil, err
-	}
-
-	return &out, nil
+	return moveMoney(ctx, c, "/api/merchant/invoice/finalize", in, new(FinalizeResponse), in.InvoiceID)
 }
 
 // checkInvoiceAmount returns [ErrInvalidAmount] for a negative amount,
@@ -394,19 +383,20 @@ func requirePositiveAmount(field string, amount int64) error {
 	return nil
 }
 
-// postJSON sends in as the JSON body of a POST to path and decodes the
-// 200 response into out. Both callers move money, so it is sent once.
-func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
+// moveMoney sends in as the JSON body of a POST to path, for the invoice
+// invoiceID, and reads the answer into out. Both callers move money, so it
+// is sent once.
+func moveMoney[T any](ctx context.Context, c *Client, path string, in any, out *T, invoiceID string) (*T, error) {
 	body, err := json.Marshal(in)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return nil, fmt.Errorf("marshal: %w", err)
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return c.c.Do(req, out, http.StatusOK)
+	return readWrite(c, req, out, invoiceID, fieldStatus)
 }
 
 // RemoveInvoice invalidates an unpaid invoice. After that the
@@ -434,7 +424,7 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, invoiceID)
 }
 
 // FiscalChecks returns the fiscal checks attached to an invoice
@@ -465,11 +455,10 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out FiscalChecksResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return out.Checks, nil
+	var out []FiscalCheck
+	err = c.readList(req, &out, "checks", false)
+
+	return out, err
 }
 
 // Receipt returns the base64-encoded PDF receipt for an invoice. If
@@ -491,13 +480,20 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // retried as usual.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--receipt
 //
-// An empty or blank invoiceID returns [ErrEmptyID] before the request.
+// A 200 without a file is an error if no email was given. With an email it
+// is not: the docs do not say that the file then comes too.
+//
+// An empty or blank invoiceID returns [ErrEmptyID] before the request, and
+// an email of whitespace only [ErrInvalidRequest].
 func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*ReceiptResponse, error) {
 	if err := c.guardReceipt(); err != nil {
 		return nil, err
 	}
 	if blankID(invoiceID) {
 		return nil, emptyID("invoiceID")
+	}
+	if email != "" && strings.TrimSpace(email) == "" {
+		return nil, invalid("email has only whitespace; pass an empty one for no letter")
 	}
 	q := url.Values{}
 	q.Set("invoiceId", invoiceID)
@@ -513,10 +509,28 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out ReceiptResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	body, cut, err := c.send(req)
+	if err != nil {
 		return nil, err
 	}
+	o, err := parseAnswer(body, cut)
+	var out ReceiptResponse
+	if err == nil {
+		var bad map[string]error
+		out, bad = decode[ReceiptResponse](o)
+		// The spec does not require the file. With an email the letter is
+		// what was asked for; without one, only the file is.
+		if email == "" || o.errCode() != "" {
+			err = o.need(bad, "file")
+		}
+	}
+	if email != "" {
+		err = withNote(err, "the letter may have been sent")
+	}
+	if err != nil {
+		return nil, err
+	}
+
 	return &out, nil
 }
 
@@ -560,7 +574,7 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 	if err := checkRedirectURL(in.InitiationKind, in.RedirectURL); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
@@ -569,11 +583,8 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out PaymentDirectResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(PaymentDirectResponse), "", fieldInvoiceID, fieldStatus)
 }
 
 // SyncPayment is a synchronous charge for Apple Pay/Google Pay and
@@ -588,7 +599,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // MerchantPaymInfo is a [SyncMerchantPaymInfo], with only Reference and
 // Destination: that is all the spec gives merchantPaymInfo here, and with
 // no basket the split guard of [ErrTestMode] has nothing to check. A zero
-// or negative Amount returns [ErrInvalidAmount] and nothing is sent.
+// or negative Amount returns [ErrInvalidAmount] and nothing is sent. So do,
+// with [ErrInvalidRequest], a request without a Currency and one with none
+// or several of CardData, ApplePay and GooglePay: the spec asks for one.
 //
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
 // payment module for a CMS: the spec lists them on this operation too.
@@ -614,6 +627,9 @@ func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*Sync
 	if err := requirePositiveAmount("SyncPaymentRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
+	if err := checkSyncPayment(in); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
@@ -623,9 +639,6 @@ func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*Sync
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SyncPaymentResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+
+	return readWrite(c, req, new(SyncPaymentResponse), "", fieldInvoiceID, fieldStatus)
 }
