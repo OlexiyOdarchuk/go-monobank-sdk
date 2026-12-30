@@ -52,6 +52,7 @@ var callClasses = []callClass{
 	{name: "PUT", method: http.MethodPut, body: true, afterNetwork: 1},
 	{name: "DELETE", method: http.MethodDelete, afterNetwork: 1},
 	{name: "POST with WithUnsafeRetries", method: http.MethodPost, body: true, unsafe: true, afterNetwork: 1},
+	{name: "POST with WithUnsafeRetries and X-Idempotency-Key", method: http.MethodPost, body: true, unsafe: true, otherKey: true, afterNetwork: 1},
 	{name: "GET sent once", method: http.MethodGet, marked: true, afterNetwork: 1},
 	{name: "POST sent once", method: http.MethodPost, body: true, marked: true, afterNetwork: 1},
 	{name: "keyed POST sent once", method: http.MethodPost, body: true, key: true, marked: true, afterNetwork: 1},

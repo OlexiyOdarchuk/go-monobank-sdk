@@ -185,6 +185,14 @@ func TestRequestHook_contextHasNoMarksOfTheCall(t *testing.T) {
 	assert.Equal(t, 1, call.Sent())
 }
 
+// The same for a marked call that nobody tracks.
+func TestRequestHook_contextHasNoMark(t *testing.T) {
+	marked := true
+	c := New(WithHTTPDoer(answerDoer(http.StatusOK)), WithRequestHook(func(r *http.Request) { marked = noretry.Is(r.Context()) }))
+	require.NoError(t, c.Do(callClass{method: http.MethodPost, body: true, marked: true}.request(t, t.Context()), nil))
+	assert.False(t, marked)
+}
+
 func answerDoer(status int) HTTPDoer {
 	return doerFunc(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
