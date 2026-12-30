@@ -15,6 +15,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -369,12 +370,12 @@ func readAccessStatus(body []byte) (out AccessStatus, err error) {
 		ValidUntil    json.RawMessage `json:"validUntil"`
 		ProlongStatus json.RawMessage `json:"prolongStatus"`
 	}
-	if err := json.Unmarshal(body, &sent); err != nil {
+	if err := jsonfield.Unmarshal(body, &sent); err != nil {
 		return out, err
 	}
 	var problems []error
 	if len(sent.ProlongStatus) > 0 {
-		if err := json.Unmarshal(sent.ProlongStatus, &out.ProlongStatus); err != nil {
+		if err := jsonfield.Unmarshal(sent.ProlongStatus, &out.ProlongStatus); err != nil {
 			problems = append(problems, fmt.Errorf("prolongStatus: %w", err))
 		}
 	}

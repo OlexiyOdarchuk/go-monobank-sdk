@@ -30,7 +30,7 @@ func (p *Page) UnmarshalJSON(data []byte) error {
 	out := make(bank.Transactions, len(rows))
 	for i := range rows {
 		if rows[i].missing != "" {
-			return fmt.Errorf("row %d of %d of the statement has no %s", i+1, len(rows), rows[i].missing)
+			return missingField(fmt.Sprintf("row %d of %d of the statement has no %s", i+1, len(rows), rows[i].missing))
 		}
 		out[i] = rows[i].tx
 	}
@@ -38,6 +38,15 @@ func (p *Page) UnmarshalJSON(data []byte) error {
 
 	return nil
 }
+
+// missingField is the error of a row that lacks a field, which it names.
+type missingField string
+
+func (e missingField) Error() string { return string(e) }
+
+// NamesField tells package jsonfield that the text says where the fault is
+// and shows no value.
+func (missingField) NamesField() {}
 
 // pageRow is a row and the first field it cannot do without that is absent
 // or null, "" for none. An empty id is a value: the walk can tell such rows.

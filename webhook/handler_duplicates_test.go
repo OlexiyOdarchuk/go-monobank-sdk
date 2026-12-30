@@ -157,3 +157,13 @@ func TestHandler_unknownTypeAnswerDoesNotDependOnTheStore(t *testing.T) {
 		g.overHTTP(t, Options{DedupClaim: &failingStore{err: down}, OnUnknownEvent: g.onUnknown})(futureEvent))
 	assert.Empty(t, g.unknown)
 }
+
+// A claim that is not ours is not released when the function panics.
+func TestHandler_unknownTypeReleasesOnlyItsOwnClaim(t *testing.T) {
+	for state, want := range map[ClaimState]int{ClaimBusy: 1, ClaimAcquired: 2} {
+		store := &failingStore{state: state}
+		h := newRelayHandler(t, Options{DedupClaim: store, OnUnknownType: func(context.Context, []byte) { panic("down") }})
+		assert.Panics(t, func() { serve(h, freshPOST(t, futureEvent)) })
+		assert.Equal(t, want, store.calls, "Claim, and Release of a claim that was acquired")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
@@ -160,14 +161,10 @@ func WithAuth(a auth.Authorizer) Option {
 // The logger fires per attempt — retries produce multiple records.
 // nil is ignored. Default: do not log.
 //
-// In the Warn record, url is the route template, for example
+// In every record url is the route template, for example
 // https://api.monobank.ua/personal/statement/{account}/{from}/{to},
-// and err names URLs the same way; neither has the query.
-//
-// CAUTION (PII): Debug records have the request path with its values,
-// such as the account id in /personal/statement/{account}/..., but not
-// the query. Do not enable Debug in production, or filter the url
-// attribute in your own slog.Handler (banking secrecy).
+// without the values in the path and without the query, and err names URLs
+// the same way.
 //
 //	cli := personal.New(token, monobank.WithLogger(slog.Default()))
 func WithLogger(l *slog.Logger) Option {
@@ -306,8 +303,8 @@ func isInsecureBaseURL(uri string) bool {
 	return true
 }
 
-// WithRetry changes the automatic retry of transient failures (5xx and
-// 429), which is on without this option: 3 attempts in total, the first
+// WithRetry changes the automatic retry of transient failures (5xx, 429 and
+// failures of the network), which is on without this option: 3 attempts in total, the first
 // one included, with a base delay of 500 ms and a maximum of 30 s. The
 // pause before a retry is what the response asks for in Retry-After, or
 // else a random time between a half and the whole of
@@ -327,9 +324,27 @@ func isInsecureBaseURL(uri string) bool {
 // personal.Client.PaymentStatus and corporate.Client.RegistrationStatus. Other POST
 // and PATCH requests require an Idempotency-Key header or
 // [WithUnsafeRetries]; and a method whose godoc says its request is sent
-// once never is. A transport failure (a refused connection, a timeout) is
-// returned without a retry, and so is a 4xx other than 429, because it is
-// an answer and not an accident.
+// once never is. A 4xx other than 429 is returned without a retry, because
+// it is an answer and not an accident.
+//
+// After a failure of the network (a connection that breaks, a timeout of
+// the attempt) it is not known whether the server got the request, so fewer
+// are retried: GET, HEAD, OPTIONS, the read-only POST and requests with
+// an Idempotency-Key. PUT, DELETE and what only [WithUnsafeRetries] allows are
+// returned. A request that could not connect at all (a failed lookup, a
+// refused connection, a failed TLS handshake) was not sent, so it is retried
+// whatever it is. A request that is sent once is retried only then: when no
+// connection was made. This last rule holds only with the standard transport:
+// the default client, or an *http.Client whose Transport is nil or an
+// *http.Transport itself. Another one, a wrapper that adds tracing for
+// example, or an [HTTPDoer] may not report its connections, so with it a call
+// that is sent once, and any other write without a key, is not repeated after
+// a failed connection. An *http.Transport with a function of yours in
+// TLSNextProto counts as another one; so should one with RegisterProtocol for
+// https, but the SDK cannot see that. An answer that breaks off is returned as
+// an error, and nothing is retried once the caller's context has ended.
+//
+// When the attempts are used up, the error is that of the last one.
 //
 // Each attempt has its own timeout, takes its own token from
 // [WithRateLimiter] and runs the hooks again, so bound the whole call with
@@ -340,9 +355,10 @@ func isInsecureBaseURL(uri string) bool {
 //
 // A pause that would last until the context's deadline or longer is not
 // slept: the call returns at once, with an error that wraps both
-// [context.DeadlineExceeded] and the [APIError] of the last answer. If the
-// context ends, or the limiter fails, while the call waits to retry, the
-// error wraps that error and the APIError in the same way.
+// [context.DeadlineExceeded] and the failure of the last attempt, an
+// [APIError] for example. If the context ends, or the limiter fails, while
+// the call waits to retry, the error wraps that error and the failure in the
+// same way.
 //
 // maxDelay caps every backoff sleep. When the server asks for a wait in
 // Retry-After (or corp-api's X-Rate-Limit-Retry-After-Seconds), that
@@ -435,8 +451,9 @@ func WithUserAgent(ua string) Option {
 func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 
 // WithUnsafeRetries enables automatic retries for POST/PATCH without
-// an Idempotency-Key header. By default those are not retried, because
-// a 502/504 from the load balancer can arrive AFTER upstream has already
+// an Idempotency-Key header after a 5xx or a 429; [WithRetry] says what
+// happens after a failure of the network. By default those are not retried,
+// because a 502/504 from the load balancer can arrive AFTER upstream has already
 // processed the request — a retry then does the operation twice.
 //
 // The option does not cover the SDK methods whose godoc says the request
@@ -472,7 +489,10 @@ func WithUnsafeRetries(enabled bool) Option {
 // WithRateLimiter sets a client-side throttle. [RateLimiter.Wait]
 // is called on EVERY attempt, including each retry — so a burst of
 // retries after a 502/429 cannot blow past the limiter the moment
-// the upstream recovers. nil is ignored.
+// the upstream recovers. nil is ignored. So with a limiter of one call per
+// minute a retry waits a minute: with such an interval set WithRetry(1, 0, 0),
+// or a deadline on the context. The key a webhook handler loads through the
+// client is fetched outside the limiter.
 //
 // Mono has strict limits (for example, /personal/client-info is one
 // call per 60 s); without a limiter the SDK relies solely on
@@ -583,5 +603,7 @@ func New(opts ...Option) Client {
 	for _, opt := range opts {
 		opt(&c)
 	}
+	c.connections = notsent.Reports(c.http)
+
 	return c
 }
