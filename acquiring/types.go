@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
@@ -44,11 +45,24 @@ type ServerKey struct {
 
 // QR is one row in /api/merchant/qr/list.
 type QR struct {
-	ShortQrID  string `json:"shortQrId"`
-	QrID       string `json:"qrId"`
-	AmountType string `json:"amountType"` // merchant | client | fix
+	ShortQrID string `json:"shortQrId"`
+	QrID      string `json:"qrId"`
+	// AmountType says who enters the amount: [QRAmountMerchant],
+	// [QRAmountClient] or [QRAmountFixed].
+	AmountType string `json:"amountType"`
 	PageURL    string `json:"pageUrl"`
 }
+
+// Possible values of [QR.AmountType].
+const (
+	// QRAmountMerchant: the merchant sets the amount, with
+	// [Client.CreateInvoice] and QrID.
+	QRAmountMerchant = "merchant"
+	// QRAmountClient: the client enters the amount.
+	QRAmountClient = "client"
+	// QRAmountFixed: the amount is fixed.
+	QRAmountFixed = "fix"
+)
 
 // QRList is the wire shape of /api/merchant/qr/list.
 type QRList struct {
@@ -66,11 +80,15 @@ type QRDetails struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (q *QRDetails) UnmarshalJSON(data []byte) error {
 	type raw QRDetails
-	var r raw
+	var r struct {
+		raw
+		Currency wireCurrency `json:"ccy"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*q = QRDetails(r)
+	*q = QRDetails(r.raw)
+	q.Currency = currency.Code(r.Currency)
 	q.Amount.Code = q.Currency
 	return nil
 }
@@ -368,6 +386,26 @@ type PaymentInfo struct {
 	AgentFee      money.Money   `json:"agentFee,omitempty"`
 }
 
+// decodePaymentInfo reads paymentInfo, with codes sent as numbers too. nil
+// and null give nil.
+func decodePaymentInfo(raw json.RawMessage) (*PaymentInfo, error) {
+	if len(raw) == 0 {
+		return nil, nil //nolint:nilnil // no paymentInfo is not an error
+	}
+	var o object
+	if json.Unmarshal(raw, &o) == nil && o != nil {
+		o.asText("approvalCode", "rrn", "tranId", "terminal", "country")
+		var err error
+		if raw, err = json.Marshal(o); err != nil {
+			return nil, err
+		}
+	}
+	var info *PaymentInfo
+	err := json.Unmarshal(raw, &info)
+
+	return info, err
+}
+
 // WalletStatus is the tokenization state of a card.
 type WalletStatus string
 
@@ -420,7 +458,9 @@ const (
 	StatusHold       ProcessingStatus = "hold"
 )
 
-// CancelOp is one element in the cancel history of an invoice.
+// CancelOp is one element in the cancel history of an invoice. The spec
+// does not require Amount and Currency here: when both are zero, the bank
+// did not say how much was returned, which is not the same as nothing.
 type CancelOp struct {
 	Status       ProcessingStatus `json:"status"`
 	Amount       money.Money      `json:"amount,omitempty"`
@@ -435,11 +475,18 @@ type CancelOp struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (c *CancelOp) UnmarshalJSON(data []byte) error {
 	type raw CancelOp
-	var r raw
+	var r struct {
+		raw
+		Currency     wireCurrency `json:"ccy"`
+		ApprovalCode lenient.Text `json:"approvalCode"`
+		RRN          lenient.Text `json:"rrn"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*c = CancelOp(r)
+	*c = CancelOp(r.raw)
+	c.Currency = currency.Code(r.Currency)
+	c.ApprovalCode, c.RRN = string(r.ApprovalCode), string(r.RRN)
 	c.Amount.Code = c.Currency
 	return nil
 }
@@ -472,11 +519,23 @@ type InvoiceStatusResponse struct {
 // its own Currency and is populated by its UnmarshalJSON.
 func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 	type raw InvoiceStatusResponse
-	var r raw
+	var r struct {
+		raw
+		Currency    wireCurrency    `json:"ccy"`
+		ErrCode     lenient.Text    `json:"errCode"`
+		PaymentInfo json.RawMessage `json:"paymentInfo"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*i = InvoiceStatusResponse(r)
+	info, err := decodePaymentInfo(r.PaymentInfo)
+	if err != nil {
+		return err
+	}
+	*i = InvoiceStatusResponse(r.raw)
+	i.Currency = currency.Code(r.Currency)
+	i.ErrCode = string(r.ErrCode)
+	i.PaymentInfo = info
 	c := i.Currency
 	i.Amount.Code = c
 	i.FinalAmount.Code = c
@@ -535,16 +594,8 @@ type PartialCancelRequest struct {
 type FinalizeRequest struct {
 	InvoiceID string `json:"invoiceId"`
 	// Amount is the amount to capture, in minor units. The current spec
-	// (v2412, monobank.ua/api-docs) marks it required, so an explicit
-	// amount is the safe form. The older ReDoc page (v2410) makes it
-	// optional but does not say what the bank does without it; this SDK
-	// has assumed that the whole hold is finalized. A zero Amount is
-	// still accepted by the SDK and left off the wire: that is the
-	// existing documented behavior of this published v2 API, refusing it
-	// would break callers, and whether to refuse it is the maintainer's
-	// decision. A negative value is rejected with [ErrInvalidAmount]
-	// before sending. For a partial capture prefer
-	// [Client.FinalizeInvoicePartial], which rejects zero too.
+	// (v2412, monobank.ua/api-docs) marks it required, so zero or a
+	// negative value is rejected with [ErrInvalidAmount] before sending.
 	Amount int64        `json:"amount,omitempty"`
 	Items  []CancelItem `json:"items,omitempty"`
 }
@@ -701,11 +752,15 @@ type PaymentDirectResponse struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (p *PaymentDirectResponse) UnmarshalJSON(data []byte) error {
 	type raw PaymentDirectResponse
-	var r raw
+	var r struct {
+		raw
+		Currency wireCurrency `json:"ccy"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*p = PaymentDirectResponse(r)
+	*p = PaymentDirectResponse(r.raw)
+	p.Currency = currency.Code(r.Currency)
 	p.Amount.Code = p.Currency
 	return nil
 }
@@ -829,9 +884,9 @@ type StatementInvoice struct {
 	SplitReceiverList []StatementSplitReceiver `json:"splitReceiverList,omitempty"`
 	// Metadata echoes back the key→value map (string values) sent in
 	// MerchantPaymInfo.Metadata when the invoice was created. The docs
-	// type it only as "object", so a row whose metadata is anything other
-	// than an object of strings (a string, an array, a number as a value)
-	// gets a nil Metadata, and the rest of the row decodes as usual.
+	// type it only as "object", so a value that is not a string is left
+	// out, and metadata without a string value or of another type (a
+	// string, an array) is nil. The rest of the row decodes as usual.
 	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
@@ -844,13 +899,18 @@ func (s *StatementInvoice) UnmarshalJSON(data []byte) error {
 	var r struct {
 		raw
 		// Shadows raw.Metadata: the shallower field wins in encoding/json.
-		Metadata json.RawMessage `json:"metadata"`
+		Metadata     json.RawMessage `json:"metadata"`
+		Currency     wireCurrency    `json:"ccy"`
+		ApprovalCode lenient.Text    `json:"approvalCode"`
+		RRN          lenient.Text    `json:"rrn"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
 	*s = StatementInvoice(r.raw)
 	s.Metadata = stringMapOrNil(r.Metadata)
+	s.Currency = currency.Code(r.Currency)
+	s.ApprovalCode, s.RRN = string(r.ApprovalCode), string(r.RRN)
 	c := s.Currency
 	s.Amount.Code = c
 	s.ProfitAmount.Code = c
@@ -864,14 +924,25 @@ func (s *StatementInvoice) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// stringMapOrNil decodes an object of strings and returns nil for
-// anything else, null and an absent field included.
+// stringMapOrNil returns the string values of an object. Values of other
+// types are left out: the caller sent strings, so any other value is not
+// one of them. It returns nil if there was something but no string, and for
+// anything that is not an object, null and an absent field included.
 func stringMapOrNil(b json.RawMessage) map[string]string {
 	if len(b) == 0 {
 		return nil
 	}
-	var m map[string]string
-	if err := json.Unmarshal(b, &m); err != nil {
+	var values map[string]any
+	if err := json.Unmarshal(b, &values); err != nil || values == nil {
+		return nil
+	}
+	m := make(map[string]string, len(values))
+	for k, v := range values {
+		if s, ok := v.(string); ok {
+			m[k] = s
+		}
+	}
+	if len(m) == 0 && len(values) > 0 {
 		return nil
 	}
 	return m
@@ -906,11 +977,18 @@ type StatementRefund struct {
 // UnmarshalJSON attaches Currency to Amount.Code.
 func (s *StatementRefund) UnmarshalJSON(data []byte) error {
 	type raw StatementRefund
-	var r raw
+	var r struct {
+		raw
+		Currency     wireCurrency `json:"ccy"`
+		ApprovalCode lenient.Text `json:"approvalCode"`
+		RRN          lenient.Text `json:"rrn"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	*s = StatementRefund(r)
+	*s = StatementRefund(r.raw)
+	s.Currency = currency.Code(r.Currency)
+	s.ApprovalCode, s.RRN = string(r.ApprovalCode), string(r.RRN)
 	s.Amount.Code = s.Currency
 	return nil
 }

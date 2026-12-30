@@ -83,7 +83,7 @@ func TestPaymentType_otherValuesSentUnchanged(t *testing.T) {
 	for name, call := range paymentTypeCalls {
 		for _, tc := range cases {
 			t.Run(name+"/"+tc.name, func(t *testing.T) {
-				cli, body := captureBody(t, call.path, `{}`)
+				cli, body := captureBody(t, call.path, anyAnswer)
 
 				require.NoError(t, call.call(cli, tc.paymentType, 100))
 

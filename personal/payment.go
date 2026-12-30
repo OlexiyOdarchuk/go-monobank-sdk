@@ -588,7 +588,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 		return nil, maybeCancelled(monobank.ErrEmptyResponse)
 	}
 	var out PaymentStatus
-	if err := json.Unmarshal(answer.body.Bytes(), &out); err != nil {
+	if err := jsonfield.Unmarshal(answer.body.Bytes(), &out); err != nil {
 		return nil, maybeCancelled(fmt.Errorf("decode response: %w", err))
 	}
 	if err := checkStatus(&out); err != nil {

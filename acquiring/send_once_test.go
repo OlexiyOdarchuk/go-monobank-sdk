@@ -5,11 +5,10 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 )
 
 type onceCase struct {
@@ -21,7 +20,9 @@ func onceErr[T any](_ T, err error) error { return err }
 
 // sendOnceMoney lists the methods that move money, create something that
 // can be paid, or change what can still be paid or charged. The bank
-// documents no deduplication for them. Add such a method here when adding
+// documents no deduplication for them. The two calls for a monopay key are
+// here too: a repeat could add a second key, or report a deletion that
+// worked as a failure. Add such a method here when adding
 // it to the package.
 func sendOnceMoney() []onceCase {
 	ctx := context.Background()
@@ -54,11 +55,13 @@ func sendOnceMoney() []onceCase {
 			}))
 		}),
 		post("SyncPayment", "invoice/sync-payment", func(c *acquiring.Client) error {
-			return onceErr(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{Amount: 1}))
+			return onceErr(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
+				Amount: 1, Currency: currency.UAH, CardData: &acquiring.SyncCardData{},
+			}))
 		}),
 		post("WalletPayment", "wallet/payment", func(c *acquiring.Client) error {
 			return onceErr(c.WalletPayment(ctx, &acquiring.WalletPaymentRequest{
-				CardToken: "t", Amount: 1, InitiationKind: acquiring.InitMerchant,
+				CardToken: "t", Amount: 1, Currency: currency.UAH, InitiationKind: acquiring.InitMerchant,
 			}))
 		}),
 		post("POSTransactionCancelWithResponse", "pos-transaction-cancel", func(c *acquiring.Client) error {
@@ -71,7 +74,7 @@ func sendOnceMoney() []onceCase {
 			return c.QRResetAmount(ctx, "q")
 		}),
 		post("SubscriptionCreate", "subscription/create", func(c *acquiring.Client) error {
-			return onceErr(c.SubscriptionCreate(ctx, &acquiring.SubscriptionCreateRequest{Amount: 1}))
+			return onceErr(c.SubscriptionCreate(ctx, &acquiring.SubscriptionCreateRequest{Amount: 1, Interval: "1m"}))
 		}),
 		post("SubscriptionEdit with a refund", "subscription/edit", func(c *acquiring.Client) error {
 			return c.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{
@@ -86,30 +89,12 @@ func sendOnceMoney() []onceCase {
 		post("SubscriptionRemove", "subscription/remove", func(c *acquiring.Client) error {
 			return c.SubscriptionRemove(ctx, "s")
 		}),
-	}
-}
-
-// The other writes change nothing about money, so WithUnsafeRetries still
-// covers them.
-func TestKeyCallsAreRetriedOnlyWithUnsafeRetries(t *testing.T) {
-	ctx := context.Background()
-	for _, tc := range []onceCase{
-		{"MonoPayKeyImport", http.MethodPost, "/api/merchant/monopay/pubkey-import", `{"result":{"keyId":"k"}}`,
-			func(c *acquiring.Client) error {
-				return onceErr(c.MonoPayKeyImport(ctx, &acquiring.MonoPayKeyImportRequest{KeyValue: "v"}))
-			}},
-		{"MonoPayKeyDelete", http.MethodPost, "/api/merchant/monopay/pubkey-delete", `{}`,
-			func(c *acquiring.Client) error { return c.MonoPayKeyDelete(ctx, "k") }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cli, n := flakyServer(t, tc.method, tc.path, tc.body, monobank.WithUnsafeRetries(true))
-			require.NoError(t, tc.call(cli))
-			assert.Equal(t, int32(2), n.Load(), "with the option")
-
-			cli, n = flakyServer(t, tc.method, tc.path, tc.body)
-			require.Error(t, tc.call(cli))
-			assert.Equal(t, int32(1), n.Load(), "by default")
-		})
+		post("MonoPayKeyImport", "monopay/pubkey-import", func(c *acquiring.Client) error {
+			return onceErr(c.MonoPayKeyImport(ctx, &acquiring.MonoPayKeyImportRequest{KeyValue: "v"}))
+		}),
+		post("MonoPayKeyDelete", "monopay/pubkey-delete", func(c *acquiring.Client) error {
+			return c.MonoPayKeyDelete(ctx, "k")
+		}),
 	}
 }
 

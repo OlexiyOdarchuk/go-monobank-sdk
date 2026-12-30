@@ -27,10 +27,10 @@ import (
 func TestCouldNotConnect_otherTransport(t *testing.T) {
 	refused := connectFailures["refused"]
 	for name, doer := range map[string]func(*http.Transport) HTTPDoer{
-		"wrapper around the standard one": func(tr *http.Transport) HTTPDoer {
+		"another transport": func(tr *http.Transport) HTTPDoer {
 			return &http.Client{Transport: roundTripFunc(tr.RoundTrip)}
 		},
-		"HTTPDoer around a standard client": func(tr *http.Transport) HTTPDoer {
+		"another doer": func(tr *http.Transport) HTTPDoer {
 			return doerFunc((&http.Client{Transport: tr}).Do)
 		},
 		"another protocol": func(tr *http.Transport) HTTPDoer {
@@ -70,14 +70,25 @@ func TestCouldNotConnect_standardTransport(t *testing.T) {
 	try(3, d, &http.Client{Transport: &http.Transport{
 		DialContext: d.dial, TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{},
 	}})
+	// A protocol of the caller's is seen after the transport was used too, and
+	// one that replaces net/http's.
+	type protocols = map[string]func(string, *tls.Conn) http.RoundTripper
+	own := func(string, *tls.Conn) http.RoundTripper { return nil }
+	for _, next := range []protocols{{"own": own}, {"h2": own}, {"h2": nil}} {
+		used := &http.Transport{DialContext: d.dial, ForceAttemptHTTP2: true}
+		client := &http.Client{Transport: used}
+		try(3, d, client)
+		used.TLSNextProto = next
+		try(1, d, client)
+	}
 	http.DefaultTransport = tr
 	try(3, d, &http.Client{})
 	http.DefaultTransport = roundTripFunc(tr.RoundTrip)
 	try(1, d, &http.Client{})
 }
 
-// A transport that gives up on its own while it still connects.
-func TestCouldNotConnect_transportGivesUpFirst(t *testing.T) {
+// With another transport a write has one attempt.
+func TestCouldNotConnect_anotherTransport(t *testing.T) {
 	for _, cc := range callClasses {
 		if cc.afterNetwork > 1 {
 			continue
@@ -115,8 +126,8 @@ func TestCouldNotConnect_transportGivesUpFirst(t *testing.T) {
 	}
 }
 
-// A transport with a second way to send, which reports nothing.
-func TestCouldNotConnect_transportWithASecondWay(t *testing.T) {
+// The same with a transport of the caller that has two in it.
+func TestCouldNotConnect_transportOfTheCaller(t *testing.T) {
 	for _, cc := range callClasses {
 		if cc.afterNetwork > 1 {
 			continue
@@ -133,7 +144,7 @@ func TestCouldNotConnect_transportWithASecondWay(t *testing.T) {
 			first := &http.Transport{DialContext: (&flakyDial{fail: 100, err: connectFailures["refused"]}).dial}
 			second := &http.Transport{DisableKeepAlives: true}
 			rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				again := r.Clone(context.Background()) // without the trace
+				again := r.Clone(context.Background())
 				again.Body = io.NopCloser(http.NoBody)
 				again.ContentLength = 0
 				again.GetBody = nil

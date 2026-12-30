@@ -30,15 +30,16 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `jar/` | Public jar lookups, `ParseShareLink`, which reads the id out of a share link, and `PayLink`, the link that opens a jar with an amount and a comment. Has its own HTTP client. |
 | `webhook/` | Verification, parsing and an `http.Handler` for personal webhooks. |
 | `webhook/relay/` | Webhook relay (protocol `relay/1`, shared with monobank-rs): the event filter, forwarding to targets set in code or registered over HTTP, the HTTP API for keys and targets, and the mailboxes of keys that pull their events. |
-| `undocumented/` | Process-wide settings (`Configure`) and the `Report` type for undocumented API behaviour. No client or handler produces reports yet. |
+| `undocumented/` | Process-wide settings (`Configure`) and the `Report` type for undocumented API behaviour; with `Autoreport`, reports are sent to the maintainer's server. No client or handler produces reports yet. |
 | `money/`, `currency/`, `mcc/` | Value types: amounts, ISO 4217 codes, merchant category codes. No I/O. |
 | `monobanktest/` | Public test helpers: fake server, builders, webhook signer. |
-| `internal/` | Key cache (`keycache`), shared by the `webhook`, `acquiring` and `corporate` handlers. Per-key lock (`keylock`), used by those three, the `business` and `installment` handlers and `webhook/relay`. Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). The retry loop of the root client, `installment` and `jar`: attempts, pauses, `Retry-After` (`retry`). Mark for a read-only `POST` that is retried like a read (`readpost`). Mark for an error of a retry pause refused because of the context's deadline (`retrywait`). Access for `acquiring`'s own options to the root client (`acquiringopt`). Lenient reader of a webhook body for the relay, the age check, the payment and the token request of a corp-api webhook in `business` and the request id of a monoKEP callback in `corporate` (`eventjson`); the type that seals `webhook.Relay` and the mark of an error of `Forward` that the handler answers 503, and the check of `MaxBodyBytes` against the relay (`relayseal`). Tracker, in the context, of a call that never reached the transport, or that was refused only on a retry, and the check whether an attempt got a connection (`notsent`). Decoding errors that name the field and not its value (`jsonfield`). Reports of undocumented API behaviour, names and JSON types only (`undoc`). Escaping and cutting of the bank's text for the error types, and the set of characters it escapes, which `webhook/relay` uses for a quoted field name (`banktext`). Error for a response without the field the call was made for (`nofield`). String field that stays readable when the bank sends another JSON type, for error bodies (`lenient`). The `User-Agent` of every request to the bank (`useragent`). Check of an id before it goes into a URL path (`pathid`) and the ids for the clients' path tests (`pathidtest`). Default limiter key of a route, which a key set by the caller overrides (`limitkey`). HTTP/2 server for tests (`h2test`). Checks of a type's masked view for tests (`masktest`). How an API spells the message of its error bodies, for the text of `APIError` (`errmessage`). Headers of an answer for the call that asked (`answerheader`). Check of the client's base URL by a method (`basecheck`). |
+| `internal/` | Key cache (`keycache`), shared by the `webhook`, `acquiring` and `corporate` handlers. Per-key lock (`keylock`), used by those three, the `business` and `installment` handlers and `webhook/relay`. Masking rules for logs and `fmt` (`redact`). Mark for a request that is sent once, without retries (`noretry`). The retry loop of the root client, `installment` and `jar`: attempts, pauses, `Retry-After` (`retry`). Mark for a read-only `POST` that is retried like a read (`readpost`). Mark for an error of a retry pause refused because of the context's deadline (`retrywait`). Access for `acquiring`'s own options to the root client (`acquiringopt`). Lenient reader of a webhook body for the relay, the age check, the payment and the token request of a corp-api webhook in `business` and the request id of a monoKEP callback in `corporate` (`eventjson`); the type that seals `webhook.Relay` and the mark of an error of `Forward` that the handler answers 503, and the check of `MaxBodyBytes` against the relay (`relayseal`). Tracker, in the context, of a call that never reached the transport, or that was refused only on a retry, and the check whether an attempt got a connection (`notsent`). Decoding errors that name the field and not its value (`jsonfield`). Reports of undocumented API behaviour, names and JSON types only (`undoc`). Escaping and cutting of the bank's text for the error types, and the set of characters it escapes, which `webhook/relay` uses for a quoted field name (`banktext`). Error for a response without the field the call was made for (`nofield`). String field that stays readable when the bank sends another JSON type, for error bodies and the answers of `acquiring` (`lenient`). The `User-Agent` of every request to the bank (`useragent`). Check of an id before it goes into a URL path (`pathid`) and the ids for the clients' path tests (`pathidtest`). Default limiter key of a route, which a key set by the caller overrides (`limitkey`). HTTP/2 server for tests (`h2test`). Checks of a type's masked view for tests (`masktest`). How an API spells the message of its error bodies, for the text of `APIError` (`errmessage`). Headers of an answer for the call that asked (`answerheader`). Check of the client's base URL by a method (`basecheck`). |
 | `otelmonobank/` | OpenTelemetry tracing. **A separate Go module** with its own `go.mod`. |
 | `laravelmonobank/` | Package for Laravel Go (`go.laravel.com`). **A separate Go module**, Go 1.27, not in `go.work`; test it from its directory with `GOWORK=off`. |
 | `examples/` | Runnable programs, part of the root module. |
 | `skills/monobank/` | Agent Skill for this SDK (`SKILL.md`, `references/`). Its Go blocks are copies of the tests in `examples/skill/`. The release workflow packs it as `monobank-skill.zip`. |
 | `scripts/check-spec-drift.py` | Compares monobank's published specs with the hashes in `testdata/spec-checksums.json`. |
+| `scripts/check-undocumented.py` | Writes (`--update`) and checks the endpoint table of `internal/undoc`: the documented statuses from the published specs, and the lists shared with monobank-rs. CI runs the offline check, a weekly workflow `--upstream`. |
 | `scripts/check-skill.py` | Checks that the skill's Go blocks match `examples/skill/` and that the SDK names in its prose exist (`--write` refreshes the copies). CI runs it. |
 
 ### Goroutines started by the SDK
@@ -51,6 +52,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `webhook/relay.Relay.enqueue` | `run` schedules deliveries for one target until idle, cancelled or left with only retries beyond the shutdown deadline. It stays alive while its nonempty queue is held for a removal or a revocation being saved. |
 | `webhook/relay.Relay.run` | Each `attempt` sends once and exits after recording the result, including any retry or drop. |
 | `webhook/relay.Relay.Shutdown` | A waiter closes the completion channel and exits when all workers and attempts finish. |
+| `internal/undoc.publish` | `deliver` sends one report of undocumented API behaviour (at most 5 s) and calls `OnReport`, then exits; at most two at a time. None starts unless the application set `Autoreport` or `OnReport`. |
 | `webhook/relay.accountCheck.store` | Not a `go` statement: a `time.AfterFunc` callback drops the client-info kept for an account token after 60 s. `Shutdown` stops the timers and waits for a callback in progress. |
 
 A pull (`GET /relay/v1/events/next`) starts none: it waits on its request's goroutine.
@@ -76,6 +78,10 @@ A pull (`GET /relay/v1/events/next`) starts none: it waits on its request's goro
    keeps its old pin, and the script exits 1; run it again once that source loads. The
    script's own tests are offline and run in CI:
    `python3 scripts/test_check_spec_drift.py`.
+5. After new pins, run `python3 scripts/check-undocumented.py --update` (it needs
+   PyYAML) and read the diff: the table of documented statuses is read from the pinned
+   specs, and CI fails while it is not. A new route of a client must be in that table,
+   and in `where.json` of monobank-rs to be sent in a report.
 
 ## Rules
 
@@ -155,6 +161,7 @@ your branch (the first pull request from a fork waits for approval), run it all:
 
 ```sh
 python3 scripts/test_check_spec_drift.py   # step "test check-spec-drift.py"
+python3 scripts/test_check_undocumented.py && python3 scripts/check-undocumented.py   # step "check the endpoint table"
 gofmt -l .   # must print nothing
 GOWORK=off go vet ./...
 GOWORK=off go vet -tags=integration ./...   # step "vet the live tests"; runs none

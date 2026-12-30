@@ -1,12 +1,19 @@
 package undoc
 
-import "reflect"
+import (
+	"log/slog"
+	"net/http"
+	"reflect"
+	"runtime/debug"
+	"slices"
+	"time"
+)
 
 // Test hooks: the endpoint table and the walks that make hits come
 // later, so tests build these parts directly.
 
 var (
-	Endpoint       = endpoint
+	WhereOf        = endpoint
 	NewEnumHit     = newEnumHit
 	NewFieldHit    = newFieldHit
 	EnumValueShown = enumValueShown
@@ -83,3 +90,112 @@ func VocabOf(where WhereSet, names Names) Vocab { return Vocab{where: where, nam
 
 // Names are the vocabulary's names.
 func (v Vocab) Names() Names { return v.names }
+
+// EndpointList is every endpoint of the table, as a report names it.
+func EndpointList() []string {
+	out := make([]string, 0, len(endpointRows))
+	for i := range endpointRows {
+		out = append(out, endpointRows[i].where())
+	}
+
+	return out
+}
+
+// SharedWhere and SharedFields are the lists of the report server.
+func SharedWhere() []string  { return sharedWhere }
+func SharedFields() []string { return sharedFields }
+
+// Program is what kind of build the process is.
+type Program struct{ Test, GoRun, Debug bool }
+
+// Process is a process that reports are published from.
+type Process struct {
+	Program Program
+	URL     string
+	Now     time.Time
+	Timeout time.Duration
+}
+
+func (p Program) program() program { return program{test: p.Test, goRun: p.GoRun, debug: p.Debug} }
+
+// Publish is [Publish] from the process p.
+func (p Process) Publish(l *slog.Logger, rep *Report, via Via) {
+	publish(process{program: p.Program.program(), url: p.URL, now: p.Now, timeout: p.Timeout}, l, rep, via)
+}
+
+// ProgramOf and ThisProgram tell what kind of build a process is.
+func ProgramOf(info *debug.BuildInfo, exe string, testFlags bool) Program {
+	p := programOf(info, exe, testFlags)
+
+	return Program{p.test, p.goRun, p.debug}
+}
+
+func ThisProgram() Program {
+	p := thisProgram()
+
+	return Program{p.test, p.goRun, p.debug}
+}
+
+// Held says why rep is not sent.
+func Held(rep *Report, via Via, p Program) string { return held(rep, via, p.program()) }
+
+const SendTimeout = sendTimeout
+
+var FailureClass = failureClass
+
+// Busy is how many deliveries run, Started whether one ever did, and
+// WaitIdle waits until none does.
+func Busy() int     { return len(slots) }
+func Started() bool { return started.Load() }
+func WaitIdle() {
+	for range cap(slots) {
+		slots <- struct{}{}
+	}
+	for range cap(slots) {
+		<-slots
+	}
+}
+
+// CurrentReportURL is where [Publish] would send in these tests.
+func CurrentReportURL() string { return reportURL }
+
+// ReverseEndpoints reverses the rows of the endpoint table.
+func ReverseEndpoints() { slices.Reverse(endpointRows) }
+
+// EndpointWith is an endpoint outside the table whose spec lists statuses.
+func EndpointWith(statuses ...int) Endpoint {
+	return Endpoint{&endpointRow{method: "GET", path: "/test/only", statuses: statuses}}
+}
+
+// SetReportTransport replaces the transport of the reports for one test.
+func SetReportTransport(t interface{ Cleanup(func()) }, rt http.RoundTripper) {
+	old := reportClient.Transport
+	reportClient.Transport = rt
+	t.Cleanup(func() { reportClient.Transport = old })
+}
+
+// Validated counts the payloads checked against the shared vocabulary.
+func Validated() int { return int(validated.Load()) }
+
+// ForgetStarted makes [Started] false again.
+func ForgetStarted() { started.Store(false) }
+
+// WindowStart is when the current hour of deliveries began.
+func WindowStart() time.Time {
+	mu.Lock()
+	defer mu.Unlock()
+
+	return st.window.start
+}
+
+// Begin and Deliver are the two halves of a send.
+func (p Process) Begin(rep *Report) bool {
+	_, send := begin(rep.Signature(), p.Now, false, true)
+
+	return send
+}
+
+func (p Process) Deliver(l *slog.Logger, rep *Report) {
+	slots <- struct{}{}
+	deliver(process{program: p.Program.program(), url: p.URL, now: p.Now, timeout: p.Timeout}, l, rep, nil, false, true)
+}

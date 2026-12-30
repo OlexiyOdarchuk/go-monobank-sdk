@@ -3,7 +3,7 @@
 For a checkout store the order with its expected amount and currency, and a new `Reference`
 for every payment attempt, such as `order-42-1`. Create an invoice with
 `acquiring.Client.CreateInvoice`, save the invoice ID and direct the buyer to PageURL. A
-hold still needs capture with `acquiring.Client.FinalizeInvoice`. Before fulfillment check
+hold still needs capture with `acquiring.Client.FinalizeInvoice`, which needs the amount too. Before fulfillment check
 the verified event or `acquiring.Client.InvoiceStatus` against the saved order and payment
 state. Events may arrive out of order: the one with the larger `modifiedDate` is current.
 Compare `modifiedDate` with what you stored, and never let an event with an older
@@ -52,6 +52,9 @@ Also:
 
 - In `acquiring.Client.Statement` no status shows a refund: refunds are only in the row's
   `CancelList`, so check it before shipping.
+- `acquiring.Client.Statement` can return rows together with an error: a row that cannot
+  be read was left out, so do not treat the statement as complete. An error of a write
+  that says the operation may have been done is a lost response.
 - An invoice on a QR cash desk is yours if `acquiring.Client.InvoiceStatus` shows your
   `Reference`; do not reset the amount of another one. The docs do not say that
   `acquiring.Client.QRResetAmount` makes an invoice unpayable, so close it too (rule 1).

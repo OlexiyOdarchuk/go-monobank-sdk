@@ -225,10 +225,10 @@ their retries. Also marked are
 `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
 letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
-a grant or file a name change, where a repeat after a lost answer could report work
-that was done as a failure, and the three that create something, `Auth`, `Register` and
-`SignatureCreate`, where it could create a second one; `WithUnsafeRetries` does not turn
-these back on. So are
+a grant or file a name change, and `acquiring.Client.MonoPayKeyDelete`, where a repeat after a
+lost answer could report work that was done as a failure, and the ones that create something,
+`Auth`, `Register` and `SignatureCreate` in `corporate` and `acquiring.Client.MonoPayKeyImport`,
+where it could create a second one; `WithUnsafeRetries` does not turn these back on. So are
 `openbanking.Client.CreateConsent` and `StartConsentAuthorisation` (decision of 2026-12-30,
 parity with monobank-rs): a second consent may replace the first, and the spec does not say
 how. The `DELETE`s
@@ -409,6 +409,19 @@ three times in a row is `monobank.ErrEmptyResponse`.
   no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
   (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
   parses, or its base64. The block alone is sent, as base64.
+- `acquiring` checks a 200 answer in the call, not in an `UnmarshalJSON` (`answers.go`): the
+  webhook handler and callers decode the same types, and a method on one is promoted into
+  the structs that embed it. A write needs its id and status (or the page's URL), a row of
+  money its id, status, amount and currency, as far as the spec requires them there; any
+  other field may be absent or unreadable and stays empty. A missing field matches
+  `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
+  done and comes with what was read; so does that of a body that broke off, unless a whole
+  JSON value came before that. A write without a body in the spec fails only on an `errCode`
+  in it or on a body that broke off, which could have held one. A bad row of `Statement`, `SubscriptionList`,
+  `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
+  others are returned next to an error, so that the answer is not taken for a complete one.
+  `PollInvoice` waits out a 408, a 429, a 5xx and a request without a whole answer until its deadline;
+  any other error ends it.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),
@@ -506,7 +519,12 @@ three times in a row is `monobank.ErrEmptyResponse`.
   or, for `VALUE`, is not whole; a verification invoice has to save the card, and a
   payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
   are counted in the shortest text that reads back as the same number, which is what
-  `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
+  `encoding/json` sends. The other rules share `ErrInvalidRequest`: one source of payment in
+  `WalletPayment` and `SyncPayment`, their required fields, the form of a subscription's
+  interval, its only action, the page of a list, a blank monopay key or email, the two
+  languages of a POS refund. An initiation kind the SDK does not know goes out.
+  `FinalizeInvoice` needs an amount (`ErrInvalidAmount`), as the spec requires it (decision of
+  2026-12-30). Rules the bank may relax (hold only in UAH, debit only on a QR desk,
   no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
   The errors of these checks never hold a value, and neither do the older ones of
   `acquiring`: `ErrInvalidAmount` names the request field (`CancelRequest.Amount`) and the rule,
@@ -579,7 +597,8 @@ three times in a row is `monobank.ErrEmptyResponse`.
 ## Webhooks and callbacks
 
 `internal/bodyread` applies one read deadline to the whole body (10 s by default) for the
-SDK handlers and the relay API; a body that does not arrive in time is answered 408. It
+SDK handlers and the relay API; a body that does not arrive in time is answered 408 (in the
+relay API also one that breaks off, with the same text, as `relay/1` has it). It
 clears the deadline after a successful read and keeps it after a failed one, so it also
 bounds what net/http reads before it sends the answer. A deadline set by middleware is
 replaced. The handlers close the HTTP/1 connection after any body that was not read to the
@@ -919,7 +938,9 @@ after a failed `OnEvent`, is not queued again.
 host because monobank SDKs drop a base URL's path). Every credential travels in `X-Token`
 and is recognized in a fixed order: a relay key (`mrk_` + 10-character id + `_` + 43
 characters, parsed by position; stored as its SHA-256), the admin secret (kept as its
-SHA-256), the account's token (only with `AccountCheck`: the relay asks the bank's
+SHA-256; `New` refuses one with a space or a tab at either end or another control
+character anywhere, because no header carries it), the account's token (only with
+`AccountCheck`: the relay asks the bank's
 client-info with it, at most once per 5 s for the whole relay and without any
 `monobank.WithRateLimiter` from its `Options`, and caches the answer by the
 token's SHA-256; a token the bank accepted in the last 24 hours, remembered in memory by
@@ -933,11 +954,13 @@ valid relay key is accepted, checked in memory and not counted. The limiter hold
 clients with failures in the last minute or an attempt in progress, in the order of their
 last failure, so a full table (10 000) forgets the oldest without a scan. The address is
 `RemoteAddr`, or from `X-Forwarded-For` only behind `TrustedProxies` (a hop may carry a
-port; a hop that is not an address is counted per proxy). The account check takes the
-expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
+port; a hop that is not an address is counted per proxy). `New` refuses an IPv6 prefix over
+the whole IPv4-mapped range, such as `::/0`, which would match no IPv4 proxy. The account
+check takes the expected `clientId` from `Options.Owner` when `ClientID` is empty, and refuses every
 account token while the two disagree; of the bank's answers only 401 and 403 refuse a token, and
 any other answer holds back checks of that token for the bank's `Retry-After` (5 s to
-5 minutes). A 403 with an HTML page (`Content-Type: text/html`), or with another body that
+5 minutes), a client-info with a top-level member twice or not in UTF-8 included.
+A 403 with an HTML page (`Content-Type: text/html`), or with another body that
 is not JSON, is such an other answer, but it holds back the checks of every token, because
 the bank's edge sends it when it blocks an address: until the same wait has passed, a check
 that needs the bank, also of a token remembered for 24 hours, gets 503 `BANK_UNAVAILABLE`
@@ -957,7 +980,14 @@ A 403 with no body refuses. Request bodies are
 read with one `json.Decoder` token pass at the top level and the filter re-read from its
 exact bytes by the filter's own reader, so a repeated or case-variant field cannot turn a
 filter into "unset". Keys are kept in a state file replaced atomically (temp file `0600`,
-`Sync`, rename, directory sync). Changes of the keys are made one at a time, the write
+`Sync`, rename, directory sync). `parseState` reads it with the filter's own JSON reader, not
+`encoding/json`, so that a damaged file stops `New` and no missing field is read as "unset":
+all fields but the two the writer leaves out when empty are required, and an error has the
+field and the entry's index only. A negative `expiresAt` is refused too.
+One over the maximum, 253402207200 as in monobank-rs, is read as the maximum, and a
+target whose URL the rules now refuse is held back.
+Files that relays wrote are in `webhook/relay/testdata/interop`, for the tests of both SDKs.
+Changes of the keys are made one at a time, the write
 included, under a lock that key checks do not take, so a slow disk holds up only other
 changes. A new or changed key is put in memory once the file has it; a revocation is in
 memory at once and is undone if it cannot be saved. Errors that do not undo a change are
@@ -1142,7 +1172,7 @@ again:
 
 ## Background work
 
-The SDK starts goroutines in three packages, at six `go` statements.
+The SDK starts goroutines in four packages, at seven `go` statements.
 
 - In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
   It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its
@@ -1170,6 +1200,12 @@ The SDK starts goroutines in three packages, at six `go` statements.
   requeueing the job or reporting a drop.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
   when all workers and attempts have finished.
+- In `internal/undoc`, `publish` starts `deliver` for a report of undocumented API
+  behaviour, only when the application set `Autoreport` or `OnReport`. It sends the report
+  (at most 5 s) and calls `OnReport`, and exits. At most two run at a time and 20 start in an
+  hour; a report that finds both places busy is dropped, there is no queue. `OnReport` is the
+  application's code, so a callback that never returns keeps its goroutine and place. There is
+  nothing to stop: a send in progress at exit is lost.
 - Besides the `go` statements, `accountCheck.store` in `webhook/relay` sets a
   `time.AfterFunc` for the client-info it keeps for an account token (only for
   `GET /personal/client-info`). The callback drops it from memory after 60 s.
@@ -1221,10 +1257,30 @@ That wait ends with the context of the delivery, and the handler answers it 503.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
-(an atomic pointer, replaced whole), the sets of reports already warned about and sent
-(each at most 1024, under one mutex that is never held around a log call), and a flag
-that stops detection after a panic in report code or when a set is full. No goroutine
-is started for them.
+(an atomic pointer, replaced whole), the sets of reports already warned about, sent and
+given to `OnReport` (each at most 1024, under one mutex that is never held around a log
+call), the count of deliveries in the current hour, and a flag that stops detection after a
+panic in report code or when a set is full.
+
+A hook gives its report to `undoc.Publish`, inside `undoc.Guard`, and that is all it does.
+`held` in `sender.go` has every condition that keeps a report from being sent: a test binary,
+`go run`, a debug build, an SDK version that is not a release, a changed base URL or HTTP
+client, a webhook receiver whose keys do not come from the SDK's own client, a part outside
+the shared vocabulary. The request goes through an HTTP client of the package's own, which shares nothing with the application's or the SDK's clients: no hooks,
+no cookies, no redirects, no kept connection. A payload never holds an unknown value of an
+enum, only its length and character class, and for a sensitive enum
+(`undoc.SensitiveEnum`: a gender, a kind of identity document) not even those.
+`monobanktest.CaptureReports` gives a test the reports without the limits and without sending.
+
+A report names an endpoint by the row of a generated table (`endpoints_gen.go`), never by
+the path of the request. `scripts/check-undocumented.py` writes the table from the pinned
+specs, with the statuses each lists for a route, and from the two lists that monobank-rs
+owns and the report server checks reports against: the endpoints and webhooks, and the JSON
+names. The copies are in `testdata/undocumented/shared/`. CI checks offline that the table is
+what these files give and that its specs are the pinned ones, and a test calls every method
+of every client and looks its requests up in the table. A weekly workflow compares the copies
+with monobank-rs. An endpoint outside the shared list (today `GET /bank/jar/{longJarId}`)
+will give the warn and never be sent. No client or handler makes a report yet.
 
 ## Staying true to the API
 

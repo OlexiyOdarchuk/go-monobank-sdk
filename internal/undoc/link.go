@@ -167,12 +167,23 @@ func (rep *Report) linkShape(respDepth, reqDepth int) string {
 	return b.String()
 }
 
-// Warn is the text of the warn record: the reason and the link. It says
-// that nothing has been sent.
+// Warn is the text of the warn record: the reason, the link, and whether
+// the report may be sent. It is logged once and before the send, so it says
+// nothing that a limit, or the same behaviour seen by another client, could
+// make untrue.
 func (rep *Report) Warn() string {
+	nothing := ", nothing has been sent"
+	hint := "To send such reports automatically (names and types only, no values), see " + readmeURL + "."
+	switch {
+	case rep.sending.on && rep.sending.held == "":
+		nothing = ""
+		hint = "Autoreport is on, so the SDK may send this report, within its limits (names and types only, no values), see " + readmeURL + "."
+	case rep.sending.on:
+		hint = "Autoreport is on, but this report is not sent this time: " + rep.sending.held + ", see " + readmeURL + "."
+	}
+
 	return "monobank did something this SDK does not describe: " + rep.Reason() +
-		" Report it here, nothing has been sent: " + rep.IssueURL() +
-		". To send such reports automatically (names and types only, no values), see " + readmeURL + "."
+		" Report it here" + nothing + ": " + rep.IssueURL() + ". " + hint
 }
 
 // LogAttrs are the attributes of the warn record.

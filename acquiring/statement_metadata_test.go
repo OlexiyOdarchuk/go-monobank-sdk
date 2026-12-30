@@ -41,7 +41,11 @@ func TestStatement_unusualMetadataKeepsOtherRows(t *testing.T) {
 			require.Len(t, list, 2)
 
 			assert.Equal(t, "odd", list[0].InvoiceID)
-			assert.Nil(t, list[0].Metadata)
+			if name == "mixed string value" {
+				assert.Equal(t, map[string]string{"a": "x"}, list[0].Metadata)
+			} else {
+				assert.Nil(t, list[0].Metadata)
+			}
 			assert.Equal(t, int64(100), list[0].Amount.Minor)
 
 			assert.Equal(t, "ok", list[1].InvoiceID)
