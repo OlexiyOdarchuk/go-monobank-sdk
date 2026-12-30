@@ -142,14 +142,16 @@ type Options struct {
 	// bank with: an event dropped for a target, the queue dropped when a
 	// target was removed or paused or its key was revoked or expired (once
 	// per queue, with the target's id and the number of events), an event
-	// in flight then that failed and is not tried again, events dropped
-	// before a relay key pulled them (with the key's id), deliveries lost
-	// at Shutdown, client-info that could not be read, a Record.Add that
-	// failed; and from the HTTP API, a state file that could not be written
-	// and a bank that could not check an account token. The errors name a
-	// target by its host or its id only, and hold no credential, path or
-	// client address. A panic in it is recovered. It may be called from
-	// several goroutines at once.
+	// in flight then that failed and is not tried again, the queued events
+	// that a changed filter or key scope no longer lets through (their
+	// number, with the target's id), events dropped before a relay key
+	// pulled them (with the key's id), deliveries lost at Shutdown,
+	// client-info that could not be read, a Record.Add that failed; and
+	// from the HTTP API, a state file that could not be written and a bank
+	// that could not check an account token. The errors name a target by
+	// its host or its id only, and hold no credential, path or client
+	// address. A panic in it is recovered. It may be called from several
+	// goroutines at once.
 	//
 	// It runs on the goroutine that met the problem, so it should return
 	// soon and must not wait for [Relay.Shutdown]: Shutdown waits for the
@@ -745,7 +747,11 @@ func (r *Relay) Shutdown(ctx context.Context) error {
 		lost := len(t.waiting)
 		t.waiting = nil
 		t.dropped += uint64(lost)
+		refused := t.takeRefused()
 		t.mu.Unlock()
+		for _, err := range refused {
+			r.reportError(err)
+		}
 		if lost > 0 {
 			r.reportError(fmt.Errorf("relay: %d deliveries to %s not sent before Shutdown ended were dropped",
 				lost, banktext.Line(t.host)))
@@ -777,8 +783,10 @@ type TargetStatus struct {
 	Delivered uint64
 	// Dropped counts the events dropped for the target: failed three
 	// times, refused with an answer that is not retried, pushed out of a
-	// full queue, dropped when the target was paused, or not sent before
-	// Shutdown ended.
+	// full queue, no longer let through by a changed filter or key scope,
+	// dropped when the target was paused, or not sent before Shutdown
+	// ended. Each is in a report to [Options.OnError]; those of a changed
+	// filter or scope may be reported later than they are counted.
 	Dropped uint64
 }
 

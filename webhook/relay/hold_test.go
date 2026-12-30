@@ -319,7 +319,7 @@ func TestTakenJobOfAClosedTargetIsDropped(t *testing.T) {
 			tg := r.registrations(false)[0].target
 			tg.push(&job{fwd: &forward{event: readEvent([]byte(stmt("jar", "x", 5)))}})
 			j := tg.take(0)
-			assert.Equal(t, 1, tg.close(removed, ""), "it is counted with the queue")
+			assert.Len(t, tg.close(removed, ""), 1, "it is counted with the queue")
 			if !removed {
 				tg.reopen() // the report cannot be taken back
 			}

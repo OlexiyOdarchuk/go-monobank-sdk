@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -99,21 +102,41 @@ func TestAttemptInFlightOfATargetPausedForAMoment(t *testing.T) {
 
 var lostCount = regexp.MustCompile(`^relay: events (?:dropped from the queue of|lost in flight to) target [a-z2-7]{16}: (\d+) \(`)
 
+// seedVar is the environment variable that makes the next test choose as in
+// a run that logged it.
+const seedVar = "RELAY_TEST_SEED"
+
 // Whatever happens to the targets, an event queued for one is delivered or
 // reported as lost, and never both or twice.
 func TestEveryQueuedEventIsDeliveredOrReported(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const events = 4000
+		// Of the choices only: the scheduling is not repeatable.
+		seed := rand.Uint64()
+		if s := os.Getenv(seedVar); s != "" {
+			var err error
+			seed, err = strconv.ParseUint(s, 10, 64)
+			require.NoError(t, err)
+		}
+		t.Logf("%s=%d", seedVar, seed)
+		var mu sync.Mutex
+		random := rand.New(rand.NewPCG(seed, 575))
+		intN := func(n int) int {
+			mu.Lock()
+			defer mu.Unlock()
+
+			return random.IntN(n)
+		}
 		r, _, id, _ := heldKeyTarget(t, 1)
 		r.api.write = func(string, []byte) error { return nil }
 		var log errs
 		r.onError = log.add
 		r.send = func(context.Context, *target, *forward) outcome {
-			if rand.IntN(2) == 0 {
-				time.Sleep(time.Duration(rand.IntN(20)) * time.Millisecond)
+			if intN(2) == 0 {
+				time.Sleep(time.Duration(intN(20)) * time.Millisecond)
 			}
 
-			return classify([]int{200, 200, 503, 404}[rand.IntN(4)])
+			return classify([]int{200, 200, 503, 404}[intN(4)])
 		}
 		all := map[*target]bool{r.registrations(false)[0].target: true}
 		change := func(edit func(g *registration)) {
@@ -127,10 +150,27 @@ func TestEveryQueuedEventIsDeliveredOrReported(t *testing.T) {
 		go func() {
 			defer close(done)
 			for i := range 400 {
-				time.Sleep(time.Duration(rand.IntN(5)) * time.Millisecond)
-				if i%4 == 0 {
+				if intN(2) == 0 {
+					time.Sleep(time.Duration(intN(90)) * time.Second)
+				} else {
+					time.Sleep(time.Duration(intN(5)) * time.Millisecond)
+				}
+				switch i % 8 {
+				case 0, 4:
 					change(func(g *registration) { g.paused = true })
 					change(func(g *registration) { g.paused = false })
+
+					continue
+				case 1, 5:
+					change(func(g *registration) { g.filter = Filter{Direction: Debit} })
+					time.Sleep(time.Duration(intN(61)) * time.Second)
+					change(func(g *registration) { g.filter = Filter{} })
+
+					continue
+				case 2, 6:
+					setScope(t, r, id, "other")
+					time.Sleep(time.Duration(intN(61)) * time.Second)
+					setScope(t, r, id, "jar")
 
 					continue
 				}
@@ -145,7 +185,7 @@ func TestEveryQueuedEventIsDeliveredOrReported(t *testing.T) {
 		queued := 0
 		for i := range events {
 			if i%8 == 0 {
-				time.Sleep(time.Millisecond)
+				time.Sleep(time.Duration(intN(60)) * time.Second)
 			}
 			f := &forward{event: readEvent([]byte(stmt("jar", strconv.Itoa(i), 5)))}
 			if r.enqueueAll(f, matchAnswers{}).taken {
@@ -164,17 +204,22 @@ func TestEveryQueuedEventIsDeliveredOrReported(t *testing.T) {
 			delivered += q.delivered
 			dropped += q.dropped
 		}
-		lost := 0
+		lost, byChange := 0, 0
 		for _, err := range log.all {
 			n := 1 // of an event the target refused
 			if m := lostCount.FindStringSubmatch(err.Error()); m != nil {
 				n, _ = strconv.Atoi(m[1])
+				if strings.Contains(err.Error(), "no longer lets them through") {
+					byChange++
+				}
 			} else {
 				assert.Contains(t, err.Error(), "an event was dropped for the target at")
 			}
 			lost += n
 		}
 		assert.Positive(t, delivered)
+		assert.Positive(t, byChange)
+		t.Logf("queued %d, delivered %d, dropped %d, reports of changes %d", queued, delivered, dropped, byChange)
 		assert.EqualValues(t, queued, delivered+dropped)
 		assert.EqualValues(t, lost, dropped)
 		shutdownNow(t, r)
