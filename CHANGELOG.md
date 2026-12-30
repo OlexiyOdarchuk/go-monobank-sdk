@@ -467,9 +467,8 @@
   `SubscriptionID` відповідає `ErrEmptyID`. `personal`: `ErrEmptyID` для `PaymentStatus`,
   `CancelPayment` і `ExternalID` у `CreatePayment`. `corporate`: `ErrEmptyID` для `RevokeGrant`,
   `SignatureStatus` і `SignatureCancel`. `business`: `ErrInvalidRequest` для
-  `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips`, `DeletePayslips` і
-  `ExternalReference` з самих пробілів у `PreparePayment`; `ErrOperationRefRequired` для
-  значення з самих пробілів у `Operation`.
+  `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips` і `DeletePayslips`;
+  `ErrOperationRefRequired` для значення з самих пробілів у `Operation`.
 - **Увага:** `business.StatementAll` з `to` раніше за `from` повертає одну помилку
   `bank.ErrInvalidTimeRange` (також `business.ErrInvalidTimeRange`) замість порожнього
   результату.

@@ -41,8 +41,7 @@ import (
 // [Client.Account], [Client.AccountBalances], [Client.PaymentState],
 // [Client.Statement] and [Client.StatementAll]; for an empty or blank id in
 // a query or a body in [Client.PaymentStateByReference],
-// [Client.PayslipPDF], [Client.UploadPayslips] and [Client.DeletePayslips];
-// and for a blank ExternalReference in [Client.PreparePayment].
+// [Client.PayslipPDF], [Client.UploadPayslips] and [Client.DeletePayslips].
 var ErrInvalidRequest = errors.New("business: invalid request")
 
 // PreparePayment creates a payment draft and sends it into the
@@ -158,9 +157,6 @@ func checkPaymentRequest(in *PaymentRequest) error {
 	if in.ExternalReference != "" {
 		if err := checkLength("externalReference", in.ExternalReference, 3, 256); err != nil {
 			return err
-		}
-		if strings.TrimSpace(in.ExternalReference) == "" {
-			return fmt.Errorf("%w: externalReference is blank", ErrInvalidRequest)
 		}
 	}
 	if in.UltimateDebit != nil {

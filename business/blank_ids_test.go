@@ -129,32 +129,6 @@ func TestOperation_blankReference(t *testing.T) {
 	assert.Equal(t, []string{"id=+a+b+", "externalReference=+c+d+"}, queries)
 }
 
-// An empty externalReference of a payment stays off the wire; one of
-// whitespace only is refused, long enough for minLength or not.
-func TestPreparePayment_blankExternalReference(t *testing.T) {
-	var bodies []string
-	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		data, err := io.ReadAll(r.Body)
-		assert.NoError(t, err)
-		bodies = append(bodies, string(data))
-		_, _ = w.Write([]byte(`{"id":"p"}`))
-	})
-	in := PaymentRequest{Destination: "destination", Amount: 100}
-
-	for _, blank := range []string{" ", "   ", "\t\r\n", "\u00a0\u2003\u3000"} {
-		in.ExternalReference = blank
-		_, err := c.PreparePayment(t.Context(), "key", &in)
-		require.ErrorIs(t, err, ErrInvalidRequest, "%q", blank)
-	}
-	assert.Empty(t, bodies, "requests sent")
-
-	in.ExternalReference = " a b "
-	_, err := c.PreparePayment(t.Context(), "key", &in)
-	require.NoError(t, err)
-	require.Len(t, bodies, 1)
-	assert.Contains(t, bodies[0], `"externalReference":" a b "`)
-}
-
 // As bank.DrainWindow: an end before the start, in whole seconds, is an
 // error and not an empty statement. A zero to means "until now".
 func TestStatementAll_reversedRange(t *testing.T) {
