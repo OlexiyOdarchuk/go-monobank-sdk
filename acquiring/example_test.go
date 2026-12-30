@@ -155,10 +155,9 @@ func ExampleReconcileStatement() {
 	// Output: false amount
 }
 
-// ClassifyCharge драйвить grace-логіку підписок: невдале списання при
-// живому токені — тимчасове (тримати доступ), мертвий токен — ні.
-func ExampleClassifyCharge() {
-	h := acquiring.ClassifyCharge(acquiring.SubscriptionPaymentFailed, acquiring.WalletCreated)
+// ClassifyChargeWithPaid дає пільговий період після першої оплати.
+func ExampleClassifyChargeWithPaid() {
+	h := acquiring.ClassifyChargeWithPaid(acquiring.SubscriptionPaymentFailed, acquiring.WalletCreated, 1)
 	fmt.Println(h, h.GraceEligible())
 	// Output: charge_failed true
 }

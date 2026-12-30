@@ -9,6 +9,16 @@
 
 ### Added
 
+- `acquiring.ClassifyChargeWithPaid` і `acquiring.HealthAwaitingFirstPayment` (#515)
+  враховують кількість успішних списань для рішення про доступ. Відповідь без `summary`
+  декодується як 0 оплат, тож результат — `HealthAwaitingFirstPayment`; `totalPaid`, не більший
+  за нуль, означає, що оплат не було.
+
+- Методи `LogValue` і `Format` для `monobank.Client`, `jar.Client`,
+  `personal.Client`, `corporate.Client`, `business.Client`, `acquiring.Client`,
+  `openbanking.Client` і `bank.Client` показують тип і замасковані базові
+  адреси, `acquiring` також режим. Токени, ключі та User-Agent приховано (#523).
+
 - **Списки з персональними даними маскують себе у `fmt` самі (#505).** Метод `Format` отримали:
   `bank.Accounts`, `bank.Jars`, `bank.ManagedClients`, `bank.Transactions`, `business.Accounts`,
   `business.Contacts`, `business.SalaryRecipients`, `business.StatementItems`,
@@ -32,10 +42,29 @@
   IBAN — країна й останні 4 символи, `BankExecutive` — перша літера. Якщо ви показували такі
   значення через `%v`, беріть потрібні поля напряму. JSON не змінився.
 
+- **`monobank.WithUserAgentPrefix` (#501).** Опція спільного клієнта, що додає частину
+  застосунку перед `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`, за тими самими правилами,
+  що й у `jar` та `installment`. Порожнє значення або значення не лише з видимих символів ASCII
+  і пробілів відхиляється: `New` не повертає помилки, тож кожен виклик повертає
+  `ErrInvalidUserAgent`, нічого не надсилаючи. `WithUserAgent`, як і раніше, замінює заголовок
+  цілком. Нові експортовані імена: `monobank.WithUserAgentPrefix`,
+  `monobank.ErrInvalidUserAgent`.
+
 - **`jar` і `installment`: опція `WithUserAgentPrefix` (#485).** Додає частину застосунку перед
   `User-Agent` SDK: `acme/1.2.3 go-monobank-sdk/…`. Нові експортовані імена:
   `jar.WithUserAgentPrefix`, `jar.ErrInvalidUserAgent`, `installment.WithUserAgentPrefix`,
   `installment.ErrInvalidUserAgent`. Докладніше — у розділі Changed.
+
+- `corporate.Client.Grants` повертає сторінку чинних доступів компанії з курсором.
+  На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
+  рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
+  Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
+
+- `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
+  приховує всі поля у `fmt` та `slog`. Якщо у відповіді немає жодного поля monoID
+  (сам `clientId` не рахується), метод повертає нову помилку `corporate.ErrNoMonoIDData`:
+  перевірте права доступу. Метод `ClientInfo` не змінився. Реалізаціям `corporate.API`
+  і мокам треба додати метод `MonoID`.
 
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
@@ -64,6 +93,10 @@
   `OnError`. Другий одночасний запит того самого ключа — `409 PULL_IN_PROGRESS`.
   `GET /relay/v1/info` тепер містить `"features":["pull"]`. Протокол спільний з monobank-rs.
   Новий метод `Relay.CheckMaxBody` викликає лише сам SDK.
+
+- У `personal.PaymentCreateRequest` додано необов’язкове поле `Account` для вибору
+  рахунку списання. Без нього вибір залишається за банком. Додано `PaymentCardWhite`
+  і `PaymentCardFOP`. Якщо в літералі структури поля задано позиційно, вкажіть їхні назви.
 
 - **`openbanking`: `TransactionStatus.IsFinal`, `TransactionStatus.IsDebited` і `SCAStatus.IsFinal` (#427).**
   `TransactionStatus.IsFinal()` каже, коли припинити опитувати платіж (`ACSC`, `ACCC`,
@@ -163,6 +196,18 @@
   або звірити до оновлення: після нього повтор із тим самим ключем відхиляється локально, а
   новий ключ означає нову операцію (захист від дубліката банк обіцяє лише для запиту з тим
   самим ключем).
+
+- У `acquiring` дати підписок, скасування POS та ключів MonoPay можна читати як
+  `time.Time` (#426). Нові методи:
+  - `MonoPayKey.ExpiresAtTime`, `MonoPayKeyImportRequest.ExpiresAtTime`;
+  - `POSTransactionCancelStatusResponse.CreateTimeParsed` і `ModifyTimeParsed`;
+  - `SubscriptionStatusResponse.StartDateTime`, `EndDateTime` і `NextChargeDateTime`;
+  - `SubscriptionPayment.ChargedAtTime`;
+  - `SubscriptionListItem.StartDateTime`, `CreatedTime`, `NextChargeDateTime` і
+    `EndDateTime`.
+
+  Самі поля лишаються рядками. Приймається лише RFC 3339: порожній або некоректний рядок,
+  зокрема без часової зони, дає помилку.
 
 - **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
   приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
@@ -413,6 +458,20 @@
 
 ### Changed
 
+- **Увага: `acquiring.ClassifySubscription` для активної підписки без оплат повертає
+  `HealthAwaitingFirstPayment` (#515).** Доступ і пільговий період ще не діють. Так само й
+  для відповіді без `summary`: вона декодується як 0 оплат.
+
+- **Увага: `acquiring.ClassifyCharge` для успішного списання з гаманцем `WalletFailed`
+  повертає `HealthActive` (#515).** Раніше було `HealthWalletDead`.
+
+- Увага: клієнти інакше друкуються у `fmt` і slog (#523). Весь вивід `fmt` — тепер лише
+  маскований вигляд; наприклад, у текстовому slog режим `acquiring.Client` — це
+  `client.mode=test`. Типізований nil-вказівник на клієнт у slog дає значення
+  «LogValue panicked» замість `<nil>`, тож перевіряйте на nil перед записом. Структура, що
+  вбудовує клієнта, успадковує його `Format` і `LogValue`: `fmt` друкує лише клієнта, без
+  решти полів структури.
+
 - **Увага: `installment.Client`, надрукований або записаний у slog як значення (`*cli`), тепер
   маскується, як і вказівник (#504).** Було: поля структури, зокрема базова адреса як є (ключ
   магазину не показувався й раніше); стало:
@@ -478,6 +537,23 @@
 
 - `webhook/relay` екранує керівні символи в назвах хостів у звітах про помилки (#499).
 
+- **Увага: `acquiring`: тексти помилок про суму, тип платежу, період і кошик більше не містять
+  значень (#454).** Раніше текст цитував значення, яке передав виклик: `got -5`,
+  `PaymentType "verification"`, дати `from` і `to`, а в кошику назву товару (`item "Кава"`),
+  кількість, ціну й суми. Тепер він називає поле запиту й правило, наприклад
+  `CancelRequest.Amount must not be negative`, а в кошику ще й позицію рядка, від 0, як у
+  `BasketOrder[i]`: `acquiring: basket item code is required (item 2)`. Позицію додають
+  `Basket.Add` і `AddItem`; `BasketItem.Validate` і `NewBasketItem` самі її не знають і
+  повертають сентинел, а для кількості, що не є скінченним числом, добутку, що не вміщується,
+  та підсумку з округленням — сентинел з коротким поясненням без значень. Зачеплено
+  `ErrInvalidAmount` (`CancelInvoice`, `FinalizeInvoice`, обидва `*Partial`, `CreateInvoice`,
+  `PaymentDirect`, `WalletPayment`, `SyncPayment`, `POSTransactionCancel`,
+  `SubscriptionCreate`, `SubscriptionEdit`), `ErrInvalidPaymentType`, `ErrInvalidPeriod` у
+  `Statement` і `ErrBasketCode`, `ErrBasketQty`, `ErrBasketSum`, `ErrBasketOverflow`,
+  `ErrBasketTotal`. Сентинели, `errors.Is`, умови відмови й запити не змінилися. Якщо код
+  порівнює чи розбирає текст цих помилок, переведіть його на `errors.Is`. Нових експортованих
+  імен немає.
+
 - **Увага: `acquiring`: наявна маска в логах і `fmt` стала суворішою (#463).** `CardData` і
   `SyncCardData` показують лише останні 4 цифри номера картки, `ApplePayPayload` і
   `GooglePayPayload` приховують `Token` цілком, `WalletCard` і `InvoiceStatusResponse` —
@@ -513,6 +589,10 @@
   `Text`, `ErrCode`, `ErrText`), `errors.Is` і `errors.As` не змінилися: якщо код порівнює чи
   розбирає текст `Error()`, переведіть його на поля.
 
+- **Увага: `installment.APIError.Message` зберігає повний текст поля JSON (#502).**
+  Межа читання тіла помилки залишається 1 МіБ. Для логів використовуйте `Error()`,
+  що екранує керівні символи й обмежує текст до 512 символів.
+
 - **Увага: `installment.APIError.Error()` екранує невидимі й керівні символи (#484).** Тепер
   так само, як у `monobank`, `acquiring` і `jar` (#472): `Message` і `TraceID` лишаються в
   одному рядку, перенесення рядка пишеться як `\n`, невидимі символи — як `\u{202e}`, зворотна
@@ -521,6 +601,25 @@
   екрануються ще й символи міжрядкових приміток U+FFF9, U+FFFA і U+FFFB. Поля (`Message`,
   `TraceID`, `Body` інших пакетів), `errors.Is` і `errors.As` не змінилися: якщо код порівнює
   чи розбирає текст `Error()`, переведіть його на поля.
+
+- **Увага: `monobank.WithUserAgent`: пробільне значення ігнорується, а таке, що його не можна
+  надіслати, дає `monobank.ErrInvalidUserAgent` (#501).** Стосується всіх клієнтів на спільному
+  `monobank.Client`. Значення із самих пробілів тепер нічого не змінює, як і порожнє: банк
+  отримує стандартний `User-Agent` SDK, а не порожній заголовок. Якщо у значенні є перенос
+  рядка, NUL чи інший керівний символ ASCII, крім табуляції, кожен виклик клієнта повертає
+  `ErrInvalidUserAgent` ще до надсилання, без самого значення в тексті; раніше такий виклик
+  завершувався помилкою `net/http`. Це стосується й запиту до `Client.Do` із власним
+  `User-Agent`. Табуляція та українські літери всередині значення працюють, як і раніше. Якщо
+  виклики тепер відхиляються, приберіть із назви й версії застосунку перенос рядка, наприклад
+  через `strings.TrimSpace`.
+
+- **Увага: `WithUserAgentPrefix` приймає лише видимі символи ASCII і пробіли (#501).** Правило
+  спільне для `jar`, `installment` і нової опції спільного клієнта та узгоджене з monobank-rs.
+  Пробіли й табуляції на краях прибираються, решта має складатися з видимих символів ASCII і
+  пробілів; назва кирилицею, табуляція всередині, перенос рядка чи інший символ дає
+  `ErrInvalidUserAgent`. Якщо назва застосунку не латиницею, запишіть її латиницею:
+  `kramnytsia/1.2.3`. Парність дужок не перевіряється. У випущених версіях цієї опції ще не
+  було.
 
 - **Увага: `installment.CreateOrder` перевіряє межі зі специфікації до надсилання (#447).**
   Запит, що їх порушує, не надсилається; помилка називає поле, а не значення. Раніше такі
@@ -723,6 +822,9 @@
   обов'язкове; в `UpdateCompany` він, як і раніше, означає «не задано». Тип перевіряється після
   розміру (`ErrLogoTooLarge`) і до решти полів. Пропорції перевіряє банк. Нове експортоване ім'я:
   `ErrLogoWrongType`.
+- **Увага: `auth.NewCorpAuthMaker` відхиляє повторені або переставлені поля
+  атрибутів і відкритого ключа PKCS#8 (#462).** Експортуйте ключ повторно й звірте KeyID.
+
 - **Увага: `auth.NewCorpAuthMaker` суворіше читає файл ключа (#413).** Ключ SEC1
   (`EC PRIVATE KEY`, сам чи всередині PKCS#8) може містити лише версію, приватне значення,
   криву й публічний ключ, у цьому порядку. Функція повертає `ErrDecodePrivateKey` для ключа
@@ -822,13 +924,13 @@
   #395. Нових експортованих імен немає.
 
 - **`jar` і `installment` надсилають `User-Agent` SDK у кожному запиті (#485).** Раніше йшов
-  типовий для Go `Go-http-client/1.1`; тепер — `go-monobank-sdk/<версія> (<ОС>; <версія Go>)`,
-  як у решти клієнтів (`monobank.UserAgent()`), тож підтримка банку впізнає запити SDK. Нова
-  опція `WithUserAgentPrefix("acme/1.2.3")` в обох пакетах додає попереду частину застосунку:
-  `acme/1.2.3 go-monobank-sdk/…`. Порожнє значення, перенесення рядка чи керівний символ `New`
-  відхиляє новою помилкою `ErrInvalidUserAgent`, яка значення не повторює. Не передавайте там
-  секретів і персональних даних. **Увага:** заголовок, який ставить `Transport` вашого
-  `http.Client`, і далі має перевагу, але якщо він ставить його лише тоді, коли заголовка
+  типовий для Go `Go-http-client/1.1`; тепер — `go-monobank-sdk/<версія> (<ОС>; <версія Go>)`, як
+  у решти клієнтів (`monobank.UserAgent()`), тож підтримка банку впізнає запити SDK. Нова опція
+  `WithUserAgentPrefix("acme/1.2.3")` в обох пакетах додає попереду частину застосунку:
+  `acme/1.2.3 go-monobank-sdk/…`. Порожнє значення або значення не лише з видимих символів ASCII і
+  пробілів `New` відхиляє новою помилкою `ErrInvalidUserAgent`, яка значення не повторює. Не
+  передавайте там секретів і персональних даних. **Увага:** заголовок, який ставить `Transport`
+  вашого `http.Client`, і далі має перевагу, але якщо він ставить його лише тоді, коли заголовка
   немає, тепер піде значення SDK: перейдіть на `WithUserAgentPrefix` або ставте його завжди.
 
 - **`jar`: `ByLongID` типово повторює відповіді 429 і 5xx (#395).** Раніше пакет `jar` не

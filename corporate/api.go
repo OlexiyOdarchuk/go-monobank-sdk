@@ -20,6 +20,7 @@ type API interface {
 	AuthWithOptions(ctx context.Context, callbackURL string, opts AuthOptions, permissions ...auth.Permission) (*TokenRequest, error)
 	CheckAuth(ctx context.Context, requestID string) error
 	CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error)
+	Grants(ctx context.Context, limit int, cursor string) (*GrantsListResponse, error)
 	RevokeGrant(ctx context.Context, requestID string) (*GrantRevokeResponse, error)
 	Register(ctx context.Context, in *RegistrationRequest) (*RegistrationResponse, error)
 	RegistrationStatus(ctx context.Context, pubkeyPEM []byte) (*RegistrationStatusResponse, error)
@@ -33,6 +34,7 @@ type API interface {
 
 	// Client data.
 	ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error)
+	MonoID(ctx context.Context, requestID string) (*MonoIDInfo, error)
 	Transactions(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error)
 	TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error)
 	TransactionsRangeIter(ctx context.Context, requestID, accountID string, from, to time.Time) iter.Seq2[bank.Transaction, error]
