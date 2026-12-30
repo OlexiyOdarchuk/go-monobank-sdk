@@ -200,7 +200,7 @@ func TestSharedVocab(t *testing.T) {
 // server does not accept: a report whose path or shape has one is not sent.
 var notSharedNames = map[string]string{
 	"error":         "an answer of business.NewTokenHandler, not of the bank",
-	"filter":        "personal.SetWebHookWithFilter: not in the list of monobank-rs",
+	"filter":        "a field of webhook/relay, the bank never sends it",
 	"payloadBase64": "for the monopay button in a browser, not sent to the bank",
 }
 

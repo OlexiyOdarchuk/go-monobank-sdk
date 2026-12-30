@@ -27,7 +27,7 @@ func notice(status int) *undoc.Report {
 		rep = undoc.NewRegistry().Unparsed(undoc.EndpointOf(undoc.ClientPersonal, "GET", "/personal/client-info").Where(),
 			undoc.ReturnedDecodeError, s.Seen())
 	}
-	undoc.Publish(slog.New(slog.DiscardHandler), rep, 0)
+	undoc.Publish(slog.New(slog.DiscardHandler), rep, undoc.Via{KeysFromBank: true})
 
 	return rep
 }
@@ -50,6 +50,8 @@ func TestCaptureReports(t *testing.T) {
 			assert.Equal(t, sent.JSON(), rep.JSON())
 			assert.NotContains(t, string(rep.JSON())+rep.Message(), "Zq7Marker")
 			assert.True(t, undoc.Current().Autoreport)
+			undocumented.Configure(undocumented.Config{})
+			assert.False(t, undoc.Current().Autoreport, "consent withdrawn during a capture stays withdrawn")
 			undocumented.Configure(undocumented.Config{Autoreport: true})
 			notice(400)
 			assert.Len(t, reports, 1, "a Configure in the code under test changes nothing")

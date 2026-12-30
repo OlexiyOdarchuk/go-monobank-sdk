@@ -90,3 +90,25 @@ func TestBegin(t *testing.T) {
 		check("new", now, true, true, !call, call)
 	}
 }
+
+func TestPending(t *testing.T) {
+	ResetForTests()
+	t.Cleanup(ResetForTests)
+	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	both := Settings{Autoreport: true, OnReport: func(*Report) {}}
+	check := func(value string, s Settings, want work) {
+		t.Helper()
+		if got := pending("a", value, now, s); got != want {
+			t.Fatalf("%+v, want %+v", got, want)
+		}
+	}
+	check("v", Settings{}, work{warn: true})
+	check("v", both, work{warn: true, call: true, send: true})
+	put(&st.warned, warnKey("a", "v"))
+	check("v", both, work{call: true, send: true})
+	begin("a", now, true, false)
+	check("v", both, work{send: true})
+	begin("a", now, false, true)
+	check("v", both, work{})
+	check("another value", both, work{warn: true})
+}

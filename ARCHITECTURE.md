@@ -1237,8 +1237,8 @@ panic in report code or when a set is full.
 A hook gives its report to `undoc.Publish`, inside `undoc.Guard`, and that is all it does.
 `held` in `sender.go` has every condition that keeps a report from being sent: a test binary,
 `go run`, a debug build, an SDK version that is not a release, a changed base URL or HTTP
-client, a part outside the shared vocabulary. The request goes through an HTTP client of the
-package's own, which shares nothing with the application's or the SDK's clients: no hooks,
+client, a webhook receiver whose keys do not come from the SDK's own client, a part outside
+the shared vocabulary. The request goes through an HTTP client of the package's own, which shares nothing with the application's or the SDK's clients: no hooks,
 no cookies, no redirects, no kept connection. A payload never holds an unknown value of an
 enum, only its length and character class, and for a sensitive enum
 (`undoc.SensitiveEnum`: a gender, a kind of identity document) not even those.

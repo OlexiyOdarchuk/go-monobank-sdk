@@ -60,12 +60,16 @@ type Config struct {
 	// identifies itself by the SDK's name and version. Like any request, it
 	// shows the server the program's IP address.
 	//
+	// Withdrawing it with another [Configure] stops a send that has not
+	// started.
+	//
 	// Not sent, and the warn then says why: a report from a test binary,
 	// from a program that go run started or that is built for a debugger or
 	// with a sanitizer, with an SDK version that is not a release (a
 	// commit, a pre-release or a replaced module), of a client whose base
-	// URL or HTTP client was changed, or with a part the server does not
-	// know, such as an endpoint that is not in its list.
+	// URL or HTTP client was changed, of a webhook receiver whose keys do
+	// not come from the SDK's own client, or with a part the server does
+	// not know, such as an endpoint that is not in its list.
 	Autoreport bool
 	// OnReport, when set, gets every report, for applications that collect
 	// reports themselves, with or without Autoreport and also when the
@@ -111,6 +115,9 @@ type Report struct {
 	// under every verb, wherever a Report is held.
 	get func() *undoc.Report
 }
+
+// monobanktest gets the reports as this package gives them to OnReport.
+func init() { undoc.Public = func(r *undoc.Report) any { return wrap(r) } }
 
 func wrap(r *undoc.Report) Report { return Report{func() *undoc.Report { return r }} }
 
@@ -166,7 +173,7 @@ func (r Report) IssueURL() string {
 }
 
 // Message is the text of the warn the SDK logs for the report, which also
-// says whether Autoreport sends it.
+// says whether Autoreport may send it.
 func (r Report) Message() string {
 	rep := r.report()
 	if rep == nil {

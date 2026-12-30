@@ -18,7 +18,7 @@ const maxReports = 1024
 // A report is in the channel before the SDK call that made it returns, once
 // for each behaviour, also when an earlier test saw the same one. The hourly
 // limit does not apply. Nothing is sent, and the application's own OnReport
-// is not called; its other settings stay. The warn is logged as always. The
+// is not called; its settings stay. The warn is logged as always. The
 // channel is not closed.
 //
 // The reports belong to the process, so tests that call CaptureReports must
@@ -30,9 +30,7 @@ const maxReports = 1024
 func CaptureReports(t testing.TB) <-chan undocumented.Report {
 	t.Helper()
 	reports := make(chan undocumented.Report, maxReports)
-	stop, ok := undoc.Capture(func() {
-		undocumented.Configure(undocumented.Config{OnReport: func(r undocumented.Report) { reports <- r }})
-	})
+	stop, ok := undoc.Capture(func(r *undoc.Report) { reports <- undoc.Public(r).(undocumented.Report) })
 	if !ok {
 		t.Fatalf("monobanktest: CaptureReports: another test captures the reports; do not run these tests in parallel")
 	}

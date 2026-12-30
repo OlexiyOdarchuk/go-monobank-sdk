@@ -2,6 +2,7 @@ package undoc
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -52,6 +53,8 @@ type state struct {
 	// OnReport was called with.
 	sent, called map[string]struct{}
 	window       window
+	// outside are the payloads the report server would refuse.
+	outside map[[sha256.Size]byte]struct{}
 }
 
 // window counts the deliveries started since start. A window lasts an hour
@@ -64,7 +67,7 @@ type window struct {
 // take reports whether one more fits the window at now, and counts
 // it if so. A clock that went back opens a new window too.
 func (w *window) take(now time.Time, limit int) bool {
-	if w.count == 0 || now.Sub(w.start) >= time.Hour || now.Before(w.start) {
+	if w.count == 0 || w.over(now) {
 		w.start, w.count = now, 0
 	}
 	if w.count >= limit {
@@ -73,6 +76,10 @@ func (w *window) take(now time.Time, limit int) bool {
 	w.count++
 
 	return true
+}
+
+func (w *window) over(now time.Time) bool {
+	return now.Sub(w.start) >= time.Hour || now.Before(w.start)
 }
 
 // Configure replaces the settings. A nil s restores the defaults. The
@@ -133,7 +140,7 @@ func Guard(l *slog.Logger, f func()) {
 			return
 		}
 		logQuietly(Logger(l), slog.LevelWarn, WarnMessage, slog.String("stopped", "internal error in the report code"),
-			slog.String("panic", fmt.Sprintf("%T", v)))
+			panicType(v))
 	}()
 	f()
 }
@@ -154,7 +161,7 @@ func Notice(l *slog.Logger, rep *Report) {
 	if rep == nil || stopped.Load() {
 		return
 	}
-	key := rep.Signature() + "\x00" + rep.value
+	key := warnKey(rep.Signature(), rep.value)
 	mu.Lock()
 	if _, ok := st.warned[key]; ok {
 		mu.Unlock()
@@ -177,6 +184,34 @@ func Notice(l *slog.Logger, rep *Report) {
 
 	attrs := append(rep.LogAttrs(), slog.String("text", rep.Warn()))
 	Logger(l).LogAttrs(context.Background(), slog.LevelWarn, WarnMessage, attrs...)
+}
+
+func warnKey(sig, value string) string { return sig + "\x00" + value }
+
+// work is what is left to do for a report.
+type work struct{ warn, call, send bool }
+
+// pending says what the report with signature sig and shown value still
+// needs at now under s. It only looks: [Notice] and [begin] decide.
+func pending(sig, value string, now time.Time, s Settings) work {
+	mu.Lock()
+	defer mu.Unlock()
+	_, warned := st.warned[warnKey(sig, value)]
+	if capturing != nil {
+		return work{warn: !warned, call: !has(st.called, sig)}
+	}
+	if st.window.count >= hourlyCap && !st.window.over(now) {
+		return work{warn: !warned}
+	}
+
+	return work{warn: !warned, call: s.OnReport != nil && !has(st.called, sig), send: s.Autoreport && !has(st.sent, sig)}
+}
+
+// unsend takes back what begin marked: the report was not sent.
+func unsend(sig string) {
+	mu.Lock()
+	defer mu.Unlock()
+	delete(st.sent, sig)
 }
 
 // begin decides at now which deliveries of the report with signature sig

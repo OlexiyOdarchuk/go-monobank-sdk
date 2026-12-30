@@ -2,6 +2,7 @@ package undoc
 
 import (
 	"log/slog"
+	"net/http"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -118,7 +119,7 @@ type Process struct {
 func (p Program) program() program { return program{test: p.Test, goRun: p.GoRun, debug: p.Debug} }
 
 // Publish is [Publish] from the process p.
-func (p Process) Publish(l *slog.Logger, rep *Report, via Options) {
+func (p Process) Publish(l *slog.Logger, rep *Report, via Via) {
 	publish(process{program: p.Program.program(), url: p.URL, now: p.Now, timeout: p.Timeout}, l, rep, via)
 }
 
@@ -136,7 +137,7 @@ func ThisProgram() Program {
 }
 
 // Held says why rep is not sent.
-func Held(rep *Report, via Options, p Program) string { return held(rep, via, p.program()) }
+func Held(rep *Report, via Via, p Program) string { return held(rep, via, p.program()) }
 
 const SendTimeout = sendTimeout
 
@@ -164,4 +165,37 @@ func ReverseEndpoints() { slices.Reverse(endpointRows) }
 // EndpointWith is an endpoint outside the table whose spec lists statuses.
 func EndpointWith(statuses ...int) Endpoint {
 	return Endpoint{&endpointRow{method: "GET", path: "/test/only", statuses: statuses}}
+}
+
+// SetReportTransport replaces the transport of the reports for one test.
+func SetReportTransport(t interface{ Cleanup(func()) }, rt http.RoundTripper) {
+	old := reportClient.Transport
+	reportClient.Transport = rt
+	t.Cleanup(func() { reportClient.Transport = old })
+}
+
+// Validated counts the payloads checked against the shared vocabulary.
+func Validated() int { return int(validated.Load()) }
+
+// ForgetStarted makes [Started] false again.
+func ForgetStarted() { started.Store(false) }
+
+// WindowStart is when the current hour of deliveries began.
+func WindowStart() time.Time {
+	mu.Lock()
+	defer mu.Unlock()
+
+	return st.window.start
+}
+
+// Begin and Deliver are the two halves of a send.
+func (p Process) Begin(rep *Report) bool {
+	_, send := begin(rep.Signature(), p.Now, false, true)
+
+	return send
+}
+
+func (p Process) Deliver(l *slog.Logger, rep *Report) {
+	slots <- struct{}{}
+	deliver(process{program: p.Program.program(), url: p.URL, now: p.Now, timeout: p.Timeout}, l, rep, nil, false, true)
 }

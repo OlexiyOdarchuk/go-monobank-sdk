@@ -1,49 +1,33 @@
 package undoc
 
-import "sync"
-
 // captured is where a test of the application gets the reports.
 type captured struct{ f func(*Report) }
 
-var (
-	// captureMu orders Capture and its stop.
-	captureMu sync.Mutex
-	// capturing is guarded by mu; nil when no capture is active.
-	capturing *captured
-)
+// capturing is guarded by mu; nil when no capture is active.
+var capturing *captured
 
-// Capture is for monobanktest. Until stop, every report goes to the
-// OnReport that configure sets, once per signature, on the goroutine that
-// noticed the behaviour and without the limits; the application's own
-// OnReport is not called and nothing is sent.
-//
-// configure's other settings are dropped: the application's are back when
-// Capture returns. The reports already seen are put aside, as in a new
-// process, and stop brings them back. ok is false, and configure does not
-// run, while another capture is active.
-func Capture(configure func()) (stop func(), ok bool) {
-	captureMu.Lock()
-	defer captureMu.Unlock()
-	mu.Lock()
-	active := capturing != nil
-	mu.Unlock()
-	if active {
-		return nil, false
-	}
-	old := settings.Swap(nil)
-	configure()
-	c := &captured{Current().OnReport}
-	settings.Store(old)
+// Public turns a report into an undocumented.Report, for monobanktest. The
+// package undocumented sets it.
+var Public func(*Report) any
 
+// Capture is for monobanktest. Until stop, f gets every report, once per
+// signature, on the goroutine that noticed the behaviour and without the
+// limits; the application's OnReport is not called and nothing is sent. The
+// settings are not touched. The reports already seen are put aside, as in
+// a new process, and stop brings them back. ok is false while another
+// capture is active.
+func Capture(f func(*Report)) (stop func(), ok bool) {
+	c := &captured{f}
 	mu.Lock()
 	defer mu.Unlock()
+	if capturing != nil {
+		return nil, false
+	}
 	seen, wasStopped := st, stopped.Load()
 	st, capturing = state{}, c
 	stopped.Store(false)
 
 	return func() {
-		captureMu.Lock()
-		defer captureMu.Unlock()
 		mu.Lock()
 		defer mu.Unlock()
 		if capturing != c {
@@ -58,7 +42,7 @@ func Capture(configure func()) (stop func(), ok bool) {
 func capture(rep *Report) bool {
 	mu.Lock()
 	c := capturing
-	first := c != nil && c.f != nil && !has(st.called, rep.Signature())
+	first := c != nil && !has(st.called, rep.Signature())
 	if first {
 		put(&st.called, rep.Signature())
 	}

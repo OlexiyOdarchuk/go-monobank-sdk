@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -98,7 +99,7 @@ func TestPublish_PostsThePayload(t *testing.T) {
 	autoreport(nil)
 	rep := snapshotReports()["unknown-value"]
 	for range 3 {
-		srv.process().Publish(slog.New(&h), rep, 0)
+		srv.process().Publish(slog.New(&h), rep, undoc.Via{})
 		undoc.WaitIdle()
 	}
 	require.Equal(t, []string{string(rep.JSON())}, srv.bodies(), "once per process, byte for byte")
@@ -106,7 +107,7 @@ func TestPublish_PostsThePayload(t *testing.T) {
 		"\r\nConnection: close\r\nContent-Length: "+fmt.Sprint(len(rep.JSON()))+
 		"\r\nContent-Type: application/json\r\nUser-Agent: go-monobank-sdk/2.4.0\r\n\r\n", srv.requests()[0], "no other header")
 	require.Equal(t, 1, h.len(), "a send that worked is not logged")
-	assert.Contains(t, h.attr(0, "text"), "Autoreport is on, so the SDK sends this report too")
+	assert.Contains(t, h.attr(0, "text"), "Autoreport is on, so the SDK may send this report, within its limits")
 	assert.NotContains(t, h.attr(0, "text"), "nothing has been sent")
 }
 
@@ -119,7 +120,7 @@ func TestPublish_SendsEveryKind(t *testing.T) {
 		if kind == "unexpected-status" {
 			continue // its client has an HTTP client of the application
 		}
-		srv.process().Publish(silent, rep, 0)
+		srv.process().Publish(silent, rep, undoc.Via{})
 		undoc.WaitIdle()
 		want = append(want, string(rep.JSON()))
 	}
@@ -145,7 +146,11 @@ func TestPublish_Held(t *testing.T) {
 	}
 	unparsed := parts
 	unparsed.Body = []byte("not json")
+	webhook := parts
+	webhook.Client, webhook.Status, webhook.Answer = 0, 0, 200
+	event := build("v2.4.0", undoc.WebhookStatement, webhook, hit)
 	const (
+		keys    = "the receiver's keys do not come from the SDK's own client"
 		release = "the SDK's version is not a release"
 		baseURL = "the client's base URL is changed"
 		client  = "the client's HTTP client is changed"
@@ -154,29 +159,33 @@ func TestPublish_Held(t *testing.T) {
 	for name, tt := range map[string]struct {
 		rep  *undoc.Report
 		via  undoc.Options
+		keys bool
 		prog undoc.Program
 		why  string
 	}{
 		"released": {rep: good},
 		"other options": {rep: withOptions(undoc.OptRetry | undoc.OptUserAgent | undoc.OptLogger | undoc.OptRequestHook),
 			via: undoc.OptRateLimiter | undoc.OptUnsafeRetries | undoc.OptResponseHook | undoc.OptMaxResponseSize},
-		"no version":          {rep: version("(devel)"), why: release},
-		"empty version":       {rep: version(""), why: release},
-		"pre-release":         {rep: version("v2.4.0-rc.1"), why: release},
-		"pseudo-version":      {rep: version("v2.4.1-0.20261218101010-abcdefabcdef"), why: release},
-		"build metadata":      {rep: version("v2.4.0+dirty"), why: release},
-		"v0.0.0":              {rep: version("v0.0.0"), why: release},
-		"five digits":         {rep: version("v10000.0.0"), why: release},
-		"four digits":         {rep: version("v9999.0.0")},
-		"test":                {rep: good, prog: undoc.Program{Test: true}, why: "the program is a test binary"},
-		"go run":              {rep: good, prog: undoc.Program{GoRun: true}, why: "the program was started by go run"},
-		"debug":               {rep: good, prog: undoc.Program{Debug: true}, why: "the program is a debug build"},
-		"base URL":            {rep: withOptions(undoc.OptBaseURL), why: baseURL},
-		"insecure base URL":   {rep: withOptions(undoc.OptInsecureBaseURL), why: baseURL},
-		"HTTP client":         {rep: withOptions(undoc.OptHTTPClient), why: client},
-		"receiver, base URL":  {rep: good, via: undoc.OptBaseURL, why: baseURL},
-		"receiver, insecure":  {rep: good, via: undoc.OptInsecureBaseURL, why: baseURL},
-		"receiver, client":    {rep: good, via: undoc.OptHTTPClient, why: client},
+		"no version":                        {rep: version("(devel)"), why: release},
+		"empty version":                     {rep: version(""), why: release},
+		"pre-release":                       {rep: version("v2.4.0-rc.1"), why: release},
+		"pseudo-version":                    {rep: version("v2.4.1-0.20261218101010-abcdefabcdef"), why: release},
+		"build metadata":                    {rep: version("v2.4.0+dirty"), why: release},
+		"v0.0.0":                            {rep: version("v0.0.0"), why: release},
+		"five digits":                       {rep: version("v10000.0.0"), why: release},
+		"four digits":                       {rep: version("v9999.0.0")},
+		"test":                              {rep: good, prog: undoc.Program{Test: true}, why: "the program is a test binary"},
+		"go run":                            {rep: good, prog: undoc.Program{GoRun: true}, why: "the program was started by go run"},
+		"debug":                             {rep: good, prog: undoc.Program{Debug: true}, why: "the program is a debug build"},
+		"base URL":                          {rep: withOptions(undoc.OptBaseURL), why: baseURL},
+		"insecure base URL":                 {rep: withOptions(undoc.OptInsecureBaseURL), why: baseURL},
+		"HTTP client":                       {rep: withOptions(undoc.OptHTTPClient), why: client},
+		"receiver, base URL":                {rep: good, via: undoc.OptBaseURL, why: baseURL},
+		"receiver, insecure":                {rep: good, via: undoc.OptInsecureBaseURL, why: baseURL},
+		"receiver, client":                  {rep: good, via: undoc.OptHTTPClient, why: client},
+		"webhook, keys of the SDK's client": {rep: event, keys: true},
+		"webhook, other keys":               {rep: event, why: keys},
+		"webhook, keys of a client with another base URL": {rep: event, keys: true, via: undoc.OptBaseURL, why: baseURL},
 		"unlisted endpoint":   {rep: build("v2.4.0", undoc.UnlistedEndpoint, parts, hit), why: vocab},
 		"endpoint not shared": {rep: build("v2.4.0", undoc.EndpointOf(undoc.ClientJar, "GET", "/bank/jar/x").Where(), parts, hit), why: vocab},
 		"name not shared":     {rep: build("v2.4.0", whereClientInfo, parts, undoc.NewEnumHit(undoc.PathOf("IvanPetrenko"), "newCard")), why: vocab},
@@ -191,7 +200,7 @@ func TestPublish_Held(t *testing.T) {
 			autoreport(func(r *undoc.Report) { got = append(got, r) })
 			p := srv.process()
 			p.Program = tt.prog
-			p.Publish(slog.New(&h), tt.rep, tt.via)
+			p.Publish(slog.New(&h), tt.rep, undoc.Via{Options: tt.via, KeysFromBank: tt.keys})
 			undoc.WaitIdle()
 			require.Equal(t, 1, h.len())
 			require.Len(t, got, 1, "OnReport gets a report that is not sent too")
@@ -205,7 +214,7 @@ func TestPublish_Held(t *testing.T) {
 			}
 			assert.Empty(t, srv.bodies())
 			assert.Contains(t, got[0].Warn(), "nothing has been sent")
-			assert.Contains(t, got[0].Warn(), "Autoreport is on, but this report is not sent: "+tt.why)
+			assert.Contains(t, got[0].Warn(), "Autoreport is on, but this report is not sent this time: "+tt.why)
 		})
 	}
 }
@@ -217,10 +226,10 @@ func TestPublish_NotFromTests(t *testing.T) {
 	var h records
 	autoreport(nil)
 	require.NotEqual(t, undoc.ReportURL, undoc.CurrentReportURL(), "see TestMain")
-	undoc.Publish(slog.New(&h), snapshotReports()["unknown-value"], 0)
+	undoc.Publish(slog.New(&h), snapshotReports()["unknown-value"], undoc.Via{})
 	assert.False(t, undoc.Started())
 	require.Equal(t, 1, h.len())
-	assert.Contains(t, h.attr(0, "text"), "this report is not sent: the program is a test binary")
+	assert.Contains(t, h.attr(0, "text"), "this report is not sent this time: the program is a test binary")
 	assert.Equal(t, "https://monobank.ishawyha.dev/report/v1", undoc.ReportURL)
 	assert.Equal(t, 5*time.Second, undoc.SendTimeout)
 }
@@ -230,13 +239,13 @@ func TestPublish_NothingRunsWhenBothAreOff(t *testing.T) {
 	srv := newReportServer(t, nil)
 	var h records
 	for i := range 50 {
-		srv.process().Publish(slog.New(&h), numbered(i), 0)
+		srv.process().Publish(slog.New(&h), numbered(i), undoc.Via{})
 		require.False(t, undoc.Started(), "no goroutine")
 	}
 	assert.Empty(t, srv.bodies())
 	assert.Equal(t, 50, h.len())
 	assert.Contains(t, h.attr(0, "text"), "nothing has been sent")
-	srv.process().Publish(slog.New(&h), nil, 0)
+	srv.process().Publish(slog.New(&h), nil, undoc.Via{})
 	assert.Equal(t, 50, h.len())
 }
 
@@ -247,12 +256,12 @@ func TestPublish_HourlyCap(t *testing.T) {
 	p := srv.process()
 	for i := range 25 {
 		p.Now = sendDay.Add(time.Duration(i) * time.Minute)
-		p.Publish(silent, numbered(i), 0)
+		p.Publish(silent, numbered(i), undoc.Via{})
 		undoc.WaitIdle()
 	}
 	require.Len(t, srv.bodies(), 20)
 	p.Now = sendDay.Add(time.Hour)
-	p.Publish(silent, numbered(24), 0)
+	p.Publish(silent, numbered(24), undoc.Via{})
 	undoc.WaitIdle()
 	assert.Len(t, srv.bodies(), 21, "one that the cap refused goes when it is seen again")
 }
@@ -268,7 +277,7 @@ func TestPublish_FullSlots(t *testing.T) {
 	autoreport(nil)
 	begin := time.Now()
 	for i := range 5 {
-		srv.process().Publish(silent, numbered(i), 0)
+		srv.process().Publish(silent, numbered(i), undoc.Via{})
 	}
 	assert.Less(t, time.Since(begin), 20*time.Second, "the call does not wait for the server")
 	<-started
@@ -278,8 +287,8 @@ func TestPublish_FullSlots(t *testing.T) {
 	close(release)
 	undoc.WaitIdle()
 	require.Len(t, srv.bodies(), 2)
-	srv.process().Publish(silent, numbered(0), 0)
-	srv.process().Publish(silent, numbered(4), 0)
+	srv.process().Publish(silent, numbered(0), undoc.Via{})
+	srv.process().Publish(silent, numbered(4), undoc.Via{})
 	undoc.WaitIdle()
 	assert.Len(t, srv.bodies(), 3, "a dropped report is not marked as sent, a sent one is")
 }
@@ -291,12 +300,12 @@ func TestPublish_HangingServer(t *testing.T) {
 	autoreport(nil)
 	p := srv.process()
 	p.Timeout = 50 * time.Millisecond
-	p.Publish(slog.New(&h), numbered(1), 0)
+	p.Publish(slog.New(&h), numbered(1), undoc.Via{})
 	undoc.WaitIdle()
 	require.Equal(t, 2, h.len())
 	assert.Equal(t, slog.LevelDebug, h.recs[1].Level)
 	assert.Equal(t, undoc.SendMessage+" failure=timeout", logText(&h))
-	p.Publish(slog.New(&h), numbered(1), 0)
+	p.Publish(slog.New(&h), numbered(1), undoc.Via{})
 	undoc.WaitIdle()
 	assert.Equal(t, 2, h.len(), "a failed send is not repeated")
 }
@@ -339,7 +348,7 @@ func TestPublish_Answers(t *testing.T) {
 			var h records
 			autoreport(nil)
 			begin := time.Now()
-			srv.process().Publish(slog.New(&h), numbered(1), 0)
+			srv.process().Publish(slog.New(&h), numbered(1), undoc.Via{})
 			undoc.WaitIdle()
 			assert.Less(t, time.Since(begin), 30*time.Second, "at most 1 KiB of the answer is read")
 			assert.Len(t, srv.bodies(), 1, "no retry")
@@ -387,7 +396,7 @@ func TestPublish_FailureNamesOnlyItsClass(t *testing.T) {
 	} {
 		var h records
 		autoreport(nil)
-		undoc.Process{URL: tt.url, Now: sendDay, Timeout: time.Minute}.Publish(slog.New(&h), numbered(i), 0)
+		undoc.Process{URL: tt.url, Now: sendDay, Timeout: time.Minute}.Publish(slog.New(&h), numbered(i), undoc.Via{})
 		undoc.WaitIdle()
 		require.Equal(t, 2, h.len(), tt.url)
 		assert.Equal(t, undoc.SendMessage+" failure="+tt.want, logText(&h))
@@ -428,7 +437,7 @@ func TestPublish_OwnHTTPClient(t *testing.T) {
 	})
 	autoreport(nil)
 	for i := range 2 {
-		srv.process().Publish(silent, numbered(i), 0)
+		srv.process().Publish(silent, numbered(i), undoc.Via{})
 		undoc.WaitIdle()
 	}
 	assert.False(t, mine.used)
@@ -443,7 +452,7 @@ func TestPublish_OnReport(t *testing.T) {
 	undoc.Configure(&undoc.Settings{OnReport: func(r *undoc.Report) { got <- r }})
 	rep := numbered(1)
 	for range 2 {
-		srv.process().Publish(silent, rep, 0)
+		srv.process().Publish(silent, rep, undoc.Via{})
 		undoc.WaitIdle()
 	}
 	require.Len(t, got, 1, "once per report")
@@ -452,7 +461,7 @@ func TestPublish_OnReport(t *testing.T) {
 
 	// Consent given later: what only OnReport got was not sent.
 	undoc.Configure(&undoc.Settings{Autoreport: true, OnReport: func(r *undoc.Report) { got <- r }})
-	srv.process().Publish(silent, rep, 0)
+	srv.process().Publish(silent, rep, undoc.Via{})
 	undoc.WaitIdle()
 	assert.Len(t, srv.bodies(), 1)
 	assert.Empty(t, got)
@@ -469,7 +478,7 @@ func TestPublish_OnReportThatPanics(t *testing.T) {
 			var h records
 			autoreport(f)
 			for i := range 5 {
-				srv.process().Publish(slog.New(&h), numbered(i), 0)
+				srv.process().Publish(slog.New(&h), numbered(i), undoc.Via{})
 				undoc.WaitIdle()
 			}
 			assert.Len(t, srv.bodies(), 5, "the slot is free again, and the report was sent before")
@@ -499,7 +508,7 @@ func TestPublish_LoggerThatPanicsInTheBackground(t *testing.T) {
 	srv := newReportServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	autoreport(func(*undoc.Report) { panic("callback") })
 	for i := range 3 {
-		srv.process().Publish(slog.New(&warnOnly{}), numbered(i), 0)
+		srv.process().Publish(slog.New(&warnOnly{}), numbered(i), undoc.Via{})
 		undoc.WaitIdle()
 	}
 	assert.Len(t, srv.bodies(), 3)
@@ -512,7 +521,7 @@ func TestPublish_OnReportHoldsItsSlot(t *testing.T) {
 	entered := make(chan struct{}, 10)
 	undoc.Configure(&undoc.Settings{OnReport: func(*undoc.Report) { entered <- struct{}{}; <-release }})
 	for i := range 5 {
-		srv.process().Publish(silent, numbered(i), 0)
+		srv.process().Publish(silent, numbered(i), undoc.Via{})
 	}
 	<-entered
 	<-entered
@@ -527,7 +536,7 @@ func TestPublish_StopsWithDetection(t *testing.T) {
 	srv := newReportServer(t, nil)
 	autoreport(nil)
 	undoc.Guard(silent, func() { panic("x") })
-	srv.process().Publish(silent, numbered(1), 0)
+	srv.process().Publish(silent, numbered(1), undoc.Via{})
 	undoc.WaitIdle()
 	assert.Empty(t, srv.bodies())
 }
@@ -550,7 +559,7 @@ func TestPublish_Concurrent(t *testing.T) {
 	for i := range 16 {
 		wg.Go(func() {
 			for j := range 50 {
-				undoc.Guard(silent, func() { srv.process().Publish(silent, reps[(i+j)%len(reps)], 0) })
+				undoc.Guard(silent, func() { srv.process().Publish(silent, reps[(i+j)%len(reps)], undoc.Via{}) })
 			}
 		})
 	}
@@ -577,7 +586,7 @@ func TestPublish_NoValueFromTheInput(t *testing.T) {
 	p := srv.process()
 	for _, rep := range leakyReports(t) {
 		p.Now = p.Now.Add(time.Hour)
-		p.Publish(l, rep, undoc.OptUserAgent)
+		p.Publish(l, rep, undoc.Via{Options: undoc.OptUserAgent, KeysFromBank: true})
 		undoc.WaitIdle()
 	}
 	require.NotEmpty(t, srv.bodies())
@@ -621,7 +630,7 @@ func FuzzSent(f *testing.F) {
 		}
 		hit, field := undoc.NewEnumHit(undoc.PathOf("accounts", "[]", "type"), value), undoc.NewFieldHit(undoc.PathOf(value), undoc.Object)
 		rep := r.Build(testEnv, k, where, actions[k], s, &hit, &field)
-		if undoc.Held(rep, 0, undoc.Program{}) != "" {
+		if undoc.Held(rep, undoc.Via{}, undoc.Program{}) != "" {
 			return
 		}
 		if bad := strangers(t, rep.JSON(), func(str string, _ bool) bool {
@@ -685,16 +694,14 @@ func TestCapture(t *testing.T) {
 	undoc.Notice(l, numbered(0))
 
 	var got, want []string
-	stop, ok := undoc.Capture(func() {
-		undoc.Configure(&undoc.Settings{OnReport: func(r *undoc.Report) { got = append(got, r.Signature()) }})
-	})
+	stop, ok := undoc.Capture(func(r *undoc.Report) { got = append(got, r.Signature()) })
 	require.True(t, ok)
-	assert.True(t, undoc.Current().Autoreport, "the settings are the application's again")
-	_, again := undoc.Capture(func() { t.Error("configure ran") })
+	assert.True(t, undoc.Current().Autoreport, "the settings are the application's")
+	_, again := undoc.Capture(func(*undoc.Report) { t.Error("the second capture got a report") })
 	assert.False(t, again, "one at a time")
 	for i := range 30 {
-		srv.process().Publish(l, numbered(i), 0)
-		srv.process().Publish(l, numbered(i), 0)
+		srv.process().Publish(l, numbered(i), undoc.Via{})
+		srv.process().Publish(l, numbered(i), undoc.Via{})
 		want = append(want, numbered(i).Signature())
 	}
 	assert.Equal(t, want, got, "at once, in order, each once, without the limits")
@@ -707,19 +714,11 @@ func TestCapture(t *testing.T) {
 	n := h.len()
 	undoc.Notice(l, numbered(0))
 	assert.Equal(t, n, h.len(), "what happened before is not")
-	srv.process().Publish(l, numbered(1), 0)
+	srv.process().Publish(l, numbered(1), undoc.Via{})
 	undoc.WaitIdle()
 	assert.Len(t, srv.bodies(), 1)
 	assert.Equal(t, 1, app)
 	assert.Equal(t, want, got)
-
-	// Nothing set: the reports go nowhere.
-	stop, ok = undoc.Capture(func() {})
-	require.True(t, ok)
-	srv.process().Publish(l, numbered(2), 0)
-	stop()
-	assert.Len(t, srv.bodies(), 1)
-	assert.Equal(t, 1, app)
 }
 
 // The warn links to this section of the README.
@@ -729,4 +728,138 @@ func TestReadmeHasTheSection(t *testing.T) {
 	heading := "\n### " + strings.ReplaceAll(undoc.ReadmeAnchor, "-", " ") + "\n"
 	assert.Contains(t, strings.ToLower(string(readme)), heading)
 	assert.Contains(t, string(readme), undoc.ReportURL)
+}
+
+// The panic may come from an odd proxy setting or a broken platform; the
+// program must not end with it.
+func TestPublish_SendThatPanics(t *testing.T) {
+	fresh(t)
+	undoc.SetReportTransport(t, panics{})
+	var h records
+	calls := 0
+	autoreport(func(*undoc.Report) { calls++ })
+	srv := newReportServer(t, nil)
+	for i := range 3 {
+		srv.process().Publish(slog.New(&h), numbered(i), undoc.Via{})
+		undoc.WaitIdle()
+	}
+	assert.Equal(t, 3, calls, "OnReport runs all the same, and the slot is free again")
+	assert.False(t, undoc.Stopped())
+	assert.Contains(t, logText(&h), undoc.SendMessage+" failure=panic panic=*errors.errorString")
+	assert.NotContains(t, logText(&h), "7f3a")
+}
+
+type panics struct{}
+
+func (panics) RoundTrip(*http.Request) (*http.Response, error) { panic(errors.New("detail 7f3a")) }
+
+// The warn is given once, so it must stay true when the same behaviour is
+// treated another way later.
+func TestPublish_WarnPromisesNothing(t *testing.T) {
+	fresh(t)
+	srv := newReportServer(t, nil)
+	var h records
+	autoreport(nil)
+	p := srv.process()
+	p.Publish(slog.New(&h), numbered(0), undoc.Via{Options: undoc.OptHTTPClient})
+	undoc.WaitIdle()
+	require.Empty(t, srv.bodies())
+	p.Publish(slog.New(&h), numbered(0), undoc.Via{})
+	undoc.WaitIdle()
+	require.Len(t, srv.bodies(), 1, "sent the second time")
+	require.Equal(t, 1, h.len())
+	assert.Contains(t, h.attr(0, "text"), "is not sent this time")
+
+	for i := 1; i < 25; i++ {
+		p.Publish(slog.New(&h), numbered(i), undoc.Via{})
+		undoc.WaitIdle()
+	}
+	require.Len(t, srv.bodies(), 20)
+	assert.Contains(t, h.attr(24, "text"), "may send this report, within its limits", "the limit dropped it")
+}
+
+// A repeat is told by its signature: the payload is not parsed again.
+func TestPublish_RepeatsAreCheap(t *testing.T) {
+	fresh(t)
+	srv := newReportServer(t, nil)
+	autoreport(func(*undoc.Report) {})
+	p := srv.process()
+	publish := func(rep *undoc.Report) (validated int) {
+		before := undoc.Validated()
+		p.Publish(silent, rep, undoc.Via{})
+		undoc.WaitIdle()
+
+		return undoc.Validated() - before
+	}
+	assert.Equal(t, 1, publish(numbered(0)))
+	undoc.ForgetStarted()
+	assert.Zero(t, publish(numbered(0)), "already sent")
+	assert.False(t, undoc.Started(), "and no goroutine")
+
+	hit := undoc.NewEnumHit(undoc.PathOf("IvanPetrenko"), "newCard")
+	outside := registry().Build(testEnv, undoc.UnknownValue, whereClientInfo, undoc.DecodedAsUnknown,
+		undoc.SeenParts{Client: undoc.ClientPersonal, Attempt: 1, Status: 200}, &hit, nil)
+	assert.Equal(t, 1, publish(outside))
+	assert.Zero(t, publish(outside), "found outside the vocabulary before")
+
+	for i := 1; i < 30; i++ {
+		publish(numbered(i))
+	}
+	require.Len(t, srv.bodies(), 18+1, "two of the twenty places went to the reports above")
+	assert.Zero(t, publish(numbered(29)), "the hour is full")
+	p.Now = sendDay.Add(time.Hour)
+	assert.Equal(t, 1, publish(numbered(29)))
+	assert.Len(t, srv.bodies(), 20)
+}
+
+// Consent withdrawn between the decision and the send: a goroutine may
+// start late.
+func TestDeliver_ConsentWithdrawn(t *testing.T) {
+	fresh(t)
+	srv := newReportServer(t, nil)
+	rep := numbered(0)
+	autoreport(nil)
+	require.True(t, srv.process().Begin(rep))
+	undoc.Configure(nil)
+	srv.process().Deliver(silent, rep)
+	assert.Empty(t, srv.bodies())
+
+	autoreport(nil)
+	srv.process().Publish(silent, rep, undoc.Via{})
+	undoc.WaitIdle()
+	assert.Len(t, srv.bodies(), 1, "not marked as sent, so it goes once there is consent again")
+}
+
+// Publish itself uses the real clock for the hour.
+func TestPublish_Now(t *testing.T) {
+	fresh(t)
+	undoc.Configure(&undoc.Settings{OnReport: func(*undoc.Report) {}})
+	before := time.Now()
+	undoc.Publish(silent, numbered(0), undoc.Via{})
+	undoc.WaitIdle()
+	at := undoc.WindowStart()
+	assert.False(t, at.Before(before) || at.After(time.Now()), "%s", at)
+}
+
+// The environment is read once per process, so the send runs in another
+// one. The host does not exist: only a proxy can answer for it.
+func TestPublish_ProxyOfTheEnvironment(t *testing.T) {
+	const child = "UNDOC_TEST_PROXY_CHILD"
+	if os.Getenv(child) != "" {
+		undoc.ResetForTests()
+		autoreport(nil)
+		undoc.Process{URL: "http://reports.invalid/report/v1", Now: sendDay, Timeout: time.Minute}.
+			Publish(silent, numbered(0), undoc.Via{})
+		undoc.WaitIdle()
+
+		return
+	}
+	proxy := newReportServer(t, nil)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestPublish_ProxyOfTheEnvironment$")
+	cmd.Env = append(os.Environ(), child+"=1", "HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	require.Len(t, proxy.requests(), 1)
+	assert.Contains(t, proxy.requests()[0], "POST http://reports.invalid/report/v1 HTTP/1.1")
+	assert.Equal(t, []string{string(numbered(0).JSON())}, proxy.bodies())
 }

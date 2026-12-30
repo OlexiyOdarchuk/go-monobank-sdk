@@ -3,6 +3,7 @@ package undoc
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"flag"
@@ -16,6 +17,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -86,11 +88,25 @@ func programOf(info *debug.BuildInfo, exe string, testFlags bool) program {
 	return p
 }
 
+// Via is what a report does not say about where it comes from. It is zero
+// for a client's call, whose options are in the report.
+type Via struct {
+	// Options are those of the client a webhook receiver fetches its keys
+	// with.
+	Options Options
+	// KeysFromBank is set by a webhook receiver whose bodies are known to
+	// be the bank's: it takes its keys from the SDK's own client, or checks
+	// a secret that only the bank has. With a key provider of the
+	// application it stays false, since anyone may be behind that. A
+	// webhook's report without it is not sent.
+	KeysFromBank bool
+}
+
 // held says why rep is not sent though Autoreport is on, or "" when it may
 // be. These are all the conditions; the slots and the limits of [begin]
 // come on top. The texts are for the warn and hold nothing of the report.
-func held(rep *Report, via Options, p program) string {
-	opts := rep.options | via
+func held(rep *Report, via Via, p program) string {
+	opts := rep.options | via.Options
 	switch {
 	case p.test:
 		return "the program is a test binary"
@@ -104,11 +120,43 @@ func held(rep *Report, via Options, p program) string {
 		return "the client's base URL is changed"
 	case opts&OptHTTPClient != 0:
 		return "the client's HTTP client is changed"
-	case rep.Validate(SharedVocab()) != nil:
+	case rep.webhook() && !via.KeysFromBank:
+		return "the receiver's keys do not come from the SDK's own client"
+	case outside(rep):
 		return "a part of it is outside the shared vocabulary"
 	default:
 		return ""
 	}
+}
+
+// validated counts the calls of Validate in outside, for the tests.
+var validated atomic.Int64
+
+// outside reports whether the report server would refuse rep, and
+// remembers the payloads it would: the same call may bring one again and
+// again.
+func outside(rep *Report) bool {
+	key := sha256.Sum256(rep.payload)
+	mu.Lock()
+	_, known := st.outside[key]
+	mu.Unlock()
+	if known {
+		return true
+	}
+	validated.Add(1)
+	if rep.Validate(SharedVocab()) == nil {
+		return false
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if st.outside == nil {
+		st.outside = map[[sha256.Size]byte]struct{}{}
+	}
+	if len(st.outside) < maxSeen {
+		st.outside[key] = struct{}{}
+	}
+
+	return true
 }
 
 // sending is what the warn says about sending.
@@ -132,36 +180,41 @@ type process struct {
 // report server. Call it inside [Guard], on the goroutine of the SDK call,
 // with every report: it leaves out the repeats itself.
 //
-// l is the logger of the client, or nil. via are the options of a client
-// that rep does not name: of the one a webhook receiver fetches keys with.
-// It is zero for a client's call, whose options are in rep, and for a
-// receiver without a client. A changed base URL or HTTP client in either
-// keeps the report from being sent; [held] has the other conditions.
+// l is the logger of the client, or nil. via is zero for a client's call. A
+// webhook receiver must fill it: its report is sent only with
+// [Via].KeysFromBank, and not with a changed base URL or HTTP client in
+// [Via].Options; [held] has the other conditions.
 //
 // It never waits. OnReport and the send run in a goroutine of their own, at
 // most two at a time, and at most 20 start in an hour. A report over a
 // limit is dropped, and may go when it is seen again. With Autoreport and
 // OnReport both off there is no goroutine.
-func Publish(l *slog.Logger, rep *Report, via Options) {
+func Publish(l *slog.Logger, rep *Report, via Via) {
 	publish(process{program: thisProgram(), url: reportURL, now: time.Now(), timeout: sendTimeout}, l, rep, via)
 }
 
-func publish(p process, l *slog.Logger, rep *Report, via Options) {
+func publish(p process, l *slog.Logger, rep *Report, via Via) {
 	if rep == nil || stopped.Load() {
 		return
 	}
-	s := Current()
+	s, sig := Current(), rep.Signature()
+	// Most calls end here: with a behaviour the bank repeats in every
+	// answer, all is done the first time.
+	todo := pending(sig, rep.value, p.now, s)
+	if todo == (work{}) {
+		return
+	}
 	// A copy: the warn's text depends on the settings of this moment.
 	out := *rep
 	out.sending.on = s.Autoreport
-	if s.Autoreport {
+	if s.Autoreport && (todo.warn || todo.send) {
 		out.sending.held = held(rep, via, p.program)
 	}
 	Notice(l, &out)
 	if stopped.Load() || capture(&out) {
 		return
 	}
-	call, send := s.OnReport != nil, s.Autoreport && out.sending.held == ""
+	call, send := todo.call && s.OnReport != nil, todo.send && out.sending.held == ""
 	if !call && !send {
 		return
 	}
@@ -170,7 +223,7 @@ func publish(p process, l *slog.Logger, rep *Report, via Options) {
 	default:
 		return
 	}
-	if call, send = begin(rep.Signature(), p.now, call, send); !call && !send {
+	if call, send = begin(sig, p.now, call, send); !call && !send {
 		<-slots
 
 		return
@@ -183,7 +236,11 @@ func publish(p process, l *slog.Logger, rep *Report, via Options) {
 // ends. The send goes first: it is bounded in time, and OnReport is not.
 func deliver(p process, l *slog.Logger, rep *Report, onReport func(*Report), call, send bool) {
 	defer func() { <-slots }()
-	if send {
+	switch {
+	case !send:
+	case !Current().Autoreport: // withdrawn since publish looked
+		unsend(rep.Signature())
+	default:
 		if failure := post(p, rep); failure != nil {
 			logQuietly(l, slog.LevelDebug, SendMessage, failure...)
 		}
@@ -193,11 +250,14 @@ func deliver(p process, l *slog.Logger, rep *Report, onReport func(*Report), cal
 	}
 	defer func() {
 		if v := recover(); v != nil {
-			logQuietly(l, slog.LevelWarn, "monobank: OnReport panicked", slog.String("panic", fmt.Sprintf("%T", v)))
+			logQuietly(l, slog.LevelWarn, "monobank: OnReport panicked", panicType(v))
 		}
 	}()
 	onReport(rep)
 }
+
+// panicType is all that is logged of a panic: its value may hold anything.
+func panicType(v any) slog.Attr { return slog.String("panic", fmt.Sprintf("%T", v)) }
 
 // reportClient sends the reports. Nothing of the application is in it: not
 // http.DefaultTransport, which the application may have changed, no hooks
@@ -214,9 +274,14 @@ var reportClient = &http.Client{
 }
 
 // post sends the payload and says how it failed, if it did: the class of
-// the error or the status. An error's text may name a proxy, so it is
-// left out.
-func post(p process, rep *Report) []slog.Attr {
+// the error, the status or the type of a panic. An error's text may name a
+// proxy, so it is left out.
+func post(p process, rep *Report) (failure []slog.Attr) {
+	defer func() {
+		if v := recover(); v != nil {
+			failure = []slog.Attr{slog.String("failure", "panic"), panicType(v)}
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(rep.payload))

@@ -1741,17 +1741,23 @@ maintainer, which opens or updates a public issue in this repository. What is se
   there were, whether there were rate limit headers and `Retry-After`;
 - the request's and the answer's bodies as JSON types under the names the SDK knows; any other
   key is `?`;
+- for a webhook, that its signature was valid; and whether a body was cut to fit the size
+  limit;
 - the field and the JSON types expected and received; for an unknown enum value also its
   length and character class (`camelCase`), except for `gender` and `documentType`.
 
 Never sent: values, ids, names, amounts, tokens, header and query values, unknown key names.
-As with any request, the server sees the IP address.
+As with any request, the server sees the IP address: the program's, or that of the proxy set
+in the environment (`HTTPS_PROXY`), which reports go through too.
 
 Each report goes once per process, in the background, at most 2 at a time and 20 an hour,
-within 5 s. Nothing is sent from tests, `go run`, debug builds, an SDK version that is not a
-release, or a client with a changed base URL or HTTP client. `Config.OnReport` gives the
-reports to your code, with or without `Autoreport`; `monobanktest.CaptureReports(t)` gives them
-to a test.
+within 5 s. Nothing is sent from test binaries, `go run`, debug builds, an SDK version that is
+not a release, a client with a changed base URL or HTTP client, or a webhook receiver whose
+keys do not come from the SDK's own client. A report with an endpoint or a field name outside
+the list shared with the server is not sent either.
+
+`Config.OnReport` gives the reports to your code, with or without `Autoreport`;
+`monobanktest.CaptureReports(t)` gives them to a test.
 
 ## Examples
 
