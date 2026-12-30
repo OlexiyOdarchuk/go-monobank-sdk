@@ -164,12 +164,14 @@ python3 scripts/test_check_undocumented.py && python3 scripts/check-undocumented
 gofmt -l .   # must print nothing
 GOWORK=off go vet ./...
 GOWORK=off go vet -tags=integration ./...   # step "vet the live tests"; runs none
+CGO_ENABLED=0 GOARCH=386 GOWORK=off go vet ./...   # step "vet and test for 32-bit", only on Go 1.26
+CGO_ENABLED=0 GOARCH=386 GOWORK=off go test ./...   # the same step; no -race on 32-bit
 python3 scripts/check-skill.py   # step "Check Agent Skill examples and SDK names"
 GOWORK=off go build ./examples/...
 GOWORK=off go test -race -coverpkg=./... -coverprofile=coverage.txt ./...
 (cd otelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)
 (cd laravelmonobank && GOWORK=off go vet ./... && GOWORK=off go test -race ./...)   # Go 1.27
-GOTOOLCHAIN=go1.27.5 GOWORK=off go test -race ./...   # job "test (1.27.x)": all of the above but laravelmonobank, on Go 1.27
+GOTOOLCHAIN=go1.27.5 GOWORK=off go test -race ./...   # job "test (1.27.x)": all of the above but laravelmonobank and 32-bit, on Go 1.27
 GOWORK=off go test -count=10 -race -timeout=300s ./...   # job race-stress
 govulncheck ./... && (cd otelmonobank && govulncheck ./...)   # job govulncheck, allowed to fail
 ```

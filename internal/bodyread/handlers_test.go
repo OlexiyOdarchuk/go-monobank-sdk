@@ -59,7 +59,7 @@ func endpoints(t *testing.T, limit time.Duration) []endpoint {
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
 	fake := monobanktest.NewServer(t).
 		WithServerKey(map[string]any{
-			"serverKeyId": personalKeyID, "serverPubKey": personalPubKey, "serverTimeMsec": 1778612175000,
+			"serverKeyId": personalKeyID, "serverPubKey": personalPubKey, "serverTimeMsec": int64(1778612175000),
 		}).
 		WithAcquiringPubKey(signer)
 	var out []endpoint
