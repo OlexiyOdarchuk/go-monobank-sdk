@@ -48,6 +48,21 @@ otelmonobank/          OpenTelemetry tracing, a separate Go module           mon
 laravelmonobank/       Laravel Go package, a separate Go module (Go 1.27)    monobank, its API packages
 ```
 
+## Corporate key formats
+
+The SEC1 sequence follows RFC 5915. In the PKCS#8 envelope the optional fields
+follow RFC 5958 section 2. Attributes [0] appear at most once directly after
+the private key and may contain several attributes. A single primitive [1]
+may follow, before any extensions. A second [1], including a constructed one,
+is refused even if the point matches. A [2] before [1] is out of order.
+
+Unknown constructed extensions wrap one readable element. Its universal tag
+need not be known to the SDK. Go's ASN.1 reader bounds tag numbers, excluding
+2^31. For compatibility both versions 0 and 1 load with or without the outer
+public key. Stored points, including supported hybrid encodings, must match.
+A PEM Proc-Type ending in ENCRYPTED indicates encryption. Other values and
+DEK-Info alone do not establish that the key is encrypted.
+
 ## Requests
 
 Most API clients wrap `monobank.Client`, so base-URL resolution, retries, rate limiting,
