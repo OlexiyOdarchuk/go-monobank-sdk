@@ -299,8 +299,9 @@
 // any number.
 //
 //   - With one slot, a new URL takes the place of the old one, as at the
-//     bank; the old one gets the events until the change is saved. With
-//     more, it takes a free slot.
+//     bank; the old one gets the events until the change is saved, and
+//     what it still has queued then is dropped. With more, it takes a free
+//     slot.
 //   - The same URL again without a filter keeps the filter it has, so a
 //     program that sets its webhook at each start does not widen it.
 //   - An empty URL empties the credential's slots.
@@ -348,8 +349,11 @@
 //
 // While the removal of a target or the revocation of a key is being saved,
 // matching events still enter the queues, under the usual limits, but no
-// new send starts. Once it is saved the queues are dropped; if it cannot
-// be saved, the deliveries go on. See [Relay.RevokeKey].
+// new send starts; a delivery taken for a send that did not start goes back
+// to its place in the queue. Once the change is saved, alone or together
+// with another, the queues are dropped. If it cannot be saved, also because
+// Shutdown was called, the key works again and the deliveries go on. See
+// [Relay.RevokeKey].
 //
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and

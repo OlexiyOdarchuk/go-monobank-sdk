@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -52,6 +53,8 @@ type job struct {
 	fwd       *forward
 	attempts  int
 	notBefore time.Time
+	// place orders the jobs of a target: push gives it, a retry a new one.
+	place uint64
 }
 
 // target is a destination with its queue.
@@ -74,7 +77,8 @@ type target struct {
 	// overlap: no attempt starts while there is one, and the queue is
 	// dropped only once the state file has it.
 	holds     int
-	waiting   []*job // oldest first
+	waiting   []*job // oldest first, by place
+	places    uint64 // the last place given
 	inFlight  int
 	delivered uint64
 	dropped   uint64
@@ -112,14 +116,31 @@ func (t *target) release() {
 // push queues j, dropping the oldest waiting job when the queue is full;
 // t.mu is held. It reports whether one was dropped.
 func (t *target) push(j *job) bool {
-	dropped := false
-	if len(t.waiting) >= maxQueued {
+	t.places++
+	j.place = t.places
+
+	return t.insert(j)
+}
+
+// insert puts j at its place in the queue. When the queue is full the
+// oldest job, which may be j, is dropped; it reports whether one was. t.mu
+// is held.
+func (t *target) insert(j *job) bool {
+	i := len(t.waiting)
+	for i > 0 && t.waiting[i-1].place > j.place {
+		i--
+	}
+	dropped := len(t.waiting) >= maxQueued
+	if dropped {
+		t.dropped++
+		if i == 0 {
+			return true
+		}
 		t.waiting[0] = nil
 		t.waiting = t.waiting[1:]
-		t.dropped++
-		dropped = true
+		i--
 	}
-	t.waiting = append(t.waiting, j)
+	t.waiting = slices.Insert(t.waiting, i, j)
 
 	return dropped
 }
@@ -273,14 +294,7 @@ func (r *Relay) attempt(t *target, j *job) {
 	}
 	if t.holds > 0 {
 		t.inFlight--
-		// This job predates the new arrivals. If the queue filled in
-		// the meantime the oldest-job policy drops this one.
-		full := len(t.waiting) >= maxQueued
-		if full {
-			t.dropped++
-		} else {
-			t.waiting = append([]*job{j}, t.waiting...)
-		}
+		full := t.insert(j)
 		t.mu.Unlock()
 		t.signal()
 		if full {

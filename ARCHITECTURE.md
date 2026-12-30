@@ -717,13 +717,16 @@ place, so a failed write leaves nothing. Revoking a key stops its targets at onc
 are removed when the file has the revocation. While a revocation or the removal of a
 target is being saved, events that pass the scope and the filters still enter the queues,
 under the usual limits, but no new attempt starts, also for a target whose registration is
-published during the revocation; an attempt in flight may finish. Once the change is saved
-the queues are dropped; if the save fails, or the store panics, the key works again and its
-workers and pull are woken. A pull that waited when the revocation began goes on waiting
-and gets no events during the save: 403 once it is saved, an answer as usual, with the
-events queued meanwhile, if the save fails, and 204 if its own wait ends first, with a
-cursor that does not acknowledge those events. A pull that arrives during the save is
-answered 403 at once. monobank-rs answers pulls the same way.
+published during the revocation; an attempt in flight may finish. A job taken for an attempt
+that did not start goes back to its place in the queue; past 1024 the oldest job is dropped
+and counted, as always. Once the change is saved, by its own write or by another change's,
+the queues are dropped and nothing comes back; if the save fails, the store panics or
+Shutdown comes before it, the key works again and its workers and pull are woken. A pull
+that waited when the revocation began goes on waiting and gets no events during the save:
+403 once it is saved, an answer as usual, with the events queued meanwhile, if the save
+fails, and 204 if its own wait ends first, with a cursor that does not acknowledge those
+events. A pull that arrives during the save is answered 403 at once. monobank-rs answers
+pulls the same way.
 A target that another URL replaces in its slot is not held: the new one gets no events
 before the save, so the old one gets them until then, and what it still has queued after the
 save is dropped. Targets of an expired key get nothing and are dropped with it. The
