@@ -122,9 +122,11 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 // an operation" — prefer webhooks, and call this when you suspect you
 // missed one (see also [Client.PollInvoice]).
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--status
+//
+// An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceStatusResponse, error) {
-	if invoiceID == "" {
-		return nil, ErrEmptyID
+	if blankID(invoiceID) {
+		return nil, emptyID("invoiceID")
 	}
 	q := url.Values{}
 	q.Set("invoiceId", invoiceID)
@@ -165,7 +167,8 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // the unblock may show up late, depending on the issuer.
 //
 // What each outcome means:
-//   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or
+//   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
+//     InvoiceID) or
 //     [ErrInvalidAmount] (a negative Amount): nothing was sent.
 //   - nil error: read the response Status. processing means the refund
 //     was accepted and is not finished, success that it is done,
@@ -193,8 +196,8 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if in.InvoiceID == "" {
-		return nil, ErrEmptyID
+	if blankID(in.InvoiceID) {
+		return nil, emptyID("InvoiceID")
 	}
 	if in.Amount < 0 {
 		return nil, fmt.Errorf("%w: CancelRequest.Amount must not be negative", ErrInvalidAmount)
@@ -227,7 +230,8 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 // payment.
 //
 // What each outcome means:
-//   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or
+//   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
+//     InvoiceID) or
 //     [ErrInvalidAmount] (a negative Amount): nothing was sent.
 //   - nil error: Status success means the bank accepted the request,
 //     not that the funds have been captured.
@@ -246,8 +250,8 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if in.InvoiceID == "" {
-		return nil, ErrEmptyID
+	if blankID(in.InvoiceID) {
+		return nil, emptyID("InvoiceID")
 	}
 	if in.Amount < 0 {
 		return nil, fmt.Errorf("%w: FinalizeRequest.Amount must not be negative", ErrInvalidAmount)
@@ -281,7 +285,8 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 // give Items with SplitReceiverID (see [CancelItem]).
 //
 // What each outcome means:
-//   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or
+//   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
+//     InvoiceID) or
 //     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
 //   - any other result: as for [Client.CancelInvoice], including what
 //     to do after a timeout, a 408, a 429 or a 5xx.
@@ -291,8 +296,8 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if in.InvoiceID == "" {
-		return nil, ErrEmptyID
+	if blankID(in.InvoiceID) {
+		return nil, emptyID("InvoiceID")
 	}
 	if in.Amount <= 0 {
 		return nil, fmt.Errorf("%w: PartialCancelRequest.Amount must be positive", ErrInvalidAmount)
@@ -313,7 +318,8 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 // amount differs from the original payment.
 //
 // What each outcome means:
-//   - [ErrNilRequest], [ErrEmptyID] (no InvoiceID) or
+//   - [ErrNilRequest], [ErrEmptyID] (an empty or blank
+//     InvoiceID) or
 //     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
 //   - any other result: as for [Client.FinalizeInvoice], including
 //     what to do after a timeout or a 5xx.
@@ -323,8 +329,8 @@ func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalize
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if in.InvoiceID == "" {
-		return nil, ErrEmptyID
+	if blankID(in.InvoiceID) {
+		return nil, emptyID("InvoiceID")
 	}
 	if in.Amount <= 0 {
 		return nil, fmt.Errorf("%w: PartialFinalizeRequest.Amount must be positive", ErrInvalidAmount)
@@ -411,9 +417,11 @@ func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
 // checkout page stops working. To cancel an ALREADY paid invoice
 // use [Client.CancelInvoice] (refund).
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--remove
+//
+// An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
-	if invoiceID == "" {
-		return ErrEmptyID
+	if blankID(invoiceID) {
+		return emptyID("invoiceID")
 	}
 	body, err := json.Marshal(RemoveRequest{InvoiceID: invoiceID})
 	if err != nil {
@@ -439,9 +447,11 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 //
 // A slog JSON handler writes this slice as wire JSON. To keep the
 // mask, log individual elements or just the count.
+//
+// An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCheck, error) {
-	if invoiceID == "" {
-		return nil, ErrEmptyID
+	if blankID(invoiceID) {
+		return nil, emptyID("invoiceID")
 	}
 	q := url.Values{}
 	q.Set("invoiceId", invoiceID)
@@ -478,12 +488,14 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // tripper, [monobank.WithHTTPDoer]), can send it again. Without an
 // email the call is retried as usual.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--receipt
+//
+// An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*ReceiptResponse, error) {
 	if err := c.guardReceipt(); err != nil {
 		return nil, err
 	}
-	if invoiceID == "" {
-		return nil, ErrEmptyID
+	if blankID(invoiceID) {
+		return nil, emptyID("invoiceID")
 	}
 	q := url.Values{}
 	q.Set("invoiceId", invoiceID)

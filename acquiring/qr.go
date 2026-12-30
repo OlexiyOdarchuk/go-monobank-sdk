@@ -34,9 +34,11 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 // [Client.CreateInvoice] response read it before the statement; see
 // [Client.QRResetAmount].
 // https://monobank.ua/api-docs/acquiring/methods/qr/get--api--merchant--qr--details
+//
+// An empty or blank qrID returns [ErrEmptyID] before the request.
 func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error) {
-	if qrID == "" {
-		return nil, ErrEmptyID
+	if blankID(qrID) {
+		return nil, emptyID("qrID")
 	}
 	q := url.Values{}
 	q.Set("qrId", qrID)
@@ -80,9 +82,11 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 //     Do not issue again, check both later.
 //
 // https://monobank.ua/api-docs/acquiring/methods/qr/post--api--merchant--qr--reset-amount
+//
+// An empty or blank qrID returns [ErrEmptyID] before the request.
 func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
-	if qrID == "" {
-		return ErrEmptyID
+	if blankID(qrID) {
+		return emptyID("qrID")
 	}
 	body, err := json.Marshal(ResetAmountRequest{QrID: qrID})
 	if err != nil {

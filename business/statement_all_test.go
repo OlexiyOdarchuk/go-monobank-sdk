@@ -409,17 +409,6 @@ func TestStatement_sameSecondBoundsRefused(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidTimeRange)
 }
 
-func TestStatementAll_toBeforeFromYieldsNothing(t *testing.T) {
-	bank := newFakeBank(t, rowsAt("op", t0, 2))
-	c := bank.client(t)
-
-	got := drain(c.StatementAll(context.Background(), "acc", time.Unix(t0+10, 0), time.Unix(t0, 0), 0), true)
-
-	assert.Empty(t, got.errs)
-	assert.Empty(t, got.ids)
-	assert.Empty(t, bank.requests())
-}
-
 func TestStatementAll_zeroFrom(t *testing.T) {
 	bank := newFakeBank(t)
 	c := bank.client(t)
@@ -471,6 +460,12 @@ func TestStatementAll_property(t *testing.T) {
 
 		got := drain(c.StatementAll(context.Background(), "acc",
 			time.Unix(from, 0), time.Unix(to, 999_000_000), pageSize), false)
+		if to < from {
+			require.Len(t, got.errs, 1, "case %d", n)
+			require.ErrorIs(t, got.errs[0], ErrInvalidTimeRange, "case %d", n)
+			require.Empty(t, bank.requests(), "case %d", n)
+			continue
+		}
 		checkDrained(t, fmt.Sprintf("case %d (page %d)", n, pageSize), bank, from, to, got)
 	}
 }

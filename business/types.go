@@ -515,14 +515,16 @@ type StatementUltimateDebit struct {
 
 // PaymentRequest is the body of POST /ext/v1/payment/prepare.
 type PaymentRequest struct {
-	SenderIBAN        string          `json:"senderIban"`
-	Receiver          PaymentReceiver `json:"receiver"`
-	Destination       string          `json:"destination"`
-	Amount            int64           `json:"amount"` // minor units
-	Currency          string          `json:"currency"`
-	PayCode           string          `json:"payCode,omitempty"`
-	AdditionalInfo    string          `json:"additionalInfo,omitempty"`
-	ExternalReference string          `json:"externalReference,omitempty"`
+	SenderIBAN string          `json:"senderIban"`
+	Receiver   PaymentReceiver `json:"receiver"`
+	// Destination is the purpose of the payment: 6 to 420 characters, not
+	// only whitespace.
+	Destination       string `json:"destination"`
+	Amount            int64  `json:"amount"` // minor units
+	Currency          string `json:"currency"`
+	PayCode           string `json:"payCode,omitempty"`
+	AdditionalInfo    string `json:"additionalInfo,omitempty"`
+	ExternalReference string `json:"externalReference,omitempty"`
 	// UltimateDebit is required for budget payments and ignored for
 	// every other kind. A pointer so that an unset value stays out of
 	// the payload — the bank requires both of its fields whenever the
@@ -567,8 +569,8 @@ type BatchAttribute struct {
 // BatchEmployee is one employee in a payslip batch.
 type BatchEmployee struct {
 	// Identification is a tax id or a passport number, 1 to 50 characters
-	// (not bytes). A value outside that is [ErrInvalidRequest], with
-	// no request made.
+	// (not bytes), not blank. A value outside that is [ErrInvalidRequest],
+	// with no request made.
 	Identification string `json:"identification"`
 	// Attributes holds at least 1 row; an employee without any is
 	// [ErrInvalidRequest], with no request made.
@@ -584,7 +586,8 @@ type BatchPayslipRequest struct {
 }
 
 // DeletePayslipsRequest is the body of DELETE /ext/v1/payslips/batch.
-// Period is YYYY-MM and Identifications holds at least 1 entry; see
+// Period is YYYY-MM and Identifications holds at least 1 entry, none of
+// them empty or blank; see
 // [Client.DeletePayslips].
 type DeletePayslipsRequest struct {
 	Period          string   `json:"period"` // YYYY-MM
