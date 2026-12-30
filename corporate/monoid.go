@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
@@ -53,11 +54,15 @@ func (MonoIDInfo) LogValue() slog.Value { return slog.StringValue("***") }
 func (v MonoIDInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, v.LogValue()) }
 
 // MonoID reads identity data for a grant with permission d (auth.PermMonoID).
+// A missing or whitespace-only request ID returns [ErrEmptyID] locally.
 // The bank approves this permission separately and documents HTTP 500
 // when the client has no registered address. For ordinary grants use
 // [Client.ClientInfo]. A successful decode alone does not prove permission d.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) MonoID(ctx context.Context, requestID string) (*MonoIDInfo, error) {
+	if strings.TrimSpace(requestID) == "" {
+		return nil, fmt.Errorf("%w: requestID", ErrEmptyID)
+	}
 	var out MonoIDInfo
 	if err := c.clientInfo(ctx, requestID, &out); err != nil {
 		return nil, err

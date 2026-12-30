@@ -64,3 +64,12 @@ func TestMonoIDMissingAddress(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusInternalServerError, apiErr.StatusCode)
 }
+
+func TestMonoIDRequiresRequestID(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { t.Error("missing request ID reached the bank") })
+	for _, id := range []string{"", " \t\u00a0"} {
+		out, err := c.MonoID(t.Context(), id)
+		require.ErrorIs(t, err, ErrEmptyID)
+		assert.Nil(t, out)
+	}
+}
