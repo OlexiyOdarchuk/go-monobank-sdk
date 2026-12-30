@@ -65,7 +65,7 @@ func TestAccount_BalanceInLogs(t *testing.T) {
 				V map[string]any `json:"v"`
 			}
 			require.NoError(t, json.Unmarshal(buf.Bytes(), &rec), buf.String())
-			require.Equal(t, "acc-1", rec.V["id"])
+			require.Equal(t, "***", rec.V["id"])
 			assert.NotContains(t, buf.String(), iban)
 			if tc.want == "" {
 				assert.NotContains(t, rec.V, "balance")
