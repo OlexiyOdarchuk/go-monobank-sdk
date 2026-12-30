@@ -199,6 +199,8 @@ func WithRequestHook(fn func(*http.Request)) Option {
 // WithResponseHook installs a callback invoked after every HTTP
 // response (success and failure). It runs IMMEDIATELY after
 // http.Doer.Do, before parsing and before the expected-status check.
+// It also runs with a nil response when the headers after the request
+// hook cannot be sent.
 // resp may be nil (if err != nil); err may be nil (when everything
 // is fine). Useful for metrics (per-attempt latency, error counts).
 // nil is ignored.
@@ -320,7 +322,8 @@ func isInsecureBaseURL(uri string) bool {
 // earlier WithRetry, else the default.
 //
 // Not every request is retried. GET, HEAD, PUT, DELETE and OPTIONS are;
-// POST and PATCH only with an Idempotency-Key header or
+// so is the read-only salary registry recipient search. Other POST
+// and PATCH requests require an Idempotency-Key header or
 // [WithUnsafeRetries]; and a method whose godoc says its request is sent
 // once never is. A transport failure (a refused connection, a timeout) is
 // returned without a retry, and so is a 4xx other than 429, because it is
@@ -444,7 +447,7 @@ func WithUserAgent(ua string) Option {
 func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 
 // WithUnsafeRetries enables automatic retries for POST/PATCH without
-// an Idempotency-Key header. By default such methods are not retried,
+// an Idempotency-Key header. By default writes are not retried,
 // because a 502/504 from the load balancer can arrive AFTER upstream
 // has already processed the request — a retry then creates a
 // duplicate operation (for example, two invoices via

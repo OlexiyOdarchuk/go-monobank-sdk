@@ -733,7 +733,9 @@ if err != nil { return err }
 - `WithUnsafeRetries(bool)` — за замовчуванням POST/PATCH ретраяться
   ЛИШЕ за наявності заголовка `Idempotency-Key` (інакше 502 від
   балансера може створити дублікат операції). Вмикайте, якщо точно
-  знаєте, що ваш endpoint ідемпотентний і дублі прийнятні.
+  знаєте, що ваш endpoint ідемпотентний і дублі прийнятні. Виняток —
+  `business.SearchSalaryRegistryRecipients`: він лише читає й повторюється
+  без `WithUnsafeRetries`.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
   статусом, розпарсеними `ErrorDescription` і `ErrorCode` (його шлють
   corp-api як `errorCode`, acquiring і relay як `errCode`) та сирим body. Реалізує
