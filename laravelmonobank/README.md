@@ -3,7 +3,7 @@
 🇺🇦 Українська · [🇬🇧 English](README.en.md)
 
 monobank для [Laravel Go](https://github.com/laravel/go-framework) (`go.laravel.com`
-v0.6): клієнти SDK зі змінних середовища, маршрути вебхуків поза CSRF, перевірки на
+v0.7): клієнти SDK зі змінних середовища, маршрути вебхуків поза CSRF, перевірки на
 старті й 502 на помилку банку. Потрібен Go 1.27, як і Laravel Go.
 
 ```sh
@@ -156,8 +156,8 @@ callback підписано секретом самого магазину, то
 
 ## Версії
 
-Тег `laravelmonobank/v0.Y.Z`, де `Y` — мінорна версія Laravel Go: `v0.6.x` працює з
-Laravel Go v0.6.
+Тег `laravelmonobank/v0.Y.Z`, де `Y` — мінорна версія Laravel Go: `v0.7.x` працює з
+Laravel Go v0.7.
 
 Частина [go-monobank-sdk](https://github.com/OlexiyOdarchuk/go-monobank-sdk),
 неофіційного Go SDK для API monobank.
