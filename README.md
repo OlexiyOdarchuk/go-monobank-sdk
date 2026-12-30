@@ -389,6 +389,11 @@ func main() {
 Збережіть повний `RequestID` під час авторизації. Для відкликання доступу
 через `RevokeGrant` маски зі списку недостатньо.
 
+Для доступу з правом `auth.PermMonoID` викличте `cli.MonoID(ctx, requestID)`.
+Банк погоджує це право окремо. Якщо доступ його не має, метод повертає
+`corporate.ErrNoMonoIDData`. Повернений `MonoIDInfo` приховує дані у `fmt`
+та `slog`. JSON містить відкриті персональні дані, тому не записуйте його в логи.
+
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
@@ -570,6 +575,20 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // вмикати: modifiedDate — час зміни інвойсу, а не надсилання вебхука.
 ```
 
+Для кожного повернення беріть `ExtRef` зі сталого ідентифікатора повернення
+у вашій системі. Зберігайте його для всіх спроб. Довжина `CancelList` може
+ще не враховувати поточне повернення. Новий випадковий ідентифікатор на кожну
+спробу завадить знайти його. Після втрати відповіді перевірте всі записи
+`CancelList` з тим самим `ExtRef`. Після невдалої спроби могла бути успішна.
+Повторюйте запит, лише коли підтверджено невдачу кожної спроби. Банк не
+документує дедуплікації за `ExtRef`. Якщо запису в списку
+чи виписці немає, результат операції досі невідомий. Утримайтеся від повтору
+до з’ясування результату.
+
+Те саме стосується `SubscriptionEdit` з `RefundAmount > 0`: після втрати
+відповіді результат невідомий. Не надсилайте запит повторно автоматично,
+спершу перевірте підписку.
+
 Покриті сценарії: одношагова оплата (debit), auth-then-capture (hold +
 `FinalizeInvoice`; часткове списання холду — `FinalizeInvoicePartial`),
 рекурент через токенізовані картки, регулярні платежі
@@ -733,7 +752,9 @@ if err != nil { return err }
 - `WithUnsafeRetries(bool)` — за замовчуванням POST/PATCH ретраяться
   ЛИШЕ за наявності заголовка `Idempotency-Key` (інакше 502 від
   балансера може створити дублікат операції). Вмикайте, якщо точно
-  знаєте, що ваш endpoint ідемпотентний і дублі прийнятні.
+  знаєте, що ваш endpoint ідемпотентний і дублі прийнятні. Виняток —
+  `business.SearchSalaryRegistryRecipients`: він лише читає й повторюється
+  без `WithUnsafeRetries`.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
   статусом, розпарсеними `ErrorDescription` і `ErrorCode` (його шлють
   corp-api як `errorCode`, acquiring і relay як `errCode`) та сирим body. Реалізує
@@ -1272,7 +1293,9 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
 }
 
 // 5. Subscription lifecycle: класифікатор, що драйвить grace-логіку.
-switch acquiring.ClassifyCharge(payment.Status, sub.WalletData.Status) {
+// Зберігайте доступ на пільговий період лише після хоча б одного успішного списання.
+switch acquiring.ClassifyChargeWithPaid(payment.Status, sub.WalletData.Status, sub.Summary.TotalPaid) {
+case acquiring.HealthAwaitingFirstPayment: // дочекайтеся першого платежу
 case acquiring.HealthChargeFailed: // тимчасово — тримати доступ у grace-вікні
 case acquiring.HealthWalletDead:   // токен мертвий — попросити перепривʼязку картки
 case acquiring.HealthActive:       // ок

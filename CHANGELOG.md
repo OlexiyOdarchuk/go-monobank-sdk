@@ -12,6 +12,11 @@
 - `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
   формі `YYYY-MM-DD` (#497).
 
+- `acquiring.ClassifyChargeWithPaid` і `acquiring.HealthAwaitingFirstPayment` (#515)
+  враховують кількість успішних списань для рішення про доступ. Відповідь без `summary`
+  декодується як 0 оплат, тож результат — `HealthAwaitingFirstPayment`; `totalPaid`, не більший
+  за нуль, означає, що оплат не було.
+
 - Методи `LogValue` і `Format` для `monobank.Client`, `jar.Client`,
   `personal.Client`, `corporate.Client`, `business.Client`, `acquiring.Client`,
   `openbanking.Client` і `bank.Client` показують тип і замасковані базові
@@ -57,6 +62,12 @@
   На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
   рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
   Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
+
+- `corporate.Client.MonoID` читає окрему відповідь для права `d`. `MonoIDInfo`
+  приховує всі поля у `fmt` та `slog`. Якщо у відповіді немає жодного поля monoID
+  (сам `clientId` не рахується), метод повертає нову помилку `corporate.ErrNoMonoIDData`:
+  перевірте права доступу. Метод `ClientInfo` не змінився. Реалізаціям `corporate.API`
+  і мокам треба додати метод `MonoID`.
 
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
@@ -464,6 +475,13 @@
   `Program.Type` (#520).** У такому разі метод надсилає `"payment_installments"`.
   Непорожнє значення передає без змін. За специфікацією поле не використовується,
   значення надсилається за замовчуванням для сумісності.
+
+- **Увага: `acquiring.ClassifySubscription` для активної підписки без оплат повертає
+  `HealthAwaitingFirstPayment` (#515).** Доступ і пільговий період ще не діють. Так само й
+  для відповіді без `summary`: вона декодується як 0 оплат.
+
+- **Увага: `acquiring.ClassifyCharge` для успішного списання з гаманцем `WalletFailed`
+  повертає `HealthActive` (#515).** Раніше було `HealthWalletDead`.
 
 - Увага: клієнти інакше друкуються у `fmt` і slog (#523). Весь вивід `fmt` — тепер лише
   маскований вигляд; наприклад, у текстовому slog режим `acquiring.Client` — це
@@ -901,6 +919,9 @@
   `errorDescription`, тож через спільний клієнт теж дає `ErrorCode`: тест, що очікував порожнє
   поле, треба оновити. Помилка `relay.AdoptExisting` тепер містить і код з `errCode`, якщо він
   має вигляд коду, як і код з `errorCode`.
+
+- `business.SearchSalaryRegistryRecipients` типово повторює пошук після 429 або 5xx
+  без `WithUnsafeRetries` (#507). Правила повторів для запису не змінилися.
 
 - **Безпечні для повтору запити типово повторюються (#382).** Відповідь 429 або 5xx на
   `GET`, `HEAD`, `PUT`, `DELETE` чи `OPTIONS`, а також на `POST` і `PATCH` із заголовком
@@ -1923,6 +1944,8 @@
   використовує геш ДСТУ 7564 із заданим `HashType`.
 
 ### Fixed
+
+- `Client.Do` відхиляє недопустимі заголовки до транспорту. Помилковий POST більше не вважається надісланим. Помилка про значення називає заголовок і не цитує значення. `relay.AccountCheck` окремо повідомляє про некоректні User-Agent і базову адресу (#522).
 
 - **`webhook/relay`: `AdoptExisting` скасовує додану ціль, коли запит не надсилався (#438).**
   Якщо клієнт сам відхилив виклик `SetWebHook` (адреса `http`, хибний базовий URL чи опція,

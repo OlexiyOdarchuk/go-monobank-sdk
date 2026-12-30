@@ -72,8 +72,9 @@
 //     (required code, total = qty*sum).
 //   - [AsAPIError] / [IsNotFound] / [IsTooManyRequests] … — typed
 //     {errCode, errText} errors with predicate helpers.
-//   - [ClassifyCharge] / [ClassifySubscription] — classify subscription
-//     events into grace-driving [SubscriptionHealth] states.
+//   - [ClassifyCharge] / [ClassifyChargeWithPaid] /
+//     [ClassifySubscription] — classify subscription events into
+//     grace-driving [SubscriptionHealth] states.
 //
 // The direct-PAN flows ([Client.PaymentDirect], [Client.SyncPayment])
 // require PCI DSS scope — the merchant must operate, or proxy
