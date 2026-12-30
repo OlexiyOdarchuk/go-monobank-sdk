@@ -53,6 +53,11 @@
   `jar.WithUserAgentPrefix`, `jar.ErrInvalidUserAgent`, `installment.WithUserAgentPrefix`,
   `installment.ErrInvalidUserAgent`. Докладніше — у розділі Changed.
 
+- `corporate.Client.Grants` повертає сторінку чинних доступів компанії з курсором.
+  На останній сторінці `NextCursor` дорівнює `nil`, навіть якщо банк надіслав порожній
+  рядок. `GrantedAt` і `ExpiresAt` мають типи `time.Time` і `*time.Time`.
+  Власним реалізаціям інтерфейсу `corporate.API` і мокам треба додати метод `Grants`.
+
 - **`acquiring`: персональні дані й посилання замасковано в логах і `fmt` (#463).** Методи
   `LogValue` і `Format` отримали: `MerchantPaymInfo`, `SyncMerchantPaymInfo`, `BasketItem`,
   `CancelItem`, `Basket`, `CreateInvoiceRequest`, `CreateInvoiceResponse`, `PaymentInfo`,
@@ -80,6 +85,10 @@
   `OnError`. Другий одночасний запит того самого ключа — `409 PULL_IN_PROGRESS`.
   `GET /relay/v1/info` тепер містить `"features":["pull"]`. Протокол спільний з monobank-rs.
   Новий метод `Relay.CheckMaxBody` викликає лише сам SDK.
+
+- У `personal.PaymentCreateRequest` додано необов’язкове поле `Account` для вибору
+  рахунку списання. Без нього вибір залишається за банком. Додано `PaymentCardWhite`
+  і `PaymentCardFOP`. Якщо в літералі структури поля задано позиційно, вкажіть їхні назви.
 
 - **`openbanking`: `TransactionStatus.IsFinal`, `TransactionStatus.IsDebited` і `SCAStatus.IsFinal` (#427).**
   `TransactionStatus.IsFinal()` каже, коли припинити опитувати платіж (`ACSC`, `ACCC`,
@@ -179,6 +188,18 @@
   або звірити до оновлення: після нього повтор із тим самим ключем відхиляється локально, а
   новий ключ означає нову операцію (захист від дубліката банк обіцяє лише для запиту з тим
   самим ключем).
+
+- У `acquiring` дати підписок, скасування POS та ключів MonoPay можна читати як
+  `time.Time` (#426). Нові методи:
+  - `MonoPayKey.ExpiresAtTime`, `MonoPayKeyImportRequest.ExpiresAtTime`;
+  - `POSTransactionCancelStatusResponse.CreateTimeParsed` і `ModifyTimeParsed`;
+  - `SubscriptionStatusResponse.StartDateTime`, `EndDateTime` і `NextChargeDateTime`;
+  - `SubscriptionPayment.ChargedAtTime`;
+  - `SubscriptionListItem.StartDateTime`, `CreatedTime`, `NextChargeDateTime` і
+    `EndDateTime`.
+
+  Самі поля лишаються рядками. Приймається лише RFC 3339: порожній або некоректний рядок,
+  зокрема без часової зони, дає помилку.
 
 - **`acquiring`: підпис замовлення для кнопки monopay (#306).** `SignMonoPayOrder`
   приймає приватний ключ P-256, `requestId` і JSON замовлення та повертає
@@ -509,6 +530,23 @@
   виклик тепер відхиляється: передайте id заявки, який повернув `CreateOrder`, і справжній
   номер рахунку або лишіть номер порожнім. Нових експортованих імен немає.
 
+- **Увага: `acquiring`: тексти помилок про суму, тип платежу, період і кошик більше не містять
+  значень (#454).** Раніше текст цитував значення, яке передав виклик: `got -5`,
+  `PaymentType "verification"`, дати `from` і `to`, а в кошику назву товару (`item "Кава"`),
+  кількість, ціну й суми. Тепер він називає поле запиту й правило, наприклад
+  `CancelRequest.Amount must not be negative`, а в кошику ще й позицію рядка, від 0, як у
+  `BasketOrder[i]`: `acquiring: basket item code is required (item 2)`. Позицію додають
+  `Basket.Add` і `AddItem`; `BasketItem.Validate` і `NewBasketItem` самі її не знають і
+  повертають сентинел, а для кількості, що не є скінченним числом, добутку, що не вміщується,
+  та підсумку з округленням — сентинел з коротким поясненням без значень. Зачеплено
+  `ErrInvalidAmount` (`CancelInvoice`, `FinalizeInvoice`, обидва `*Partial`, `CreateInvoice`,
+  `PaymentDirect`, `WalletPayment`, `SyncPayment`, `POSTransactionCancel`,
+  `SubscriptionCreate`, `SubscriptionEdit`), `ErrInvalidPaymentType`, `ErrInvalidPeriod` у
+  `Statement` і `ErrBasketCode`, `ErrBasketQty`, `ErrBasketSum`, `ErrBasketOverflow`,
+  `ErrBasketTotal`. Сентинели, `errors.Is`, умови відмови й запити не змінилися. Якщо код
+  порівнює чи розбирає текст цих помилок, переведіть його на `errors.Is`. Нових експортованих
+  імен немає.
+
 - **Увага: `acquiring`: наявна маска в логах і `fmt` стала суворішою (#463).** `CardData` і
   `SyncCardData` показують лише останні 4 цифри номера картки, `ApplePayPayload` і
   `GooglePayPayload` приховують `Token` цілком, `WalletCard` і `InvoiceStatusResponse` —
@@ -543,6 +581,10 @@
   байтів більше не розрізає символ. Поля (`ErrorDescription`, `ErrorCode`, `Body`, `Code`,
   `Text`, `ErrCode`, `ErrText`), `errors.Is` і `errors.As` не змінилися: якщо код порівнює чи
   розбирає текст `Error()`, переведіть його на поля.
+
+- **Увага: `installment.APIError.Message` зберігає повний текст поля JSON (#502).**
+  Межа читання тіла помилки залишається 1 МіБ. Для логів використовуйте `Error()`,
+  що екранує керівні символи й обмежує текст до 512 символів.
 
 - **Увага: `installment.APIError.Error()` екранує невидимі й керівні символи (#484).** Тепер
   так само, як у `monobank`, `acquiring` і `jar` (#472): `Message` і `TraceID` лишаються в
@@ -773,6 +815,9 @@
   обов'язкове; в `UpdateCompany` він, як і раніше, означає «не задано». Тип перевіряється після
   розміру (`ErrLogoTooLarge`) і до решти полів. Пропорції перевіряє банк. Нове експортоване ім'я:
   `ErrLogoWrongType`.
+- **Увага: `auth.NewCorpAuthMaker` відхиляє повторені або переставлені поля
+  атрибутів і відкритого ключа PKCS#8 (#462).** Експортуйте ключ повторно й звірте KeyID.
+
 - **Увага: `auth.NewCorpAuthMaker` суворіше читає файл ключа (#413).** Ключ SEC1
   (`EC PRIVATE KEY`, сам чи всередині PKCS#8) може містити лише версію, приватне значення,
   криву й публічний ключ, у цьому порядку. Функція повертає `ErrDecodePrivateKey` для ключа
