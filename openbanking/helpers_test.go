@@ -29,7 +29,7 @@ type statement struct {
 	ids   []string // X-Request-ID
 }
 
-func (s *statement) client(t *testing.T, opts ...monobank.Option) *Client {
+func (s *statement) client(t *testing.T) *Client {
 	t.Helper()
 	cli, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		cursor := r.URL.Query().Get("pageId")
@@ -45,7 +45,7 @@ func (s *statement) client(t *testing.T, opts ...monobank.Option) *Client {
 			return
 		}
 		jsonHandler(http.StatusOK, page)(w, r)
-	}, opts...)
+	})
 
 	return cli
 }

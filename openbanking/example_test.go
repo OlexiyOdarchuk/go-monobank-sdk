@@ -138,16 +138,17 @@ func ExampleClient_Transactions() {
 func ExampleClient_TransactionsAll() {
 	// A fake bank with a statement of two pages. A real client is made with
 	// [openbanking.NewMTLS].
+	pages := map[string]string{
+		"": `{"account":{},"transactions":{
+			"booked":[{"bookingDate":"2024-01-02","transactionAmount":{"currency":"UAH","amount":"-100.02"}}],
+			"_links":{"next":{"href":"/ext/v2/accounts/hH1eKFyoP/transactions?pageId=2"}}}}`,
+		"2": `{"account":{},"transactions":{
+			"booked":[{"bookingDate":"2024-01-01","transactionAmount":{"currency":"UAH","amount":"50"}}]}}`,
+	}
 	bank := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("pageId") == "" {
-			_, _ = io.WriteString(w, `{"account":{},"transactions":{
-				"booked":[{"bookingDate":"2024-01-02","transactionAmount":{"currency":"UAH","amount":"-100.02"}}],
-				"_links":{"next":{"href":"/ext/v2/accounts/hH1eKFyoP/transactions?pageId=2"}}}}`)
-
-			return
+		if _, err := io.WriteString(w, pages[r.URL.Query().Get("pageId")]); err != nil {
+			log.Print(err)
 		}
-		_, _ = io.WriteString(w, `{"account":{},"transactions":{
-			"booked":[{"bookingDate":"2024-01-01","transactionAmount":{"currency":"UAH","amount":"50"}}]}}`)
 	}))
 	defer bank.Close()
 	cli := openbanking.New(monobank.WithBaseURL(bank.URL))
