@@ -95,9 +95,9 @@ type ConsentStatusResponse struct {
 // the PSU authorises it — continue with
 // [Client.StartConsentAuthorisation].
 //
-// The request is sent once, also with [monobank.WithUnsafeRetries]:
-// a second consent may replace the first ([ConsentReplacedByTPP]). After a timeout or a 5xx the
-// consent may be registered.
+// The request is sent once, also with [monobank.WithUnsafeRetries]: a second
+// consent may replace the first ([ConsentReplacedByTPP]). After a timeout or
+// a 5xx the consent may be registered.
 //
 // After a 201 whose answer cannot be used the error is an [AcceptedError],
 // and the result has what could be read. Do not repeat the call then.

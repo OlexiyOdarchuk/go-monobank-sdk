@@ -1152,7 +1152,8 @@ Open Banking returns a list of messages. The code and the text of the first are 
 `ErrorCode` and `ErrorDescription` and in the text of the error; `openbanking.Messages(err)`
 gives them all. When the bank accepted a create (201) and the answer is incomplete, the error
 is `*openbanking.AcceptedError`: do not repeat the call, what could be read is in the result
-returned with it.
+returned with it. Check for it first, before `context.DeadlineExceeded` and other reasons to
+try again: such a reason may be inside it.
 
 `installment` has its own format and its own `installment.APIError` with
 `Message`, `TraceID`, `RetryAfter` and `Route` fields. Callback failures expose two sentinels:

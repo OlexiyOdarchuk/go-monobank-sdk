@@ -88,7 +88,8 @@ func TestAccountReport_logHasTheCountOfPendingRows(t *testing.T) {
 		Booked:  TransactionList{{TransactionID: "b1"}},
 		Pending: TransactionList{{TransactionID: "p1", Creditor: &Party{Name: "SECRETNAME"}}, {TransactionID: "p2"}},
 	}
-	for _, v := range []any{report, TransactionsResponse{Transactions: &report}} {
+	wire := reportWire{Booked: report.Booked, Pending: report.Pending}
+	for _, v := range []any{report, TransactionsResponse{Transactions: &report}, wire, statementWire{Transactions: &wire}} {
 		out := fmt.Sprintf("%+v", v)
 		assert.Contains(t, out, "booked:1")
 		assert.Contains(t, out, "pending:2")

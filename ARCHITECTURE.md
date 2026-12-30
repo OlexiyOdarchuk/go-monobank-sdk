@@ -303,17 +303,21 @@ wait between their own requests, because the bank allows one statement call a mi
 - A field of an Open Banking statement row that is not of the spec's form does not cost the
   caller the rest of the page: a date that does not parse is left empty, a number in place of a
   text is kept as written, a purpose that is a text becomes a list of one, anything else is left
-  empty. A list that is not a list is an error, as it would lose rows. `openbanking.Date`
-  itself, and with it the end of a consent, refuses a malformed value.
+  empty. The account of the page is read the same way. A list that is not a list and a row that
+  is not an object, null included, are errors, as they would lose rows. Private types do this
+  (`openbanking/statement_wire.go`), so the same `Amount` in a balance or a payment stays
+  strict, and so does `openbanking.Date`, the end of a consent. A decoding error names the
+  field, not its value.
 - `openbanking` reports a field the spec requires that is missing, null or blank
   (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
   `balances`, `account`, and all six of a consent. The spec has no such list for the 201 of a
   consent; there only the id is required. `_links` is not checked, since the SDK builds its
   paths itself, nor are the entries of a list. After a 201 the error is an
   `openbanking.AcceptedError`, returned together with what could be read, because the object may
-  exist and the call must not be repeated. `_links.next` without a readable `pageId` is
-  `ErrUnreadablePageLink`, returned with the page: the spec sends that link only when there is a
-  next page. (Decision of 2026-12-30, the same in monobank-rs.)
+  exist and the call must not be repeated; as a `net.Error` it is not a timeout, whatever its
+  cause. `_links.next` whose address has no readable `pageId` is `ErrUnreadablePageLink`,
+  returned with the page: the spec sends that link only when there is a next page. A link
+  without an address is no next page. (Decision of 2026-12-30, the same in monobank-rs.)
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),

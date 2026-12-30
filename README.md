@@ -1130,6 +1130,8 @@ Open Banking повертає список повідомлень. Код і т�
 `ErrorDescription` та в тексті помилки, усі дає `openbanking.Messages(err)`. Якщо банк
 прийняв запит на створення (201), а відповідь неповна, помилка — `*openbanking.AcceptedError`:
 не повторюйте виклик, прочитане лежить у результаті, який метод повертає разом із нею.
+Перевіряйте її першою, до `context.DeadlineExceeded` та інших причин для повтору: така
+причина може бути всередині неї.
 
 `installment` має власний формат і власний `installment.APIError` з полями
 `Message`, `TraceID`, `RetryAfter`, `Route`. Підпис callback порівнюється або з

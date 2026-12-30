@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -16,9 +17,9 @@ import (
 )
 
 // ErrUnreadablePageLink is wrapped in the error of [Client.Transactions] for
-// a page whose _links.next is there but gives no pageId. The spec sends that
-// link only when there is a next page, so the statement goes on and the SDK
-// cannot follow it.
+// a page whose _links.next has an address without a pageId. The spec sends
+// that link only when there is a next page, so the statement goes on and the
+// SDK cannot follow it. A link without an address is no next page.
 var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable pageId, the statement goes on")
 
 // AcceptedError is returned by [Client.CreateConsent],
@@ -30,6 +31,10 @@ var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable
 //
 // The method also returns its result, with the fields that could be read:
 // the id is often there. The text of the error does not repeat the body.
+//
+// Check for this error first. Err can be a deadline or a broken connection,
+// which [errors.Is] finds, and after most calls that is a reason to try
+// again; here it is not. As a [net.Error] an AcceptedError is not a timeout.
 type AcceptedError struct {
 	// Call is the name of the method, for example "CreateConsent".
 	Call string
@@ -48,12 +53,23 @@ func (e *AcceptedError) Error() string {
 // Unwrap returns Err.
 func (e *AcceptedError) Unwrap() error { return e.Err }
 
+// Timeout reports false: [errors.As] with a [net.Error] stops here and does
+// not reach a timeout in Err, after which callers repeat a request.
+func (e *AcceptedError) Timeout() bool { return false }
+
+// Temporary reports false, as [AcceptedError.Timeout] does.
+func (e *AcceptedError) Temporary() bool { return false }
+
 // LogValue implements [slog.LogValuer] with the text of the error, which
 // leaves the body out.
 func (e AcceptedError) LogValue() slog.Value { return slog.StringValue(e.Error()) }
 
 // Format prints, for every verb, the text [AcceptedError.LogValue] gives slog.
 func (e AcceptedError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
+
+// errNotOfTheSpec stands for an error whose text is not known to be free of
+// the bank's values.
+var errNotOfTheSpec = errors.New("the answer does not have the form of the spec")
 
 // noFieldError reports a field the spec requires that a successful answer
 // does not have, or has as null or blank. It wraps
@@ -144,11 +160,18 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 		return fmt.Errorf("decode response: %w", err)
 	}
 	if err := json.Unmarshal(value, out); err != nil {
+		err = withoutValue(err)
+		var odd *json.UnmarshalTypeError
+		if errors.As(err, &odd) && odd.Field == "" {
+			t := reflect.TypeOf(out).Elem()
+			odd.Struct, odd.Field = t.Name(), oddField(value, t)
+		}
+
 		return fmt.Errorf("decode response: %w", err)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(value, &fields); err != nil {
-		return fmt.Errorf("decode response: %w", err)
+		return fmt.Errorf("decode response: %w", withoutValue(err))
 	}
 	for _, name := range required {
 		if !hasField(fields, name) {
@@ -157,6 +180,48 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 	}
 
 	return nil
+}
+
+// withoutValue returns the error of encoding/json for a value of another type
+// without the value: the original quotes a number that does not fit. The name
+// of the field stays.
+func withoutValue(err error) error {
+	var odd *json.UnmarshalTypeError
+	if !errors.As(err, &odd) {
+		return errNotOfTheSpec
+	}
+	kind, _, _ := strings.Cut(odd.Value, " ")
+
+	return &json.UnmarshalTypeError{
+		Value: kind, Type: odd.Type, Offset: odd.Offset, Struct: odd.Struct, Field: odd.Field,
+	}
+}
+
+// oddField returns the path of the first field of t that the object does not
+// decode into, or "". Since Go 1.27 encoding/json does not name the field when
+// the error is from an UnmarshalJSON method, as that of [Date].
+func oddField(object json.RawMessage, t reflect.Type) string {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	var values map[string]json.RawMessage
+	if t.Kind() != reflect.Struct || json.Unmarshal(object, &values) != nil {
+		return ""
+	}
+	for field := range t.Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		value, ok := values[name]
+		if !ok || json.Unmarshal(value, reflect.New(field.Type).Interface()) == nil {
+			continue
+		}
+		if inner := oddField(value, field.Type); inner != "" {
+			return name + "." + inner
+		}
+
+		return name
+	}
+
+	return ""
 }
 
 // hasField reports whether the object has the field with a value that is
