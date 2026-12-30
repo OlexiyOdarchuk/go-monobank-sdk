@@ -235,7 +235,7 @@ func TestEveryHandlerAnswers408ToAStalledBody(t *testing.T) {
 		assert.Equal(t, http.StatusRequestTimeout, got.status)
 		assert.Equal(t, !h2, got.close, "Connection: close")
 		if strings.HasPrefix(e.name, "relay ") {
-			assert.JSONEq(t, `{"errCode":"BAD_REQUEST","errText":"request body read timed out"}`, got.body)
+			assert.JSONEq(t, `{"errCode":"BAD_REQUEST","errText":"the body did not arrive whole"}`, got.body)
 		}
 		assert.EqualValues(t, 1, e.reports.Load(), "OnError")
 	})

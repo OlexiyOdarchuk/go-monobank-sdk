@@ -38,9 +38,9 @@ const (
 	maxKeyTargets = math.MaxInt32
 	// maxKeyName bounds KeyRequest.Name, in bytes.
 	maxKeyName = 256
-	// maxExpiry is the last second of the year 9999, in unix seconds: the
-	// largest expiry every date library can read.
-	maxExpiry = 253402300799
+	// maxExpiry is 9999-12-30T22:00:00Z in unix seconds: the latest whole
+	// second that both this SDK and monobank-rs can hold.
+	maxExpiry = 253402207200
 )
 
 // Errors of the key methods.
@@ -134,9 +134,9 @@ type KeyRequest struct {
 	MaxTargets int
 	// ExpiresAt is when the key stops working; the zero time means never.
 	// It is kept in whole seconds, and must be in the future and no later
-	// than the year 9999. An expired
-	// key is then treated as revoked: it is removed, and cannot be
-	// changed back.
+	// than 253402207200 unix seconds (9999-12-30T22:00:00Z); a later one in
+	// [APIOptions.StateFile] is read as that. An expired key is then treated
+	// as revoked: it is removed, and cannot be changed back.
 	ExpiresAt time.Time
 }
 
@@ -341,11 +341,12 @@ func checkExpiry(t, now time.Time) error {
 	if t.IsZero() {
 		return nil
 	}
-	if !t.After(now) {
-		return fmt.Errorf("%w: expiresAt must be in the future", ErrInvalidKeyRequest)
-	}
+	// First, because After is wrong for seconds near the end of int64.
 	if t.Unix() > maxExpiry {
 		return fmt.Errorf("%w: expiresAt must be at most %d", ErrInvalidKeyRequest, maxExpiry)
+	}
+	if !t.After(now) {
+		return fmt.Errorf("%w: expiresAt must be in the future", ErrInvalidKeyRequest)
 	}
 
 	return nil

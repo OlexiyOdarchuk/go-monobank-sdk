@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -135,19 +137,221 @@ func TestStateFileThatCannotBeWrittenChangesNothing(t *testing.T) {
 	}
 }
 
+// member is one member of a JSON object as text, so that a test can leave
+// one out, repeat it or misspell it.
+type member struct{ name, value string }
+
+func object(ms []member) string {
+	parts := make([]string, len(ms))
+	for i, m := range ms {
+		parts[i] = strconv.Quote(m.name) + ":" + m.value
+	}
+
+	return "{" + strings.Join(parts, ",") + "}"
+}
+
+// with returns ms with the value of name replaced.
+func with(ms []member, name, value string) []member {
+	out := slices.Clone(ms)
+	for i := range out {
+		if out[i].name == name {
+			out[i].value = value
+		}
+	}
+
+	return out
+}
+
+const (
+	stateKeyID    = "abcdefgh23"
+	stateTargetID = "abcdefgh234567ab"
+	statePath     = "path-secret"
+)
+
+// The rows of a state file with every field the relay writes.
+func fullKey() []member {
+	return []member{
+		{"id", `"` + stateKeyID + `"`}, {"sha256", `"` + strings.Repeat("ab", sha256.Size) + `"`}, {"name", `"family"`},
+		{"scope", `{"accounts":["jar-1"]}`}, {"maxTargets", "2"}, {"expiresAt", "null"}, {"createdAt", "1798646548"},
+		{"lastUsedAt", "null"},
+	}
+}
+
+func fullTarget() []member {
+	return []member{
+		{"id", `"` + stateTargetID + `"`}, {"url", `"https://budget.example.com/` + statePath + `"`}, {"filter", `{}`},
+		{"owner", `"` + stateKeyID + `"`}, {"slot", "true"}, {"paused", "false"}, {"createdAt", "1798646548"},
+		{"lastSuccessAt", "null"}, {"failingSince", "null"},
+	}
+}
+
+func stateText(key, target []member) string {
+	return `{"version":1,"keys":[` + object(key) + `],"targets":[` + object(target) + `]}`
+}
+
+func loadText(t *testing.T, content string) (map[string]*apiKey, []storedTarget, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "relay.json")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+	return loadState(path)
+}
+
+// refusedState checks that content is refused with a text that has want and
+// nothing the file holds.
+func refusedState(t *testing.T, content, want string) {
+	t.Helper()
+	_, _, err := loadText(t, content)
+	require.ErrorIs(t, err, errState)
+	assert.Contains(t, err.Error(), want)
+	for _, secret := range []string{stateKeyID, strings.Repeat("ab", 8), "family", "jar-1", stateTargetID, "budget", statePath, "17986"} {
+		assert.NotContains(t, err.Error(), secret, "a value of the file")
+	}
+}
+
+func TestStateFileWithEveryFieldLoads(t *testing.T) {
+	keys, targets, err := loadText(t, " "+stateText(fullKey(), fullTarget())+"\n\t ")
+	require.NoError(t, err, "whitespace around the object is not text after it")
+	require.Contains(t, keys, stateKeyID)
+	assert.Equal(t, []string{"jar-1"}, keys[stateKeyID].meta.scope.Accounts)
+	require.Len(t, targets, 1)
+	assert.Equal(t, "https://budget.example.com/"+statePath, targets[0].URL)
+	assert.True(t, targets[0].Slot)
+
+	// A time before 1970 is what a machine with a wrong clock writes.
+	_, _, err = loadText(t, stateText(with(fullKey(), "createdAt", "-5"), with(fullTarget(), "createdAt", "-5")))
+	require.NoError(t, err)
+
+	// The writer leaves these out when they are empty.
+	_, targets, err = loadText(t, `{"version":1,"keys":[]}`)
+	require.NoError(t, err)
+	assert.Empty(t, targets)
+	noSlot := slices.DeleteFunc(with(fullTarget(), "owner", `"admin"`), func(m member) bool { return m.name == "slot" })
+	_, targets, err = loadText(t, stateText(fullKey(), noSlot))
+	require.NoError(t, err)
+	assert.False(t, targets[0].Slot)
+}
+
+// A file may hold a later expiry than the relay takes now: the key is kept,
+// with the maximum.
+func TestStoredExpiryOverTheMaximumIsTheMaximum(t *testing.T) {
+	const maximum = 253402207200 // 9999-12-30T22:00:00Z
+	for value, want := range map[string]int64{
+		"253402207199": maximum - 1, "253402207200": maximum, "253402207201": maximum,
+		"253402300799": maximum, "9223372036854775807": maximum,
+	} {
+		keys, _, err := loadText(t, stateText(with(fullKey(), "expiresAt", value), fullTarget()))
+		require.NoError(t, err, value)
+		require.Contains(t, keys, stateKeyID, value)
+		assert.Equal(t, want, keys[stateKeyID].info().ExpiresAt.Unix(), value)
+	}
+}
+
+// A field that is missing, repeated, misspelled or of another type stops
+// the start. The error has the field and the entry's index.
+func TestStateFileFieldsAreRequiredAndExact(t *testing.T) {
+	const unknown = "it has a field that this version does not know"
+	nullable := []string{"expiresAt", "lastUsedAt", "lastSuccessAt", "failingSince"}
+	for _, row := range []struct {
+		what string
+		full []member
+		file func([]member) string
+	}{
+		{"key 1", fullKey(), func(ms []member) string {
+			first := with(fullKey(), "id", `"zzzzzzzzzz"`)
+
+			return `{"version":1,"keys":[` + object(first) + "," + object(ms) + `]}`
+		}},
+		{"target 1", fullTarget(), func(ms []member) string {
+			first := with(fullTarget(), "id", `"zzzzzzzzzzzzzzzz"`)
+
+			return `{"version":1,"keys":[],"targets":[` + object(first) + "," + object(ms) + `]}`
+		}},
+	} {
+		_, _, err := loadText(t, row.file(row.full))
+		require.NoError(t, err)
+		plus := func(m member) string { return row.file(append(slices.Clone(row.full), m)) }
+		for i, m := range row.full {
+			t.Run(row.what+" "+m.name, func(t *testing.T) {
+				where := row.what + ": the field \"" + m.name + "\" "
+				without := slices.Delete(slices.Clone(row.full), i, i+1)
+				if m.name != "slot" { // left out when false
+					refusedState(t, row.file(without), where+"is missing")
+				}
+				// The same value twice is a repeat as well.
+				refusedState(t, plus(m), where+"appears more than once")
+				refusedState(t, plus(member{strings.ToUpper(m.name), m.value}), row.what+": "+unknown)
+				wrong := []string{"[]", "1.5", "1e3", "-0"}
+				if !slices.Contains(nullable, m.name) {
+					wrong = append(wrong, "null")
+				}
+				for _, v := range wrong {
+					refusedState(t, row.file(with(row.full, m.name, v)), where)
+				}
+			})
+		}
+		refusedState(t, plus(member{"jar-1", "1"}), row.what+": "+unknown)
+	}
+
+	key := object(fullKey())
+	for _, tt := range []struct{ name, content, want string }{
+		{"no version", `{"keys":[]}`, `the field "version" is missing`},
+		{"no keys", `{"version":1}`, `the field "keys" is missing`},
+		{"null keys", `{"version":1,"keys":null}`, `the field "keys" must be`},
+		{"null targets", `{"version":1,"keys":[],"targets":null}`, `the field "targets" must be`},
+		{"version as text", `{"version":"1","keys":[]}`, `the field "version" must be`},
+		{"another version", `{"version":2,"rows":[]}`, "version 2 is not 1"},
+		{"version twice", `{"version":1,"version":1,"keys":[]}`, `the field "version" appears more than once`},
+		{"keys twice", `{"version":1,"keys":[` + key + `],"keys":[]}`, `the field "keys" appears more than once`},
+		{"targets twice", `{"version":1,"keys":[],"targets":[],"targets":[]}`, `the field "targets" appears more than once`},
+		{"a name in another case", `{"version":1,"Keys":[]}`, `the field "keys" is missing`},
+		{"an unknown field", `{"version":1,"keys":[],"jar-1":1}`, unknown},
+		{"a key that is not an object", `{"version":1,"keys":[` + key + `,null]}`, "key 1: it is not an object"},
+		{"a target that is not an object", `{"version":1,"keys":[],"targets":[[]]}`, "target 0: it is not an object"},
+		{"not an object", `[]`, "not a JSON object"},
+		{"empty", ``, "not valid JSON"},
+		{"cut off", stateText(fullKey(), fullTarget())[:300], "not valid JSON"},
+		{"text after the object", `{"version":1,"keys":[]}x`, "not valid JSON"},
+		{"another object after it", `{"version":1,"keys":[]}{"version":1,"keys":[]}`, "not valid JSON"},
+		{"a closing brace after it", `{"version":1,"keys":[]}}`, "not valid JSON"},
+		{"a comma at the end", `{"version":1,"keys":[],}`, "not valid JSON"},
+		{"bytes that are not UTF-8", stateText(with(fullKey(), "name", "\"\xff\""), fullTarget()), "not valid JSON"},
+		{
+			"a repeat inside a scope", stateText(with(fullKey(), "scope", `{"hold":true,"hold":true}`), fullTarget()),
+			`key 0: the field "scope" is not a filter`,
+		},
+		{
+			"a scope with an unknown field", stateText(with(fullKey(), "scope", `{"jar-1":true}`), fullTarget()),
+			`key 0: the field "scope" is not a filter`,
+		},
+		{
+			"a filter with an empty list", stateText(fullKey(), with(fullTarget(), "filter", `{"accounts":[]}`)),
+			`target 0: the field "filter" is not a filter`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) { refusedState(t, tt.content, tt.want) })
+	}
+}
+
 func TestStateFileThatCannotBeReadIsRefused(t *testing.T) {
 	dir := t.TempDir()
-	digest := strings.Repeat("ab", sha256.Size)
+	keys := func(rows ...[]member) string {
+		texts := make([]string, len(rows))
+		for i, row := range rows {
+			texts[i] = object(row)
+		}
+
+		return `{"version":1,"keys":[` + strings.Join(texts, ",") + `]}`
+	}
 	for name, content := range map[string]string{
 		"not JSON":        `{"version":1,`,
 		"another version": `{"version":2,"keys":[]}`,
 		"unknown field":   `{"version":1,"keys":[],"extra":1}`,
-		"bad id":          `{"version":1,"keys":[{"id":"ABC","sha256":"` + digest + `","maxTargets":1}]}`,
-		"bad digest":      `{"version":1,"keys":[{"id":"abcdefgh23","sha256":"zz","maxTargets":1}]}`,
-		"no maxTargets":   `{"version":1,"keys":[{"id":"abcdefgh23","sha256":"` + digest + `"}]}`,
-		"bad scope":       `{"version":1,"keys":[{"id":"abcdefgh23","sha256":"` + digest + `","maxTargets":1,"scope":{"accounts":[]}}]}`,
-		"repeated id": `{"version":1,"keys":[{"id":"abcdefgh23","sha256":"` + digest + `","maxTargets":1},
-			{"id":"abcdefgh23","sha256":"` + digest + `","maxTargets":1}]}`,
+		"bad id":          keys(with(fullKey(), "id", `"ABC"`)),
+		"bad digest":      keys(with(fullKey(), "sha256", `"zz"`)),
+		"no targets":      keys(with(fullKey(), "maxTargets", "0")),
+		"bad scope":       keys(with(fullKey(), "scope", `{"accounts":[]}`)),
+		"repeated id":     keys(fullKey(), fullKey()),
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".json")

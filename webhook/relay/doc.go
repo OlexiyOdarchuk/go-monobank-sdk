@@ -219,8 +219,8 @@
 //     expiry; it manages its own targets, and no keys. Its targets are
 //     removed, with what they have queued, when it is revoked or expires.
 //   - The admin secret ([APIOptions.AdminSecret]), for the operator: at
-//     least 32 characters, kept as its SHA-256. Without it the admin's
-//     targets are paused at the next start; a new value leaves them as they
+//     least 32 characters, with no space at either end, kept as its
+//     SHA-256. Without it the admin's targets are paused at the next start; a new value leaves them as they
 //     are, so delete by hand any that were added with a leaked secret.
 //   - The account's own monobank token, only with
 //     [APIOptions.AccountCheck]: the relay asks the bank's client-info
@@ -246,8 +246,8 @@
 // bank's key, which targets fetch from the bank. Bodies are JSON of at most 64 KiB, read
 // as strictly as filters (an unknown or repeated field is 400
 // BAD_REQUEST, a bad scope or filter 400 BAD_FILTER). A key's name is at most 256
-// bytes, and its expiresAt at most 253402300799 unix seconds, the end of
-// the year 9999. Every answer of the handler carries [ProtocolHeader]; an
+// bytes, and its expiresAt at most 253402207200 unix seconds
+// (9999-12-30T22:00:00Z). Every answer of the handler carries [ProtocolHeader]; an
 // error is the bank's {"errCode", "errText"}. The errText for an unknown
 // field of a body or a filter quotes the field's name as a JSON string,
 // cut to 64 characters. The characters that are not drawn as themselves
@@ -302,7 +302,8 @@
 //	403  OUT_OF_SCOPE              no event can pass both the filter and the key's scope
 //	404  NOT_FOUND                 no such endpoint, key or target; any /bank/* path
 //	405  METHOD_NOT_ALLOWED        another method on a known path; Allow lists its methods
-//	408  BAD_REQUEST               the body did not arrive within APIOptions.BodyTimeout
+//	408  BAD_REQUEST               the body did not arrive whole: the connection broke, or it
+//	                               took longer than APIOptions.BodyTimeout
 //	409  KEY_FULL                  a key with more than one slot has them all taken
 //	409  PULL_IN_PROGRESS          the key already has a pull waiting; with Retry-After: 1
 //	409  TOO_MANY_KEYS             the relay holds APIOptions.MaxKeys keys
@@ -486,7 +487,14 @@
 // Keys, and targets registered over HTTP or adopted, are kept in
 // [APIOptions.StateFile], replaced atomically and written with mode 0600,
 // or only in memory without one. It holds the targets' full URLs: keep it
-// as a secret. A change is used once the file has it. After Shutdown has
+// as a secret. A file that is damaged stops [New], with an error that names
+// the field and the entry: every field the relay writes is required (only
+// "targets" and a target's "slot" may be left out, when empty), names are
+// matched exactly, and a repeated or unknown field, a value of another type
+// or text after the object is refused. A key's expiresAt later than the
+// maximum is read as the maximum.
+//
+// A change is used once the file has it. After Shutdown has
 // returned the file is not written, so the next process may use it. [New]
 // makes a
 // state file that others may read 0600, and fails when it cannot, for
