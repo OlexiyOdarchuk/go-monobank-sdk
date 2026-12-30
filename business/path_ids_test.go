@@ -68,7 +68,7 @@ func TestPathIDs_accepted(t *testing.T) {
 			return c
 		}
 		accounts := "accounts/" + segment
-		_, err := client(accounts, "{}").Account(ctx, id)
+		_, err := client(accounts, `{"iban":"UA1","balance":0}`).Account(ctx, id)
 		require.NoError(t, err)
 		_, err = client(accounts+"/balances?dateFrom=2026-01-01&dateTo=2026-01-02", "[]").AccountBalances(ctx, id, "2026-01-01", "2026-01-02")
 		require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestPathIDs_accepted(t *testing.T) {
 		statement := "statement/" + segment + "/1/2"
 		_, err = client(statement, "[]").Statement(ctx, id, from, to, "", 0)
 		require.NoError(t, err)
-		for _, err := range client(statement+"?direction=DOWN&limit=1", "[]").StatementAll(ctx, id, from, to, 1) {
+		for _, err := range client("statement/"+segment+"/0/3?direction=DOWN&limit=1", "[]").StatementAll(ctx, id, from, to, 1) {
 			require.NoError(t, err)
 		}
 	}

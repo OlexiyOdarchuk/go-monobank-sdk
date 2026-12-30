@@ -386,6 +386,26 @@ type PaymentInfo struct {
 	AgentFee      money.Money   `json:"agentFee,omitempty"`
 }
 
+// decodePaymentInfo reads paymentInfo, with codes sent as numbers too. nil
+// and null give nil.
+func decodePaymentInfo(raw json.RawMessage) (*PaymentInfo, error) {
+	if len(raw) == 0 {
+		return nil, nil //nolint:nilnil // no paymentInfo is not an error
+	}
+	var o object
+	if json.Unmarshal(raw, &o) == nil && o != nil {
+		o.asText("approvalCode", "rrn", "tranId", "terminal", "country")
+		var err error
+		if raw, err = json.Marshal(o); err != nil {
+			return nil, err
+		}
+	}
+	var info *PaymentInfo
+	err := json.Unmarshal(raw, &info)
+
+	return info, err
+}
+
 // WalletStatus is the tokenization state of a card.
 type WalletStatus string
 
@@ -501,17 +521,21 @@ func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 	type raw InvoiceStatusResponse
 	var r struct {
 		raw
-		Currency    wireCurrency     `json:"ccy"`
-		ErrCode     lenient.Text     `json:"errCode"`
-		PaymentInfo *wirePaymentInfo `json:"paymentInfo"`
+		Currency    wireCurrency    `json:"ccy"`
+		ErrCode     lenient.Text    `json:"errCode"`
+		PaymentInfo json.RawMessage `json:"paymentInfo"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
+		return err
+	}
+	info, err := decodePaymentInfo(r.PaymentInfo)
+	if err != nil {
 		return err
 	}
 	*i = InvoiceStatusResponse(r.raw)
 	i.Currency = currency.Code(r.Currency)
 	i.ErrCode = string(r.ErrCode)
-	i.PaymentInfo = r.PaymentInfo.info()
+	i.PaymentInfo = info
 	c := i.Currency
 	i.Amount.Code = c
 	i.FinalAmount.Code = c

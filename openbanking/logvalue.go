@@ -462,6 +462,8 @@ func (r StartAuthorisationResponse) LogValue() slog.Value {
 		slog.String("scaStatus", string(r.SCAStatus)),
 		slog.Bool("scaRedirectSet", r.Links.SCARedirect != nil),
 		slog.Bool("scaStatusLinkSet", r.Links.SCAStatus != nil),
+		slog.String("scaApproach", string(r.SCAApproach)),
+		slog.Bool("locationSet", r.Location != ""),
 	)
 }
 

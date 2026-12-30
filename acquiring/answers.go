@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
@@ -170,6 +171,31 @@ func (o object) text(name string) string {
 	return string(t)
 }
 
+// asText turns a number in each of names into a string, and any other value
+// but a string into an empty one: the bank types its codes as text, and a
+// number there is still the code.
+func (o object) asText(names ...string) {
+	for k, raw := range o {
+		if string(raw) == "null" || !slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(k, name) }) {
+			continue
+		}
+		var t lenient.Text
+		_ = t.UnmarshalJSON(raw)
+		o[k], _ = json.Marshal(string(t))
+	}
+}
+
+// currencyAsNumber turns a ccy sent as text into the number that the
+// exported types decode. One that is no currency code stays as it was.
+func (o object) currencyAsNumber() {
+	for k, raw := range o {
+		var c wireCurrency
+		if strings.EqualFold(k, fieldCurrency) && string(raw) != "null" && c.UnmarshalJSON(raw) == nil {
+			o[k], _ = json.Marshal(int64(c))
+		}
+	}
+}
+
 // blank reports whether raw is a string of nothing or of spaces.
 func blank(raw json.RawMessage) bool {
 	var s string
@@ -308,6 +334,7 @@ func readObject[T any](c *Client, req *http.Request, out *T, needs ...string) (*
 	if err != nil {
 		return nil, err
 	}
+	o.currencyAsNumber()
 	got, bad := decode[T](o)
 	if err := o.need(bad, needs...); err != nil {
 		return nil, err
@@ -482,10 +509,10 @@ func readStatementRefund(o object) (StatementRefund, error) {
 }
 
 func readSubscriptionPayment(o object) (SubscriptionPayment, error) {
-	out, bad := decode[wireSubscriptionPayment](o)
-	out.SubscriptionPayment.Currency = currency.Code(out.Currency)
+	o.currencyAsNumber()
+	out, bad := decode[SubscriptionPayment](o)
 
-	return out.SubscriptionPayment, o.need(bad, fieldStatus, fieldAmount, fieldCurrency)
+	return out, o.need(bad, fieldStatus, fieldAmount, fieldCurrency)
 }
 
 // readSubscriptionListItem does not need a currency: the spec has no ccy in
@@ -523,53 +550,4 @@ func (c *wireCurrency) UnmarshalJSON(data []byte) error {
 	*c = wireCurrency(code)
 
 	return nil
-}
-
-// The types below read, where the exported type has no UnmarshalJSON of
-// its own, a number in place of text and a currency in place of a number.
-// The shallower field wins in encoding/json.
-type (
-	wirePaymentInfo struct {
-		PaymentInfo
-		ApprovalCode lenient.Text `json:"approvalCode"`
-		RRN          lenient.Text `json:"rrn"`
-		TranID       lenient.Text `json:"tranId"`
-		Terminal     lenient.Text `json:"terminal"`
-		Country      lenient.Text `json:"country"`
-	}
-	wirePOSCancel struct {
-		Status string       `json:"status"`
-		TranID lenient.Text `json:"tranId"`
-	}
-	wirePOSStatus struct {
-		POSTransactionCancelStatusResponse
-		CancelRef      lenient.Text `json:"cancelRef"`
-		OriginalTranID lenient.Text `json:"originalTranId"`
-		RRN            lenient.Text `json:"rrn"`
-	}
-	wireWalletCard struct {
-		WalletCard
-		Country lenient.Text `json:"country"`
-	}
-	wireSubscription struct {
-		SubscriptionStatusResponse
-		Currency wireCurrency `json:"ccy"`
-	}
-	wireSubscriptionPayment struct {
-		SubscriptionPayment
-		Currency wireCurrency `json:"ccy"`
-	}
-)
-
-func (p *wirePaymentInfo) info() *PaymentInfo {
-	if p == nil {
-		return nil
-	}
-	p.PaymentInfo.ApprovalCode = string(p.ApprovalCode)
-	p.PaymentInfo.RRN = string(p.RRN)
-	p.PaymentInfo.TranID = string(p.TranID)
-	p.PaymentInfo.Terminal = string(p.Terminal)
-	p.PaymentInfo.Country = string(p.Country)
-
-	return &p.PaymentInfo
 }

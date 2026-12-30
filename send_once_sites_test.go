@@ -37,6 +37,8 @@ var writesSentOnce = map[string]string{
 	"acquiring.MonoPayKeyImport":                 "a second key",
 	"acquiring.MonoPayKeyDelete":                 "finished work reported as a failure",
 	"acquiring.QRResetAmount":                    "a newer amount removed",
+	"openbanking.CreateConsent":                  "a second consent",
+	"openbanking.StartConsentAuthorisation":      "a second authorisation of a consent",
 	"openbanking.CreatePayment":                  "a second payment",
 	"openbanking.StartPaymentAuthorisation":      "a second authorisation of a payment",
 	"personal.CreatePayment":                     "a second payment",
@@ -89,8 +91,6 @@ var writesRepeatable = map[string]string{
 	"installment.GuaranteeLetterData":         "a read",
 	"installment.GuaranteeLetterDataV2":       "a read",
 	"jar.ByShortID":                           "a read",
-	"openbanking.CreateConsent":               "a consent, no money",
-	"openbanking.StartConsentAuthorisation":   "a consent, no money",
 	"openbanking.RevokeConsent":               "reads the status after a 4xx on a repeat",
 	"openbanking.CancelPayment":               "reads the status after a 4xx on a repeat",
 	"openbanking.RequestTestCertificate":      "sandbox only",
@@ -203,7 +203,7 @@ func writes(files []*ast.File) map[string]write {
 				if !ok {
 					return true
 				}
-				switch f := call.Fun.(type) {
+				switch f := genericCallee(call.Fun).(type) {
 				case *ast.Ident:
 					fn.calls = append(fn.calls, f.Name)
 				case *ast.SelectorExpr:

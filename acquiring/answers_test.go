@@ -682,3 +682,16 @@ func TestAnswers_fieldNamesInAnyCase(t *testing.T) {
 		SubscriptionPayments(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: time.Unix(1, 0)})
 	require.NoError(t, err)
 }
+
+// The exported type, which a webhook is decoded into, stays strict about
+// paymentInfo; the call leaves out what it cannot read.
+func TestInvoiceStatusResponse_unreadablePaymentInfo(t *testing.T) {
+	for _, info := range []string{`{"maskedPan":1}`, `"x"`, `[]`} {
+		body := `{"invoiceId":"i","status":"success","amount":1,"ccy":980,"paymentInfo":` + info + `}`
+		require.Error(t, json.Unmarshal([]byte(body), new(acquiring.InvoiceStatusResponse)), info)
+
+		inv, err := answering(body).InvoiceStatus(t.Context(), "i")
+		require.NoError(t, err, info)
+		assert.Nil(t, inv.PaymentInfo)
+	}
+}

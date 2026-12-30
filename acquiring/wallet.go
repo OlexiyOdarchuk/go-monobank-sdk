@@ -36,14 +36,16 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var wire []wireWalletCard
-	if err := c.readList(req, &wire, "wallet", true); err != nil || wire == nil {
+	var rows []object
+	if err := c.readList(req, &rows, "wallet", true); err != nil || rows == nil {
 		return nil, err
 	}
-	cards := make([]WalletCard, 0, len(wire))
-	for _, w := range wire {
-		w.WalletCard.Country = string(w.Country)
-		cards = append(cards, w.WalletCard)
+	cards := make([]WalletCard, len(rows))
+	for i, o := range rows {
+		o.asText("country")
+		if err := unmarshalObject(o, &cards[i]); err != nil {
+			return nil, undecodable(err)
+		}
 	}
 
 	return cards, nil

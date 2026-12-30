@@ -1,0 +1,414 @@
+package business
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+)
+
+// The spec says "from which" and "to which" operations are returned, not
+// whether the bounds are included. Rows at both edges and at every page
+// border must come either way, for every page size, order within a second
+// and with or without ids.
+func TestStatementAll_bounds(t *testing.T) {
+	layouts := map[string][]fakeRow{
+		"spread": spread("op", t0-2, 14),
+		"pairs": slices.Concat(rowsAt("p", t0-1, 4), rowsAt("q", t0, 2), rowsAt("r", t0+1, 3),
+			rowsAt("s", t0+4, 2), rowsAt("u", t0+9, 3), rowsAt("v", t0+10, 5), rowsAt("w", t0+11, 5)),
+		// More rows than a page of 500 in the seconds around the window.
+		"crowded around": slices.Concat(rowsAt("p", t0-1, 501), spread("op", t0, 11), rowsAt("w", t0+11, 501)),
+		"crowded before": slices.Concat(rowsAt("p", t0-1, 499), rowsAt("q", t0, 7), rowsAt("r", t0+10, 1)),
+		"empty":          slices.Concat(rowsAt("p", t0-1, 500), rowsAt("w", t0+11, 500)),
+	}
+	for name, rows := range layouts {
+		for v := range 8 {
+			for _, pageSize := range []int{0, 1, 2, 3, StatementMaxLimit} {
+				for _, to := range []int64{t0, t0 + 1, t0 + 10} {
+					bank := newFakeBank(t, rows)
+					bank.excludesFrom, bank.excludesTo, bank.noIDs = v&1 != 0, v&2 != 0, v&4 != 0
+					got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc",
+						time.Unix(t0, 0), time.Unix(to, 0), pageSize), true)
+					checkDrained(t, fmt.Sprintf("%s, variant %d, page %d, to +%d", name, v, pageSize, to-t0),
+						bank, t0, to, got)
+				}
+			}
+		}
+	}
+}
+
+// pageSize 0 asks for the largest page, not for the bank's default of 10.
+func TestStatementAll_pageSizeZeroIsTheMaximum(t *testing.T) {
+	for _, pageSize := range []int{0, -1} {
+		bank := newFakeBank(t, spread("op", t0, 120))
+		got := drain(bank.client(t).StatementAll(context.Background(), "acc",
+			time.Unix(t0, 0), time.Unix(t0+200, 0), pageSize), true)
+		require.Empty(t, got.errs)
+		assert.Equal(t, ids(bank.rows), got.ids)
+		require.Len(t, bank.requests(), 1)
+		assert.Equal(t, int64(StatementMaxLimit), bank.requests()[0][2])
+	}
+}
+
+// Without to the window ends now, and no second of the future is asked for,
+// except when the window is a single second: the bank wants to above from.
+func TestStatementAll_zeroToAsksForNoFuture(t *testing.T) {
+	bank := newFakeBank(t)
+	before := time.Now().Unix()
+	got := drain(bank.client(t).StatementAll(context.Background(), "acc", time.Unix(before-100, 0), time.Time{}, 0), true)
+	require.Empty(t, got.errs)
+	require.Len(t, bank.requests(), 1)
+	assert.Equal(t, before-101, bank.requests()[0][0])
+	assert.GreaterOrEqual(t, bank.requests()[0][1], before)
+	assert.LessOrEqual(t, bank.requests()[0][1], time.Now().Unix())
+
+	bank = newFakeBank(t)
+	from := time.Now()
+	got = drain(bank.client(t).StatementAll(context.Background(), "acc", from, time.Time{}, 0), true)
+	require.Empty(t, got.errs)
+	require.Len(t, bank.requests(), 1)
+	assert.Greater(t, bank.requests()[0][1], from.Unix())
+}
+
+// With to given, the second after it is asked for on every page.
+func TestStatementAll_givenToAsksForASecondMore(t *testing.T) {
+	bank := newFakeBank(t, spread("op", t0, 5))
+	got := drain(bank.client(t).StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+10, 0), 3), true)
+	checkDrained(t, "given to", bank, t0, t0+10, got)
+	require.Greater(t, len(bank.requests()), 1)
+	for _, req := range bank.requests() {
+		assert.Equal(t, t0+11, req[1])
+	}
+}
+
+// The end of an open window, on a bank whose rows go up to now: a page cut
+// in the last second is continued.
+func TestStatementWalk_openEnd(t *testing.T) {
+	for v := range 4 {
+		for _, pageSize := range []int{1, 2, 3, 500} {
+			bank := newFakeBank(t, spread("a", t0, 5), rowsAt("last", t0+5, 4))
+			bank.excludesFrom = v&1 != 0
+			// A bank that leaves out the upper bound may leave out that second.
+			bank.excludesTo = v&2 != 0
+			c := bank.inProcessClient()
+			w := statementWalk{
+				fetch: func(lo, hi int64, limit int) (StatementItems, error) {
+					return c.Statement(t.Context(), "acc", time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
+				},
+				pageSize: pageSize, lo: t0, hi: t0 + 5, openEnd: true,
+			}
+			got := drain(w.run, true)
+			require.Empty(t, got.errs)
+			want := ids(bank.rows)
+			if bank.excludesTo {
+				want = want[:5]
+			}
+			assert.ElementsMatch(t, want, got.ids, "variant %d, page %d", v, pageSize)
+			for _, req := range bank.requests() {
+				if req[1] > t0+5 {
+					assert.GreaterOrEqual(t, req[0], t0+4, "only for the last second")
+				}
+			}
+		}
+	}
+}
+
+// pagesFrom answers every statement request from rows (JSON objects with
+// their second), oldest first, bounds included, cut to the limit. The rows
+// of one second come in the opposite order from the second request on.
+func pagesFrom(t *testing.T, rows []timedRow) *Client {
+	rows = slices.Clone(rows)
+	calls := 0
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls++; calls == 2 {
+			slices.Reverse(rows)
+			slices.SortStableFunc(rows, func(a, b timedRow) int { return int(a.ts - b.ts) })
+		}
+		var from, to int64
+		var limit int
+		_, err := fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/ext/v1/statement/acc/"), "%d/%d", &from, &to)
+		assert.NoError(t, err)
+		_, err = fmt.Sscanf(r.URL.Query().Get("limit"), "%d", &limit)
+		assert.NoError(t, err)
+		var out []string
+		for _, row := range rows {
+			if row.ts >= from && row.ts <= to && len(out) < limit {
+				out = append(out, fmt.Sprintf(`{"time":%d,%s}`, row.ts, row.fields))
+			}
+		}
+		_, _ = fmt.Fprintf(w, "[%s]", strings.Join(out, ","))
+	})
+
+	return c
+}
+
+type timedRow struct {
+	ts     int64
+	fields string
+}
+
+// The spec has a "reverse" flag and does not say that a reversal has an id
+// of its own, so an id can come twice, also within the second where a page
+// is cut.
+func TestStatementAll_sameIDTwice(t *testing.T) {
+	const paid, reversed = `"id":"X","amount":-100`, `"id":"X","amount":100,"reverse":true`
+	const flagged = `"id":"X","amount":-100,"reverse":true`
+	want := map[string][]string{
+		"later second":    {"W1 false", "X-100 false", "X100 true", "Y1 false"},
+		"at the cut":      {"W1 false", "X-100 false", "X100 true", "Y1 false"},
+		"only the flag":   {"W1 false", "X-100 false", "X-100 true", "Y1 false"},
+		"the same, later": {"W1 false", "X-100 false", "X-100 false", "Y1 false"},
+		"only the amount": {"W1 false", "X-100 false", "X100 false", "Y1 false"},
+	}
+	for name, rows := range map[string][]timedRow{
+		"later second":    {{t0, `"id":"W","amount":1`}, {t0 + 2, paid}, {t0 + 3, reversed}, {t0 + 4, `"id":"Y","amount":1`}},
+		"the same, later": {{t0, `"id":"W","amount":1`}, {t0 + 2, paid}, {t0 + 3, paid}, {t0 + 4, `"id":"Y","amount":1`}},
+		"only the flag":   {{t0, `"id":"W","amount":1`}, {t0 + 2, paid}, {t0 + 2, flagged}, {t0 + 4, `"id":"Y","amount":1`}},
+		"only the amount": {{t0, `"id":"W","amount":1`}, {t0 + 2, paid}, {t0 + 2, `"id":"X","amount":100`}, {t0 + 4, `"id":"Y","amount":1`}},
+		"at the cut":      {{t0, `"id":"W","amount":1`}, {t0 + 2, paid}, {t0 + 2, reversed}, {t0 + 4, `"id":"Y","amount":1`}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for op, err := range pagesFrom(t, rows).StatementAll(context.Background(), "acc",
+				time.Unix(t0, 0), time.Unix(t0+9, 0), 2) {
+				require.NoError(t, err)
+				got = append(got, fmt.Sprintf("%s%d %t", op.ID, op.Amount.Minor, op.Reverse))
+			}
+			assert.Equal(t, want[name], got)
+		})
+	}
+}
+
+// Random statements whose seconds hold rows with the same id, with an empty
+// or blank one, and rows that are the same to the letter. Each row must come
+// as many times as the bank has it, wherever a page is cut. The fake bank
+// shuffles the rows of a second on each request.
+func TestStatementAll_propertyRepeatedIDs(t *testing.T) {
+	rng := rand.New(rand.NewPCG(13, 17))
+	wireIDs := []string{`"id":"X"`, `"id":"Y"`, `"id":""`, `"id":"  "`, `"id":null`, `"currencyCode":"980"`}
+	cut := 0 // cases with a page cut inside a second
+	for n := range 400 {
+		var rows []fakeRow
+		for s := range int64(1 + rng.IntN(6)) {
+			for range rng.IntN(6) {
+				id, amount := rng.IntN(len(wireIDs)), 1-2*rng.IntN(2)
+				rows = append(rows, fakeRow{
+					id: fmt.Sprintf("%d/%d/%d", s, id, amount), ts: t0 + s,
+					fields: fmt.Sprintf(`%s,"amount":%d,"reverse":%t`, wireIDs[id], amount, amount > 0),
+				})
+			}
+		}
+		pageSize := 2 + rng.IntN(6)
+		if pageSize < len(rows) && rows[pageSize-1].ts == rows[pageSize].ts {
+			cut++
+		}
+		bank := newFakeBank(t, rows)
+		bank.rng = rand.New(rand.NewPCG(uint64(n), 5))
+		bank.excludesFrom, bank.excludesTo = n&1 != 0, n&2 != 0
+		got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc",
+			time.Unix(t0, 0), time.Unix(t0+9, 0), pageSize), false)
+		require.Empty(t, got.errs, "case %d", n)
+		want := ids(rows)
+		slices.Sort(want)
+		slices.Sort(got.ids)
+		require.Equal(t, want, append([]string{}, got.ids...), "case %d, page %d", n, pageSize)
+	}
+	assert.Greater(t, cut, 100, "the cases do cut a second")
+}
+
+// A row can disappear between two requests. That must not hide the same id
+// at a later second.
+func TestStatementAll_rowGoneAtTheCut(t *testing.T) {
+	calls := 0
+	c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls == 1 {
+			_, _ = fmt.Fprintf(w, `[{"id":"W","time":%d,"amount":1},{"id":"X","time":%d,"amount":1}]`, t0, t0+2)
+
+			return
+		}
+		_, _ = fmt.Fprintf(w, `[{"id":"X","time":%d,"amount":1}]`, t0+3)
+	})
+	n := 0
+	for _, err := range c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+9, 0), 2) {
+		require.NoError(t, err)
+		n++
+	}
+	assert.Equal(t, 3, n)
+}
+
+// Rows without an id at the second where a page is cut: each is given as
+// many times as the bank has it, also when two are the same to the letter.
+func TestStatementAll_rowsWithoutIDAtTheCut(t *testing.T) {
+	for _, id := range []string{``, `"id":"",`, `"id":"  ",`, `"id":null,`} {
+		rows := []timedRow{{t0, id + `"amount":1`}}
+		for _, name := range []string{"b", "b", "c", "b", "d"} {
+			rows = append(rows, timedRow{t0 + 1, fmt.Sprintf(`%s"amount":1,"ultimateDebit":{"name":%q}`, id, name)})
+		}
+		var names []string
+		for op, err := range pagesFrom(t, rows).StatementAll(context.Background(), "acc",
+			time.Unix(t0, 0), time.Unix(t0+9, 0), 3) {
+			require.NoError(t, err)
+			if op.UltimateDebit != nil {
+				names = append(names, op.UltimateDebit.Name)
+			}
+		}
+		slices.Sort(names)
+		assert.Equal(t, []string{"b", "b", "b", "c", "d"}, names, id)
+	}
+}
+
+// A row that cannot be placed in the period is an error, and none of its
+// page is given: the iterator pages by time.
+func TestStatementAll_rowThatCannotBePlaced(t *testing.T) {
+	good := fmt.Sprintf(`{"id":"g","time":%d,"amount":1}`, t0+5)
+	at := func(ts int64) string { return fmt.Sprintf(`{"id":"MARK","time":%d,"amount":1}`, ts) }
+	for _, tc := range []struct {
+		name, body string
+		want       error
+		text       string
+	}{
+		{"no time, first", `[{"id":"MARK","amount":1},` + good + `]`, monobank.ErrEmptyResponse, "time in row 1"},
+		{"no time, last", `[` + good + `,{"id":"MARK","amount":1}]`, monobank.ErrEmptyResponse, "time in row 2"},
+		{"null time", `[{"id":"MARK","time":null,"amount":1}]`, monobank.ErrEmptyResponse, "time in row 1"},
+		{"before", `[` + at(t0-2) + `,` + good + `]`, ErrStatementOrder, "row 1"},
+		{"after", `[` + good + `,` + at(t0+12) + `]`, ErrStatementOrder, "row 2"},
+		{"epoch", `[` + at(0) + `]`, ErrStatementOrder, "row 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := drain(clientAnswering(t, tc.body).StatementAll(context.Background(), "acc",
+				time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
+			require.Len(t, got.errs, 1)
+			require.ErrorIs(t, got.errs[0], tc.want)
+			assert.Contains(t, got.errs[0].Error(), tc.text)
+			assert.NotContains(t, got.errs[0].Error(), "MARK")
+			assert.Empty(t, got.ids)
+		})
+	}
+}
+
+// Once a page shows that the bank includes from, the exact bound goes out,
+// and a crowded second before it cannot fill the page again.
+func TestStatementAll_learnsThatFromIsIncluded(t *testing.T) {
+	bank := newFakeBank(t, rowsAt("before", t0-1, 3), spread("op", t0, 8))
+	got := drain(bank.client(t).StatementAll(context.Background(), "acc",
+		time.Unix(t0, 0), time.Unix(t0+20, 0), 3), true)
+	require.Empty(t, got.errs)
+	assert.Equal(t, ids(spread("op", t0, 8)), got.ids)
+	reqs := bank.requests()
+	assert.Equal(t, t0-1, reqs[0][0])
+	for _, req := range reqs[1:] {
+		assert.GreaterOrEqual(t, req[0], t0)
+	}
+	assert.Len(t, reqs, 5, "one page of the second before, then 3, 2, 2 and 2 new rows")
+}
+
+// The second before 0 cannot be asked for.
+func TestStatementAll_fromTheEpoch(t *testing.T) {
+	bank := newFakeBank(t, rowsAt("op", 0, 2), rowsAt("next", 1, 2))
+	for _, to := range []int64{0, 5} {
+		got := drain(bank.client(t).StatementAll(context.Background(), "acc", time.Unix(0, 0), time.Unix(to, 0), 0), true)
+		checkDrained(t, "epoch", bank, 0, to, got)
+	}
+}
+
+func TestStatementAll_crowdedSecondAfterTheEpoch(t *testing.T) {
+	bank := newFakeBank(t, rowsAt("burst", 1, StatementMaxLimit))
+	got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc", time.Unix(0, 0), time.Unix(5, 0), 0), false)
+	checkDrained(t, "epoch", bank, 0, 5, got)
+}
+
+// The extra requests are made only when they are needed.
+func TestStatementAll_requestsAroundACrowdedSecond(t *testing.T) {
+	burst := rowsAt("burst", t0+5, StatementMaxLimit)
+	for _, tc := range []struct {
+		name     string
+		rows     []fakeRow
+		from     int64
+		pageSize int
+		limits   []int64
+	}{
+		// After the burst the walk asks from the burst's second, since it does
+		// not know yet that the bound is included. The burst fills that page
+		// too, and the last request leaves it out: 3 in all.
+		// Without a known order there are two more, for rows that a bank
+		// answering newest first would hide.
+		{"order not seen", burst, t0, 0, []int64{500, 500, 500, 500, 500}},
+		{"order seen", slices.Concat(spread("a", t0, 3), burst), t0, 0, []int64{500, 500, 500, 500}},
+		{"order seen, two bursts", slices.Concat(spread("a", t0, 3), burst, rowsAt("next", t0+9, StatementMaxLimit)),
+			t0, 0, []int64{500, 500, 500, 500, 500}},
+		{"starts the window", burst, t0 + 5, 0, []int64{500, 500, 500}},
+		// A burst takes one largest page; the next page is of pageSize again.
+		{"page size comes back", slices.Concat(rowsAt("p", t0, 12), spread("b", t0+1, 3)), t0, 10, []int64{10, 500}},
+		{"page size comes back after a full page", slices.Concat(rowsAt("p", t0, 12), spread("b", t0+1, 488), spread("c", t0+600, 5)),
+			t0, 10, []int64{10, 500, 10}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bank := newFakeBank(t, tc.rows)
+			got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc",
+				time.Unix(tc.from, 0), time.Unix(t0+1000, 0), tc.pageSize), false)
+			checkDrained(t, tc.name, bank, tc.from, t0+1000, got)
+			var limits []int64
+			for _, req := range bank.requests() {
+				limits = append(limits, req[2])
+			}
+			assert.Equal(t, tc.limits, limits)
+		})
+	}
+}
+
+// A page of the largest size within one second does not show the order. A
+// bank that answers newest first would then hide everything older.
+func TestStatementAll_crowdedSecondNewestFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		crowded int64
+	}{{"inside the window", t0 + 5}, {"the second after the window", t0 + 11}} {
+		for v := range 4 {
+			for _, older := range []int64{t0, t0 + 4} {
+				bank := newFakeBank(t, rowsAt("old", older, 2), rowsAt("burst", tc.crowded, StatementMaxLimit))
+				bank.newestFirst, bank.excludesFrom, bank.excludesTo = true, v&1 != 0, v&2 != 0
+				if bank.excludesTo && tc.crowded == t0+11 {
+					continue // the second after the window never comes
+				}
+				got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc",
+					time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
+				assert.True(t, slices.ContainsFunc(got.errs, func(err error) bool {
+					return errors.Is(err, ErrStatementOrder)
+				}), "%s, variant %d, older +%d: %v", tc.name, v, older-t0, got.errs)
+			}
+		}
+	}
+}
+
+// A loop that breaks at any point makes no request after it, and the
+// iterator can be ranged over again from the start.
+func TestStatementAll_breakAnywhere(t *testing.T) {
+	bank := newFakeBank(t, rowsAt("a", t0, 3), spread("b", t0+1, 6))
+	bank.rng = rand.New(rand.NewPCG(5, 6))
+	seq := bank.client(t).StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+20, 0), 4)
+	for stop := 1; stop <= len(bank.rows); stop++ {
+		n, before := 0, 0
+		for _, err := range seq {
+			require.NoError(t, err)
+			if n++; n == stop {
+				before = len(bank.requests())
+
+				break
+			}
+		}
+		assert.Equal(t, stop, n)
+		assert.Len(t, bank.requests(), before)
+	}
+	assert.Len(t, drain(seq, true).ids, len(bank.rows))
+}
