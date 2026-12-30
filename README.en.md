@@ -646,33 +646,38 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 Payments and refunds with an unknown outcome:
 
 1. **One open attempt.** Before a new charge for an order, every earlier
-   invoice whose ID you know must be closed: `failure`, `expired`, `reversed`,
-   or invalidated with `RemoveInvoice` and then not `processing`, `hold` or
-   `success`. One in `created` can still be paid; for `failure` the docs do not
-   say. For an attempt without a known ID see rules 2 and 4.
-2. **A lost response** (no answer, 408, 429, 5xx) means unknown, not failed.
-   Give every attempt a new `Reference`, stored with the order before sending.
-   Look at all its rows in `Statement`, from before the first attempt until
-   now, same `code`; for a QR cash desk read `QRDetails` first, or a payment
-   made between the two reads shows in neither. `success` proves a payment,
-   `hold` and `processing` are followed by invoice ID, `failure` closes the
-   attempt only if its `Reference` was sent once, without `WithUnsafeRetries`.
-   Nothing found, or a failed read, is still unknown.
+   invoice whose ID you know must be closed: `failure`, `expired`, `reversed`
+   with the whole amount returned (add up the `success` entries of
+   `CancelList`), or invalidated with `RemoveInvoice` and then not
+   `processing`, `hold` or `success`. One in `created` can still be paid. The
+   docs do not say this about `failure`, so call `RemoveInvoice` for it too if
+   the buyer has its page, then check the status again.
+2. **A lost response** (no answer, 408, 429, 5xx; with `WithUnsafeRetries`, any
+   error) means unknown, not failed. Give every attempt a new `Reference`,
+   stored with the order before sending. Look at all rows with that `Reference`
+   in `Statement`, from before the first attempt until now, with the `code` the
+   invoice was created with; for a QR cash desk read `QRDetails` first, or a
+   payment made between the two reads shows in neither. `success` proves a
+   payment, `hold` and `processing` are followed by invoice ID, `failure`
+   closes the attempt only if its `Reference` was sent once, without
+   `WithUnsafeRetries`. Nothing found, or a failed read, is still unknown: do
+   not charge again, look later, then rule 4.
 3. **Refunds.** One `ExtRef` per refund, every attempt recorded before sending.
-   `success` with it in `CancelList` of `InvoiceStatus`: done, never send it
-   again; `processing`: wait. Otherwise send again only when every attempt has
-   failed: by its own 4xx other than 408 and 429 (only without
-   `WithUnsafeRetries`) or by a `failure` entry, one entry for one attempt.
+   `success` with it in `CancelList` of `InvoiceStatus`: never send it again;
+   `processing`: wait. Otherwise send again only when every attempt has failed:
+   by its own 4xx other than 408 and 429, or by a `failure` entry, one entry
+   for one attempt. With `WithUnsafeRetries` neither is proof, since one
+   attempt may be several requests: go to rule 4.
 4. **Way out.** A person checks an attempt that stays unknown in the merchant
-   cabinet or with the bank's support. Exception: an invoice without `QrID` can
-   be issued anew, since the buyer never got the lost `PageURL` and the docs
-   name no other way to pay it.
+   cabinet or with the bank's support. Exception: after a lost `CreateInvoice`
+   without `QrID` you can create a new invoice, since the buyer never got the
+   lost `PageURL`. This does not apply to `PaymentDirect`, `WalletPayment` or
+   `SyncPayment`: they charge at once.
 
 The same caution applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
-lost response the outcome is unknown. Do not resend automatically; check the
-subscription first. `SubscriptionStatus` shows whether it is cancelled, but not
-whether the refund was made. Do not refund again until the bank confirms the
-outcome.
+lost response the outcome is unknown. `SubscriptionStatus` shows whether it is
+cancelled, but not whether the refund was made. Do not refund again until the
+bank confirms the outcome.
 
 Before you decide that an order is paid or unpaid:
 

@@ -488,7 +488,8 @@ type CancelRequest struct {
 	// ExtRef identifies one refund in your records. Reuse it on retries;
 	// never derive it from the list length or generate a new value per
 	// attempt. CancelList of [InvoiceStatusResponse] shows it, that of a
-	// statement row does not. When to retry: see [Client.CancelInvoice].
+	// statement row does not. When to retry: see "Unknown outcomes" in
+	// the package documentation.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units, for a partial
 	// refund. Zero is left off the wire, and the bank then refunds the
@@ -513,7 +514,8 @@ type PartialCancelRequest struct {
 	// ExtRef identifies one refund in your records. Reuse it on retries;
 	// never derive it from the list length or generate a new value per
 	// attempt. CancelList of [InvoiceStatusResponse] shows it, that of a
-	// statement row does not. When to retry: see [Client.CancelInvoice].
+	// statement row does not. When to retry: see "Unknown outcomes" in
+	// the package documentation.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units. Required: zero or
 	// a negative value is rejected with [ErrInvalidAmount] before

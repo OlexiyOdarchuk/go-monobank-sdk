@@ -169,10 +169,11 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 //     failure that it failed.
 //   - an [*monobank.APIError] with a 4xx status other than 408 and 429:
 //     the bank refused this attempt; WRONG_CANCEL_AMOUNT also covers a
-//     payment that was already cancelled. The refusal says nothing about
-//     an earlier attempt whose answer was lost, nor about the earlier
-//     requests of the same call: with [monobank.WithUnsafeRetries] a 4xx
-//     can follow a 5xx the bank had already acted on.
+//     payment that was already cancelled. The refusal says nothing
+//     about an earlier attempt whose answer was lost. With
+//     [monobank.WithUnsafeRetries] it proves nothing: one call may be
+//     several requests, and a 4xx can follow a 5xx the bank had already
+//     acted on.
 //   - any other error, a timeout, a 408, a 429 or a 5xx included: the
 //     outcome is unknown. Do not resend automatically; a refund that is
 //     under way may not be listed yet. Check it later with
@@ -222,15 +223,15 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 //     [ErrInvalidAmount] (a negative Amount): nothing was sent.
 //   - nil error: Status success means the bank accepted the request,
 //     not that the funds have been captured.
-//   - an [*monobank.APIError] with a 4xx status: the bank refused. This
-//     holds only when the request was not retried: with
-//     [monobank.WithUnsafeRetries] a 4xx can follow a 5xx the bank had
-//     already acted on.
-//   - any other error, a timeout or a 5xx included: the outcome is
-//     unknown. Do not resend automatically. An invoice still in status
-//     hold right after the error does not prove the request was lost,
-//     since an accepted request is processed later; wait and call
-//     [Client.InvoiceStatus] again before deciding.
+//   - an [*monobank.APIError] with a 4xx status other than 408 and 429:
+//     the bank refused. With [monobank.WithUnsafeRetries] it proves
+//     nothing: one call may be several requests, and a 4xx can follow a
+//     5xx the bank had already acted on.
+//   - any other error, a timeout, a 408, a 429 or a 5xx included: the
+//     outcome is unknown. Do not resend automatically. An invoice still
+//     in status hold right after the error does not prove the request
+//     was lost, since an accepted request is processed later; wait and
+//     call [Client.InvoiceStatus] again before deciding.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
 func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*FinalizeResponse, error) {
@@ -308,7 +309,7 @@ func (c *Client) CancelInvoicePartial(ctx context.Context, in *PartialCancelRequ
 //     InvoiceID) or
 //     [ErrInvalidAmount] (Amount zero or negative): nothing was sent.
 //   - any other result: as for [Client.FinalizeInvoice], including
-//     what to do after a timeout or a 5xx.
+//     what to do after a timeout, a 408, a 429 or a 5xx.
 //
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--finalize
 func (c *Client) FinalizeInvoicePartial(ctx context.Context, in *PartialFinalizeRequest) (*FinalizeResponse, error) {
@@ -461,18 +462,18 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 // note that this method does not work with a test token, and a client
 // in [ModeTest] refuses the call; see [ErrTestMode].
 //
-// With an email the request is sent once, without the client's
-// automatic retries: it is a GET, but it makes the bank send a letter,
-// and a retry after a 5xx the bank had already acted on would send the
-// customer a second one. An [*monobank.APIError] with a 4xx status
-// means no letter was sent. After any other error, a timeout or a 5xx
-// included, the letter may have been sent; call again without email to
-// get the PDF, and repeat the email only if a second letter is
-// acceptable. The letter request is sent once only through the SDK's
-// client and transport; a RoundTripper of yours that replaces the body
-// or sets GetBody, or a retry layer of your own (a retrying round
-// tripper, [monobank.WithHTTPDoer]), can send it again. Without an
-// email the call is retried as usual.
+// With an email the request is sent once, without the client's automatic
+// retries: it is a GET, but it makes the bank send a letter, and a retry
+// after a 5xx the bank had already acted on would send the customer a
+// second one. An [*monobank.APIError] with a 4xx status other than 408 and
+// 429 means no letter was sent. After any other error, a timeout, a 408, a
+// 429 or a 5xx included, the letter may have been sent; call again without
+// email to get the PDF, and repeat the email only if a second letter is
+// acceptable. The letter request is sent once only through the SDK's client
+// and transport; a RoundTripper of yours that replaces the body or sets
+// GetBody, or a retry layer of your own (a retrying round tripper,
+// [monobank.WithHTTPDoer]), can send it again. Without an email the call is
+// retried as usual.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--receipt
 //
 // An empty or blank invoiceID returns [ErrEmptyID] before the request.
