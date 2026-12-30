@@ -119,9 +119,10 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 	return nil
 }
 
-// bodyTimeout is a route's BodyTimeout. Laravel already limits how long a
-// request body may take (SERVER_BODY_TIMEOUT), so the SDK's default is not
-// put on top of it; a value the application sets is.
+// bodyTimeout is a route's BodyTimeout. Laravel limits how long a request
+// body may take (SERVER_BODY_TIMEOUT) and reads a JSON one before the
+// handler runs, so the SDK's default is not used; a value the application
+// sets is passed on.
 func bodyTimeout(set time.Duration) time.Duration {
 	if set == 0 {
 		return -1
