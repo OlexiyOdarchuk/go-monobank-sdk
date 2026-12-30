@@ -709,12 +709,13 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   range statements (60 s by default, `0` turns it off).
 - `acquiring.WithCMS(name, version)` — `X-Cms` / `X-Cms-Version` headers
   for CMS plugins.
-- The read-only `business.SearchSalaryRegistryRecipients` is an exception.
 - `WithUnsafeRetries(bool)` — by default POST/PATCH retries are gated on
   the `Idempotency-Key` header (a load-balancer 502 may arrive after the
   upstream already processed the request, so a blind retry would create
   a duplicate). Enable when you know your endpoint is idempotent or
-  duplicates are acceptable.
+  duplicates are acceptable. The read-only
+  `business.SearchSalaryRegistryRecipients` is the exception: it is retried
+  without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
   parsed `ErrorDescription` and `ErrorCode` (sent by corp-api as `errorCode`,
   by acquiring and a relay as `errCode`), and the raw body. Implements

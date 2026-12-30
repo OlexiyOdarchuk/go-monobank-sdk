@@ -458,14 +458,16 @@ func (c Client) StatementPacing() time.Duration {
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
 // in total (honoring Retry-After; [WithRetry] changes the numbers or
 // turns retries off): GET, HEAD, PUT, DELETE and OPTIONS requests,
-// the read-only salary registry recipient search, and other POST and PATCH as [WithUnsafeRetries] describes. An SDK method
-// whose endpoint is not safe to repeat sends its request once and says
-// so in its godoc. Context cancellation exits immediately.
+// the read-only salary registry recipient search, and other POST and
+// PATCH as [WithUnsafeRetries] describes. An SDK method whose endpoint
+// is not safe to repeat sends its request once and says so in its
+// godoc. Context cancellation exits immediately.
 //
 // Below this loop net/http's transport may repeat a request by itself.
-// Do stops that for a write via POST or PATCH that, once the request hooks have
-// run, has neither an Idempotency-Key nor an X-Idempotency-Key header
-// and is sent without [WithUnsafeRetries]. With a body, such a request
+// Do stops that for a write via POST or PATCH that, once the request
+// hooks have run, has neither an Idempotency-Key nor an
+// X-Idempotency-Key header and is sent without [WithUnsafeRetries]. With
+// a body, such a request
 // reaches the transport with a nil GetBody; without one, its context
 // carries an [net/http/httptrace.ClientTrace], and a stopped repeat is
 // an error that is not [context.Canceled]. The two layers do not decide
