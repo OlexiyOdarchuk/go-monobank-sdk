@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +81,14 @@ func explicitCalls(t *testing.T) map[string]func(context.Context, any) error {
 		"business.UploadPayslips": on(func(ctx context.Context, c *business.Client) error {
 			return fails(c.UploadPayslips(ctx, &business.BatchPayslipRequest{Period: "2026-01", Employees: business.BatchEmployees{{
 				Identification: "3262002039", Attributes: business.BatchAttributes{{AttributeName: "a", Value: "1", SortOrder: 1}},
+			}}}))
+		}),
+		"corporate.AuthWithOptions": on(func(ctx context.Context, c *corporate.Client) error {
+			return fails(c.AuthWithOptions(ctx, "", corporate.AuthOptions{}))
+		}),
+		"corporate.SignatureCreate": on(func(ctx context.Context, c *corporate.Client) error {
+			return fails(c.SignatureCreate(ctx, &corporate.SignatureCreateRequest{Documents: []corporate.Document{{
+				Name: "a.pdf", Type: "pdf", Hash: strings.Repeat("ab", 32), HashType: corporate.HashDstu256,
 			}}}))
 		}),
 		"corporate.Register": on(func(ctx context.Context, c *corporate.Client) error {

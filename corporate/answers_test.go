@@ -35,7 +35,7 @@ func TestIncompleteAnswers(t *testing.T) {
 		field string
 	}{
 		{"registration status", registrationStatus, `{}`, "status"},
-		{"registration status", registrationStatus, `null`, "status"},
+		{"registration status", registrationStatus, `null`, "null"},
 		{"registration status", registrationStatus, `{"status":" ","keyId":"k"}`, "status"},
 		{"registration status", registrationStatus, `{"status":"Approved"}`, "keyId"},
 		{"registration cancel", registrationCancel, `{}`, "status"},
@@ -44,7 +44,7 @@ func TestIncompleteAnswers(t *testing.T) {
 		{"signature status", status, `{}`, "requestId"},
 		{"signature status", status, `{"requestId":"sig-1","documents":[{"status":"signed"},{"name":"b"}]}`, "documents[1].status"},
 		{"client info", info, `{}`, "permissions"},
-		{"client info", info, `null`, "permissions"},
+		{"client info", info, `null`, "null"},
 	} {
 		t.Run(tc.name+" "+tc.body, func(t *testing.T) {
 			err := tc.call(answering(t, tc.body))
