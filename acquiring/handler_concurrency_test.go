@@ -167,7 +167,7 @@ func TestWebhookHandler_refreshIsBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, h.Warm(context.Background()))
 	useFakeClock(h)
-	h.keys.Timeout = 20 * time.Millisecond
+	h.keys.Wait = 20 * time.Millisecond
 
 	body := testBody(t, other)
 	assert.Equal(t, http.StatusServiceUnavailable, recv(t, serveAsync(h, other.Request(t, http.MethodPost, "/webhook", body))))

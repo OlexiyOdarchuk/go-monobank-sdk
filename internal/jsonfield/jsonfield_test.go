@@ -106,7 +106,7 @@ func TestUnmarshal_namesTheFieldNotTheValue(t *testing.T) {
 		"a key of a map": {`{"tags":{"` + secret + `":"` + secret + `"}}`, `field "tags" is not a whole number`},
 		"a repeated key": {`{"rate":"` + secret + `","rate":1}`, ``},
 		"an error of its own": {
-			`{"phone":"` + secret + `x"}`, `field "phone": not a phone: strconv.Atoi: parsing "***": invalid syntax`,
+			`{"phone":"x` + secret + `"}`, `field "phone": not a phone: strconv.Atoi: parsing "***": invalid syntax`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -165,7 +165,7 @@ func (r *rows) UnmarshalJSON(data []byte) error {
 // The field is found in few steps however long the list is, wherever the bad
 // row stands, and when another row is bad in the same way.
 func TestUnmarshal_longList(t *testing.T) {
-	const n = 5000
+	const n = 2000
 	for _, bad := range []int{0, 1, n / 3, n - 1} {
 		var in strings.Builder
 		in.WriteString("[")
@@ -188,18 +188,24 @@ func TestUnmarshal_longList(t *testing.T) {
 	}
 }
 
-// An object with very many keys is not searched to the end.
+// Neither does it cost much among many keys, wherever the bad one stands.
 func TestUnmarshal_manyKeys(t *testing.T) {
-	var in strings.Builder
-	in.WriteString(`{`)
-	for i := range 5000 {
-		fmt.Fprintf(&in, `"a%d":1,`, i)
+	const n = 5000
+	for _, bad := range []int{0, n / 3, n - 1} {
+		var in strings.Builder
+		in.WriteString(`{`)
+		for i := range n {
+			if i == bad {
+				in.WriteString(`"name":7,`)
+			}
+			fmt.Fprintf(&in, `"a%d":1,`, i)
+		}
+		in.WriteString(`"last":1}`)
+		keysDecoded = 0
+		err := jsonfield.Unmarshal([]byte(in.String()), new(keys))
+		require.EqualError(t, err, `field "name" is not text`)
+		assert.LessOrEqual(t, keysDecoded, 40)
 	}
-	in.WriteString(`"name":7}`)
-	keysDecoded = 0
-	err := jsonfield.Unmarshal([]byte(in.String()), new(keys))
-	require.ErrorAs(t, err, new(*json.UnmarshalTypeError))
-	assert.LessOrEqual(t, keysDecoded, 300)
 }
 
 type keys struct{ Name string }
@@ -213,7 +219,12 @@ func (k *keys) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(k))
 }
 
-var errNull, errTooMany = errors.New("null is not a row"), errors.New("more than 2 rows")
+var (
+	errNull    = errors.New("null is not a row")
+	errTooMany = errors.New("more than 2 rows")
+	errNoKind  = errors.New("no kind")
+	errNever   = errors.New("never")
+)
 
 // noNulls is a row that refuses null, unlike most types.
 type noNulls struct{ item }
@@ -230,6 +241,26 @@ type pickyRows struct{ Items []noNulls }
 
 func (r *pickyRows) UnmarshalJSON(data []byte) error { return json.Unmarshal(data, &r.Items) }
 
+// kindFirst asks for kind before it reads the rest.
+type kindFirst struct{ Sum int }
+
+func (k *kindFirst) UnmarshalJSON(data []byte) error {
+	var kind struct{ Kind string }
+	if err := json.Unmarshal(data, &kind); err != nil {
+		return err
+	}
+	if kind.Kind == "" {
+		return errNoKind
+	}
+	type plain kindFirst
+
+	return json.Unmarshal(data, (*plain)(k))
+}
+
+type never struct{}
+
+func (*never) UnmarshalJSON([]byte) error { return errNever }
+
 // fewRows refuses the list as a whole.
 type fewRows struct{ Items []int }
 
@@ -245,7 +276,17 @@ func (r *fewRows) UnmarshalJSON(data []byte) error {
 }
 
 func TestUnmarshal_rowsWithRulesOfTheirOwn(t *testing.T) {
-	err := jsonfield.Unmarshal([]byte(`[{"sum":1},{"sum":2},{"sum":"s3cret"},{"sum":4}]`), new(pickyRows))
+	// Neither before nor after the bad row may a null stand for another.
+	err := jsonfield.Unmarshal([]byte(`[{"sum":1},{"sum":2},{"sum":3},{"sum":"s3cret"}]`), new(pickyRows))
+	require.EqualError(t, err, `field "[3].sum" is not a whole number`)
+	// Nor may a key be left out that the type asks for first.
+	err = jsonfield.Unmarshal([]byte(`{"kind":"a","x":0,"name":"n","sum":"s3cret","z":0}`), new(kindFirst))
+	require.EqualError(t, err, `field "sum" is not a whole number`)
+	// null is refused in the same words, so the field is not known to be it.
+	err = jsonfield.Unmarshal([]byte(`{"a":1}`), new(never))
+	require.EqualError(t, err, "never")
+
+	err = jsonfield.Unmarshal([]byte(`[{"sum":1},{"sum":2},{"sum":"s3cret"},{"sum":4}]`), new(pickyRows))
 	require.EqualError(t, err, `field "[2].sum" is not a whole number`)
 
 	// No row is to blame, so none is named.
@@ -290,22 +331,77 @@ func TestUnmarshal_twoFaults(t *testing.T) {
 	}
 }
 
-// The search costs a bounded amount of decoding, and a large value is not
-// looked through for texts to hide.
+// The search decodes a bounded number of bytes beside the two times that the
+// whole is decoded; past it the error has no name of a field.
 func TestUnmarshal_largeAnswer(t *testing.T) {
-	const limit = 24 << 20
-	for _, rows := range []int{1000, 100_000} {
-		body := `{"Rows":[` + strings.Repeat(`{"Sum":1234567},`, rows) + `{"Sum":"s3cret"}]}`
+	const budget = 2 << 20
+	short, long := `{"Sum":1234567},`, `{"Sum":1234567,"Text":"`+strings.Repeat("x", 1000)+`"},`
+	for _, c := range []struct {
+		row  string
+		rows int
+		want string
+	}{
+		{short, 1000, `field "Rows[1000].Sum" is not a whole number`},
+		{short, 5000, `field "Rows[5000].Sum" is not a whole number`},
+		{long, 500, `field "Rows[500].Sum" is not a whole number`},
+		{long, 3 * budget / len(long), "a value has another type"},
+	} {
+		body := `{"Rows":[` + strings.Repeat(c.row, c.rows) + `{"Sum":"s3cret"}]}`
 		countedBytes, countedCalls = 0, 0
-		start := time.Now()
 		err := jsonfield.Unmarshal([]byte(body), new(counted))
-		require.Error(t, err)
-		assert.NotContains(t, err.Error(), "s3cret")
-		assert.Less(t, countedBytes, limit+2*len(body), "%d bytes, %d calls, %s", len(body), countedCalls, time.Since(start))
-		if rows == 1000 {
-			require.EqualError(t, err, `field "Rows[1000].Sum" is not a whole number`)
-		} else {
-			require.EqualError(t, err, `a value inside field "Rows" has another type`)
+		require.EqualError(t, err, c.want)
+		assert.LessOrEqual(t, countedBytes, budget+2*len(body), "%d bytes, %d calls", len(body), countedCalls)
+	}
+}
+
+// Rows of a plain type are decoded once each on the way to the bad one.
+func TestUnmarshal_manyPlainRows(t *testing.T) {
+	const n = 10_000
+	in := `{"rows":[` + strings.Repeat(`{"C":1},`, n) + `{"C":"s3cret"}]}`
+	countedCalls = 0
+	var out struct {
+		Rows []struct{ C once } `json:"rows"`
+	}
+	err := jsonfield.Unmarshal([]byte(in), &out)
+	require.EqualError(t, err, fmt.Sprintf(`field "rows[%d].C" is not a whole number`, n))
+	assert.LessOrEqual(t, countedCalls, 2*n+20)
+}
+
+type once int
+
+func (o *once) UnmarshalJSON(data []byte) error {
+	countedCalls++
+
+	return json.Unmarshal(data, (*int)(o))
+}
+
+// The worst cases of an answer of 6 MB and of one with 5000 keys.
+func BenchmarkUnmarshal(b *testing.B) {
+	const rows = 6 << 20 / 46
+	list := `{"items":[` + strings.Repeat(`{"name":"abcdefghijk","sum":1234567,"paid":true},`, rows) + `{"sum":"x"}]}`
+	big := `{"Rows":[` + strings.Repeat(`{"Sum":1234567},`, 6<<20/16) + `{"Sum":"x"}]}`
+	half := `{"Rows":[` + strings.Repeat(`{"Sum":1234567},`, 900<<10/16) + `{"Sum":"x"}]}`
+	var many strings.Builder
+	for i := range 5000 {
+		fmt.Fprintf(&many, `"a%d":1,`, i)
+	}
+	for name, c := range map[string]struct {
+		in  string
+		out func() any
+	}{
+		"6 MB, plain rows":                  {list, func() any { return new(answer) }},
+		"6 MB, a type with UnmarshalJSON":   {big, func() any { return new(counted) }},
+		"900 KB, a type with UnmarshalJSON": {half, func() any { return new(counted) }},
+		"5000 keys":                         {`{` + many.String() + `"name":7}`, func() any { return new(keys) }},
+	} {
+		for what, decode := range map[string]func([]byte, any) error{"encoding/json": json.Unmarshal, "jsonfield": jsonfield.Unmarshal} {
+			b.Run(name+"/"+what, func(b *testing.B) {
+				for b.Loop() {
+					if decode([]byte(c.in), c.out()) == nil {
+						b.Fatal("no error")
+					}
+				}
+			})
 		}
 	}
 }

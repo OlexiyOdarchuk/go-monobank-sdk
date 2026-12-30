@@ -8,11 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -212,6 +210,10 @@ func unreadable(data json.RawMessage, t reflect.Type) (path string, value json.R
 			break
 		}
 		for i, item := range items {
+			// Most rows are fine, and one decoding is cheaper than a look inside.
+			if json.Unmarshal(item, reflect.New(t.Elem()).Interface()) == nil {
+				continue
+			}
 			if path, value, err = unreadable(item, t.Elem()); err != nil {
 				return joinPath("["+strconv.Itoa(i)+"]", path), value, err
 			}
@@ -260,9 +262,9 @@ func unreadable(data json.RawMessage, t reflect.Type) (path string, value json.R
 	if namesField(err) {
 		return "", data, err
 	}
-	p := prober{refused: err, left: maxProbes, bytes: maxProbed}
-	path, data = p.probe(data, decode)
-	if p.left <= 0 || p.bytes <= 0 {
+	p := prober{refused: err, bytes: maxProbed}
+	path, data = p.probe(data, frame{}, decode)
+	if p.spent() {
 		return path, data, &somewhereIn{p.refused}
 	}
 
@@ -275,140 +277,158 @@ type somewhereIn struct{ error }
 
 func (e *somewhereIn) Unwrap() error { return e.error }
 
-// maxProbes and maxProbed are how many times [prober] decodes a value at most,
-// and how many bytes in all: each time may cost as much as the whole answer.
-const (
-	maxProbes = 200
-	maxProbed = 16 << 20
-)
+// maxProbed is how many bytes [prober] reads and decodes in all: the name of a
+// field is not worth more than some tens of milliseconds.
+const maxProbed = 2 << 20
 
 // prober finds the part of a value that decoding refuses with the error
 // refused, by its text. It is for a type that decodes itself, whose fields
 // cannot be read from the type: what encoding/json says of the field in it
-// depends on the Go version. When left or bytes runs out, it stops at what it
-// has found.
+// depends on the Go version. When bytes runs out, it stops at what it has found.
 type prober struct {
-	refused     error
-	left, bytes int
+	refused error
+	bytes   int // left to spend
 }
 
-// try decodes whole and returns the error; ok is false when there is nothing
-// left to spend.
-func (p *prober) try(decode func(json.RawMessage) error, whole any) (err error, ok bool) { //nolint:revive // the error is the result
-	if p.left <= 0 || p.bytes <= 0 {
-		return nil, false
-	}
-	data, err := json.Marshal(whole)
-	if err != nil {
-		return nil, false
-	}
-	p.left--
-	if p.bytes -= len(data); p.bytes < 0 {
-		return nil, false
-	}
+// frame is the JSON around a part.
+type frame struct{ before, after []byte }
 
-	return decode(data), true
+// refuses reports whether decode gives the error looked for when part stands
+// in f.
+func (p *prober) refuses(decode func(json.RawMessage) error, f frame, part []byte) bool {
+	size := len(f.before) + len(part) + len(f.after)
+	if !p.spend(size) {
+		return false
+	}
+	err := decode(slices.Concat(f.before, part, f.after))
+
+	return err != nil && err.Error() == p.refused.Error()
 }
 
-// refuses reports whether decode gives the error looked for.
-func (p *prober) refuses(decode func(json.RawMessage) error, whole any) bool {
-	err, ok := p.try(decode, whole)
+// spend takes n from the bytes left; false says that there is no more to spend.
+func (p *prober) spend(n int) bool {
+	p.bytes -= n
 
-	return ok && err != nil && err.Error() == p.refused.Error()
+	return !p.spent()
 }
 
-// probe returns the path of the guilty part of data and its JSON, or no path
-// and data when no part can be told.
-func (p *prober) probe(data json.RawMessage, decode func(json.RawMessage) error) (path string, value json.RawMessage) {
-	var name string
-	var with func(json.RawMessage) any
-	var part json.RawMessage
-	var fields map[string]json.RawMessage
-	var items []json.RawMessage
-	switch {
-	case json.Unmarshal(data, &fields) == nil:
-		name, with = p.field(fields, decode)
-		part = fields[name]
-	case json.Unmarshal(data, &items) == nil:
-		var i int
-		i, with = p.item(items, decode)
-		if with != nil {
-			name, part = "["+strconv.Itoa(i)+"]", items[i]
-		}
-	}
-	if with == nil {
+func (p *prober) spent() bool { return p.bytes <= 0 }
+
+// probe returns the path of the guilty part of data, which stands in f, and
+// its JSON, or no path and data when no part can be told.
+func (p *prober) probe(data json.RawMessage, f frame, decode func(json.RawMessage) error) (path string, value json.RawMessage) {
+	if !p.spend(len(data)) {
 		return "", data
 	}
-	path, value = p.probe(part, func(part json.RawMessage) error {
-		whole, err := json.Marshal(with(part))
-		if err != nil {
-			return err
+	whole := split(data)
+	for _, keep := range []bool{false, true} {
+		if i, inner := p.guilty(whole, f, keep, decode); i >= 0 {
+			path, value = p.probe(whole.parts[i].value, inner, decode)
+
+			return joinPath(whole.parts[i].name, path), value
 		}
+	}
 
-		return decode(whole)
-	})
-
-	return joinPath(name, path), value
+	return "", data
 }
 
-// field finds the key without which the error is another one or none, and
-// returns how to put another value there. The function is nil if there is no
-// such key.
-func (p *prober) field(fields map[string]json.RawMessage, decode func(json.RawMessage) error) (string, func(json.RawMessage) any) {
-	// The probes have the keys in the order of json.Marshal. With two faults
-	// the first one then may be another than in the answer.
-	err, ok := p.try(decode, fields)
-	if !ok || err == nil {
-		return "", nil
+// guilty finds by halves the first part that makes decode give the error, and
+// returns its place and the frame of its value; the place is -1 if there is no
+// such part.
+//
+// Only the parts that are looked at have their values, so all the probes
+// together cost about as much as two of the whole. With keep those before them
+// stay, for a type that does not bear it. The part found has to be the one:
+// with null in its place the error is gone.
+func (p *prober) guilty(whole container, f frame, keep bool, decode func(json.RawMessage) error) (int, frame) {
+	lo, hi := 0, len(whole.parts)
+	if hi == 0 {
+		return -1, frame{}
 	}
-	p.refused = err
-	for _, key := range slices.Sorted(maps.Keys(fields)) {
-		without := maps.Clone(fields)
-		delete(without, key)
-		err, ok := p.try(decode, without)
-		if !ok {
-			break
-		}
-		if err != nil && err.Error() == p.refused.Error() {
-			continue
-		}
-
-		return key, func(part json.RawMessage) any {
-			whole := maps.Clone(fields)
-			whole[key] = part
-
-			return whole
+	for hi-lo > 1 {
+		mid := (lo + hi) / 2
+		if p.refuses(decode, whole.around(f, lo, keep), whole.join(lo, mid)) {
+			hi = mid
+		} else {
+			lo = mid
 		}
 	}
+	inner := whole.around(f, lo, keep)
+	inner.before = append(inner.before, whole.parts[lo].key...)
+	if !p.refuses(decode, inner, whole.parts[lo].value) || p.refuses(decode, inner, []byte("null")) || p.spent() {
+		return -1, frame{}
+	}
 
-	return "", nil
+	return lo, inner
 }
 
-// item finds the first guilty item by halves: the error comes from it as soon
-// as it is among the items that are left as they are, with null for the rest.
-// null and not a shorter list, because Go 1.27 has the index in the text.
-func (p *prober) item(items []json.RawMessage, decode func(json.RawMessage) error) (int, func(json.RawMessage) any) {
-	nulls := make([]json.RawMessage, len(items))
-	for i := range nulls {
-		nulls[i] = json.RawMessage("null")
+// container is a JSON object or list in parts; it has none for other JSON.
+type container struct {
+	open, end string
+	parts     []part
+}
+
+// part is an item of a list, or a member of an object with its key and colon.
+type part struct {
+	name  string
+	key   []byte
+	value json.RawMessage
+}
+
+func split(data json.RawMessage) container {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	var whole container
+	switch first, _ := dec.Token(); first {
+	case json.Delim('{'):
+		whole.open, whole.end = "{", "}"
+	case json.Delim('['):
+		whole.open, whole.end = "[", "]"
+	default:
+		return whole
 	}
-	i := sort.Search(len(items), func(i int) bool {
-		return p.refuses(decode, slices.Concat(items[:i+1], nulls[i+1:]))
-	})
-	if i == len(items) {
-		return 0, nil
-	}
-	// The items before it are left out from here on, unless null is no better.
-	for _, before := range [][]json.RawMessage{nulls[:i], items[:i]} {
-		with := func(part json.RawMessage) any {
-			return slices.Concat(before, []json.RawMessage{part}, nulls[i+1:])
+	for dec.More() {
+		next := part{name: "[" + strconv.Itoa(len(whole.parts)) + "]"}
+		if whole.open == "{" {
+			key, _ := dec.Token()
+			next.name, _ = key.(string)
+			quoted, _ := json.Marshal(next.name)
+			next.key = append(quoted, ':')
 		}
-		if p.refuses(decode, with(items[i])) && !p.refuses(decode, with(nulls[i])) {
-			return i, with
+		if dec.Decode(&next.value) != nil {
+			return container{} // cannot be: data was decoded before
 		}
+		whole.parts = append(whole.parts, next)
 	}
 
-	return 0, nil
+	return whole
+}
+
+func (c container) join(lo, hi int) []byte {
+	var b []byte
+	for i, part := range c.parts[lo:hi] {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = append(append(b, part.key...), part.value...)
+	}
+
+	return b
+}
+
+// around returns the frame, itself in f, of parts that begin with lo. Those
+// after them are left out, and those before are blank: a member is left out
+// too, and an item is null, because Go 1.27 has the index in the text. With
+// keep those before lo stay.
+func (c container) around(f frame, lo int, keep bool) frame {
+	before := append(slices.Clone(f.before), c.open...)
+	switch {
+	case keep && lo > 0:
+		before = append(append(before, c.join(0, lo)...), ',')
+	case c.open == "[":
+		before = append(before, strings.Repeat("null,", lo)...)
+	}
+
+	return frame{before, slices.Concat([]byte(c.end), f.after)}
 }
 
 func joinPath(first, rest string) string {
