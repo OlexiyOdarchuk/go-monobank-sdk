@@ -244,7 +244,8 @@ func (r SignatureStatusResponse) every(ok func(DocumentStatus) bool) bool {
 // a Hash that is not hex digits (64 of them for [HashDstu256] and
 // [HashGost]), or when CallbackURL, if set, is not
 // an https URL (http on localhost or a loopback IP) without userinfo, a
-// fragment, whitespace or characters outside ASCII. The spec does not require
+// fragment, whitespace or characters outside ASCII, or may be read as another
+// address (see [Client.SetWebHook]). The spec does not require
 // https; [Client.AllowInsecureCallback] lets http through, for tests and
 // debugging. RedirectURL and Link are
 // sent as given. A nil request is [ErrNilRequest].
