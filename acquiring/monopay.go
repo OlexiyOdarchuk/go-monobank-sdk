@@ -87,6 +87,9 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 }
 
 // MonoPayKeyList returns every imported merchant key.
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) MonoPayKeyList(ctx context.Context) ([]MonoPayKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/monopay/pubkey-list", http.NoBody)

@@ -485,7 +485,10 @@ func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 // CancelRequest is the body of POST /api/merchant/invoice/cancel.
 type CancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	ExtRef    string `json:"extRef,omitempty"`
+	// ExtRef identifies one refund in your records. Reuse it on retries
+	// and check CancelList for it first. Never derive it from the list
+	// length or generate a new value per attempt.
+	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units, for a partial
 	// refund. Zero is left off the wire, and the bank then refunds the
 	// whole payment; a negative value is rejected with
@@ -506,8 +509,9 @@ type CancelResponse struct {
 // to POST /api/merchant/invoice/cancel.
 type PartialCancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	// ExtRef is optional on the wire; set a unique one on every refund
-	// to find it in the CancelList of [Client.InvoiceStatus].
+	// ExtRef identifies one refund in your records. Reuse it on retries
+	// and check CancelList for it first. Never derive it from the list
+	// length or generate a new value per attempt.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units. Required: zero or
 	// a negative value is rejected with [ErrInvalidAmount] before
