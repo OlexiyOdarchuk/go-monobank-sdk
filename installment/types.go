@@ -102,7 +102,10 @@ type CreateOrderInvoice struct {
 // Program is one available installment program: a list of the
 // number-of-parts options (3 to 25 inclusive).
 type Program struct {
-	Type                string `json:"type,omitempty"` // deprecated
+	// The spec marks Type as deprecated and unused. When Type is empty,
+	// [Client.CreateOrder] sends "payment_installments", by default
+	// for compatibility.
+	Type                string `json:"type,omitempty"`
 	AvailablePartsCount []int  `json:"available_parts_count"`
 }
 
@@ -317,7 +320,7 @@ type OrderDataRequest struct {
 }
 
 // OrderDataRequestInvoice carries the invoice details added to the
-// guarantee-letter request.
+// guarantee-letter request. Date, if present, must be YYYY-MM-DD.
 type OrderDataRequestInvoice struct {
 	Number string `json:"number,omitempty"`
 	Date   string `json:"date,omitempty"`

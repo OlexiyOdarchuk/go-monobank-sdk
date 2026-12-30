@@ -14,10 +14,18 @@
 //	        {URL: "http://tickets:8080/hook", AllowInsecure: true},
 //	    },
 //	})
+//	if err != nil {
+//	    return err
+//	}
 //	h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
+//	if err != nil {
+//	    return err
+//	}
 //	mux.Handle("/mono/<secret>", h)
 //	// When the program stops, before http.Server.Shutdown:
-//	err = r.Shutdown(ctxWithDeadline)
+//	if err := r.Shutdown(ctxWithDeadline); err != nil {
+//	    log.Print(err)
+//	}
 //
 // # What a target gets
 //
@@ -179,10 +187,19 @@
 //	    AdminSecret: relay.NewSecret(os.Getenv("RELAY_ADMIN")),
 //	    StateFile:   "/var/lib/relay/state.json",
 //	}})
+//	if err != nil {
+//	    return err
+//	}
 //	k, err := r.IssueKey(ctx, relay.KeyRequest{Name: "bot", Scope: relay.Filter{Accounts: []string{jar}}})
+//	if err != nil {
+//	    return err
+//	}
 //	// give k.Key.Reveal() to the program; the relay cannot show it again:
 //	// personal.New(key, monobank.WithBaseURL("https://api.relay.example"))
-//	go (&http.Server{Addr: ":8443", Handler: r.APIHandler()}).ListenAndServe()
+//	go func() {
+//	    err := (&http.Server{Addr: ":8443", Handler: r.APIHandler()}).ListenAndServe()
+//	    log.Print(err)
+//	}()
 //
 // X-Token holds one of three credentials, recognized in this order:
 //

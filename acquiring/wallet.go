@@ -20,6 +20,9 @@ import (
 // tokenized, the bank keeps the walletId of the first token and
 // ignores yours (see [SaveCardData.WalletID]).
 // https://monobank.ua/api-docs/acquiring/extras/tokens/get--api--merchant--wallet
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, error) {
 	q := url.Values{}
 	if walletID != "" {
@@ -82,6 +85,9 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
 // payment module for a CMS.
 // https://monobank.ua/api-docs/acquiring/extras/tokens/post--api--merchant--wallet--payment
+//
+// After a lost response, reconcile before sending again. A missing
+// statement entry alone cannot rule out a successful operation.
 func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*WalletPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -92,7 +98,7 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 	if err := c.guardSplitLines("WalletPayment", in.MerchantPaymInfo); err != nil {
 		return nil, err
 	}
-	if err := requirePositiveAmount("a payment", in.Amount); err != nil {
+	if err := requirePositiveAmount("WalletPaymentRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
 	if err := checkOrderData(in.MerchantPaymInfo); err != nil {

@@ -78,7 +78,7 @@ spec — out of scope.
 | API | Spec | Subpackage | Endpoints |
 |---|---|---|---|
 | Open API — personal (X-Token) | [api.monobank.ua/docs](https://api.monobank.ua/docs/) | `personal` | 6 + 2 in `bank` |
-| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 16 |
+| Open API — corporate (ECDSA) + monoКЕП | [api-docs/providers](https://monobank.ua/api-docs/providers) | `corporate` | 17 |
 | corp-api for legal entities | [corp-api.monobank.ua](https://corp-api.monobank.ua/) | `business` | 27 of 27 |
 | Acquiring (`/api/merchant/*`) | [api-docs/acquiring](https://monobank.ua/api-docs/acquiring) | `acquiring` | 33 |
 | Installment (HMAC-SHA256) | [api-docs/chast](https://monobank.ua/api-docs/chast) | `installment` | 16 |
@@ -191,6 +191,11 @@ if err != nil {
 }
 fmt.Println(status.Status)
 ```
+
+To choose the UAH account to debit, set `PaymentCreateRequest.Account` to its
+`AccountID` from `ClientInfo`. Otherwise the bank chooses the card. A sole proprietor
+paying from a `fop` account must use `PaymentReceiverCard` with their own card
+and provide a purpose of at least 6 characters.
 
 If you omit `CallbackURL`, the bank sends the final payment status to
 the token webhook if one is set. When using `webhook.Handler` for `StatementItem`
@@ -388,6 +393,17 @@ func main() {
 }
 ```
 
+`cli.Grants(ctx, 0, "")` returns the first page of active company grants.
+While `page.NextCursor != nil`, fetch the next page with
+`cli.Grants(ctx, 0, *page.NextCursor)`. The bank allows 10 requests per minute per key.
+Save the full `RequestID` during authorization. The mask in the list cannot be
+used with `RevokeGrant`.
+
+For a grant with `auth.PermMonoID`, call `cli.MonoID(ctx, requestID)`.
+The bank approves this permission separately. For a grant without it the method
+returns `corporate.ErrNoMonoIDData`. `MonoIDInfo` masks its fields in
+`fmt` and `slog`. Keep the JSON out of logs because it contains personal data.
+
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 
@@ -397,11 +413,13 @@ in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
 import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 
 cli := business.New(os.Getenv("MONO_BUSINESS_TOKEN"))
-accs, _ := cli.Accounts(ctx)
+accs, err := cli.Accounts(ctx)
+if err != nil { return err }
 
 key, err := business.NewIdempotencyKey() // UUID v4
 if err != nil { return err }
-out, _ := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
+out, err := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
+if err != nil { return err }
 ```
 
 All mutating endpoints accept an `Idempotency-Key` — generate one with
@@ -531,7 +549,7 @@ import "github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 
 cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
-inv, _ := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
+inv, err := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
     Amount:   10000,           // minor units → 100.00 UAH
     Currency: currency.UAH,    // or just 980
     MerchantPaymInfo: &acquiring.MerchantPaymInfo{
@@ -545,14 +563,25 @@ inv, _ := cli.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{
                                                   // monobank support on request)
     WithAppURL:  true,                            // ← also ask for an in-app deep link
 })
+if err != nil { return err }
 // → hand inv.PageURL (web) or inv.AppURL (monobank app) to the customer; track
 //   status via webhook or InvoiceStatus. Redirect is an unreliable payment
 //   signal — treat webHookUrl as the source of truth.
+```
 
+```go
 // Verify acquiring webhook (ECDSA-SHA256, ASN.1 DER).
 // /api/merchant/pubkey returns base64(PEM(SPKI)).
-keyResp, _ := cli.PubKey(ctx)
-pub, _ := keyResp.Public() // or acquiring.ParsePubKey([]byte(keyResp.Key))
+keyResp, err := cli.PubKey(ctx)
+if err != nil {
+    http.Error(w, "key unavailable", 500)
+    return
+}
+pub, err := keyResp.Public() // or acquiring.ParsePubKey([]byte(keyResp.Key))
+if err != nil {
+    http.Error(w, "bad key", 500)
+    return
+}
 if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil {
     http.Error(w, "bad signature", 400)
     return
@@ -561,13 +590,30 @@ if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil
 // Mono may deliver the same body more than once. Dedup persistently on
 // the invoiceId and the SHA-256 of the verified body (a redelivery
 // repeats the body byte for byte), and order states by modifiedDate.
-// acquiring.DedupKey(inv) is for code that has only the parsed state.
-inv, _ := acquiring.ParseWebhook(body)
+// acquiring.DedupKey(event) is for code that has only the parsed state.
+event, err := acquiring.ParseWebhook(body)
+if err != nil {
+    http.Error(w, "bad body", 400)
+    return
+}
 sum := sha256.Sum256(body) // crypto/sha256, encoding/hex
-dedupKey := inv.InvoiceID + "|" + hex.EncodeToString(sum[:])
+dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 // VerifyWebhookFresh adds an age check on modifiedDate; better leave it
 // off: modifiedDate is when the invoice changed, not when it was sent.
 ```
+
+Use a stable refund ID from your records as `ExtRef` for every attempt.
+The length of `CancelList` can miss a pending refund, and a fresh random
+ID on each retry prevents lookup. After losing a response, check
+every entry in `CancelList` with the original `ExtRef`. An earlier failure
+can hide a later success if you stop at the first match. Retry only after
+confirming that every attempt failed. The bank documents no
+deduplication by ExtRef. A missing list or statement entry leaves
+the outcome unknown. Confirm it before repeating any payment or refund.
+
+The same applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
+lost response the outcome is unknown. Do not resend automatically; check
+the subscription first.
 
 Covered scenarios: one-shot debit, auth-then-capture (hold +
 `FinalizeInvoice`; a partial capture with `FinalizeInvoicePartial`),
@@ -594,7 +640,7 @@ cli, err := installment.New(
 )
 if err != nil { return err } // ErrEmptyStoreID / ErrEmptySecret / ErrInsecureBaseURL
 
-order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
+order, err := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     StoreOrderID: "ORD-001",
     ClientPhone:  "+380501234561",                // ...1 = sandbox success
     TotalSum:     installment.NewMoney(2499, 99), // 2499.99 UAH (typed Money)
@@ -608,9 +654,14 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
     },
     ResultCallback: "https://shop/api/chast/cb",
 })
+if err != nil { return err }
 // → poll cli.OrderState(ctx, order.OrderID) until WAITING_FOR_STORE_CONFIRM
 // → ship the goods → cli.ConfirmOrder(ctx, order.OrderID)
 ```
+
+When `Program.Type` is empty, `CreateOrder` sends `"type":"payment_installments"`
+without changing the request you passed in. It preserves any nonempty value.
+The spec marks the field as unused. The default is sent for compatibility.
 
 Body signing is automatic (HMAC-SHA256 with your store secret). For
 incoming bank callbacks: `cli.VerifyCallback(body, signatureHeader)`.
@@ -671,11 +722,13 @@ cli, err := jar.New()
 if err != nil { return err }
 
 // 1) If you know the longJarId (from the widget URL; a placeholder here) — straight to /bank/jar/{id}:
-info, _ := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+info, err := cli.ByLongID(ctx, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+if err != nil { return err }
 fmt.Println(info.Title, info.Amount, "/", info.Goal)
 
 // 2) If you only have a short share link send.monobank.ua/<id>:
-short, _ := cli.ByShortID(ctx, "clientIdFromShareLink")
+short, err := cli.ByShortID(ctx, "clientIdFromShareLink")
+if err != nil { return err }
 // → cache short.LongJarID and use ByLongID for repeated polls
 ```
 
@@ -732,7 +785,9 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   the `Idempotency-Key` header (a load-balancer 502 may arrive after the
   upstream already processed the request, so a blind retry would create
   a duplicate). Enable when you know your endpoint is idempotent or
-  duplicates are acceptable.
+  duplicates are acceptable. The read-only
+  `business.SearchSalaryRegistryRecipients` is the exception: it is retried
+  without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
   parsed `ErrorDescription` and `ErrorCode` (sent by corp-api as `errorCode`,
   by acquiring and a relay as `errCode`), and the raw body. Implements
@@ -744,15 +799,22 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   For a full middleware chain use `WithRoundTripper(http.RoundTripper)`:
   a clean slot for OpenTelemetry / Datadog / circuit-breaker that
   preserves the inner `*http.Client`'s timeout and cookie jar.
-- `WithUserAgent(string)` — overrides the default User-Agent
-  (`go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`). Mono uses it in
-  support to disambiguate your service from other SDK users.
-  Exported `monobank.UserAgent()` lets you keep the SDK part and
-  prepend your own prefix. `jar` and `installment` have options of
-  their own: `jar.WithUserAgentPrefix("acme/1.2.3")` and
-  `installment.WithUserAgentPrefix("acme/1.2.3")` put your
-  application's part in front of the SDK part. Keep secrets and
-  personal data out of it: the bank sees the value.
+- `WithUserAgentPrefix(string)` — puts your application's part in front
+  of the SDK part of the User-Agent:
+  `monobank.WithUserAgentPrefix("acme/1.2.3")` gives
+  `acme/1.2.3 go-monobank-sdk/vX.Y.Z (linux; goX.Y.Z)`. Mono uses it in
+  support to disambiguate your service from other SDK users. `jar` and
+  `installment` have the same option. Only visible ASCII and spaces
+  inside are allowed (spaces and tabs around the value are dropped). An
+  empty value, or one with any other character, is refused: every call returns
+  `monobank.ErrInvalidUserAgent` and sends nothing (in `jar` and
+  `installment`, `New` returns the error). Keep secrets and personal data
+  out of it: the bank sees the value.
+- `WithUserAgent(string)` — replaces the whole User-Agent;
+  `monobank.UserAgent()` gives the SDK part for a value of your own. An
+  empty or whitespace-only value is ignored; with a line break or another
+  ASCII control character but a tab in it, every call returns
+  `monobank.ErrInvalidUserAgent`.
 - `Client.Close() error` — implements `io.Closer`; stops the
   background sweeper of a `KeyedLimiter`. Safe to call on a client
   without a limiter.
@@ -832,6 +894,10 @@ What is covered:
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
+- In `fmt` and slog, the clients in `jar`, `personal`, `corporate`,
+  `business`, `acquiring`, `openbanking` and `bank`, and `monobank.Client`
+  show only their type and masked base addresses. `acquiring` also shows the mode.
+  Tokens, keys and the User-Agent are hidden.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
   one of an app's own scheme only the scheme (`myapp://***`), and without
   `//` after the colon (`myapp:done`), or with an invisible or control
@@ -843,6 +909,12 @@ What is covered:
 
 What the mask does not do:
 
+- A typed nil pointer to a response or a client, passed to slog directly,
+  gives the text of a panic ("LogValue panicked") with a stack instead of
+  `<nil>`: `LogValue` has a value receiver. Check the pointer for nil
+  before logging it: on error, log just the error or pass
+  `fmt.Sprint(response)` for the text `<nil>`. Pass a non-nil pointer
+  directly to keep the structured fields.
 - `json.Marshal` of a DTO is not masked: JSON is the wire format. So
   `slog.NewJSONHandler` masks a value passed to slog directly, but not a
   DTO in a struct of your own, a slice or a map, such as the slice a
@@ -851,11 +923,9 @@ What the mask does not do:
   number.
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
-  and keys so that they do not show there either.
-- The other clients (`personal`, `corporate`, `business`, `acquiring`,
-  `openbanking`, `bank`, `jar` and `monobank.Client` itself) have no
-  `LogValue`: printed, they do not show the token or key, but the base URL
-  may print as it is (`jar` with any verb, the others with `%s` and `%q`).
+  and keys so that they do not show there either. Likewise, an SDK client
+  in an unexported field does not show its token or key, but its base
+  address and User-Agent may print as is.
 - A pointer to a plain slice, a map or a struct of your own with a DTO
   (`*[]installment.Product`) inside a struct, a slice or a map prints
   unmasked with `%s` and `%q`: the verb does not fit a pointer, and `fmt`
@@ -922,15 +992,18 @@ controls. Retries wait for the limiter too: if the bank keeps answering
 503, a call with this example takes about 2 minutes, up to 3 if the token
 was just spent, so set a context deadline.
 
-The statement limit counts per token, so use one `Limiter` per token for
-all its statement calls, whatever the account. `KeyedLimiter` creates one
-bucket per context key, for limits that really count per key; for
-statements, per-account buckets risk `429`. With a positive `idleTTL`,
-buckets idle for longer are evicted by a background sweeper so the map
-stays bounded under churn (pass `idleTTL <= 0` to disable eviction;
+The statement limit counts per token, so use one `Limiter` per token for all
+its statement calls, whatever the account. `KeyedLimiter` creates one bucket
+per key. Without an explicit key the personal client sets a route default:
+one bucket for all statements of a client, one per payment route, while
+`ClientInfo` and the other calls share the empty key. An explicit
+`monobank.WithLimiterKey` wins over the route default, so one `KeyedLimiter`
+used for several tokens needs an explicit key per token. With a positive
+`idleTTL`, buckets idle for longer are evicted by a background sweeper so
+the map stays bounded under churn (pass `idleTTL <= 0` to disable eviction;
 long-running services should always pass a sensible TTL, e.g. ~10× the
-`every` interval). A bucket is removed only once it is full again and
-nobody waits on it, so eviction never lets a request skip the limit.
+`every` interval). A bucket is removed only once it is full again and nobody
+waits on it, so eviction never lets a request skip the limit.
 
 ### Structured errors
 
@@ -968,7 +1041,7 @@ security telemetry can tell "malformed" from "forgery attempt".
 
 Other useful sentinel errors:
 
-- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
+- `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
 - `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
@@ -978,6 +1051,14 @@ Other useful sentinel errors:
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
+
+The SDK refuses empty or blank path IDs before sending. Use `errors.Is` with
+`ErrEmptyID` in `personal`, `corporate` and `openbanking`, `business.ErrInvalidRequest`
+or `jar.ErrEmptyJarID`.
+
+A whitespace-only `Consent-ID` gives `openbanking.ErrMissingConsentID`. The invoice date on a
+guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
+`installment.ErrInvalidInvoice`.
 
 ### `bank` — public endpoints
 
@@ -1091,9 +1172,11 @@ r, err := relay.New(relay.Options{
         {URL: "http://tickets:8080/hook", AllowInsecure: true}, // a charity event ticket for a donation
     },
 })
+if err != nil { return err }
 h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
+if err != nil { return err }
 // When stopping, before http.Server.Shutdown:
-err = r.Shutdown(ctxWithDeadline)
+if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
 ```
 
 - A target gets the bank's request unchanged: the body byte for byte,
@@ -1117,8 +1200,9 @@ err = r.Shutdown(ctxWithDeadline)
   (a record in memory and, optionally, in `Options.Record`).
   `X-Mono-Relay-Hops` keeps relays from looping (at most 4).
 - `Shutdown(ctx)` stops accepting (503, the bank retries later) and waits
-  for the queue until `ctx`'s deadline. It is the one place in the SDK
-  that starts goroutines of its own.
+  for the queue until `ctx`'s deadline. Other parts of the SDK start
+  goroutines too; the full list is in the "Background work" section of
+  [`ARCHITECTURE.md`](ARCHITECTURE.md#background-work).
 - Targets see the personal data of the events their filter lets through:
   tell whoever runs them.
 
@@ -1216,13 +1300,14 @@ production tasks:
 //    webhook.NewHandler): verify → parse → dedup → callback.
 //    Dedup by invoiceId and the body hash; the key auto-refreshes on a bad sig.
 //    The key is loaded on the first POST; h.Warm(ctx) loads it now.
-h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
+h, err := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys: cli, // *acquiring.Client (PubKeyProvider)
     // Dedup defaults to process memory; use a persistent one in prod
     OnEvent: func(ctx context.Context, inv *acquiring.InvoiceStatusResponse) error {
         return fulfil(ctx, inv) // error → 500 → Mono retries; nil → 200
     },
 })
+if err != nil { return err }
 mux.Handle("/mono/webhook", h)
 
 // 2. Reconciliation: finish the status when a webhook is missed. "expired"
@@ -1232,7 +1317,9 @@ mux.Handle("/mono/webhook", h)
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
 }) // → terminal state or acquiring.ErrPollTimeout
-stmt, _ := cli.Statement(ctx, from, time.Time{}, "")
+if err != nil { return err }
+stmt, err := cli.Statement(ctx, from, time.Time{}, "")
+if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Set LocalPayment.Refunded (a zero amount counts) to check refunds against cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
@@ -1243,6 +1330,7 @@ items, err := acquiring.NewBasket().
     AddItem("Coffee", "SKU-1", 2, money.UAH(45).Minor, acquiring.WithUnit("pcs")).
     AddItem("Tea", "SKU-2", 1, money.UAH(30).Minor).
     Build(money.UAH(120).Minor)
+if err != nil { return err }
 
 // 4. Typed API errors ({errCode, errText}) with predicates.
 if _, err := cli.InvoiceStatus(ctx, id); err != nil {
@@ -1254,7 +1342,9 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
 }
 
 // 5. Subscription lifecycle classifier that drives grace logic.
-switch acquiring.ClassifyCharge(payment.Status, sub.WalletData.Status) {
+// Keep access during grace only for subscribers who have paid at least once.
+switch acquiring.ClassifyChargeWithPaid(payment.Status, sub.WalletData.Status, sub.Summary.TotalPaid) {
+case acquiring.HealthAwaitingFirstPayment: // wait for the first payment
 case acquiring.HealthChargeFailed: // transient — keep access in a grace window
 case acquiring.HealthWalletDead:   // token dead — prompt the customer to re-link
 case acquiring.HealthActive:       // ok
@@ -1302,12 +1392,14 @@ case acquiring.HealthActive:       // ok
 ```go
 m := money.New(12550, currency.UAH)        // 125.50 UAH
 k := money.UAH(125.50)                      // 12550 kopecks — no ×100 confusion
-p, _ := money.ParseMajor("0.10", currency.UAH) // 10 kopecks, integer math (no float error)
+p, err := money.ParseMajor("0.10", currency.UAH) // 10 kopecks, integer math (no float error)
+if err != nil { return err }
 fmt.Println(money.UAH(125.50).Major())     // 125.5 — back to major units
 trip, err := m.Mul(3)                      // → ErrOverflow on MaxInt64*N
 if err != nil { return err }
 sum, err := m.Add(other)                   // currency mismatch → error
                                            // overflow → ErrOverflow
+if err != nil { return err }
 fmt.Println(trip)                          // "376.50 UAH"
 fmt.Println(money.New(1250, currency.JPY)) // "1250 JPY" — 0 decimals
 ```
@@ -1384,7 +1476,8 @@ srv := monobanktest.NewServer(t)
 srv.WithClientInfo(&bank.ClientInfo{ID: "c1", Name: "Test"})
 cli := personal.New("token", srv.Option())
 
-info, _ := cli.ClientInfo(ctx) // returns whatever you wired above
+info, err := cli.ClientInfo(ctx) // returns whatever you wired above
+if err != nil { t.Fatal(err) }
 ```
 
 Builders cover the typical scenarios: client info, statements over a
@@ -1397,9 +1490,10 @@ generator — no need to hand-roll ECDSA keys:
 signer := monobanktest.NewAcquiringWebhookSigner(t)         // P-256 keypair
 srv := monobanktest.NewServer(t).WithAcquiringPubKey(signer) // serves /api/merchant/pubkey
 cli := acquiring.New("tok", srv.Option())
-h, _ := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
+h, err := acquiring.NewWebhookHandler(ctx, acquiring.WebhookHandlerOptions{
     Keys: cli, OnEvent: onEvent,
 })
+if err != nil { t.Fatal(err) }
 
 body := signer.MarshalBody(t, &acquiring.InvoiceStatusResponse{
     InvoiceID: "p2_x", Status: acquiring.InvoiceSuccess,

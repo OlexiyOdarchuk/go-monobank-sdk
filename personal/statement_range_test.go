@@ -7,12 +7,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 )
 
@@ -182,4 +184,23 @@ func TestTransactionsRangeDrainsFullPersonalPage(t *testing.T) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	assert.Equal(t, []string{"/personal/statement/0/1700000000/1700000500", "/personal/statement/0/1700000000/1700000001"}, b.requests)
+}
+
+func TestTransactionsRangeKeepsOutOfBoundsError(t *testing.T) {
+	var calls atomic.Int32
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			_, _ = w.Write([]byte(`[{"id":"a","time":1703000000,"amount":1}]`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errorDescription":"Value field 'to' out of bounds"}`))
+	})
+	from := time.Unix(rangeT0, 0)
+	rows, err := c.TransactionsRange(t.Context(), "0", from, from.Add(40*24*time.Hour))
+	var apiErr *monobank.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+	assert.Equal(t, []string{"a"}, ids(rows))
+	assert.EqualValues(t, 2, calls.Load())
 }

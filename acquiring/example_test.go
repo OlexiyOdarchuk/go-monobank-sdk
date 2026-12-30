@@ -94,24 +94,6 @@ func ExampleClient_FinalizeInvoicePartial() {
 	fmt.Println(out.Status)
 }
 
-func ExampleClient_CancelInvoicePartial() {
-	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
-
-	// Refund 15.00 UAH of a paid invoice. A unique ExtRef finds this
-	// refund in InvoiceStatus(...).CancelList if the outcome is unclear.
-	// An amount of 0 returns ErrInvalidAmount and sends nothing, where
-	// CancelInvoice would refund the whole payment.
-	out, err := cli.CancelInvoicePartial(context.Background(), &acquiring.PartialCancelRequest{
-		InvoiceID: "p2_4Lq8sXv2mT",
-		ExtRef:    "refund-order-42-1",
-		Amount:    1_500,
-	})
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println(out.Status)
-}
-
 func ExampleClient_Statement() {
 	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
 
@@ -155,10 +137,9 @@ func ExampleReconcileStatement() {
 	// Output: false amount
 }
 
-// ClassifyCharge драйвить grace-логіку підписок: невдале списання при
-// живому токені — тимчасове (тримати доступ), мертвий токен — ні.
-func ExampleClassifyCharge() {
-	h := acquiring.ClassifyCharge(acquiring.SubscriptionPaymentFailed, acquiring.WalletCreated)
+// ClassifyChargeWithPaid дає пільговий період після першої оплати.
+func ExampleClassifyChargeWithPaid() {
+	h := acquiring.ClassifyChargeWithPaid(acquiring.SubscriptionPaymentFailed, acquiring.WalletCreated, 1)
 	fmt.Println(h, h.GraceEligible())
 	// Output: charge_failed true
 }

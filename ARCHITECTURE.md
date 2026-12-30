@@ -48,6 +48,21 @@ otelmonobank/          OpenTelemetry tracing, a separate Go module           mon
 laravelmonobank/       Laravel Go package, a separate Go module (Go 1.27)    monobank, its API packages
 ```
 
+## Corporate key formats
+
+The SEC1 sequence follows RFC 5915. In the PKCS#8 envelope the optional fields
+follow RFC 5958 section 2. Attributes [0] appear at most once directly after
+the private key and may contain several attributes. A single primitive [1]
+may follow, before any extensions. A second [1], including a constructed one,
+is refused even if the point matches. A [2] before [1] is out of order.
+
+Unknown constructed extensions wrap one readable element. Its universal tag
+need not be known to the SDK. Go's ASN.1 reader bounds tag numbers, excluding
+2^31. For compatibility both versions 0 and 1 load with or without the outer
+public key. Stored points, including supported hybrid encodings, must match.
+A PEM Proc-Type ending in ENCRYPTED indicates encryption. Other values and
+DEK-Info alone do not establish that the key is encrypted.
+
 ## Requests
 
 Most API clients wrap `monobank.Client`, so base-URL resolution, retries, rate limiting,
@@ -62,17 +77,26 @@ options and error type, so `monobank.Option`s (retries, hooks, tracing) do not a
 them. `jar` has a retry option of its own, `jar.WithRetry` (see "Retries and rate limits").
 
 Every request to the bank carries the SDK's `User-Agent`,
-`go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from
-other clients. The value has one source, `internal/useragent`: the shared client sets it in
-`Client.Do`, `installment` and `jar` in each request they build. `monobank.WithUserAgent`
-replaces the whole value and ignores an empty one, and a `User-Agent` already on the request
-wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application's part in
-front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
-or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
-Those two take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to its
-targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
-for a request built without a path to the header.
+`go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from other
+clients. The value has one source, `internal/useragent`: the shared client sets it in `Client.Do`,
+`installment` and `jar` in each request they build. `WithUserAgentPrefix` of the root package,
+`installment` and `jar` puts the application's part in front, `<app> <sdk>/<version>`, the form
+agreed with monobank-rs. The part is trimmed of spaces and tabs and has to be visible ASCII and
+spaces, also agreed with monobank-rs: RFC 9110 makes a product a token and calls other characters
+obsolete. Another part is refused (`ErrInvalidUserAgent`, without the value). In `installment` and
+`jar` `New` returns that error. `monobank.New` returns none, so there the error is kept and
+`Client.Do` returns it first: the call is reported as not sent (see `internal/notsent`).
+`monobank.WithUserAgent` replaces the whole value, which monobank-rs does not offer; it ignores a
+blank one, and one `net/http` would refuse (a line break, an ASCII control character but a tab) is
+kept as an error in the same way. A valid `User-Agent` already on the request given to
+`Client.Do` wins. The client checks header names and values before the first attempt and again after the
+request hook. A local refusal never marks the transport as reached. The relay reports a
+bad user agent or base URL in `AccountCheck.Options` without exposing the value.
+`installment` and `jar` take no request from the caller, so there the `Transport` of the caller's
+`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the
+version from the same package, to its targets, which are not the bank.
+`TestEveryRequestHasUserAgent` reads the source and fails for a request built without a path to
+the header.
 
 Clients are configured with functional options. The options of `acquiring` that are not
 about HTTP (`WithMode`, `WithSplitOnTestToken`) are `monobank.Option`s too, because that is
@@ -100,6 +124,17 @@ these answers as required, but an empty id, an empty state or a `false` nobody s
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 
+`corporate.Grants` reads one page per call. The company signs the time and path.
+The limit and opaque cursor go in the query, outside the signature. A null or
+blank next cursor ends the list. Only a mask of each request ID comes back, so callers
+retain the original ID for revocation.
+
+`corporate.MonoID` and `corporate.ClientInfo` send the same signed client-info
+request. The caller chooses the response type according to the grant. For `MonoID` a
+200 without any monoID field is `ErrNoMonoIDData`, not an empty identity. Only
+`MonoIDInfo` holds identity documents and addresses, keeping them out of
+`bank.ClientInfo`. Its log and formatted views hide all fields.
+
 ## Retries and rate limits
 
 A request that is safe to repeat is retried by default on 429 and 5xx: 3 attempts in
@@ -113,7 +148,10 @@ not begun either. That error, and the one of a context that ends or a rate limit
 fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. The method alone does not decide it: a package marks the context of a
+second payment. One read-only POST is explicitly safe per bank support (2026-12-24):
+`business.SearchSalaryRegistryRecipients`. Its `internal/readpost` mark belongs to the
+individual request so another call sharing its context cannot inherit retries. It never
+marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
 sends a marked request once, whatever the retry policy, `WithUnsafeRetries` or an
 `Idempotency-Key`. The mark also covers the retry below the client: `http.Transport` sends a
@@ -176,11 +214,17 @@ corporate signature and its `X-Time` are never older than that attempt; `corpora
 passes its per-call signer to the shared client for this. A `KeyedLimiter` bucket is
 evicted only when it is full again and has no waiter, so eviction does not reset a limit.
 
+The personal client supplies one default limiter key for all statement calls
+and one per payment route. Explicit caller keys take precedence. Client info
+and webhook calls still share the empty default key.
+
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
 unknown the caller repeats the call with the same `externalId`, which the bank refuses for
-24 hours. Of the responses only `paymentId` and `status` are decoded strictly; any other
+24 hours. The optional `account` is an opaque debit account ID. The bank checks
+account eligibility, ownership and the stricter purpose rule for `fop` payments.
+The client makes no extra lookup. Of the responses only `paymentId` and `status` are decoded strictly; any other
 field that does not fit is left at its zero value, so it cannot cost the caller the
 `paymentId`. Status and cancellation use the same model, with the response currency applied
 to the total and to each card debit. The bank sends the final status to `callbackUrl`, or to
@@ -192,7 +236,9 @@ Statements have no cursor. The range helpers of `personal` and `corporate` share
 and never sends a request with `from` equal to `to`, which the bank answers with 400. It
 walks the windows from `to` backwards, so the whole range comes newest first, the same
 order as in monobank-rs, and a caller can go on after a failure from the last row it got.
-A `to` before `from` is `bank.ErrInvalidTimeRange`, without a request. A `to` more than an
+Both the range helpers and `bank.DrainWindow` return `bank.ErrInvalidTimeRange` without
+a request when `to` precedes `from`. A later HTTP 400 remains an error alongside the rows
+already delivered. The SDK cannot infer the end of history from a range error. A `to` more than an
 hour past the client's clock is cut to that hour, because the walk starts there and the
 bank refuses a window that starts in the future. Each
 window is drained by `bank.DrainWindow`: the bank keeps the newest 500 rows of a window, in
@@ -249,7 +295,7 @@ wait between their own requests, because the bank allows one statement call a mi
   Berlin Group standard gives the list; the spec states only the first.
 - A request that is refused before it is built returns a sentinel of the package that
   `errors.Is` matches, with a text that says what is wrong and names the argument or field,
-  never the value (older errors of `acquiring` are an exception, see below). A statement call with an empty account id is `personal.ErrEmptyID` or
+  never the value. A statement call with an empty account id is `personal.ErrEmptyID` or
   `corporate.ErrEmptyID`, and the text ends with `: accountID`; the range helpers refuse it
   before they look at the range. `corporate.UpdateCompany` with no field set, or with an
   empty or blank `Permissions`, is `corporate.ErrInvalidCompanyUpdate`, after `ErrNilRequest`
@@ -287,7 +333,8 @@ wait between their own requests, because the bank allows one statement call a mi
   order id refuse a blank one with `ErrEmptyOrderID` too, and so do the three guarantee
   letter calls, which then refuse an invoice number of whitespace only
   (`ErrInvalidInvoice`, an empty one is not set and is left out). The SDK leaves whether
-  the id is a UUID to the bank. `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
+  the id is a the id is a UUID to the bank. A supplied invoice date must be a real
+  YYYY-MM-DD date after the number check (`ErrInvalidInvoice`). `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
   not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
   (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
@@ -300,9 +347,16 @@ wait between their own requests, because the bank allows one statement call a mi
   are counted in the shortest text that reads back as the same number, which is what
   `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
   no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
-  The errors of these checks never hold a value. The older ones of `acquiring` do:
-  `ErrInvalidAmount` and `ErrInvalidPaymentType` quote the refused value, and the basket
-  errors the item's name and numbers.
+  The errors of these checks never hold a value, and neither do the older ones of
+  `acquiring`: `ErrInvalidAmount` names the request field (`CancelRequest.Amount`) and the rule,
+  `ErrInvalidPaymentType` the field and the two types it takes, `ErrInvalidPeriod` says that
+  `from` is before 1970 or after `to`, and a basket error names the field that is wrong and,
+  from `Basket.Add` and `AddItem`, the position of the line, counted from 0 as in
+  `BasketOrder[i]`; `BasketItem.Validate` on its own gives no position. What they leave
+  out is the name of the line, its numbers, the amounts and the dates. The errors of webhook
+  verification and polling are not refusals of a request and keep what the bank sent: the
+  `modifiedDate` of `ErrWebhookNoTimestamp` and `ErrWebhookStale` with the age, and the last
+  status of `ErrPollTimeout`.
 - `openbanking` checks what the spec states about a request before sending, plus a few rules of
   its own for values that cannot make a useful request, and returns
   `openbanking.ErrInvalidRequest`. In a payment: the amount pattern as written, with no
@@ -321,10 +375,11 @@ wait between their own requests, because the bank allows one statement call a mi
   of a payment or an application is not whitespace only, `creditorAccount` has an IBAN,
   `rights` have an element (nil and `[]` get the same error) and `frequencyPerDay` is at
   least 1. What else the spec does not limit goes to the bank: a `debtorAccount` or an account
-  of a consent without an IBAN, a consent without accounts. An id in a path and the CSR of
-  `TestCertificateStatus` are refused when blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the
-  body's fields, then the redirect address and the PSU. A PSU id without its type goes out
-  with `IBAN`, the only value of that enum.
+  of a consent without an IBAN, a consent without accounts. The Consent-ID header cannot be blank
+  (`ErrMissingConsentID`). An id in a path and the CSR of `TestCertificateStatus` are refused when
+  blank, like empty ones (`openbanking.ErrEmptyID`). The checks run in the order of the body's
+  fields, then the redirect address and the PSU. A PSU id without its type goes out with `IBAN`, the
+  only value of that enum.
 - `TPP-Redirect-URI` is an absolute URI by RFC 3986. The header carries the text as given, so
   the rules look at the text and not at what `url.Parse` makes of it, in the order of the
   Rust SDK, and the error names the first one broken: ASCII; no whitespace or control
@@ -337,7 +392,10 @@ wait between their own requests, because the bank allows one statement call a mi
   ends on `SCAStatus.IsFinal` (`finalised`, `failed`).
 - Types that hold tokens, keys or personal data implement `slog.LogValuer` to mask them,
   and `fmt.Formatter` with the same view (through `internal/redact.Format`), so `%v`,
-  `%+v` and `%#v` print what slog prints. A test in `internal/redact` checks that every
+  `%+v` and `%#v` print what slog prints. Both methods have value receivers, so that a value
+  is masked as well as a pointer, at the price that slog logs a panic text for a typed nil
+  pointer and the caller checks for nil; `auth.CorpAuthMaker` and `webhook/relay.Relay` are
+  the exceptions, and the same test lists them. A test in `internal/redact` checks that every
   type with `LogValue` has `Format`, that no struct inherits one by embedding, and that a
   named list of a masked type has both: its `Format` (`redact.FormatList`) prints
   `[a b]`, because fmt does not reach the elements of a list behind a nested pointer for
@@ -601,6 +659,11 @@ error to `OnError`, so this process does not run the function for it again, whil
 processes and a restarted one only see the store. When `OnError` panics, the panic goes on
 as a panic of the handler and that delivery gets no 200, but the key is already remembered,
 so a repeat to this process is answered 200 without the function.
+
+The relay escapes the host of a target with `internal/banktext` in error reports and keeps the
+original value for addressing. The ids and owners in the state file are checked when it is
+loaded: a row where one of them is not valid makes `New` fail, so a report names only valid
+ones. Of the bank's error code, only a short ASCII one is shown when adopting a webhook.
 
 `webhook/relay` holds the filter of the webhook relay protocol `relay/1`, which
 monobank-rs implements too; both must select the same events. It reads filter JSON token by token
