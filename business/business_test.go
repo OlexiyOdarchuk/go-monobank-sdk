@@ -101,7 +101,7 @@ func TestCreateContact(t *testing.T) {
 	err := c.CreateContact(context.Background(), &CreateContactRequest{
 		FirstName:    "Петро",
 		LastName:     "Петренко",
-		DocumentType: IDCard,
+		DocumentType: IDCard, DocumentNumber: "123456",
 	})
 	require.NoError(t, err)
 }
@@ -145,7 +145,7 @@ func TestPreparePayment_setsIdempotencyKey(t *testing.T) {
 			Receiver:    PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
 			Destination: "test payment",
 			Amount:      100,
-			Currency:    "UAH",
+			Currency:    "980",
 		})
 	require.NoError(t, err)
 	assert.Equal(t, "test-uuid", seenIdem)

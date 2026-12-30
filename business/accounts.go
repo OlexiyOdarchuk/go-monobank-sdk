@@ -71,13 +71,18 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 // inclusive. The IsFinal field in the response indicates whether the
 // balance for that date may still change (for the last date within
 // the business day it is false).
-// An empty or blank IBAN returns [ErrInvalidRequest] before sending.
+// An empty or blank IBAN returns [ErrInvalidRequest] before sending, and so
+// does a date that is not YYYY-MM-DD or does not exist, or a dateTo before
+// dateFrom.
 //
 // A day without a balance, or with null for it, is an error wrapping
 // [monobank.ErrEmptyResponse] that names the row, counting from 1.
 // https://corp-api.monobank.ua/docs/#operation/get-account-balances
 func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo string) ([]BalancePoint, error) {
 	if err := checkPathID("iban", iban); err != nil {
+		return nil, err
+	}
+	if err := checkPeriod("dateFrom", dateFrom, "dateTo", dateTo); err != nil {
 		return nil, err
 	}
 	q := url.Values{}

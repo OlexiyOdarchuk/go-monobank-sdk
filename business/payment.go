@@ -18,7 +18,8 @@ import (
 // counting from 1. The calls that return it are the payment instruction
 // [Client.PreparePayment], the salary calls [Client.CreateSalaryRegistry]
 // and [Client.SubmitSalaryRegistryBatch] (an Idempotency-Key that is not
-// empty and is not a UUID; the amount of a recipient),
+// empty and is not a UUID; the amount of a recipient; a required field that
+// is empty or blank; the dates),
 // [Client.SalaryRegistryStatus] (an id that is not a UUID),
 // [Client.SearchSalaryRegistryRecipients] (a RegistryID that is set and is
 // not a UUID), the payslip calls [Client.UploadPayslips],
@@ -31,9 +32,12 @@ import (
 // [Client.SearchContactsAll] (the query; the iterator yields the error),
 // [Client.ContactByID], [Client.DeleteContact] and
 // [Client.DeleteContactsBatch] (an id that is not a UUID), and
-// [Client.Statement] (a limit above 500); for [Client.PreparePayment] also
-// an Idempotency-Key that is not empty and is outside 3 to 256 characters.
-// Each one lists its limits.
+// [Client.Statement] (a limit above 500), and [Client.AccountBalances] (the
+// dates); for [Client.PreparePayment] also
+// an Idempotency-Key that is not empty and is outside 3 to 256 characters
+// or has other than visible ASCII ones. A person that has neither a tax
+// number nor a document, or both, is refused in [Client.CreateContact], the
+// two registry calls and the recipient search. Each one lists its limits.
 //
 // The SDK also returns this error for an empty or blank path id in
 // [Client.Account], [Client.AccountBalances], [Client.PaymentState],
@@ -60,9 +64,12 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // [ErrInvalidRequest] with no request made. Lengths are in
 // characters, not bytes:
 //
-//   - idempotencyKey: 3 to 256, when not empty
+//   - idempotencyKey: 3 to 256, when not empty, and only visible ASCII
+//     characters: a header loses spaces at the ends of its value, so two
+//     keys could become the same one
 //   - Destination: 6 to 420 and not blank
 //   - Amount: 1 to 10000000000 minor units
+//   - Currency: 980, the only one the spec allows; "UAH" is refused
 //   - PayCode: exactly 3, when set
 //   - AdditionalInfo: 6 to 130 without a line break, when set
 //   - ExternalReference: 3 to 256 and not blank, when set
@@ -82,6 +89,9 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 		return nil, ErrIdempotencyKeyRequired
 	}
 	if err := checkLength("Idempotency-Key", idempotencyKey, minPaymentKeyLength, maxPaymentKeyLength); err != nil {
+		return nil, err
+	}
+	if err := checkVisibleASCII("Idempotency-Key", idempotencyKey); err != nil {
 		return nil, err
 	}
 	if err := checkPaymentRequest(in); err != nil {
@@ -118,6 +128,10 @@ const (
 	maxPaymentKeyLength = 256
 )
 
+// paymentCurrency is "the only possible currency" of CreatePaymentRequest:
+// the numeric ISO 4217 code of the hryvnia.
+const paymentCurrency = "980"
+
 // lineTerminators are the characters that "." does not match in an
 // ECMA 262 pattern, the dialect OpenAPI uses.
 const lineTerminators = "\n\r\u2028\u2029"
@@ -136,6 +150,9 @@ func checkPaymentRequest(in *PaymentRequest) error {
 	if in.Amount < minPaymentAmount || in.Amount > maxPaymentAmount {
 		return fmt.Errorf("%w: amount must be %d to %d minor units",
 			ErrInvalidRequest, minPaymentAmount, int64(maxPaymentAmount))
+	}
+	if in.Currency != paymentCurrency {
+		return fmt.Errorf("%w: currency must be %s", ErrInvalidRequest, paymentCurrency)
 	}
 	if err := checkPaymentNames(in); err != nil {
 		return err

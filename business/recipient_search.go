@@ -165,7 +165,7 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 
 // SearchSalaryRegistryRecipients returns every matching payment in a
 // registry submitted for processing, including rows with validation
-// errors. The bank validates the identifier combination.
+// errors.
 //
 // A RegistryID that is not empty must be a UUID, as the spec says (it is
 // the ID that [Client.SubmitSalaryRegistryBatch] returned). The SDK refuses
@@ -173,6 +173,11 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // RegistryReference is set, since the spec has the bank search by the ID when
 // both are given; the error names the field, never the ID. An empty
 // RegistryID is left out of the request.
+//
+// The recipient is given by the INN or by DocumentType and DocumentNumber.
+// Neither, both, or a value of whitespace only is refused with
+// [ErrInvalidRequest] too. A request without a RegistryID and a
+// RegistryReference is left to the bank.
 //
 // There is no pagination: one request returns all matches, bounded only
 // by the client's response limit ([monobank.WithMaxResponseSize], which
@@ -202,6 +207,9 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 		if err := checkUUID("registryId", in.RegistryID); err != nil {
 			return nil, err
 		}
+	}
+	if err := checkPerson("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {

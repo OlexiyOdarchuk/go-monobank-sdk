@@ -508,6 +508,24 @@
   а не `==`. `business`: `ErrInvalidRequest` для
   `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips` і `DeletePayslips`;
   `ErrOperationRefRequired` для значення з самих пробілів у `Operation`.
+- **Увага: `business` відхиляє до надсилання запити, що не можуть бути правильними (#581).**
+  Помилка називає поле, а для отримувача й номер рядка, і ніколи не повторює значення.
+  - `PreparePayment`: `Currency` має бути `980`, єдина валюта за специфікацією. **Якщо ви
+    передавали `"UAH"`, як у попередньому прикладі в документації пакета, замініть на `"980"`.**
+    Ключ ідемпотентності — лише видимі символи ASCII, без пробілів.
+  - `CreateSalaryRegistry` і `SubmitSalaryRegistryBatch`: обов'язкові `SenderIBAN`,
+    `SalaryRegistryType`, `From` і `To` (`YYYY-MM-DD`, `To` не раніше за `From`), `IBAN` кожного
+    отримувача; для `CreateSalaryRegistry` ще `RegistryName`, `FullName` і щонайменше один
+    отримувач.
+  - `CreateContact`, обидва виклики реєстрів і `SearchSalaryRegistryRecipients`: людину визначає або
+    `INN`, або `DocumentType` з `DocumentNumber`. Обидва разом чи жодного — помилка: за
+    специфікацією рядок реєстру з обома зберігається з помилкою і не оплачується.
+  - `AccountBalances`: справжні дати `YYYY-MM-DD`, `dateTo` не раніше за `dateFrom`.
+  - `SaveWebhook` (`ErrInvalidWebhook`): пробіл в адресі, порт поза 1–65535, `Login` чи секрет із
+    самих пробілів.
+  - Розрахункові листи: рік `0000` у періоді.
+
+  Решта помилок — `business.ErrInvalidRequest`. Нових експортованих імен немає.
 - **Увага: `business`: відповідь, якою не можна скористатися, тепер помилка (#580).** Помилка
   відповідає `monobank.ErrEmptyResponse` і називає поле, а в списку й номер рядка; раніше на
   місці відсутнього був нуль або порожня структура.

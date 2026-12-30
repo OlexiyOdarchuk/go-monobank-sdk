@@ -166,7 +166,7 @@ func TestSearchRetryDoesNotApplyToWrites(t *testing.T) {
 	_, srv := newTestClient(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(503) })
 	c := New("test", monobank.WithBaseURL(srv.URL), monobank.WithRetry(3, time.Millisecond, time.Millisecond))
 	ctx, track := notsent.Track(t.Context())
-	_, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{})
+	_, err := c.SearchSalaryRegistryRecipients(ctx, &SearchSalaryRegistryRecipientRequest{INN: "example"})
 	require.Error(t, err)
 	assert.EqualValues(t, 3, calls.Load())
 	_, unsent := track.NotSent(err)

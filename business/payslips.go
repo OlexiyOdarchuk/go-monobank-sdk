@@ -22,8 +22,9 @@ const (
 )
 
 // checkPayslipPeriod checks the YearMonth format of the spec, YYYY-MM: four
-// ASCII digits, a hyphen and a month from 01 to 12. Any year is accepted,
-// since the spec names no range for it. The error does not repeat the text.
+// ASCII digits, a hyphen and a month from 01 to 12. Any year but
+// 0000 is accepted, since the spec names no range for it. The error does not
+// repeat the text.
 func checkPayslipPeriod(period string) error {
 	ok := len(period) == len("YYYY-MM") && period[4] == '-'
 	for i := 0; ok && i < len(period); i++ {
@@ -33,7 +34,7 @@ func checkPayslipPeriod(period string) error {
 	}
 	if ok {
 		month := int(period[5]-'0')*10 + int(period[6]-'0')
-		ok = month >= 1 && month <= 12
+		ok = month >= 1 && month <= 12 && period[:4] != "0000"
 	}
 	if !ok {
 		return fmt.Errorf("%w: period must be YYYY-MM", ErrInvalidRequest)
