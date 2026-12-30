@@ -95,7 +95,8 @@ type WebhookHandlerOptions struct {
 	// [UnparsedWebhook.Message]. Mono then repeats the event a few times (see
 	// [WebhookHandler]) and gives up; read the invoice's state with
 	// [Client.InvoiceStatus]. The docs do not say that failed deliveries
-	// switch the webhook off.
+	// switch the webhook off. Set at least one of OnUnparsed and OnError:
+	// without both such an event leaves no trace.
 	//
 	// It runs as OnEvent does: on the context of EventTimeout, with the
 	// deduper around it. The deduper's key is "sha256:" and the hex SHA-256
@@ -150,13 +151,12 @@ type WebhookHandlerOptions struct {
 	//
 	// Concurrent deliveries of one invoice are serialized
 	// within this WebhookHandler (see OnEvent): the second waits for the
-	// first to finish, then checks Has, so OnEvent runs once for a repeat. If the second
-	// request's context ends while it waits, it is answered 503 (and
-	// OnError is called), so Mono delivers it again later. This does
-	// not extend across processes: with
-	// several replicas, two of them can still receive the same event at
-	// once and both run OnEvent. Make OnEvent idempotent, or use
-	// DedupClaim, if that matters.
+	// first to finish, then checks Has, so OnEvent runs once for a repeat. If
+	// the second request's context ends while it waits, it is answered 503
+	// (and OnError is called), so Mono delivers it again later. This does not
+	// extend across processes: with several replicas, two of them can still
+	// receive the same event at once and both run OnEvent. Make OnEvent
+	// idempotent, or use DedupClaim, if that matters.
 	Dedup Deduper
 
 	// DedupContext is the alternative to Dedup for stores whose calls

@@ -29,7 +29,9 @@ func TestBankRequestHandler_deduplicatesByDefault(t *testing.T) {
 
 	// Without an id the body is the key.
 	noID := `{"type":"StatementItem","data":{"account":"acc","statementItem":{}}}`
-	for _, body := range []string{noID, `{"type":"New","data":{"x":1}}`, `{not json`} {
+	blankID := `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"  "}}}`
+	otherBlankID := `{"type":"StatementItem","data":{"account":"acc","statementItem":{"id":"  ","amount":1}}}`
+	for _, body := range []string{noID, blankID, otherBlankID, `{"type":"New","data":{"x":1}}`, `{not json`} {
 		before := len(s.bodies)
 		assert.Equal(t, http.StatusOK, s.post(body))
 		assert.Equal(t, http.StatusOK, s.post(body))
@@ -54,8 +56,8 @@ func TestBankRequestHandler_Dedup(t *testing.T) {
 	d := webhook.NewMemoryDeduper(8)
 	s := newCorpServer(t, BankRequestOptions{Dedup: d})
 	assert.Equal(t, http.StatusOK, s.post(eventOp1))
-	assert.True(t, d.Has("op-1"), "the key is statementItem.id")
-	d.Add("op-2")
+	assert.True(t, d.Has("bank-request|op-1"), "the key is statementItem.id with a prefix of the handler")
+	d.Add("bank-request|op-2")
 	assert.Equal(t, http.StatusOK, s.post(strings.ReplaceAll(eventOp1, "op-1", "op-2")))
 	assert.Len(t, s.bodies, 1)
 }
@@ -219,4 +221,34 @@ func TestBankRequestHandler_recordAfterTheTimeoutAndPanic(t *testing.T) {
 	assert.PanicsWithValue(t, "broken", func() { serve() })
 	assert.Equal(t, 1, d.released)
 	assert.Equal(t, 0, h.inflight.Len())
+}
+
+// webhook.Handler and BankRequestHandler hand an event to different functions,
+// so with one store each of them handles it once.
+func TestBankRequestHandler_sharesAStoreWithWebhookHandler(t *testing.T) {
+	const whole = `{"type":"StatementItem","data":{"account":"acc","statementItem":` +
+		`{"id":"op-1","time":1554466347,"amount":1,"currencyCode":980}}}`
+	d := webhook.NewMemoryDeduper(8)
+	s := newCorpServer(t, BankRequestOptions{Dedup: d})
+	events, unparsed := 0, 0
+	other, err := webhook.NewHandler(t.Context(), webhook.Options{
+		Keys: &fakeKeys{keys: []*bank.ServerKey{s.b.key}}, Dedup: d,
+		OnEvent:    func(context.Context, *webhook.Response) error { events++; return nil },
+		OnUnparsed: func(context.Context, *webhook.Unparsed) error { unparsed++; return nil },
+	})
+	require.NoError(t, err)
+	for range 2 {
+		for _, body := range []string{whole, `{"type":"StatementItem","data":{}}`} {
+			assert.Equal(t, http.StatusOK, s.post(body))
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			r.Header.Set("X-Key-Id", testBankKeyID)
+			r.Header.Set("X-Sign", s.b.sign([]byte(body)))
+			rec := httptest.NewRecorder()
+			other.ServeHTTP(rec, r)
+			assert.Equal(t, http.StatusOK, rec.Code)
+		}
+	}
+	assert.Len(t, s.bodies, 2)
+	assert.Equal(t, 1, events)
+	assert.Equal(t, 1, unparsed)
 }

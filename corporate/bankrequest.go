@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
@@ -142,9 +143,9 @@ type BankRequestOptions struct {
 	// A monoKEP callback (a body with "requestId" and "documents") goes
 	// to [SignatureCallbackHandler]. The signature proves only that the
 	// bank sent the body, so give the bank an address that cannot be
-	// guessed, with a random segment in the path. To receive the events of some accounts
-	// only, set Accounts; when an event should trigger something of its
-	// own, check what that depends on.
+	// guessed, with a random segment in the path. To receive the events of
+	// some accounts only, set Accounts; when an event should trigger
+	// something of its own, check what that depends on.
 	//
 	// The spec gives a webhook event 5 s to be answered with 200 and retries
 	// it right away, after 60 s and after 600 s; hand slow work off to a
@@ -229,11 +230,13 @@ type BankRequestOptions struct {
 	// Dedup is optional. The handler consults it before OnRequest and answers
 	// a repeat 200 without running OnRequest: the spec says that the same
 	// operation can arrive more than once and tells to filter repeats out by
-	// statementItem.id. That id is the key; see [webhook.Deduper], whose
-	// types this handler shares, so one store can serve both. A body without
-	// an id that can be read has "sha256:" and the hex SHA-256 of the body as
-	// its key; an event of another type without "data" has no key and always
-	// runs OnRequest. Set at most one of Dedup, DedupContext and DedupClaim.
+	// statementItem.id. The key is "bank-request|" and that id; for a body
+	// without an id that can be read, "bank-request|sha256:" and the hex
+	// SHA-256 of the body. The types are those of package webhook, see
+	// [webhook.Deduper], and because of the prefix one store can serve a
+	// [webhook.Handler] too: each handler handles an event once. An event of
+	// another type without "data" has no key and always runs OnRequest. Set
+	// at most one of Dedup, DedupContext and DedupClaim.
 	//
 	// With none of them the handler uses its own [webhook.NewMemoryDeduper]
 	// with the default capacity. That memory belongs to this handler in this
@@ -476,6 +479,9 @@ func accountSet(ids []string) (map[string]struct{}, error) {
 	return set, nil
 }
 
+// keyPrefix starts every key this handler gives to the deduper.
+const keyPrefix = "bank-request|"
+
 // parseEvent reads the account and the deduper's key of a verified body.
 //
 // account is data.account of a StatementItem event and "" for any other body
@@ -486,7 +492,8 @@ func accountSet(ids []string) (map[string]struct{}, error) {
 // key is statementItem.id of a StatementItem event, which the spec names for
 // filtering repeats out. A repeat carries the same body, so any other body
 // has its hash; an event of another type without "data" has "", because
-// nothing in it tells one event from the next.
+// nothing in it tells one event from the next. keyPrefix keeps the keys apart
+// from those of webhook.Handler in a store both use.
 func parseEvent(body []byte) (account, key string) {
 	var ev struct {
 		Type string          `json:"type"`
@@ -497,7 +504,7 @@ func parseEvent(body []byte) (account, key string) {
 		return "", ""
 	}
 	sum := sha256.Sum256(body)
-	key = "sha256:" + hex.EncodeToString(sum[:])
+	key = keyPrefix + "sha256:" + hex.EncodeToString(sum[:])
 	if err != nil || ev.Type != statementItemType {
 		return "", key
 	}
@@ -513,8 +520,8 @@ func parseEvent(body []byte) (account, key string) {
 	var item struct {
 		ID string `json:"id"`
 	}
-	if json.Unmarshal(data.StatementItem, &item) == nil && item.ID != "" {
-		key = item.ID
+	if json.Unmarshal(data.StatementItem, &item) == nil && strings.TrimSpace(item.ID) != "" {
+		key = keyPrefix + item.ID
 	}
 
 	return data.Account, key

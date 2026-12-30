@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -270,27 +271,36 @@ func unparsedKey(body []byte) string {
 // currencyCode in every event. account is asked for only when the handler
 // selects by it. Parse leaves an absent or null field at its zero value, so
 // the same decoder is asked again, and both agree on what a key is.
+//
+// The item is read on its own: of a "statementItem" that comes twice Parse
+// keeps the last one alone, while encoding/json would merge the two here.
 func missingField(body []byte, account bool) string {
 	var v struct {
 		Data struct {
-			Account *string `json:"account"`
-			Item    *struct {
-				ID       *string         `json:"id"`
-				Time     json.RawMessage `json:"time"`
-				Amount   json.RawMessage `json:"amount"`
-				Currency json.RawMessage `json:"currencyCode"`
-			} `json:"statementItem"`
+			Account *string         `json:"account"`
+			Item    json.RawMessage `json:"statementItem"`
 		} `json:"data"`
 	}
+	const unread = "the body could not be decoded"
 	if json.Unmarshal(body, &v) != nil {
-		return ""
+		return unread
 	}
-	item := v.Data.Item
 	switch {
 	case account && blank(v.Data.Account):
 		return "data.account: missing"
-	case item == nil:
+	case absent(v.Data.Item):
 		return "data.statementItem: missing"
+	}
+	var item struct {
+		ID       *string         `json:"id"`
+		Time     json.RawMessage `json:"time"`
+		Amount   json.RawMessage `json:"amount"`
+		Currency json.RawMessage `json:"currencyCode"`
+	}
+	if json.Unmarshal(v.Data.Item, &item) != nil {
+		return unread
+	}
+	switch {
 	case blank(item.ID):
 		return "data.statementItem.id: missing"
 	case absent(item.Time):
@@ -311,22 +321,15 @@ func absent(v json.RawMessage) bool { return len(v) == 0 || string(v) == "null" 
 // isPayment reports whether body is the final state of a payment
 // ([Options.OnPayment]) and not an event: an object with a "paymentId" and
 // no "type".
-func isPayment(body []byte) bool {
+func isPayment(body []byte) bool { return hasKey(body, "paymentId") && !hasKey(body, "type") }
+
+// hasKey reports whether body is an object with key, in any letter case, as
+// encoding/json matches the keys Parse reads.
+func hasKey(body []byte, key string) bool {
 	root, _ := eventjson.Read(body)
 	o, _ := root.(eventjson.Object)
-	_, typed, _ := o.Member("type")
-	_, payment, _ := o.Member("paymentId")
 
-	return payment && !typed
-}
-
-// hasData reports whether body is an object with a "data".
-func hasData(body []byte) bool {
-	root, _ := eventjson.Read(body)
-	o, _ := root.(eventjson.Object)
-	_, found, _ := o.Member("data")
-
-	return found
+	return slices.ContainsFunc(o, func(m eventjson.Member) bool { return strings.EqualFold(m.Key, key) })
 }
 
 // readPayment reads the final state of a payment. reason is "" when it has

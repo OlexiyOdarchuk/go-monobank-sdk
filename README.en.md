@@ -311,9 +311,11 @@ To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an em
 - when `Accounts` is set, passes only events on those accounts and jars to
   `OnEvent`; the rest get 200 and go to `OnOtherAccount`,
 - gives a signed event the SDK cannot parse (a field of another type, or a
-  body that is not JSON), or one without an id, a time, an amount or a currency, to `OnUnparsed` raw, with the reason and a ready
-  link to report it; without `OnUnparsed` it answers 200 and passes the
-  reason and the link to `OnError` (read the report before you submit it),
+  body that is not JSON), or one without an id, a time, an amount or a
+  currency, to `OnUnparsed` raw, with the reason and a ready link to report
+  it; without `OnUnparsed` it answers 200 and passes the reason and the link
+  to `OnError` (read the report before you submit it); set at least one of
+  the two, or such an event leaves no trace,
 - skips repeated deliveries so monobank retries don't run your callback twice:
   by default in the memory of this process (10,000 events); in production set
   `Dedup`, `DedupContext` or `DedupClaim` to a store that lasts,
@@ -426,6 +428,12 @@ returns `corporate.ErrNoMonoIDData`. `MonoIDInfo` masks its fields in
 
 The `corporate` subpackage also covers monoКЕП — digital document signatures
 in the mobile app: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
+
+`corporate.NewBankRequestHandler` receives the events of the corporate webhook: it
+checks the signature and gives the raw body to `OnRequest`. By default it skips a
+repeated event by `statementItem.id`, in the memory of the process, and answers it
+200; for a store that lasts set `Dedup`, `DedupContext` or `DedupClaim`, and `NoDedup`
+turns deduplication off.
 
 For `CallbackURL` mount `corporate.NewSignatureCallbackHandler` on a separate path
 with a random segment. The spec (v261113) does not mention a signature; monobank
@@ -1268,9 +1276,9 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   everything else. An error of the function → 500 and another delivery.
 - `Options.OnUnparsed` receives a signed event that `Parse` refuses, or one
   without `id`, `time`, `amount` or `currencyCode` (with `Accounts`, also
-  without an account) (`*webhook.Unparsed`): the raw `Body` and the `Reason`, which names the
-  field path and the JSON types, never a value from the body. `nil` → 200,
-  an error → 500 and Mono delivers the event again. Without `OnUnparsed`
+  without an account) (`*webhook.Unparsed`): the raw `Body` and the
+  `Reason`, which names the field path and the JSON types, never a value
+  from the body. `nil` → 200, an error → 500 and Mono delivers the event again. Without `OnUnparsed`
   such an event gets 200 and `OnError` gets an error wrapping
   `ErrUnparsed` whose text is `Unparsed.Message()`: the reason and a link
   to a new issue in the SDK's repository with the report filled in
@@ -1510,7 +1518,8 @@ case acquiring.HealthActive:       // ok
   process, in no guaranteed order: compare `modifiedDate` yourself.
 - `OnUnparsed` receives a signed state the SDK cannot read, or one without
   `invoiceId`, `status`, `amount` or `ccy` (`*acquiring.UnparsedWebhook`).
-  Without that function: 400, and `ErrWebhookUnparsed` in `OnError`.
+  Without that function: 400, and `ErrWebhookUnparsed` in `OnError`; set at
+  least one of the two.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; the handler keys a delivery
   as `invoiceId|sha256(body)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` is for code without

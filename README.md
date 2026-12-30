@@ -312,9 +312,11 @@ func main() {
 - якщо задано `Accounts`, пропускає до `OnEvent` лише події по цих рахунках
   і банках; решта отримує 200 і йде в `OnOtherAccount`,
 - підписану подію, яку SDK не може розібрати (поле не того типу чи тіло не
-  JSON) або в якій бракує id, часу, суми чи валюти, віддає сирою в `OnUnparsed` разом із причиною й готовим посиланням
-  на issue, а без `OnUnparsed` відповідає 200 і передає причину й посилання в
-  `OnError` (звіт перед надсиланням прочитайте),
+  JSON) або в якій бракує id, часу, суми чи валюти, віддає сирою в
+  `OnUnparsed` разом із причиною й готовим посиланням на issue, а без
+  `OnUnparsed` відповідає 200 і передає причину й посилання в `OnError` (звіт
+  перед надсиланням прочитайте); задайте хоча б одну з цих функцій, бо без
+  обох від такої події не лишиться сліду,
 - відсіює повторні доставки, щоб Mono-ретраї не виконали ваш callback двічі:
   типово в памʼяті цього процесу (10 000 подій), а для продакшену задайте
   `Dedup`, `DedupContext` чи `DedupClaim` з постійним сховищем,
@@ -424,6 +426,11 @@ func main() {
 
 Підпакет `corporate` також покриває monoКЕП — електронні підписи документів
 у мобільному додатку: `cli.SignatureCreate / SignatureStatus / SignatureCancel`.
+
+Події корпоративного вебхука приймає `corporate.NewBankRequestHandler`: перевіряє
+підпис і віддає сире тіло в `OnRequest`. Повтор події він типово відсіює за
+`statementItem.id` у пам'яті процесу й відповідає на нього 200; для постійного сховища
+задайте `Dedup`, `DedupContext` чи `DedupClaim`, а `NoDedup` дедуплікацію вимикає.
 
 Для `CallbackURL` змонтуйте `corporate.NewSignatureCallbackHandler` на окремому
 шляху з випадковим сегментом. Специфікація (v261113) не згадує підпису цього
@@ -1481,7 +1488,8 @@ case acquiring.HealthActive:       // ок
   процесу, але порядок не гарантовано: `modifiedDate` звіряйте самі.
 - `OnUnparsed` отримує підписаний стан, який SDK не може прочитати або в якому
   немає `invoiceId`, `status`, `amount` чи `ccy` (`*acquiring.UnparsedWebhook`).
-  Без цієї функції — 400 і `ErrWebhookUnparsed` в `OnError`.
+  Без цієї функції — 400 і `ErrWebhookUnparsed` в `OnError`; задайте хоча б
+  одну з двох.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; обробник ключує доставку як
   `invoiceId|sha256(тіла)`. `DedupKey(inv)` =
   `invoiceId|modifiedDate|status|walletData.status` — для коду без тіла.

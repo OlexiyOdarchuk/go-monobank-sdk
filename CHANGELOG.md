@@ -34,8 +34,9 @@
   `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
 
 - **Увага: `corporate.BankRequestHandler` дедуплікує за замовчуванням (#604).** Повтор
-  отримує 200 без `OnRequest`. Ключ — `statementItem.id`, як радить специфікація, а без нього
-  хеш тіла. Нові поля `BankRequestOptions`: `Dedup`, `DedupContext`, `DedupClaim` (типи з
+  отримує 200 без `OnRequest`. Ключ — `bank-request|` і `statementItem.id`, як радить
+  специфікація, а без нього хеш тіла; через префікс одне сховище може служити й
+  `webhook.Handler`. Нові поля `BankRequestOptions`: `Dedup`, `DedupContext`, `DedupClaim` (типи з
   пакета `webhook`) і `NoDedup`, що вимикає дедуплікацію; більше ніж одне з них — помилка
   `corporate.ErrDedupConflict`. Без власного сховища ключі живуть у пам'яті процесу.
 - `corporate.SignatureCallbackHandler` (`NewSignatureCallbackHandler`,
@@ -1281,7 +1282,8 @@
   - `acquiring.WebhookHandler`: стан без `invoiceId`, `status`, `amount` чи `ccy` йде в
     `OnUnparsed`, а без неї отримує 400. Раніше `OnEvent` отримував порожні поля.
   - `webhook.Handler`: тіло невідомого типу проходить дедуплікатор, а `OnUnknownType` працює
-    на контексті з `EventTimeout`. Без `OnUnknownType` `OnError` отримує `ErrUnknownType`;
+    на контексті з `EventTimeout`. Без `OnUnknownType` `OnError` отримує `ErrUnknownType`,
+    а дедуплікатор не питають; з нею збій сховища йде в `OnError`, а відповідь лишається 200;
     раніше про таку подію ніхто не дізнавався.
   - `corporate.BankRequestHandler`: подія `StatementItem` без рахунку за заданого `Accounts`
     йде в `OnRequest`, а не в `OnOtherAccount`. Текст `ErrBankKeyIDMismatch` більше не містить
