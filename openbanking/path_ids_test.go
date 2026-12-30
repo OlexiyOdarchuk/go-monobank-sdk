@@ -9,10 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathidtest"
 )
 
 // idCall is a call with one path identifier; status is what the bank
-// answers, path what it receives for the identifier "ID".
+// answers, path what it receives for the identifier "ID", query included.
 type idCall struct {
 	name   string
 	status int
@@ -43,7 +45,7 @@ func idCalls() []idCall {
 		{"Balances", http.StatusOK, "/ext/v2/accounts/ID/balances", func(ctx context.Context, c *Client, id string) error {
 			return callErr(c.Balances(ctx, id, acc))
 		}},
-		{"Transactions", http.StatusOK, "/ext/v2/accounts/ID/transactions", func(ctx context.Context, c *Client, id string) error {
+		{"Transactions", http.StatusOK, "/ext/v2/accounts/ID/transactions?bookingStatus=booked", func(ctx context.Context, c *Client, id string) error {
 			return callErr(c.Transactions(ctx, id, tx))
 		}},
 		{"Payment", http.StatusOK, payments + "ID", func(ctx context.Context, c *Client, id string) error {
@@ -91,7 +93,12 @@ func TestPathIDs_blank(t *testing.T) {
 // One character is enough, and whitespace around it is sent as it is. The
 // last three are the examples of the spec.
 func TestPathIDs_sent(t *testing.T) {
-	ids := []string{"x", "0", "ї", " x ", "\u00a0x", "2409105jHHToBoHe3Lqw", "hH1eKFyoP", "241212472HToBoHe3Lq1"}
+	ids := pathidtest.Accepted()
+	ids[" x "] = "%20x%20"
+	ids["\u00a0x"] = "%C2%A0x"
+	for _, id := range []string{"2409105jHHToBoHe3Lqw", "hH1eKFyoP", "241212472HToBoHe3Lq1"} {
+		ids[id] = id
+	}
 	for _, tc := range idCalls() {
 		t.Run(tc.name, func(t *testing.T) {
 			body := `{}`
@@ -101,13 +108,13 @@ func TestPathIDs_sent(t *testing.T) {
 			var path atomic.Value
 			reply := jsonHandler(tc.status, body)
 			cli, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				path.Store(r.URL.Path)
+				path.Store(r.RequestURI)
 				reply(w, r)
 			})
-			for _, id := range ids {
+			for id, segment := range ids {
 				require.NoError(t, tc.call(t.Context(), cli, id), "%q", id)
 				before, after, _ := strings.Cut(tc.path, "ID")
-				assert.Equal(t, before+id+after, path.Swap(""))
+				assert.Equal(t, before+segment+after, path.Swap(""))
 			}
 		})
 	}

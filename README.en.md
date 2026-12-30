@@ -651,6 +651,10 @@ if err != nil { return err }
 // → ship the goods → cli.ConfirmOrder(ctx, order.OrderID)
 ```
 
+When `Program.Type` is empty, `CreateOrder` sends `"type":"payment_installments"`
+without changing the request you passed in. It preserves any nonempty value.
+The spec marks the field as unused. The default is sent for compatibility.
+
 Body signing is automatic (HMAC-SHA256 with your store secret). For
 incoming bank callbacks: `cli.VerifyCallback(body, signatureHeader)`.
 Wrong-length signature → `ErrCallbackBadLength`; wrong MAC →
@@ -1036,6 +1040,14 @@ Other useful sentinel errors:
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
+
+The SDK refuses empty or blank path IDs before sending. Use `errors.Is` with
+`ErrEmptyID` in `personal`, `corporate` and `openbanking`, `business.ErrInvalidRequest`
+or `jar.ErrEmptyJarID`.
+
+A whitespace-only `Consent-ID` gives `openbanking.ErrMissingConsentID`. The invoice date on a
+guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
+`installment.ErrInvalidInvoice`.
 
 ### `bank` — public endpoints
 

@@ -9,6 +9,9 @@
 
 ### Added
 
+- `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
+  формі `YYYY-MM-DD` (#497).
+
 - `acquiring.ClassifyChargeWithPaid` і `acquiring.HealthAwaitingFirstPayment` (#515)
   враховують кількість успішних списань для рішення про доступ. Відповідь без `summary`
   декодується як 0 оплат, тож результат — `HealthAwaitingFirstPayment`; `totalPaid`, не більший
@@ -457,6 +460,21 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту (#524).**
+  Для виписок `personal` і `corporate` повертають `ErrEmptyID`, для `jar.ByLongID` —
+  `jar.ErrEmptyJarID`. У `business` методи `Account`, `AccountBalances`, `PaymentState`,
+  `Statement` і `StatementAll` повертають помилку, сумісну з `ErrInvalidRequest`.
+
+- **Увага: пробільний `Consent-ID` і некоректна дата рахунку в гарантійному листі тепер
+  відхиляються до запиту (#518).** `openbanking` повертає `ErrMissingConsentID`, а три методи
+  гарантійних листів `installment` перевіряють передану дату рахунку й повертають
+  `ErrInvalidInvoice`.
+
+- **Увага: `installment.CreateOrder` тепер надсилає поле `type` навіть за порожнього
+  `Program.Type` (#520).** У такому разі метод надсилає `"payment_installments"`.
+  Непорожнє значення передає без змін. За специфікацією поле не використовується,
+  значення надсилається за замовчуванням для сумісності.
 
 - **Увага: `acquiring.ClassifySubscription` для активної підписки без оплат повертає
   `HealthAwaitingFirstPayment` (#515).** Доступ і пільговий період ще не діють. Так само й

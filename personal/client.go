@@ -43,6 +43,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
@@ -155,7 +156,7 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 
 // Transactions returns statement entries for account accountID
 // within [from, to] (inclusive). accountID is an account or jar id
-// from [bank.ClientInfo], or "0" for the default account; an empty one
+// from [bank.ClientInfo], or "0" for the default account; an empty or blank one
 // returns [ErrEmptyID] and nothing is sent. A zero to
 // omits the {to} segment, which the spec defines as "until now". The
 // bank returns at most [bank.StatementMaxRows] transactions per call
@@ -169,7 +170,7 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 // [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/#tag/Klientski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
-	if accountID == "" {
+	if pathid.Invalid(accountID) {
 		return nil, errEmptyAccountID
 	}
 	uri := "/personal/statement/" + url.PathEscape(accountID) +
@@ -193,7 +194,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // newest transaction first. It slices the range into consecutive 31-day
 // windows ([bank.MaxStatementWindow]) and reads them from to backwards.
 //
-// An empty accountID returns [ErrEmptyID], before the range is looked at.
+// An empty or blank accountID returns [ErrEmptyID], before the range is looked at.
 //
 // A zero to means "until now". Both bounds are inclusive and counted in
 // whole Unix seconds, as the API counts them: fractions of a second are
@@ -238,7 +239,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 // starts. No request has from equal to to, which the bank answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, to time.Time) (bank.Transactions, error) {
-	if accountID == "" {
+	if pathid.Invalid(accountID) {
 		return nil, errEmptyAccountID
 	}
 	now := c.clock()

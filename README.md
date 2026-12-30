@@ -642,6 +642,11 @@ if err != nil { return err }
 // → видали товар → cli.ConfirmOrder(ctx, order.OrderID)
 ```
 
+Якщо `Program.Type` порожній, `CreateOrder` надсилає `"type":"payment_installments"`.
+Непорожнє значення передає без змін. Саму структуру запиту метод не змінює.
+За специфікацією поле не використовується. Значення надсилається за
+замовчуванням для сумісності.
+
 Підпис тіла рахується автоматично (HMAC-SHA256 з вашим store-secret).
 Для вхідного callback від банку — `cli.VerifyCallback(body, signatureHeader)`.
 Невалідна довжина підпису → `ErrCallbackBadLength`; невалідний MAC →
@@ -1013,6 +1018,14 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
+
+Порожні ідентифікатори в шляху та ті, що складаються лише з пробільних символів,
+SDK відхиляє до відправлення. Перевіряйте `ErrEmptyID` у `personal`, `corporate`
+і `openbanking`, `business.ErrInvalidRequest` або `jar.ErrEmptyJarID` через `errors.Is`.
+
+Пробільний `Consent-ID` дає `openbanking.ErrMissingConsentID`. У гарантійному листі дату
+рахунку можна пропустити. Некоректна дата (потрібно `YYYY-MM-DD`) дає
+`installment.ErrInvalidInvoice`.
 
 ### `bank` — публічні endpoint-и
 
