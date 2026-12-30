@@ -377,6 +377,9 @@
 
 - **[Agent Skill для Go](skills/monobank/SKILL.md) (#76).** Додано поради щодо
   інтеграції SDK, пʼять прикладів з тестами й архів `monobank-skill.zip` у релізах.
+- **`webhook.Options.OnUnknownEvent` (#604)** отримує подію невідомого типу, як і
+  `OnUnknownType`, але може повернути помилку: тоді відповідь 500, і банк повторить доставку.
+  Обидві функції разом — помилка `webhook.ErrUnknownTypeConflict`.
 - **Пакет `undocumented` з `Configure`** для налаштування звітів про незадокументовану
   поведінку API monobank, а також тип `Report` і `Kind`. Поки що SDK нічого не виявляє й
   нічого не надсилає: `Configure` лише зберігає налаштування.

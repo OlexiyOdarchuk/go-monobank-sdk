@@ -1271,9 +1271,10 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   reads it) and is not listed gets 200 without `OnUnparsed`, and `OnError`
   gets an error wrapping `ErrUnparsedOtherAccount`; an event whose account
   cannot be read goes to `OnUnparsed`. An event of a type the SDK does not
-  know goes to `OnUnknownType`, whatever the shape of its `data`, once per
-  body; without that function the answer is 200 and `OnError` gets
-  `ErrUnknownType`.
+  know goes to `OnUnknownEvent`, whatever the shape of its `data`, once per
+  body: an error → 500 and another delivery. The older `OnUnknownType` returns
+  no error; set at most one of them. Without either the answer is 200 and
+  `OnError` gets `ErrUnknownType`.
 - `Options.EventTimeout` (30 s by default) bounds the deduper's check and
   `OnEvent`. Their context keeps the request's values but is not
   cancelled with it. The handler answers after `OnEvent`, so

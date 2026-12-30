@@ -159,11 +159,11 @@ type Options struct {
 	// request and gets 503 when that ends.
 	EventTimeout time.Duration
 
-	// OnUnknownType is optional. It receives the raw body of a signed
+	// OnUnknownEvent is optional. It receives the raw body of a signed
 	// event whose "type" is not one of the Type* constants, or that has
-	// none: the event is authentic, the SDK just does not know it yet. The
-	// answer is 200 and the event does not come again: store it, or hand it
-	// to something that does.
+	// none: the event is authentic, the SDK just does not know it yet. A nil
+	// error → 200; an error → 500, and Mono delivers the event again, as
+	// with OnEvent.
 	//
 	// It runs as OnEvent does: on the context of EventTimeout, after the age
 	// check, the deduper and the relay. The deduper's key is "sha256:" and
@@ -171,9 +171,15 @@ type Options struct {
 	// tells one event from another, so it is not deduplicated. Accounts does
 	// not apply to it.
 	//
-	// When OnUnknownType is not set, such an event is answered 200, because
-	// three failed deliveries switch the webhook off, and OnError receives an
-	// error wrapping [ErrUnknownType].
+	// When neither OnUnknownEvent nor OnUnknownType is set, such an event is
+	// answered 200, because three failed deliveries switch the webhook off,
+	// and OnError receives an error wrapping [ErrUnknownType].
+	OnUnknownEvent func(ctx context.Context, raw []byte) error
+
+	// OnUnknownType is the older form of OnUnknownEvent: it cannot return an
+	// error, so an event it could not handle is answered 200 all the same
+	// and does not come again. Setting both is an error
+	// ([ErrUnknownTypeConflict]).
 	OnUnknownType func(ctx context.Context, raw []byte)
 
 	// OnPayment is optional. It receives the final state of a payment made
@@ -391,7 +397,7 @@ type Options struct {
 //     of OnEvent: 200, or 500 when it returns an error.
 //   - The final state of a payment goes to [Options.OnPayment], with the
 //     same answers, and an event of a type the SDK does not know to
-//     [Options.OnUnknownType].
+//     [Options.OnUnknownEvent].
 //   - Nothing but [Options.OnError] is called, asked or queued for before
 //     the signature is verified.
 //   - An event already processed → 200 without OnEvent, OnUnparsed or
@@ -467,6 +473,9 @@ var (
 	// ErrDedupConflict indicates that more than one of Options.Dedup,
 	// Options.DedupContext, Options.DedupClaim and Options.NoDedup is set.
 	ErrDedupConflict = errors.New("webhook.Options: set at most one of Dedup, DedupContext, DedupClaim and NoDedup")
+	// ErrUnknownTypeConflict indicates that both Options.OnUnknownEvent and
+	// Options.OnUnknownType are set.
+	ErrUnknownTypeConflict = errors.New("webhook.Options: set at most one of OnUnknownEvent and OnUnknownType")
 	// ErrInvalidAccounts indicates that Options.Accounts is an empty
 	// non-nil list or contains an empty id.
 	ErrInvalidAccounts = errors.New("webhook.Options.Accounts: want nil or a list of non-empty ids")
@@ -502,6 +511,9 @@ func NewHandler(_ context.Context, opts Options) (*Handler, error) {
 	}
 	if set > 1 {
 		return nil, ErrDedupConflict
+	}
+	if opts.OnUnknownEvent != nil && opts.OnUnknownType != nil {
+		return nil, ErrUnknownTypeConflict
 	}
 	accounts, err := accountSet(opts.Accounts)
 	if err != nil {
@@ -802,7 +814,7 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 		if hasData(body) || isPayment(body) {
 			id = unparsedKey(body)
 		}
-		h.process(w, r, id, "OnUnknownType", func(ctx context.Context) error {
+		h.process(w, r, id, "OnUnknownEvent", func(ctx context.Context) error {
 			return h.unknown(ctx, body)
 		}, nil, body, arrived)
 	case h.otherAccount(d.event):
@@ -824,12 +836,14 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 // or reports that there is none.
 func (h *Handler) unknown(ctx context.Context, body []byte) error {
 	switch {
+	case h.opts.OnUnknownEvent != nil:
+		return h.opts.OnUnknownEvent(ctx, body)
 	case h.opts.OnUnknownType != nil:
 		h.opts.OnUnknownType(ctx, body)
 	case isPayment(body):
 		h.reportError(fmt.Errorf("webhook: the final state of a payment was not handled, OnPayment is not set: %w", ErrUnknownType))
 	default:
-		h.reportError(fmt.Errorf("webhook: an event was not handled, OnUnknownType is not set: %w", ErrUnknownType))
+		h.reportError(fmt.Errorf("webhook: an event was not handled, OnUnknownEvent is not set: %w", ErrUnknownType))
 	}
 
 	return nil
