@@ -109,6 +109,9 @@ func (rs SalaryRegistryRecipients) LogValue() slog.Value {
 	return listValue(len(rs), func(i int) slog.Value { return rs[i].LogValue() })
 }
 
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (rs SalaryRegistryRecipients) Format(f fmt.State, verb rune) { redact.FormatList(f, verb, rs) }
+
 // SalaryRegistryRecipientErrors lists the problems found in one uploaded
 // row. It is a named type for the same reason as [SalaryRegistryRecipients].
 type SalaryRegistryRecipientErrors []SalaryRegistryRecipientError
@@ -116,6 +119,11 @@ type SalaryRegistryRecipientErrors []SalaryRegistryRecipientError
 // LogValue implements [slog.LogValuer] for the slice.
 func (es SalaryRegistryRecipientErrors) LogValue() slog.Value {
 	return listValue(len(es), func(i int) slog.Value { return es[i].LogValue() })
+}
+
+// Format prints, for every verb, the masked views of the elements: [a b].
+func (es SalaryRegistryRecipientErrors) Format(f fmt.State, verb rune) {
+	redact.FormatList(f, verb, es)
 }
 
 // LogValue hides all search identifiers.
