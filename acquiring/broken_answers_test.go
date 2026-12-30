@@ -1,0 +1,199 @@
+package acquiring_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+)
+
+// breakingOff is a client of a server that promises 500 bytes more than body
+// and closes the connection after body.
+func breakingOff(t *testing.T, body string) *acquiring.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)+500))
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+
+	return acquiring.New("tok", monobank.WithBaseURL(srv.URL))
+}
+
+func paymentDirect(ctx context.Context, c *acquiring.Client) (*acquiring.PaymentDirectResponse, error) {
+	return c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 1, InitiationKind: acquiring.InitMerchant})
+}
+
+func TestAnswers_connectionBreaksOff(t *testing.T) {
+	for _, tc := range answerCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, tc.call(t.Context(), breakingOff(t, tc.good)), "the JSON value came whole")
+			require.NoError(t, tc.call(t.Context(), breakingOff(t, tc.good+" \n")))
+
+			for name, body := range map[string]string{
+				"nothing came": "", "half": tc.good[:len(tc.good)/2], "one byte short": tc.good[:len(tc.good)-1], "an open brace": "{",
+			} {
+				err := tc.call(t.Context(), breakingOff(t, body))
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF, name)
+				assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone), "%s: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestAnswers_tooLong(t *testing.T) {
+	limited := func(body string) *acquiring.Client {
+		return acquiring.New("tok", monobank.WithMaxResponseSize(int64(len(body))), monobank.WithHTTPDoer(
+			doerFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body + strings.Repeat(" ", 100))),
+				}, nil
+			})))
+	}
+	for _, tc := range answerCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, tc.call(t.Context(), limited(tc.good)), "all that was cut off is spaces")
+
+			err := tc.call(t.Context(), limited(tc.good[:len(tc.good)-1]))
+			require.ErrorIs(t, err, monobank.ErrResponseTooLarge)
+			assert.Equal(t, tc.write, strings.Contains(err.Error(), mayHaveBeenDone), "%v", err)
+		})
+	}
+}
+
+// Of an answer cut in the middle, the fields before the cut are read.
+func TestWriteAnswers_cutOffKeepTheID(t *testing.T) {
+	const start = `{"invoiceId":"p2_x","status":"proc`
+	for name, c := range map[string]*acquiring.Client{"cut": breakingOff(t, start), "cut without an error": answering(start)} {
+		out, err := paymentDirect(t.Context(), c)
+		require.ErrorContains(t, err, "p2_x", name)
+		assert.Contains(t, err.Error(), mayHaveBeenDone)
+		require.NotNil(t, out, name)
+		assert.Equal(t, "p2_x", out.InvoiceID)
+		assert.Empty(t, out.Status)
+	}
+	out, err := paymentDirect(t.Context(), breakingOff(t, `{"invoiceId":"p2_x","status":"success","amount":1,"ccy":980}`))
+	require.NoError(t, err)
+	assert.Equal(t, acquiring.StatusSuccess, out.Status)
+
+	// Half an id is not an id.
+	for _, body := range []string{`{"invoiceId":"p2_`, `{"invoiceId":123`} {
+		_, err := paymentDirect(t.Context(), breakingOff(t, body))
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "p2_", body)
+		assert.NotContains(t, err.Error(), "123", body)
+	}
+
+	// The answers without an id: that of the request.
+	_, err = breakingOff(t, `{"sta`).CancelInvoicePartial(t.Context(), &acquiring.PartialCancelRequest{InvoiceID: "p2_y", Amount: 5})
+	require.ErrorContains(t, err, "p2_y")
+	_, err = breakingOff(t, "").FinalizeInvoice(t.Context(), &acquiring.FinalizeRequest{InvoiceID: "p2_y", Amount: 5})
+	require.ErrorContains(t, err, "p2_y")
+	_, err = breakingOff(t, "").POSTransactionCancelWithResponse(t.Context(), &acquiring.POSTransactionCancelRequest{RRN: "601891", Amount: 5})
+	require.ErrorContains(t, err, "601891")
+	require.ErrorContains(t, err, mayHaveBeenDone)
+}
+
+// A request without a 200 is reported as before: the note is about answers.
+func TestWriteAnswers_noAnswerIsUnchanged(t *testing.T) {
+	refused := errors.New("refused")
+	_, err := paymentDirect(t.Context(), acquiring.New("tok", monobank.WithHTTPDoer(doerFunc(
+		func(*http.Request) (*http.Response, error) { return nil, refused }))))
+	require.ErrorIs(t, err, refused)
+	assert.NotContains(t, err.Error(), mayHaveBeenDone)
+}
+
+func TestReceipt_connectionBreaksOff(t *testing.T) {
+	_, err := breakingOff(t, `{"file":"cG`).Receipt(t.Context(), "p2_x", "me@mail.com")
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.ErrorContains(t, err, "letter may have been sent")
+	assert.NotContains(t, err.Error(), "me@mail.com")
+
+	_, err = breakingOff(t, `{"file":"cG`).Receipt(t.Context(), "p2_x", "")
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.NotContains(t, err.Error(), "letter")
+}
+
+func TestPollInvoice_goesOnAfterABrokenAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := 0
+		cli := acquiring.New("tok", monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+			n++
+			var body io.Reader = strings.NewReader(invoiceAnswer)
+			if n == 1 {
+				body = io.MultiReader(strings.NewReader(invoiceAnswer[:20]), errReader{})
+			}
+
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(body)}, nil
+		})))
+		inv, err := cli.PollInvoice(t.Context(), "p2_x", acquiring.PollOptions{Timeout: time.Minute})
+		require.NoError(t, err)
+		assert.Equal(t, acquiring.InvoiceSuccess, inv.Status)
+		assert.Equal(t, 2, n)
+	})
+}
+
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+// The writes whose 200 has no body in the spec.
+func TestWritesWithoutAnAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		id   string // of the request, as far as the error may show it
+		call func(context.Context, *acquiring.Client) error
+	}{
+		"RemoveInvoice": {"p2_y", func(ctx context.Context, c *acquiring.Client) error { return c.RemoveInvoice(ctx, "p2_y") }},
+		"SubscriptionEdit": {"s2_y", func(ctx context.Context, c *acquiring.Client) error {
+			return c.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{SubscriptionID: "s2_y", Action: acquiring.SubscriptionCancel})
+		}},
+		"SubscriptionRemove": {"s2_y", func(ctx context.Context, c *acquiring.Client) error { return c.SubscriptionRemove(ctx, "s2_y") }},
+		"POSTransactionCancel": {"601891", func(ctx context.Context, c *acquiring.Client) error {
+			return c.POSTransactionCancel(ctx, &acquiring.POSTransactionCancelRequest{RRN: "601891", Amount: 1})
+		}},
+		"QRResetAmount":    {"OBJE", func(ctx context.Context, c *acquiring.Client) error { return c.QRResetAmount(ctx, "OBJE") }},
+		"DeleteCard":       {"", func(ctx context.Context, c *acquiring.Client) error { return c.DeleteCard(ctx, "card-token-y") }},
+		"MonoPayKeyDelete": {"key-y", func(ctx context.Context, c *acquiring.Client) error { return c.MonoPayKeyDelete(ctx, "key-y") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, body := range []string{
+				``, ` `, `{}`, `null`, `[]`, `"ok"`, `<html>`, `{"status":"ok"}`, `{"errCode":null}`, `{"errCode":""}`, `{"errCode":" "}`,
+				`{"errCode":{}}`, `{"status":`,
+			} {
+				require.NoError(t, tc.call(t.Context(), answering(body)), body)
+				require.NoError(t, tc.call(t.Context(), breakingOff(t, body)), "broken off: %s", body)
+			}
+			tooLong := acquiring.New("tok", monobank.WithMaxResponseSize(1), monobank.WithHTTPDoer(doerFunc(
+				func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"a":1}`))}, nil
+				})))
+			require.NoError(t, tc.call(t.Context(), tooLong))
+
+			const refusal = `{"errCode":"INTERNAL_ERROR","errText":"x"}`
+			for form, c := range map[string]*acquiring.Client{
+				"whole": answering(refusal), "broken off": breakingOff(t, refusal), "cut in the middle": breakingOff(t, refusal[:30]),
+			} {
+				err := tc.call(t.Context(), c)
+				require.ErrorContains(t, err, "INTERNAL_ERROR", form)
+				require.ErrorContains(t, err, mayHaveBeenDone, form)
+				require.ErrorIs(t, err, monobank.ErrEmptyResponse, form)
+				assert.Contains(t, err.Error(), tc.id)
+				assert.NotContains(t, err.Error(), "card-token-y")
+				assert.NotContains(t, err.Error(), "\n")
+			}
+			require.ErrorContains(t, tc.call(t.Context(), answering(`{"errCode":59}`)), "59")
+		})
+	}
+}

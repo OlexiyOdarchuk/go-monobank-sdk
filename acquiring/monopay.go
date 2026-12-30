@@ -89,7 +89,7 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, keyID)
 }
 
 // MonoPayKeyList returns every imported merchant key.

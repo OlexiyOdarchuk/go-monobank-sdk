@@ -2,9 +2,12 @@ package acquiring
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"slices"
@@ -84,41 +87,112 @@ func withNote(err error, note string) error {
 // object is a JSON object of an answer with its fields not decoded yet.
 type object map[string]json.RawMessage
 
-// send sends req and returns the body of the 200. The errors are those of
-// the client, unchanged.
-func (c *Client) send(req *http.Request) ([]byte, error) {
-	var body []byte
-	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
-		return nil, err
+// answerBody is the body of a 200 as far as it came.
+type answerBody struct {
+	bytes.Buffer
+
+	arrived bool
+}
+
+// ReadFrom is what [io.Copy] calls once there is an answer with the expected
+// status, even if not a byte of its body comes.
+func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
+	b.arrived = true
+
+	return b.Buffer.ReadFrom(r)
+}
+
+// send sends req. err is for a request without a 200, as the client returns
+// it. cut says why the body of the 200 did not come whole; body is then what
+// did come.
+func (c *Client) send(req *http.Request) (body []byte, cut, err error) {
+	var b answerBody
+	err = c.c.Do(req, &b, http.StatusOK)
+	if b.arrived {
+		return b.Bytes(), err, nil
 	}
 
-	return body, nil
+	return nil, nil, err
+}
+
+// sendWrite sends a write whose 200 has no body in the spec. id is the id
+// of the operation, "" if the request has none. Whatever the body is, the
+// write is done, unless there is an errCode in it.
+func (c *Client) sendWrite(req *http.Request, id string) error {
+	body, cut, err := c.send(req)
+	if err != nil {
+		return err
+	}
+	o, _ := parseAnswer(body, cut)
+	if code := o.errCode(); code != "" {
+		return mayBeDone(id, incomplete("the answer has errCode "+code))
+	}
+
+	return nil
 }
 
 // fetch sends req and returns the object the bank answered with.
 func (c *Client) fetch(req *http.Request) (object, error) {
-	body, err := c.send(req)
+	body, cut, err := c.send(req)
+	if err != nil {
+		return nil, err
+	}
+	o, err := parseAnswer(body, cut)
 	if err != nil {
 		return nil, err
 	}
 
-	return parseAnswer(body)
+	return o, nil
 }
 
-// parseAnswer reads body as one JSON object with nothing after it.
-func parseAnswer(body []byte) (object, error) {
-	if len(bytes.TrimSpace(body)) == 0 {
+// parseAnswer reads body as one JSON object with nothing after it. If that
+// is all there, it does not matter that the connection broke off afterwards;
+// otherwise the error is cut, if there is one. The fields that could be read
+// come with an error too.
+func parseAnswer(body []byte, cut error) (object, error) {
+	var o object
+	err := json.Unmarshal(body, &o)
+	switch {
+	case err == nil && o == nil:
+		return nil, incomplete("the answer is null")
+	case err == nil:
+		return o, nil
+	case cut != nil:
+		return firstFields(body), cut
+	case len(bytes.TrimSpace(body)) == 0:
 		return nil, undecodable(monobank.ErrEmptyResponse)
+	default:
+		return firstFields(body), undecodable(err)
+	}
+}
+
+// firstFields returns the fields of a JSON object up to the first place that
+// cannot be read, nil if there is none.
+func firstFields(body []byte) object {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil
 	}
 	var o object
-	if err := json.Unmarshal(body, &o); err != nil {
-		return nil, undecodable(err)
+	for {
+		name, err := dec.Token()
+		if err != nil {
+			return o
+		}
+		key, ok := name.(string)
+		if !ok {
+			return o // the closing brace
+		}
+		var raw json.RawMessage
+		// A number at the very end may lack its last digits.
+		if dec.Decode(&raw) != nil || dec.InputOffset() == int64(len(body)) {
+			return o
+		}
+		if o == nil {
+			o = object{}
+		}
+		o[key] = raw
 	}
-	if o == nil {
-		return nil, incomplete("the answer is null")
-	}
-
-	return o, nil
 }
 
 // field returns the value of name, nil if it is absent or null. Like
@@ -283,11 +357,17 @@ func checkCurrency(raw json.RawMessage) error {
 // there is one, tells why.
 func (o object) lacks(name string) error {
 	what := "the answer has no " + name
-	if code := o.text("errCode"); code != "" {
-		what += ", but errCode " + banktext.Escape(banktext.Code(code))
+	if code := o.errCode(); code != "" {
+		what += ", but errCode " + code
 	}
 
 	return incomplete(what)
+}
+
+// errCode returns the bank's errCode in a form for the text of an error, ""
+// if there is none.
+func (o object) errCode() string {
+	return banktext.Escape(banktext.Code(strings.TrimSpace(o.text("errCode"))))
 }
 
 // needAny returns an error if none of names has a value that can be read.
@@ -307,24 +387,22 @@ func (o object) needAny(bad map[string]error, names ...string) error {
 // the answer cannot be used, the error says that the operation may have
 // been done, and what could be read comes with it.
 func readWrite[T any](c *Client, req *http.Request, out *T, id string, needs ...string) (*T, error) {
-	body, err := c.send(req)
+	body, cut, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
-	o, err := parseAnswer(body)
-	if err != nil {
+	o, err := parseAnswer(body, cut)
+	id = cmp.Or(id, o.text(fieldInvoiceID), o.text(fieldSubscriptionID))
+	if len(o) == 0 && err != nil {
 		return nil, mayBeDone(id, err)
 	}
 	got, bad := decode[T](o)
 	*out = got
-	if id == "" {
-		id = o.text(fieldInvoiceID)
-	}
-	if id == "" {
-		id = o.text(fieldSubscriptionID)
+	if err == nil {
+		err = o.need(bad, needs...)
 	}
 
-	return out, mayBeDone(id, o.need(bad, needs...))
+	return out, mayBeDone(id, err)
 }
 
 // readObject sends a read and reads its answer into out, of which it needs
@@ -350,7 +428,7 @@ func readObject[T any](c *Client, req *http.Request, out *T, needs ...string) (*
 func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 	raw := o.field(name)
 	if raw == nil {
-		if o.text("errCode") != "" || (required && !o.has(name)) {
+		if o.errCode() != "" || (required && !o.has(name)) {
 			return nil, o.lacks(name)
 		}
 
@@ -440,9 +518,9 @@ func readRows[T any](name, idName string, rows []json.RawMessage, read func(obje
 	return out, &answerError{text: text, causes: causes}
 }
 
-// readInvoice reads the state of an invoice. An entry of cancelList
-// that cannot be used gives an error next to the state, since without the
-// entry a refund would go unseen.
+// readInvoice reads the state of an invoice. An entry of cancelList or a
+// finalAmount that cannot be used gives an error next to the state: without
+// the entry a refund would go unseen, and 0 is not what was captured.
 func readInvoice(o object) (*InvoiceStatusResponse, error) {
 	refunds, refundsErr := readRefunds(o, "extRef", readCancelOp)
 	o.drop(fieldCancelList)
@@ -452,7 +530,16 @@ func readInvoice(o object) (*InvoiceStatusResponse, error) {
 		return &out, err
 	}
 
-	return &out, refundsErr
+	return &out, both(unreadable(bad, "finalAmount"), refundsErr)
+}
+
+// both returns one error of a and b, either of which may be nil.
+func both(a, b error) error {
+	if a == nil || b == nil {
+		return cmp.Or(a, b)
+	}
+
+	return &answerError{text: a.Error() + "; " + strings.TrimPrefix(b.Error(), "acquiring: "), causes: []error{a, b}}
 }
 
 // readRefunds reads the cancelList of an invoice or of a statement row; an
@@ -499,7 +586,7 @@ func readStatementRow(o object) (StatementInvoice, error) {
 		return out, err
 	}
 
-	return out, unreadable(bad, "splitReceiverList")
+	return out, unreadable(bad, "profitAmount", "agentFee", "splitReceiverList")
 }
 
 func readStatementRefund(o object) (StatementRefund, error) {
@@ -521,6 +608,58 @@ func readSubscriptionListItem(o object) (SubscriptionListItem, error) {
 	out, bad := decode[SubscriptionListItem](o)
 
 	return out, o.need(bad, fieldSubscriptionID, fieldStatus, fieldAmount)
+}
+
+// readWalletCard needs what a card is charged by and shown as.
+func readWalletCard(o object) (WalletCard, error) {
+	o.asText("country")
+	out, bad := decode[WalletCard](o)
+
+	return out, o.need(bad, "cardToken", "maskedPan")
+}
+
+// walkPages yields the rows of every page from the given one on. fetch
+// returns the rows of a page and the number of pages, below 1 if the answer
+// does not say; ok is false if there is no page to go on from.
+func walkPages[T any](
+	ctx context.Context, page int, yield func(T, error) bool, fetch func(page int) (rows []T, pages int, ok bool, err error),
+) {
+	var none T
+	last := 0
+	for page = max(page, 1); ; page++ {
+		if err := ctx.Err(); err != nil {
+			_ = yield(none, err)
+
+			return
+		}
+		rows, pages, ok, err := fetch(page)
+		if !ok {
+			_ = yield(none, err)
+
+			return
+		}
+		for _, row := range rows {
+			if !yield(row, nil) {
+				return
+			}
+		}
+		if err != nil && !yield(none, err) {
+			return
+		}
+		if pages > 0 {
+			last = pages
+		}
+		if last < 1 {
+			if len(rows) > 0 || err != nil {
+				_ = yield(none, errNoPageCount())
+			}
+
+			return
+		}
+		if page >= last {
+			return
+		}
+	}
 }
 
 // errNoPageCount ends a walk over pages whose rows came without the number

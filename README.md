@@ -702,9 +702,10 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 Відповідь 200 без потрібного поля теж дає помилку, `errors.Is` знаходить у ній
 `monobank.ErrEmptyResponse`. Для запису (рахунок, списання, повернення) вона
 каже, що операцію могло бути виконано: це втрачена відповідь, правила ті самі.
-`Statement`, `SubscriptionList` і `SubscriptionPayments` пропускають рядок без ID,
-статусу, суми чи валюти й повертають решту рядків разом із помилкою; так само
-`InvoiceStatus` з історією повернень. Така відповідь неповна.
+Так само, якщо відповідь обірвалася посередині або має `errCode`. `Statement`,
+`SubscriptionList`, `SubscriptionPayments` і `Wallet` пропускають рядок без
+потрібного поля (ID, статусу, суми, валюти) й повертають решту разом із помилкою; так
+само `InvoiceStatus` з історією повернень. Така відповідь неповна.
 
 Перш ніж вирішити, що замовлення оплачене або не оплачене:
 
@@ -1441,7 +1442,7 @@ mux.Handle("/mono/webhook", h)
 //    інвойсів статус треба опитувати. Плюс diff виписки.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
-}) // → термінальний стан або acquiring.ErrPollTimeout; 429, 5xx і обрив звʼязку перечікує
+}) // → термінальний стан або acquiring.ErrPollTimeout; 408, 429, 5xx і обрив звʼязку перечікує
 if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }

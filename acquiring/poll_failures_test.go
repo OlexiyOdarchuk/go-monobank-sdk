@@ -58,7 +58,7 @@ func pollClient(replies ...reply) (*acquiring.Client, *[]time.Time) {
 
 func TestPollInvoice_goesOnAfterATemporaryFailure(t *testing.T) {
 	for name, failure := range map[string]reply{
-		"429": {status: 429}, "500": {status: 500}, "503": {status: 503}, "599": {status: 599},
+		"408": {status: 408}, "429": {status: 429}, "500": {status: 500}, "503": {status: 503}, "599": {status: 599},
 		"TMR with another status": {status: 400, body: `{"errCode":"TMR"}`},
 		"dropped connection":      {err: io.ErrUnexpectedEOF},
 		"request timeout":         {err: context.DeadlineExceeded},
@@ -145,7 +145,7 @@ func TestPollInvoice_failureUntilTimeout(t *testing.T) {
 // Waiting does not help here, but the last status is not lost.
 func TestPollInvoice_failureThatEndsIt(t *testing.T) {
 	for name, failure := range map[string]reply{
-		"400": {status: 400}, "403": {status: 403}, "404": {status: 404}, "408": {status: 408},
+		"400": {status: 400}, "403": {status: 403}, "404": {status: 404}, "409": {status: 409},
 		"not JSON": {body: `<html>`}, "no status": {body: `{"invoiceId":"p2_x","amount":1,"ccy":980}`}, "empty": {},
 	} {
 		t.Run(name, func(t *testing.T) {

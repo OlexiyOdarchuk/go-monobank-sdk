@@ -322,7 +322,7 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, in.SubscriptionID)
 }
 
 // SubscriptionRemove invalidates a subscription that has not been
@@ -349,7 +349,7 @@ func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) 
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, subscriptionID)
 }
 
 // SubscriptionStatus returns the subscription's current state:
@@ -493,47 +493,21 @@ func (c *Client) SubscriptionPayments(ctx context.Context, opts SubscriptionPaym
 //
 // An error for rows that cannot be read comes after the readable rows of
 // the page; a caller that does not stop at it gets the next page. Any other
-// error is the last item. That includes a page with rows but without
-// TotalPages, since there may be more rows.
+// error is the last item. That includes a page with rows if no page said
+// what TotalPages is, since there may be more rows. An empty page before the
+// last one does not end the walk.
 func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListOptions) iter.Seq2[SubscriptionListItem, error] {
 	return func(yield func(SubscriptionListItem, error) bool) {
-		page := opts.Page
-		if page < 1 {
-			page = 1
-		}
-		for {
-			if err := ctx.Err(); err != nil {
-				_ = yield(SubscriptionListItem{}, err)
-				return
-			}
+		walkPages(ctx, opts.Page, yield, func(page int) ([]SubscriptionListItem, int, bool, error) {
 			cur := opts
 			cur.Page = page
 			resp, err := c.SubscriptionList(ctx, cur)
 			if resp == nil {
-				_ = yield(SubscriptionListItem{}, err)
-				return
+				return nil, 0, false, err
 			}
-			for _, s := range resp.List {
-				if !yield(s, nil) {
-					return
-				}
-			}
-			if err != nil && !yield(SubscriptionListItem{}, err) {
-				return
-			}
-			if len(resp.List) == 0 && err == nil {
-				return
-			}
-			if resp.Pagination.TotalPages < 1 {
-				_ = yield(SubscriptionListItem{}, errNoPageCount())
 
-				return
-			}
-			if page >= resp.Pagination.TotalPages {
-				return
-			}
-			page++
-		}
+			return resp.List, resp.Pagination.TotalPages, true, err
+		})
 	}
 }
 
@@ -542,42 +516,15 @@ func (c *Client) SubscriptionListAll(ctx context.Context, opts SubscriptionListO
 // in [Client.SubscriptionListAll].
 func (c *Client) SubscriptionPaymentsAll(ctx context.Context, opts SubscriptionPaymentsOptions) iter.Seq2[SubscriptionPayment, error] {
 	return func(yield func(SubscriptionPayment, error) bool) {
-		page := opts.Page
-		if page < 1 {
-			page = 1
-		}
-		for {
-			if err := ctx.Err(); err != nil {
-				_ = yield(SubscriptionPayment{}, err)
-				return
-			}
+		walkPages(ctx, opts.Page, yield, func(page int) ([]SubscriptionPayment, int, bool, error) {
 			cur := opts
 			cur.Page = page
 			resp, err := c.SubscriptionPayments(ctx, cur)
 			if resp == nil {
-				_ = yield(SubscriptionPayment{}, err)
-				return
+				return nil, 0, false, err
 			}
-			for _, p := range resp.Payments {
-				if !yield(p, nil) {
-					return
-				}
-			}
-			if err != nil && !yield(SubscriptionPayment{}, err) {
-				return
-			}
-			if len(resp.Payments) == 0 && err == nil {
-				return
-			}
-			if resp.Pagination.TotalPages < 1 {
-				_ = yield(SubscriptionPayment{}, errNoPageCount())
 
-				return
-			}
-			if page >= resp.Pagination.TotalPages {
-				return
-			}
-			page++
-		}
+			return resp.Payments, resp.Pagination.TotalPages, true, err
+		})
 	}
 }

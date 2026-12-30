@@ -23,6 +23,9 @@ import (
 //
 // A slog JSON handler writes this slice as wire JSON. To keep the
 // mask, log individual elements or just the count.
+//
+// A card that is null or has no CardToken or MaskedPan is left out, and the
+// others come together with an error.
 func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, error) {
 	q := url.Values{}
 	if walletID != "" {
@@ -36,19 +39,17 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var rows []object
-	if err := c.readList(req, &rows, "wallet", true); err != nil || rows == nil {
+	o, err := c.fetch(req)
+	if err != nil {
 		return nil, err
 	}
-	cards := make([]WalletCard, len(rows))
-	for i, o := range rows {
-		o.asText("country")
-		if err := unmarshalObject(o, &cards[i]); err != nil {
-			return nil, undecodable(err)
-		}
+	rows, err := o.list("wallet", true)
+	if err != nil {
+		return nil, err
 	}
 
-	return cards, nil
+	// A card has no field that may stand in an error.
+	return readRows("wallet", "", rows, readWalletCard)
 }
 
 // DeleteCard removes a tokenized card from a wallet. Afterwards its
@@ -73,7 +74,7 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, "")
 }
 
 // checkWalletTokens refuses a token of whitespace only. An empty one is

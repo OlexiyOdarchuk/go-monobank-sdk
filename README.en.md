@@ -711,9 +711,10 @@ bank confirms the outcome.
 A 200 without a field the call needs is an error too, and `errors.Is` finds
 `monobank.ErrEmptyResponse` in it. For a write (an invoice, a charge, a refund)
 it says that the operation may have been done: that is a lost response, and the
-same rules apply. `Statement`, `SubscriptionList` and `SubscriptionPayments` leave
-out a row without its ID, status, amount or currency and return the other rows
-together with the error; so does `InvoiceStatus` with the refund history. Such an
+same rules apply. So it does for an answer that broke off in the middle or has an
+`errCode`. `Statement`, `SubscriptionList`, `SubscriptionPayments` and `Wallet`
+leave out a row without a field it needs (ID, status, amount, currency) and return
+the other rows together with the error; so does `InvoiceStatus` with the refund history. Such an
 answer is not complete.
 
 Before you decide that an order is paid or unpaid:
@@ -1470,7 +1471,7 @@ mux.Handle("/mono/webhook", h)
 //    invoice poll the status. Plus diff a statement.
 inv, err := cli.PollInvoice(ctx, invoiceID, acquiring.PollOptions{
     Interval: time.Second, Timeout: 2 * time.Minute,
-}) // → terminal state or acquiring.ErrPollTimeout; waits out a 429, a 5xx and a lost connection
+}) // → terminal state or acquiring.ErrPollTimeout; waits out a 408, a 429, a 5xx and a lost connection
 if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }

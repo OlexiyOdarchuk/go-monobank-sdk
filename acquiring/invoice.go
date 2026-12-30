@@ -422,7 +422,7 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, invoiceID)
 }
 
 // FiscalChecks returns the fiscal checks attached to an invoice
@@ -503,18 +503,18 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	body, err := c.send(req)
+	body, cut, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
-	o, err := parseAnswer(body)
+	o, err := parseAnswer(body, cut)
 	var out ReceiptResponse
 	if err == nil {
 		var bad map[string]error
 		out, bad = decode[ReceiptResponse](o)
 		// The spec does not require the file. With an email the letter is
 		// what was asked for; without one, only the file is.
-		if email == "" || o.text("errCode") != "" {
+		if email == "" || o.errCode() != "" {
 			err = o.need(bad, "file")
 		}
 	}

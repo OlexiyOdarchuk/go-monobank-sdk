@@ -95,5 +95,5 @@ func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, qrID)
 }
