@@ -9,6 +9,9 @@
 
 ### Added
 
+- `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
+  формі `YYYY-MM-DD` (#497).
+
 - **`installment`, `openbanking`, `corporate`: решту персональних даних і посилань замасковано
   в логах і `fmt` (#464).** Методи `LogValue` і `Format` отримали: `installment.Product`,
   `installment.CreateQRCartRequest`, `installment.FinancialCompanyMerchantInfo`,
@@ -402,12 +405,15 @@
 
 ### Changed
 
-- **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту.**
+- **Увага: порожній ідентифікатор у шляху або самі пробіли тепер відхиляються до запиту (#524).**
   Для виписок `personal` і `corporate` повертають `ErrEmptyID`, для `jar.ByLongID` —
   `jar.ErrEmptyJarID`. У `business` методи `Account`, `AccountBalances`, `PaymentState`,
   `Statement` і `StatementAll` повертають помилку, сумісну з `ErrInvalidRequest`.
 
-- **Увага.** `openbanking` відхиляє пробільний `Consent-ID` (`ErrMissingConsentID`), а три методи гарантійних листів `installment` перевіряють передану дату рахунку (`ErrInvalidInvoice`) до запиту (#518).
+- **Увага: пробільний `Consent-ID` і некоректна дата рахунку в гарантійному листі тепер
+  відхиляються до запиту (#518).** `openbanking` повертає `ErrMissingConsentID`, а три методи
+  гарантійних листів `installment` перевіряють передану дату рахунку й повертають
+  `ErrInvalidInvoice`.
 
 - **Увага: наявна маска в логах і `fmt` стала суворішою в `installment`, `corporate`,
   `openbanking` і `bank` (#464).** Телефони (`ClientPhone`, `SellerPhone`,
@@ -1869,6 +1875,16 @@
   повертає наявну `business.ErrEmptyRegistryReference`, запит не надсилається; ця перевірка
   остання, після ключа, розміру пакета й сум. Код і тестові заглушки, що покладалися на
   відповідь `{}` або на пакет без `RegistryReference`, тепер отримають помилку. Нових експортованих імен немає.
+- **`business`, `installment`: значення з самих пробільних символів у відповіді тепер вважається
+  відсутнім (#420).** `{"id":"  "}` чи `{"state":" "}` дає ту саму помилку, що й відповідь
+  без цього поля: `monobank.ErrEmptyResponse` для `id`, `state` і `status` у викликах
+  `business` (`PreparePayment`, `PaymentState`, `PaymentStateByReference`,
+  `CreateSalaryRegistry`, `SalaryRegistryStatus`, `SubmitSalaryRegistryBatch`) і
+  `installment.ErrIncompleteResponse` для `order_id` (`CreateOrder`, `DailyReport`), `id`
+  (`CreateQRCartWithResponse`), `state` (`OrderState`, `ConfirmOrder`, `RejectOrder`) і
+  для `OrderData` та `OrderInfo`, якщо інших полів заявки немає. Раніше таке значення
+  поверталося як справжнє. Значення з пробілами навколо тексту повертається без змін. Нових
+  експортованих імен немає.
 - **`acquiring.AsAPIError` і `openbanking.Messages`: текст помилки не губиться, коли поле
   коду в тілі не рядок (#388).** В `acquiring` число в `errCode` потрапляє в `Code` як текст,
   яким його записано (`1001` дає `"1001"`, тож `acquiring.Code` повертає

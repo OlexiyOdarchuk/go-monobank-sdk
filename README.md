@@ -929,7 +929,9 @@ sentinels дозволяють security-телеметрії розрізнят�
 SDK відхиляє до відправлення. Перевіряйте `ErrEmptyID` у `personal`, `corporate`
 і `openbanking`, `business.ErrInvalidRequest` або `jar.ErrEmptyJarID` через `errors.Is`.
 
-Пробільний `Consent-ID` дає `openbanking.ErrMissingConsentID`. У гарантійному листі дату рахунку можна пропустити. Некоректна дата (потрібно `YYYY-MM-DD`) дає `installment.ErrInvalidInvoice`.
+Пробільний `Consent-ID` дає `openbanking.ErrMissingConsentID`. У гарантійному листі дату
+рахунку можна пропустити. Некоректна дата (потрібно `YYYY-MM-DD`) дає
+`installment.ErrInvalidInvoice`.
 
 ### `bank` — публічні endpoint-и
 
