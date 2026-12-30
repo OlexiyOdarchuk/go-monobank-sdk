@@ -177,6 +177,11 @@ type CancelItem struct {
 
 // MerchantPaymInfo is the marketing/checkout metadata attached to an invoice.
 type MerchantPaymInfo struct {
+	// Reference is the merchant's own reference, in the spec the number of
+	// a receipt or an order. Give every payment attempt a new one, such as
+	// "order-42-1", and store it with the order: [Client.Statement] then
+	// shows what came of an attempt whose answer was lost. See "Unknown
+	// outcomes" in the package documentation.
 	Reference string `json:"reference,omitempty"`
 	// Destination is the payment purpose. The spec limits it to 280
 	// characters (maxLength); a longer one is refused with
@@ -485,11 +490,12 @@ func (i *InvoiceStatusResponse) UnmarshalJSON(data []byte) error {
 // CancelRequest is the body of POST /api/merchant/invoice/cancel.
 type CancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	// ExtRef identifies one refund in your records. Reuse it on retries;
-	// never derive it from the list length or generate a new value per
-	// attempt. CancelList of [InvoiceStatusResponse] shows it, that of a
-	// statement row does not. When to retry: see "Unknown outcomes" in
-	// the package documentation.
+	// ExtRef identifies one attempt of a refund: a new one for every
+	// request, stored before sending with your own ID of the refund. Do not
+	// derive it from the length of CancelList. CancelList of
+	// [InvoiceStatusResponse] shows it, that of a statement row does not.
+	// When a new attempt is allowed: see "Unknown outcomes" in the package
+	// documentation.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units, for a partial
 	// refund. Zero is left off the wire, and the bank then refunds the
@@ -511,11 +517,12 @@ type CancelResponse struct {
 // to POST /api/merchant/invoice/cancel.
 type PartialCancelRequest struct {
 	InvoiceID string `json:"invoiceId"`
-	// ExtRef identifies one refund in your records. Reuse it on retries;
-	// never derive it from the list length or generate a new value per
-	// attempt. CancelList of [InvoiceStatusResponse] shows it, that of a
-	// statement row does not. When to retry: see "Unknown outcomes" in
-	// the package documentation.
+	// ExtRef identifies one attempt of a refund: a new one for every
+	// request, stored before sending with your own ID of the refund. Do not
+	// derive it from the length of CancelList. CancelList of
+	// [InvoiceStatusResponse] shows it, that of a statement row does not.
+	// When a new attempt is allowed: see "Unknown outcomes" in the package
+	// documentation.
 	ExtRef string `json:"extRef,omitempty"`
 	// Amount is the amount to refund, in minor units. Required: zero or
 	// a negative value is rejected with [ErrInvalidAmount] before
@@ -758,7 +765,8 @@ type GooglePayPayload struct {
 // basket or an email from being sent to an endpoint that has no place
 // for them.
 type SyncMerchantPaymInfo struct {
-	// Reference is the order or receipt number of the merchant.
+	// Reference is as in [MerchantPaymInfo]: a new one for every payment
+	// attempt.
 	Reference string `json:"reference,omitempty"`
 	// Destination is the purpose of the payment, set by the merchant.
 	Destination string `json:"destination,omitempty"`

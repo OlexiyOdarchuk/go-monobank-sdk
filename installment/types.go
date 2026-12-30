@@ -103,8 +103,9 @@ type CreateOrderInvoice struct {
 // number-of-parts options (3 to 25 inclusive).
 type Program struct {
 	// The spec marks Type as deprecated and unused. When Type is empty,
-	// [Client.CreateOrder] sends "payment_installments", by default
-	// for compatibility.
+	// [Client.CreateOrder] sends "payment_installments", the spec's
+	// example: the sandbox wanted the field (seen on 2026-12-24). Set it in
+	// a request that you build without CreateOrder.
 	Type                string `json:"type,omitempty"`
 	AvailablePartsCount []int  `json:"available_parts_count"`
 }
@@ -189,6 +190,14 @@ type OrderStateInfo struct {
 	Message       string        `json:"message,omitempty"`
 }
 
+// IsWaitingForStoreConfirm reports whether the client has accepted the order
+// and it waits for the store: IN_PROCESS with WAITING_FOR_STORE_CONFIRM, the
+// moment to hand over the goods and call [Client.ConfirmOrder]. For a
+// callback, ask [Client.OrderState] first: a callback can be sent again.
+func (i OrderStateInfo) IsWaitingForStoreConfirm() bool {
+	return i.State == StateInProcess && i.OrderSubState == SubWaitingForStoreConfirm
+}
+
 // OrderShortInfo is the response of /api/order/info (deprecated) and
 // /api/order/data.
 type OrderShortInfo struct {
@@ -235,8 +244,8 @@ type ReturnAdditionalParams struct {
 // ReturnResponse is the response of /api/order/return.
 type ReturnResponse struct {
 	// Status is "OK" on success, the only value the spec documents.
-	// [Client.ReturnOrder] does not check it; its godoc says what to do
-	// with another value.
+	// [Client.ReturnOrder] refuses only an answer without it; its godoc
+	// says what to do with another value.
 	Status string `json:"status"`
 }
 
@@ -409,6 +418,11 @@ type Invoice struct {
 	// [OrderData.SignedString] needs: the bank signs amounts "as in
 	// the response", and [Money] re-formats them. Filled only by
 	// decoding; never sent.
+	//
+	// It is kept also when it is not an exact amount of hryvnias and
+	// kopecks (3500.005, or a string that is no number). InvoiceAmount is
+	// then zero, so an InvoiceAmount of zero next to a text other than a
+	// zero means that the amount could not be read, not that it is 0.
 	InvoiceAmountRaw string `json:"-"`
 }
 

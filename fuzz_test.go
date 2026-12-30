@@ -2,7 +2,6 @@ package monobank
 
 import (
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -38,28 +37,6 @@ func FuzzParseErrorBody(f *testing.F) {
 		}
 		if n := utf8.RuneCountInString(got.ErrorCode); n > 512 || !utf8.ValidString(got.ErrorCode) {
 			t.Fatalf("code of %d characters, valid UTF-8: %t", n, utf8.ValidString(got.ErrorCode))
-		}
-	})
-}
-
-func FuzzParseRetryAfter(f *testing.F) {
-	f.Add("0")
-	f.Add("30")
-	f.Add("Thu, 01 Jan 2026 00:00:00 GMT")
-	f.Add("")
-	f.Add("not a number")
-	f.Add("-5")
-	f.Add("99999999999999999999999")
-
-	f.Fuzz(func(t *testing.T, raw string) {
-		h := http.Header{}
-		h.Set("Retry-After", raw)
-		// Property: returns either noRetryAfter (-1) for unparseable
-		// inputs, or a non-negative duration. Must not panic on any
-		// input.
-		got := parseRetryAfter(h)
-		if got < 0 && got != noRetryAfter {
-			t.Fatalf("parseRetryAfter returned unexpected negative duration %v for %q", got, raw)
 		}
 	})
 }

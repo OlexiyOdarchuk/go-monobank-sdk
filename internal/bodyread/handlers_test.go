@@ -91,6 +91,13 @@ func endpoints(t *testing.T, limit time.Duration) []endpoint {
 			OnRequest: func(context.Context, []byte) error { return nil },
 		})
 	})
+	callback := `{"requestId":"sig-1"}`
+	add("corporate signature callback", post("/"), callback, 200, func(onError func(error)) (http.Handler, error) {
+		return corporate.NewSignatureCallbackHandler(corporate.SignatureCallbackOptions{
+			BodyTimeout: limit, OnError: onError,
+			OnRequestID: func(context.Context, string) error { return nil },
+		})
+	})
 	invoice := `{"invoiceId":"p2_9ZgpZVsl3","status":"success","amount":4200,"ccy":980,"modifiedDate":"2026-12-16T10:01:00Z"}`
 	add("acquiring", signer.Request(t, http.MethodPost, "/", []byte(invoice)), invoice, 200,
 		func(onError func(error)) (http.Handler, error) {
