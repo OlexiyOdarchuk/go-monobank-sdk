@@ -105,6 +105,10 @@ var ErrInvalidPeriod = errors.New("acquiring: invalid statement period")
 // CancelList — the refund history for a specific invoice — and, for
 // split payments, SplitReceiverList.
 //
+// A row alone does not prove a payment: its Status can also be hold,
+// processing or failure, and only [StatusSuccess] means that the invoice
+// was paid. A missing row proves nothing.
+//
 // The endpoint is not paginated: a very large range may need a higher
 // [monobank.WithMaxResponseSize] than the default 64 MiB and a longer
 // timeout than the default 60 s, through [monobank.WithHTTPClient].

@@ -594,7 +594,26 @@ the outcome unknown. Confirm it before repeating any payment or refund.
 
 The same applies to `SubscriptionEdit` with `RefundAmount > 0`: after a
 lost response the outcome is unknown. Do not resend automatically; check
-the subscription first.
+the subscription first. `SubscriptionStatus` shows whether it is cancelled,
+but not whether the refund was made.
+
+Before you decide that an order is paid or unpaid:
+
+- **Statement.** A row can be `hold`, `processing`, `success` or `failure`.
+  Only `success` proves a payment; a missing row proves nothing.
+- **QR cash desk.** If the response to `CreateInvoice` with `QrID` was lost,
+  the amount may be on the printed code, and a buyer can pay it. Before
+  sending again, read `QRDetails`, then reset the amount with
+  `QRResetAmount` if you do not need that invoice.
+- **3-D Secure.** In the response of `PaymentDirect` and `WalletPayment`
+  check `Status` for `success` and `failure` first. Send the buyer to
+  `TDSUrl` only when it is neither.
+- **`SyncPayment`.** The request has no `webHookUrl`, so do not wait for a
+  webhook: read `Status` in the response, and while it is not final, call
+  `PollInvoice`.
+- **Subscriptions.** If the list of charges is empty, look at
+  `Summary.TotalPaid` before taking access away. After a cancellation count
+  the paid period from the last successful charge, not from the last charge.
 
 Covered scenarios: one-shot debit, auth-then-capture (hold +
 `FinalizeInvoice`; a partial capture with `FinalizeInvoicePartial`),
@@ -1285,6 +1304,7 @@ if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
+// Set LocalPayment.Status: without it a hold or failure row passes as a match.
 // Set LocalPayment.Refunded (a zero amount counts) to check refunds against cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 

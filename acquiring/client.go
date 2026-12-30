@@ -51,8 +51,9 @@
 //   - T2P payments: the callbackSuccess/callbackFail webhook is the
 //     main channel; [Client.T2PPaymentStatus] is the fallback when it
 //     is missed.
-//   - Reconciliation: [Client.Statement] for a period; CancelList
-//     in each row carries the refund history.
+//   - Reconciliation: [Client.Statement] for a period; only a row
+//     with [StatusSuccess] is a payment, and CancelList in each row
+//     carries the refund history.
 //
 // Beyond the raw endpoints, the package ships server-side batteries for
 // the common production tasks:

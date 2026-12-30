@@ -206,7 +206,9 @@ type LocalPayment struct {
 	// with the statement row's when both codes are set; otherwise only
 	// minor units are compared.
 	Amount money.Money
-	// Status is optional: leave it "" to skip the status check.
+	// Status is optional: leave it "" to skip the status check. A row
+	// that is only held, still processing or failed then passes as a
+	// match, so set [StatusSuccess] for an invoice you count as paid.
 	Status ProcessingStatus
 	// Refunded is the total the merchant knows was refunded on this
 	// invoice, in minor units of the payment's currency. When it is
@@ -242,19 +244,22 @@ type Mismatch struct {
 // ([Reconciliation.Clean] is true).
 type Reconciliation struct {
 	// OnlyRemote are statement rows with no matching local record —
-	// payments the bank knows about but the merchant DB does not
-	// (missed webhook, dropped write).
+	// invoices the bank knows about but the merchant DB does not
+	// (missed webhook, dropped write). Check the Status of each: only
+	// [StatusSuccess] is a payment.
 	OnlyRemote []StatementInvoice
 	// OnlyLocal are local invoiceIDs absent from the statement —
 	// records the merchant has but the bank did not report for the
-	// period (wrong period, never actually charged).
+	// period (for example, a wrong period). This does not prove that the
+	// buyer was not charged: check each with [Client.InvoiceStatus].
 	OnlyLocal []string
 	// Mismatches are invoices present on both sides whose amount or
 	// status disagree.
 	Mismatches []Mismatch
 }
 
-// Clean reports whether the two sides fully agree.
+// Clean reports whether the comparison found no difference. It does not
+// cover the checks that a [LocalPayment] skips.
 func (r *Reconciliation) Clean() bool {
 	return len(r.OnlyRemote) == 0 && len(r.OnlyLocal) == 0 && len(r.Mismatches) == 0
 }

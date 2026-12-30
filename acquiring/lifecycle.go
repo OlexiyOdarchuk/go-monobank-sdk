@@ -37,7 +37,10 @@ const (
 	// HealthCancelled: the subscription is cancelled. Terminal — revoke
 	// access once the already-paid period elapses. The API does not
 	// return that date after cancellation; use the NextChargeDate you
-	// stored while the subscription was active.
+	// stored right after the last successful charge. Without it, count
+	// Interval from ChargedAt of the latest [SubscriptionPaymentSuccess]
+	// in [Client.SubscriptionPayments]. The last charge of any other
+	// status paid for nothing.
 	HealthCancelled SubscriptionHealth = "cancelled"
 
 	// HealthUnknown: not enough signal to classify (nil input, unknown
@@ -59,7 +62,9 @@ func (h SubscriptionHealth) Terminal() bool {
 }
 
 // RetainAccess reports whether a subscriber who has paid at least once
-// should keep access. An unknown state alone does not revoke access.
+// should keep access. An unknown state alone does not revoke access. For
+// a terminal state it returns false even if the period already paid for is
+// not over, so check that date yourself; see [HealthCancelled].
 // Never grant initial access on a pending or failed charge.
 func (h SubscriptionHealth) RetainAccess() bool {
 	return h != HealthAwaitingFirstPayment && !h.Terminal()
@@ -132,6 +137,10 @@ func ClassifyCharge(payment SubscriptionPaymentStatus, walletStatus WalletStatus
 // summary decodes to 0 paid, so a charge that is not a success is then
 // [HealthAwaitingFirstPayment] unless the wallet failed. walletStatus may
 // be "" when it is not at hand.
+//
+// When [Client.SubscriptionPayments] returns no charges, pass "" as
+// payment: a subscriber with totalPaid of 1 or more is then HealthUnknown,
+// which does not revoke access, unless the wallet failed.
 func ClassifyChargeWithPaid(payment SubscriptionPaymentStatus, walletStatus WalletStatus, totalPaid int) SubscriptionHealth {
 	return classifyCharge(payment, walletStatus, totalPaid <= 0)
 }

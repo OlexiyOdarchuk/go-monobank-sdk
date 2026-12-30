@@ -587,7 +587,26 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 
 Те саме стосується `SubscriptionEdit` з `RefundAmount > 0`: після втрати
 відповіді результат невідомий. Не надсилайте запит повторно автоматично,
-спершу перевірте підписку.
+спершу перевірте підписку. `SubscriptionStatus` показує, чи її скасовано,
+але не показує, чи зроблено повернення.
+
+Перш ніж вирішити, що замовлення оплачене або не оплачене:
+
+- **Виписка.** Рядок може мати статус `hold`, `processing`, `success` або
+  `failure`. Оплату доводить лише `success`; відсутній рядок не доводить нічого.
+- **QR-каса.** Якщо відповідь на `CreateInvoice` з `QrID` втрачено, сума може
+  вже стояти на надрукованому коді, і покупець може її оплатити. Перед
+  повтором прочитайте `QRDetails`, а тоді приберіть суму через
+  `QRResetAmount`, якщо цей рахунок не потрібен.
+- **3-D Secure.** У відповіді `PaymentDirect` і `WalletPayment` спершу
+  перевірте, чи `Status` — `success` або `failure`. Відправляйте покупця на
+  `TDSUrl`, лише якщо це жоден із них.
+- **`SyncPayment`.** Запит не має `webHookUrl`, тож не чекайте на вебхук:
+  прочитайте `Status` у відповіді, а поки він не кінцевий, викликайте
+  `PollInvoice`.
+- **Підписки.** Якщо список списань порожній, перегляньте `Summary.TotalPaid`,
+  перш ніж забирати доступ. Після скасування рахуйте оплачений період від
+  останнього успішного списання, а не від останнього списання.
 
 Покриті сценарії: одношагова оплата (debit), auth-then-capture (hold +
 `FinalizeInvoice`; часткове списання холду — `FinalizeInvoicePartial`),
@@ -1259,6 +1278,7 @@ if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
+// Задайте LocalPayment.Status: без нього рядок hold чи failure вважається збігом.
 // LocalPayment.Refunded (може бути нульова сума) вмикає звірку повернень із cancelList.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 

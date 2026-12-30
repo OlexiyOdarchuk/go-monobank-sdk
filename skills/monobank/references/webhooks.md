@@ -8,6 +8,22 @@ against the saved order and payment state. Events may arrive out of order: the o
 with the larger `modifiedDate` is current. Compare `modifiedDate` with what you
 stored, and never let an event with an older `modifiedDate` overwrite a newer state.
 
+When an acquiring response or webhook is missing:
+
+- A row of `acquiring.Client.Statement` proves a payment only with status `success`; it
+  can also be `hold`, `processing` or `failure`. A missing row proves nothing.
+- Repeat a refund only with the same `ExtRef`, and only when every attempt with it is
+  in `CancelList` and failed. An attempt that is not listed may still be under way.
+- After a lost response to an invoice for a QR cash desk, read `acquiring.Client.QRDetails`
+  first: the amount may already be on the printed code. Then reset it with
+  `acquiring.Client.QRResetAmount` if that invoice is not needed.
+- In the response of `acquiring.Client.PaymentDirect` or `acquiring.Client.WalletPayment`
+  check for `success` and `failure` before sending the buyer to `TDSUrl`.
+- `acquiring.Client.SyncPayment` has no webhook address. Read the status in its response,
+  then use `acquiring.Client.PollInvoice` while it is not final.
+- For a subscription with no charges listed, check `Summary.TotalPaid` before taking
+  access away. After a cancellation count access from the last successful charge.
+
 For the monopay button, sign the order on the server with `acquiring.SignMonoPayOrder`
 and read the key with `acquiring.ParseMonoPayPrivateKey`. Take the amount and items from
 the saved order, not from the browser, and use a new request ID for every order. The buyer

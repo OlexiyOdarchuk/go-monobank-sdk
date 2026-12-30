@@ -77,7 +77,9 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
 //
 // After a lost response, reconcile before sending again. A missing
-// statement entry alone cannot rule out a successful operation.
+// statement entry alone cannot rule out a successful operation. With QrID
+// the amount may already be on the QR cash desk, where a buyer can pay it:
+// see [Client.QRResetAmount].
 func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*CreateInvoiceResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -511,8 +513,11 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // InitiationKind [InitClient] without a RedirectURL.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
 //
+// Check the response Status before TDSUrl; see [PaymentDirectResponse].
+//
 // After a lost response, reconcile before sending again. A missing
-// statement entry alone cannot rule out a successful operation.
+// statement entry alone cannot rule out a successful operation, and an
+// entry proves a payment only with [StatusSuccess].
 func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*PaymentDirectResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
@@ -571,8 +576,14 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // fields, so a person reading that page will not see it.
 // https://api.monobank.ua/docs/acquiring.html#tag/Vyklyki-dlya-mercha-z-rozshyrenym-dostupom/paths/~1api~1merchant~1invoice~1sync-payment/post
 //
-// After a lost response, reconcile before sending again. A missing
-// statement entry alone cannot rule out a successful operation.
+// The request has no webHookUrl, so do not wait for a webhook. Read Status
+// in the response; while it is not final, follow the InvoiceID with
+// [Client.PollInvoice].
+//
+// After a lost response there is no InvoiceID to follow: look for your
+// Reference in [Client.Statement] before sending again. An entry proves a
+// payment only with [StatusSuccess], and a missing one cannot rule out a
+// successful operation.
 func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*SyncPaymentResponse, error) {
 	if in == nil {
 		return nil, ErrNilRequest
