@@ -363,6 +363,11 @@ func calls(csr string) map[string]func(context.Context, any) error {
 				Pubkey: []byte("PEM"), Name: "a", Description: "b", ContactPerson: "c", Phone: "380671234567", Email: "etc@example.com", Logo: png,
 			}))
 		}),
+		"corporate.Client.SignatureCreate": on(func(ctx ctx, c *corporate.Client) error {
+			return errOf(c.SignatureCreate(ctx, &corporate.SignatureCreateRequest{Documents: []corporate.Document{{
+				Name: "a", Hash: strings.Repeat("0A", 32), HashType: corporate.HashDstu256, Type: corporate.DocTypePDF,
+			}}}))
+		}),
 		"corporate.Client.UpdateCompany": on(func(ctx ctx, c *corporate.Client) error {
 			return errOf(c.UpdateCompany(ctx, &corporate.UpdateCompanyRequest{Logo: png}))
 		}),
@@ -468,6 +473,7 @@ func calls(csr string) map[string]func(context.Context, any) error {
 
 			return nil
 		}),
+		"jar.Client.ByShortID": on(func(ctx ctx, c *jar.Client) error { return errOf(c.ByShortID(ctx, "2vVf3uGx9K")) }),
 		"installment.Client.CreateOrder": on(func(ctx ctx, c *installment.Client) error {
 			return errOf(c.CreateOrder(ctx, &installment.CreateOrderRequest{
 				StoreOrderID: "1", ClientPhone: "+380501234561", TotalSum: installment.NewMoney(100, 0), Products: products,
