@@ -1590,7 +1590,8 @@ Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:
   contacts.
 - `business.Client.StatementAll` — time cursor from the oldest
   operation to the newest (`direction=DOWN`, as the spec describes it);
-  a second that does not fit in a page is read with one page of 500,
+  `pageSize` 0 means 500; a second that does not fit in a page is read
+  with one page of 500,
   and a second with 500 operations or more is reported with
   `business.ErrStatementOverflow`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —

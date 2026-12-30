@@ -578,6 +578,28 @@
   а не `==`. `business`: `ErrInvalidRequest` для
   `PaymentStateByReference`, `PayslipPDF`, `UploadPayslips` і `DeletePayslips`;
   `ErrOperationRefRequired` для значення з самих пробілів у `Operation`.
+- **Увага: `business`: відповідь, якою не можна скористатися, тепер помилка (#580).** Помилка
+  відповідає `monobank.ErrEmptyResponse` і називає поле, а в списку й номер рядка; раніше на
+  місці відсутнього був нуль або порожня структура.
+  - `Accounts`, `Account`: немає `iban` чи `balance` або там `null`; `AccountBalances`: немає
+    `balance`; `Statement`, `StatementAll`: немає `amount`.
+  - `Operation`: немає `id` чи `amount`; `ContactByID`: немає `id`;
+    `SearchSalaryRegistryRecipients`: немає `registryState`.
+  - `UploadPayslips`, `ImportStatus`, `SendPayslipsToMobile`: немає `result`, статусу чи однієї з
+    кількостей. Для `UploadPayslips` і `SendPayslipsToMobile` така помилка, як і відповідь 200,
+    яку не вдалося розібрати, відповідає ще й `business.ErrOutcomeUnknown`: листи могли бути
+    завантажені або надіслані, тож перед повтором перевірте `ImportStatus`.
+  - `StatementAll`: операція без часу (`monobank.ErrEmptyResponse`) або поза запитаним періодом
+    (`business.ErrStatementOrder`) зупиняє ітератор; раніше її мовчки пропускали.
+    Якщо у відповідях банку такі операції є, читайте період через `Statement`.
+  - `ContactsAll`, `SearchContactsAll`: та сама сторінка тричі поспіль зупиняє ітератор з
+    `monobank.ErrEmptyResponse`, незалежно від `hasMore`.
+
+  Тестові заглушки, що відповідали `{}`, тепер отримають помилку.
+- **`business.StatementAll`: `pageSize` 0 означає 500, а не типові для банку 10 (#580).** Довгий
+  період коштує менше запитів. На кожному краю ітератор просить на секунду більше й відкидає
+  зайве, бо специфікація не каже, чи входять межі до періоду. З нульовим `to` секунди з майбутнього
+  він не просить, крім випадку, коли лишилася одна секунда.
 - **Увага:** `business.StatementAll` з `to` раніше за `from` повертає одну помилку
   `bank.ErrInvalidTimeRange` (також `business.ErrInvalidTimeRange`) замість порожнього
   результату, також із нульовим `to`, коли `from` у майбутньому (наприклад, опитування з
@@ -2096,6 +2118,14 @@
 
 ### Fixed
 
+- **`business`: ітератори більше не гублять рядків без помилки (#580).** `StatementAll` віддає всі
+  операції й тоді, коли банк не включає одну з меж періоду, коли в операцій немає `id` і коли
+  платіж та його реверс з однаковим `id` припали на межу сторінки. `ContactsAll` і
+  `SearchContactsAll` без `hasMore` у відповіді просять наступну сторінку після повної, а
+  контакт, що трапився на двох сторінках, віддають один раз.
+- **`business`: `counterEdrpou` і `currencyCode` операції читаються й тоді, коли банк надсилає
+  число (#580);** раніше через це не читалася вся сторінка виписки. Так само `balance` рахунку,
+  надісланий рядком.
 - Обхід виписки (`TransactionsRange`, `TransactionsRangeIter`, `bank.DrainWindow`) не губить рядків
   з однаковим або порожнім `id`, коли сторінка обривається посеред секунди, хоч би в якому
   порядку банк віддав цю секунду вдруге (#593). Повтором є однаковий рядок, інакше з тими самими

@@ -52,9 +52,16 @@ func newRecorder(t *testing.T) (*business.Client, *recorder) {
 		rec.mu.Unlock()
 		switch req.URL.Path {
 		case "/ext/v1/payslips/batch":
-			_, _ = w.Write([]byte(`{"result":{"period":"2026-01","status":"LOADED"}}`))
+			_, _ = w.Write([]byte(`{"result":{"period":"2026-01","status":"LOADED",` +
+				`"batchStats":{"employeesInBatch":1,"successInBatch":1,"failedInBatch":0},` +
+				`"overallStats":{"totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}}}`))
 		case "/ext/v2/payments/salary/registries":
 			_, _ = w.Write([]byte(`{"id":"r-1","registryReference":"ref-1","state":"API_LOADING"}`))
+		case "/ext/v1/payslip-imports/status":
+			_, _ = w.Write([]byte(`{"result":{"status":"LOADED",` +
+				`"totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}}`))
+		case "/ext/v1/payslip-imports/send":
+			_, _ = w.Write([]byte(`{"result":{"status":"SENT","employeesSent":1}}`))
 		default:
 			_, _ = w.Write([]byte(`{"id":"r-1","state":"SAVED"}`))
 		}

@@ -10,8 +10,6 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
-
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 )
 
 // ErrInvalidRequest is returned before any request is made when a field is
@@ -110,15 +108,6 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 
 	return &out, nil
 }
-
-// noFieldError reports a missing or blank field in a 200 response.
-// It wraps [monobank.ErrEmptyResponse] but gives its own message
-// because the response may have a body.
-type noFieldError string
-
-func (field noFieldError) Error() string { return "business: the response has no " + string(field) }
-
-func (noFieldError) Unwrap() error { return monobank.ErrEmptyResponse }
 
 // Limits of the CreatePaymentRequest schema, and of the idempotency-key header
 // of the prepare operation (minLength 3, maxLength 256).
