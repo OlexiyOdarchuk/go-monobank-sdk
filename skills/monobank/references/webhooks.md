@@ -3,7 +3,7 @@
 For a checkout store the order with its expected amount and currency, and a new `Reference`
 for every payment attempt, such as `order-42-1`. Create an invoice with
 `acquiring.Client.CreateInvoice`, save the invoice ID and direct the buyer to PageURL. A
-hold still needs capture with `acquiring.Client.FinalizeInvoice`. Before fulfillment check
+hold still needs capture with `acquiring.Client.FinalizeInvoice`, which needs the amount too. Before fulfillment check
 the verified event or `acquiring.Client.InvoiceStatus` against the saved order and payment
 state. Events may arrive out of order: the one with the larger `modifiedDate` is current.
 Compare `modifiedDate` with what you stored, and never let an event with an older

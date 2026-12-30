@@ -86,8 +86,9 @@ func (c *Client) Submerchants(ctx context.Context) ([]Submerchant, error) {
 
 // ErrInvalidPeriod is returned by [Client.Statement], before any
 // request is sent, when from is zero or before 1970 (the docs require
-// from as a Unix timestamp) or is after a non-zero to.
-var ErrInvalidPeriod = errors.New("acquiring: invalid statement period")
+// from as a Unix timestamp) or is after a non-zero to. The lists of
+// subscriptions and of their payments return it for a DateTo before DateFrom.
+var ErrInvalidPeriod = errors.New("acquiring: invalid period")
 
 // Statement returns the statement for the period for this merchant,
 // ordered from the newest date to the oldest. from is required; a zero

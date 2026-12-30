@@ -640,7 +640,10 @@ func walkPages[T any](
 ) {
 	var none T
 	last, empty := 0, 0
-	for page = max(page, 1); ; page++ {
+	if page == 0 {
+		page = 1
+	}
+	for ; ; page++ {
 		if err := ctx.Err(); err != nil {
 			_ = yield(none, err)
 

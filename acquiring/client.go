@@ -283,7 +283,10 @@ var cmsPaths = []string{
 // headers, which the docs ask for when you build a payment module for
 // a CMS. They are added only to the endpoints that document them:
 // invoice create, payment-direct, wallet/payment and sync-payment
-// ([Client.SyncPayment]). Empty values are not sent.
+// ([Client.SyncPayment]). The docs require neither, so a value that is empty
+// or has only whitespace is left out, and the other one is sent. With a value
+// that no header can carry, such as one with a line break, these four calls
+// return an error and send nothing.
 //
 //	cli := acquiring.New(token, acquiring.WithCMS("WooCommerce", "8.9"))
 //
@@ -292,17 +295,18 @@ var cmsPaths = []string{
 // hook chain.
 func WithCMS(name, version string) monobank.Option {
 	return func(c *monobank.Client) {
-		if name == "" && version == "" {
+		hasName, hasVersion := strings.TrimSpace(name) != "", strings.TrimSpace(version) != ""
+		if !hasName && !hasVersion {
 			return
 		}
 		c.ChainRequestHook(func(r *http.Request) {
 			if r.URL == nil || !isCMSPath(r.URL.Path) {
 				return
 			}
-			if name != "" {
+			if hasName {
 				r.Header.Set("X-Cms", name)
 			}
-			if version != "" {
+			if hasVersion {
 				r.Header.Set("X-Cms-Version", version)
 			}
 		})

@@ -210,10 +210,10 @@ their retries. Also marked are
 `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
 letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
-a grant or file a name change, where a repeat after a lost answer could report work
-that was done as a failure, and the three that create something, `Auth`, `Register` and
-`SignatureCreate`, where it could create a second one; `WithUnsafeRetries` does not turn
-these back on. So are
+a grant or file a name change, and `acquiring.Client.MonoPayKeyDelete`, where a repeat after a
+lost answer could report work that was done as a failure, and the ones that create something,
+`Auth`, `Register` and `SignatureCreate` in `corporate` and `acquiring.Client.MonoPayKeyImport`,
+where it could create a second one; `WithUnsafeRetries` does not turn these back on. So are
 `openbanking.Client.CreateConsent` and `StartConsentAuthorisation` (decision of 2026-12-30,
 parity with monobank-rs): a second consent may replace the first, and the spec does not say
 how. The `DELETE`s
@@ -510,7 +510,12 @@ three times in a row is `monobank.ErrEmptyResponse`.
   or, for `VALUE`, is not whole; a verification invoice has to save the card, and a
   payment-direct by the client needs a `RedirectURL`. `Value` is a `float64`, so its decimals
   are counted in the shortest text that reads back as the same number, which is what
-  `encoding/json` sends. Rules the bank may relax (hold only in UAH, debit only on a QR desk,
+  `encoding/json` sends. The other rules share `ErrInvalidRequest`: one source of payment in
+  `WalletPayment` and `SyncPayment`, their required fields, the form of a subscription's
+  interval, its only action, the page of a list, a blank monopay key or email, the two
+  languages of a POS refund. An initiation kind the SDK does not know goes out.
+  `FinalizeInvoice` needs an amount (`ErrInvalidAmount`), as the spec requires it (decision of
+  2026-12-30). Rules the bank may relax (hold only in UAH, debit only on a QR desk,
   no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
   The errors of these checks never hold a value, and neither do the older ones of
   `acquiring`: `ErrInvalidAmount` names the request field (`CancelRequest.Amount`) and the rule,

@@ -9,6 +9,8 @@
 
 ### Added
 
+- `acquiring`: помилка `ErrInvalidRequest`, константи `POSLanguageUkrainian`,
+  `POSLanguageEnglish`, `QRAmountMerchant`, `QRAmountClient`, `QRAmountFixed` (#603).
 - `corporate.Client.GrantsIter` читає всі чинні доступи й тримається 10 запитів на хвилину
   разом із повторами; повторений банком курсор завершує його помилкою
   `ErrGrantCursorRepeated`. Власним реалізаціям інтерфейсу `corporate.API` і мокам треба
@@ -698,6 +700,25 @@
   `FinancialCompanyMerchantInfo` та `Invoice` гарантійного листа не потрапляють у запит. У логах
   і `fmt` замість довжини `sign_len` і `stamp_len` тепер `sign:***` і `stamp:***`.
 
+- **Увага: `acquiring.Client.FinalizeInvoice` із сумою 0 повертає `ErrInvalidAmount` (#603)** і нічого
+  не надсилає: специфікація вимагає `amount`. Раніше запит ішов без суми. Щоб списати весь
+  холд, передайте його суму.
+- **Увага: `acquiring` відхиляє до надсилання запити, які не відповідають специфікації (#603).**
+  Нова помилка `ErrInvalidRequest`: `WalletPayment` і `SyncPayment` не рівно з одним джерелом
+  оплати чи без валюти, `WalletPayment` без `InitiationKind`; `SubscriptionCreate` з `Interval`
+  не у формі `1d`, `2w`, `1m`, `1y`; `SubscriptionEdit` з дією, відмінною від `cancel`; відʼємні
+  `Limit` і `Page` у списках підписок (0, як і раніше, означає типове значення);
+  `MonoPayKeyImport` без ключа; `Receipt` з адресою із самих пробілів (порожня, як і раніше,
+  означає «без листа»); `Language` повернення за POS, відмінна від `uk` і `en`. `DateTo`, раніший
+  за `DateFrom`, дає `ErrInvalidPeriod`. У кошику назва чи код із самих пробілів дають
+  `ErrBasketName` і `ErrBasketCode`.
+- **Увага: `acquiring.Client.MonoPayKeyImport` і `MonoPayKeyDelete` надсилаються один раз (#603)**,
+  навіть із `WithUnsafeRetries`: повтор міг додати ключ удруге або показати виконане видалення як
+  помилку.
+- `acquiring`: безкоштовний рядок кошика надсилається з `"total":0` (#603). `Terminal` і
+  `TerminalListResponse` приховують назву в логах і `fmt`. `WithCMS` не надсилає значення із
+  самих пробілів, а друге значення надсилає й без нього. Текст `ErrInvalidPeriod` більше не
+  згадує виписку.
 - **Увага: `acquiring` перевіряє відповіді 200 (#602).** Раніше відповідь без потрібних полів
   декодувалася як порожня. Тепер запис без ID чи статусу (для рахунку й підписки без ID чи
   `PageURL`) повертає помилку, у тексті якої сказано, що операцію могло бути виконано, з ID, якщо
@@ -2334,6 +2355,9 @@
   не потрібен, і для власного транспорту.
 
 ### Deprecated
+
+- `acquiring.T2PStatusFailed` (#603): такого статусу немає в переліку специфікації. Невдала оплата має
+  `T2PStatusRejected` або інший статус, відмінний від `T2PStatusSuccess`.
 
 - **`acquiring`: чайові й співробітники (`Employees`, `Employee`, `EmployeeList`,
   `CreateInvoiceRequest.TipsEmployeeID`, `TipsInfo` і поле `tipsInfo` статусу

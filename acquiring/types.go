@@ -45,11 +45,24 @@ type ServerKey struct {
 
 // QR is one row in /api/merchant/qr/list.
 type QR struct {
-	ShortQrID  string `json:"shortQrId"`
-	QrID       string `json:"qrId"`
-	AmountType string `json:"amountType"` // merchant | client | fix
+	ShortQrID string `json:"shortQrId"`
+	QrID      string `json:"qrId"`
+	// AmountType says who enters the amount: [QRAmountMerchant],
+	// [QRAmountClient] or [QRAmountFixed].
+	AmountType string `json:"amountType"`
 	PageURL    string `json:"pageUrl"`
 }
+
+// Possible values of [QR.AmountType].
+const (
+	// QRAmountMerchant: the merchant sets the amount, with
+	// [Client.CreateInvoice] and QrID.
+	QRAmountMerchant = "merchant"
+	// QRAmountClient: the client enters the amount.
+	QRAmountClient = "client"
+	// QRAmountFixed: the amount is fixed.
+	QRAmountFixed = "fix"
+)
 
 // QRList is the wire shape of /api/merchant/qr/list.
 type QRList struct {
@@ -581,16 +594,8 @@ type PartialCancelRequest struct {
 type FinalizeRequest struct {
 	InvoiceID string `json:"invoiceId"`
 	// Amount is the amount to capture, in minor units. The current spec
-	// (v2412, monobank.ua/api-docs) marks it required, so an explicit
-	// amount is the safe form. The older ReDoc page (v2410) makes it
-	// optional but does not say what the bank does without it; this SDK
-	// has assumed that the whole hold is finalized. A zero Amount is
-	// still accepted by the SDK and left off the wire: that is the
-	// existing documented behavior of this published v2 API, refusing it
-	// would break callers, and whether to refuse it is the maintainer's
-	// decision. A negative value is rejected with [ErrInvalidAmount]
-	// before sending. For a partial capture prefer
-	// [Client.FinalizeInvoicePartial], which rejects zero too.
+	// (v2412, monobank.ua/api-docs) marks it required, so zero or a
+	// negative value is rejected with [ErrInvalidAmount] before sending.
 	Amount int64        `json:"amount,omitempty"`
 	Items  []CancelItem `json:"items,omitempty"`
 }

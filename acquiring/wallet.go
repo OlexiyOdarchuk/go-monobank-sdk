@@ -3,7 +3,6 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -108,7 +107,9 @@ func checkWalletTokens(in *WalletPaymentRequest) error {
 // [ErrCommentTooLong], [ErrTooManyMetadata], [ErrInvalidDiscount], as for
 // [Client.CreateInvoice]. After them, a CardToken, GToken or AToken of
 // whitespace only returns [ErrEmptyID]; an empty one is left out of the
-// request. RedirectURL may be empty for "client" too: the
+// request. Last, [ErrInvalidRequest]: exactly one of the three tokens has
+// to be set, since with two it is not known which card is charged, and
+// Currency and InitiationKind are required. RedirectURL may be empty for "client" too: the
 // spec describes it only as the return address after 3DS.
 //
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
@@ -139,7 +140,10 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 	if err := checkWalletTokens(in); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	if err := checkWalletPayment(in); err != nil {
+		return nil, err
+	}
+	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
