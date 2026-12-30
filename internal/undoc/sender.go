@@ -21,8 +21,10 @@ import (
 	"time"
 )
 
-// ReportURL is where reports go with Autoreport: the Worker of monobank-rs
-// that opens or updates an issue.
+// ReportURL is where reports go with Autoreport: the Worker of monobank-rs.
+// It only stores a report; a job of its own opens or updates the issues once
+// an hour, at most five new ones a day. It answers 503 when its queue is full
+// or it could not store the report.
 const ReportURL = "https://monobank.ishawyha.dev/report/v1"
 
 // reportURL is ReportURL but in this package's own tests, which replace it

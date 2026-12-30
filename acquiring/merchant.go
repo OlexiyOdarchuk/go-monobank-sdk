@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 )
 
 // MerchantDetails returns the merchant profile: id, name, EDRPOU
@@ -62,6 +64,7 @@ func (c *Client) PubKey(ctx context.Context) (*ServerKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	keyfetch.Bind(req)
 
 	return readObject(c, req, new(ServerKey), "key")
 }

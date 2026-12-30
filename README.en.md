@@ -228,7 +228,8 @@ and `WithPaymentCancel` to test without real payments. Each accepts a
 
 Webhook, callback, token and relay API handlers use `BodyTimeout` for the
 whole body read. Zero is the default of 10 s, a negative value disables the
-handler deadline, and a timeout returns 408. Set the server's `ReadHeaderTimeout`
+handler deadline, and a timeout returns 408; the receivers of the bank's
+requests answer a body that broke off the same. Set the server's `ReadHeaderTimeout`
 and `ReadTimeout`. The deadline from `ReadTimeout` is never extended only when
 `ReadTimeout` is no longer than the handler limit. Otherwise the handler starts a
 fresh deadline at the body read, and a deadline set by middleware is replaced.
@@ -317,12 +318,12 @@ To switch the webhook off, call `DeleteWebHook(ctx)`; `SetWebHook` refuses an em
   to `OnError` (read the report before you submit it); set at least one of
   the two, or such an event leaves no trace,
 - skips repeated deliveries so monobank retries don't run your callback twice:
-  by default in the memory of this process (10,000 events); in production set
-  `Dedup`, `DedupContext` or `DedupClaim` to a store that lasts,
+  by default in the memory of this process (100,000 events); in production set
+  `Dedup`, `DedupContext`, `DedupClaim` or `DedupToken` to a store that lasts,
 - runs `OnEvent` on a context that is not cancelled when the bank hangs up
   after 5 s, bounded by `EventTimeout` (30 s by default), so a database write
   finishes and is recorded by the deduper,
-- returns 200/400/401/405/413/500/503 according to the result.
+- returns 200/401/405/408/413/500/503 according to the result.
 
 A valid signature means the event comes from monobank, not that it is meant for
 your server. So give the bank an address that cannot be guessed: one with a
@@ -583,7 +584,7 @@ and `Payment.Reverse` is `false`.
 
 Delivery is at least once, so `OnEvent` has to be safe to run twice.
 Deduplication is on by default and lives in the memory of the process (up to
-10000 keys): it is empty after a restart and is not shared between instances.
+100,000 keys): it is empty after a restart and is not shared between instances.
 For production set `Dedup`, `DedupContext` or `DedupClaim` to a store that
 lasts. With several instances use `DedupClaim`: with the other two, two
 instances can still process one event at the same time.
@@ -825,7 +826,7 @@ without an answer). Without a deduper that lasts, record that key in the same
 transaction as the work, or delete it when the work fails. The deduper is not a
 protection against a replayed request: the signature covers no time, and an
 in-memory deduper forgets its keys on restart and its oldest key once it holds
-more than its capacity (10,000 by default), so a repeated callback can run
+more than its capacity (100,000 by default), so a repeated callback can run
 `OnEvent` again.
 Take a callback as a hint: read the state with `OrderState`, on
 `WAITING_FOR_STORE_CONFIRM` hand over the goods (once per `order_id`), then
@@ -1243,8 +1244,8 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   failing early, it keeps the key fetch out of the first delivery's 5 s.
   Bounded by `ctx`'s deadline, or 10 s without one.
 - Deduplication is on by default: without `Dedup`, `DedupContext` and
-  `DedupClaim` the handler uses its own `MemoryDeduper` of 10,000 events. It
-  lives in one process: a restart empties it and other processes do not see
+  `DedupClaim` the handler uses its own `MemoryDeduper` of 100,000 events (about 13 to 25 MB when
+  full). It lives in one process: a restart empties it and other processes do not see
   it. `Options.NoDedup` turns deduplication off; together with a deduper it
   is `ErrDedupConflict`.
 - `Options.DedupContext` (`ContextDeduper`) — dedup for stores that take
@@ -1259,20 +1260,24 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   transaction id inside the payload). Swap in your own `Deduper` for
   Redis/SQL — the in-memory variant loses state on restart, which makes
   replay of a previously-valid webhook possible. The zero value of
-  `MemoryDeduper` is ready to use too (capacity 10,000); once more keys are
+  `MemoryDeduper` is ready to use too (capacity 100,000); once more keys are
   recorded than its capacity, the least recently used one is forgotten, and a redelivery
-  with that key runs `OnEvent` again.
+  with that key runs `OnEvent` again. When a key used less than 11 minutes
+  ago is forgotten, `OnError` gets an error: raise the capacity.
 - `Options.MaxBodyBytes` — request-body cap (default 1 MiB via
   `DefaultMaxBodyBytes`). Protects a publicly-exposed webhook URL from
   OOM by a hostile POST.
 - ServerKey fetches are shared by concurrent requests and throttled:
-  the next one starts no sooner than 5 s after the previous one,
-  successful or not, and each is bounded by 3 s. POSTs with random
-  `X-Key-Id` cost at most one call to `/bank/sync` per 5 s.
+  the next one starts no sooner than 30 s after a successful one and 5 s
+  after a failed one. A delivery waits for it up to 3 s and then gets 503,
+  while the fetch goes on (up to 45 s), so the next delivery has the key.
+  The client's limiter (`WithRateLimiter`) does not hold these fetches back;
+  a direct `ServerKey` or `PubKey` call waits for it.
 - Unless deduplication is off, concurrent deliveries of the same
   transaction run one after another within the process, so `OnEvent`
   does not run twice. For several replicas use `DedupClaim`
-  (`ClaimDeduper`): an atomic `Claim` in the shared store, then
+  (`ClaimDeduper`) or `DedupToken` (`TokenDeduper`, the same with a token by
+  which the store knows its own lease): an atomic `Claim` in the shared store, then
   `Complete` or `Release`; a delivery held by another replica gets 503.
   The store's lease must be longer than `EventTimeout` plus 2 s and
   shorter than 60 s. An `OnEvent` error releases the key and answers 500;
@@ -1319,7 +1324,7 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   `EventTimeout`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
-  While that is not possible (5 s after any key fetch, including right
+  While that is not possible (30 s after any key fetch, including right
   after `Warm`, or while the key provider fails) the answer is 503 and
   Mono retries. Every rejected POST is reported to `OnError`, without
   the body.
@@ -1528,8 +1533,8 @@ case acquiring.HealthActive:       // ok
 ```
 
 - `NewWebhookHandler` mirrors `webhook.NewHandler`: a shared, throttled key
-  fetch, `MaxBodyBytes` (default 1 MiB), an `OnError` hook, ack-200 for the
-  GET subscription ping. States of one invoice run one at a time within the
+  fetch, `MaxBodyBytes` (default 1 MiB), an `OnError` hook. It takes
+  only POST. States of one invoice run one at a time within the
   process, in no guaranteed order: compare `modifiedDate` yourself.
 - `OnUnparsed` receives a signed state the SDK cannot read, or one without
   `invoiceId`, `status`, `amount` or `ccy` (`*acquiring.UnparsedWebhook`).
@@ -1546,13 +1551,13 @@ case acquiring.HealthActive:       // ok
   `OnEvent` error releases the key and answers 500; a panic releases it too
   and then goes on as a panic of the handler (`net/http` aborts the
   response: the connection on HTTP/1.x, the stream on HTTP/2). The zero value
-  of `MemoryDeduper` is ready to use (capacity 10,000); once more keys are
+  of `MemoryDeduper` is ready to use (capacity 100,000); once more keys are
   recorded than its capacity, the least recently used one is forgotten, and a
   redelivery with that key runs `OnEvent` again.
 - `EventTimeout` (30 s by default) works as in `webhook`: a dropped
   connection does not interrupt `OnEvent`, only this timeout does.
 - A bad signature is answered 503, not 401, while the key cannot be
-  fetched again: 5 s after any key fetch (including right after `Warm`)
+  fetched again: 30 s after any key fetch (including right after `Warm`)
   or while the key provider fails. Mono delivers it again.
 - `MaxAge` is off by default and best left off: it measures
   `modifiedDate`, so a delivery that arrives late gets 200 without `OnEvent`,
@@ -1740,7 +1745,9 @@ undocumented.Configure(undocumented.Config{Autoreport: true})
 ```
 
 Reports then go to `https://monobank.ishawyha.dev/report/v1`, the server of the SDK's
-maintainer, which opens or updates a public issue in this repository. What is sent:
+maintainer. It stores a report, and once an hour it opens public issues in this repository from
+the stored reports, at most 5 new ones a day, or updates those there are. The counter in an
+issue is the number of days on which the behaviour was seen, not of reports. What is sent:
 
 - the SDK version, the OS and architecture, the UTC day;
 - the kind of report, the endpoint as the documentation spells it or the webhook's name, what

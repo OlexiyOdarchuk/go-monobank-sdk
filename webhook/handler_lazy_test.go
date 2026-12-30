@@ -388,8 +388,8 @@ func TestHandler_DedupContext_addFailureDoesNotRerun(t *testing.T) {
 	assert.Equal(t, int32(1), d.count.Load())
 }
 
-// Warm bounds its fetch by the caller's deadline, not by the 3 s of
-// the request path.
+// A fetch Warm started goes on until the caller's deadline, when that is
+// later than the 45 s every fetch has.
 func TestHandler_WarmUsesCallerDeadline(t *testing.T) {
 	got := make(chan time.Time, 1)
 	prov := funcKeyProvider(func(ctx context.Context) (*bank.ServerKey, error) {
@@ -403,7 +403,7 @@ func TestHandler_WarmUsesCallerDeadline(t *testing.T) {
 		OnEvent: func(context.Context, *Response) error { return nil },
 	})
 	require.NoError(t, err)
-	want := time.Now().Add(time.Minute)
+	want := time.Now().Add(2 * time.Minute)
 	ctx, cancel := context.WithDeadline(context.Background(), want)
 	defer cancel()
 	require.NoError(t, h.Warm(ctx))

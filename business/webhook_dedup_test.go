@@ -16,13 +16,13 @@ func TestMemoryDeduper_Capacity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			assert.Zero(t, d.Len())
 			assert.False(t, d.Has("0"))
-			for i := range 10000 {
+			for i := range 100_000 {
 				d.Add(strconv.Itoa(i))
 			}
-			assert.Equal(t, 10000, d.Len())
+			assert.Equal(t, 100_000, d.Len())
 			assert.True(t, d.Has("0"), "the lookup makes 0 the most recently used")
 			d.Add("one more")
-			assert.Equal(t, 10000, d.Len())
+			assert.Equal(t, 100_000, d.Len())
 			assert.True(t, d.Has("0"))
 			assert.False(t, d.Has("1"), "the least recently used key is forgotten")
 			assert.True(t, d.Has("2"))

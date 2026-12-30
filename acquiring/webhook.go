@@ -5,11 +5,13 @@ import (
 	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"time"
 )
 
@@ -136,15 +138,30 @@ func VerifyWebhook(pub *ecdsa.PublicKey, body []byte, xSign string) error {
 	if pub == nil {
 		return ErrMissingPubKey
 	}
-	sig, err := base64.StdEncoding.DecodeString(xSign)
+	sig, err := decodeSignature(xSign)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBadSignatureEncoding, err)
+		return err
 	}
 	hash := sha256.Sum256(body)
 	if !ecdsa.VerifyASN1(pub, hash[:], sig) {
 		return ErrBadSignature
 	}
 	return nil
+}
+
+// decodeSignature decodes X-Sign and refuses what no key can verify: not
+// base64, or not an ASN.1 sequence of two integers.
+func decodeSignature(xSign string) ([]byte, error) {
+	sig, err := base64.StdEncoding.DecodeString(xSign)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadSignatureEncoding, err)
+	}
+	var der struct{ R, S *big.Int }
+	if rest, err := asn1.Unmarshal(sig, &der); err != nil || len(rest) > 0 {
+		return nil, fmt.Errorf("%w: X-Sign is not DER", ErrBadSignature)
+	}
+
+	return sig, nil
 }
 
 // parseModifiedDate tolerates the small set of layouts Mono has been

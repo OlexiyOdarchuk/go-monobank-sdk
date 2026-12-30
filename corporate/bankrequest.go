@@ -15,9 +15,12 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/apphook"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/bodyread"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keycache"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
@@ -80,12 +83,9 @@ func VerifyBankSignature(key *bank.ServerKey, keyID string, body []byte, xSign s
 	if xSign == "" {
 		return ErrBankSignatureMissing
 	}
-	sig, err := base64.StdEncoding.DecodeString(xSign)
+	sig, err := decodeBankSignature(xSign)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrBankSignatureEncoding, err)
-	}
-	if len(sig) != rawSignatureLen {
-		return fmt.Errorf("%w: %d bytes", ErrBankSignatureEncoding, len(sig))
+		return err
 	}
 	r := new(big.Int).SetBytes(sig[:rawSignatureLen/2])
 	s := new(big.Int).SetBytes(sig[rawSignatureLen/2:])
@@ -96,6 +96,19 @@ func VerifyBankSignature(key *bank.ServerKey, keyID string, body []byte, xSign s
 	}
 
 	return nil
+}
+
+// decodeBankSignature decodes X-Sign, which must be base64 of 64 bytes.
+func decodeBankSignature(xSign string) ([]byte, error) {
+	sig, err := base64.StdEncoding.DecodeString(xSign)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBankSignatureEncoding, err)
+	}
+	if len(sig) != rawSignatureLen {
+		return nil, fmt.Errorf("%w: %d bytes", ErrBankSignatureEncoding, len(sig))
+	}
+
+	return sig, nil
 }
 
 // BankKeyProvider returns the bank's current public key. [bank.Client]
@@ -125,13 +138,21 @@ const dedupRecordTimeout = 2 * time.Second
 // succeeded but which the store failed to record.
 const unrecordedCapacity = 1024
 
+// repeatWindow is how long a repeat of an event can come: the spec names
+// retries after 60 and 600 s.
+const repeatWindow = 11 * time.Minute
+
 // BankRequestOptions configures [NewBankRequestHandler].
 type BankRequestOptions struct {
 	// Keys is required. The handler calls Keys.ServerKey on the first
 	// request that needs the key (or in [BankRequestHandler.Warm]), and
 	// again when a request's X-Key-Id differs from the cached key's id.
-	// Calls are shared by concurrent requests, bounded by 3 s each and
-	// started at most once per 5 s.
+	// Concurrent requests share a call. The next one may start 30 s after a
+	// successful call and 5 s after a failed one. A request waits for it at
+	// most 3 s and is then answered 503; the call goes on, for up to 45 s,
+	// and its key serves the next delivery. These calls do not wait for a
+	// slot of the client's rate limiter (monobank.WithRateLimiter) and do not
+	// take one; a direct call of the client does.
 	Keys BankKeyProvider
 
 	// OnRequest is required. It receives the body of a request whose
@@ -174,7 +195,7 @@ type BankRequestOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts; a deadline set by middleware is replaced. Set
+	// it gets the request; a deadline set by middleware is replaced. Set
 	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
 	// bounds the body behind a ResponseWriter that has neither
 	// SetReadDeadline nor Unwrap() http.ResponseWriter.
@@ -236,7 +257,7 @@ type BankRequestOptions struct {
 	// [webhook.Deduper], and because of the prefix one store can serve a
 	// [webhook.Handler] too: each handler handles an event once. An event of
 	// another type without "data" has no key and always runs OnRequest. Set
-	// at most one of Dedup, DedupContext and DedupClaim.
+	// at most one of Dedup, DedupContext, DedupClaim and DedupToken.
 	//
 	// With none of them the handler uses its own [webhook.NewMemoryDeduper]
 	// with the default capacity. That memory belongs to this handler in this
@@ -272,6 +293,13 @@ type BankRequestOptions struct {
 	// is reported to OnError, and the key is busy until its lease ends.
 	DedupClaim webhook.ClaimDeduper
 
+	// DedupToken is DedupClaim for a store that can tell one claim of a key
+	// from another: Complete and Release get the token that Claim returned, so
+	// a claim that expired and now belongs to another replica stays as it is
+	// (see [webhook.TokenDeduper]). The answers are those of DedupClaim. Set
+	// at most one of the four.
+	DedupToken webhook.TokenDeduper
+
 	// NoDedup turns deduplication off, for an application whose OnRequest
 	// recognises repeats itself. Deliveries with the same key still run one
 	// at a time. Setting it together with a deduper is an error
@@ -284,6 +312,10 @@ type BankRequestOptions struct {
 	// delivery (with its request's context error) and errors from
 	// OnRequest and from the deduper. The errors never include the body or
 	// a header's value.
+	//
+	// It also hears when a function of the application panics; the panic then
+	// goes on to net/http, which gives no answer, so the delivery counts as
+	// failed. A panic of OnError itself is swallowed and changes no answer.
 	OnError func(err error)
 
 	// MaxBodyBytes caps the request body; 0 or less means
@@ -299,8 +331,9 @@ var (
 	// set.
 	ErrNilOnRequest = errors.New("corporate: BankRequestOptions.OnRequest is required")
 	// ErrDedupConflict indicates that more than one of
-	// BankRequestOptions.Dedup, DedupContext, DedupClaim and NoDedup is set.
-	ErrDedupConflict = errors.New("corporate: BankRequestOptions: set at most one of Dedup, DedupContext, DedupClaim and NoDedup")
+	// BankRequestOptions.Dedup, DedupContext, DedupClaim, DedupToken and
+	// NoDedup is set.
+	ErrDedupConflict = errors.New("corporate: BankRequestOptions: set at most one of Dedup, DedupContext, DedupClaim, DedupToken and NoDedup")
 	// ErrInvalidAccounts indicates that BankRequestOptions.Accounts is an
 	// empty non-nil list or contains an empty id.
 	ErrInvalidAccounts = errors.New("corporate: BankRequestOptions.Accounts: want nil or a list of non-empty ids")
@@ -322,9 +355,9 @@ var (
 //   - the key cannot be loaded → 503;
 //   - X-Key-Id differs from the cached key and the key cannot be
 //     fetched again yet → 503, so the bank retries later;
-//   - body over the limit → 413;
-//   - body not read within [BankRequestOptions.BodyTimeout] → 408, another
-//     read error → 400;
+//   - body over the limit → 413, at once when Content-Length says so;
+//   - body that did not arrive whole within
+//     [BankRequestOptions.BodyTimeout] → 408;
 //   - an event on an account outside [BankRequestOptions.Accounts] →
 //     200 without OnRequest;
 //   - an event already processed → 200 without OnRequest. The handler
@@ -345,7 +378,7 @@ var (
 // A POST with an empty body gets 200 without a signature check and
 // without OnRequest: the spec says the bank sends such a request when
 // the webhook is set, and does not say it is signed. Other methods get
-// 405.
+// 405 with Allow.
 //
 // [NewBankRequestHandler] does no network I/O; call
 // [BankRequestHandler.Warm] at startup so the first delivery does not
@@ -357,7 +390,7 @@ type BankRequestHandler struct {
 	// every event.
 	accounts map[string]struct{}
 	keys     keycache.Cache[bank.ServerKey]
-	dedup    webhook.ClaimDeduper // from the options or the default; nil with NoDedup
+	dedup    webhook.TokenDeduper // from the options or the default; nil with NoDedup
 	// unrecorded holds keys whose OnRequest succeeded but which DedupContext
 	// or DedupClaim failed to record, so this process does not run it for
 	// them again. Nil otherwise.
@@ -366,6 +399,8 @@ type BankRequestHandler struct {
 	// run OnRequest alongside the first delivery, and the deduper's check,
 	// OnRequest and the record run as a unit.
 	inflight keylock.Map
+	// memory is the set of the deduper when that is a MemoryDeduper.
+	memory *memdedup.Set
 }
 
 // NewBankRequestHandler validates opts and returns a handler.
@@ -392,7 +427,7 @@ func NewBankRequestHandler(opts BankRequestOptions) (*BankRequestHandler, error)
 		return nil, ErrNilOnRequest
 	}
 	set := 0
-	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil, opts.NoDedup} {
+	for _, ok := range []bool{opts.Dedup != nil, opts.DedupContext != nil, opts.DedupClaim != nil, opts.DedupToken != nil, opts.NoDedup} {
 		if ok {
 			set++
 		}
@@ -413,39 +448,62 @@ func NewBankRequestHandler(opts BankRequestOptions) (*BankRequestHandler, error)
 	switch {
 	case opts.Dedup != nil:
 		h.dedup = recordOnly{legacyDeduper{opts.Dedup}}
+		h.memory = memdedup.WebhookSet(opts.Dedup)
 	case opts.DedupContext != nil:
 		h.dedup = recordOnly{opts.DedupContext}
 		h.unrecorded = webhook.NewMemoryDeduper(unrecordedCapacity)
 	case opts.DedupClaim != nil:
-		h.dedup = opts.DedupClaim
+		h.dedup = untokened{opts.DedupClaim}
+		h.unrecorded = webhook.NewMemoryDeduper(unrecordedCapacity)
+	case opts.DedupToken != nil:
+		h.dedup = opts.DedupToken
+		h.memory = memdedup.WebhookSet(opts.DedupToken)
 		h.unrecorded = webhook.NewMemoryDeduper(unrecordedCapacity)
 	case !opts.NoDedup:
-		h.dedup = recordOnly{legacyDeduper{webhook.NewMemoryDeduper(0)}}
+		own := webhook.NewMemoryDeduper(0)
+		h.dedup = recordOnly{legacyDeduper{own}}
+		h.memory = memdedup.WebhookSet(own)
+	}
+	if h.memory != nil {
+		h.memory.Watch(repeatWindow)
 	}
 
 	return h, nil
 }
 
-// recordOnly adapts a webhook.ContextDeduper to webhook.ClaimDeduper so the
+// recordOnly adapts a webhook.ContextDeduper to webhook.TokenDeduper so the
 // handler has a single code path, as in the webhook package: a key it has
 // not recorded is always acquired, and there is nothing to release.
 type recordOnly struct{ d webhook.ContextDeduper }
 
-func (r recordOnly) Claim(ctx context.Context, key string) (webhook.ClaimState, error) {
+func (r recordOnly) Claim(ctx context.Context, key string) (webhook.ClaimState, string, error) {
 	seen, err := r.d.Has(ctx, key)
 	switch {
 	case err != nil:
-		return 0, err
+		return 0, "", err
 	case seen:
-		return webhook.ClaimDone, nil
+		return webhook.ClaimDone, "", nil
 	default:
-		return webhook.ClaimAcquired, nil
+		return webhook.ClaimAcquired, "", nil
 	}
 }
 
-func (r recordOnly) Complete(ctx context.Context, key string) error { return r.d.Add(ctx, key) }
+func (r recordOnly) Complete(ctx context.Context, key, _ string) error { return r.d.Add(ctx, key) }
 
-func (recordOnly) Release(context.Context, string) error { return nil }
+func (recordOnly) Release(context.Context, string, string) error { return nil }
+
+// untokened adapts a webhook.ClaimDeduper to webhook.TokenDeduper.
+type untokened struct{ d webhook.ClaimDeduper }
+
+func (u untokened) Claim(ctx context.Context, key string) (webhook.ClaimState, string, error) {
+	state, err := u.d.Claim(ctx, key)
+
+	return state, "", err
+}
+
+func (u untokened) Complete(ctx context.Context, key, _ string) error { return u.d.Complete(ctx, key) }
+
+func (u untokened) Release(ctx context.Context, key, _ string) error { return u.d.Release(ctx, key) }
 
 // legacyDeduper adapts a webhook.Deduper to webhook.ContextDeduper.
 type legacyDeduper struct{ d webhook.Deduper }
@@ -538,17 +596,21 @@ func (h *BankRequestHandler) otherAccount(account string) bool {
 }
 
 // Warm loads the bank key if it is not loaded yet and returns the
-// fetch error, if any. Its fetch is bounded by ctx's deadline, or by
-// 10 s when ctx has none.
+// fetch error, if any. It waits until ctx's deadline, or 10 s when
+// ctx has none; the fetch goes on after that, for up to 45 s.
 func (h *BankRequestHandler) Warm(ctx context.Context) error {
 	if h.opts.Keys == nil {
 		return ErrNilBankKeyProvider
 	}
-	if err := h.keys.Warm(ctx, h.opts.Keys.ServerKey); err != nil {
+	if err := h.keys.Warm(ctx, h.fetchKey); err != nil {
 		return fmt.Errorf("corporate: fetch ServerKey: %w", err)
 	}
 
 	return nil
+}
+
+func (h *BankRequestHandler) fetchKey(ctx context.Context) (*bank.ServerKey, error) {
+	return h.opts.Keys.ServerKey(keyfetch.With(ctx))
 }
 
 // KeyID returns the id of the cached bank key, or "" before it is
@@ -563,7 +625,13 @@ func (h *BankRequestHandler) KeyID() string {
 
 // ServeHTTP implements http.Handler.
 func (h *BankRequestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	reader := bodyread.Begin(w, r, h.opts.BodyTimeout)
+	apphook.Serve(h.opts.OnError, "corporate", func() { h.serve(w, r, reader) })
+}
+
+func (h *BankRequestHandler) serve(w http.ResponseWriter, r *http.Request, reader *bodyread.Body) {
 	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 
 		return
@@ -578,7 +646,7 @@ func (h *BankRequestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, ok := h.readBody(w, r)
+	body, ok := h.readBody(w, reader)
 	if !ok {
 		return
 	}
@@ -652,7 +720,8 @@ func (h *BankRequestHandler) deliver(w http.ResponseWriter, r *http.Request, key
 
 		return
 	}
-	if !h.claim(ctx, w, key) {
+	token, acquired := h.claim(ctx, w, key)
+	if !acquired {
 		return
 	}
 	completed := false
@@ -662,7 +731,7 @@ func (h *BankRequestHandler) deliver(w http.ResponseWriter, r *http.Request, key
 		if completed {
 			return
 		}
-		if err := h.record(ctx, h.dedup.Release, key); err != nil {
+		if err := h.record(ctx, h.dedup.Release, key, token); err != nil {
 			h.reportError(fmt.Errorf("corporate: dedup release: %w", err))
 		}
 	}()
@@ -670,7 +739,7 @@ func (h *BankRequestHandler) deliver(w http.ResponseWriter, r *http.Request, key
 		return
 	}
 	completed = true
-	if err := h.record(ctx, h.dedup.Complete, key); err != nil {
+	if err := h.record(ctx, h.dedup.Complete, key, token); err != nil {
 		// OnRequest has run; an error answer would only bring the event
 		// back. The key is kept before the report, in case OnError panics.
 		if h.unrecorded != nil {
@@ -678,6 +747,7 @@ func (h *BankRequestHandler) deliver(w http.ResponseWriter, r *http.Request, key
 		}
 		h.reportError(fmt.Errorf("corporate: dedup record: %w", err))
 	}
+	h.reportForgotten()
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -692,21 +762,21 @@ func (h *BankRequestHandler) run(ctx context.Context, w http.ResponseWriter, bod
 	return err == nil
 }
 
-// claim claims key in the deduper. It returns true when this delivery holds
+// claim claims key in the deduper. acquired is true when this delivery holds
 // the key and runs OnRequest; otherwise it has answered the request.
-func (h *BankRequestHandler) claim(ctx context.Context, w http.ResponseWriter, key string) bool {
-	state, err := h.dedup.Claim(ctx, key)
+func (h *BankRequestHandler) claim(ctx context.Context, w http.ResponseWriter, key string) (token string, acquired bool) {
+	state, token, err := h.dedup.Claim(ctx, key)
 	if err != nil {
 		// Fail closed: a retry later is better than a second run. 503,
 		// because a store that cannot answer now is a temporary failure.
 		h.reportError(fmt.Errorf("corporate: dedup check: %w", err))
 		http.Error(w, "dedup check failed", http.StatusServiceUnavailable)
 
-		return false
+		return "", false
 	}
 	switch state {
 	case webhook.ClaimAcquired:
-		return true
+		return token, true
 	case webhook.ClaimDone:
 		w.WriteHeader(http.StatusOK)
 	case webhook.ClaimBusy:
@@ -717,31 +787,33 @@ func (h *BankRequestHandler) claim(ctx context.Context, w http.ResponseWriter, k
 		http.Error(w, "dedup check failed", http.StatusInternalServerError)
 	}
 
-	return false
+	return "", false
 }
 
 // record calls Complete or Release with a time limit of its own, not what is
 // left of EventTimeout, so an OnRequest that used it up is still recorded.
-func (*BankRequestHandler) record(ctx context.Context, call func(context.Context, string) error, key string) error {
+func (*BankRequestHandler) record(ctx context.Context, call func(context.Context, string, string) error, key, token string,
+) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dedupRecordTimeout)
 	defer cancel()
 
-	return call(ctx, key)
+	return call(ctx, key, token)
 }
 
 // readBody reads the body within the size limit. On failure it answers
 // the request and returns false.
-func (h *BankRequestHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	body, err := bodyread.Read(w, r, h.maxBody, h.opts.BodyTimeout)
+func (h *BankRequestHandler) readBody(w http.ResponseWriter, reader *bodyread.Body) ([]byte, bool) {
+	body, err := reader.Read(h.maxBody)
 	if err == nil {
 		return body, true
 	}
-	h.reportError(fmt.Errorf("corporate: rejected bank request: read body: %w", err))
+	h.reportError(fmt.Errorf("corporate: rejected bank request: %w", err))
 	var mbe *http.MaxBytesError
 	if errors.As(err, &mbe) {
 		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 	} else {
-		http.Error(w, "read body", bodyread.Status(err))
+		// 408, and not 400: the body can arrive whole the next time.
+		http.Error(w, "read body", http.StatusRequestTimeout)
 	}
 
 	return nil, false
@@ -760,8 +832,12 @@ func (h *BankRequestHandler) verify(r *http.Request, mark uint64, body []byte) (
 	if keyID == "" {
 		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w: X-Key-Id is missing", ErrBankKeyIDMismatch)
 	}
+	// The same for one that no key can verify.
+	if _, err := decodeBankSignature(sign); err != nil {
+		return http.StatusUnauthorized, fmt.Errorf("corporate: rejected bank request: %w", err)
+	}
 
-	key, err := h.keys.Load(r.Context(), h.opts.Keys.ServerKey)
+	key, err := h.keys.Load(r.Context(), h.fetchKey)
 	if err != nil {
 		return http.StatusServiceUnavailable, fmt.Errorf("corporate: load ServerKey: %w", err)
 	}
@@ -769,7 +845,7 @@ func (h *BankRequestHandler) verify(r *http.Request, mark uint64, body []byte) (
 	if keyID != key.ID {
 		// The bank may have rotated its key. A key fetched after mark,
 		// including one loaded just above, is not fetched again.
-		rerr = h.keys.Refresh(r.Context(), mark, h.opts.Keys.ServerKey)
+		rerr = h.keys.Refresh(r.Context(), mark, h.fetchKey)
 		if rerr != nil && !errors.Is(rerr, keycache.ErrThrottled) {
 			h.reportError(fmt.Errorf("corporate: refresh ServerKey on X-Key-Id mismatch: %w", rerr))
 		}
@@ -793,7 +869,14 @@ func (h *BankRequestHandler) verify(r *http.Request, mark uint64, body []byte) (
 }
 
 func (h *BankRequestHandler) reportError(err error) {
-	if h.opts.OnError != nil {
-		h.opts.OnError(err)
+	apphook.Report(h.opts.OnError, err)
+}
+
+// reportForgotten tells OnError when the MemoryDeduper forgot a key that a
+// repeat may still need.
+func (h *BankRequestHandler) reportForgotten() {
+	if h.memory != nil && h.memory.ForgotTooEarly() {
+		h.reportError(errors.New("corporate: the in-memory deduper is full and forgot a key used less than 11 minutes ago, " +
+			"so a repeat of that event would run again: raise the capacity of NewMemoryDeduper or use a store"))
 	}
 }
