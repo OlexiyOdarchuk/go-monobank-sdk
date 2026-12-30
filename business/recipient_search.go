@@ -190,6 +190,9 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // them apart by its ErrorCode. A row whose tax ID or document failed
 // validation on upload is stored without it, so searching for that
 // identifier gives RECIPIENT_NOT_FOUND as well.
+//
+// A 200 without a registryState, or with a blank one, is an error wrapping
+// [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/search-salary-registry-recipients
 func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchSalaryRegistryRecipientRequest) (*SalaryRegistryRecipientSearchResponse, error) {
 	if in == nil {
@@ -214,5 +217,9 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if blank(string(out.RegistryState)) {
+		return nil, noFieldError("registryState")
+	}
+
 	return &out, nil
 }

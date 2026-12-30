@@ -71,8 +71,9 @@ func newLimitsProbe(t *testing.T) *limitsProbe {
 
 			return
 		}
-		// The status is for SalaryRegistryStatus, which needs one since #407.
-		_, _ = w.Write([]byte(`{"id":"pmt-1","status":"SAVED"}`))
+		// The status is for SalaryRegistryStatus, registryState for the
+		// recipient search: an answer without them is an error.
+		_, _ = w.Write([]byte(`{"id":"pmt-1","status":"SAVED","registryState":"DONE"}`))
 	}))
 	t.Cleanup(srv.Close)
 	p.c = business.New("test-token",

@@ -1,0 +1,188 @@
+package business
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"iter"
+	"net/http"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+)
+
+// contactWalks are the two iterators; both must follow the same rules.
+func contactWalks(ctx context.Context, c *Client, pageSize int) map[string]iter.Seq2[Contact, error] {
+	return map[string]iter.Seq2[Contact, error]{
+		"ContactsAll":       c.ContactsAll(ctx, pageSize),
+		"SearchContactsAll": c.SearchContactsAll(ctx, "Петренко", pageSize),
+	}
+}
+
+// fakeContacts pages list by limit (100 by default) and offset, as the spec
+// says. hasMore is the raw member to send ("" for none), or "auto".
+func fakeContacts(t *testing.T, list []Contact, hasMore string, calls *int) *Client {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		*calls++
+		if *calls > len(list)+3 {
+			t.Error("the walk does not end")
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+		limit, offset := 100, 0
+		if l := r.URL.Query().Get("limit"); l != "" {
+			limit, _ = strconv.Atoi(l)
+		}
+		if o := r.URL.Query().Get("offset"); o != "" {
+			offset, _ = strconv.Atoi(o)
+		}
+		from := min(offset, len(list))
+		to := min(from+limit, len(list))
+		contacts, err := json.Marshal(append(Contacts{}, list[from:to]...))
+		assert.NoError(t, err)
+		more := hasMore
+		if more == "auto" {
+			more = fmt.Sprintf(`"hasMore":%t,`, to < len(list))
+		}
+		_, _ = fmt.Fprintf(w, `{%s"contacts":%s}`, more, contacts)
+	})
+
+	return c
+}
+
+func contactsNamed(prefix string, n int) []Contact {
+	out := make([]Contact, n)
+	for i := range out {
+		out[i] = Contact{ID: fmt.Sprintf("%s-%d", prefix, i), FullName: "n"}
+	}
+
+	return out
+}
+
+func collectContacts(t *testing.T, seq iter.Seq2[Contact, error]) []Contact {
+	t.Helper()
+	var out []Contact
+	for c, err := range seq {
+		require.NoError(t, err)
+		out = append(out, c)
+	}
+
+	return out
+}
+
+// hasMore is not a required field of SalaryContactPageResponse. Without it
+// a full page asks for the next one.
+func TestContactsWalk_withoutHasMore(t *testing.T) {
+	for _, hasMore := range []string{"auto", "", `"hasMore":null,`} {
+		for _, tc := range []struct {
+			total, pageSize, calls int // calls without hasMore
+		}{
+			{0, 2, 1}, {1, 2, 1}, {2, 2, 2}, {3, 2, 2}, {4, 2, 3}, {5, 2, 3},
+			// The page size of the bank's default is not known here: read
+			// up to an empty page.
+			{0, 0, 1}, {3, 0, 2}, {100, 0, 2}, {250, 0, 4},
+			// Sent as 500.
+			{501, 1000, 2},
+		} {
+			for name := range contactWalks(t.Context(), nil, 0) {
+				t.Run(fmt.Sprintf("%s/%s/%d by %d", name, hasMore, tc.total, tc.pageSize), func(t *testing.T) {
+					list, calls := contactsNamed("c", tc.total), 0
+					c := fakeContacts(t, list, hasMore, &calls)
+					got := collectContacts(t, contactWalks(t.Context(), c, tc.pageSize)[name])
+					assert.Equal(t, tc.total, len(got))
+					assert.Equal(t, list, append([]Contact{}, got...))
+					if hasMore != "auto" {
+						assert.Equal(t, tc.calls, calls, "requests")
+					}
+				})
+			}
+		}
+	}
+}
+
+// hasMore, when it is there, decides: a full last page costs no extra call.
+func TestContactsWalk_hasMoreFalseEndsAtAFullPage(t *testing.T) {
+	for name := range contactWalks(t.Context(), nil, 0) {
+		calls := 0
+		c := fakeContacts(t, contactsNamed("c", 4), "auto", &calls)
+		assert.Len(t, collectContacts(t, contactWalks(t.Context(), c, 2)[name]), 4)
+		assert.Equal(t, 2, calls)
+	}
+}
+
+// The list can move under the offsets, and a contact then comes on two
+// pages. Contacts without an id cannot be told apart and are all given.
+func TestContactsWalk_repeatedContactGivenOnce(t *testing.T) {
+	a, b, x := Contact{ID: "a"}, Contact{ID: "b"}, Contact{ID: "c"}
+	noID, blank := Contact{FullName: "same"}, Contact{ID: " ", FullName: "same"}
+	list := []Contact{a, b, b, x, noID, noID, blank, a, blank}
+	for name := range contactWalks(t.Context(), nil, 0) {
+		for _, pageSize := range []int{0, 2, 3} {
+			calls := 0
+			got := collectContacts(t, contactWalks(t.Context(), fakeContacts(t, list, "auto", &calls), pageSize)[name])
+			assert.Equal(t, []Contact{a, b, x, noID, noID, blank, blank}, got, "%s by %d", name, pageSize)
+		}
+	}
+}
+
+// A server that ignores the offset sends the same page for ever.
+func TestContactsWalk_samePageAgain(t *testing.T) {
+	for _, hasMore := range []bool{true, false} {
+		for name := range contactWalks(t.Context(), nil, 0) {
+			t.Run(fmt.Sprintf("%s/%t", name, hasMore), func(t *testing.T) {
+				calls := 0
+				c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+					if calls++; calls > 3 {
+						t.Error("the walk does not end")
+						w.WriteHeader(http.StatusBadRequest)
+
+						return
+					}
+					more := ""
+					if hasMore {
+						more = `"hasMore":true,`
+					}
+					_, _ = w.Write([]byte(`{` + more + `"contacts":[{"id":"MARK"}]}`))
+				})
+				var got int
+				var errs []error
+				for _, err := range contactWalks(t.Context(), c, 0)[name] {
+					if err != nil {
+						errs = append(errs, err)
+
+						continue
+					}
+					got++
+				}
+				assert.Equal(t, 1, got)
+				assert.Equal(t, 2, calls)
+				if !hasMore {
+					assert.Empty(t, errs)
+
+					return
+				}
+				// The bank says there is more, but it cannot be read.
+				require.Len(t, errs, 1)
+				require.ErrorIs(t, errs[0], monobank.ErrEmptyResponse)
+				assert.NotContains(t, errs[0].Error(), "MARK")
+			})
+		}
+	}
+}
+
+func TestContactsWalk_breakStops(t *testing.T) {
+	for name := range contactWalks(t.Context(), nil, 0) {
+		calls := 0
+		for _, err := range contactWalks(t.Context(), fakeContacts(t, contactsNamed("c", 9), "", &calls), 2)[name] {
+			require.NoError(t, err)
+
+			break
+		}
+		assert.Equal(t, 1, calls)
+	}
+}

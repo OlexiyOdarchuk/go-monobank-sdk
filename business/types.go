@@ -1,7 +1,6 @@
 package business
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -434,35 +433,23 @@ type StatementItem struct {
 	UltimateDebit *StatementUltimateDebit `json:"ultimateDebit,omitempty"`
 }
 
-// UnmarshalJSON attaches a currency.Code to Amount by resolving the
-// wire string, which corp-api ships either as an alpha-3 name ("UAH")
+// UnmarshalJSON attaches a currency.Code to Amount by resolving
+// currencyCode, which corp-api ships either as an alpha-3 name ("UAH")
 // or as the numeric code ("980"); [currency.Parse] handles both. For
 // unrecognized currencies Code stays zero (Amount.Minor is still
-// parsed correctly). A null time or completedTime leaves the field zero,
-// as an absent one does; epoch.Seconds alone would fail on it.
+// parsed correctly). currencyCode and counterEdrpou are strings in the
+// spec; a JSON number is read as the text it is written with, since the
+// spec's own example of counterEdrpou is a number. A null time or
+// completedTime leaves the field zero, as an absent one does. So does a
+// null or absent amount here; the calls that return statement rows report
+// it as an error.
 func (s *StatementItem) UnmarshalJSON(data []byte) error {
-	type raw StatementItem
-	var r struct {
-		raw
-		// Shallower than the same-named fields of raw, so encoding/json
-		// fills these: null leaves a pointer nil and never reaches
-		// epoch.Seconds, which fails on it.
-		Time          *epoch.Seconds `json:"time"`
-		CompletedTime *epoch.Seconds `json:"completedTime"`
-	}
-	if err := json.Unmarshal(data, &r); err != nil {
+	item, _, err := decodeStatementItem(data)
+	if err != nil {
 		return err
 	}
-	*s = StatementItem(r.raw)
-	if r.Time != nil {
-		s.Time = *r.Time
-	}
-	if r.CompletedTime != nil {
-		s.CompletedTime = *r.CompletedTime
-	}
-	if c, ok := currency.Parse(s.CurrencyCode); ok {
-		s.Amount.Code = c
-	}
+	*s = item
+
 	return nil
 }
 
@@ -663,10 +650,4 @@ type SendResult struct {
 	Period        string `json:"period"`
 	Status        string `json:"status"` // always "SENT"
 	EmployeesSent int    `json:"employeesSent"`
-}
-
-// resultWrapper unwraps mono's `{"result": ...}` envelope used by
-// /ext/v1/payslips/* and /ext/v1/payslip-imports/* responses.
-type resultWrapper[T any] struct {
-	Result T `json:"result"`
 }
