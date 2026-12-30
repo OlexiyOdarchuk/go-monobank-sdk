@@ -13,6 +13,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -71,15 +72,9 @@ func (e AcceptedError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e
 // the bank's values.
 var errNotOfTheSpec = errors.New("the answer does not have the form of the spec")
 
-// noFieldError reports a field the spec requires that a successful answer
-// does not have, or has as null or blank. It wraps
-// [monobank.ErrEmptyResponse] with a message of its own, because the answer
-// may have a body.
-type noFieldError string
-
-func (field noFieldError) Error() string { return "openbanking: the response has no " + string(field) }
-
-func (noFieldError) Unwrap() error { return monobank.ErrEmptyResponse }
+// noField reports a field the spec requires that a successful answer does not
+// have, or has as null or blank.
+func noField(name string) error { return nofield.Error("openbanking: the response has no " + name) }
 
 // answer receives the body of an answer with the expected status. received
 // is set once there is one, even if reading its body then fails:
@@ -175,7 +170,7 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 	}
 	for _, name := range required {
 		if !hasField(fields, name) {
-			return noFieldError(name)
+			return noField(name)
 		}
 	}
 
