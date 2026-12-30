@@ -9,6 +9,11 @@
 
 ### Added
 
+- `acquiring.ClassifyChargeWithPaid` і `acquiring.HealthAwaitingFirstPayment` (#515)
+  враховують кількість успішних списань для рішення про доступ. Відповідь без `summary`
+  декодується як 0 оплат, тож результат — `HealthAwaitingFirstPayment`; `totalPaid`, не більший
+  за нуль, означає, що оплат не було.
+
 - Методи `LogValue` і `Format` для `monobank.Client`, `jar.Client`,
   `personal.Client`, `corporate.Client`, `business.Client`, `acquiring.Client`,
   `openbanking.Client` і `bank.Client` показують тип і замасковані базові
@@ -446,6 +451,13 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага: `acquiring.ClassifySubscription` для активної підписки без оплат повертає
+  `HealthAwaitingFirstPayment` (#515).** Доступ і пільговий період ще не діють. Так само й
+  для відповіді без `summary`: вона декодується як 0 оплат.
+
+- **Увага: `acquiring.ClassifyCharge` для успішного списання з гаманцем `WalletFailed`
+  повертає `HealthActive` (#515).** Раніше було `HealthWalletDead`.
 
 - Увага: клієнти інакше друкуються у `fmt` і slog (#523). Весь вивід `fmt` — тепер лише
   маскований вигляд; наприклад, у текстовому slog режим `acquiring.Client` — це
