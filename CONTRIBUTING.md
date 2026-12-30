@@ -133,6 +133,11 @@ MONO_ACQUIRING_TOKEN=… go test -tags=integration -run Integration ./acquiring/
 | `business` | `MONO_BUSINESS_TOKEN`; опційно `MONO_BUSINESS_IBAN` |
 | `openbanking` | `OB_CERT`, `OB_KEY`; опційно `OB_CA`, `OB_IBAN`, `OB_CONSENT_ID`, `OB_PSU_IP`, `OB_BASE_URL` (дефолт — stage); `OB_PROBE_HANDSHAKE=1` вмикає пробний виклик без сертифіката |
 
+Для #372 перевірте звіт за день без операцій командою
+`go test -tags=integration -count=1 -v -run '^TestIntegration_DailyReport$' ./installment/`.
+Потрібні лише `CHAST_STORE_ID` та `CHAST_SECRET`. Дату 2020-01-01 можна замінити
+через `INSTALLMENT_REPORT_DATE` (РРРР-ММ-ДД). Тест лише читає звіт.
+
 Чотири тести рухають гроші, видаляють дані або створюють роботу людині в
 банку, тож самих креденшалів їм мало — потрібен ще явний опт-ін:
 
