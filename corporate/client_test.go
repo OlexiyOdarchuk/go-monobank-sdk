@@ -113,7 +113,7 @@ func TestSignatureCreate(t *testing.T) {
 	})
 
 	out, err := c.SignatureCreate(context.Background(), &SignatureCreateRequest{
-		Documents: []Document{{Name: "Договір", Hash: "A4"}},
+		Documents: []Document{goodDocument()},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "r1", out.RequestID)
@@ -168,7 +168,7 @@ func TestSignatureCancel(t *testing.T) {
 func TestGetSettings(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/personal/corp/settings", r.URL.Path)
-		_, _ = w.Write([]byte(`{"name":"Acme","permission":"sp"}`))
+		_, _ = w.Write([]byte(`{"id":"key-1","name":"Acme","permission":"sp"}`))
 	})
 
 	out, err := c.GetSettings(context.Background())

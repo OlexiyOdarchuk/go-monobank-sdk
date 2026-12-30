@@ -99,9 +99,6 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 	if err := checkOrderData(in.MerchantPaymInfo); err != nil {
 		return nil, err
 	}
-	if err := c.checkCMS(); err != nil {
-		return nil, err
-	}
 	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
@@ -427,7 +424,7 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.sendWrite(req, invoiceID)
 }
 
 // FiscalChecks returns the fiscal checks attached to an invoice
@@ -512,18 +509,18 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	body, err := c.send(req)
+	body, cut, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
-	o, err := parseAnswer(body)
+	o, err := parseAnswer(body, cut)
 	var out ReceiptResponse
 	if err == nil {
 		var bad map[string]error
 		out, bad = decode[ReceiptResponse](o)
 		// The spec does not require the file. With an email the letter is
 		// what was asked for; without one, only the file is.
-		if email == "" || o.text("errCode") != "" {
+		if email == "" || o.errCode() != "" {
 			err = o.need(bad, "file")
 		}
 	}
@@ -575,9 +572,6 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 		return nil, err
 	}
 	if err := checkRedirectURL(in.InitiationKind, in.RedirectURL); err != nil {
-		return nil, err
-	}
-	if err := c.checkCMS(); err != nil {
 		return nil, err
 	}
 	body, err := marshalOrder(in, in.MerchantPaymInfo)
@@ -634,9 +628,6 @@ func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*Sync
 		return nil, err
 	}
 	if err := checkSyncPayment(in); err != nil {
-		return nil, err
-	}
-	if err := c.checkCMS(); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)

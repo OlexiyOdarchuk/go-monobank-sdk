@@ -78,9 +78,7 @@ var (
 	//   - [Client.Receipt]: an email of whitespace only;
 	//   - [Client.POSTransactionCancelWithResponse] and
 	//     [Client.POSTransactionCancel]: a Language other than
-	//     [POSLanguageUkrainian] and [POSLanguageEnglish];
-	//   - the calls that send the headers of [WithCMS], if it was given a
-	//     version without a name or a value of whitespace only.
+	//     [POSLanguageUkrainian] and [POSLanguageEnglish].
 	ErrInvalidRequest = errors.New("acquiring: invalid request")
 )
 

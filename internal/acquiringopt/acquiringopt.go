@@ -17,8 +17,6 @@ type Settings struct {
 	Mode string
 	// SplitOnTestToken is set by acquiring.WithSplitOnTestToken.
 	SplitOnTestToken bool
-	// InvalidCMS is set by acquiring.WithCMS for values it cannot send.
-	InvalidCMS bool
 }
 
 // Both are set by package monobank when it is initialized. client is a

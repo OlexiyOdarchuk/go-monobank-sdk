@@ -132,7 +132,30 @@ known field at all, because an order not made through the API may lack `store_or
 After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
 bank may have done the work and that the order has to be read before a repeat.
 
-`corporate.Grants` reads one page per call. The company signs the time and path.
+A `corporate` answer without the id, link or status the call is made for is an error that
+wraps `ErrEmptyResponse`; after `Auth`, `Register` and `SignatureCreate` any 200 that cannot
+be used says that the request may have been created. `RegistrationStatus` requires `keyId`
+only with `Approved`: the spec promises it after the approval. The registration calls
+take the public key from the maker when none is given and refuse another one, because the
+bank checks the signature with the key from the body; they go without `X-Key-Id`.
+
+A date that decides access never reads as "without end" when it cannot be read. In
+`GrantInfo` such an `expiresAt` is a pointer to the zero time with the text beside it, and
+the rest of the page is kept; `CheckAuthStatus` returns `ErrAccessStatusUnreadable` with what
+could be read, and takes only a JSON object for an answer. A missing `expiresAt` is nil, like
+null (agreed with monobank-rs).
+
+A page of grants is read row by row. A number in a text field is kept as text
+and a value of another type is left empty; a row that is
+not an object, null included, is left out and reported by `ErrGrantsUnreadable` beside the rest
+of the page, and `GrantsIter` goes on and reports it last. The lenient decoding of `GrantInfo`,
+`MonoIDInfo` and `Signer` is in unexported types: a public `UnmarshalJSON` would be promoted
+into a struct that embeds the type and drop the struct's other fields.
+
+`corporate.Grants` reads one page per call. `GrantsIter` reads them all, ends with an error on
+a cursor it has already used, and keeps to the documented 10 requests a minute: the client
+remembers when its last ten requests for grants were sent, retries and `Grants` included,
+and the iterator waits before each attempt, ahead of the signature. The company signs the time and path.
 The limit and opaque cursor go in the query, outside the signature. A null or
 blank next cursor ends the list. Only a mask of each request ID comes back, so callers
 retain the original ID for revocation.
@@ -156,9 +179,9 @@ not begun either. That error, and the one of a context that ends or a rate limit
 fails before a retry, wraps both the reason and the last answer. `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
-second payment. Two POSTs only read and are retried like a `GET`:
-`business.SearchSalaryRegistryRecipients` (bank support, 2026-12-24) and
-`personal.PaymentStatus`. Their `internal/readpost` mark belongs to the
+second payment. Three POSTs only read and are retried like a `GET`:
+`business.SearchSalaryRegistryRecipients` (bank support, 2026-12-24),
+`personal.PaymentStatus` and `corporate.RegistrationStatus`. Their `internal/readpost` mark belongs to the
 individual request so another call sharing its context cannot inherit retries. It never
 marks a write unsettled. The method alone does not decide it: a package marks the context of a
 request for an endpoint that is not safe to repeat (`internal/noretry`), and `Client.Do`
@@ -187,9 +210,10 @@ their retries. Also marked are
 `acquiring.Client.Receipt` with an email, a `GET` with a side effect (the bank sends a
 letter), two `DELETE`s, `acquiring.Client.DeleteCard` and
 `corporate.Client.SignatureCancel`, and the `corporate` `POST`s that cancel a request, revoke
-a grant or file a name change, and `MonoPayKeyDelete` in `acquiring`, where a repeat after a lost answer could report work
-that was done as a failure; `WithUnsafeRetries` does not turn these back on. So is
-`acquiring.Client.MonoPayKeyImport`, which could add a second key, and so are
+a grant or file a name change, and `acquiring.Client.MonoPayKeyDelete`, where a repeat after a
+lost answer could report work that was done as a failure, and the ones that create something,
+`Auth`, `Register` and `SignatureCreate` in `corporate` and `acquiring.Client.MonoPayKeyImport`,
+where it could create a second one; `WithUnsafeRetries` does not turn these back on. So are
 `openbanking.Client.CreateConsent` and `StartConsentAuthorisation` (decision of 2026-12-30,
 parity with monobank-rs): a second consent may replace the first, and the spec does not say
 how. The `DELETE`s
@@ -239,6 +263,11 @@ apply to it: it goes through the same loop, with the request and its body reader
 attempt, and it may be sent more than once. `PayLink` sends nothing. What a
 caller gets after the last attempt has the shape it had without retries: the `*APIError`,
 with `ErrRateLimited` wrapped around it for a 429.
+
+The jar endpoints are in no published spec, so an answer is checked only for what a jar
+cannot do without: `ByLongID` returns an error for one without `jarId`, `amount` or
+`currency`, `ByShortID` for one with none of its jar fields, and a missing `jarAmount` shows
+in `SendInfo.HasJarAmount`.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. Each attempt is authorized after its limiter wait, so a
@@ -377,10 +406,12 @@ three times in a row is `monobank.ErrEmptyResponse`.
   money its id, status, amount and currency, as far as the spec requires them there; any
   other field may be absent or unreadable and stays empty. A missing field matches
   `monobank.ErrEmptyResponse`. The error of a write says that the operation may have been
-  done and comes with what was read. A bad row of `Statement`, `SubscriptionList`,
-  `SubscriptionPayments` or of the refund history in `InvoiceStatus` is left out, and the
+  done and comes with what was read; so does that of a body that broke off, unless a whole
+  JSON value came before that. A write without a body in the spec fails only on an `errCode`
+  in it. A bad row of `Statement`, `SubscriptionList`,
+  `SubscriptionPayments`, `Wallet` or of the refund history in `InvoiceStatus` is left out, and the
   others are returned next to an error, so that the answer is not taken for a complete one.
-  `PollInvoice` waits out a 429, a 5xx and a request without an answer until its deadline;
+  `PollInvoice` waits out a 408, a 429, a 5xx and a request without a whole answer until its deadline;
   any other error ends it.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
@@ -411,8 +442,15 @@ three times in a row is `monobank.ErrEmptyResponse`.
   before they look at the range. An empty or blank id in a query or a body is refused before
   the request too; it is trimmed only to decide, never in what is sent: `ErrEmptyID` in
   `acquiring`, `personal` and `corporate`, `ErrInvalidRequest` in `business`
-  (`ErrOperationRefRequired` for `Operation`). `corporate.RevokeGrant` also refuses a
-  request ID with spaces at its ends or control characters, and `business.PreparePayment`
+  (`ErrOperationRefRequired` for `Operation`). Every `corporate` call with a request ID
+  also refuses one with spaces at its ends or control characters. `corporate.Transactions`
+  refuses a period in reverse order or over 2 682 000 s (`bank.ErrInvalidTimeRange`),
+  `SignatureCreate` what the schema does not allow and an empty hash type
+  (`ErrInvalidSignatureRequest`), `Auth` permissions that are not letters and `sendIds` that are
+  not `jar/…` (`ErrInvalidPermissions`, `ErrInvalidSendID`), `Rename` a name that is blank or
+  over 200 characters (`ErrInvalidCompanyName`). `X-Callback` and the monoKEP `callbackUrl`
+  are checked like a webhook address and must be ASCII. `AllowInsecureCallback`, for tests and
+  debugging, lets http through for both; monobank-rs has no such switch. `business.PreparePayment`
   blank IBANs, receiver code and name, payer id, destination and reference, a currency other
   than `980` and an idempotency key with whitespace at its ends or control characters (the
   spec leaves the rest of the key to the client). The salary registry calls of `business`
@@ -475,8 +513,7 @@ three times in a row is `monobank.ErrEmptyResponse`.
   `encoding/json` sends. The other rules share `ErrInvalidRequest`: one source of payment in
   `WalletPayment` and `SyncPayment`, their required fields, the form of a subscription's
   interval, its only action, the page of a list, a blank monopay key or email, the two
-  languages of a POS refund, the values of `WithCMS`. `New` returns no error, so the four calls
-  that send the `WithCMS` headers do. An initiation kind the SDK does not know goes out.
+  languages of a POS refund. An initiation kind the SDK does not know goes out.
   `FinalizeInvoice` needs an amount (`ErrInvalidAmount`), as the spec requires it (decision of
   2026-12-30). Rules the bank may relax (hold only in UAH, debit only on a QR desk,
   no `withAppUrl` for either a QR desk or a verification) are in the godoc and not checked.
@@ -608,14 +645,32 @@ Each API signs differently, so each verifier lives with its API:
 `webhook` and `acquiring` also ship an `http.Handler`. It reads a size-limited body,
 verifies `X-Sign` over the raw bytes, parses the event, filters out repeated deliveries
 (unless the caller set `NoDedup`), and calls the caller's function. A personal event
-the bank signed that `Parse` refuses is answered 200 (500 when `OnUnparsed` fails), not
-400, which would only bring it back and switch the webhook off: it goes raw to
+the bank signed that `Parse` refuses, or one without an id, a time, an amount or a
+currency, which would look like an empty payment, is answered 200 (500 when `OnUnparsed`
+fails), not 400, which would only bring it back and switch the webhook off: it goes raw to
 `OnUnparsed` with a reason built from the decoder's expectations and the body's JSON kinds,
 never from the decoder's error text, which can quote a value. The deduper keys it by the
 body's SHA-256. With `Accounts`, its account is read from the body as the relay reads it
 (`internal/eventjson`); one that can be read and is not listed skips `OnUnparsed`, one that
 cannot be read reaches it. A body whose `type` is a string other than `StatementItem` is an
-unknown type whatever its `data`, and goes to `OnUnknownType`. The report fills the fields
+unknown type whatever its `data`, and goes to `OnUnknownEvent`, or to its older form
+`OnUnknownType`, which cannot return an error; without either `OnError` hears of it. The
+final state of a payment, which the personal spec sends to the token's webhook when the
+payment has no `callbackUrl`, has a `paymentId` and no `type` and goes to `OnPayment`. The
+spec does not say whether that request is signed; without a valid `X-Sign` it is refused
+like any other. The deduper has the hash of both bodies as the key.
+
+The acquiring handler does the same with an invoice state it cannot read or that lacks
+`invoiceId`, `status`, `amount` or `ccy`: it goes to `OnUnparsed`, and without that function
+the answer is 400 and `OnError` gets the reason and the link. It is not 200, as nobody would
+have the event.
+
+In every handler what a signature covers is acted on only after it verified: until then no
+function but `OnError` is called, the deduper is not asked and the delivery takes no place in
+a queue. The monoKEP callback below is the one exception: it carries no signature, and only
+an id is passed on.
+
+The personal report fills the fields
 of the issue form `undocumented.yml` (shared with monobank-rs; kind `unparsed`, place
 `webhook:statement`, the title naming the field path): it replaces every value
 with its JSON type, keeps only keys that are JSON names of the SDK's own types (built from
@@ -642,10 +697,14 @@ handler stops calling it until one returns. Both handlers share this logic throu
 `internal/keycache`.
 
 `corporate` has a third handler, `BankRequestHandler`, for corporate webhook events. It uses
-the same key cache and the same 503 rule below, but it does not parse or deduplicate: it
-passes the verified raw body to the caller. With `Accounts` set it reads only
+the same key cache and the same 503 rule below, but it does not parse: it passes the
+verified raw body to the caller. It deduplicates like `webhook`, with the types of that
+package, and the key is `bank-request|` with `statementItem.id`, which the spec names for filtering
+repeats out, or with the body's SHA-256. The prefix keeps it apart from the keys of
+`webhook.Handler`, so one store can serve both and each handles an event once. With `Accounts` set it reads only
 `data.account` of a body with `"type": "StatementItem"`, the event the spec describes;
-other bodies and event types added later pass unfiltered. The handler is not meant for a
+such an event without an account, other bodies and event types added later pass unfiltered,
+as only the raw body is passed on and the caller can judge it. The handler is not meant for a
 monoKEP callback, which has a handler of its own (below). Unlike the personal handler, `BankRequestHandler` requires `X-Key-Id`, as the
 corporate spec does, and accepts only the 64-byte `r||s` signature. Like the personal
 handler it answers an empty `POST` (the bank's test request when the webhook is set) with
@@ -760,11 +819,8 @@ values but not its cancellation, bounded by `EventTimeout` (30 s by default, und
 after which monobank delivers a personal event again). monobank hangs up after 5 s; without
 this a database write in the function would stop halfway and the event would not be
 recorded. The corporate webhook retries right away, so its first retry can arrive while the
-first `OnRequest` still runs. The corporate handler has no deduper, but it serializes
-`StatementItem` events by `statementItem.id` within the process (`internal/keylock`), as
-below; other bodies are not serialized. Across replicas the two can still overlap, so
-`OnRequest` has to take its dedup key atomically before acting. In
-`webhook` and `acquiring` the same context covers the deduper's check, so once a delivery
+first `OnRequest` still runs; the retry waits for it and finds the event recorded. In
+`webhook`, `acquiring` and `corporate` the same context covers the deduper's check, so once a delivery
 holds its key, a hang-up cannot leave it claimed but neither completed nor released;
 `Complete` and `Release` get their own 2 s on a detached context. Waiting for a concurrent
 duplicate still runs on the request's context. The handler answers only after the function
@@ -774,14 +830,17 @@ The dedup key of a personal webhook is the transaction id. An acquiring webhook 
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a
 delivery by the invoice id and the SHA-256 of the verified body.
 
-`webhook`, `acquiring` and `installment` deduplicate by default: when none of `Dedup`,
+`webhook`, `acquiring`, `corporate` and `installment` deduplicate by default: when none of `Dedup`,
 `DedupContext` and `DedupClaim` is set, the constructor gives the handler its own
 `MemoryDeduper`, because every receiver has to expect a repeat. It is per handler and per
 process, so several replicas or a restart need a store of the caller's. `NoDedup` turns
 deduplication off; together with a deduper it is `ErrDedupConflict`.
 
 Unless `NoDedup` is set, deliveries with the same dedup key are serialized within the
-process (`internal/keylock`): a repeat that arrives while the first is still in the
+process (`internal/keylock`), and in `acquiring` all states of one invoice are, with
+`NoDedup` too: the docs tell the shop to compare `modifiedDate` with what it stored, a read
+and a write that two states must not do at once. That orders nothing and does not reach other
+processes, so the comparison stays the shop's. A repeat that arrives while the first is still in the
 caller's function waits and then finds the event recorded. If its request ends while it
 waits, it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
@@ -1085,8 +1144,9 @@ again:
 - acquiring: a few more attempts. Its docs say "up to 3" on one page and "up to 3
   retries" on another and give no timing, so nothing in the SDK depends on the number.
   `MaxAge` (off by default) measures `modifiedDate`, when the invoice changed, so a
-  delivery that arrives late fails it on every attempt; its godoc recommends leaving it
-  off.
+  delivery that arrives late fails it on every attempt. A stale event is therefore answered
+  200 and reported, not refused; one without a date that can be read is handled, and
+  reported too. The godoc recommends leaving `MaxAge` off.
 
 ## Background work
 

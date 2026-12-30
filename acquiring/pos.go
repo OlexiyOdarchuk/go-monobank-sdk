@@ -168,25 +168,25 @@ func (c *Client) posTransactionCancel(
 	}
 	req.Header.Set("Accept-Language", lang)
 	if !readBody {
-		return nil, c.c.Do(req, nil, http.StatusOK)
+		return nil, c.sendWrite(req, in.RRN)
 	}
-	resp, err := c.send(req)
+	resp, cut, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
-	if len(bytes.TrimSpace(resp)) == 0 {
+	if cut == nil && len(bytes.TrimSpace(resp)) == 0 {
 		// A 200 says that the refund has been started. An error here could
 		// make the caller refund twice.
 		return &POSTransactionCancelResponse{}, nil
 	}
-	o, err := parseAnswer(resp)
+	o, err := parseAnswer(resp, cut)
 	if err != nil {
-		return nil, mayBeDone("", err)
+		return nil, mayBeDone(in.RRN, err)
 	}
 	o.asText("tranId")
 	out, bad := decode[POSTransactionCancelResponse](o)
 
-	return &out, mayBeDone("", o.need(bad, fieldStatus))
+	return &out, mayBeDone(in.RRN, o.need(bad, fieldStatus))
 }
 
 // POSTransactionCancelStatus returns a refund created by

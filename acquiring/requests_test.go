@@ -122,6 +122,7 @@ func TestSubscriptionEdit_action(t *testing.T) {
 func TestSubscriptionLists_periodAndPage(t *testing.T) {
 	from := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
 	type opts struct {
+		later       time.Duration // of DateFrom
 		to          time.Time
 		limit, page int
 	}
@@ -129,20 +130,20 @@ func TestSubscriptionLists_periodAndPage(t *testing.T) {
 		"SubscriptionList": func(o opts) func(*acquiring.Client) error {
 			return func(c *acquiring.Client) error {
 				return errOf(c.SubscriptionList(t.Context(),
-					acquiring.SubscriptionListOptions{DateFrom: from, DateTo: o.to, Limit: o.limit, Page: o.page}))
+					acquiring.SubscriptionListOptions{DateFrom: from.Add(o.later), DateTo: o.to, Limit: o.limit, Page: o.page}))
 			}
 		},
 		"SubscriptionPayments": func(o opts) func(*acquiring.Client) error {
 			return func(c *acquiring.Client) error {
 				return errOf(c.SubscriptionPayments(t.Context(), acquiring.SubscriptionPaymentsOptions{
-					SubscriptionID: "s", DateFrom: from, DateTo: o.to, Limit: o.limit, Page: o.page,
+					SubscriptionID: "s", DateFrom: from.Add(o.later), DateTo: o.to, Limit: o.limit, Page: o.page,
 				}))
 			}
 		},
 		"SubscriptionListAll": func(o opts) func(*acquiring.Client) error {
 			return func(c *acquiring.Client) error {
 				for _, err := range c.SubscriptionListAll(t.Context(),
-					acquiring.SubscriptionListOptions{DateFrom: from, DateTo: o.to, Limit: o.limit, Page: o.page}) {
+					acquiring.SubscriptionListOptions{DateFrom: from.Add(o.later), DateTo: o.to, Limit: o.limit, Page: o.page}) {
 					return err
 				}
 
@@ -152,7 +153,7 @@ func TestSubscriptionLists_periodAndPage(t *testing.T) {
 		"SubscriptionPaymentsAll": func(o opts) func(*acquiring.Client) error {
 			return func(c *acquiring.Client) error {
 				for _, err := range c.SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{
-					SubscriptionID: "s", DateFrom: from, DateTo: o.to, Limit: o.limit, Page: o.page,
+					SubscriptionID: "s", DateFrom: from.Add(o.later), DateTo: o.to, Limit: o.limit, Page: o.page,
 				}) {
 					return err
 				}
@@ -167,7 +168,11 @@ func TestSubscriptionLists_periodAndPage(t *testing.T) {
 			requireSent(t, call(opts{to: from, limit: 1, page: 1}))
 			requireSent(t, call(opts{to: from.In(time.FixedZone("", 3*3600)).Add(time.Second)}))
 
-			assert.NotEmpty(t, requireRefused(t, acquiring.ErrInvalidPeriod, call(opts{to: from.Add(-time.Second)})))
+			// The query has whole seconds, so within one there is no order.
+			requireSent(t, call(opts{later: 900 * time.Millisecond, to: from.Add(100 * time.Millisecond)}))
+
+			refusal := requireRefused(t, acquiring.ErrInvalidPeriod, call(opts{to: from.Add(-time.Second)}))
+			assert.NotContains(t, refusal, "statement")
 			requireInvalid(t, "Limit", call(opts{limit: -1}))
 			requireInvalid(t, "Page", call(opts{page: -1}))
 		})
@@ -188,10 +193,11 @@ func TestBasket_blankTextAndNoLines(t *testing.T) {
 	_, err = acquiring.NewBasketItem("n", " ", 1, 1)
 	require.ErrorIs(t, err, acquiring.ErrBasketCode)
 
-	_, err = acquiring.NewBasket().Build(0)
-	require.ErrorIs(t, err, acquiring.ErrBasketEmpty)
+	items, err := acquiring.NewBasket().Build(0)
+	require.NoError(t, err)
+	assert.Equal(t, []acquiring.BasketItem{}, items)
 	_, err = acquiring.NewBasket().Build(100)
-	require.ErrorIs(t, err, acquiring.ErrBasketTotal, "as before")
+	require.ErrorIs(t, err, acquiring.ErrBasketTotal)
 }
 
 // A line that costs nothing says so: total goes out as 0. The rest of the
@@ -203,7 +209,9 @@ func TestBasket_freeLineHasATotal(t *testing.T) {
 		Build(100)
 	require.NoError(t, err)
 	// Without Filled a priced line has no total, and it is not zero.
-	items = append(items, acquiring.BasketItem{Name: "Чай", Code: "c3", Qty: 1, Sum: 50})
+	items = append(items, acquiring.BasketItem{Name: "Чай", Code: "c3", Qty: 1, Sum: 50},
+		// A total that is set goes out as it is, for the bank to judge.
+		acquiring.BasketItem{Name: "Лід", Code: "c4", Qty: 1, Total: 5})
 	info := &acquiring.MerchantPaymInfo{Reference: "r", BasketOrder: items}
 
 	for path, call := range map[string]func(*acquiring.Client) error{
@@ -237,6 +245,7 @@ func TestBasket_freeLineHasATotal(t *testing.T) {
 			{"name": "Кава", "code": "c1", "qty": 1.0, "sum": 100.0, "total": 100.0},
 			{"name": "Подарунок", "code": "c2", "qty": 2.0, "sum": 0.0, "total": 0.0},
 			{"name": "Чай", "code": "c3", "qty": 1.0, "sum": 50.0},
+			{"name": "Лід", "code": "c4", "qty": 1.0, "sum": 0.0, "total": 5.0},
 		}, got.Info.Basket, path)
 	}
 	assert.Zero(t, items[1].Total)
@@ -292,51 +301,42 @@ func TestQRAmountTypes(t *testing.T) {
 }
 
 // New returns no error, so the calls that carry the headers do.
+// The spec requires neither header, and each stands for itself.
 func TestWithCMS_blankValues(t *testing.T) {
-	create := func(c *acquiring.Client) error {
-		return errOf(c.CreateInvoice(t.Context(), &acquiring.CreateInvoiceRequest{Amount: 1}))
-	}
-	cmsCalls := []func(*acquiring.Client) error{
-		create,
-		func(c *acquiring.Client) error {
-			return errOf(c.PaymentDirect(t.Context(), &acquiring.PaymentDirectRequest{Amount: 1, InitiationKind: acquiring.InitMerchant}))
-		},
-		func(c *acquiring.Client) error {
-			return errOf(c.WalletPayment(t.Context(), &acquiring.WalletPaymentRequest{
-				CardToken: "t", Amount: 1, Currency: currency.UAH, InitiationKind: acquiring.InitMerchant,
-			}))
-		},
-		func(c *acquiring.Client) error {
-			return errOf(c.SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
-				Amount: 1, Currency: currency.UAH, CardData: &acquiring.SyncCardData{},
-			}))
-		},
-	}
-	for _, bad := range [][2]string{{"", "8.9"}, {" ", "8.9"}, {" ", ""}, {"WooCommerce", " "}, {"", " "}} {
-		cli, n := countingClient(t, acquiring.WithCMS(bad[0], bad[1]))
-		for _, call := range cmsCalls {
-			err := call(cli)
-			require.ErrorIs(t, err, acquiring.ErrInvalidRequest, "%q", bad)
-			assert.Contains(t, err.Error(), "WithCMS")
-		}
-		assert.Equal(t, int32(0), n.Load(), "requests sent")
-		// The headers are not for this one.
-		_, err := cli.InvoiceStatus(t.Context(), "i")
-		require.NoError(t, err)
-	}
-
-	var name string
-	var version []string
+	var name, version []string
+	n := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name, version = r.Header.Get("X-Cms"), r.Header.Values("X-Cms-Version")
+		n++
+		name, version = r.Header.Values("X-Cms"), r.Header.Values("X-Cms-Version")
 		_, _ = w.Write([]byte(anyAnswer))
 	}))
 	t.Cleanup(srv.Close)
-	require.NoError(t, create(acquiring.New("tok", monobank.WithBaseURL(srv.URL), acquiring.WithCMS("own", ""))))
-	assert.Equal(t, "own", name)
-	assert.Empty(t, version)
+	create := func(opts ...monobank.Option) error {
+		c := acquiring.New("tok", append(opts, monobank.WithBaseURL(srv.URL))...)
 
-	// The last option counts, as for the headers.
-	cli, _ := countingClient(t, acquiring.WithCMS(" ", ""), acquiring.WithCMS("own", "1"))
-	require.NoError(t, create(cli))
+		return errOf(c.CreateInvoice(t.Context(), &acquiring.CreateInvoiceRequest{Amount: 1}))
+	}
+	for _, tc := range []struct{ name, version, wantName, wantVersion string }{
+		{"own", "1", "own", "1"}, {"own", "", "own", ""}, {"", "8.9", "", "8.9"}, {" ", "8.9", "", "8.9"},
+		{"own", " \t", "own", ""}, {" ", " ", "", ""}, {"", "", "", ""}, {"own\n", "1", "!", ""}, {"own", "1\x00", "!", ""},
+	} {
+		name, version, n = nil, nil, 0
+		err := create(acquiring.WithCMS(tc.name, tc.version))
+		if tc.wantName == "!" {
+			require.ErrorContains(t, err, "X-Cms", "%q", tc)
+			assert.Zero(t, n, "a value that no header can carry is not sent")
+
+			continue
+		}
+		require.NoError(t, err, "%q", tc)
+		values := func(want string) []string {
+			if want == "" {
+				return nil
+			}
+
+			return []string{want}
+		}
+		assert.Equal(t, values(tc.wantName), name, "%q", tc)
+		assert.Equal(t, values(tc.wantVersion), version, "%q", tc)
+	}
 }

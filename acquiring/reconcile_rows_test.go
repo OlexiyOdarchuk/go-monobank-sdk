@@ -126,9 +126,77 @@ func TestReconcileStatement_severalRowsOfOneInvoice(t *testing.T) {
 		})
 	}
 
+	// A failed attempt gives way to a payment only.
+	held := acquiring.LocalPayment{Amount: uah(100), Status: hold}
+	rec := reconcileOne(held, row(failure, ten, 100), row(hold, nine, 100))
+	require.Len(t, rec.Mismatches, 1)
+	assert.Equal(t, "status", rec.Mismatches[0].Reason)
+	assert.Equal(t, failure, rec.Mismatches[0].RemoteStatus)
+	assert.Len(t, reconcileOne(held, row(hold, ten, 100), row(acquiring.StatusProcessing, nine, 100)).Mismatches, 1)
+	assert.True(t, reconcileOne(paid, row(success, ten, 100), row(acquiring.StatusProcessing, nine, 100)).Clean())
+	assert.Len(t, reconcileOne(paid, row(success, ten, 100), row("settled", nine, 100)).Mismatches, 1, "a status of the future")
+
 	// Without a local record nothing is compared, so every row is shown.
-	rec := acquiring.ReconcileStatement([]acquiring.StatementInvoice{row(success, ten, 100), row(failure, nine, 100)}, nil)
+	rec = acquiring.ReconcileStatement([]acquiring.StatementInvoice{row(success, ten, 100), row(failure, nine, 100)}, nil)
 	assert.Len(t, rec.OnlyRemote, 2)
+}
+
+func TestReconcileStatement_twoPaidRowsOfOneInvoice(t *testing.T) {
+	const nine, ten, eleven = "2026-06-01T09:00:00Z", "2026-06-01T10:00:00Z", "2026-06-01T11:00:00Z"
+	paid := func(date string, minor int64, refunds ...acquiring.StatementRefund) acquiring.StatementInvoice {
+		return acquiring.StatementInvoice{
+			InvoiceID: reconcileInvoiceID, Status: acquiring.StatusSuccess, Date: date,
+			Amount: uah(minor), Currency: currency.UAH, CancelList: refunds,
+		}
+	}
+	local := func(minor, refunded int64) acquiring.LocalPayment {
+		r := uah(refunded)
+
+		return acquiring.LocalPayment{Amount: uah(minor), Status: acquiring.StatusSuccess, Refunded: &r}
+	}
+	extra := func(minor int64) acquiring.Mismatch {
+		return acquiring.Mismatch{
+			InvoiceID: reconcileInvoiceID, Reason: "extra", LocalAmount: uah(100), RemoteAmount: uah(minor),
+			LocalStatus: acquiring.StatusSuccess, RemoteStatus: acquiring.StatusSuccess,
+		}
+	}
+	refund := refundOf(100, currency.UAH)
+
+	assert.Equal(t, []acquiring.Mismatch{extra(4200)}, reconcileOne(local(100, 0), paid(ten, 100), paid(nine, 4200)).Mismatches)
+	assert.Equal(t, []acquiring.Mismatch{extra(4200)}, reconcileOne(local(100, 0), paid(ten, 4200), paid(nine, 100)).Mismatches,
+		"the row that the local record has is not the extra one")
+	assert.Equal(t, []acquiring.Mismatch{extra(100)}, reconcileOne(local(100, 0), paid(ten, 100), paid(nine, 100)).Mismatches)
+	assert.Equal(t, []acquiring.Mismatch{extra(100), extra(100)},
+		reconcileOne(local(100, 0), paid(eleven, 100), paid(ten, 100), paid(nine, 100)).Mismatches, "one for each")
+
+	// Neither is the local one: the newest is compared.
+	rec := reconcileOne(local(100, 0), paid(ten, 200), paid(nine, 300))
+	require.Len(t, rec.Mismatches, 2)
+	assert.Equal(t, "amount", rec.Mismatches[0].Reason)
+	assert.Equal(t, uah(200), rec.Mismatches[0].RemoteAmount)
+	assert.Equal(t, extra(300), rec.Mismatches[1])
+
+	rec = reconcileOne(local(100, 0), paid(nine, 300), paid(ten, 200))
+	require.Len(t, rec.Mismatches, 2)
+	assert.Equal(t, uah(200), rec.Mismatches[0].RemoteAmount, "by date, whatever the order")
+	assert.Equal(t, extra(300), rec.Mismatches[1])
+	rec = reconcileOne(local(100, 0), paid("", 200), paid("", 300))
+	require.Len(t, rec.Mismatches, 2)
+	assert.Equal(t, uah(200), rec.Mismatches[0].RemoteAmount, "without dates the first one")
+
+	// The refunds of both rows count.
+	rec = reconcileOne(local(100, 0), paid(ten, 100), paid(nine, 100, refund))
+	require.Len(t, rec.Mismatches, 2)
+	assert.Equal(t, "refund", rec.Mismatches[0].Reason)
+	assert.Equal(t, uah(100), rec.Mismatches[0].RemoteRefunded)
+	assert.Equal(t, extra(100), rec.Mismatches[1])
+	assert.Equal(t, []acquiring.Mismatch{extra(100)},
+		reconcileOne(local(100, 200), paid(ten, 100, refund), paid(nine, 100, refund)).Mismatches)
+
+	// The same row twice is one row, wherever it stands and with its refunds.
+	assert.True(t, reconcileOne(local(100, 100), paid(ten, 100, refund), paid(ten, 100, refund)).Clean())
+	rec = reconcileOne(local(100, 0), paid(ten, 100), paid(nine, 300), paid(ten, 100))
+	assert.Equal(t, []acquiring.Mismatch{extra(300)}, rec.Mismatches)
 }
 
 // The statement has no "reversed": a paid row with its whole amount

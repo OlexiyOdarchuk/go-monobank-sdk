@@ -24,7 +24,7 @@ func userAgents(t *testing.T, opts ...jar.Option) []string {
 
 			return
 		}
-		_, _ = w.Write([]byte(`{"jarId":"j","extJarId":"j"}`))
+		_, _ = w.Write([]byte(`{"jarId":"j","amount":1,"currency":980,"extJarId":"j"}`))
 	}))
 	defer srv.Close()
 	c, err := jar.New(append([]jar.Option{

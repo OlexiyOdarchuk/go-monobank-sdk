@@ -113,12 +113,22 @@
 //   - A write needs the ID and the status it returns, or the ID and the
 //     PageURL. Its error says that the operation may have been done, names
 //     its ID if it is known, and comes with what could be read of the
-//     answer. Treat it as a lost response, see "Unknown outcomes".
+//     answer. Treat it as a lost response, see "Unknown outcomes". The
+//     same goes for an answer that broke off, or was longer than
+//     [monobank.WithMaxResponseSize], unless a whole JSON value came before
+//     that.
+//   - A write whose 200 has no body in the docs, such as
+//     [Client.RemoveInvoice], needs nothing. Only an errCode in the body is
+//     an error, with the same text and sentinel.
 //   - A row with money needs its ID, status, amount and currency, as far as
 //     the docs require them there. [Client.Statement],
-//     [Client.SubscriptionList], [Client.SubscriptionPayments] and the
+//     [Client.SubscriptionList], [Client.SubscriptionPayments],
+//     [Client.Wallet] (a card needs its token and masked number) and the
 //     refund history of [Client.InvoiceStatus] leave out a row that cannot
 //     be read and return the others together with an error.
+//   - A FinalAmount of [Client.InvoiceStatus], and a ProfitAmount or an
+//     AgentFee of a statement row, may be absent, but one that cannot be
+//     read is such an error too.
 //   - Any other field may be absent or unreadable, dates included, and is
 //     then empty.
 //
@@ -206,7 +216,6 @@ type Client struct {
 	// mode is empty in a zero Client; read it through [Client.Mode].
 	mode             Mode
 	splitOnTestToken bool
-	invalidCMS       bool
 }
 
 // New returns a [Client] authorized with the given X-Token. Extra
@@ -223,7 +232,6 @@ func New(token string, opts ...monobank.Option) *Client {
 	cli := &Client{c: monobank.New(append(base, opts...)...), mode: ModeProduction}
 
 	set := *acquiringopt.Of(&cli.c)
-	cli.invalidCMS = set.InvalidCMS
 	if set.Mode != "" && Mode(set.Mode) != ModeProduction {
 		cli.mode = ModeTest
 		cli.splitOnTestToken = set.SplitOnTestToken
@@ -273,9 +281,10 @@ var cmsPaths = []string{
 // headers, which the docs ask for when you build a payment module for
 // a CMS. They are added only to the endpoints that document them:
 // invoice create, payment-direct, wallet/payment and sync-payment
-// ([Client.SyncPayment]). Empty values are not sent. A version without a
-// name, or a value of whitespace only, is wrong; [New] returns no error, so
-// these four calls then return [ErrInvalidRequest] and send nothing.
+// ([Client.SyncPayment]). The docs require neither, so a value that is empty
+// or has only whitespace is left out, and the other one is sent. With a value
+// that no header can carry, such as one with a line break, these four calls
+// return an error and send nothing.
 //
 //	cli := acquiring.New(token, acquiring.WithCMS("WooCommerce", "8.9"))
 //
@@ -284,34 +293,22 @@ var cmsPaths = []string{
 // hook chain.
 func WithCMS(name, version string) monobank.Option {
 	return func(c *monobank.Client) {
-		invalidName := name != "" && strings.TrimSpace(name) == ""
-		invalidVersion := version != "" && (name == "" || strings.TrimSpace(version) == "")
-		acquiringopt.Of(c).InvalidCMS = invalidName || invalidVersion
-		if name == "" && version == "" {
+		hasName, hasVersion := strings.TrimSpace(name) != "", strings.TrimSpace(version) != ""
+		if !hasName && !hasVersion {
 			return
 		}
 		c.ChainRequestHook(func(r *http.Request) {
 			if r.URL == nil || !isCMSPath(r.URL.Path) {
 				return
 			}
-			if name != "" {
+			if hasName {
 				r.Header.Set("X-Cms", name)
 			}
-			if version != "" {
+			if hasVersion {
 				r.Header.Set("X-Cms-Version", version)
 			}
 		})
 	}
-}
-
-// checkCMS refuses a call that would carry the headers of a [WithCMS] with
-// wrong values.
-func (c *Client) checkCMS() error {
-	if c.invalidCMS {
-		return invalid("WithCMS needs a name, and neither value may have only whitespace")
-	}
-
-	return nil
 }
 
 func isCMSPath(path string) bool {

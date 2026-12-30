@@ -465,6 +465,29 @@ func TestInvoiceStatus_badRefundEntry(t *testing.T) {
 	assert.Empty(t, inv.CancelList)
 }
 
+// 0 would say that nothing was captured.
+func TestInvoiceStatus_unreadableFinalAmount(t *testing.T) {
+	for _, raw := range []string{`"100"`, `{}`, `1.5`} {
+		inv, err := answering(`{"invoiceId":"p2_x","status":"success","amount":100,"ccy":980,"finalAmount":`+raw+`}`).
+			InvoiceStatus(t.Context(), "p2_x")
+		require.ErrorContains(t, err, "finalAmount", raw)
+		require.NotNil(t, inv)
+		assert.Equal(t, acquiring.InvoiceSuccess, inv.Status)
+	}
+	inv, err := answering(`{"invoiceId":"p2_x","status":"success","amount":100,"ccy":980,"finalAmount":"1","cancelList":[{}]}`).
+		InvoiceStatus(t.Context(), "p2_x")
+	require.ErrorContains(t, err, "finalAmount")
+	require.ErrorContains(t, err, "cancelList[0]", "both faults are named")
+	require.ErrorIs(t, err, monobank.ErrEmptyResponse)
+	require.NotNil(t, inv)
+
+	for _, extra := range []string{``, `,"finalAmount":null`} {
+		inv, err = answering(`{"invoiceId":"p2_x","status":"success","amount":100,"ccy":980`+extra+`}`).InvoiceStatus(t.Context(), "p2_x")
+		require.NoError(t, err)
+		assert.Zero(t, inv.FinalAmount.Minor)
+	}
+}
+
 func TestInvoiceStatus_datesMayBeUnreadable(t *testing.T) {
 	inv, err := answering(`{"invoiceId":"p2_x","status":"success","amount":0,"ccy":980,"createdDate":5,"modifiedDate":"yesterday"}`).
 		InvoiceStatus(t.Context(), "p2_x")
@@ -487,6 +510,8 @@ func TestStatement_badRowKeepsTheOthers(t *testing.T) {
 		"refund no amount":   `{"invoiceId":"i","status":"success","amount":1,"ccy":980,"cancelList":[{"ccy":980}]}`,
 		"refund no currency": `{"invoiceId":"i","status":"success","amount":1,"ccy":980,"cancelList":[{"amount":1}]}`,
 		"refunds not a list": `{"invoiceId":"i","status":"success","amount":1,"ccy":980,"cancelList":{}}`,
+		"profit as text":     `{"invoiceId":"i","status":"success","amount":1,"ccy":980,"profitAmount":"1"}`,
+		"agent fee as text":  `{"invoiceId":"i","status":"success","amount":1,"ccy":980,"agentFee":"1"}`,
 		"shares not a list":  `{"invoiceId":"i","status":"success","amount":1,"ccy":980,"splitReceiverList":{}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -548,9 +573,16 @@ func TestSubscriptionList_badRowKeepsTheOthers(t *testing.T) {
 // pages answers the n-th request with the n-th body.
 func pages(t *testing.T, bodies ...string) *acquiring.Client {
 	t.Helper()
-	n := 0
+	cli, _ := countedPages(t, bodies...)
 
-	return acquiring.New("tok", monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+	return cli
+}
+
+// countedPages is pages with the number of requests so far.
+func countedPages(t *testing.T, bodies ...string) (*acquiring.Client, *int) {
+	t.Helper()
+	n := 0
+	cli := acquiring.New("tok", monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
 		if n >= len(bodies) {
 			return nil, errors.New("one request too many")
 		}
@@ -558,6 +590,8 @@ func pages(t *testing.T, bodies ...string) *acquiring.Client {
 
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(bodies[n-1]))}, nil
 	})))
+
+	return cli, &n
 }
 
 func TestSubscriptionPaymentsAll_badRowKeepsTheOthers(t *testing.T) {
@@ -633,6 +667,62 @@ func TestSubscriptionsAll_noPageCount(t *testing.T) {
 		SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: from}) {
 		require.NoError(t, err)
 	}
+}
+
+// How many pages there are is what totalPages says, not an empty one.
+func TestSubscriptionsAll_emptyPageBeforeTheLast(t *testing.T) {
+	const row = `{"subscriptionId":"s","status":"success","amount":2,"ccy":980}`
+	from := time.Unix(statementFrom, 0)
+	page := func(rows, pagination string) string {
+		return `{"payments":[` + rows + `],"list":[` + rows + `],"pagination":` + pagination + `}`
+	}
+	for name, tc := range map[string]struct {
+		bodies []string
+		rows   int
+	}{
+		"in the middle":     {[]string{page(row, `{"totalPages":3}`), page("", `{"totalPages":3}`), page(row, `{"totalPages":3}`)}, 2},
+		"the first":         {[]string{page("", `{"totalPages":2}`), page(row, `{"totalPages":2}`)}, 1},
+		"the last":          {[]string{page(row, `{"totalPages":2}`), page("", `{"totalPages":2}`)}, 1},
+		"all of them":       {[]string{page("", `{"totalPages":2}`), page("", `{"totalPages":2}`)}, 0},
+		"without the count": {[]string{page(row, `{"totalPages":3}`), page("", `{}`), page(row, `{"totalPages":3}`)}, 2},
+		"the count shrinks": {[]string{page(row, `{"totalPages":3}`), page("", `{"totalPages":2}`)}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// One request too many fails the walk; one too few loses a row or a page.
+			cli, asked := countedPages(t, tc.bodies...)
+			rows := 0
+			for _, err := range cli.SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: from}) {
+				require.NoError(t, err)
+				rows++
+			}
+			assert.Equal(t, tc.rows, rows)
+			assert.Equal(t, len(tc.bodies), *asked)
+
+			cli, asked = countedPages(t, tc.bodies...)
+			rows = 0
+			for _, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: from}) {
+				require.NoError(t, err)
+				rows++
+			}
+			assert.Equal(t, tc.rows, rows)
+			assert.Equal(t, len(tc.bodies), *asked)
+		})
+	}
+}
+
+func TestWallet_badRowKeepsTheOthers(t *testing.T) {
+	const good = `{"cardToken":"tok-good","maskedPan":"424242******4242"}`
+	for _, row := range []string{
+		`null`, `{}`, `7`, `{"maskedPan":"424242******4242"}`, `{"cardToken":"","maskedPan":"424242******4242"}`,
+		`{"cardToken":7,"maskedPan":"424242******4242"}`, `{"cardToken":"tok-bad"}`,
+	} {
+		cards, err := answering(`{"wallet":[`+row+`,`+good+`]}`).Wallet(t.Context(), "w")
+		require.ErrorContains(t, err, "wallet[0]", row)
+		assert.NotContains(t, err.Error(), "tok-bad", "a card token is a secret")
+		assert.Equal(t, []acquiring.WalletCard{{CardToken: "tok-good", MaskedPan: "424242******4242"}}, cards)
+	}
+	_, err := answering(`{"wallet":[null,{}]}`).Wallet(t.Context(), "w")
+	require.ErrorContains(t, err, "2 of 2")
 }
 
 // The spec does not require the file. With an e-mail the letter is what

@@ -36,24 +36,25 @@ func TestRegistrationStatus_states(t *testing.T) {
 		wire     string
 		want     RegistrationState
 		terminal bool
+		keyID    string
 	}{
-		{"Draft", RegistrationDraft, false},
-		{"WaitSigner", RegistrationWaitSigner, false},
-		{"WaitSignAs", RegistrationWaitSignAs, false},
-		{"WaitSign", RegistrationWaitSign, false},
-		{"New", RegistrationNew, false},
-		{"Approved", RegistrationApproved, true},
-		{"Declined", RegistrationDeclined, true},
-		{"SignRejected", RegistrationSignRejected, true},
-		{"SignExpired", RegistrationSignExpired, true},
-		{"Canceled", RegistrationCanceled, true},
+		{"Draft", RegistrationDraft, false, ""},
+		{"WaitSigner", RegistrationWaitSigner, false, ""},
+		{"WaitSignAs", RegistrationWaitSignAs, false, ""},
+		{"WaitSign", RegistrationWaitSign, false, ""},
+		{"New", RegistrationNew, false, ""},
+		{"Approved", RegistrationApproved, true, "k"},
+		{"Declined", RegistrationDeclined, true, ""},
+		{"SignRejected", RegistrationSignRejected, true, ""},
+		{"SignExpired", RegistrationSignExpired, true, ""},
+		{"Canceled", RegistrationCanceled, true, ""},
 		// A state the bank adds later keeps a poller waiting.
-		{"SomethingNew", RegistrationState("SomethingNew"), false},
+		{"SomethingNew", RegistrationState("SomethingNew"), false, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.wire, func(t *testing.T) {
 			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`{"status":"` + tc.wire + `","keyId":""}`))
+				_, _ = w.Write([]byte(`{"status":"` + tc.wire + `","keyId":"` + tc.keyID + `"}`))
 			})
 
 			out, err := c.RegistrationStatus(context.Background(), []byte("PEM"))

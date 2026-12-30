@@ -32,8 +32,6 @@ var (
 	// to a whole minor unit (down or up), or, from [Basket.Build], line
 	// totals that do not add up to the invoice amount.
 	ErrBasketTotal = errors.New("acquiring: basket item total must equal qty*sum")
-	// ErrBasketEmpty indicates a [Basket.Build] of a basket without lines.
-	ErrBasketEmpty = errors.New("acquiring: basket has no items")
 	// ErrBasketOverflow indicates a line whose Qty*Sum, or a basket
 	// whose sum of line totals, does not fit in int64 minor units.
 	ErrBasketOverflow = errors.New("acquiring: basket total overflows int64")
@@ -298,8 +296,7 @@ func (b *Basket) Items() ([]BasketItem, error) {
 
 // Build checks that the basket's line totals add up to wantTotal (the
 // invoice Amount) and returns the items. Pass wantTotal = 0 to skip
-// the cross-check and just return the items. A basket without lines is
-// [ErrBasketEmpty].
+// the cross-check and just return the items.
 //
 // The cross-check is a local sanity check, not a rule the docs state:
 // the docs only show amount = total in their single-item example. It
@@ -317,9 +314,5 @@ func (b *Basket) Build(wantTotal int64) ([]BasketItem, error) {
 			return nil, fmt.Errorf("%w: the line totals do not add up to the invoice amount", ErrBasketTotal)
 		}
 	}
-	if len(b.items) == 0 {
-		return nil, ErrBasketEmpty
-	}
-
 	return b.Items()
 }

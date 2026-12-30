@@ -43,19 +43,19 @@ func TestJarTypesMaskedView(t *testing.T) {
 	info, sendInfo := maskedInfo, maskedSendInfo
 	infoViews := views{
 		"{jarId:long-jar-1 currency:UAH amount:123.45 UAH goal:5000.00 UAH " +
-			"titleSet:true ownerNameSet:true ownerIconSet:true}",
+			"closed:false closedSet:false titleSet:true descriptionSet:false ownerNameSet:true ownerIconSet:true}",
 		`v.jarId=long-jar-1 v.currency=UAH v.amount="123.45 UAH" v.goal="5000.00 UAH" ` +
-			`v.titleSet=true v.ownerNameSet=true v.ownerIconSet=true`,
+			`v.closed=false v.closedSet=false v.titleSet=true v.descriptionSet=false v.ownerNameSet=true v.ownerIconSet=true`,
 		`{"jarId":"long-jar-1","currency":"UAH","amount":"123.45 UAH","goal":"5000.00 UAH",
-		  "titleSet":true,"ownerNameSet":true,"ownerIconSet":true}`,
+		  "closed":false,"closedSet":false,"titleSet":true,"descriptionSet":false,"ownerNameSet":true,"ownerIconSet":true}`,
 	}
 	sendViews := views{
-		"{longJarId:long-jar-1 jarAmount:12345 jarGoal:500000 jarStatus:ACTIVE isTrusted:true " +
-			"nameSet:true descriptionSet:true avatarSet:true}",
-		`v.longJarId=long-jar-1 v.jarAmount=12345 v.jarGoal=500000 v.jarStatus=ACTIVE v.isTrusted=true ` +
-			`v.nameSet=true v.descriptionSet=true v.avatarSet=true`,
-		`{"longJarId":"long-jar-1","jarAmount":12345,"jarGoal":500000,"jarStatus":"ACTIVE","isTrusted":true,
-		  "nameSet":true,"descriptionSet":true,"avatarSet":true}`,
+		"{longJarId:long-jar-1 currency:0 jarAmount:12345 jarAmountSet:false jarGoal:500000 jarStatus:ACTIVE isTrusted:true " +
+			"nameSet:true ownerNameSet:false descriptionSet:true avatarSet:true}",
+		`v.longJarId=long-jar-1 v.currency=0 v.jarAmount=12345 v.jarAmountSet=false v.jarGoal=500000 v.jarStatus=ACTIVE v.isTrusted=true ` +
+			`v.nameSet=true v.ownerNameSet=false v.descriptionSet=true v.avatarSet=true`,
+		`{"longJarId":"long-jar-1","currency":"0","jarAmount":12345,"jarAmountSet":false,"jarGoal":500000,"jarStatus":"ACTIVE","isTrusted":true,
+		  "nameSet":true,"ownerNameSet":false,"descriptionSet":true,"avatarSet":true}`,
 	}
 	for _, tc := range []struct {
 		name string
@@ -67,19 +67,19 @@ func TestJarTypesMaskedView(t *testing.T) {
 		{"SendInfo", sendInfo, sendViews},
 		{"SendInfo pointer", &sendInfo, sendViews},
 		{"empty Info", jar.Info{Currency: 980}, views{
-			"{jarId: currency:UAH amount:0.00 UAH goal:0.00 UAH titleSet:false ownerNameSet:false ownerIconSet:false}",
+			"{jarId: currency:UAH amount:0.00 UAH goal:0.00 UAH closed:false closedSet:false titleSet:false descriptionSet:false ownerNameSet:false ownerIconSet:false}",
 			`v.jarId="" v.currency=UAH v.amount="0.00 UAH" v.goal="0.00 UAH" ` +
-				`v.titleSet=false v.ownerNameSet=false v.ownerIconSet=false`,
+				`v.closed=false v.closedSet=false v.titleSet=false v.descriptionSet=false v.ownerNameSet=false v.ownerIconSet=false`,
 			`{"jarId":"","currency":"UAH","amount":"0.00 UAH","goal":"0.00 UAH",
-			  "titleSet":false,"ownerNameSet":false,"ownerIconSet":false}`,
+			  "closed":false,"closedSet":false,"titleSet":false,"descriptionSet":false,"ownerNameSet":false,"ownerIconSet":false}`,
 		}},
 		{"empty SendInfo", jar.SendInfo{}, views{
-			"{longJarId: jarAmount:0 jarGoal:0 jarStatus: isTrusted:false " +
-				"nameSet:false descriptionSet:false avatarSet:false}",
-			`v.longJarId="" v.jarAmount=0 v.jarGoal=0 v.jarStatus="" v.isTrusted=false ` +
-				`v.nameSet=false v.descriptionSet=false v.avatarSet=false`,
-			`{"longJarId":"","jarAmount":0,"jarGoal":0,"jarStatus":"","isTrusted":false,
-			  "nameSet":false,"descriptionSet":false,"avatarSet":false}`,
+			"{longJarId: currency:0 jarAmount:0 jarAmountSet:false jarGoal:0 jarStatus: isTrusted:false " +
+				"nameSet:false ownerNameSet:false descriptionSet:false avatarSet:false}",
+			`v.longJarId="" v.currency=0 v.jarAmount=0 v.jarAmountSet=false v.jarGoal=0 v.jarStatus="" v.isTrusted=false ` +
+				`v.nameSet=false v.ownerNameSet=false v.descriptionSet=false v.avatarSet=false`,
+			`{"longJarId":"","currency":"0","jarAmount":0,"jarAmountSet":false,"jarGoal":0,"jarStatus":"","isTrusted":false,
+			  "nameSet":false,"ownerNameSet":false,"descriptionSet":false,"avatarSet":false}`,
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
