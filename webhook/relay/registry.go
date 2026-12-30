@@ -118,14 +118,28 @@ func (a *api) live(g *registration, now time.Time) bool {
 	return k != nil && !k.expired(now)
 }
 
-// passes reports whether g gets the event e now. a.mu is held.
+// queueKey is the key id, also while its revocation is being saved: its
+// events are still queued then. Access checks and new pulls use a.keys
+// alone. a.mu is held.
+func (a *api) queueKey(id string) *apiKey {
+	if k := a.keys[id]; k != nil {
+		return k
+	}
+
+	return a.revoked[id]
+}
+
+// passes reports whether the queue accepts e. a.mu is held.
 func (a *api) passes(g *registration, e *event, now time.Time) bool {
-	if g.off() || !a.live(g, now) || !g.filter.matches(e) {
+	if g.off() || !g.filter.matches(e) {
 		return false
 	}
-	k := a.keys[g.owner]
+	if !validKeyID(g.owner) {
+		return true
+	}
+	k := a.queueKey(g.owner)
 
-	return k == nil || k.meta.scope.matches(e)
+	return k != nil && !k.expired(now) && k.meta.scope.matches(e)
 }
 
 // slotsUsed is how many slots owner has taken. a.mu is held.
@@ -265,24 +279,46 @@ func (a *api) applyTargets(edit func([]registration) ([]registration, error)) er
 	a.mu.Lock()
 	a.dropExpired(time.Now())
 	next, err := edit(slices.Clone(a.targets))
-	a.mu.Unlock()
 	if err != nil {
+		a.mu.Unlock()
+
 		return err
 	}
+	known := make(map[*target]bool, len(a.targets))
+	for _, g := range a.targets {
+		known[g.target] = true
+	}
+	kept := make(map[*target]bool, len(next))
+	refilled := make(map[string]bool) // owners whose slot gets a new target
+	for _, g := range next {
+		kept[g.target] = true
+		if g.slot && !known[g.target] {
+			refilled[g.owner] = true
+		}
+	}
+	for _, g := range a.targets {
+		// A target that another URL replaces is not held: the new one gets
+		// no events before the save, and what the old one held would be
+		// lost with it.
+		if !kept[g.target] && !(g.slot && refilled[g.owner]) {
+			g.target.hold()
+			defer g.target.release()
+		}
+	}
+	a.mu.Unlock()
 	if err := a.save(nil, next); err != nil {
 		return err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.publish(next)
+	a.publish(next, kept)
 
 	return nil
 }
 
 // publish puts next in memory in place of a.targets, and tells the queues.
 // a.changing is held, and a.mu for writing.
-func (a *api) publish(next []registration) {
-	kept := make(map[*target]bool, len(next))
+func (a *api) publish(next []registration, kept map[*target]bool) {
 	next = slices.DeleteFunc(next, func(g registration) bool {
 		// The write that saved next saved the revocation of this key too.
 		gone := validKeyID(g.owner) && a.keys[g.owner] == nil && a.revoked[g.owner] == nil
@@ -299,6 +335,10 @@ func (a *api) publish(next []registration) {
 	}
 	for i := range next {
 		g := &next[i]
+		if _, existing := was[g.target]; !existing && a.revoked[g.owner] != nil {
+			// Registration was already being saved when revocation began.
+			g.target.hold()
+		}
 		if g.recovered {
 			g.recovered = false
 			g.target.forgive()

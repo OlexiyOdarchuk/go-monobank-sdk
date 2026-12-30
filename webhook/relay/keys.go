@@ -544,13 +544,15 @@ func (r *Relay) UpdateKey(ctx context.Context, id string, u KeyUpdate) (KeyInfo,
 // refused and its targets get nothing, at once, even while the state file
 // is being written. The change is then saved in the state file, whether or
 // not ctx has ended, and the key's targets are removed with their queued
-// deliveries. A pull of the key that waits then ends with 403, and the
-// events waiting to be pulled are dropped and reported to
-// [Options.OnError].
+// deliveries. A pull of the key that waits then ends with 403 (with 204
+// if its own wait ends before the save), and the events waiting to be
+// pulled are dropped and reported to [Options.OnError].
 //
 // It fails with [ErrNoAPI], [ErrKeyNotFound], [webhook.ErrShuttingDown]
 // once Shutdown was called, or the error of the state file; then the key
-// works again, with its targets, as the file still has it.
+// works again, with its targets, as the file still has it. During
+// the write, matching events queue under the usual limits, and are sent
+// only if it fails. Deliveries already being sent may finish.
 func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	a := r.api
 	if a == nil {
@@ -560,6 +562,13 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 		return err
 	}
 	a.mu.Lock()
+	// Nothing would be saved: the key and its deliveries are not
+	// interrupted for it. Asked again below, once it is this change's turn.
+	if a.stopping() {
+		a.mu.Unlock()
+
+		return webhook.ErrShuttingDown
+	}
 	k := a.keys[id]
 	if k == nil {
 		a.mu.Unlock()
@@ -571,12 +580,34 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 	expired := k.expired(time.Now())
 	delete(a.keys, id)
 	a.revoked[id] = k
+	for _, g := range a.targets {
+		if g.owner == id {
+			g.target.hold()
+		}
+	}
 	a.mu.Unlock()
 
 	if err := a.lockChanges(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	defer a.unlockChanges()
+	// A successful save (including another writer's) has already
+	// forgotten this key. Otherwise restore it even if the store panics.
+	defer func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.revoked[id] != k {
+			return
+		}
+		delete(a.revoked, id)
+		a.keys[id] = k
+		for _, g := range a.targets {
+			if g.owner == id {
+				g.target.release()
+			}
+		}
+		a.mail.resume(id)
+	}()
 	a.mu.Lock()
 	a.dropExpired(time.Now())
 	unsaved := a.revoked[id] != nil // else another change's write saved it
@@ -587,11 +618,6 @@ func (r *Relay) RevokeKey(ctx context.Context, id string) error {
 			err = a.save(nil, a.targets)
 		}
 		if err != nil {
-			a.mu.Lock()
-			delete(a.revoked, id)
-			a.keys[id] = k
-			a.mu.Unlock()
-
 			return err
 		}
 	}

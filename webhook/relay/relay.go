@@ -587,6 +587,10 @@ func incomingHops(h http.Header) (int, bool) {
 // due after the deadline, or when ctx ends, then with ctx.Err(). Without
 // a deadline it waits for the retries too, up to 11 minutes.
 //
+// Deliveries held while the removal of their target or the revocation of
+// its key is being saved wait for that save: they are sent if it fails
+// before ctx ends, and dropped if it outlasts ctx or succeeds.
+//
 // An OnError that a delivery called is part of that delivery: Shutdown
 // waits for it to return, even past ctx, because it promises that no
 // goroutine of the relay is left. It does not wait for an OnError called

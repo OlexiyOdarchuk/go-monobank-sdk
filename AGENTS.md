@@ -48,7 +48,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `NewKeyedLimiter` in `ratelimit.go` | With positive `idleTTL`, `sweep` evicts idle full buckets without waiters until `KeyedLimiter.Stop` signals it. |
 | `internal/keycache.Cache.startLocked` | `run` coordinates a shared key fetch and wakes waiters on a result or the fetch deadline. |
 | `internal/keycache.Cache.run` | A separate goroutine calls the provider. It can outlive the deadline indefinitely if the provider never returns. |
-| `webhook/relay.Relay.enqueue` | `run` schedules deliveries for one target until idle, cancelled or left with only retries beyond the shutdown deadline. |
+| `webhook/relay.Relay.enqueue` | `run` schedules deliveries for one target until idle, cancelled or left with only retries beyond the shutdown deadline. It stays alive while its nonempty queue is held for a removal or a revocation being saved. |
 | `webhook/relay.Relay.run` | Each `attempt` sends once and exits after recording the result, including any retry or drop. |
 | `webhook/relay.Relay.Shutdown` | A waiter closes the completion channel and exits when all workers and attempts finish. |
 | `webhook/relay.accountCheck.store` | Not a `go` statement: a `time.AfterFunc` callback drops the client-info kept for an account token after 60 s. `Shutdown` stops the timers and waits for a callback in progress. |
@@ -151,6 +151,7 @@ your branch (the first pull request from a fork waits for approval), run it all:
 python3 scripts/test_check_spec_drift.py   # step "test check-spec-drift.py"
 gofmt -l .   # must print nothing
 GOWORK=off go vet ./...
+GOWORK=off go vet -tags=integration ./...   # step "vet the live tests"; runs none
 python3 scripts/check-skill.py   # step "Check Agent Skill examples and SDK names"
 GOWORK=off go build ./examples/...
 GOWORK=off go test -race -coverpkg=./... -coverprofile=coverage.txt ./...

@@ -130,7 +130,7 @@ MONO_ACQUIRING_TOKEN=… go test -tags=integration -run Integration ./acquiring/
 |---|---|
 | `bank` | — (публічні ендпоінти) |
 | `acquiring` | `MONO_ACQUIRING_TOKEN`; опційно `MONO_T2P_EXTERNAL_PAYMENT_ID`; `MONO_ACQUIRING_TEST_TOKEN` (тестовий токен з api.monobank.ua) для `TestIntegration_TestMode` |
-| `installment` | `CHAST_STORE_ID`, `CHAST_SECRET`, `MONO_QR_ID`; опційно `CHAST_BASE_URL` (дефолт — sandbox), `MONO_CALLBACK` |
+| `installment` | `CHAST_STORE_ID`, `CHAST_SECRET`, опційно `CHAST_BASE_URL` (дефолт — sandbox). Для тестів QR-кошика див. таблицю нижче |
 | `business` | `MONO_BUSINESS_TOKEN`; опційно `MONO_BUSINESS_IBAN` |
 | `openbanking` | `OB_CERT`, `OB_KEY`; опційно `OB_CA`, `OB_IBAN`, `OB_CONSENT_ID`, `OB_PSU_IP`, `OB_BASE_URL` (дефолт — stage); `OB_PROBE_HANDSHAKE=1` вмикає пробний виклик без сертифіката |
 
@@ -139,14 +139,17 @@ MONO_ACQUIRING_TOKEN=… go test -tags=integration -run Integration ./acquiring/
 Потрібні лише `CHAST_STORE_ID` та `CHAST_SECRET`. Дату 2020-01-01 можна замінити
 через `INSTALLMENT_REPORT_DATE` (РРРР-ММ-ДД). Тест лише читає звіт.
 
-Чотири тести рухають гроші, видаляють дані або створюють роботу людині в
-банку, тож самих креденшалів їм мало — потрібен ще явний опт-ін:
+Тести з таблиці змінюють дані, рухають гроші або створюють роботу людині в
+банку, тож потребують явної згоди навіть у пісочниці. `TestIntegration_TestMode`
+створює й скасовує тестовий рахунок: для нього згода — це сам `MONO_ACQUIRING_TEST_TOKEN`.
 
 | Тест | Опт-ін | Що робить |
 |---|---|---|
 | `POSTransactionCancelWithResponse` | `MONO_ALLOW_REFUND=yes-refund-real-money` + `MONO_POS_RRN`, `MONO_POS_AMOUNT` | справжнє повернення коштів |
 | `TestIntegrationReceipt` | `MONO_ALLOW_REFUND=yes-refund-real-money`, бойовий `MONO_ACQUIRING_TOKEN` і `go test -v` | чекає, поки ви оплатите рахунок на 1 грн, бере квитанцію й повертає кошти |
+| `TestIntegration_QRCart`, `TestIntegration_CancelQRCart_noCart` | `MONO_ALLOW_QR_CART=yes-create-and-cancel-qr-carts` + `MONO_QR_ID`, опційно `MONO_CALLBACK` | Перший тест створює й скасовує кошик. Другий скасовує кошик за QR-кодом, навіть якщо його створили раніше. Використовуйте окремий порожній QR-код, недоступний покупцям. |
 | `DeleteImport` | `MONO_ALLOW_PAYSLIP_DELETE=yes-delete-payslips` + `MONO_BUSINESS_PAYSLIP_PERIOD` | видаляє імпорт розрахункових листів за період |
+| `TestIntegration_CreateConsent`, `TestIntegration_StartConsentAuthorisation` | `OB_ALLOW_CONSENT=yes-create-consent` + `OB_IBAN` або `OB_CONSENT_ID` | перший створює згоду на доступ до рахунку й відкликає її, другий починає її підтвердження |
 | `RequestTestCertificate` | `OB_ALLOW_CERT_REQUEST=yes-request-certificate` + `OB_CSR_PEM`, `OB_ORG`, `OB_CONTACT`, `OB_PHONE`, `OB_EMAIL`, `OB_EDRPOU` | подає заявку, яку обробляє людина |
 
 Ці опт-іни **не** кладіть у секрети CI — запускайте руками, свідомо.

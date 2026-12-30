@@ -316,7 +316,9 @@
 // any number.
 //
 //   - With one slot, a new URL takes the place of the old one, as at the
-//     bank. With more, it takes a free slot.
+//     bank; the old one gets the events until the change is saved, and
+//     what it still has queued then is dropped. With more, it takes a free
+//     slot.
 //   - The same URL again without a filter keeps the filter it has, so a
 //     program that sets its webhook at each start does not widen it.
 //   - An empty URL empties the credential's slots.
@@ -361,6 +363,14 @@
 // answered. A credential has one such GET in progress at most and 10 a
 // minute, and the whole relay 16 in progress; past that the answer is 429
 // RATE_LIMITED, which does not count as a failed credential.
+//
+// While the removal of a target or the revocation of a key is being saved,
+// matching events still enter the queues, under the usual limits, but no
+// new send starts; a delivery taken for a send that did not start goes back
+// to its place in the queue. Once the change is saved, alone or together
+// with another, the queues are dropped. If it cannot be saved, also because
+// Shutdown was called, the target stays, a revoked key works again, and the
+// deliveries go on. See [Relay.RevokeKey].
 //
 // A target in the state file that the options no longer allow does not
 // stop [New]: it is paused, reported to [Options.OnError] with its id and
@@ -423,9 +433,17 @@
 //   - One request per key at a time: another gets 409 PULL_IN_PROGRESS while
 //     one waits. When the client of a waiting request goes away, the next
 //     may come.
-//   - A waiting request ends with 403 FORBIDDEN at once when its key is
-//     revoked, and at the end of its wait at the latest when the key
-//     expires; with 503 SHUTTING_DOWN when Shutdown is called.
+//   - While the revocation of a key is being saved, a new request with it
+//     gets 403 FORBIDDEN at once, and so does one that has not looked for
+//     events yet. One that waited already waits on without events, and ends
+//     with 403 once the revocation is saved. If it cannot be saved, the
+//     request is answered as usual, with the events that came meanwhile. If
+//     its wait ends before the save does, the answer is 204, with a cursor
+//     that does not acknowledge those events; if some of them are dropped,
+//     the numbers after it have a gap.
+//   - A waiting request ends with 403 FORBIDDEN at the end of its wait at
+//     the latest when its key expires, and with 503 SHUTTING_DOWN when
+//     Shutdown is called.
 //   - wait is one or two digits, 0 to 25. after and wait may appear once
 //     each and not be empty; other parameters are ignored. A cursor above the
 //     last number given out is 400 BAD_REQUEST.
