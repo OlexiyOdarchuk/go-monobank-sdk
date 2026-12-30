@@ -19,15 +19,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// closedAddr is an address on which nothing listens.
-func closedAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	require.NoError(t, l.Close())
-
-	return "http://" + l.Addr().String()
-}
+// closed is an address on which nothing listens: a port that a test closed
+// could be taken by another one.
+const closed = "http://127.0.0.1:1"
 
 // noHost is a transport whose lookup of the host fails.
 func noHost() *http.Transport {
@@ -76,8 +70,8 @@ func TestNotSent(t *testing.T) {
 		want bool
 		is   error
 	}{
-		"refused connection":                  {opts: []Option{WithBaseURL(closedAddr(t))}, want: true},
-		"refused connection, own client":      {opts: []Option{WithBaseURL(closedAddr(t)), std(&http.Transport{})}, want: true},
+		"refused connection":                  {opts: []Option{WithBaseURL(closed)}, want: true},
+		"refused connection, own client":      {opts: []Option{WithBaseURL(closed), std(&http.Transport{})}, want: true},
 		"failed lookup":                       {opts: []Option{base, std(noHost())}, want: true},
 		"unknown certificate":                 {opts: []Option{WithBaseURL(secure.URL)}, want: true},
 		"limiter, context ended":              {opts: []Option{base, WithRateLimiter(NewLimiter(time.Hour, 1))}, ctx: ended, want: true, is: context.Canceled},
@@ -153,7 +147,7 @@ func TestNotSent_keepsTheError(t *testing.T) {
 // An error from inside a call may be of another call, whose answer is not the
 // answer for this one.
 func TestNotSent_callInsideACall(t *testing.T) {
-	other := New(WithBaseURL(closedAddr(t)), WithRetry(1, 0, 0))
+	other := New(WithBaseURL(closed), WithRetry(1, 0, 0))
 	inner := func() error { return other.Do(postHook(t), nil) }
 	require.True(t, NotSent(inner()))
 
