@@ -1098,7 +1098,7 @@ func TestAdoptionErrorsLeaveOutTheBanksText(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				if req.Method == http.MethodGet && !tt.read {
-					_, _ = io.WriteString(w, `{"webHookUrl":"`+old+`"}`)
+					_, _ = io.WriteString(w, `{"clientId":"c1","webHookUrl":"`+old+`"}`)
 
 					return
 				}

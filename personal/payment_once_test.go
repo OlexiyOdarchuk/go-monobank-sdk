@@ -44,6 +44,9 @@ func h2Frame(w io.Writer, kind, flags byte, stream uint32, payload []byte) error
 	return err
 }
 
+// paymentAnswer is an answer to every payment call.
+const paymentAnswer = `{"paymentId":"001","status":"awaiting_confirmation"}`
+
 // h2Refusal is how the server turns a request down after reading all of it.
 type h2Refusal func(w io.Writer, stream uint32) (closeConn bool)
 
@@ -63,7 +66,7 @@ func h2Leave(w io.Writer, _ uint32) bool {
 }
 
 // newH2Server starts an HTTP/2 server that refuses the first request and
-// answers later ones with an empty JSON object. net/http's own server
+// answers later ones with paymentAnswer. net/http's own server
 // cannot refuse a stream on demand, so the frames are written by hand.
 // requests counts the complete requests the server has read.
 func newH2Server(t *testing.T, refuse h2Refusal) (srv *httptest.Server, requests *atomic.Int32) {
@@ -105,7 +108,7 @@ func newH2Server(t *testing.T, refuse h2Refusal) (srv *httptest.Server, requests
 				}
 				// 0x88 is ":status: 200" in HPACK's static table.
 				_ = h2Frame(conn, h2Headers, h2FlagEndHeaders, stream, []byte{0x88})
-				_ = h2Frame(conn, h2Data, h2FlagEndStream, stream, []byte("{}"))
+				_ = h2Frame(conn, h2Data, h2FlagEndStream, stream, []byte(paymentAnswer))
 			}
 		},
 	}
@@ -196,7 +199,7 @@ func TestCreatePayment_sentOnceOnDroppedConnection(t *testing.T) {
 		mu.Lock()
 		warm = r.RemoteAddr
 		mu.Unlock()
-		_, _ = io.WriteString(w, "{}")
+		_, _ = io.WriteString(w, paymentAnswer)
 	})
 	mux.HandleFunc("/personal/payment/create", func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -237,8 +240,7 @@ func TestCreatePayment_sentOnceOnDroppedConnection(t *testing.T) {
 }
 
 // A cancel is sent once too: the bank answers 400 to a repeat of a cancel
-// that worked. The status call, a read sent as a POST, is still retried
-// with WithUnsafeRetries.
+// that worked. The status call, a read sent as a POST, is retried.
 func TestCancelPayment_sentOnce(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

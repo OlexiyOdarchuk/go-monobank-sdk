@@ -213,12 +213,17 @@ func TestPaymentErrors(t *testing.T) {
 					assert.ErrorIs(t, err, monobank.ErrForbidden)
 				}
 			}
-			assert.EqualValues(t, 3, calls.Load())
+			// The status call is a read: the client repeats it on a 500.
+			want := int32(3)
+			if status == 500 {
+				want += 2
+			}
+			assert.Equal(t, want, calls.Load())
 			ctx, stop := context.WithCancel(t.Context())
 			stop()
 			_, err := c.CreatePayment(ctx, paymentRequest())
 			assert.ErrorIs(t, err, context.Canceled)
-			assert.EqualValues(t, 3, calls.Load())
+			assert.Equal(t, want, calls.Load())
 		})
 	}
 }
@@ -323,19 +328,6 @@ func TestPayment_emptyID(t *testing.T) {
 	require.ErrorIs(t, err, personal.ErrEmptyID)
 }
 
-// A {} answer to status and cancel is a zero PaymentStatus, as the godoc
-// says.
-func TestPayment_emptyObject(t *testing.T) {
-	s := monobanktest.NewServer(t).WithPaymentStatus(monobanktest.JSON(`{}`)).WithPaymentCancel(monobanktest.JSON(`{}`))
-	c := personal.New("test-token", s.Option())
-	got, err := c.PaymentStatus(t.Context(), "001")
-	require.NoError(t, err)
-	assert.Equal(t, personal.PaymentStatus{}, *got)
-	got, err = c.CancelPayment(t.Context(), "001")
-	require.NoError(t, err)
-	assert.Equal(t, personal.PaymentStatus{}, *got)
-}
-
 // Once the bank has created the payment, a field that is not what the
 // spec says must not cost the caller the payment ID.
 func TestCreatePayment_malformedOptionalFields(t *testing.T) {
@@ -372,8 +364,6 @@ func TestCreatePayment_undecodableAnswer(t *testing.T) {
 		"not JSON":         {`<html>`, nil},
 		"not an object":    {`[]`, nil},
 		"cut short":        {`{"paymentId":"0`, nil},
-		"no paymentId":     {`{"status":"awaiting_confirmation"}`, nil},
-		"numeric ID":       {`{"paymentId":1}`, nil},
 		"empty":            {``, monobank.ErrEmptyResponse},
 		"over the limit":   {`{"paymentId":"` + strings.Repeat("0", 200) + `"}`, monobank.ErrResponseTooLarge},
 		"connection broke": {`{"paymentId":`, io.ErrUnexpectedEOF},

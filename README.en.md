@@ -197,6 +197,11 @@ To choose the UAH account to debit, set `PaymentCreateRequest.Account` to its
 paying from a `fop` account must use `PaymentReceiverCard` with their own card
 and provide a purpose of at least 6 characters.
 
+The receiver and the purpose are checked before the request: `personal.ErrInvalidReceiver`
+(details of one kind only; IBAN: UA and 27 digits; card: 13 to 19 digits with a valid check
+digit; phone: `0XXXXXXXXX` or `380XXXXXXXXX`) and `personal.ErrInvalidPurpose` (3 to 420
+characters).
+
 If you omit `CallbackURL`, the bank sends the final payment status to
 the token webhook if one is set. When using `webhook.Handler` for `StatementItem`
 events, set `CallbackURL` to a separate HTTPS endpoint. The notification
@@ -204,11 +209,12 @@ body follows `personal.PaymentStatus`; the spec documents no signature for it. B
 the status through `cli.PaymentStatus` with your saved payment ID.
 
 Save `created.PaymentID`. While confirmation is pending, you can call
-`cli.CancelPayment(ctx, created.PaymentID)`. For `personal.PaymentPartiallyCompleted`, inspect
+`cli.CancelPayment(ctx, created.PaymentID)`. Do not repeat a cancel after an error: read
+`cli.PaymentStatus`. For `personal.PaymentPartiallyCompleted`, inspect
 `status.Legs` for each card.
 
 `CreatePayment` sends its request once, even with `WithUnsafeRetries`. After a
-timeout, a 5xx or an answer that could not be read, the payment may have been
+timeout, a 5xx or an answer that could not be read or has no `paymentId`, the payment may have been
 created. Repeat the call with the same `ExternalID`: the bank refuses a repeated
 `externalId` for 24 hours, so there will be no second payment. A 4xx answer to a
 repeat refuses only the repeat: the first request may have created the payment, so do
@@ -890,8 +896,8 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   they are sent once. Calls that move money or create
   something that can be paid (invoices, refunds, payments, subscriptions) are
   sent once with it too. The read-only
-  `business.SearchSalaryRegistryRecipients` is the exception: it is retried
-  without `WithUnsafeRetries`.
+  `business.SearchSalaryRegistryRecipients` and `personal.PaymentStatus` are the
+  exceptions: they are retried without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
   parsed `ErrorDescription` and `ErrorCode` (sent by corp-api as `errorCode`,
   by acquiring and a relay as `errCode`), and the raw body. Implements
@@ -1169,9 +1175,10 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
 
 - `Rates(ctx)` — current bank rates.
 - `Rates.Convert(amount Money, to Code)` — converts an amount at the
-  bank's rate. It needs a direct rate for the pair, in either direction,
-  and does not combine two pairs into a cross rate through UAH. Without
-  a direct rate it returns `bank.ErrNoRate`.
+  bank's rate for the pair, in either direction. Without one it converts
+  through UAH: an estimate, not a rate of the bank. If there is no rate for
+  that either, it returns `bank.ErrNoRate`.
+- `Rates.Pair(a, b Code)` — the row with the price of `a` in `b`.
 - `ServerKey(ctx)` — public ECDSA key for webhook verification; cached
   and auto-refreshed inside `webhook.Handler`.
 
