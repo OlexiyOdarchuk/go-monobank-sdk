@@ -54,9 +54,10 @@ outside local development), in a trace's `url.path`, in the platform's access lo
 error reports sent to a third-party service and in log lines written while a request is
 handled: keep all of them as private as `.env`.
 
-How long a request body may take is Laravel's own limit (`SERVER_BODY_TIMEOUT`). The SDK's
-default of 10 s does not apply to these routes; set `BodyTimeout` in a webhook's options to
-add a limit for the whole body.
+How long a request body may take is Laravel's own limit (`SERVER_BODY_TIMEOUT`): Laravel
+reads a JSON body before the SDK's handler runs. The SDK's default of 10 s does not apply to
+these routes, and a `BodyTimeout` set in a webhook's options covers only what the handler
+itself reads from the connection.
 
 `laravelmonobank.From(ctx).PersonalWebhookPath()` and `AcquiringWebhookPath()` return the
 path to give to the bank for `personal.Client.SetWebHook` or an invoice's `WebHookURL`,

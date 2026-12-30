@@ -94,9 +94,9 @@ laravelmonobank.New(func(cfg *laravelmonobank.Config) {
 помилки, що надсилаються сторонньому сервісу, і в рядки журналу, які пишуться під час
 запиту: тримайте їх закритими, як `.env`.
 
-Час читання тіла запиту обмежує сам Laravel (`SERVER_BODY_TIMEOUT`). Типові 10 с SDK на
-цих маршрутах не діють; щоб додати межу для всього тіла, задайте `BodyTimeout` в опціях
-вебхука.
+Час читання тіла запиту обмежує сам Laravel (`SERVER_BODY_TIMEOUT`): тіло JSON він читає
+ще до обробника SDK. Типові 10 с SDK на цих маршрутах не діють, а `BodyTimeout`, заданий в
+опціях вебхука, стосується лише того, що обробник сам читає зі з'єднання.
 
 Шлях для `personal.Client.SetWebHook` чи `WebHookURL` рахунку дають
 `laravelmonobank.From(ctx).PersonalWebhookPath()` і `AcquiringWebhookPath()`. Вони

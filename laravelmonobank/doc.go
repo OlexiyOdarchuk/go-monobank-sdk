@@ -84,9 +84,10 @@
 // urls.Route.
 //
 // How long a request body may take is Laravel's own limit
-// (SERVER_BODY_TIMEOUT). The SDK's default of 10 s does not apply to these
-// routes; set BodyTimeout in a webhook's options to add a limit for the
-// whole body.
+// (SERVER_BODY_TIMEOUT): Laravel reads a JSON body before the SDK's handler
+// runs. The SDK's default of 10 s does not apply to these routes, and a
+// BodyTimeout set in a webhook's options covers only what the handler
+// itself reads from the connection.
 //
 // The bank gets 200 for an event OnEvent handled or a repeat of one, 401
 // for a missing or wrong signature, 500 when OnEvent returned an error (the
