@@ -102,9 +102,9 @@ type CreateOrderInvoice struct {
 // Program is one available installment program: a list of the
 // number-of-parts options (3 to 25 inclusive).
 type Program struct {
-	// The spec marks Type as deprecated and unused, but the public
-	// sandbox has rejected orders without it. [Client.CreateOrder]
-	// sends "payment_installments" when Type is empty.
+	// The spec marks Type as deprecated and unused. When Type is empty,
+	// [Client.CreateOrder] sends "payment_installments", by default
+	// for compatibility.
 	Type                string `json:"type,omitempty"`
 	AvailablePartsCount []int  `json:"available_parts_count"`
 }

@@ -595,8 +595,7 @@ order, _ := cli.CreateOrder(ctx, &installment.CreateOrderRequest{
 
 When `Program.Type` is empty, `CreateOrder` sends `"type":"payment_installments"`
 without changing the request you passed in. It preserves any nonempty value.
-The spec marks the field as unused, but the public sandbox has rejected orders
-without it.
+The spec marks the field as unused. The default is sent for compatibility.
 
 Body signing is automatic (HMAC-SHA256 with your store secret). For
 incoming bank callbacks: `cli.VerifyCallback(body, signatureHeader)`.
