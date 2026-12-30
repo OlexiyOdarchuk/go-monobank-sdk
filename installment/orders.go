@@ -19,7 +19,7 @@ import (
 // An [*APIError] with a 4xx status means the bank refused the order.
 // After any other error from the request the outcome is unknown, and
 // the order may exist. That includes a timeout,
-// [ErrIncompleteResponse] (a 201 without an order_id is one) and an
+// [ErrIncompleteResponse] (a 201 with a missing or blank order_id) and an
 // *APIError with a 5xx status, which a gateway can return after the
 // bank has done the work. Repeat the call with the same store_order_id
 // to get the order_id.
@@ -85,7 +85,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	if err := c.doJSON(ctx, "/api/order/create", &body, &out, http.StatusCreated); err != nil {
 		return nil, err
 	}
-	if out.OrderID == "" {
+	if isBlank(out.OrderID) {
 		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
 	}
 
@@ -95,7 +95,7 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 // OrderState returns the order's current state.
 // IN_PROCESS/WAITING_FOR_STORE_CONFIRM is the moment to call
 // [Client.ConfirmOrder] after handing over the goods. All FAIL/*
-// states are terminal. A response without a state is
+// states are terminal. A missing or blank state gives
 // [ErrIncompleteResponse], here and in [Client.ConfirmOrder] and
 // [Client.RejectOrder].
 //
@@ -115,7 +115,7 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.State == "" {
+	if isBlank(string(out.State)) {
 		return nil, fmt.Errorf("%w: no state", ErrIncompleteResponse)
 	}
 
@@ -227,16 +227,35 @@ func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderSh
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if reflect.ValueOf(out).IsZero() {
+	if !hasOrderField(&out) {
 		return nil, fmt.Errorf("%w: no order fields", ErrIncompleteResponse)
 	}
 
 	return &out, nil
 }
 
+// hasOrderField reports whether any field of info is set. A string of
+// whitespace only counts as missing.
+func hasOrderField(info *OrderShortInfo) bool {
+	fields := reflect.ValueOf(info).Elem()
+	for i := range fields.NumField() {
+		f := fields.Field(i)
+		if f.Kind() == reflect.String {
+			if !isBlank(f.String()) {
+				return true
+			}
+		} else if !f.IsZero() {
+			return true
+		}
+	}
+
+	return false
+}
+
 // OrderData returns detailed information about an order, including
 // the return list and the masked card. A response in which every
-// field of OrderShortInfo is missing or zero is [ErrIncompleteResponse],
+// field of OrderShortInfo is missing, zero or whitespace only is
+// [ErrIncompleteResponse],
 // here and in [Client.OrderInfo]. Any one of them may be missing and is
 // then zero, StoreOrderID included: a TotalSum of 0 can mean that the
 // response had none.

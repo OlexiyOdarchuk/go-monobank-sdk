@@ -953,7 +953,9 @@ The SDK refuses empty or blank path IDs before sending. Use `errors.Is` with
 `ErrEmptyID` in `personal`, `corporate` and `openbanking`, `business.ErrInvalidRequest`
 or `jar.ErrEmptyJarID`.
 
-A whitespace-only `Consent-ID` gives `openbanking.ErrMissingConsentID`. The invoice date on a guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives `installment.ErrInvalidInvoice`.
+A whitespace-only `Consent-ID` gives `openbanking.ErrMissingConsentID`. The invoice date on a
+guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
+`installment.ErrInvalidInvoice`.
 
 ### `bank` — public endpoints
 
