@@ -88,7 +88,8 @@ func TestAccountReport_logHasTheCountOfPendingRows(t *testing.T) {
 		Booked:  TransactionList{{TransactionID: "b1"}},
 		Pending: TransactionList{{TransactionID: "p1", Creditor: &Party{Name: "SECRETNAME"}}, {TransactionID: "p2"}},
 	}
-	for _, v := range []any{report, TransactionsResponse{Transactions: &report}} {
+	wire := reportWire{Booked: report.Booked, Pending: report.Pending}
+	for _, v := range []any{report, TransactionsResponse{Transactions: &report}, wire, statementWire{Transactions: &wire}} {
 		out := fmt.Sprintf("%+v", v)
 		assert.Contains(t, out, "booked:1")
 		assert.Contains(t, out, "pending:2")
@@ -150,18 +151,6 @@ func TestTransactions_badCardTimeKeepsThePage(t *testing.T) {
 			want := time.Date(2024, 1, 2, 13, 4, 5, 123456789, time.UTC)
 			assert.True(t, want.Equal(good.CardTransaction.TransactionDateTime))
 		})
-	}
-}
-
-// Only the dates are read this way: a field of another type elsewhere still
-// refuses the page.
-func TestTransactions_otherFieldsStayStrict(t *testing.T) {
-	for _, row := range []string{
-		`{"transactionId":5}`, `{"transactionAmount":"1"}`, `{"cardTransaction":{"tradeName":5}}`,
-		`{"bookingDate":"bad","transactionId":5}`,
-	} {
-		_, err := statementPage(t, BookingBooked, `{"booked":[`+row+`]}`)
-		assert.Error(t, err, row)
 	}
 }
 

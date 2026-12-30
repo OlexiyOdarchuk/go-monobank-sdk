@@ -529,7 +529,7 @@ func TestRequestTestCertificate(t *testing.T) {
 		Email:         "test@example.com",
 		Description:   "Інтеграція з Open Banking API",
 		EDRPOU:        "12345678",
-		CSRPEM:        "LS0tLS1CRUdJTi",
+		CSRPEM:        testCSR(),
 	}
 	out, err := cli.RequestTestCertificate(context.Background(), in)
 	require.NoError(t, err)
@@ -546,13 +546,13 @@ func TestRequestTestCertificate(t *testing.T) {
 func TestTestCertificateStatus(t *testing.T) {
 	cli, last := newTestClient(t, jsonHandler(http.StatusOK, `{"status":"approved","certificate":"LS0tLS1CRUd"}`))
 
-	out, err := cli.TestCertificateStatus(context.Background(), "LS0tLS1CRUdJTi")
+	out, err := cli.TestCertificateStatus(context.Background(), testCSR())
 	require.NoError(t, err)
 
 	got := last()
 	assert.Equal(t, http.MethodPost, got.Method)
 	assert.Equal(t, "/ext/test-integration/cert-request/status", got.Path)
-	assert.JSONEq(t, `{"csrPem":"LS0tLS1CRUdJTi"}`, string(got.Body))
+	assert.JSONEq(t, `{"csrPem":"`+testCSR()+`"}`, string(got.Body))
 	assert.Equal(t, CertApproved, out.Status)
 	assert.Equal(t, "LS0tLS1CRUd", out.Certificate)
 	assert.Empty(t, out.RejectReason)
@@ -587,7 +587,7 @@ func TestTestCertificateStatus_certificateForms(t *testing.T) {
 			require.NoError(t, err)
 			cli, _ := newTestClient(t, jsonHandler(http.StatusOK, string(body)))
 
-			out, err := cli.TestCertificateStatus(context.Background(), "LS0tLS1CRUdJTi")
+			out, err := cli.TestCertificateStatus(context.Background(), testCSR())
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, out.Certificate)
 		})
