@@ -48,6 +48,21 @@ otelmonobank/          OpenTelemetry tracing, a separate Go module           mon
 laravelmonobank/       Laravel Go package, a separate Go module (Go 1.27)    monobank, its API packages
 ```
 
+## Corporate key formats
+
+The SEC1 sequence follows RFC 5915. In the PKCS#8 envelope the optional fields
+follow RFC 5958 section 2. Attributes [0] appear at most once directly after
+the private key and may contain several attributes. A single primitive [1]
+may follow, before any extensions. A second [1], including a constructed one,
+is refused even if the point matches. A [2] before [1] is out of order.
+
+Unknown constructed extensions wrap one readable element. Its universal tag
+need not be known to the SDK. Go's ASN.1 reader bounds tag numbers, excluding
+2^31. For compatibility both versions 0 and 1 load with or without the outer
+public key. Stored points, including supported hybrid encodings, must match.
+A PEM Proc-Type ending in ENCRYPTED indicates encryption. Other values and
+DEK-Info alone do not establish that the key is encrypted.
+
 ## Requests
 
 Most API clients wrap `monobank.Client`, so base-URL resolution, retries, rate limiting,
@@ -62,17 +77,23 @@ options and error type, so `monobank.Option`s (retries, hooks, tracing) do not a
 them. `jar` has a retry option of its own, `jar.WithRetry` (see "Retries and rate limits").
 
 Every request to the bank carries the SDK's `User-Agent`,
-`go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from
-other clients. The value has one source, `internal/useragent`: the shared client sets it in
-`Client.Do`, `installment` and `jar` in each request they build. `monobank.WithUserAgent`
-replaces the whole value and ignores an empty one, and a `User-Agent` already on the request
-wins. `WithUserAgentPrefix` of `installment` and `jar` only puts the application's part in
-front, `<app> <sdk>/<version>`, the form agreed with monobank-rs; `New` refuses an empty part
-or one with a line break or a control character (`ErrInvalidUserAgent`, without the value).
-Those two take no request from the caller, so there the `Transport` of the caller's
-`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the version from the same package, to its
-targets, which are not the bank. `TestEveryRequestHasUserAgent` reads the source and fails
-for a request built without a path to the header.
+`go-monobank-sdk/<version> (<os>; <go version>)`, so that monobank support can tell it from other
+clients. The value has one source, `internal/useragent`: the shared client sets it in `Client.Do`,
+`installment` and `jar` in each request they build. `WithUserAgentPrefix` of the root package,
+`installment` and `jar` puts the application's part in front, `<app> <sdk>/<version>`, the form
+agreed with monobank-rs. The part is trimmed of spaces and tabs and has to be visible ASCII and
+spaces, also agreed with monobank-rs: RFC 9110 makes a product a token and calls other characters
+obsolete. Another part is refused (`ErrInvalidUserAgent`, without the value). In `installment` and
+`jar` `New` returns that error. `monobank.New` returns none, so there the error is kept and
+`Client.Do` returns it first: the call is reported as not sent (see `internal/notsent`).
+`monobank.WithUserAgent` replaces the whole value, which monobank-rs does not offer; it ignores a
+blank one, and one `net/http` would refuse (a line break, an ASCII control character but a tab) is
+kept as an error in the same way. A `User-Agent` already on the request given to `Client.Do` wins.
+`installment` and `jar` take no request from the caller, so there the `Transport` of the caller's
+`*http.Client` has the last word. The relay sends its own `monobank-relay/<version>`, with the
+version from the same package, to its targets, which are not the bank.
+`TestEveryRequestHasUserAgent` reads the source and fails for a request built without a path to
+the header.
 
 Clients are configured with functional options. The options of `acquiring` that are not
 about HTTP (`WithMode`, `WithSplitOnTestToken`) are `monobank.Option`s too, because that is
@@ -191,7 +212,9 @@ Personal payments are three POST requests through the shared client. `CreatePaym
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
 neither the client nor `net/http` repeats it. After an error that leaves the outcome
 unknown the caller repeats the call with the same `externalId`, which the bank refuses for
-24 hours. Of the responses only `paymentId` and `status` are decoded strictly; any other
+24 hours. The optional `account` is an opaque debit account ID. The bank checks
+account eligibility, ownership and the stricter purpose rule for `fop` payments.
+The client makes no extra lookup. Of the responses only `paymentId` and `status` are decoded strictly; any other
 field that does not fit is left at its zero value, so it cannot cost the caller the
 `paymentId`. Status and cancellation use the same model, with the response currency applied
 to the total and to each card debit. The bank sends the final status to `callbackUrl`, or to
