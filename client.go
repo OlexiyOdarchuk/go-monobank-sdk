@@ -551,10 +551,12 @@ func (c Client) StatementPacing() time.Duration {
 // request hook are checked on every attempt too.
 func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	if req == nil {
-		return c.do(&progress{}, req, v, expectedStatusCodes)
+		p := progress{}
+
+		return p.call.End(c.do(&p, req, v, expectedStatusCodes))
 	}
 	p := progress{ctx: req.Context(), stage: "the client refused the request"}
-	err := c.do(&p, req, v, expectedStatusCodes)
+	err := p.call.End(c.do(&p, req, v, expectedStatusCodes))
 	if err != nil {
 		// Counts only if no attempt reached the transport, see attempt.
 		notsent.Report(p.ctx, err, p.stage)
@@ -572,6 +574,8 @@ type progress struct {
 	ctx context.Context
 	// stage is why the call failed if it did so before the transport.
 	stage string
+	// call is what [NotSent] will say of the error.
+	call notsent.Call
 	// errorMessage reads the message of an error body, if the API has its own
 	// way to spell it.
 	errorMessage errmessage.Reader
@@ -866,7 +870,9 @@ func (c *Client) attempt(
 
 	start := time.Now()
 	notsent.Reached(p.ctx)
+	over := send.Context().Err() != nil
 	resp, rawErr := c.http.Do(send)
+	p.call.Attempted(rawErr, conn, over, c.connections)
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
 	unconnected := rawErr != nil && conn.Failed() && c.connections != nil && c.connections()

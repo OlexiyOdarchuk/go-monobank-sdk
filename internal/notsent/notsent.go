@@ -7,14 +7,15 @@
 // bank's webhook, cannot tell from the error alone: a context that ended
 // in the client's rate limiter and one that ended while the answer was
 // awaited give the same error. The client knows which it was. It says so
-// through the request's context, as package noretry does, and not by
-// wrapping the error: callers may compare that with ==.
+// through the request's context, as package noretry does. A caller of the SDK
+// has the simpler [IsNotSent], for which [Call] marks the error: it knows of
+// one call and gives no reason.
 //
 // A report belongs to the error it was made with. The tracked call may
 // return another one, from a request that a client of the user's made by
 // itself, and the report says nothing about that.
 //
-// No report counts once the transport was called, not even for a failed DNS
+// No report of a [Tracker] counts once the transport was called, not even for a failed DNS
 // lookup or a refused connection: that costs the caller one more call, a
 // wrong "not sent" gives it a wrong answer. monobank-rs draws the line in
 // the same place.

@@ -186,6 +186,10 @@ only reads (`GET`, `HEAD`, `OPTIONS`, a `POST` marked read-only) and requests wi
 monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. An attempt that
 got no connection sent nothing, so it is retried whatever the request, one marked
 `internal/noretry` included: a call sent once is repeated only when no connection was made.
+`NotSent` answers the same question for the caller (decision of 2026-12-30): a mark in the
+error's chain (`notsent.Call`), set by the root client, `jar` and `installment` when none of the
+attempts of a call got a connection. The outermost mark counts, and a join has none, so an
+error of a call inside another, or beside another, never gives a false "not sent".
 What says so is not the error but `net/http/httptrace`: during the attempt a connection was
 asked for, none was got and nothing was written (`notsent.Connection`). A call that
 is sent once, and any other write, is repeated after a failed connection only with the

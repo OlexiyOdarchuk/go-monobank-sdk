@@ -686,7 +686,8 @@ answer nor a `failure` entry closes an attempt: go to rule 4.
    docs do not say this about `failure`, so call `RemoveInvoice` for it too if
    the buyer has its page, then check the status again.
 2. **A lost response** (no answer, 408, 429, 5xx) means unknown, not failed.
-   Give every attempt a new `Reference`, stored with the order before sending.
+   The exception is `monobank.NotSent(err)` being `true`: the request certainly
+   did not reach the bank, and the attempt is closed. Give every attempt a new `Reference`, stored with the order before sending.
    Look at all rows with that `Reference` in `Statement`, from before the first
    attempt until now, with the `code` the invoice was created with; for a QR
    cash desk read `QRDetails` first, or a payment made between the two reads
@@ -1188,6 +1189,9 @@ if errors.As(err, &apiErr) {
     log.Printf("HTTP %d: %s", apiErr.StatusCode, apiErr.ErrorDescription)
 }
 ```
+
+`monobank.NotSent(err)` says that the request certainly did not reach the bank: the
+SDK refused it, or no connection was made. `false` means "sent, or not known".
 
 `apiErr.IsEdgeBlock()` tells a block of your address at the bank's edge (a 403 with a page)
 from a refusal of the API, and `apiErr.IsVPNBlocked()` a refusal because of a VPN or a proxy.
