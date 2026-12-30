@@ -24,8 +24,9 @@ can read the whole payload.
 Verify the original bytes before trusting any fields. Re-encoding JSON can change
 the signed bytes. Keep the personal callback path secret and restrict accepted
 accounts. The personal bank request can time out after five seconds and return after
-60 and 600 seconds. If the third attempt gets no answer too, monobank switches the
-personal webhook off, and it has to be set again with `personal.Client.SetWebHook`.
+60 and 600 seconds. If the third attempt fails too, monobank switches the personal
+webhook off. Bank support (2026-12-30) confirmed that it then has to be registered again,
+with `personal.Client.SetWebHook`, to receive later transactions.
 Persist work promptly. The personal, acquiring, business and installment handlers skip
 repeated deliveries by default, with a memory deduper that only covers one process until
 eviction or restart. For multiple replicas, use a shared atomic claim and make the business
@@ -122,10 +123,10 @@ incoming payment with status `DONE` that is not a reversal.
 Delivery is at least once. The default deduper is in memory and a restart clears it, so make
 the work for an event safe to run twice and set a deduper that lasts in production; with
 several instances use `DedupClaim`. The bank waits 15 seconds for the answer: queue the work
-and return. It repeats a delivery, every 4 minutes per bank support (2026-12-24), only after a timeout, a connection
-error, a 3xx, 408, 429 or 5xx; any other 4xx is final. The bank promises neither the interval
-nor the number of attempts. A signed event the SDK cannot read goes to `OnUnparsed` with its body: store
-it, because the bank does not repeat it after a 200.
+and return. It repeats a delivery only after a timeout, a connection error, a 3xx, 408, 429
+or 5xx; any other 4xx is final. Bank support (2026-12-24) says it makes up to five attempts,
+4 minutes apart; the spec guarantees neither. A signed event the SDK cannot read goes to
+`OnUnparsed` with its body: store it, because the bank does not repeat it after a 200.
 
 This test gets a token as the bank does and sends the same payment twice, the second time
 under new delivery ids as a retry would. Both deliveries get a successful response, and
