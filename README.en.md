@@ -223,8 +223,9 @@ and `WithPaymentCancel` to test without real payments. Each accepts a
 Webhook, callback, token and relay API handlers use `BodyTimeout` for the
 whole body read. Zero is the default of 10 s, a negative value disables the
 handler deadline, and a timeout returns 408. Set the server's `ReadHeaderTimeout`
-and `ReadTimeout`. A positive `ReadTimeout` no longer than the handler limit
-is kept. Otherwise the handler starts a fresh deadline at the body read.
+and `ReadTimeout`. The deadline from `ReadTimeout` is never extended only when
+`ReadTimeout` is no longer than the handler limit. Otherwise the handler starts a
+fresh deadline at the body read, and a deadline set by middleware is replaced.
 Use a negative `BodyTimeout` to preserve an existing deadline unconditionally.
 Only `ReadTimeout` bounds the body when a wrapper hides
 `SetReadDeadline` without implementing `Unwrap() http.ResponseWriter`.
