@@ -93,7 +93,8 @@ gopls, golangci-lint, gotools, gh, git).
 - **Лінт:** конфіг у `.golangci.yml`. У CI лінтера немає, а на `main` є
   старі зауваження, тож дивіться на свої:
   `golangci-lint run --new-from-merge-base=origin/main`.
-- **Race:** `go test -race ./...` — обов'язково перед PR.
+- **Race:** `go test -race` для змінених пакетів — обов'язково перед PR. Повний
+  прогін робить CI.
 - **Коментарі й godoc:** англійською (як уже зроблено в існуючих
   пакетах); цитати з документації monobank — мовою оригіналу. README і
   `CHANGELOG.md` — українською.
