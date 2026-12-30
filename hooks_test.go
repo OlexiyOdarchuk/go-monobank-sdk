@@ -44,6 +44,7 @@ func TestWithLogger_logsTransportError(t *testing.T) {
 	c := New(
 		WithBaseURL("http://127.0.0.1:1"), // closed port — Do will fail
 		WithHTTPClient(&http.Client{Timeout: 100 * time.Millisecond}),
+		WithRetry(3, time.Millisecond, time.Millisecond),
 		WithLogger(logger),
 	)
 	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)
@@ -157,6 +158,7 @@ func TestWithResponseHook_transportErrorBranch(t *testing.T) {
 	c := New(
 		WithBaseURL("http://127.0.0.1:1"),
 		WithHTTPClient(&http.Client{Timeout: 100 * time.Millisecond}),
+		WithRetry(3, time.Millisecond, time.Millisecond),
 		WithResponseHook(hook),
 	)
 	req, _ := http.NewRequest(http.MethodGet, "/x", http.NoBody)

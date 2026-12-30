@@ -143,6 +143,15 @@ func checkSearchQuery(query string) error {
 // request. For free-form search use [Client.SearchContacts].
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contacts
 func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage, error) {
+	answer, err := c.contacts(ctx, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+
+	return answer.page(), nil
+}
+
+func (c *Client) contacts(ctx context.Context, limit, offset int) (*contactsAnswer, error) {
 	if err := checkContactsLimit(limit); err != nil {
 		return nil, err
 	}
@@ -164,7 +173,7 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out ContactsPage
+	var out contactsAnswer
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
@@ -184,6 +193,15 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 // left out of the request, as is a limit of 0 or less.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-contacts
 func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset int) (*ContactsPage, error) {
+	answer, err := c.searchContacts(ctx, query, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+
+	return answer.page(), nil
+}
+
+func (c *Client) searchContacts(ctx context.Context, query string, limit, offset int) (*contactsAnswer, error) {
 	if err := checkSearchQuery(query); err != nil {
 		return nil, err
 	}
@@ -211,7 +229,7 @@ func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out ContactsPage
+	var out contactsAnswer
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
@@ -223,6 +241,9 @@ func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset
 // (36 characters, hex digits in either case, dashes after the 8th, 13th,
 // 18th and 23rd) is refused with [ErrInvalidRequest] before any request is
 // made. The error does not repeat the id.
+//
+// An answer without an id, or with a blank one, is an error wrapping
+// [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contact-by-id
 func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 	if err := checkUUID("id", id); err != nil {
@@ -237,16 +258,27 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if blank(out.ID) {
+		return nil, noFieldError("id")
+	}
+
 	return &out, nil
 }
 
 // CreateContact adds a new payroll contact to the directory. Either
 // INN or the pair (DocumentType + DocumentNumber) is enough to
-// identify the person.
+// identify the person. The spec requires neither and does not forbid both, so
+// such a request goes to the bank. An INN, DocumentType or DocumentNumber of
+// whitespace only, or a document without its type or number and without an
+// INN, is refused with [ErrInvalidRequest] before any request is made; the
+// error never repeats a value.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-contact
 func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) error {
 	if in == nil {
 		return ErrNilRequest
+	}
+	if err := checkPersonValues("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
+		return err
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -288,8 +320,10 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 
 // ErrOutcomeUnknown is wrapped, together with the bank's answer, in
 // the error of a request that an earlier attempt may have applied: it
-// is not known whether the change was made. Read the state back before
-// repeating or giving up on it.
+// is not known whether the change was made. [Client.UploadPayslips] and
+// [Client.SendPayslipsToMobile] also wrap it when the bank answered 200
+// with a body that cannot be read. Read the state back before repeating or
+// giving up on it.
 var ErrOutcomeUnknown = errors.New("business: an earlier attempt may have applied the request")
 
 // attemptsKey keys the per-call attempt counter in a request's

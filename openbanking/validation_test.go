@@ -157,7 +157,8 @@ func TestMessages_parsesErrorEnvelope(t *testing.T) {
 	var apiErr *monobank.APIError
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
-	assert.Empty(t, apiErr.ErrorDescription, "this API uses apiClientMessages, not errorDescription")
+	assert.Equal(t, CodeCurrencyMismatch, apiErr.ErrorCode)
+	assert.Equal(t, msgs[0].Text, apiErr.ErrorDescription)
 }
 
 func TestMessages_unauthorizedSentinel(t *testing.T) {
@@ -440,7 +441,7 @@ func TestNew_defaultsToProduction(t *testing.T) {
 	// only way a caller can: by where the request would go. A bogus
 	// transport records the URL and fails the call.
 	var seen string
-	cli := New(monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
+	cli := New(monobank.WithRetry(3, time.Millisecond, time.Millisecond), monobank.WithHTTPDoer(doerFunc(func(r *http.Request) (*http.Response, error) {
 		seen = r.URL.String()
 
 		return nil, errors.New("blocked")

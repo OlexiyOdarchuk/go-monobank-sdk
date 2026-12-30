@@ -48,9 +48,8 @@ type salaryUUIDCall struct {
 func salaryUUIDCalls() []salaryUUIDCall {
 	return []salaryUUIDCall{
 		{"CreateSalaryRegistry key", func(p *limitsProbe, v string) error {
-			_, err := p.c.CreateSalaryRegistry(context.Background(), v, &business.CreateSalaryRegistryRequest{
-				Recipients: business.SalaryRecipients{salaryRecipient(100)},
-			})
+			in := salaryRegistry(salaryRecipient(100))
+			_, err := p.c.CreateSalaryRegistry(context.Background(), v, &in)
 
 			return err
 		}, salaryKeyRefusal, func(t *testing.T, r seenRequest, v string) {
@@ -60,10 +59,8 @@ func salaryUUIDCalls() []salaryUUIDCall {
 			assert.Equal(t, []string{v}, r.header.Values("Idempotency-Key"))
 		}},
 		{"SubmitSalaryRegistryBatch key", func(p *limitsProbe, v string) error {
-			_, err := p.c.SubmitSalaryRegistryBatch(context.Background(), v, &business.SubmitSalaryRegistryBatchRequest{
-				RegistryReference: "salary-2026-09-001", // required since #399
-				Recipients:        business.SalaryRecipients{salaryRecipient(100)},
-			})
+			in := salaryBatch(salaryRecipient(100))
+			_, err := p.c.SubmitSalaryRegistryBatch(context.Background(), v, &in)
 
 			return err
 		}, salaryKeyRefusal, func(t *testing.T, r seenRequest, v string) {
@@ -188,8 +185,8 @@ func TestSalaryKeyCalls_orderOfChecks(t *testing.T) {
 	}
 	calls := []keyCall{
 		{"CreateSalaryRegistry", func(p *limitsProbe, key string, rs business.SalaryRecipients) error {
-			_, err := p.c.CreateSalaryRegistry(context.Background(), key,
-				&business.CreateSalaryRegistryRequest{Recipients: rs})
+			in := salaryRegistry(rs...)
+			_, err := p.c.CreateSalaryRegistry(context.Background(), key, &in)
 
 			return err
 		}, func(p *limitsProbe, key string) error {
@@ -198,8 +195,8 @@ func TestSalaryKeyCalls_orderOfChecks(t *testing.T) {
 			return err
 		}},
 		{"SubmitSalaryRegistryBatch", func(p *limitsProbe, key string, rs business.SalaryRecipients) error {
-			_, err := p.c.SubmitSalaryRegistryBatch(context.Background(), key,
-				&business.SubmitSalaryRegistryBatchRequest{Recipients: rs})
+			in := salaryBatch(rs...)
+			_, err := p.c.SubmitSalaryRegistryBatch(context.Background(), key, &in)
 
 			return err
 		}, func(p *limitsProbe, key string) error {
@@ -257,16 +254,15 @@ func TestSalaryKeyCalls_orderOfChecks(t *testing.T) {
 		assert.NotErrorIs(t, err, business.ErrInvalidRequest)
 		p.requireNothingSent(t)
 	})
-	// The v1 spec sets no limit on the list, so an empty one is sent.
+	// The list is a required field, and an empty one pays nobody.
 	t.Run("CreateSalaryRegistry: good key and an empty list", func(t *testing.T) {
 		p := newLimitsProbe(t)
-		require.NoError(t, calls[0].do(p, uuidLower, nil))
-		assert.Equal(t, []string{uuidLower}, p.requireOneRequest(t).header.Values("Idempotency-Key"))
+		p.requireRefusal(t, calls[0].do(p, uuidLower, nil), "recipients must not be empty")
 	})
 }
 
-// The registryId of the search is looked at after the nil check, and whatever
-// else the request holds is the bank's business.
+// The registryId of the search is looked at after the nil check and before the
+// person.
 func TestSearchSalaryRegistryRecipients_registryIDOrderOfChecks(t *testing.T) {
 	t.Run("nil request", func(t *testing.T) {
 		p := newLimitsProbe(t)
@@ -281,19 +277,16 @@ func TestSearchSalaryRegistryRecipients_registryIDOrderOfChecks(t *testing.T) {
 			&business.SearchSalaryRegistryRecipientRequest{RegistryID: "bad", RegistryReference: "ref-1", INN: salaryRecipientINN})
 		p.requireRefusal(t, err, salaryRegistryRefusal)
 	})
-	t.Run("a good id with no other field is sent: the bank validates the rest", func(t *testing.T) {
+	t.Run("a bad id is refused before a missing person", func(t *testing.T) {
 		p := newLimitsProbe(t)
 		_, err := p.c.SearchSalaryRegistryRecipients(t.Context(),
-			&business.SearchSalaryRegistryRecipientRequest{RegistryID: uuidLower})
-		require.NoError(t, err)
-		assert.JSONEq(t, `{"registryId":"`+uuidLower+`"}`, string(p.requireOneRequest(t).body))
+			&business.SearchSalaryRegistryRecipientRequest{RegistryID: "bad"})
+		p.requireRefusal(t, err, salaryRegistryRefusal)
 	})
-	t.Run("no id and no reference is sent: the bank validates the combination", func(t *testing.T) {
+	t.Run("a missing registry is refused before a missing person", func(t *testing.T) {
 		p := newLimitsProbe(t)
-		_, err := p.c.SearchSalaryRegistryRecipients(t.Context(),
-			&business.SearchSalaryRegistryRecipientRequest{INN: salaryRecipientINN})
-		require.NoError(t, err)
-		assert.JSONEq(t, `{"inn":"`+salaryRecipientINN+`"}`, string(p.requireOneRequest(t).body))
+		_, err := p.c.SearchSalaryRegistryRecipients(t.Context(), &business.SearchSalaryRegistryRecipientRequest{})
+		p.requireRefusal(t, err, "registryId or registryReference is required")
 	})
 }
 

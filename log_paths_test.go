@@ -158,7 +158,7 @@ func TestDecodeError_namesTheFieldNotTheValue(t *testing.T) {
 		"business": {`{"id":["` + value + `"]}`, `field "id"`, func(o ...monobank.Option) error {
 			return fails(business.New("tok", o...).ContactByID(ctx, logUUID))
 		}},
-		"openbanking": {`{"consentStatus":["` + value + `"]}`, `field "consentStatus"`, func(o ...monobank.Option) error {
+		"openbanking": {`{"consentStatus":["` + value + `"]}`, "consentStatus", func(o ...monobank.Option) error {
 			return fails(openbanking.New(o...).ConsentStatus(ctx, "c"))
 		}},
 		"corporate": {`{"prolongStatus":["` + value + `"]}`, `field "prolongStatus"`, func(o ...monobank.Option) error {

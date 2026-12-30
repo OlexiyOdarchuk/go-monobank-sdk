@@ -332,10 +332,10 @@ func isInsecureBaseURL(uri string) bool {
 // an Idempotency-Key. PUT, DELETE and what only [WithUnsafeRetries] allows are
 // returned. A request that could not connect at all (a failed lookup, a
 // refused connection, a failed TLS handshake) was not sent, so it is retried
-// whatever it is, a request that is sent once included. The SDK trusts only
-// what net/http reports of the connection: with a transport or an [HTTPDoer]
-// that reports nothing, or that connected and then failed to connect again,
-// the rule before this one applies. An answer that breaks off is returned as
+// whatever it is. A request that is sent once is retried only then: when no
+// connection was made. With an [HTTPDoer] that does not report its
+// connections through net/http/httptrace this is not known, and the rule
+// before this one applies. An answer that breaks off is returned as
 // an error, and nothing is retried once the caller's context has ended.
 //
 // Each attempt has its own timeout, takes its own token from
@@ -453,8 +453,9 @@ func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 // is sent once. Those are the calls that move money or create something
 // that can be paid ([acquiring.Client.CreateInvoice],
 // [acquiring.Client.CancelInvoice], [openbanking.Client.CreatePayment],
-// [personal.Client.CreatePayment] and the like), and the calls where a
-// repeat could report work that was done as a failure, such as
+// [personal.Client.CreatePayment] and the like), the two that create and
+// start an Open Banking consent ([openbanking.Client.CreateConsent]), and the
+// calls where a repeat could report work that was done as a failure, such as
 // [acquiring.Client.RemoveInvoice]. A request you build yourself for
 // [Client.Do] is not one of them, whatever its path.
 //
@@ -467,7 +468,7 @@ func notInHeader(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }
 // bank does not deduplicate, so a request built by hand for
 // [Client.Do] with the header is retried without that protection. For
 // the remaining POST methods (webhook addresses, contacts, payslips,
-// keys, consents, signing requests), if you are sure the endpoint is
+// keys, signing requests), if you are sure the endpoint is
 // idempotent on Mono's side or are happy to live with duplicates, set
 // WithUnsafeRetries(true).
 func WithUnsafeRetries(enabled bool) Option {

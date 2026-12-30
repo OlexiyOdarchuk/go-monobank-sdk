@@ -20,20 +20,22 @@ import (
 // leaves it unknown, which is not a failure to connect. One that sends the
 // request without its context and then again with it is outside this.
 type Connection struct {
-	asked, got atomic.Bool
+	asked, used atomic.Bool
 }
 
 // Watch returns a copy of req to send, and what its attempt will show.
 func Watch(req *http.Request) (*http.Request, *Connection) {
 	c := &Connection{}
 	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
-		GetConn: func(string) { c.asked.Store(true) },
-		GotConn: func(httptrace.GotConnInfo) { c.got.Store(true) },
+		GetConn:      func(string) { c.asked.Store(true) },
+		GotConn:      func(httptrace.GotConnInfo) { c.used.Store(true) },
+		WroteHeaders: func() { c.used.Store(true) },
 	})
 
 	return req.WithContext(ctx), c
 }
 
 // Failed reports whether the attempt certainly had no connection. Ask only
-// after the attempt returned an error.
-func (c *Connection) Failed() bool { return c.asked.Load() && !c.got.Load() }
+// after the attempt returned an error. A connection that was got, or anything
+// written, settles the answer, whatever is asked for later.
+func (c *Connection) Failed() bool { return c.asked.Load() && !c.used.Load() }

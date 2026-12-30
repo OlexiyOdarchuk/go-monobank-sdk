@@ -18,7 +18,10 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/answerheader"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
@@ -123,6 +126,9 @@ type HTTPDoer interface {
 // ErrorDescription, so [APIError.Error] shows such a body itself, with
 // the code and the text; the acquiring package parses it into its own
 // APIError. The original bytes remain in [APIError.Body].
+//
+// Package openbanking fills ErrorCode and ErrorDescription from the first
+// message of the body, and its errors show these two only, as "code: text".
 type APIError struct {
 	Method string
 	// URL is the request URL as sent, with the values in its path and
@@ -145,7 +151,8 @@ type APIError struct {
 	//
 	// A code longer than 512 characters (not bytes) is cut to its first
 	// 512, as in monobank-rs; its form is not checked, so it may hold
-	// control characters. Error() does not use this field.
+	// control characters. Error() does not use this field, except in
+	// package openbanking.
 	//
 	// Differences from monobank-rs: the names of the fields match in any
 	// letter case (ERRCODE too), as encoding/json does, where monobank-rs
@@ -165,6 +172,10 @@ type APIError struct {
 	// at once, and the caller decides whether to come back after
 	// RetryAfter.
 	RetryAfter time.Duration
+
+	// messageOnly makes Error() show the code and the description and
+	// never the body: see package errmessage.
+	messageOnly bool
 }
 
 // maxErrorBodySize bounds the body read for an [APIError]. monobank's
@@ -177,10 +188,20 @@ const maxErrorBodySize = 64 << 10
 const maxErrorCodeCharacters = banktext.MaxCodeCharacters
 
 func (e *APIError) Error() string {
-	// ErrorCode is left out. If it is ever added, it has to be escaped
-	// here like the rest.
 	detail := banktext.Line(e.ErrorDescription)
-	if detail == "" {
+	switch {
+	case e.messageOnly:
+		code := banktext.Line(e.ErrorCode)
+		switch {
+		case code == "" && detail == "":
+			detail = "no readable message"
+		case detail == "":
+			detail = code
+		case code != "":
+			detail = code + ": " + detail
+		}
+	case detail == "":
+		// ErrorCode is left out here.
 		detail = banktext.Escape(truncate(e.Body, 256))
 	}
 	return fmt.Sprintf("%s %s: HTTP %d (expected %v): %s",
@@ -508,14 +529,21 @@ func (c Client) Do(req *http.Request, v any, expectedStatusCodes ...int) error {
 	return err
 }
 
-// progress is what [Client.Do] has to say about a call to the tracker of
-// package notsent, if its caller set one.
+// progress is what [Client.Do] keeps for one call beside its request: what it
+// has to say to the tracker of package notsent, if its caller set one, and
+// what it took out of the request's context.
 type progress struct {
 	// ctx is the caller's: a request hook or an authorizer may replace the
 	// request's.
 	ctx context.Context
 	// stage is why the call failed if it did so before the transport.
 	stage string
+	// errorMessage reads the message of an error body, if the API has its own
+	// way to spell it.
+	errorMessage errmessage.Reader
+	// header gets the headers of an answer with an expected status, if the
+	// call asked for them.
+	header *http.Header
 }
 
 func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
@@ -533,6 +561,14 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	}
 	if c.baseURL == nil {
 		return ErrInvalidURL
+	}
+	if check := basecheck.From(req.Context()); check != nil {
+		if err := check(c.baseURL); err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return err
+		}
 	}
 	if err := checkRequestHeaders(req); err != nil {
 		if req.Body != nil {
@@ -595,16 +631,20 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		}
 	}
 
-	// Keep the route default local to Wait. A hook can reuse the request
-	// context for a different endpoint. Explicit caller keys still follow it.
+	// What a sub-package put into the context is for this call alone. A hook
+	// can reuse the request context for a different endpoint, so none of it
+	// stays there. Explicit caller keys still follow it.
 	routeKey := limitkey.From(req.Context())
-	if routeKey != "" {
-		read := readpost.Is(req)
-		req = req.WithContext(limitkey.With(req.Context(), ""))
-		if read {
-			// The mark holds for one *http.Request, and this is a new one.
-			readpost.Mark(req)
+	p.errorMessage = errmessage.From(req.Context())
+	p.header = answerheader.From(req.Context())
+	if routeKey != "" || p.errorMessage != nil || p.header != nil || basecheck.From(req.Context()) != nil {
+		ctx := errmessage.With(limitkey.With(req.Context(), ""), nil)
+		ctx = basecheck.With(answerheader.Capture(ctx, nil), nil)
+		own := req.WithContext(ctx)
+		if readpost.Is(req) {
+			readpost.Mark(own) // the mark is for one *http.Request
 		}
+		req = own
 	}
 
 	// limiter.Wait is called inside attemptFn so retries also consume
@@ -842,6 +882,13 @@ func (c *Client) attempt(
 			ErrorCode:           parsed.ErrorCode,
 			Body:                body,
 		}
+		if read := p.errorMessage; read != nil {
+			apiErr.messageOnly = true
+			if code, text := read(body); code != "" || text != "" {
+				apiErr.ErrorCode = banktext.First(code, maxErrorCodeCharacters)
+				apiErr.ErrorDescription = text
+			}
+		}
 		if retryAfter > 0 {
 			apiErr.RetryAfter = retryAfter
 		}
@@ -849,6 +896,10 @@ func (c *Client) attempt(
 			return &retry.Transient{RetryAfter: retryAfter, Cause: apiErr}
 		}
 		return apiErr
+	}
+
+	if p.header != nil {
+		*p.header = resp.Header.Clone()
 	}
 
 	return c.readBody(req, resp, v)

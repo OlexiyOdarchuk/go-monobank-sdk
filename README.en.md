@@ -907,10 +907,11 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   a duplicate). The option turns retries on for the other POST/PATCH calls
   (webhook addresses or contacts, for example), except those whose godoc says
   they are sent once. Calls that move money or create
-  something that can be paid (invoices, refunds, payments, subscriptions) are
-  sent once with it too. The read-only
-  `business.SearchSalaryRegistryRecipients` and `personal.PaymentStatus` are the
-  exceptions: they are retried without `WithUnsafeRetries`.
+  something that can be paid (invoices, refunds, payments, subscriptions), and
+  Open Banking consents, are sent once with it too. The read-only
+  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus` and
+  `openbanking.TestCertificateStatus` are the exceptions: they are retried
+  without `WithUnsafeRetries`.
 - `APIError` — typed error with method, URL, received/expected status,
   parsed `ErrorDescription` and `ErrorCode` (sent by corp-api as `errorCode`,
   by acquiring and a relay as `errCode`), and the raw body. Implements
@@ -1119,7 +1120,8 @@ The statement limit counts per token, so use one `Limiter` per token for all
 its statement calls, whatever the account. `KeyedLimiter` creates one bucket
 per key. Without an explicit key the personal client sets a route default:
 one bucket for all statements of a client, one per payment route, while
-`ClientInfo` and the other calls share the empty key. An explicit
+`ClientInfo` and the other calls share the empty key. The accounts, balances and
+statement calls of `openbanking` use the consent id. An explicit
 `monobank.WithLimiterKey` wins over the route default, so one `KeyedLimiter`
 used for several tokens needs an explicit key per token. With a positive
 `idleTTL`, buckets idle for longer are evicted by a background sweeper so
@@ -1156,6 +1158,13 @@ if errors.As(err, &apiErr) {
 }
 ```
 
+Open Banking returns a list of messages. The code and the text of the first are in
+`ErrorCode` and `ErrorDescription` and in the text of the error; `openbanking.Messages(err)`
+gives them all. When the bank accepted a create (201) and the answer is incomplete, the error
+is `*openbanking.AcceptedError`: do not repeat the call, what could be read is in the result
+returned with it. Check for it first, before `context.DeadlineExceeded` and other reasons to
+try again: such a reason may be inside it.
+
 `installment` has its own format and its own `installment.APIError` with
 `Message`, `TraceID`, `RetryAfter` and `Route` fields. Callback failures expose two sentinels:
 `installment.ErrCallbackBadLength` (wrong-length header) and
@@ -1171,7 +1180,7 @@ Other useful sentinel errors:
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow in `Add/Sub/Mul`.
 
@@ -1573,6 +1582,20 @@ amt = installment.MoneyFromMajor(2499.99) // rounds half away from zero
   3300-3499 car rental, 3500-3999 lodging).
 - `mcc.Code(5912).Category()` → `mcc.CategoryHealth` (pharmacy override).
 
+### `openbanking` — statuses, amounts and the test certificate
+
+- After starting an authorisation poll `ConsentStatus` until `ConsentStatus.IsValid` (the
+  consent can be used) or `ConsentStatus.IsFinal` (it will not become valid any more) is true.
+- `CreatePayment` and the calls that start an authorisation return `SCAApproach`, the way of
+  confirmation the bank chose; `CreateConsent` and the same calls return `Location`, the address
+  of what was created. The SDK reads both from response headers where the spec lists them;
+  without the header they are empty.
+- `Amount.Money` converts the text of an amount to `money.Money` exactly, or returns `false`
+  when it does not fit (for example, with a third decimal).
+- `NewSandbox` is a client without a certificate for `RequestTestCertificate` and
+  `TestCertificateStatus`. Pass the CSR as PEM or as its base64; only a certificate request is
+  accepted, anything else is `ErrInvalidRequest`.
+
 ### Paginators
 
 Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:
@@ -1592,9 +1615,13 @@ Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:
   contacts.
 - `business.Client.StatementAll` — time cursor from the oldest
   operation to the newest (`direction=DOWN`, as the spec describes it);
-  a second that does not fit in a page is read with one page of 500,
+  `pageSize` 0 means 500; a second that does not fit in a page is read
+  with one page of 500,
   and a second with 500 operations or more is reported with
   `business.ErrStatementOverflow`.
+- `openbanking.Client.TransactionsAll` — a statement by its `pageId` cursor: of each page
+  the booked entries, then the pending ones. A cursor that repeats is
+  `openbanking.ErrRepeatedPage`, a link without one is `openbanking.ErrUnreadablePageLink`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
   subscriptions and their payments.
 
