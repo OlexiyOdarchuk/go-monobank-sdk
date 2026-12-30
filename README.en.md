@@ -776,7 +776,7 @@ Types that hold a token, a key or personal data implement
 ```go
 slog.Info("auth", "creds", auth.NewPersonal(token))
 // → ... creds=auth.Personal{token:***}
-fmt.Printf("%+v\n", account) // {id:… iban:UA***6001 cardMasks:[****1234] …}
+fmt.Printf("%+v\n", account) // {id:*** … iban:UA***6001 cardMasks:[****1234] …}
 ```
 
 What is covered:
@@ -784,7 +784,7 @@ What is covered:
 - **Secrets.** `auth.Personal`, `auth.CorpAuthMaker`,
   `business.TokenAuth`, `business.WebhookHandlerOptions` (the signing
   secrets), `business.TokenCredentials`, `business.TokenHandlerOptions`,
-  `acquiring.TokenAuth`, `*installment.Client`,
+  `acquiring.TokenAuth`, `installment.Client` (a value and a pointer),
   `openbanking.MTLSConfig`: in slog and in `fmt` with any verb (`%v`,
   `%+v`, `%#v`, `%s`…). `json.Marshal` gives `{"Token":"***"}` for both
   `TokenAuth` types, masks both fields of `business.TokenCredentials` and
@@ -796,11 +796,16 @@ What is covered:
 - **Personal and card data.** Types with `LogValue` in `bank`,
   `business`, `acquiring`, `openbanking`, `installment`, `corporate`,
   `jar` and `webhook`: an IBAN keeps its country code and last 4, a card
-  number its last 4, a name its first letter; tax and
-  company numbers, document numbers, `clientId`, CVV, expiry dates and
-  card tokens become `***`; `sendId` and receipt ids are not shown; free text (purposes, comments), and in
-  `jar` also the jar's title, the owner's name and the images, is reduced
-  to whether it is set. `acquiring` masks requests, responses, basket
+  number its last 4, a name its first letter and `***` (its length does
+  not show); tax and company numbers, document numbers, `clientId`, the
+  ids of accounts and jars in `bank`, CVV, expiry dates and card tokens
+  become `***`; `sendId` and receipt ids are not shown; free text
+  (purposes, comments), the salary and `leClientID` in `business`, and in
+  `jar` also the jar's title, the owner's name and the images, are reduced
+  to whether they are set. An IBAN of up to 8 characters, a card mask of
+  up to 6, or a value with a non-ASCII character is hidden in full. The
+  counterparty's name in `bank.Transaction` and `business.WebhookPayment`,
+  and both IBANs in the latter, become `***`. `acquiring` masks requests, responses, basket
   lines, statement rows, the merchant, employees, submerchants and split
   receivers: names, IBANs and card masks (`maskedPan`) become `***` in
   full, the order's texts (`reference`, `destination`, `comment`,
@@ -816,7 +821,8 @@ What is covered:
   with a `LogValue` method in the godoc.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
   one of an app's own scheme only the scheme (`myapp://***`), and without
-  `//` after the colon (`myapp:done`) it is `***`. Of the links of
+  `//` after the colon (`myapp:done`), or with an invisible or control
+  character or invalid UTF-8 in the host, it is `***`. Of the links of
   `openbanking` (`_links`) only their presence is shown. Links to a
   payment, QR, 3-D Secure or receipt page in `acquiring` are treated the
   same way. Where the address itself is
@@ -833,6 +839,16 @@ What the mask does not do:
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
   and keys so that they do not show there either.
+- The other clients (`personal`, `corporate`, `business`, `acquiring`,
+  `openbanking`, `bank`, `jar` and `monobank.Client` itself) have no
+  `LogValue`: printed, they do not show the token or key, but the base URL
+  may print as it is (`jar` with any verb, the others with `%s` and `%q`).
+- A pointer to a plain slice, a map or a struct of your own with a DTO
+  (`*[]installment.Product`) inside a struct, a slice or a map prints
+  unmasked with `%s` and `%q`: the verb does not fit a pointer, and `fmt`
+  does not call the methods of the elements. Use `%v`, or a named list type
+  of the SDK (`bank.Accounts`, `business.Contacts`,
+  `openbanking.AccountList`), which masks itself.
 - `fmt` handles `%p`, and `%w` with a value that is not an error, by
   itself, without calling `Format`, so the mask does not apply. This is
   the same for every type of the SDK.
@@ -942,7 +958,7 @@ Other useful sentinel errors:
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge}`
 - `auth.ErrEmptyToken` — empty X-Token is refused on the first `Do`.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
