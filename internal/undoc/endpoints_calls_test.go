@@ -422,6 +422,23 @@ func calls(csr string) map[string]func(context.Context, any) error {
 				Amount: 100, Currency: 980, CardData: acquiring.CardData{PAN: "4444333322221111", Exp: "0130", CVV: "123"},
 			}))
 		}),
+		"acquiring.Client.POSTransactionCancel": on(func(ctx ctx, c *acquiring.Client) error {
+			return c.POSTransactionCancel(ctx, &acquiring.POSTransactionCancelRequest{RRN: "a", Amount: 100})
+		}),
+		"acquiring.Client.POSTransactionCancelWithResponse": on(func(ctx ctx, c *acquiring.Client) error {
+			return errOf(c.POSTransactionCancelWithResponse(ctx, &acquiring.POSTransactionCancelRequest{RRN: "a", Amount: 100}))
+		}),
+		"acquiring.Client.SubscriptionCreate": on(func(ctx ctx, c *acquiring.Client) error {
+			return errOf(c.SubscriptionCreate(ctx, &acquiring.SubscriptionCreateRequest{Amount: 100, Interval: "1m"}))
+		}),
+		"acquiring.Client.SubscriptionEdit": on(func(ctx ctx, c *acquiring.Client) error {
+			return c.SubscriptionEdit(ctx, &acquiring.SubscriptionEditRequest{SubscriptionID: "a", Action: acquiring.SubscriptionCancel})
+		}),
+		"acquiring.Client.SyncPayment": on(func(ctx ctx, c *acquiring.Client) error {
+			return errOf(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
+				Amount: 100, Currency: 980, ApplePay: &acquiring.ApplePayPayload{Token: "a"},
+			}))
+		}),
 		"acquiring.Client.WalletPayment": on(func(ctx ctx, c *acquiring.Client) error {
 			return errOf(c.WalletPayment(ctx, &acquiring.WalletPaymentRequest{
 				CardToken: "a", Amount: 100, Currency: 980, InitiationKind: acquiring.InitMerchant,
