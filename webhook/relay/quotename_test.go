@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -326,29 +327,49 @@ func quoteNameByEncodingJSON(name string) string {
 // characters quoteName escapes are exactly the ones of banktext's set, and
 // the two cannot drift apart. Each result reads back as the character.
 func TestQuoteNameEveryScalarValue(t *testing.T) {
-	escaped := 0
-	for r := rune(0); r <= utf8.MaxRune; r++ {
-		if !utf8.ValidRune(r) {
-			continue // a surrogate is not a character of a UTF-8 string
+	// In parts, side by side: one walk took a third of the package's time.
+	const part = (utf8.MaxRune + 1) / 16
+	var escaped atomic.Int64
+	t.Run("parts", func(t *testing.T) {
+		for first := rune(0); first <= utf8.MaxRune; first += part {
+			t.Run(fmt.Sprintf("from U+%04X", first), func(t *testing.T) {
+				t.Parallel()
+				for r := first; r < first+part; r++ {
+					if checkQuotedRune(t, r) {
+						escaped.Add(1)
+					}
+				}
+			})
 		}
-		s := string(r)
-		got := quoteName(s)
-		want := quoteNameByEncodingJSON(s)
-		if banktext.IsHidden(r) && want == `"`+s+`"` {
-			want = `"` + jsonEscape(r) + `"`
-			escaped++
-		}
-		if got != want {
-			t.Fatalf("U+%04X: %q, want %q", r, got, want)
-		}
-		var back string
-		if err := json.Unmarshal([]byte(got), &back); err != nil || back != s {
-			t.Fatalf("U+%04X: %q reads back as %q (%v)", r, got, back, err)
-		}
-	}
+	})
 	// A floor, so that a walk that escapes nothing cannot pass: the set has
 	// 4244 characters, 34 of which encoding/json escapes itself.
-	assert.GreaterOrEqual(t, escaped, 4244-34)
+	assert.GreaterOrEqual(t, escaped.Load(), int64(4244-34))
+}
+
+// checkQuotedRune checks the name that is r alone, and says whether
+// encoding/json leaves r raw and quoteName has to escape it.
+func checkQuotedRune(t *testing.T, r rune) (escaped bool) {
+	t.Helper()
+	if !utf8.ValidRune(r) {
+		return false // a surrogate is not a character of a UTF-8 string
+	}
+	s := string(r)
+	got := quoteName(s)
+	want := quoteNameByEncodingJSON(s)
+	if banktext.IsHidden(r) && want == `"`+s+`"` {
+		want = `"` + jsonEscape(r) + `"`
+		escaped = true
+	}
+	if got != want {
+		t.Fatalf("U+%04X: %q, want %q", r, got, want)
+	}
+	var back string
+	if err := json.Unmarshal([]byte(got), &back); err != nil || back != s {
+		t.Fatalf("U+%04X: %q reads back as %q (%v)", r, got, back, err)
+	}
+
+	return escaped
 }
 
 // The independent list of the set agrees with banktext's, character by
@@ -420,12 +441,15 @@ func TestQuoteNameReadsBackAsTheCutName(t *testing.T) {
 		"\ufffc", "\U0001d173", "\U000e0001", "\U000e0fff", "\U000e1000",
 	}
 	for _, a := range pieces {
-		for _, b := range pieces {
-			for _, c := range pieces {
-				checkQuoteName(t, a+b+c)
-				checkQuoteName(t, strings.Repeat(a, 30)+b+strings.Repeat(c, 40))
+		t.Run(fmt.Sprintf("first %+q", a), func(t *testing.T) {
+			t.Parallel()
+			for _, b := range pieces {
+				for _, c := range pieces {
+					checkQuoteName(t, a+b+c)
+					checkQuoteName(t, strings.Repeat(a, 30)+b+strings.Repeat(c, 40))
+				}
 			}
-		}
+		})
 	}
 }
 

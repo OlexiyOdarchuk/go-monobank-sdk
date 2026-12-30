@@ -139,12 +139,17 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
-  race-stress:
-    name: race-stress (10x)
+  race-stress-part:
+    name: race-stress part ${{ matrix.part }}
     # 10× repeat of the race-detected test suite. Catches schedule-
     # dependent races (singleflight, sweeper) that pass a single -race
-    # run by chance. Only runs on one Go version to keep the job under
-    # ~2 min.
+    # run by chance. Only runs on one Go version. The packages are dealt out
+    # to five runners: on one they share its processors, and the slowest
+    # came close to the time limit.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4] # NR % 5 below: change both
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'
@@ -155,7 +160,23 @@ jobs:
           go-version: '1.26.x'
           check-latest: true
           cache: true
-      - run: go test -count=10 -race -timeout=300s ./...
+      - run: |
+          all=$(go list ./...)
+          part=$(awk 'NR % 5 == ${{ matrix.part }}' <<<"$all")
+          test -n "$part"
+          go test -count=10 -race -timeout=300s $part
+
+  race-stress:
+    # Branch protection names this job. It runs also when a part failed or was
+    # cancelled: a skipped job would count as passed.
+    name: race-stress (10x)
+    needs: race-stress-part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.race-stress-part.result }}
 
   vuln:
     name: govulncheck
