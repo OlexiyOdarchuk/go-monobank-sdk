@@ -26,3 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: compare published specs against the pinned checksums
         run: python3 scripts/check-spec-drift.py
+      - name: compare the shared report lists with monobank-rs
+        # Also when a spec changed: the two have nothing to do with each other.
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-undocumented.py --upstream
