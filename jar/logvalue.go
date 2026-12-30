@@ -9,9 +9,9 @@ import (
 )
 
 // LogValue implements [slog.LogValuer]. The owner's name and icon point
-// at a person, and a jar's title is user-written and often carries a
-// name or a medical purpose, as its description does, so they are reduced to their presence, as
-// in the bank package's Jar.
+// at a person, and a jar's title and description are user-written and often
+// carry a name or a medical purpose, so they are reduced to their presence,
+// as in the bank package's Jar. closedSet is HasClosed.
 func (i Info) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("jarId", i.JarID),
@@ -19,6 +19,7 @@ func (i Info) LogValue() slog.Value {
 		slog.String("amount", i.Money().String()),
 		slog.String("goal", i.GoalMoney().String()),
 		slog.Bool("closed", i.Closed),
+		slog.Bool("closedSet", i.HasClosed),
 		slog.Bool("titleSet", i.Title != ""),
 		slog.Bool("descriptionSet", i.Description != ""),
 		slog.Bool("ownerNameSet", i.OwnerName != ""),

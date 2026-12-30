@@ -49,8 +49,9 @@ func (a Account) BalanceMoney() money.Money {
 
 // BalanceMoneyChecked returns Balance as a [money.Money] in minor
 // units, converted without rounding. It returns an error instead of a
-// guess: [ErrUnknownCurrency] for a code that ISO 4217 does not list or
-// assigns no minor unit (XAU, XXX), an error when Balance has more
+// guess: [ErrUnknownCurrency] for a code that ISO 4217 neither lists nor
+// withdrew since 2017 (LTL was withdrawn earlier) or gives no minor unit
+// (XAU, XXX), an error when Balance has more
 // fraction digits than the currency (1.005 UAH), and an error wrapping
 // [money.ErrOverflow] when Balance is too large for a float64 to hold
 // every minor unit exactly (2^52 minor units, about 45 trillion UAH),

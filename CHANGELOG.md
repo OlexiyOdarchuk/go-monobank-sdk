@@ -34,11 +34,13 @@
 - `jar.ParseShareLink` дістає короткий id з посилання на банку (#594):
   `https://send.monobank.ua/jar/<id>` або старішого без `/jar/`, зі схемою чи без неї, з
   параметрами чи без них. Усе інше — `jar.ErrInvalidShareLink`.
-- Нові поля `jar` (#594): `Info.Description` і `Info.Closed`; `SendInfo.OwnerName`,
-  `SendInfo.Currency` і `SendInfo.HasJarAmount`, за яким відсутній `jarAmount` відрізняється
-  від нуля. У логах опис та імʼя власника замасковано.
+- Нові поля `jar` (#594): `Info.Description`, `Info.Closed` і `Info.HasClosed`, за яким видно, чи
+  відомо, що банку закрито; `SendInfo.OwnerName`, `SendInfo.Currency` і `SendInfo.HasJarAmount`,
+  за яким відсутній `jarAmount` відрізняється від нуля. У логах опис та імʼя власника
+  замасковано. Якщо ви створюєте `Info` чи `SendInfo` без назв полів, додайте назви.
 - `currency` знає коди, вилучені з ISO 4217 від 2017 року, які лишилися в старих виписках
-  (#594): `BYR`, `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
+  (#594): `BYR`, `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`. `ANG` читається як 532, номер
+  його наступника `XCG`, тож друкується як `XCG`.
 
 - `installment.ErrInvalidDate`: дата в `installment.DailyReport`, що не є справжньою датою у
   формі `YYYY-MM-DD` (#497).

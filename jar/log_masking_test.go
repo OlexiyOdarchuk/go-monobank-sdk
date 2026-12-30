@@ -43,11 +43,11 @@ func TestJarTypesMaskedView(t *testing.T) {
 	info, sendInfo := maskedInfo, maskedSendInfo
 	infoViews := views{
 		"{jarId:long-jar-1 currency:UAH amount:123.45 UAH goal:5000.00 UAH " +
-			"closed:false titleSet:true descriptionSet:false ownerNameSet:true ownerIconSet:true}",
+			"closed:false closedSet:false titleSet:true descriptionSet:false ownerNameSet:true ownerIconSet:true}",
 		`v.jarId=long-jar-1 v.currency=UAH v.amount="123.45 UAH" v.goal="5000.00 UAH" ` +
-			`v.closed=false v.titleSet=true v.descriptionSet=false v.ownerNameSet=true v.ownerIconSet=true`,
+			`v.closed=false v.closedSet=false v.titleSet=true v.descriptionSet=false v.ownerNameSet=true v.ownerIconSet=true`,
 		`{"jarId":"long-jar-1","currency":"UAH","amount":"123.45 UAH","goal":"5000.00 UAH",
-		  "closed":false,"titleSet":true,"descriptionSet":false,"ownerNameSet":true,"ownerIconSet":true}`,
+		  "closed":false,"closedSet":false,"titleSet":true,"descriptionSet":false,"ownerNameSet":true,"ownerIconSet":true}`,
 	}
 	sendViews := views{
 		"{longJarId:long-jar-1 currency:0 jarAmount:12345 jarAmountSet:false jarGoal:500000 jarStatus:ACTIVE isTrusted:true " +
@@ -67,11 +67,11 @@ func TestJarTypesMaskedView(t *testing.T) {
 		{"SendInfo", sendInfo, sendViews},
 		{"SendInfo pointer", &sendInfo, sendViews},
 		{"empty Info", jar.Info{Currency: 980}, views{
-			"{jarId: currency:UAH amount:0.00 UAH goal:0.00 UAH closed:false titleSet:false descriptionSet:false ownerNameSet:false ownerIconSet:false}",
+			"{jarId: currency:UAH amount:0.00 UAH goal:0.00 UAH closed:false closedSet:false titleSet:false descriptionSet:false ownerNameSet:false ownerIconSet:false}",
 			`v.jarId="" v.currency=UAH v.amount="0.00 UAH" v.goal="0.00 UAH" ` +
-				`v.closed=false v.titleSet=false v.descriptionSet=false v.ownerNameSet=false v.ownerIconSet=false`,
+				`v.closed=false v.closedSet=false v.titleSet=false v.descriptionSet=false v.ownerNameSet=false v.ownerIconSet=false`,
 			`{"jarId":"","currency":"UAH","amount":"0.00 UAH","goal":"0.00 UAH",
-			  "closed":false,"titleSet":false,"descriptionSet":false,"ownerNameSet":false,"ownerIconSet":false}`,
+			  "closed":false,"closedSet":false,"titleSet":false,"descriptionSet":false,"ownerNameSet":false,"ownerIconSet":false}`,
 		}},
 		{"empty SendInfo", jar.SendInfo{}, views{
 			"{longJarId: currency:0 jarAmount:0 jarAmountSet:false jarGoal:0 jarStatus: isTrusted:false " +

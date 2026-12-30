@@ -50,16 +50,24 @@ func TestByLongID_descriptionAndClosed(t *testing.T) {
 	const required = `"jarId":"a","amount":1,"currency":980`
 	for _, tc := range []struct {
 		fields, description string
-		closed              bool
+		closed, hasClosed   bool
 	}{
-		{`"description":"опис","closed":true`, "опис", true},
-		{`"description":"","closed":false`, "", false},
-		{`"description":null,"closed":null`, "", false},
+		{`"description":"опис","closed":true`, "опис", true, true},
+		{`"DESCRIPTION":"опис","CLOSED":true`, "опис", true, true},
+		{`"description":"","closed":false`, "", false, true},
+		{`"description":null,"closed":null`, "", false, false},
+		{`"title":""`, "", false, false},
+		// Another JSON type costs the field, not the answer.
+		{`"description":7,"closed":"true"`, "", false, false},
+		{`"description":{},"closed":1`, "", false, false},
+		{`"description":"опис","closed":[]`, "опис", false, false},
+		{`"closed":true,"closed":"?"`, "", false, false},
 	} {
 		info, err := clientFor(t, `{`+required+`,`+tc.fields+`}`).ByLongID(t.Context(), "abc123")
 		require.NoError(t, err, tc.fields)
 		assert.Equal(t, &jar.Info{
 			JarID: "a", Amount: 1, Currency: 980, Description: tc.description, Closed: tc.closed,
+			HasClosed: tc.hasClosed,
 		}, info)
 	}
 }
@@ -96,9 +104,11 @@ func TestByShortID_ownerAndCurrency(t *testing.T) {
 		}
 	}
 
-	info, err := clientFor(t, `{"extJarId":"e","ownerName":null}`).ByShortID(t.Context(), "abc123")
-	require.NoError(t, err)
-	assert.Equal(t, &jar.SendInfo{LongJarID: "e"}, info)
+	for _, wire := range []string{`null`, `7`, `{}`, `true`} {
+		info, err := clientFor(t, `{"extJarId":"e","ownerName":`+wire+`}`).ByShortID(t.Context(), "abc123")
+		require.NoError(t, err, wire)
+		assert.Equal(t, &jar.SendInfo{LongJarID: "e"}, info, wire)
+	}
 }
 
 func TestSendInfo_currencySurvivesJSON(t *testing.T) {
@@ -115,6 +125,8 @@ func TestNewJarFieldsAreMasked(t *testing.T) {
 	assert.NotContains(t, info, "MARK")
 	assert.Contains(t, info, "descriptionSet:true")
 	assert.Contains(t, info, "closed:true")
+	assert.Contains(t, info, "closedSet:false")
+	assert.Contains(t, fmt.Sprint(jar.Info{HasClosed: true}), "closedSet:true")
 
 	send := fmt.Sprint(jar.SendInfo{OwnerName: "MARKowner", Currency: 980})
 	assert.NotContains(t, send, "MARK")

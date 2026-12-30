@@ -1576,6 +1576,7 @@ amt = installment.MoneyFromMajor(2499.99) // rounds half away from zero
   alpha-3 or the numeric code as a string (corp-api ships either).
 - Codes withdrawn from ISO 4217 since 2017 that old statements still have are known
   too: `BYR`, `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
+  `ANG` is read as 532, which is now `XCG`.
 - `currency.UAH.Decimals()` → `2`; `currency.JPY.Decimals()` → `0`;
   `currency.BHD.Decimals()` → `3`.
 - `mcc.Code(5411).Category()` → `mcc.CategoryGroceries`.

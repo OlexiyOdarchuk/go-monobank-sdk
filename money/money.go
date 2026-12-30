@@ -193,6 +193,9 @@ func ParseMajor(s string, code currency.Code) (Money, error) {
 	// range-checks the digits, the shift, the fraction and the sign at
 	// once, math.MinInt64 included.
 	digits := intPart + fracPart + strings.Repeat("0", decimals-len(fracPart))
+	if digits == "" {
+		digits = "0" // ".0" in a currency without decimals
+	}
 	if neg {
 		digits = "-" + digits
 	}

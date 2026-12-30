@@ -287,9 +287,13 @@ type Info struct {
 	Currency  int    `json:"currency"`
 	// Description is the owner's text about the jar, empty without one.
 	Description string `json:"description"`
-	// Closed reports that the owner closed the jar. An answer without the
-	// field is read as not closed.
+	// Closed reports that the owner closed the jar. False can also mean
+	// that this is not known: see HasClosed.
 	Closed bool `json:"closed"`
+	// HasClosed reports that the answer of [Client.ByLongID] had closed as
+	// true or false. It is not part of the JSON, so an Info that was
+	// encoded and decoded again has it false.
+	HasClosed bool `json:"-"`
 }
 
 // Money returns the jar's collected Amount as a typed [money.Money]
@@ -346,10 +350,11 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 	type raw SendInfo
 	aux := struct {
 		raw
-		LongJarID string          `json:"longJarId"`
-		ExtJarID  string          `json:"extJarId"`
-		JarAmount *int64          `json:"jarAmount"`
-		Currency  json.RawMessage `json:"currency"`
+		LongJarID string           `json:"longJarId"`
+		ExtJarID  string           `json:"extJarId"`
+		JarAmount *int64           `json:"jarAmount"`
+		Currency  json.RawMessage  `json:"currency"`
+		OwnerName optional[string] `json:"ownerName"`
 	}{}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
@@ -359,6 +364,7 @@ func (s *SendInfo) UnmarshalJSON(data []byte) error {
 		s.JarAmount, s.HasJarAmount = *aux.JarAmount, true
 	}
 	s.Currency = readCurrency(aux.Currency)
+	s.OwnerName = aux.OwnerName.V
 	switch {
 	case aux.LongJarID != "":
 		s.LongJarID = aux.LongJarID
@@ -534,7 +540,8 @@ func isInsecureBaseURL(u string) bool {
 // neither a string nor null, or without jarId, amount or currency (null
 // and an empty jarId included), is not returned as a jar: the error
 // wraps an [*APIError] with StatusCode 200. The other fields may be
-// missing and are then empty. With errCode TMR it is
+// missing and are then empty; so are Description and Closed when they are of
+// another JSON type, see [Info.HasClosed]. With errCode TMR it is
 // [ErrRateLimited], even if the body also has jar fields. An errCode
 // that is not a string has an unknown code, so its [*APIError] has an
 // empty ErrCode and the error is neither [ErrRateLimited] nor
@@ -595,8 +602,8 @@ func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) 
 	if err := errCodeIn200(body); err != nil {
 		return nil, err
 	}
-	var out Info
-	if err := json.Unmarshal(body, &out); err != nil {
+	out, err := decodeInfo(body)
+	if err != nil {
 		return nil, fmt.Errorf("jar: decode response: %w", err)
 	}
 	if err := requireJarField(body, "jarId", "amount", "goal", "title", "ownerName", "currency"); err != nil {
@@ -606,6 +613,44 @@ func (c *Client) byLongID(ctx context.Context, longJarID string) (*Info, error) 
 		return nil, fmt.Errorf("jar: response has no %s: %w", missing, decodeAPIError(http.StatusOK, body))
 	}
 	return &out, nil
+}
+
+// optional is a field the caller can do without: a value of another JSON
+// type leaves V at its zero value and is not an error. OK reports that V was
+// read; null is not.
+type optional[T any] struct {
+	V  T
+	OK bool
+}
+
+func (o *optional[T]) UnmarshalJSON(data []byte) error {
+	var v *T
+	*o = optional[T]{}
+	if json.Unmarshal(data, &v) == nil && v != nil {
+		o.V, o.OK = *v, true
+	}
+
+	return nil
+}
+
+// decodeInfo reads the answer of [Client.ByLongID]. It is not a method of
+// Info: one would also decode a caller's struct that embeds Info, and leave
+// the other fields of that struct empty.
+func decodeInfo(body []byte) (Info, error) {
+	type raw Info
+	var aux struct {
+		raw
+		Description optional[string] `json:"description"`
+		Closed      optional[bool]   `json:"closed"`
+	}
+	if err := json.Unmarshal(body, &aux); err != nil {
+		return Info{}, err
+	}
+	out := Info(aux.raw)
+	out.Description = aux.Description.V
+	out.Closed, out.HasClosed = aux.Closed.V, aux.Closed.OK
+
+	return out, nil
 }
 
 // missingInfoField names the first field that body, decoded into info,

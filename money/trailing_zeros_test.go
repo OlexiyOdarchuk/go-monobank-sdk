@@ -25,6 +25,12 @@ func TestParseMajor_trailingZeros(t *testing.T) {
 		{"125.00", 974, 125}, // BYR has no decimals
 		{"1.2340", currency.KWD, 1234},
 		{"92233720368547758.070", currency.UAH, 9223372036854775807},
+		// Nothing but zeros past the decimals.
+		{".0", currency.JPY, 0},
+		{"-.00", currency.JPY, 0},
+		{"+.0", currency.KRW, 0},
+		{".000", 974, 0},
+		{".000", currency.UAH, 0},
 		{"1." + strings.Repeat("0", 1000), currency.UAH, 100},
 	} {
 		m, err := money.ParseMajor(tc.in, tc.code)
@@ -47,6 +53,9 @@ func TestParseMajor_lostDigitsStayAnError(t *testing.T) {
 		assert.Zero(t, m, in)
 		assert.EqualError(t, err, want, in)
 	}
-	_, err := money.ParseMajor("12.50", currency.JPY)
-	assert.Error(t, err)
+	for _, in := range []string{"12.50", ".", "-.", "+.", ""} {
+		_, err := money.ParseMajor(in, currency.JPY)
+		assert.Error(t, err, in)
+		assert.NotErrorIs(t, err, money.ErrOverflow, in)
+	}
 }

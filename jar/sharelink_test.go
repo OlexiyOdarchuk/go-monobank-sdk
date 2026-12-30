@@ -40,6 +40,13 @@ func TestParseShareLink(t *testing.T) {
 		assert.NoError(t, err, link)
 		assert.Equal(t, shareID, id, link)
 	}
+	// Ids of 9 characters exist too. The form of the link does not tell them
+	// from another page of the site.
+	for _, want := range []string{"123456789", "aB3dE6gH9"} {
+		id, err := jar.ParseShareLink("https://send.monobank.ua/" + want)
+		assert.NoError(t, err, want)
+		assert.Equal(t, want, id)
+	}
 }
 
 // With /jar/ the length of the id is not checked: the bank does not
@@ -57,7 +64,10 @@ func TestParseShareLink_refused(t *testing.T) {
 		"", "   ", shareID, "/jar/" + shareID, "//send.monobank.ua/jar/" + shareID,
 		"https://send.monobank.ua", "https://send.monobank.ua/", "https://send.monobank.ua?/jar/" + shareID,
 		"https://send.monobank.ua/jar", "https://send.monobank.ua/jar/", "https://send.monobank.ua/jar/?a=1",
-		// Another host, scheme or port.
+		// Another host, scheme or port. The long s and the Kelvin sign are
+		// equal to s and k only under Unicode case folding.
+		"https://ſend.monobank.ua/jar/" + shareID, "httpſ://send.monobank.ua/jar/" + shareID,
+		"https://send.monobanK.ua/jar/" + shareID,
 		"https://example.com/jar/" + shareID,
 		"https://monobank.ua/jar/" + shareID,
 		"https://www.send.monobank.ua/jar/" + shareID,
@@ -70,8 +80,8 @@ func TestParseShareLink_refused(t *testing.T) {
 		"http://send.monobank.ua:443/jar/" + shareID,
 		"send.monobank.ua:80/jar/" + shareID,
 		"https://https://send.monobank.ua/jar/" + shareID,
-		// Another page of the site, or an old link whose id is not 10 long.
-		"https://send.monobank.ua/terms", "https://send.monobank.ua/123456789", "https://send.monobank.ua/12345678901",
+		// Another page of the site, or an old link whose id is not 9 or 10 long.
+		"https://send.monobank.ua/terms", "https://send.monobank.ua/12345678", "https://send.monobank.ua/12345678901",
 		"https://send.monobank.ua/widget.html?longJarId=" + shareID,
 		"https://send.monobank.ua/JAR/" + shareID, "https://send.monobank.ua//jar/" + shareID,
 		"https://send.monobank.ua/jar/" + shareID + "/more", "https://send.monobank.ua/jar/" + shareID + "//",

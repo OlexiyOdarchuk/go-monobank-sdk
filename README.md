@@ -1544,6 +1544,7 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
   alpha-3 або числовий код рядком (corp-api шле формат непослідовно).
 - Відомі й коди, вилучені з ISO 4217 від 2017 року, які лишилися в старих виписках: `BYR`,
   `MRO`, `STD`, `VEF`, `CUC`, `HRK`, `SLL`, `ZWL`, `BGN`.
+  `ANG` читається як 532, тепер це `XCG`.
 - `currency.UAH.Decimals()` → `2`; `currency.JPY.Decimals()` → `0`;
   `currency.BHD.Decimals()` → `3`.
 - `mcc.Code(5411).Category()` → `mcc.CategoryGroceries`.
