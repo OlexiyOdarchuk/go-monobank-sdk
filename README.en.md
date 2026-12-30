@@ -820,6 +820,10 @@ What is covered:
   `acquiring.InvoiceStatusResponse`) and responses such as
   `bank.ClientInfo` are masked as a whole. The full list is the types
   with a `LogValue` method in the godoc.
+- In `fmt` and slog, the clients in `jar`, `personal`, `corporate`,
+  `business`, `acquiring`, `openbanking` and `bank`, and `monobank.Client`
+  show only their type and masked base addresses. `acquiring` also shows the mode.
+  Tokens, keys and the User-Agent are hidden.
 - **Addresses.** In the same types a URL keeps its scheme, host and port,
   one of an app's own scheme only the scheme (`myapp://***`), and without
   `//` after the colon (`myapp:done`), or with an invisible or control
@@ -839,11 +843,9 @@ What the mask does not do:
   number.
 - `fmt` does not call methods on unexported fields, so a DTO in an
   unexported field of your struct prints as is. The SDK stores tokens
-  and keys so that they do not show there either.
-- The other clients (`personal`, `corporate`, `business`, `acquiring`,
-  `openbanking`, `bank`, `jar` and `monobank.Client` itself) have no
-  `LogValue`: printed, they do not show the token or key, but the base URL
-  may print as it is (`jar` with any verb, the others with `%s` and `%q`).
+  and keys so that they do not show there either. Likewise, an SDK client
+  in an unexported field does not show its token or key, but its base
+  address and User-Agent may print as is.
 - A pointer to a plain slice, a map or a struct of your own with a DTO
   (`*[]installment.Product`) inside a struct, a slice or a map prints
   unmasked with `%s` and `%q`: the verb does not fit a pointer, and `fmt`
