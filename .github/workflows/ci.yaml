@@ -51,6 +51,16 @@ jobs:
       - name: vet the live tests
         # Compiles them, runs none: nothing else in pull request CI does.
         run: go vet -tags=integration ./...
+      # An int has 32 bits there, so a constant or an amount may not fit it.
+      # The race detector has no 32-bit support, and needs cgo.
+      - name: vet and test for 32-bit
+        if: matrix.go == '1.26.x'
+        env:
+          GOARCH: '386'
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./...
+          go test ./...
       - name: Check Agent Skill examples and SDK names
         run: python3 scripts/check-skill.py
       - name: build examples

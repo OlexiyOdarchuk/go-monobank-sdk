@@ -31,7 +31,7 @@ func TestParseRetryAfter(t *testing.T) {
 		// overflows int64. Must still hit the ceiling, not wrap into a
 		// negative duration that reads as NoHint.
 		"overflow":     {"9227000000", MaxHint},
-		"overflow max": {strconv.Itoa(math.MaxInt64), MaxHint},
+		"overflow max": {strconv.FormatInt(math.MaxInt64, 10), MaxHint},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

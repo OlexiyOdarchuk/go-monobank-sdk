@@ -34,7 +34,7 @@ func TestServer_WithServerKey(t *testing.T) {
 	srv.WithServerKey(map[string]any{
 		"serverKeyId":    "k1",
 		"serverPubKey":   "BNDZP+AGo===",
-		"serverTimeMsec": 1700000000000,
+		"serverTimeMsec": int64(1700000000000),
 	})
 
 	resp, err := http.Get(srv.URL() + "/bank/sync")
