@@ -1144,7 +1144,7 @@ again:
 
 ## Background work
 
-The SDK starts goroutines in three packages, at six `go` statements.
+The SDK starts goroutines in four packages, at seven `go` statements.
 
 - In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
   It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its
@@ -1172,6 +1172,12 @@ The SDK starts goroutines in three packages, at six `go` statements.
   requeueing the job or reporting a drop.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
   when all workers and attempts have finished.
+- In `internal/undoc`, `publish` starts `deliver` for a report of undocumented API
+  behaviour, only when the application set `Autoreport` or `OnReport`. It sends the report
+  (at most 5 s) and calls `OnReport`, and exits. At most two run at a time and 20 start in an
+  hour; a report that finds both places busy is dropped, there is no queue. `OnReport` is the
+  application's code, so a callback that never returns keeps its goroutine and place. There is
+  nothing to stop: a send in progress at exit is lost.
 - Besides the `go` statements, `accountCheck.store` in `webhook/relay` sets a
   `time.AfterFunc` for the client-info it keeps for an account token (only for
   `GET /personal/client-info`). The callback drops it from memory after 60 s.
@@ -1223,10 +1229,20 @@ That wait ends with the context of the delivery, and the handler answers it 503.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`
-(an atomic pointer, replaced whole), the sets of reports already warned about and sent
-(each at most 1024, under one mutex that is never held around a log call), and a flag
-that stops detection after a panic in report code or when a set is full. No goroutine
-is started for them.
+(an atomic pointer, replaced whole), the sets of reports already warned about, sent and
+given to `OnReport` (each at most 1024, under one mutex that is never held around a log
+call), the count of deliveries in the current hour, and a flag that stops detection after a
+panic in report code or when a set is full.
+
+A hook gives its report to `undoc.Publish`, inside `undoc.Guard`, and that is all it does.
+`held` in `sender.go` has every condition that keeps a report from being sent: a test binary,
+`go run`, a debug build, an SDK version that is not a release, a changed base URL or HTTP
+client, a webhook receiver whose keys do not come from the SDK's own client, a part outside
+the shared vocabulary. The request goes through an HTTP client of the package's own, which shares nothing with the application's or the SDK's clients: no hooks,
+no cookies, no redirects, no kept connection. A payload never holds an unknown value of an
+enum, only its length and character class, and for a sensitive enum
+(`undoc.SensitiveEnum`: a gender, a kind of identity document) not even those.
+`monobanktest.CaptureReports` gives a test the reports without the limits and without sending.
 
 A report names an endpoint by the row of a generated table (`endpoints_gen.go`), never by
 the path of the request. `scripts/check-undocumented.py` writes the table from the pinned
