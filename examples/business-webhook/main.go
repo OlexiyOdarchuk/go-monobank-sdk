@@ -17,6 +17,12 @@
 // The three are the Login, TokenSecret and SigningSecret given to
 // SaveWebhook, exactly the same text. The two secrets differ, and
 // MONO_BUSINESS_TOKEN_SECRET is at least 32 bytes long.
+//
+// On SIGTERM or an interrupt the program waits up to 40 s for the events in
+// progress; a second signal ends it at once. In a container set a grace
+// period longer than 40 s. The defaults are too short: Docker gives 10 s
+// (docker stop --timeout, stop_grace_period), Kubernetes 30 s
+// (terminationGracePeriodSeconds).
 package main
 
 import (
@@ -132,6 +138,7 @@ func run() error {
 		return err
 	case <-ctx.Done():
 	}
+	stop() // a second signal ends the process at once
 
 	// The handler answers after OnEvent returns, so Shutdown waits for the
 	// events in progress: give it more than the default EventTimeout of 30 s.

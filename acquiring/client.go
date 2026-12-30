@@ -51,8 +51,48 @@
 //   - T2P payments: the callbackSuccess/callbackFail webhook is the
 //     main channel; [Client.T2PPaymentStatus] is the fallback when it
 //     is missed.
-//   - Reconciliation: [Client.Statement] for a period; CancelList
-//     in each row carries the refund history.
+//   - Reconciliation: [Client.Statement] for a period; only a row
+//     with [StatusSuccess] is a paid invoice. No status shows a
+//     refund: refunds are only in the row's CancelList.
+//
+// # Unknown outcomes
+//
+//  1. One open attempt. Before a new charge for an order, every earlier
+//     invoice whose ID you know must be closed: [InvoiceFailure],
+//     [InvoiceExpired], [InvoiceReversed] with the whole amount returned
+//     (add up the [StatusSuccess] entries of CancelList), or invalidated
+//     with [Client.RemoveInvoice] and then not [InvoiceProcessing],
+//     [InvoiceHold] or [InvoiceSuccess]. One in [InvoiceCreated] can still
+//     be paid. The docs do not say this about [InvoiceFailure], so call
+//     [Client.RemoveInvoice] for it too if the buyer has its page, then
+//     check the status again.
+//  2. A lost response (no answer, 408, 429, 5xx; with
+//     [monobank.WithUnsafeRetries], any error) means unknown, not failed.
+//     Give every attempt a new Reference, stored with the order before
+//     sending. Look at all rows with that Reference in [Client.Statement],
+//     from before the first attempt until now, with the code the invoice
+//     was created with; for a QR cash desk read [Client.QRDetails] first,
+//     or a payment made between the two reads shows in neither.
+//     [StatusSuccess] proves a payment, [StatusHold] and [StatusProcessing]
+//     are followed by invoice ID, [StatusFailure] closes the attempt only
+//     if its Reference was sent once, without [monobank.WithUnsafeRetries].
+//     Nothing found, or a failed read, is still unknown: do not charge
+//     again, look later, then rule 4.
+//  3. Refunds. One ExtRef per refund, every attempt recorded before
+//     sending. [StatusSuccess] with it in CancelList of
+//     [Client.InvoiceStatus]: never send it again; [StatusProcessing]:
+//     wait. Otherwise send again only when every attempt has failed: by its
+//     own 4xx other than 408 and 429, or by a [StatusFailure] entry, one
+//     entry for one attempt. With [monobank.WithUnsafeRetries] neither is
+//     proof, since one attempt may be several requests: go to rule 4.
+//  4. Way out. A person checks an attempt that stays unknown in the
+//     merchant cabinet or with the bank's support. Exception: after a lost
+//     [Client.CreateInvoice] without QrID you can create a new invoice,
+//     since the buyer never got the lost PageURL. This does not apply to
+//     [Client.PaymentDirect], [Client.WalletPayment] or
+//     [Client.SyncPayment]: they charge at once.
+//
+// # Helpers
 //
 // Beyond the raw endpoints, the package ships server-side batteries for
 // the common production tasks:
@@ -72,8 +112,9 @@
 //     (required code, total = qty*sum).
 //   - [AsAPIError] / [IsNotFound] / [IsTooManyRequests] … — typed
 //     {errCode, errText} errors with predicate helpers.
-//   - [ClassifyCharge] / [ClassifySubscription] — classify subscription
-//     events into grace-driving [SubscriptionHealth] states.
+//   - [ClassifyCharge] / [ClassifyChargeWithPaid] /
+//     [ClassifySubscription] — classify subscription events into
+//     grace-driving [SubscriptionHealth] states.
 //
 // The direct-PAN flows ([Client.PaymentDirect], [Client.SyncPayment])
 // require PCI DSS scope — the merchant must operate, or proxy
@@ -95,17 +136,15 @@ import (
 )
 
 // ErrEmptyID is returned when an identifier the request cannot do
-// without is empty: a path or query parameter (invoiceID,
-// subscriptionID, qrID, cardToken, keyID, walletID), or a required
-// identifier in a request body (the RRN of
-// [Client.POSTransactionCancelWithResponse], the InvoiceID of
-// [Client.CancelInvoice], [Client.CancelInvoicePartial],
-// [Client.FinalizeInvoice] and [Client.FinalizeInvoicePartial]), or the
-// request id of [SignMonoPayOrder].
-// Catching it locally saves an HTTP round-trip that is certain to
-// fail, and for the URL-borne ones it also prevents a malformed URL
-// like "/api/merchant/invoice/status/?invoiceId=" from going on the
-// wire.
+// without is empty or blank: a query parameter (invoiceID,
+// subscriptionID, qrID, splitReceiverID, cancelRef, externalPaymentID,
+// cardToken), an identifier in a request body (invoiceID, subscriptionID,
+// qrID, keyID, the RRN of [Client.POSTransactionCancelWithResponse]), or
+// the request id of [SignMonoPayOrder]. An empty or blank id is refused
+// before the request, and so is a CardToken, GToken or AToken of
+// [Client.WalletPayment] that is blank without being empty. Any other is
+// sent as given, with the whitespace around it. The error is wrapped and
+// names the argument or field, so compare it with [errors.Is].
 //
 // Other body fields are mostly left to the bank to validate. The
 // exceptions are amounts and periods that would change what the bank
@@ -117,6 +156,14 @@ import (
 // [ErrCommentTooLong], [ErrTooManyMetadata] and [ErrInvalidDiscount].
 var ErrEmptyID = errors.New("acquiring: empty identifier")
 
+// blankID reports whether id is empty or only whitespace. The id itself
+// is sent untrimmed, so this only decides whether to send it.
+func blankID(id string) bool { return strings.TrimSpace(id) == "" }
+
+// emptyID is [ErrEmptyID] with the name of the argument or field, never
+// its value.
+func emptyID(name string) error { return fmt.Errorf("%w: %s", ErrEmptyID, name) }
+
 // BaseURL is the acquiring API host. Override via
 // [monobank.WithBaseURL] in tests.
 const BaseURL = "https://api.monobank.ua"
@@ -126,8 +173,7 @@ const BaseURL = "https://api.monobank.ua"
 // error mapping) plus typed methods and DTOs for acquiring.
 type Client struct {
 	c monobank.Client
-	// mode is a string so that fmt, which calls no methods on unexported
-	// fields, prints it by name.
+	// mode is empty in a zero Client; read it through [Client.Mode].
 	mode             Mode
 	splitOnTestToken bool
 }

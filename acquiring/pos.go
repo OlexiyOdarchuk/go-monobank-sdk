@@ -113,6 +113,11 @@ func (c *Client) POSTransactionCancel(ctx context.Context, in *POSTransactionCan
 // timed-out refund eligible for a second attempt that the bank may
 // well honor a second time. Leave it off for this client, and on an
 // ambiguous failure check the refund's status instead of retrying.
+//
+// After a lost response, check [Client.POSTransactionCancelStatus].
+// A missing record alone cannot justify another refund.
+//
+// An empty or blank RRN returns [ErrEmptyID] before the request.
 func (c *Client) POSTransactionCancelWithResponse(
 	ctx context.Context, in *POSTransactionCancelRequest,
 ) (*POSTransactionCancelResponse, error) {
@@ -125,10 +130,10 @@ func (c *Client) posTransactionCancel(
 	if in == nil {
 		return nil, ErrNilRequest
 	}
-	if in.RRN == "" {
-		return nil, ErrEmptyID
+	if blankID(in.RRN) {
+		return nil, emptyID("RRN")
 	}
-	if err := requirePositiveAmount("a refund", in.Amount); err != nil {
+	if err := requirePositiveAmount("POSTransactionCancelRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(in)
@@ -174,9 +179,11 @@ func (c *Client) posTransactionCancel(
 //
 // A 404 ([IsNotFound]) means no refund with this cancelRef exists for
 // this merchant.
+//
+// An empty or blank cancelRef returns [ErrEmptyID] before the request.
 func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef string) (*POSTransactionCancelStatusResponse, error) {
-	if cancelRef == "" {
-		return nil, ErrEmptyID
+	if blankID(cancelRef) {
+		return nil, emptyID("cancelRef")
 	}
 	q := url.Values{}
 	q.Set("cancelRef", cancelRef)

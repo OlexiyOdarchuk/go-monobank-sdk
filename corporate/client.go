@@ -49,6 +49,7 @@
 //     reviews; [Client.RenameCancel] withdraws that request.
 //   - [Client.RegistrationCancel] cancels an application that is not
 //     approved yet.
+//   - [Client.Grants] lists active grants with masked request IDs.
 //   - [Client.RevokeGrant] takes back a client's access by its
 //     request-id.
 //   - monoKEP: [Client.SignatureCreate] / [Client.SignatureStatus] /
@@ -93,9 +94,14 @@ var ErrEmptyAuthMaker = errors.New("corporate: authMaker is nil")
 var ErrNilRequest = errors.New("corporate: request body is nil")
 
 // ErrEmptyID is returned by [Client.Transactions], [Client.TransactionsRange]
-// and [Client.TransactionsRangeIter] when the account id is empty. No request
-// is sent. The error text names the argument: "corporate: empty identifier:
+// and [Client.TransactionsRangeIter] when the account id is empty or blank.
+// No request is sent. The error text names the argument: "corporate: empty identifier:
 // accountID".
+// [Client.MonoID], [Client.RevokeGrant], [Client.SignatureStatus] and
+// [Client.SignatureCancel] return the same error for an empty or blank
+// request ID, and its text ends with ": requestID". [Client.RevokeGrant]
+// also returns it for a request ID with spaces at its ends or a control
+// character, and says so in the text.
 var ErrEmptyID = errors.New("corporate: empty identifier")
 
 // errEmptyAccountID is ErrEmptyID with the name of the argument, because the
@@ -126,9 +132,18 @@ func (c *Client) clock() time.Time {
 // outgoing request. authMaker is usually built via
 // [auth.NewCorpAuthMaker].
 //
-//	maker, _ := auth.NewCorpAuthMaker(privPEM)
-//	cli, _ := corporate.New(maker)
+//	maker, err := auth.NewCorpAuthMaker(privPEM)
+//	if err != nil {
+//		return err
+//	}
+//	cli, err := corporate.New(maker)
+//	if err != nil {
+//		return err
+//	}
 //	tok, err := cli.Auth(ctx, "https://yourapp/cb", auth.PermSt)
+//	if err != nil {
+//		return err
+//	}
 func New(authMaker auth.CorpAuthMakerAPI, opts ...monobank.Option) (*Client, error) {
 	if authMaker == nil {
 		return nil, ErrEmptyAuthMaker

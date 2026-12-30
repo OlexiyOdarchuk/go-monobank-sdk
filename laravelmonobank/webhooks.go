@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
@@ -92,7 +91,6 @@ func (m *Monobank) buildPersonalWebhook(cfg *Config) error {
 		// The key is public (/bank/sync): no token needed.
 		opts.Keys = bank.New(cfg.ClientOptions...)
 	}
-	opts.BodyTimeout = bodyTimeout(opts.BodyTimeout)
 	handler, err := webhook.NewHandler(context.Background(), opts)
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: personal webhook: %w", err)
@@ -116,7 +114,6 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 		}
 		opts.Keys = m.acquiring
 	}
-	opts.BodyTimeout = bodyTimeout(opts.BodyTimeout)
 	handler, err := acquiring.NewWebhookHandler(context.Background(), opts)
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: acquiring webhook: %w", err)
@@ -124,18 +121,6 @@ func (m *Monobank) buildAcquiringWebhook(cfg *Config) error {
 	m.acquiringWebhook, m.acquiringWebhookSecret = handler, &secret
 
 	return nil
-}
-
-// bodyTimeout is a route's BodyTimeout. Laravel limits how long a request
-// body may take (SERVER_BODY_TIMEOUT) and reads a JSON one before the
-// handler runs, so the SDK's default is not used; a value the application
-// sets is passed on.
-func bodyTimeout(set time.Duration) time.Duration {
-	if set == 0 {
-		return -1
-	}
-
-	return set
 }
 
 // buildInstallmentCallback builds the handler of the installment route when
@@ -153,7 +138,6 @@ func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 		}
 		opts.Client = m.installment
 	}
-	opts.BodyTimeout = bodyTimeout(opts.BodyTimeout)
 	handler, err := installment.NewCallbackHandler(opts)
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: installment callback: %w", err)
@@ -181,9 +165,7 @@ func (m *Monobank) buildBusinessWebhook(cfg *Config) error {
 		strings.HasPrefix(path, personalWebhookPrefix) || strings.HasPrefix(path, acquiringWebhookPrefix) {
 		return errors.New("laravelmonobank: invalid or reserved BusinessWebhookPath")
 	}
-	opts := *cfg.BusinessWebhook
-	opts.BodyTimeout = bodyTimeout(opts.BodyTimeout)
-	handler, err := business.NewWebhookHandler(opts)
+	handler, err := business.NewWebhookHandler(*cfg.BusinessWebhook)
 	if err != nil {
 		return fmt.Errorf("laravelmonobank: business webhook: %w", err)
 	}

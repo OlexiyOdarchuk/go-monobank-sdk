@@ -198,9 +198,11 @@ func (c *Client) Terminals(ctx context.Context) ([]Terminal, error) {
 // before then as "not ready", not as an error.
 //
 // See [T2PStatus] for which states are final.
+//
+// An empty or blank externalPaymentID returns [ErrEmptyID] before the request.
 func (c *Client) T2PPaymentStatus(ctx context.Context, externalPaymentID string) (*T2PPaymentStatusResponse, error) {
-	if externalPaymentID == "" {
-		return nil, ErrEmptyID
+	if blankID(externalPaymentID) {
+		return nil, emptyID("externalPaymentID")
 	}
 	q := url.Values{}
 	q.Set("externalPaymentId", externalPaymentID)

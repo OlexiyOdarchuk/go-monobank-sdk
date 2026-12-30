@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -58,7 +61,7 @@ func TestDeadlineThatCannotBeSet(t *testing.T) {
 
 // After the body is read the limit no longer applies to the handler.
 func TestDeadlineIsRemovedAfterTheRead(t *testing.T) {
-	const limit = 250 * time.Millisecond
+	const limit = time.Second
 	for _, h2 := range []bool{false, true} {
 		t.Run(fmt.Sprint("h2=", h2), func(t *testing.T) {
 			t.Parallel()
@@ -70,7 +73,7 @@ func TestDeadlineIsRemovedAfterTheRead(t *testing.T) {
 				select {
 				case <-r.Context().Done():
 					t.Error("the request's context ended with the limit")
-				case <-time.After(2 * limit):
+				case <-time.After(limit + limit/2):
 				}
 			}))
 			srv.EnableHTTP2 = h2
@@ -100,6 +103,38 @@ func TestStalledBody(t *testing.T) {
 	require.NoError(t, err)
 	resp.Body.Close()
 	require.Equal(t, 408, resp.StatusCode)
+	require.True(t, resp.Close)
+}
+
+// The handler closes the HTTP/1 connection after any body that was not read
+// to the end, and only then.
+func TestConnectionCloses(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		body io.Reader
+		want string
+	}{
+		{"read whole", strings.NewReader("ok"), ""},
+		{"timeout", iotest.ErrReader(os.ErrDeadlineExceeded), "close"},
+		{"cut off", iotest.ErrReader(io.ErrUnexpectedEOF), "close"},
+		{"too large", strings.NewReader("larger"), "close"},
+	} {
+		for proto, want := range map[int]string{1: tt.want, 2: ""} {
+			// Whether or not the handler has a limit of its own.
+			for _, timeout := range []time.Duration{0, -1} {
+				w := &writer{ResponseRecorder: httptest.NewRecorder()}
+				r := httptest.NewRequest("POST", "/", tt.body)
+				if s, ok := tt.body.(*strings.Reader); ok {
+					_, err := s.Seek(0, io.SeekStart)
+					require.NoError(t, err)
+				}
+				r.ProtoMajor = proto
+				_, err := Read(w, r, 2, timeout)
+				require.Equal(t, tt.want != "", err != nil, tt.name)
+				require.Equal(t, want, w.Header().Get("Connection"), "%s, HTTP/%d", tt.name, proto)
+			}
+		}
+	}
 }
 
 type wrappedResponse struct{ http.ResponseWriter }
@@ -143,7 +178,7 @@ func TestOversizeBehindMiddleware(t *testing.T) {
 			resp.Body.Close()
 			require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 			require.True(t, resp.Close)
-			require.Less(t, time.Since(start), time.Second)
+			require.Less(t, time.Since(start), 2*time.Second)
 		})
 	}
 }

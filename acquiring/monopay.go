@@ -70,9 +70,11 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 }
 
 // MonoPayKeyDelete removes a previously imported key by its keyId.
+//
+// An empty or blank keyID returns [ErrEmptyID] before the request.
 func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
-	if keyID == "" {
-		return ErrEmptyID
+	if blankID(keyID) {
+		return emptyID("keyID")
 	}
 	body, err := json.Marshal(MonoPayKeyDeleteRequest{KeyID: keyID})
 	if err != nil {
@@ -87,6 +89,9 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 }
 
 // MonoPayKeyList returns every imported merchant key.
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) MonoPayKeyList(ctx context.Context) ([]MonoPayKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/api/merchant/monopay/pubkey-list", http.NoBody)

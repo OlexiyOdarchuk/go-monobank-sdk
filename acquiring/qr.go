@@ -14,6 +14,9 @@ import (
 // via [Client.CreateInvoice] with QrID), "client" (the client enters
 // it), "fix" (a fixed amount).
 // https://monobank.ua/api-docs/acquiring/methods/qr/get--api--merchant--qr--list
+//
+// A slog JSON handler writes this slice as wire JSON. To keep the
+// mask, log individual elements or just the count.
 func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/merchant/qr/list", http.NoBody)
 	if err != nil {
@@ -26,12 +29,15 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 	return out.List, nil
 }
 
-// QRDetails returns the details of a single QR cash desk (current
-// invoice, amount, currency — if a payment is pending).
+// QRDetails returns the details of a single activated QR cash desk. The
+// bank sends InvoiceID only while an amount is set on the desk. If that is
+// not your invoice, do not reset its amount.
 // https://monobank.ua/api-docs/acquiring/methods/qr/get--api--merchant--qr--details
+//
+// An empty or blank qrID returns [ErrEmptyID] before the request.
 func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error) {
-	if qrID == "" {
-		return nil, ErrEmptyID
+	if blankID(qrID) {
+		return nil, emptyID("qrID")
 	}
 	q := url.Values{}
 	q.Set("qrId", qrID)
@@ -52,10 +58,20 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 // not pay and the desk needs to be released. The docs do not restrict
 // it by AmountType. If the amount is already being paid, the bank
 // rejects the reset with 400 [CodeOrderInProgress].
+//
+// After a lost [Client.CreateInvoice] response the desk may show your
+// invoice: [Client.InvoiceStatus] of its InvoiceID has your Reference. Keep
+// it, or reset the amount and close the invoice, see "Unknown outcomes" in
+// the package documentation: the docs do not say that a reset makes it
+// unpayable. After [CodeOrderInProgress] create no other invoice, follow
+// that one.
+//
 // https://monobank.ua/api-docs/acquiring/methods/qr/post--api--merchant--qr--reset-amount
+//
+// An empty or blank qrID returns [ErrEmptyID] before the request.
 func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
-	if qrID == "" {
-		return ErrEmptyID
+	if blankID(qrID) {
+		return emptyID("qrID")
 	}
 	body, err := json.Marshal(ResetAmountRequest{QrID: qrID})
 	if err != nil {

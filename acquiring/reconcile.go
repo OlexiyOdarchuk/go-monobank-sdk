@@ -84,9 +84,11 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //	inv, err := cli.PollInvoice(ctx, id, acquiring.PollOptions{
 //	    Interval: time.Second, Timeout: 2 * time.Minute,
 //	})
+//
+// An empty or blank invoiceID returns [ErrEmptyID] before the request.
 func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOptions) (*InvoiceStatusResponse, error) {
-	if invoiceID == "" {
-		return nil, ErrEmptyID
+	if blankID(invoiceID) {
+		return nil, emptyID("invoiceID")
 	}
 	interval := opts.Interval
 	if interval <= 0 {
@@ -206,7 +208,9 @@ type LocalPayment struct {
 	// with the statement row's when both codes are set; otherwise only
 	// minor units are compared.
 	Amount money.Money
-	// Status is optional: leave it "" to skip the status check.
+	// Status is optional: leave it "" to skip the status check. A row
+	// that is only held, still processing or failed then passes as a
+	// match, so set [StatusSuccess] for an invoice you count as paid.
 	Status ProcessingStatus
 	// Refunded is the total the merchant knows was refunded on this
 	// invoice, in minor units of the payment's currency. When it is
@@ -242,19 +246,23 @@ type Mismatch struct {
 // ([Reconciliation.Clean] is true).
 type Reconciliation struct {
 	// OnlyRemote are statement rows with no matching local record —
-	// payments the bank knows about but the merchant DB does not
-	// (missed webhook, dropped write).
+	// invoices the bank knows about but the merchant DB does not
+	// (missed webhook, dropped write). Check each before you ship: only
+	// Status [StatusSuccess] means that it was paid, and a refund shows
+	// only in its CancelList.
 	OnlyRemote []StatementInvoice
 	// OnlyLocal are local invoiceIDs absent from the statement —
 	// records the merchant has but the bank did not report for the
-	// period (wrong period, never actually charged).
+	// period (for example, a wrong period). This does not prove that the
+	// buyer was not charged: check each with [Client.InvoiceStatus].
 	OnlyLocal []string
 	// Mismatches are invoices present on both sides whose amount or
 	// status disagree.
 	Mismatches []Mismatch
 }
 
-// Clean reports whether the two sides fully agree.
+// Clean reports whether the comparison found no difference. It does not
+// cover the checks that a [LocalPayment] skips.
 func (r *Reconciliation) Clean() bool {
 	return len(r.OnlyRemote) == 0 && len(r.OnlyLocal) == 0 && len(r.Mismatches) == 0
 }
@@ -273,6 +281,11 @@ func (r *Reconciliation) Clean() bool {
 // when the local record sets Refunded (see [LocalPayment]). The
 // statement's refund entries carry no status, so every entry in
 // CancelList counts as refunded.
+//
+// No status of a row shows a refund. A refunded row with [StatusSuccess]
+// therefore matches a local record without Refunded, and
+// [Reconciliation.Clean] can be true. To see refunds, set Refunded on
+// every record, to a zero amount when you know of none.
 //
 //	local := map[string]acquiring.LocalPayment{
 //	    "inv-1": {Amount: money.UAH(149.99), Status: acquiring.StatusSuccess},

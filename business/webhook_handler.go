@@ -57,8 +57,10 @@ type WebhookHandlerOptions struct {
 	// to [Client.SaveWebhook], exactly the same text. Normally it is one
 	// secret. While you replace it, list both the new and the old one: the
 	// bank and this program do not switch at the same moment, and a delivery
-	// refused for its signature is not repeated. Each secret has to be
-	// non-empty and valid UTF-8. NewWebhookHandler copies the list.
+	// refused for its signature is not repeated. For how long to
+	// keep the old one, see "Replacing the secret" of [TokenHandler]. Each
+	// secret has to be non-empty and valid UTF-8. NewWebhookHandler copies
+	// the list.
 	SigningSecrets []string
 
 	// Tokens is required. It returns every access_token your token endpoint
@@ -98,9 +100,10 @@ type WebhookHandlerOptions struct {
 	// it ends first the answer is 408. A negative value means no limit of
 	// the handler's own. A positive server ReadTimeout no longer than this
 	// limit is kept. Otherwise the handler sets a fresh deadline when
-	// reading starts. Set ReadHeaderTimeout and ReadTimeout on the server
-	// too: only the latter bounds the body behind a ResponseWriter that has
-	// neither SetReadDeadline nor Unwrap() http.ResponseWriter.
+	// reading starts; a deadline set by middleware is replaced. Set
+	// ReadHeaderTimeout and ReadTimeout on the server too: only the latter
+	// bounds the body behind a ResponseWriter that has neither
+	// SetReadDeadline nor Unwrap() http.ResponseWriter.
 	BodyTimeout time.Duration
 
 	// OnUnparsed is required. It receives an event the bank signed and this
@@ -196,6 +199,7 @@ func (o WebhookHandlerOptions) LogValue() slog.Value {
 		slog.Bool("onEventSet", o.OnEvent != nil),
 		slog.Bool("onUnparsedSet", o.OnUnparsed != nil),
 		slog.Bool("onErrorSet", o.OnError != nil),
+		slog.Duration("bodyTimeout", o.BodyTimeout),
 		slog.Duration("eventTimeout", o.EventTimeout),
 		slog.Int64("maxBodyBytes", o.MaxBodyBytes),
 		slog.Bool("dedupSet", o.Dedup != nil),
@@ -270,7 +274,9 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // The handler starts no goroutines and answers after the function returned,
 // so http.Server.Shutdown waits for it: give Shutdown's context more than
-// EventTimeout. See [WebhookHandlerOptions.BodyTimeout] for the read deadline.
+// EventTimeout, and a container's grace period more than that: see the
+// program examples/business-webhook. See
+// [WebhookHandlerOptions.BodyTimeout] for the read deadline.
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
 type WebhookHandler struct {

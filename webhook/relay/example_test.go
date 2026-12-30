@@ -8,6 +8,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
@@ -100,6 +102,8 @@ func ExampleNew() {
 		log.Fatal(err)
 	}
 	srv := &http.Server{Addr: ":8443", Handler: h, ReadHeaderTimeout: 5 * time.Second}
+	stopping, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	go func() {
 		// ListenAndServe always returns an error; after Shutdown it is
 		// ErrServerClosed, which is not a failure.
@@ -108,14 +112,23 @@ func ExampleNew() {
 		}
 	}()
 
-	// When the program stops: the relay first (the bank gets 503 and
-	// delivers again later), then the server.
-	stop, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := r.Shutdown(stop); err != nil {
+	<-stopping.Done()
+	stop() // a second signal ends the process at once
+
+	// The relay first (the bank gets 503 and delivers again later), then the
+	// server, which waits for OnEvent: give it more than the default
+	// EventTimeout of 30 s. The grace period of a container has to be longer
+	// than the sum, 50 s here. The defaults are too short: Docker gives 10 s
+	// (docker stop --timeout, stop_grace_period), Kubernetes 30 s
+	// (terminationGracePeriodSeconds).
+	relayCtx, cancelRelay := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelRelay()
+	if err := r.Shutdown(relayCtx); err != nil {
 		log.Print(err)
 	}
-	if err := srv.Shutdown(stop); err != nil {
+	srvCtx, cancelSrv := context.WithTimeout(ctx, 40*time.Second)
+	defer cancelSrv()
+	if err := srv.Shutdown(srvCtx); err != nil {
 		log.Print(err)
 	}
 }

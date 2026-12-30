@@ -81,7 +81,10 @@ func TestBusiness_errorPaths(t *testing.T) {
 		assertAPIError(t, err)
 	})
 	t.Run("PreparePayment", func(t *testing.T) {
-		_, err := newErrorClient(t).PreparePayment(ctx, idKey, &PaymentRequest{Destination: "test payment", Amount: 100})
+		_, err := newErrorClient(t).PreparePayment(ctx, idKey, &PaymentRequest{
+			SenderIBAN: "UA-from", Receiver: PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
+			Destination: "test payment", Amount: 100,
+		})
 		assertAPIError(t, err)
 	})
 	t.Run("PaymentState", func(t *testing.T) {

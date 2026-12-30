@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
+	"unicode"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -40,7 +42,18 @@ func (r GrantRevokeResponse) Format(f fmt.State, verb rune) { redact.Format(f, v
 // "grant is not active" and report work that was done as a failure.
 // After a timeout or a 5xx the grant may already be revoked.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-avtorizaciya-ta-nalashtuvannya-kompaniyi/paths/~1personal~1corp~1grants~1revoke/post
+//
+// An empty or blank requestID, and one with spaces at its ends or a control
+// character, returns [ErrEmptyID] before the request.
 func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevokeResponse, error) {
+	if strings.TrimSpace(requestID) == "" {
+		return nil, fmt.Errorf("%w: requestID", ErrEmptyID)
+	}
+	// The id is the one that X-Request-Id carries elsewhere, where the bank
+	// trims the spaces around it and a control character is not valid.
+	if strings.TrimSpace(requestID) != requestID || strings.ContainsFunc(requestID, unicode.IsControl) {
+		return nil, fmt.Errorf("%w: requestID has spaces at its ends or control characters", ErrEmptyID)
+	}
 	body, err := json.Marshal(map[string]string{"requestId": requestID})
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)

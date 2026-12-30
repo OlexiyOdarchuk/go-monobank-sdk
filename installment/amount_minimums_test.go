@@ -31,7 +31,7 @@ func minimumsOrder() *installment.CreateOrderRequest {
 		Invoice: installment.CreateOrderInvoice{
 			Number: "INV-1", Date: "2026-05-13", Source: installment.SourceInternet,
 		},
-		AvailablePrograms: []installment.Program{{AvailablePartsCount: []int{3, 6}}},
+		AvailablePrograms: []installment.Program{{Type: "payment_installments", AvailablePartsCount: []int{3, 6}}},
 		Products:          minimumsProducts(),
 	}
 }

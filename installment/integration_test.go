@@ -11,15 +11,20 @@
 // no-op until someone supplies them. CI runs it weekly — see
 // .github/workflows/integration.yaml.
 //
-// They default to [installment.BaseURLSandbox]. Point CHAST_BASE_URL
-// at production only if you mean it: these calls create and cancel
-// real carts.
+// They default to [installment.BaseURLSandbox]. Creating or cancelling
+// a cart requires MONO_ALLOW_QR_CART even in the sandbox. Use a dedicated
+// test code that no customer can scan.
 package installment_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -53,6 +58,10 @@ func envOrSkip(t *testing.T, key string) string {
 }
 
 func liveClient(t *testing.T) *installment.Client {
+	return liveClientWithOptions(t)
+}
+
+func liveClientWithOptions(t *testing.T, opts ...installment.Option) *installment.Client {
 	t.Helper()
 	base := os.Getenv("CHAST_BASE_URL")
 	if base == "" {
@@ -61,7 +70,7 @@ func liveClient(t *testing.T) *installment.Client {
 	cli, err := installment.New(
 		envOrSkip(t, "CHAST_STORE_ID"),
 		envOrSkip(t, "CHAST_SECRET"),
-		installment.WithBaseURL(base),
+		append(opts, installment.WithBaseURL(base))...,
 	)
 	require.NoError(t, err, "building the client must not fail")
 	return cli
@@ -83,13 +92,23 @@ func TestIntegration_ValidateClient(t *testing.T) {
 	require.NoError(t, err, "live client validation must succeed")
 }
 
+// Cancellation acts on the QR code, even if the cart belongs to a
+// different order. Credentials and a QR code alone are not consent.
+func liveCartQRID(t *testing.T) string {
+	t.Helper()
+	if os.Getenv("MONO_ALLOW_QR_CART") != "yes-create-and-cancel-qr-carts" {
+		t.Skip("QR cart changes require explicit opt-in (see CONTRIBUTING.md)")
+	}
+	return envOrSkip(t, "MONO_QR_ID")
+}
+
 // The QR cart round trip: create must answer 201 with the cart id
 // (documented as QrCartIdentifierResponse), then the cart is
 // cancelled so the code is free again.
 //
 // MONO_QR_ID must be a QR code that belongs to CHAST_STORE_ID.
 func TestIntegration_QRCart(t *testing.T) {
-	qrID := envOrSkip(t, "MONO_QR_ID")
+	qrID := liveCartQRID(t)
 	callback := os.Getenv("MONO_CALLBACK")
 	if callback == "" {
 		callback = "https://example.com/chast/callback"
@@ -118,8 +137,66 @@ func TestIntegration_QRCart(t *testing.T) {
 // Cancelling a QR code that carries no cart tells us how the bank
 // answers the empty case — the docs do not say.
 func TestIntegration_CancelQRCart_noCart(t *testing.T) {
-	qrID := envOrSkip(t, "MONO_QR_ID")
+	qrID := liveCartQRID(t)
 
 	err := liveClient(t).CancelQRCart(liveContext(t), qrID)
 	t.Logf("cancelling an empty QR cart returned: %v", err)
+}
+
+// TestIntegration_DailyReport checks the shape returned for a quiet day.
+func TestIntegration_DailyReport(t *testing.T) {
+	date := os.Getenv("INSTALLMENT_REPORT_DATE")
+	if date == "" {
+		date = "2020-01-01"
+	}
+	// Inspect the same response the SDK reads so an absent orders field
+	// can be distinguished from null or an incomplete row.
+	var body bytes.Buffer
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err == nil && resp.StatusCode == http.StatusOK {
+			resp.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.TeeReader(resp.Body, &body), resp.Body}
+		}
+		return resp, err
+	})
+	client := liveClientWithOptions(t, installment.WithHTTPClient(&http.Client{Transport: transport}))
+	rows, err := client.DailyReport(liveContext(t), date)
+	if err != nil && !errors.Is(err, installment.ErrIncompleteResponse) {
+		// The status alone: the bank's text and body stay out of the log.
+		var apiErr *installment.APIError
+		if errors.As(err, &apiErr) {
+			t.Fatalf("DailyReport failed (%T), HTTP status %d", err, apiErr.StatusCode)
+		}
+		t.Fatalf("DailyReport failed (%T)", err)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body.Bytes(), &fields) != nil {
+		t.Fatal("expected a JSON object")
+	}
+	for key, raw := range fields {
+		kind := "number"
+		switch raw[0] {
+		case '[':
+			kind = "array"
+		case '{':
+			kind = "object"
+		case '"':
+			kind = "string"
+		case 'n':
+			kind = "null"
+		case 't', 'f':
+			kind = "boolean"
+		}
+		t.Logf("%q: %s", key, kind)
+	}
+	if _, ok := fields["orders"]; !ok {
+		t.Fatal("response has no orders field")
+	}
+	if err != nil {
+		t.Fatal("incomplete report")
+	}
+	t.Logf("rows: %d", len(rows))
 }
