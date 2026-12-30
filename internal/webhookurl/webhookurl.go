@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -23,6 +24,12 @@ import (
 // a host that can exist. A refusal wraps insecure for http on another host
 // and invalid for everything else.
 //
+// An address that may be read as another address is refused too, never
+// rewritten: raw is sent as it was written. Of the host these are an
+// invisible character, a full-width one, a dot that is not ASCII, a percent
+// sign and a number that is not a whole IPv4 address; of the path, a segment
+// "." or "..", escaped or not.
+//
 // The error never contains raw or a part of it, because the path of a
 // webhook address is often a secret. That is also why the error of
 // url.Parse is dropped instead of wrapped: it quotes its input.
@@ -34,6 +41,12 @@ func Check(raw string, invalid, insecure error) error {
 	if strings.ContainsFunc(raw, unicode.IsSpace) {
 		return fmt.Errorf("%w: it contains whitespace", invalid)
 	}
+	host, path := split(raw)
+	// Before url.Parse, which decodes some escapes in the host and refuses
+	// the others without saying why.
+	if rule := misreadHost(host); rule != "" {
+		return fmt.Errorf("%w: %s", invalid, rule)
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("%w: it cannot be parsed", invalid)
@@ -42,7 +55,7 @@ func Check(raw string, invalid, insecure error) error {
 	if !secure && u.Scheme != "http" {
 		return fmt.Errorf("%w: the scheme must be https", invalid)
 	}
-	host := u.Hostname()
+	host = u.Hostname()
 	if host == "" {
 		return fmt.Errorf("%w: it has no host", invalid)
 	}
@@ -62,11 +75,55 @@ func Check(raw string, invalid, insecure error) error {
 	if strings.Contains(raw, "#") {
 		return fmt.Errorf("%w: a fragment is not allowed", invalid)
 	}
+	if hasDotSegment(path) {
+		return fmt.Errorf("%w: the path has a segment \".\" or \"..\"", invalid)
+	}
 	if !secure && !isLoopback(host) {
 		return insecure
 	}
 
 	return nil
+}
+
+// split returns the host of raw with its port, and the path, both as they
+// are written. Without "//" there is no host, which Check refuses.
+func split(raw string) (host, path string) {
+	_, rest, _ := strings.Cut(raw, "//")
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	host, path, _ = strings.Cut(rest, "/")
+	// Userinfo has a rule of its own.
+	host = host[strings.LastIndexByte(host, '@')+1:]
+
+	return host, path
+}
+
+// misreadHost returns the rule by which host may be read as another one, or
+// "". Before a lookup, clients map a name (UTS #46): they drop invisible
+// characters, turn full-width ones into ASCII and take three more characters
+// for a dot. Some decode escapes too.
+func misreadHost(host string) string {
+	for _, r := range host {
+		switch {
+		case r == '%':
+			return "the host has a %"
+		case unicode.Is(unicode.Cf, r):
+			return "the host has an invisible character"
+		case r >= '\uff01' && r <= '\uff5e', r == '\u3002', r == '\uff61':
+			return "the host has a full-width character or a dot that is not ASCII"
+		}
+	}
+
+	return ""
+}
+
+// hasDotSegment reports whether path has a segment "." or "..". Clients
+// remove these before the request, and "%2e" is a dot to them (WHATWG URL).
+func hasDotSegment(path string) bool {
+	path = strings.NewReplacer("%2e", ".", "%2E", ".").Replace(path)
+
+	return slices.ContainsFunc(strings.Split(path, "/"), func(s string) bool { return s == "." || s == ".." })
 }
 
 // Limits of a DNS name (RFC 1035, section 2.3.4) without the root dot.
@@ -76,8 +133,8 @@ const (
 )
 
 // validHost reports whether host can be an IPv4 address or a DNS name. A
-// name whose last label is all digits is read as an IPv4 address (WHATWG
-// URL), so it must be a whole one. The underscore is not of a host name but
+// name whose last label is a number, "0x" and hexadecimal digits included, is
+// read as an IPv4 address (WHATWG URL), so it must be a whole one. The underscore is not of a host name but
 // occurs in the names of containers; characters outside ASCII are left to
 // the bank.
 func validHost(host string) bool {
@@ -91,12 +148,21 @@ func validHost(host string) bool {
 			return false
 		}
 	}
-	if strings.Trim(labels[len(labels)-1], "0123456789") != "" {
+	if !isNumber(labels[len(labels)-1]) {
 		return true
 	}
 	addr, err := netip.ParseAddr(host)
 
 	return err == nil && addr.Is4()
+}
+
+func isNumber(label string) bool {
+	digits := "0123456789"
+	if hex, ok := strings.CutPrefix(strings.ToLower(label), "0x"); ok {
+		label, digits = hex, digits+"abcdef"
+	}
+
+	return strings.Trim(label, digits) == ""
 }
 
 func notInHost(r rune) bool {

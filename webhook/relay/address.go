@@ -116,15 +116,12 @@ func checkTargetURL(raw, ingress string, allowPrivate bool) error {
 	if _, err := targetHost(u, allowPrivate); err != nil {
 		return err
 	}
-	// What every address of the SDK must meet, whitespace for example.
-	if err := webhookurl.Check(raw, errBadURL, errBadURL); err != nil {
-		return err
-	}
 	if ingress != "" && reachesIngress(u, ingress) {
 		return fmt.Errorf("%w: it is the relay's own ingress", errAddressForbidden)
 	}
-
-	return nil
+	// What every address of the SDK must meet: no whitespace, no path segment
+	// "..". Last, so that the ingress has one answer however it is spelled.
+	return webhookurl.Check(raw, errBadURL, errBadURL)
 }
 
 func checkPort(u *url.URL) error {
