@@ -32,6 +32,22 @@ var verbs = []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x"}
 // slice and a map, and as a zero value.
 func Run(t *testing.T, cases []Case) {
 	t.Helper()
+	run(t, cases, checkJSON)
+}
+
+// RunClients applies the same formatting checks to clients, which
+// have no exported fields and hence no wire representation.
+func RunClients(t *testing.T, cases []Case) {
+	t.Helper()
+	run(t, cases, func(t *testing.T, v any) {
+		if b, err := json.Marshal(v); err != nil || string(b) != "{}" {
+			t.Errorf("%T: expected empty JSON object", v)
+		}
+	})
+}
+
+func run(t *testing.T, cases []Case, checkJSON func(*testing.T, any)) {
+	t.Helper()
 	for i, c := range cases {
 		t.Run(fmt.Sprintf("%d %T", i, c.V), func(t *testing.T) {
 			for _, v := range []any{c.V, pointerTo(c.V)} {
@@ -101,11 +117,17 @@ func checkNested(t *testing.T, v any, want string) {
 }
 
 // checkZero checks that a zero value shows no mask and no flag, so that a
-// missing field differs from a hidden one.
+// missing field differs from a hidden one, and that its methods do not
+// panic.
 func checkZero(t *testing.T, v any) {
 	t.Helper()
-	out := fmt.Sprintf("%+v", reflect.Zero(reflect.TypeOf(v)).Interface())
-	for _, s := range []string{"***", "true"} {
+	zero := reflect.Zero(reflect.TypeOf(v)).Interface()
+	// Called directly: fmt and slog recover from a panic of the method.
+	if lv, ok := zero.(slog.LogValuer); ok {
+		lv.LogValue()
+	}
+	out := fmt.Sprintf("%+v", zero)
+	for _, s := range []string{"***", "true", "PANIC"} {
 		if strings.Contains(out, s) {
 			t.Errorf("zero %T shows %q: %s", v, s, out)
 		}

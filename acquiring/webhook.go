@@ -43,8 +43,14 @@ var (
 // function strips both wrappers and returns a ready
 // *ecdsa.PublicKey.
 //
-//	keyResp, _ := cli.PubKey(ctx)
+//	keyResp, err := cli.PubKey(ctx)
+//	if err != nil {
+//		return err
+//	}
 //	pub, err := acquiring.ParsePubKey([]byte(keyResp.Key))
+//	if err != nil {
+//		return err
+//	}
 //	// ... use pub for VerifyWebhook
 //
 // See also [ServerKey.Public] for convenience.
@@ -101,10 +107,19 @@ func (k *ServerKey) Public() (*ecdsa.PublicKey, error) {
 // [Client.PubKey] and cache it; the docs say to re-request it only
 // when verification with the current key stops working.
 //
-//	pubResp, _ := cli.PubKey(ctx)
-//	pub, _ := pubResp.Public()
+//	pubResp, err := cli.PubKey(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	pub, err := pubResp.Public()
+//	if err != nil {
+//		return err
+//	}
+//
+//	// In the handler that receives the webhook:
 //	if err := acquiring.VerifyWebhook(pub, body, r.Header.Get("X-Sign")); err != nil {
-//	    http.Error(w, "bad sig", http.StatusUnauthorized); return
+//		http.Error(w, "bad sig", http.StatusUnauthorized)
+//		return
 //	}
 //
 // IMPORTANT: a valid signature only proves the body came from Mono
