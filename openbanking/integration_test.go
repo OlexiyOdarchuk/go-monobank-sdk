@@ -215,7 +215,7 @@ func TestIntegration_RequestTestCertificate(t *testing.T) {
 	}
 	csr := envOrSkip(t, "OB_CSR_PEM")
 
-	cli := openbanking.New(monobank.WithBaseURL(openbanking.BaseURLSandbox))
+	cli := openbanking.NewSandbox()
 	t.Cleanup(func() { _ = cli.Close() })
 
 	out, err := cli.RequestTestCertificate(liveContext(t), &openbanking.CertificateRequest{

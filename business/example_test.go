@@ -42,7 +42,7 @@ func ExampleClient_PreparePayment() {
 			},
 			Destination:       "оплата за послуги згідно рах. №42",
 			Amount:            100_000, // 1000.00 UAH in kopecks
-			Currency:          "UAH",
+			Currency:          "980",
 			ExternalReference: "invoice-2026-001",
 		})
 	if err != nil {

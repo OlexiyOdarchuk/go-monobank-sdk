@@ -345,10 +345,8 @@ func TestTransactionsRange_rowWithNullTimeIsAnError(t *testing.T) {
 	assert.Empty(t, got)
 	assert.Equal(t, int32(1), hits.Load())
 
-	// A call for a single window does not page, so it still returns the row,
-	// with the zero time.
+	// The call for a single window refuses the page as well.
 	txs, err := c.Transactions(context.Background(), "acc", from, from.Add(time.Hour))
-	require.NoError(t, err)
-	require.Len(t, txs, bank.StatementMaxRows)
-	assert.True(t, txs[250].Time.IsZero())
+	require.ErrorContains(t, err, "row 251 of 500")
+	assert.Nil(t, txs)
 }

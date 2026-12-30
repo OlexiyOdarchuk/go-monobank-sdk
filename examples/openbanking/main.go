@@ -138,10 +138,10 @@ func authorise(ctx context.Context, cli *openbanking.Client, consentID string) e
 			return err
 		}
 		fmt.Println("consent status:", sanitizeLogValue(string(status.ConsentStatus)))
-		if status.ConsentStatus == openbanking.ConsentValid {
+		if status.ConsentStatus.IsValid() {
 			return nil
 		}
-		if status.ConsentStatus != openbanking.ConsentReceived {
+		if status.ConsentStatus.IsFinal() {
 			return fmt.Errorf("consent did not become valid: %s",
 				sanitizeLogValue(string(status.ConsentStatus)))
 		}

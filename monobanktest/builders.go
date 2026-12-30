@@ -11,7 +11,8 @@ import (
 
 // WithClientInfo binds the response of GET /personal/client-info to
 // the given ClientInfo. It stubs BOTH the Personal API and the
-// Corporate API (they share the same path).
+// Corporate API (they share the same path). Give info an ID: without
+// a clientId personal.Client.ClientInfo returns an error.
 func (s *Server) WithClientInfo(info *bank.ClientInfo) *Server {
 	s.Handle(http.MethodGet, "/personal/client-info", JSON(info))
 	return s
@@ -78,9 +79,12 @@ func accountsWithoutBalances(accounts bank.Accounts) []accountWithoutBalances {
 }
 
 // WithRates binds the response of GET /bank/currency to the given
-// list of rates. Use with bank.Client.Rates or as a source for
+// list of rates; nil is an empty list, because the bank sends no null. Use with bank.Client.Rates or as a source for
 // [bank.Rates.Convert] in tests.
 func (s *Server) WithRates(rates bank.Rates) *Server {
+	if rates == nil {
+		rates = bank.Rates{}
+	}
 	s.Handle(http.MethodGet, "/bank/currency", JSON(rates))
 	return s
 }
@@ -101,7 +105,7 @@ func (s *Server) WithServerKey(payload any) *Server {
 }
 
 // WithStatement binds every GET /personal/statement/{account}/*
-// call to the same list of transactions. Other accounts return 404 —
+// call to the same list of transactions; nil is an empty list. Other accounts return 404 —
 // the test explicitly does not expect those calls.
 //
 // Works identically for the Personal and Corporate Open API (the
@@ -114,6 +118,9 @@ func (s *Server) WithServerKey(payload any) *Server {
 // Amount equals OperationAmount and is not zero, and with a zero Code
 // otherwise; OperationAmount always gets Currency.
 func (s *Server) WithStatement(account string, txs bank.Transactions) *Server {
+	if txs == nil {
+		txs = bank.Transactions{}
+	}
 	s.HandlePrefix(http.MethodGet, "/personal/statement/"+account+"/", JSON(txs))
 	return s
 }
