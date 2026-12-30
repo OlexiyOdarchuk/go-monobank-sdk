@@ -36,3 +36,21 @@ func TestRegistrationCancel_transportFollowsRetryRules(t *testing.T) {
 		}
 	}
 }
+
+// The same for the calls that create something.
+func TestCreates_transportFollowsRetryRules(t *testing.T) {
+	for name, call := range createCalls() {
+		for faultName, fault := range h2test.Faults {
+			t.Run(name+"/"+faultName, func(t *testing.T) {
+				t.Parallel()
+				srv := h2test.New(t, fault)
+				c, err := New(stubMaker{}, monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client(t)),
+					monobank.WithRetry(3, time.Millisecond, time.Millisecond), monobank.WithUnsafeRetries(true))
+				require.NoError(t, err)
+
+				require.Error(t, call(c))
+				assert.Len(t, srv.Requests(), 1)
+			})
+		}
+	}
+}

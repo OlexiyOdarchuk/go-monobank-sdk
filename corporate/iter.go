@@ -21,7 +21,7 @@ import (
 //	    process(tx)
 //	}
 //
-// An empty or blank accountID yields one [ErrEmptyID], before the range is
+// An invalid accountID or requestID yields one [ErrEmptyID], before the range is
 // looked at, and stops.
 //
 // A zero to means "until now", read from the clock when each range
@@ -34,6 +34,11 @@ func (c *Client) TransactionsRangeIter(ctx context.Context, requestID, accountID
 	return func(yield func(bank.Transaction, error) bool) {
 		if pathid.Invalid(accountID) {
 			_ = yield(bank.Transaction{}, errEmptyAccountID)
+
+			return
+		}
+		if err := checkRequestID(requestID); err != nil {
+			_ = yield(bank.Transaction{}, err)
 
 			return
 		}

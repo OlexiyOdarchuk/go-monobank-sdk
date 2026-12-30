@@ -304,10 +304,10 @@ func (c *CorpAuthMaker) Format(f fmt.State, verb rune) { redact.Format(f, verb, 
 // New returns a [Corp] authorizer bound to the given requestID. An
 // empty requestID is used for endpoints signed without one (for
 // example /personal/corp/settings, /personal/auth/registration):
-// their X-Sign covers X-Time + path. Such requests still carry
-// X-Key-Id, which the spec says the registration endpoints do not need
-// (there the bank checks the signature with the public key from the
-// body).
+// their X-Sign covers X-Time + path. Such requests carry
+// X-Key-Id too; the corporate client removes it from the registration
+// calls, which per the spec do not need it (there the bank checks the
+// signature with the public key from the body).
 func (c *CorpAuthMaker) New(requestID string) Authorizer {
 	return Corp{maker: c, requestID: requestID}
 }
@@ -341,6 +341,27 @@ type Corp struct {
 	requestID   string
 	permissions string
 }
+
+// LogValue implements [slog.LogValuer]. The request id is hidden, as in
+// the types of package corporate; the key id and the permissions are not
+// secret.
+func (a Corp) LogValue() slog.Value {
+	var attrs []slog.Attr
+	if a.maker != nil {
+		attrs = append(attrs, slog.String("KeyID", a.maker.KeyID))
+	}
+	if a.requestID != "" {
+		attrs = append(attrs, slog.String("requestId", redact.Secret(a.requestID)))
+	}
+	if a.permissions != "" {
+		attrs = append(attrs, slog.String("permissions", a.permissions))
+	}
+
+	return slog.GroupValue(attrs...)
+}
+
+// Format prints the same masked view as [Corp.LogValue] for every verb.
+func (a Corp) Format(f fmt.State, verb rune) { redact.Format(f, verb, a.LogValue()) }
 
 // SetAuth signs the outgoing request and sets the X-Key-Id, X-Time,
 // X-Sign headers plus either X-Request-Id or X-Permissions depending
