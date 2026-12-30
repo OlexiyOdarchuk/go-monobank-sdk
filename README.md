@@ -892,8 +892,9 @@ if err != nil { return err }
   що запит надсилається один раз. Виклики, що рухають гроші
   або створюють те, що можна оплатити (рахунки, повернення, платежі, підписки),
   і згоди Open Banking надсилаються один раз і з нею. Винятки —
-  `business.SearchSalaryRegistryRecipients` і `personal.PaymentStatus`: вони лише читають
-  і повторюються без `WithUnsafeRetries`.
+  `business.SearchSalaryRegistryRecipients`, `personal.PaymentStatus` і
+  `openbanking.TestCertificateStatus`: вони лише читають і повторюються без
+  `WithUnsafeRetries`.
 - `APIError` — типізована помилка з методом, URL, отриманим/очікуваним
   статусом, розпарсеними `ErrorDescription` і `ErrorCode` (його шлють
   corp-api як `errorCode`, acquiring і relay як `errCode`) та сирим body. Реалізує
@@ -1094,7 +1095,8 @@ cli := personal.New(token,
 для всіх його викликів виписки, незалежно від рахунку. `KeyedLimiter` створює
 окрему корзину на кожен ключ. Без явного ключа персональний клієнт задає
 типовий ключ маршруту: одна корзина на всі виписки клієнта, окрема на кожен
-маршрут платежів, а `ClientInfo` та решта викликів ділять порожній ключ. Явний
+маршрут платежів, а `ClientInfo` та решта викликів ділять порожній ключ. Для рахунків,
+балансів і виписки `openbanking` типовий ключ — ID згоди. Явний
 `monobank.WithLimiterKey` має пріоритет над ключем маршруту. Тому, якщо один
 `KeyedLimiter` обслуговує кілька токенів, задавайте явний ключ на кожен токен.
 За `idleTTL > 0` корзини, до яких не зверталися довше, видаляє фоновий
@@ -1154,7 +1156,7 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyUpdate, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrUnreadablePageLink}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInsecureBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 
@@ -1547,6 +1549,20 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
   3300-3499 оренда авто, 3500-3999 готелі).
 - `mcc.Code(5912).Category()` → `mcc.CategoryHealth` (аптека-override).
 
+### `openbanking` — статуси, суми й тестовий сертифікат
+
+- Після старту авторизації опитуйте `ConsentStatus`, доки `ConsentStatus.IsValid` (згодою
+  можна користуватися) або `ConsentStatus.IsFinal` (вона вже не стане дійсною) не дасть `true`.
+- `CreatePayment` і старти авторизації повертають `SCAApproach`, спосіб підтвердження, який
+  обрав банк, а `CreateConsent` і старти авторизації — `Location`, адресу створеного. Обидва
+  поля SDK читає із заголовків відповіді там, де їх описує специфікація; без заголовка вони
+  порожні.
+- `Amount.Money` перетворює текстову суму на `money.Money` точно або повертає `false`, якщо
+  вона туди не вміщується (наприклад, має третій знак після крапки).
+- `NewSandbox` — клієнт без сертифіката для `RequestTestCertificate` і
+  `TestCertificateStatus`. CSR можна передати як PEM або як його base64; приймається лише запит
+  на сертифікат, на все інше повертається `ErrInvalidRequest`.
+
 ### Пагінатори
 
 Усі ендпоінти, де є природний курсор, мають `iter.Seq2`-обгортки:
@@ -1571,6 +1587,9 @@ amt = installment.MoneyFromMajor(2499.99) // round half away from zero
   дочитує однією сторінкою на 500,
   а про секунду з 500 операціями й більше повідомляє помилкою
   `business.ErrStatementOverflow`.
+- `openbanking.Client.TransactionsAll` — виписка за курсором `pageId`: на кожній сторінці
+  спершу проведені записи, потім ті, що в обробці. Курсор, що повторився, — помилка
+  `openbanking.ErrRepeatedPage`, посилання без курсора — `openbanking.ErrUnreadablePageLink`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
   списки підписок та їх платежів.
 

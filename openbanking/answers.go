@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/answerheader"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -24,11 +25,11 @@ import (
 var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable pageId, the statement goes on")
 
 // AcceptedError is returned by [Client.CreateConsent],
-// [Client.StartConsentAuthorisation], [Client.CreatePayment] and
-// [Client.StartPaymentAuthorisation] when the bank answered 201 and the
-// answer cannot be used: a field the spec requires is missing, or the body
-// is not the JSON of the spec or broke off. What the call creates may exist,
-// so do not repeat the call.
+// [Client.StartConsentAuthorisation], [Client.CreatePayment],
+// [Client.StartPaymentAuthorisation] and [Client.RequestTestCertificate] when
+// the bank answered 201 and the answer cannot be used: a field the spec
+// requires is missing, or the body is not the JSON of the spec or broke off.
+// What the call creates may exist, so do not repeat the call.
 //
 // The method also returns its result, with the fields that could be read:
 // the id is often there. The text of the error does not repeat the body.
@@ -83,6 +84,7 @@ func noField(name string) error { return nofield.Error("openbanking: the respons
 type answer struct {
 	body     bytes.Buffer
 	received bool
+	header   http.Header
 }
 
 func (a *answer) ReadFrom(r io.Reader) (int64, error) {
@@ -119,6 +121,19 @@ func read[T any](c *Client, req *http.Request, required ...string) (*T, error) {
 	return &out, nil
 }
 
+// withHeaders is a result that has headers of the answer beside its body.
+type withHeaders interface{ setHeaders(h http.Header) }
+
+func (r *CreateConsentResponse) setHeaders(h http.Header) { r.Location = h.Get(HeaderLocation) }
+
+func (r *CreatePaymentResponse) setHeaders(h http.Header) {
+	r.SCAApproach = SCAApproach(h.Get(HeaderASPSPSCAApproach))
+}
+
+func (r *StartAuthorisationResponse) setHeaders(h http.Header) {
+	r.SCAApproach, r.Location = SCAApproach(h.Get(HeaderASPSPSCAApproach)), h.Get(HeaderLocation)
+}
+
 // create sends a request that creates or starts something. When the bank
 // accepted it and the answer is not usable, the error is an
 // [AcceptedError] and the result has what could be read.
@@ -127,9 +142,13 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 		a   answer
 		out T
 	)
+	*req = *req.WithContext(answerheader.Capture(req.Context(), &a.header))
 	sendErr := c.do(req, &a, http.StatusCreated)
 	if !a.received {
 		return nil, sendErr
+	}
+	if r, ok := any(&out).(withHeaders); ok {
+		r.setHeaders(a.header)
 	}
 	if err := a.decode(sendErr, &out, required); err != nil {
 		return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: err}

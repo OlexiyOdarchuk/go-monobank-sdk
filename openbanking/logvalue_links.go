@@ -73,6 +73,7 @@ func (r CreateConsentResponse) LogValue() slog.Value {
 		slog.String("consentId", r.ConsentID),
 		slog.String("consentStatus", string(r.ConsentStatus)),
 		slog.Bool("startAuthorisationSet", r.Links.StartAuthorisation != nil),
+		slog.Bool("locationSet", r.Location != ""),
 	)
 }
 
@@ -88,6 +89,7 @@ func (r CreatePaymentResponse) LogValue() slog.Value {
 		slog.String("transactionStatus", string(r.TransactionStatus)),
 		slog.String("paymentId", r.PaymentID),
 		slog.Bool("startAuthorisationSet", r.Links.StartAuthorisation != nil),
+		slog.String("scaApproach", string(r.SCAApproach)),
 	)
 }
 

@@ -18,7 +18,9 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/acquiringopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/answerheader"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
@@ -537,6 +539,9 @@ type progress struct {
 	// errorMessage reads the message of an error body, if the API has its own
 	// way to spell it.
 	errorMessage errmessage.Reader
+	// header gets the headers of an answer with an expected status, if the
+	// call asked for them.
+	header *http.Header
 }
 
 func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
@@ -554,6 +559,14 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	}
 	if c.baseURL == nil {
 		return ErrInvalidURL
+	}
+	if check := basecheck.From(req.Context()); check != nil {
+		if err := check(c.baseURL); err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return err
+		}
 	}
 	if err := checkRequestHeaders(req); err != nil {
 		if req.Body != nil {
@@ -616,13 +629,16 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 		}
 	}
 
-	// The route default is for Wait and the reader for this call's error. A
-	// hook can reuse the request context for a different endpoint, so neither
-	// stays in it. Explicit caller keys still follow it.
+	// What a sub-package put into the context is for this call alone. A hook
+	// can reuse the request context for a different endpoint, so none of it
+	// stays there. Explicit caller keys still follow it.
 	routeKey := limitkey.From(req.Context())
 	p.errorMessage = errmessage.From(req.Context())
-	if routeKey != "" || p.errorMessage != nil {
-		own := req.WithContext(errmessage.With(limitkey.With(req.Context(), ""), nil))
+	p.header = answerheader.From(req.Context())
+	if routeKey != "" || p.errorMessage != nil || p.header != nil || basecheck.From(req.Context()) != nil {
+		ctx := errmessage.With(limitkey.With(req.Context(), ""), nil)
+		ctx = basecheck.With(answerheader.Capture(ctx, nil), nil)
+		own := req.WithContext(ctx)
 		if readpost.Is(req) {
 			readpost.Mark(own) // the mark is for one *http.Request
 		}
@@ -856,6 +872,10 @@ func (c *Client) attempt(p *progress, req *http.Request, route *url.URL, v any, 
 			}
 		}
 		return apiErr
+	}
+
+	if p.header != nil {
+		*p.header = resp.Header.Clone()
 	}
 
 	return c.readBody(req, resp, v)

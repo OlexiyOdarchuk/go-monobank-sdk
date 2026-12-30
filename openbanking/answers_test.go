@@ -107,7 +107,7 @@ var readAnswers = []struct {
 		return err
 	}},
 	{"TestCertificateStatus", []field{{"status", `"pending"`}}, func(ctx context.Context, c *Client) error {
-		_, err := c.TestCertificateStatus(ctx, "csr")
+		_, err := c.TestCertificateStatus(ctx, testCSR())
 
 		return err
 	}},

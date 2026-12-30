@@ -9,6 +9,17 @@
 
 ### Added
 
+- **`openbanking`: виписка всіма сторінками й зручніші відповіді (#590).** Інтерфейс `API` не
+  змінився.
+  - `Client.TransactionsAll` — ітератор за всіма сторінками виписки; курсор, що повторився, —
+    помилка `ErrRepeatedPage`.
+  - Поля `SCAApproach` у `CreatePaymentResponse` і `StartAuthorisationResponse` та `Location` у
+    `CreateConsentResponse` і `StartAuthorisationResponse` — із заголовків відповіді; у JSON їх
+    нема.
+  - `NewSandbox` — клієнт для заявок на тестовий сертифікат.
+  - `ConsentStatus.IsValid` і `IsFinal`; `Amount.Money` — точна сума в `money.Money` або
+    `false`.
+
 - `openbanking.AcceptedError` і `openbanking.ErrUnreadablePageLink` (#589), див. «Changed».
 
 - `bank.Rates.Pair` знаходить рядок курсу пари; `bank.Jar.HasBalance` показує, чи був у відповіді
@@ -508,6 +519,18 @@
   Колонка статусу у виводі скрипта розширюється під найдовшу назву джерела.
 
 ### Changed
+
+- **Увага:** `openbanking.RequestTestCertificate` на продакшн-адресі (типова для `New`)
+  повертає `ErrInvalidRequest`, нічого не надсилаючи (#590). Створюйте клієнт через
+  `NewSandbox`.
+- **Увага:** з `monobank.KeyedLimiter` типовий ключ `openbanking.Accounts`, `Balances` і
+  `Transactions` — ID згоди, а не порожній (#590). Ключ із `WithLimiterKey` має пріоритет.
+- `openbanking`, тестові сертифікати (#590): 201 без тіла — успіх; якщо тіло 201 не
+  читається — `*AcceptedError`; `TestCertificateStatus` повторюється після 429 і 5xx, як
+  читання; CSR у вигляді PEM SDK сам кодує в base64.
+- **Увага:** `openbanking.RequestTestCertificate` і `TestCertificateStatus` приймають лише запит
+  на сертифікат: один блок PEM або його base64, інакше `ErrInvalidRequest`, нічого не
+  надсилаючи (#590). Текст навколо блока відкидається.
 
 - **Увага: `openbanking` повідомляє про неповні відповіді (#589).** Раніше відсутнє поле
   читалося як порожнє значення.

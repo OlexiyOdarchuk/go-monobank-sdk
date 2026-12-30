@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 )
 
 // accountsPath is the account-information collection.
@@ -53,7 +55,7 @@ func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountLis
 	if opts.WithBalance {
 		uri += "?withBalance=true"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
+	req, err := http.NewRequestWithContext(limitkey.With(ctx, opts.ConsentID), http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -86,7 +88,7 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 	}
 	opts.PSUIPAddress = psuIP
 	uri := accountsPath + "/" + url.PathEscape(accountID) + "/balances"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
+	req, err := http.NewRequestWithContext(limitkey.With(ctx, opts.ConsentID), http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -109,8 +111,8 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 // Paging is cursor-based: when Transactions.Links.Next is set, pull its
 // pageId query parameter (see [NextPageID]) into opts.PageID and repeat
 // the call. When the address of that link gives no pageId, Transactions
-// returns the page together with [ErrUnreadablePageLink]: its entries are good, and the
-// entries of the pages after it are missing.
+// returns the page together with [ErrUnreadablePageLink]: its entries are
+// good, and the entries of the pages after it are missing.
 func (c *Client) Transactions(
 	ctx context.Context, accountID string, opts TransactionsOptions,
 ) (*TransactionsResponse, error) {
@@ -145,7 +147,7 @@ func (c *Client) Transactions(
 	}
 
 	uri := accountsPath + "/" + url.PathEscape(accountID) + "/transactions?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
+	req, err := http.NewRequestWithContext(limitkey.With(ctx, opts.ConsentID), http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -164,7 +166,9 @@ func (c *Client) Transactions(
 }
 
 // NextPageID extracts the pageId cursor from a statement's next-page
-// link, so callers do not have to parse the href by hand:
+// link, so callers do not have to parse the href by hand.
+// [Client.TransactionsAll] reads all the pages and stops when the bank
+// repeats one, which this loop does not:
 //
 //	for {
 //		page, err := cli.Transactions(ctx, id, opts)
@@ -180,9 +184,10 @@ func (c *Client) Transactions(
 //	}
 //
 // It reports false when the page has no such link, which makes it the last
-// one, and also when the address of the link gives no pageId. The two differ in the error of
-// [Client.Transactions]: the second is [ErrUnreadablePageLink]. The href may be
-// absolute or relative; only its query is read.
+// one, and also when the address of the link gives no pageId. The two differ
+// in the error of [Client.Transactions]: the second is
+// [ErrUnreadablePageLink]. The href may be absolute or relative; only its
+// query is read.
 func NextPageID(page *TransactionsResponse) (string, bool) {
 	if !hasNextLink(page) {
 		return "", false

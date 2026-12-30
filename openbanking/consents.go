@@ -49,6 +49,9 @@ type CreateConsentResponse struct {
 	ConsentID     string        `json:"consentId"`
 	ConsentStatus ConsentStatus `json:"consentStatus"`
 	Links         ConsentLinks  `json:"_links,omitzero"`
+	// Location is the URI of the new consent, from the Location header. It
+	// is not part of the body, so it is not in the JSON either.
+	Location string `json:"-"`
 }
 
 // AuthorisationLinks is the _links object of a started
@@ -72,6 +75,13 @@ type StartAuthorisationResponse struct {
 	AuthorisationID string             `json:"authorisationId"`
 	SCAStatus       SCAStatus          `json:"scaStatus"`
 	Links           AuthorisationLinks `json:"_links,omitzero"`
+	// SCAApproach is the approach the bank chose, from the
+	// ASPSP-SCA-Approach header; empty when there is none. This and Location
+	// are not part of the body, so they are not in the JSON either.
+	SCAApproach SCAApproach `json:"-"`
+	// Location is the URI of the authorisation, from the Location header.
+	// The spec lists it for a payment only.
+	Location string `json:"-"`
 }
 
 // Consent is the stored state of an account-access consent.

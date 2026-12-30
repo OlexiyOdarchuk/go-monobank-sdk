@@ -247,7 +247,9 @@ evicted only when it is full again and has no waiter, so eviction does not reset
 
 The personal client supplies one default limiter key for all statement calls
 and one per payment route. Explicit caller keys take precedence. Client info
-and webhook calls still share the empty default key.
+and webhook calls still share the empty default key. The account calls of `openbanking`
+(accounts, balances, transactions) use the consent id, because `frequencyPerDay` is a field of
+the consent.
 
 Personal payments are three POST requests through the shared client. `CreatePayment`
 marks its request with `internal/noretry`, so it is sent once whatever the retry options:
@@ -354,6 +356,20 @@ three times in a row is `monobank.ErrEmptyResponse`.
   cause. `_links.next` whose address has no readable `pageId` is `ErrUnreadablePageLink`,
   returned with the page: the spec sends that link only when there is a next page. A link
   without an address is no next page. (Decision of 2026-12-30, the same in monobank-rs.)
+- `openbanking.Client.TransactionsAll` follows the `pageId` cursors, gives the rows of a page
+  before any error about its link, and ends with `ErrRepeatedPage` at a cursor it has followed,
+  as nothing else would end it. It and `NewSandbox` are not in the `API` interface, so
+  implementations of it keep compiling.
+- `ASPSP-SCA-Approach` and `Location` are fields of the results where the spec lists them, outside
+  the JSON. They reach the call through its context (`internal/answerheader`), not a hook of the
+  client, so concurrent calls do not mix. The root client takes this and the
+  other values for one call (`basecheck`, `errmessage`, `limitkey`) out of the context before any
+  hook runs, so they do not apply to a request that a hook makes with it.
+- The test-certificate desk has its own server in the spec, so `RequestTestCertificate` refuses the
+  production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
+  no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
+  (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
+  parses, or its base64. The block alone is sent, as base64.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
   body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),
