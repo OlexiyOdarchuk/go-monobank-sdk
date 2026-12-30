@@ -62,7 +62,7 @@ func TestTransportErrorMasksBaseURL(t *testing.T) {
 	const host = "inst.example"
 	base := "https://" + host + "/" + basePrefix
 
-	c, err := installment.New(testStoreID, testSecret,
+	c, err := installment.New(testStoreID, testSecret, installment.WithRetry(1, 0, 0),
 		installment.WithBaseURL(base),
 		installment.WithHTTPClient(&http.Client{Transport: refuseConn}),
 	)
@@ -126,7 +126,7 @@ func TestTransportErrorThatPanicsPrintsEveryLevel(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rt := roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, transportErr })
-			c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(base),
+			c, err := installment.New(testStoreID, testSecret, installment.WithBaseURL(base), installment.WithRetry(1, 0, 0),
 				installment.WithHTTPClient(&http.Client{Transport: rt}))
 			require.NoError(t, err)
 			require.NotPanics(t, func() { _, err = c.OrderState(context.Background(), "order-1") })

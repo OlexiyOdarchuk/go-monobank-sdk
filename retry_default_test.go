@@ -17,7 +17,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
-// The numbers in this file are written out, not taken from defaultRetry:
+// The numbers in this file are written out, not taken from retry.Default:
 // they are the documented defaults, the same as in monobank-rs (3 attempts,
 // 500 ms, 30 s).
 

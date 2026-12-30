@@ -853,8 +853,10 @@ if err != nil { return err }
   разом із першою, експонентна пауза з jitter від 500 мс, щонайбільше 30 с,
   з повагою до `Retry-After`. `WithRetry(attempts, base, max)` змінює ці
   числа, `WithRetry(1, 0, 0)` вимикає повтори (наприклад, коли їх уже робить
-  ваш `*http.Client`). `installment` має власний клієнт і не повторює нічого;
-  `jar` повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
+  ваш `*http.Client`). `installment` має власний клієнт і `installment.WithRetry`
+  з тими самими числами: повторює лише виклики, що читають, також після
+  мережевої помилки, а ті, що створюють чи змінюють, надсилає один раз; `jar`
+  повторює `ByLongID` і `ByShortID` сам, див. розділ про Jar.
 - `WithRateLimiter(RateLimiter)` — клієнтський throttle (див. розділ
   «Rate limits» нижче).
 - `WithStatementPacing(d)` — пауза між запитами діапазонних виписок
@@ -1108,7 +1110,7 @@ if errors.As(err, &apiErr) {
 ```
 
 `installment` має власний формат і власний `installment.APIError` з полями
-`Message`, `TraceID`. Підпис callback порівнюється або з
+`Message`, `TraceID`, `RetryAfter`, `Route`. Підпис callback порівнюється або з
 `installment.ErrCallbackBadLength` (для wrong-length header), або з
 `installment.ErrCallbackSignatureMismatch` (для wrong MAC) — окремі
 sentinels дозволяють security-телеметрії розрізняти "malformed request"

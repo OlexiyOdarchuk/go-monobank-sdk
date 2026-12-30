@@ -25,6 +25,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/useragent"
 )
 
@@ -286,6 +287,14 @@ type APIError struct {
 	StatusCode int
 	Message    string `json:"message"`
 	TraceID    string
+	// RetryAfter is the wait the bank asked for in Retry-After, or 0 if it
+	// asked for none. A wait longer than the maxDelay of [WithRetry] is not
+	// slept, and a call that changes something is not repeated: the caller
+	// decides whether to come back after it.
+	RetryAfter time.Duration
+	// Route is the path of the call in the API, "/api/order/state" for
+	// example, without the base URL. Error does not print it.
+	Route string
 }
 
 // Error implements error. It holds the status, Message and TraceID.
@@ -356,6 +365,50 @@ func WithHTTPClient(h *http.Client) Option {
 // API does not redirect, so a request stops at the first answer.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
+// WithRetry changes the automatic retry of the calls that only read, which is
+// on without this option: 3 attempts in total, the first one included, with a
+// base delay of 500 ms and a maximum of 30 s, as in the shared client of the
+// SDK. The spec advises repeating after a 5xx with an exponential backoff. The
+// pause before a retry is what the response asks for in Retry-After, or else a
+// random time between a half and the whole of baseDelay * 2^(retry-1), capped
+// at maxDelay.
+//
+// WithRetry(1, 0, 0) turns retries off. Do that when something of your own
+// already repeats requests, such as the client of [WithHTTPClient]: the
+// attempts of the two layers multiply.
+//
+// attempts counts the first request too. 0 restores all three defaults,
+// whatever the delays; a negative number turns retries off, as 1 does. A
+// baseDelay or maxDelay that is not positive keeps the value set by an
+// earlier WithRetry, else the default.
+//
+// Repeated are [Client.OrderState], [Client.OrderData], [Client.OrderInfo],
+// [Client.CheckPaid], [Client.ValidateClient], [Client.ValidateClientLegacy],
+// [Client.DailyReport], [Client.GuaranteeLetterPDF],
+// [Client.GuaranteeLetterData] and [Client.GuaranteeLetterDataV2], after a
+// 429, 500, 502, 503 or 504 and after a transport failure (a refused
+// connection, a timeout). Any other answer is returned as it is, and so is
+// [ErrIncompleteResponse]. The calls that create or change something are sent
+// once, whatever this option says.
+//
+// Each attempt has its own timeout (that of the client of [WithHTTPClient],
+// 30 s by default), so bound the whole call with a context deadline: without
+// one, three attempts that time out take 90 s.
+//
+// A pause that would last until the context's deadline or longer is not
+// slept: the call returns at once, with an error that wraps both
+// [context.DeadlineExceeded] and the failure of the last attempt. If the
+// context ends while the call waits to retry, the error wraps that error and
+// the failure in the same way.
+//
+// When the bank asks for a wait in Retry-After, that wait is slept if it is at
+// most maxDelay; a longer one ends the retries and the error is returned at
+// once, with the wait in [APIError.RetryAfter]. "Retry-After: 0" or a past
+// date still waits at least 50 ms.
+func WithRetry(attempts int, baseDelay, maxDelay time.Duration) Option {
+	return func(c *Client) { c.retry = c.retry.With(attempts, baseDelay, maxDelay) }
+}
+
 // WithUserAgentPrefix puts the application's own part in front of the
 // User-Agent of every request, so that monobank support can tell its
 // requests from those of other users of the SDK. By default the header is
@@ -388,6 +441,7 @@ type Client struct {
 	// is printed as a plain value without its methods.
 	secret               *string
 	allowInsecureBaseURL bool
+	retry                retry.Policy // of the calls that only read
 	// userAgent is the header of every request. userAgentErr is why the
 	// last WithUserAgentPrefix was refused, for New to return.
 	userAgent    string
@@ -395,7 +449,8 @@ type Client struct {
 }
 
 // New returns a client with a 30s default timeout, pointed at
-// production. For tests use [WithBaseURL] with [BaseURLSandbox] or
+// production. The calls that only read are repeated after a temporary
+// failure (see [WithRetry]). For tests use [WithBaseURL] with [BaseURLSandbox] or
 // [BaseURLStage].
 //
 // New returns an error when storeID is empty, only whitespace
@@ -431,6 +486,7 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 		baseURL:   BaseURLProduction,
 		storeID:   storeID,
 		secret:    &secret,
+		retry:     retry.Default,
 		userAgent: useragent.Default(),
 	}
 	for _, o := range opts {
@@ -701,6 +757,87 @@ func (c *Client) scrubURL(err error, path string) error {
 	return redact.Error(err, strings.NewReplacer(pairs...).Replace)
 }
 
+// post sends in as a signed JSON POST and gives an answer whose status is one
+// of wantStatus to read; another one is an [*APIError].
+//
+// A temporary failure is repeated as [WithRetry] says, unless ctx is marked
+// with [noretry.With]: every method that creates or changes something marks
+// it, and TestEveryWriteIsSentOnceOrRepeatable of the root package has the
+// list. The errors of read are not repeated.
+func (c *Client) post(ctx context.Context, path, accept string, in any, wantStatus []int, read func(*http.Response) error) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return fmt.Errorf("installment: marshal: %w", err)
+	}
+	policy := c.retry
+	if noretry.Is(ctx) {
+		policy = retry.Policy{} // one attempt
+	}
+	err = policy.Run(ctx, func() error { return c.attempt(ctx, path, accept, body, wantStatus, read) })
+	// The mark is for Run only; the caller gets the failure itself.
+	if t, ok := err.(*retry.Transient); ok { //nolint:errorlint // Run returns it unwrapped
+		return t.Cause
+	}
+
+	return err
+}
+
+// attempt is one request of post. A failure that may pass by itself is a
+// [*retry.Transient].
+func (c *Client) attempt(ctx context.Context, path, accept string, body []byte, wantStatus []int, read func(*http.Response) error) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", accept)
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set(HeaderStoreID, c.storeID)
+	req.Header.Set(HeaderSignature, c.Sign(body))
+	// No idempotency key, so the transport must not repeat it. That holds
+	// for a read too: its repeats are counted by the policy.
+	noretry.DisableReplay(req)
+	resp, err := c.h.Do(req)
+	if err != nil {
+		err = fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
+		if ctx.Err() != nil {
+			return err // the caller ended the call
+		}
+
+		return &retry.Transient{RetryAfter: retry.NoHint, Cause: err}
+	}
+	defer resp.Body.Close()
+	if slices.Contains(wantStatus, resp.StatusCode) {
+		return read(resp)
+	}
+
+	// An error answer is JSON or a gateway page, never a PDF.
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
+	if readErr != nil {
+		err = fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
+	} else {
+		err = decodeAPIError(resp, path, respBody)
+	}
+	if isTransientStatus(resp.StatusCode) {
+		return &retry.Transient{RetryAfter: retry.ParseHint(resp.Header), Cause: err}
+	}
+
+	return err
+}
+
+// isTransientStatus reports whether a read is worth asking for again after
+// this status: the limit, and the 5xx that a server or a gateway in front of
+// it gives while it cannot answer. The list is the one of monobank-rs.
+func isTransientStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
 // doJSON performs a POST with a JSON body, signs it, checks that the status
 // is one of wantStatus, and decodes the response into out. With out == nil
 // the body is discarded. Every error after the expected status wraps
@@ -712,52 +849,34 @@ func (c *Client) doJSON(ctx context.Context, path string, in, out any, wantStatu
 // doJSONLimit is doJSON with its own cap on the body of a response
 // that has the expected status.
 func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limit int64, wantStatus ...int) error {
-	body, err := json.Marshal(in)
-	if err != nil {
-		return fmt.Errorf("installment: marshal: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set(HeaderStoreID, c.storeID)
-	req.Header.Set(HeaderSignature, c.Sign(body))
-	noretry.DisableReplay(req) // no idempotency key, so the transport must not repeat it
-	resp, err := c.h.Do(req)
-	if err != nil {
-		return fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
-	}
-	defer resp.Body.Close()
-	if !slices.Contains(wantStatus, resp.StatusCode) {
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-		if readErr != nil {
-			return fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
-		}
+	return c.post(ctx, path, "application/json", in, wantStatus, func(resp *http.Response) error {
+		return c.readJSON(resp.Body, path, out, limit)
+	})
+}
 
-		return decodeAPIError(resp, respBody)
-	}
+// readJSON decodes the body of a response to path into out, or discards it
+// when out is nil.
+func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error {
 	if out == nil {
 		// Nothing is read from the body, so its size is not a reason to fail.
-		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, limit)); copyErr != nil {
-			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(copyErr, path))
+		if _, err := io.Copy(io.Discard, io.LimitReader(r, limit)); err != nil {
+			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(err, path))
 		}
 
 		return nil
 	}
-	respBody, err := c.readResponse(resp.Body, path, limit)
+	body, err := c.readResponse(r, path, limit)
 	if err != nil {
 		return err
 	}
 	// null would decode without an error and leave out empty.
-	if v := bytes.TrimSpace(respBody); len(v) == 0 || string(v) == "null" {
+	if v := bytes.TrimSpace(body); len(v) == 0 || string(v) == "null" {
 		return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 	}
-	if err := json.Unmarshal(respBody, out); err != nil {
-		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, newDecodeError(err, respBody, reflect.TypeOf(out)))
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, newDecodeError(err, body, reflect.TypeOf(out)))
 	}
+
 	return nil
 }
 
@@ -799,49 +918,27 @@ func looksLikeLetter(body []byte) bool {
 // receipts) can run into a few MB legitimately, so this path uses the
 // larger [MaxPDFResponseBytes] cap rather than the JSON cap.
 func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error) {
-	body, err := json.Marshal(in)
-	if err != nil {
-		return nil, fmt.Errorf("installment: marshal: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/pdf, application/json") // an error is JSON
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set(HeaderStoreID, c.storeID)
-	req.Header.Set(HeaderSignature, c.Sign(body))
-	noretry.DisableReplay(req) // no idempotency key, so the transport must not repeat it
-	resp, err := c.h.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		// An error answer is JSON or a gateway page, never a PDF.
-		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-		if readErr != nil {
-			return nil, fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
+	var pdf []byte
+	// An error is JSON.
+	err := c.post(ctx, path, "application/pdf, application/json", in, []int{http.StatusOK}, func(resp *http.Response) error {
+		body, err := c.readResponse(resp.Body, path, MaxPDFResponseBytes)
+		if err != nil {
+			return err
 		}
+		if len(body) == 0 {
+			return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
+		}
+		// A proxy or a gateway can answer 200 with a page of its own.
+		if !looksLikeLetter(body) {
+			return fmt.Errorf("%w: body is neither a PDF nor CMS SignedData (Content-Type %q)",
+				ErrIncompleteResponse, resp.Header.Get("Content-Type"))
+		}
+		pdf = body
 
-		return nil, decodeAPIError(resp, respBody)
-	}
+		return nil
+	})
 
-	pdf, err := c.readResponse(resp.Body, path, MaxPDFResponseBytes)
-	if err != nil {
-		return nil, err
-	}
-	if len(pdf) == 0 {
-		return nil, fmt.Errorf("%w: empty body", ErrIncompleteResponse)
-	}
-	// A proxy or a gateway can answer 200 with a page of its own.
-	if !looksLikeLetter(pdf) {
-		return nil, fmt.Errorf("%w: body is neither a PDF nor CMS SignedData (Content-Type %q)",
-			ErrIncompleteResponse, resp.Header.Get("Content-Type"))
-	}
-
-	return pdf, nil
+	return pdf, err
 }
 
 const apiErrorSnippetBytes = 64
@@ -850,8 +947,11 @@ const apiErrorSnippetBytes = 64
 // body: anything else in it can be request data the server echoed
 // back. A body that is not JSON (a gateway or proxy page) is reduced
 // to a short single-line snippet.
-func decodeAPIError(resp *http.Response, body []byte) error {
-	e := &APIError{StatusCode: resp.StatusCode, TraceID: resp.Header.Get("Trace-Id")}
+func decodeAPIError(resp *http.Response, path string, body []byte) error {
+	e := &APIError{
+		StatusCode: resp.StatusCode, TraceID: resp.Header.Get("Trace-Id"),
+		RetryAfter: max(retry.ParseHint(resp.Header), 0), Route: path,
+	}
 	if !looksLikeJSON(body) {
 		e.Message = redact.Snippet(body, apiErrorSnippetBytes)
 
