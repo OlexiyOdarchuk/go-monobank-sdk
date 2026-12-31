@@ -350,7 +350,8 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 //
 // The request is sent once, without the client's automatic retries, and
 // [monobank.WithUnsafeRetries] does not turn them back on. An
-// [*monobank.APIError] with a 4xx status means the bank refused this
+// [*monobank.APIError] with a 4xx status other than 408 and 429 means the bank
+// refused this
 // request. After any other error, a timeout, a 5xx or an answer that
 // cannot be decoded included, the payment may have been created.
 // Repeating the call with the same ExternalID is then safe: the bank

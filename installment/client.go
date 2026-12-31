@@ -244,9 +244,9 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // this error of [Client.ConfirmOrder], [Client.RejectOrder] and
 // [Client.ReturnOrder] says it in its text: read the state of the order
 // before repeating the call. Of the other calls that create or cancel something
-// it ends with "the operation may have been done", unless the bank says why
-// there is no order. An answer whose JSON object came whole before the connection broke
-// is no error. A call that only reads is repeated after an answer that broke
+// it says that the operation may have been done. An [*APIError] with a 2xx status,
+// one the spec does not name, says the same. An answer whose JSON object came
+// whole before the connection broke is no error. A call that only reads is repeated after an answer that broke
 // off, see [WithRetry].
 //
 // The text of an answer that does not decode names the field, never its

@@ -220,9 +220,9 @@ func (c *Client) PaymentStatus(
 // body. The spec states no precondition, so which payments are still
 // cancellable is up to the bank — check the status afterwards.
 //
-// By default a 5xx is retried ([monobank.WithRetry]), so the first
-// attempt may cancel the payment while a gateway answers 502, and the
-// repeated attempt then gets a 4xx for a payment that is no longer
+// By default the request is repeated after a 5xx and after an attempt that
+// got no answer ([monobank.WithRetry]). The first attempt may cancel the payment
+// all the same, and the repeated one then gets a 4xx for a payment that is no longer
 // cancellable. So when a repeated attempt ends in a 4xx,
 // CancelPayment reads [Client.PaymentStatus]: [StatusCancelled] is
 // success, any other status returns the bank's 4xx, and a failed read

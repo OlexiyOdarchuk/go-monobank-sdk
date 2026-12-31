@@ -217,6 +217,31 @@ func TestIdempotencyKey_refusalAfterAnAttempt(t *testing.T) {
 	}
 }
 
+// A success status that was not expected says of a write only that the
+// operation may have been done, with the same key if it has one.
+func TestDo_unexpectedSuccess(t *testing.T) {
+	const sameKey = mayBeDoneNote + ": repeat it only with the same Idempotency-Key"
+	for _, tc := range []struct {
+		class callClass
+		note  string
+	}{
+		{callClass{method: http.MethodGet}, ""},
+		{callClass{method: http.MethodPost, body: true}, mayBeDoneNote},
+		{callClass{method: http.MethodDelete}, mayBeDoneNote},
+		{callClass{method: http.MethodPost, body: true, key: true}, sameKey},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+		}))
+		err := tc.class.client(WithBaseURL(srv.URL)).Do(tc.class.request(t, t.Context()), &struct{}{}, http.StatusOK)
+		srv.Close()
+		var answer *APIError
+		require.ErrorAs(t, err, &answer)
+		assert.Equal(t, http.StatusAccepted, answer.StatusCode)
+		assert.Equal(t, answer.Error()+tc.note, err.Error())
+	}
+}
+
 // An answer over the limit is not asked for again: it would be as long.
 func TestBrokenAnswer_tooLarge(t *testing.T) {
 	for _, cc := range callClasses {

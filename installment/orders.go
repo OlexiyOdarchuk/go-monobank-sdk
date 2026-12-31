@@ -21,7 +21,8 @@ import (
 // An order with the same store_order_id is idempotent — repeating
 // the call returns the same order_id instead of creating a new one.
 //
-// An [*APIError] with a 4xx status means the bank refused the order.
+// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// refused the order.
 // After any other error from the request the outcome is unknown, and
 // the order may exist. That includes a timeout,
 // [ErrIncompleteResponse] (a success with a missing or blank order_id) and an
@@ -186,7 +187,8 @@ func readBeforeRepeat(err error, done string) error {
 // activates the installment plan. Call in response to a
 // WAITING_FOR_STORE_CONFIRM state.
 //
-// An [*APIError] with a 4xx status means the bank refused the call.
+// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// refused the call.
 // After any other error from the request the outcome is unknown, and
 // the plan may already be active. That includes a timeout,
 // [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
@@ -204,7 +206,8 @@ func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateI
 // example, the goods are out of stock). Allowed before the goods are
 // handed over.
 //
-// An [*APIError] with a 4xx status means the bank refused the call.
+// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// refused the call.
 // After any other error from the request the outcome is unknown, and
 // the order may already be cancelled. That includes a timeout,
 // [ErrIncompleteResponse] and an *APIError with a 5xx status, which a
@@ -222,7 +225,8 @@ func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateIn
 // ReturnMoneyToCard: true sends the money back to the client's card;
 // false means the client collects cash at the store.
 //
-// An [*APIError] with a 4xx status means the bank refused the return.
+// An [*APIError] with a 4xx status other than 408 and 429 means the bank
+// refused the return.
 // After any other error from the request the outcome is unknown, and
 // the return may already have been made. That includes a timeout,
 // [ErrIncompleteResponse] and an *APIError with a 5xx status, which a

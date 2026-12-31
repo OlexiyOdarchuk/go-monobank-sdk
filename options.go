@@ -330,10 +330,14 @@ func isInsecureBaseURL(uri string) bool {
 // it is an answer and not an accident.
 //
 // After a failure of the network (a connection that breaks, before the
-// answer or in the middle of it, a timeout of the attempt) it is not known whether the server got the request, so fewer
-// are retried: GET, HEAD, OPTIONS, the read-only POST and requests with
-// an Idempotency-Key. PUT, DELETE and what only [WithUnsafeRetries] allows are
-// returned. A request that could not connect at all (a failed lookup, a
+// answer or in the middle of it, a timeout of the attempt) it is not known
+// whether the server got the request, so fewer are retried: GET, HEAD,
+// OPTIONS, the read-only POST and requests with an Idempotency-Key. PUT,
+// DELETE and what only [WithUnsafeRetries] allows are returned. Six methods
+// of the SDK know what a 404 on a repeated DELETE means, so theirs is retried
+// too if no answer began: DeleteContact, DeleteContactsBatch, DeletePayslips
+// and DeleteImport of package business, RevokeConsent and CancelPayment of
+// package openbanking. A request that could not connect at all (a failed lookup, a
 // refused connection, a failed TLS handshake) was not sent, so it is retried
 // whatever it is. A request that is sent once is retried only then: when no
 // connection was made. This last rule holds only with the standard transport:

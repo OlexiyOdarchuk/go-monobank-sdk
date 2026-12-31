@@ -186,7 +186,9 @@ the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate op
 that. After a failure of the network it is not known whether the server got the request, so
 only reads (`GET`, `HEAD`, `OPTIONS`, a `POST` marked read-only) and requests with an
 `Idempotency-Key` are retried, with the same numbers (decision of 2026-12-30, as in
-monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. An attempt that
+monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. The deletes that
+go through `internal/repeated` are, if no answer began (`internal/lostanswer`; decision of
+2026-12-31): the SDK knows what a 404 on their repeat means. An attempt that
 got no connection sent nothing, so it is retried whatever the request, one marked
 `internal/noretry` included: a call sent once is repeated only when no connection was made.
 `NotSent` answers the same question for the caller (decision of 2026-12-30): a mark in the
@@ -202,15 +204,18 @@ caller's (`notsent.Reports`; decision of 2026-12-30). A protocol added with
 `RegisterProtocol` cannot be seen from outside.
 Such an attempt, like one answered with 429 or another refusal, does not count as carried out
 where `business` and `openbanking` read a 4xx on a repeated `DELETE`. `internal/repeated` has
-the rules (decision of 2026-12-30): after an attempt that may have been carried out a 404 with
-an empty body or a JSON object means "already gone", and any other 4xx leaves the outcome open.
+the rules (decision of 2026-12-30): after an attempt that may have been carried out, which for
+these calls is a lost answer or a 5xx, a 404 with an empty body or a JSON object means "already gone", and any other 4xx leaves the outcome open.
 `DeleteContactsBatch` takes every such 4xx for an unknown outcome, and `openbanking` reads the state.
 
-An answer that breaks off is a failure of the network too, so the same calls are repeated.
+An answer that breaks off is a failure of the network too, so the same calls are repeated, but
+for the deletes.
 For a call that changes something, an unusable answer with an expected status (broken off, over
 the limit, not the JSON expected) is an error that says that the operation may have been done.
 The root client adds it once, also for a call without a response body; a package that
-words it itself passes an `io.Writer`, and then the client adds nothing. A whole JSON object, list
+words it itself passes an `io.Writer`, and then the client adds nothing. A success status that
+was not expected (202) is no refusal, so its `APIError` says the same; a method that returns only
+an error and expects 200 takes a 204 for done (decision of 2026-12-31). A whole JSON object, list
 or string before the break is enough for such a call (`jsonfield.Whole`). A 4xx after an attempt with an
 `Idempotency-Key` that may have been carried out says so and asks for the same key. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait

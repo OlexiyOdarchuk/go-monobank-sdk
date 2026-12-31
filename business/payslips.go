@@ -154,12 +154,12 @@ func (c *Client) UploadPayslips(ctx context.Context, in *BatchPayslipRequest) (*
 // sets no limit on the identifications, so their length is not checked.
 // The error never repeats a value.
 //
-// By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
-// repeated attempt is success: the payslips are not in the import
-// either way. The 404 has to have an
-// empty body or a JSON object, and the earlier attempt an answer that was lost, a 408 or
-// a 5xx; after another 4xx, or a 404 with another body, the error wraps
-// [ErrOutcomeUnknown]. A 404 on the first attempt is returned as an error.
+// By default the request is repeated after a 5xx and after an attempt that
+// got no answer ([monobank.WithRetry]). A 404 on the repeat is success: the
+// payslips are not in the import either way. The 404 has to have an empty body
+// or a JSON object; another 4xx on the repeat, or a 404 with another body,
+// gives an error that wraps [ErrOutcomeUnknown]. An attempt refused with 429
+// does not count. A 404 on the first attempt is returned as an error.
 // https://corp-api.monobank.ua/docs/#operation/batchDeletePayslips
 func (c *Client) DeletePayslips(ctx context.Context, in *DeletePayslipsRequest) error {
 	if in == nil {
@@ -231,12 +231,12 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made.
 //
-// By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
-// repeated attempt is success: an earlier attempt that got a 5xx
-// deleted the import. The 404 has to have an
-// empty body or a JSON object, and the earlier attempt an answer that was lost, a 408 or
-// a 5xx; after another 4xx, or a 404 with another body, the error wraps
-// [ErrOutcomeUnknown]. A 404 on the first attempt is returned as an
+// By default the request is repeated after a 5xx and after an attempt that
+// got no answer ([monobank.WithRetry]). A 404 on the repeat is success: the
+// earlier attempt deleted the import. The 404 has to have an empty body or a
+// JSON object; another 4xx on the repeat, or a 404 with another body, gives an
+// error that wraps [ErrOutcomeUnknown]. An attempt refused with 429 does not
+// count. A 404 on the first attempt is returned as an
 // error.
 // https://corp-api.monobank.ua/docs/#operation/deleteImport
 func (c *Client) DeleteImport(ctx context.Context, period string) error {

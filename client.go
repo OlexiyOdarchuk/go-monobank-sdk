@@ -535,13 +535,15 @@ func (c Client) StatementPacing() time.Duration {
 // If such a body breaks off, the call is retried as after any failure of the
 // network, see [WithRetry]. A Writer gets the body of the last attempt only if
 // it has Len() int and Truncate(int), as [bytes.Buffer] does; one without them
-// that has already received a part gets the error instead. A request that
+// that has already received a part gets the error instead. A type that embeds
+// a bytes.Buffer is truncated as well, but state of its own is not reset. A request that
 // changes something (not GET, HEAD, OPTIONS or a read-only POST) succeeds if
 // the part that came is a whole JSON object, list or string, except into a
 // Writer. Any other error after
-// an expected status then ends with "the operation may have been done", also
+// an expected status then says that the operation may have been done, also
 // when v is nil: the bank has accepted the request. For a Writer the caller has
-// to say so. A 4xx that follows an attempt with an Idempotency-Key that may have
+// to say so. The [*APIError] of a success status that was not expected says it
+// for every v. A 4xx that follows an attempt with an Idempotency-Key that may have
 // been carried out, a 502 for example, says so too.
 //
 // Transient failures (5xx, 429) are retried by default, up to 3 attempts
