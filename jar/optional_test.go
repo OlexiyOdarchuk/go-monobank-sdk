@@ -2,6 +2,7 @@ package jar_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -107,6 +108,21 @@ func TestOptionalFieldsOfAnotherType(t *testing.T) {
 			require.ErrorContains(t, err, field)
 			assert.NotContains(t, err.Error(), "s3cret")
 		}
+	}
+}
+
+// A goal that could not be read is not a jar.
+func TestByShortID_onlyAGoalOfAnotherType(t *testing.T) {
+	for goal, ok := range map[string]bool{`5`: true, `0`: true, `{"x":1}`: false, `"5"`: false, `null`: false, `1.5`: false} {
+		c, err := jar.New(jar.WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := io.NopCloser(strings.NewReader(`{"jarGoal":` + goal + `}`))
+
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: r}, nil
+		})}))
+		require.NoError(t, err)
+		_, err = c.ByShortID(t.Context(), "client123")
+		var apiErr *jar.APIError
+		assert.Equal(t, !ok, errors.As(err, &apiErr), "%s: %v", goal, err)
 	}
 }
 

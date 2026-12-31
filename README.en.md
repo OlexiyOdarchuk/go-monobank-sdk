@@ -988,7 +988,7 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
 By default, `WithBaseURL("http://...")` for a non-loopback host
 returns `monobank.ErrInsecureBaseURL` from the first `Do` — a
 config mistake should not silently send the X-Token in the clear.
-Loopback is always allowed — both `localhost` and any IP for which
+Loopback is always allowed — both `localhost` in any case and any IP for which
 `net.IP.IsLoopback` is true (`127.0.0.0/8`, `::1`). Opt in
 explicitly for MITM-proxy debugging or VPN-internal staging:
 
@@ -1768,7 +1768,9 @@ undocumented.Configure(undocumented.Config{Autoreport: true})
 ```
 
 Reports then go to `https://monobank.ishawyha.dev/report/v1`, the server of the SDK's
-maintainer, which opens or updates a public issue in this repository. What is sent:
+maintainer. It stores a report, and once an hour it opens public issues in this repository from
+the stored reports, at most 5 new ones a day, or updates those there are. The counter in an
+issue is the number of days on which the behaviour was seen, not of reports. What is sent:
 
 - the SDK version, the OS and architecture, the UTC day;
 - the kind of report, the endpoint as the documentation spells it or the webhook's name, what

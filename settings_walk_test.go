@@ -135,15 +135,21 @@ func walk(t *testing.T, clients map[string]any, want error) {
 			}
 			methods++
 			full := name + "." + m.Name
+			// A method that polls would go on after a request.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			var err error
 			if call, ok := explicit[full]; ok {
-				err = call(t.Context(), c)
+				err = call(ctx, c)
 			} else {
 				for _, text := range texts {
-					if err = lastError(t.Context(), v.Method(i), text); errors.Is(err, want) {
+					if err = lastError(ctx, v.Method(i), text); errors.Is(err, want) {
 						break
 					}
 				}
+			}
+			cancel()
+			if t.Failed() {
+				t.Fatalf("%s: %v", full, err)
 			}
 			assert.ErrorIs(t, err, want, full)
 			if err != nil {
@@ -154,13 +160,18 @@ func walk(t *testing.T, clients map[string]any, want error) {
 	assert.NotZero(t, methods)
 }
 
-// noNetwork fails the test on a request.
+// noNetwork fails the test on a request, which ends the walk.
 func noNetwork(t *testing.T) monobank.Option {
-	return monobank.WithHTTPDoer(doFunc(func(r *http.Request) (*http.Response, error) {
+	doer := monobank.WithHTTPDoer(doFunc(func(r *http.Request) (*http.Response, error) {
 		t.Errorf("%s %s was sent", r.Method, r.URL)
 
 		return nil, errors.New("sent")
 	}))
+
+	return func(c *monobank.Client) {
+		doer(c)
+		monobank.WithRetry(1, 0, 0)(c)
+	}
 }
 
 // Every request method refuses a base URL that is not one.

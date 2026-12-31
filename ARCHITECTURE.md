@@ -42,6 +42,7 @@ internal/retrywait     marks the refusal of a retry pause past the deadline -
 internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/transport     HTTP transport of the SDK's own clients, time limits     -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
+internal/undocopt      gives the root client a package's models, for undoc   internal
 internal/useragent     the User-Agent of every request to the bank          -
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 internal/webhookurltest  addresses for the tests of that check               -
@@ -1313,14 +1314,36 @@ given to `OnReport` (each at most 1024, under one mutex that is never held aroun
 call), the count of deliveries in the current hour, and a flag that stops detection after a
 panic in report code or when a set is full.
 
-A hook gives its report to `undoc.Publish`, inside `undoc.Guard`, and that is all it does.
+A hook fills an `undoc.Answer` and calls `Values`, `Unparsed` or `Status`, and that is all it
+does: the method runs inside `undoc.Guard`, builds the report if there is one, and gives it
+to `undoc.Publish`. `Values` walks the decoded answer along a plan of its type that is built
+once and leads only to registered enums, so an answer without enums costs one lookup. It
+reports at most four unknown values at once, not counting those it passes over, and does not
+report an empty string, which is also what an absent field decodes to.
+
+Building a report reads the whole body, so a repeated behaviour is passed over before that. The
+process remembers, under a hash of the endpoint, action, options and field or value, which
+report it built (at most 1024). It builds that report again only if the report could go now:
+not while the hour is full or both slots are busy. A decoding error is remembered by the field
+it names, and only if the report was about the same field. Reports for errors that do not
+say where they are, or whose report was about another field, are built at most once a minute.
+
+What an API's package knows of its answers (the registry of its models and how its errors
+look) is an `undocopt.Package`, for example `undocumented` in `acquiring`. The root client does
+not take it yet: nothing sets `undocopt.Of`. A test in the package checks that every enum and
+decoder its response types reach is described, and that the walk reaches every enum.
+
 `held` in `sender.go` has every condition that keeps a report from being sent: a test binary,
 `go run`, a debug build, an SDK version that is not a release, a changed base URL or HTTP
 client, a webhook receiver whose keys do not come from the SDK's own client, a part outside
 the shared vocabulary. The request goes through an HTTP client of the package's own, which shares nothing with the application's or the SDK's clients: no hooks,
 no cookies, no redirects, no kept connection. A payload never holds an unknown value of an
 enum, only its length and character class, and for a sensitive enum
-(`undoc.SensitiveEnum`: a gender, a kind of identity document) not even those.
+(`undoc.SensitiveEnum`: a gender, a kind of identity document) not even those. The fields
+`gender` and `documentType` are always shown as a string, whatever came.
+The server only stores a report: a job opens or updates the public issues once an hour, at most
+five new ones a day, and an issue counts days, not reports. Any answer but a 2xx, such as the
+503 of a full queue, is one Debug record and no repeat.
 `monobanktest.CaptureReports` gives a test the reports without the limits and without sending.
 
 A report names an endpoint by the row of a generated table (`endpoints_gen.go`), never by
