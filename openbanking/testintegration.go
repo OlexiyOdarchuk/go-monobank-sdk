@@ -14,6 +14,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // certRequestPath is the test-certificate desk.
@@ -82,12 +83,12 @@ type CertificateStatusResponse struct {
 	RejectReason string `json:"rejectReason,omitempty"`
 }
 
-func (r *CertificateStatusResponse) lacks() (string, error) {
+func (r *CertificateStatusResponse) lacks() error {
 	if r.Status == CertApproved && isBlank(r.Certificate) {
-		return "certificate", noField("certificate")
+		return rowerr.At(noField("certificate"), "certificate", true)
 	}
 
-	return "", nil
+	return nil
 }
 
 // RequestTestCertificate files an application for a test QWAC.

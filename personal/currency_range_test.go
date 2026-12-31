@@ -46,7 +46,7 @@ func TestCurrencyRange_calls(t *testing.T) {
 		rows, err := answer(`[{"id":"a","time":1700000002,"amount":1,"currencyCode":`+code+`},{"id":"b","time":1700000001,"amount":1,"currencyCode":999}]`).
 			Transactions(t.Context(), "0", from, from.Add(time.Hour))
 		require.ErrorIs(t, err, bank.ErrStatementRowsUnreadable, code)
-		require.ErrorContains(t, err, "currencyCode of the row with time 1700000002", code)
+		require.ErrorContains(t, err, "row 1: currencyCode cannot be read", code)
 		require.Len(t, rows, 1, code)
 		assert.Equal(t, currency.Code(999), rows[0].Currency)
 	}

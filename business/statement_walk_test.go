@@ -107,8 +107,8 @@ func TestStatementWalk_openEnd(t *testing.T) {
 			bank.excludesTo = v&2 != 0
 			c := bank.inProcessClient()
 			w := statementWalk{
-				fetch: func(lo, hi int64, limit int) (StatementItems, error) {
-					return c.Statement(t.Context(), "UA293220010000026000000000001", time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
+				fetch: func(lo, hi int64, limit int) (*statementPage, error) {
+					return c.statementPage(t.Context(), "UA293220010000026000000000001", time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
 				},
 				pageSize: pageSize, lo: t0, hi: t0 + 5, openEnd: true,
 			}
@@ -276,7 +276,7 @@ func TestStatementAll_rowsWithoutIDAtTheCut(t *testing.T) {
 // A row that cannot be placed in the period is an error, and none of its
 // page is given: the iterator pages by time.
 func TestStatementAll_rowThatCannotBePlaced(t *testing.T) {
-	good := fmt.Sprintf(`{"id":"g","time":%d,"amount":1}`, t0+5)
+	good := fmt.Sprintf(`{"id":"g","description":"g","time":%d,"amount":1}`, t0+5)
 	at := func(ts int64) string { return fmt.Sprintf(`{"id":"MARK","time":%d,"amount":1}`, ts) }
 	for _, tc := range []struct {
 		name, body string
@@ -285,10 +285,11 @@ func TestStatementAll_rowThatCannotBePlaced(t *testing.T) {
 	}{
 		{"no time, first", `[{"id":"MARK","amount":1},` + good + `]`, monobank.ErrEmptyResponse, "time in row 1"},
 		{"no time, last", `[` + good + `,{"id":"MARK","amount":1}]`, monobank.ErrEmptyResponse, "time in row 2"},
-		{"null time", `[{"id":"MARK","time":null,"amount":1}]`, monobank.ErrEmptyResponse, "time in row 1"},
-		{"before", `[` + at(t0-2) + `,` + good + `]`, ErrStatementOrder, "row 1"},
-		{"after", `[` + good + `,` + at(t0+12) + `]`, ErrStatementOrder, "row 2"},
-		{"epoch", `[` + at(0) + `]`, ErrStatementOrder, "row 1"},
+		{"null time", `[` + good + `,{"id":"MARK","time":null,"amount":1}]`, monobank.ErrEmptyResponse, "time in row 2"},
+		{"no amount", `[` + good + `,{"id":"MARK","time":1}]`, monobank.ErrEmptyResponse, "amount in row 2"},
+		{"before", `[` + at(t0-2) + `,` + good + `]`, ErrStatementOrder, "outside the period"},
+		{"after", `[` + good + `,` + at(t0+12) + `]`, ErrStatementOrder, "outside the period"},
+		{"epoch", `[` + at(0) + `]`, ErrStatementOrder, "outside the period"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := drain(clientAnswering(t, tc.body).StatementAll(context.Background(), "UA293220010000026000000000001",
@@ -297,7 +298,16 @@ func TestStatementAll_rowThatCannotBePlaced(t *testing.T) {
 			require.ErrorIs(t, got.errs[0], tc.want)
 			assert.Contains(t, got.errs[0].Error(), tc.text)
 			assert.NotContains(t, got.errs[0].Error(), "MARK")
-			assert.Empty(t, got.ids)
+			row, only := errors.AsType[*monobank.RowError](got.errs[0])
+			if tc.want == ErrStatementOrder {
+				assert.False(t, only)
+				assert.Empty(t, got.ids)
+
+				return
+			}
+			assert.True(t, only)
+			assert.Contains(t, tc.text, fmt.Sprintf("row %d", row.Index+1))
+			assert.Equal(t, []string{"g"}, got.ids, "the walk goes on")
 		})
 	}
 }
@@ -563,7 +573,7 @@ func TestStatementAll_propertyNothingMissing(t *testing.T) {
 		}
 		changing := seed%5 != 0
 		w := statementWalk{pageSize: 2 + rng.IntN(6), lo: t0, hi: t0 + 20}
-		w.fetch = func(lo, hi int64, limit int) (StatementItems, error) {
+		w.fetch = func(lo, hi int64, limit int) (*statementPage, error) {
 			// The order within a second is not promised.
 			rng.Shuffle(len(ops), func(i, j int) { ops[i], ops[j] = ops[j], ops[i] })
 			slices.SortStableFunc(ops, func(a, b op) int { return a.first.Time.Compare(b.first.Time.Time) })
@@ -583,7 +593,7 @@ func TestStatementAll_propertyNothingMissing(t *testing.T) {
 				}
 			}
 
-			return page, nil
+			return &statementPage{items: page, came: len(page)}, nil
 		}
 		var got []StatementItem
 		for item, err := range w.run {
@@ -637,4 +647,178 @@ func TestStatementWalk_givenOnAPartOfTheSecond(t *testing.T) {
 	a.ReceiptID, b.ReceiptID, aClosed.ReceiptID = "A", "B", "A"
 	w = statementWalk{seen: map[statementKey]int{keyOf(a): 1, keyOf(b): 1}}
 	assert.Equal(t, []bool{true}, w.given(StatementItems{aClosed}, true))
+}
+
+// Whatever rows cannot be read, the walk gives each of the others once and
+// reports every bad one.
+func TestStatementAll_unreadableRowsProperty(t *testing.T) {
+	paged := 0
+	for seed := range uint64(300) {
+		rng := rand.New(rand.NewPCG(seed, 0x677))
+		var rows []fakeRow
+		want, bad, untimed := []string{}, 0, false
+		ts := t0
+		pageSize := 2 + rng.IntN(5)
+		for i := range 5 + rng.IntN(40) {
+			ts += rng.Int64N(3)
+			row := fakeRow{id: fmt.Sprintf("r%d", i), ts: ts, fields: fmt.Sprintf(`"id":"r%d","amount":1`, i)}
+			switch rng.IntN(12) {
+			case 0:
+				row.fields = fmt.Sprintf(`"id":"r%d","amount":"x"`, i)
+			case 1:
+				row.fields = fmt.Sprintf(`"id":"r%d"`, i)
+			case 2: // the last of the two times counts, so the bank still sorts it
+				row.fields, untimed = fmt.Sprintf(`"id":"r%d","amount":1,"time":null`, i), true
+			case 3:
+				row.fields, untimed = fmt.Sprintf(`"id":"r%d","amount":1,"time":"x"`, i), true
+			default:
+				want = append(want, row.id)
+				bad--
+			}
+			bad++
+			rows = append(rows, row)
+		}
+		bank := newFakeBank(t, rows)
+		bank.excludesFrom = seed%2 == 0
+		got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001",
+			time.Unix(t0, 0), time.Unix(ts, 0), pageSize), false)
+		require.ElementsMatch(t, want, got.ids, "seed %d", seed)
+		if untimed {
+			require.GreaterOrEqual(t, len(got.errs), bad, "seed %d", seed)
+		} else {
+			require.Len(t, got.errs, bad, "seed %d", seed)
+		}
+		for _, err := range got.errs {
+			_, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok, "seed %d: %v", seed, err)
+		}
+		if len(bank.requests()) > 2 {
+			paged++
+		}
+	}
+	assert.Greater(t, paged, 100)
+}
+
+// Rows that cannot be read but for their time move the walk as the others do,
+// however many come together.
+func TestStatementAll_manyUnreadableRowsWithATime(t *testing.T) {
+	for _, n := range []int{1, 498, 499, 500, 501, 700, 1200} {
+		rows := []fakeRow{{id: "g1", ts: t0}}
+		for i := range n {
+			rows = append(rows, fakeRow{id: "bad", ts: t0 + 1 + int64(i), fields: fmt.Sprintf(`"id":"b%d","amount":"x"`, i)})
+		}
+		end := t0 + int64(n) + 1
+		bank := newFakeBank(t, rows, []fakeRow{{id: "g2", ts: end}})
+		got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001",
+			time.Unix(t0, 0), time.Unix(end, 0), 0), false)
+		assert.Equal(t, []string{"g1", "g2"}, got.ids, n)
+		assert.Len(t, got.errs, n, "each once")
+		for _, err := range got.errs {
+			_, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok, "%d: %v", n, err)
+		}
+		assert.LessOrEqual(t, len(bank.requests()), 2+n/400, n)
+	}
+}
+
+// The error stands where the row does, and a second with too many operations is
+// told also when some of them cannot be read.
+func TestStatementAll_placeOfUnreadableRows(t *testing.T) {
+	bad := func(ts int64) fakeRow {
+		return fakeRow{id: "bad", ts: ts, fields: fmt.Sprintf(`"id":"b%d","amount":"x"`, ts)}
+	}
+	bank := newFakeBank(t, []fakeRow{{id: "a", ts: t0}, bad(t0 + 1), {id: "c", ts: t0 + 2}})
+	var got []string
+	for item, err := range bank.client(t).StatementAll(t.Context(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+9, 0), 0) {
+		if err != nil {
+			got = append(got, "error")
+		} else {
+			got = append(got, item.Description)
+		}
+	}
+	assert.Equal(t, []string{"a", "error", "c"}, got)
+
+	crowd := rowsAt("x", t0, StatementMaxLimit+1)
+	crowd[3] = bad(t0)
+	drained := drain(newFakeBank(t, crowd, spread("next", t0+1, 1)).inProcessClient().StatementAll(t.Context(), "UA293220010000026000000000001",
+		time.Unix(t0, 0), time.Unix(t0+9, 0), 0), false)
+	require.Len(t, drained.errs, 2)
+	require.ErrorIs(t, drained.errs[1], ErrStatementOverflow)
+	assert.Len(t, drained.ids, StatementMaxLimit-1+1)
+}
+
+// A time that goes back is no place: the row is reported, and the walk goes on.
+func TestStatementAll_unreadableRowOutOfOrder(t *testing.T) {
+	for _, at := range []int64{t0 + 1, t0 + 8, t0 - 500, t0 + 500} {
+		body := fmt.Sprintf(`[{"id":"a","time":%d,"amount":1,"description":"a"},{"id":"x","time":%d,"amount":"x"},{"id":"b","time":%d,"amount":1,"description":"b"}]`, t0+3, at, t0+5)
+		got := drain(clientAnswering(t, body).StatementAll(t.Context(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
+		assert.Equal(t, []string{"a", "b"}, got.ids, at)
+		require.Len(t, got.errs, 1)
+		row, ok := errors.AsType[*monobank.RowError](got.errs[0])
+		require.True(t, ok)
+		assert.Equal(t, 1, row.Index)
+	}
+
+	// Nor among such rows: the second one goes back, and the error comes first.
+	// Two rows alike keep their numbers.
+	bad := func(at int64) string { return fmt.Sprintf(`{"id":"x","time":%d,"amount":"x"}`, at) }
+	for body, want := range map[string][]int{
+		bad(t0+4) + "," + bad(t0+2): {1, 0},
+		bad(t0+4) + "," + bad(t0+4): {0, 1},
+	} {
+		got := drain(clientAnswering(t, "["+body+"]").StatementAll(t.Context(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
+		var rows []int
+		for _, err := range got.errs {
+			row, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok)
+			rows = append(rows, row.Index)
+		}
+		assert.Equal(t, want, rows)
+	}
+}
+
+// The number of a row without a time counts the unreadable rows before it, and
+// one of the second before the period is nobody's loss.
+func TestStatementAll_numbersOfUnreadableRows(t *testing.T) {
+	body := fmt.Sprintf(`[{"id":"early","time":%d},null,{"id":"x","time":%d},{"id":"y","amount":1},{"id":"z","amount":1}]`, t0-1, t0)
+	got := drain(clientAnswering(t, body).StatementAll(context.Background(), "UA293220010000026000000000001",
+		time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
+	var rows []int
+	for _, err := range got.errs {
+		row, ok := errors.AsType[*monobank.RowError](err)
+		require.True(t, ok)
+		rows = append(rows, row.Index)
+	}
+	assert.Equal(t, []int{1, 3, 4, 2}, rows, "those without a time come first")
+}
+
+// A full page of one second may hide what is before it, also when the operation
+// there cannot be read.
+func TestStatementAll_unreadableRowHiddenBeforeACrowdedSecond(t *testing.T) {
+	bank := newFakeBank(t, []fakeRow{{id: "hidden", ts: t0 + 1, fields: `"id":"hidden"`}}, rowsAt("burst", t0+5, StatementMaxLimit))
+	bank.newestFirst = true
+	got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001",
+		time.Unix(t0, 0), time.Unix(t0+5, 0), 0), false)
+	require.Len(t, got.errs, 1)
+	require.ErrorIs(t, got.errs[0], ErrStatementOrder)
+	assert.Empty(t, got.ids)
+}
+
+// Nothing tells where such a page ends, so the rest cannot be asked for.
+func TestStatementAll_fullPageWithoutATime(t *testing.T) {
+	for _, n := range []int{StatementMaxLimit, StatementMaxLimit - 1} {
+		body := "[" + strings.TrimSuffix(strings.Repeat(`{"id":"a","amount":1},`, n), ",") + "]"
+		got := drain(clientAnswering(t, body).StatementAll(context.Background(), "UA293220010000026000000000001",
+			time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
+		assert.Empty(t, got.ids)
+		last := got.errs[len(got.errs)-1]
+		_, only := errors.AsType[*monobank.RowError](last)
+		assert.Equal(t, n < StatementMaxLimit, only)
+		if n == StatementMaxLimit {
+			require.ErrorIs(t, last, ErrStatementOrder)
+			require.Len(t, got.errs, n+1)
+		} else {
+			require.Len(t, got.errs, n)
+		}
+	}
 }

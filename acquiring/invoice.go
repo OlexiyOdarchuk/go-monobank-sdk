@@ -140,7 +140,9 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 // An answer about another invoice is an error, and nothing comes with it.
 //
 // If an entry of the refund history cannot be read, the state comes with
-// the other entries and an error: do not decide on a refund by it. Without
+// the other entries and an error that names the entry: do not decide on a refund
+// by it. The invoice is not whole then, so the error has no [monobank.RowError].
+// Without
 // a readable ID, status, amount or currency the error comes with whatever
 // was read.
 // https://monobank.ua/api-docs/acquiring/methods/ia/get--api--merchant--invoice--status

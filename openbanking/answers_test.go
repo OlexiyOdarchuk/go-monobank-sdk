@@ -668,8 +668,8 @@ func TestAnswer_namesTheField(t *testing.T) {
 		assert.ErrorContains(t, jsonfield.Unmarshal([]byte(body), new(Consent)), want, body)
 	}
 	assert.NoError(t, jsonfield.Unmarshal([]byte(`{"validTo":"2024-12-31"}`), new(Consent)))
-	assert.ErrorContains(t, jsonfield.Unmarshal([]byte(`{"transactions":{"booked":[null]}}`), new(statementWire)),
-		`"transactions.booked[0]"`, "through a pointer")
+	assert.ErrorContains(t, jsonfield.Unmarshal([]byte(`{"transactions":{"booked":{}}}`), new(statementWire)),
+		`"transactions.booked"`, "through a pointer")
 }
 
 // brokenBody is an answer whose body gives text and then err.

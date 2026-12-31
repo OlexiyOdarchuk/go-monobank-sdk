@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -615,8 +616,11 @@ func TestStatement_badRowKeepsTheOthers(t *testing.T) {
 			assert.Equal(t, "ok", rows[0].InvoiceID)
 			assert.Equal(t, "ok", rows[1].InvoiceID)
 			if strings.Contains(row, `"i"`) {
-				assert.Contains(t, err.Error(), "invoiceId i")
+				assert.Contains(t, err.Error(), "list[1] (invoiceId i): ")
 			}
+			lost, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok)
+			assert.Equal(t, 1, lost.Index, "the row of the statement, not one of its refunds")
 		})
 	}
 
@@ -633,7 +637,7 @@ func TestStatement_badRowKeepsTheOthers(t *testing.T) {
 // A long list of bad rows must not make an error of any length.
 func TestStatement_manyBadRows(t *testing.T) {
 	_, err := answering(`{"list":[`+strings.Repeat(`{},`, 5000)+`{}]}`).Statement(t.Context(), time.Unix(statementFrom, 0), time.Time{}, "")
-	require.ErrorContains(t, err, "5001")
+	require.ErrorContains(t, err, "; and 4998 more")
 	assert.Less(t, len(err.Error()), 500)
 }
 
@@ -858,8 +862,11 @@ func TestSubscriptionsAll_emptyPagesInARow(t *testing.T) {
 
 // A page of rows that cannot be read is not an empty one.
 func TestSubscriptionsAll_badPagesInARow(t *testing.T) {
-	bad := `{"list":[{}],"pagination":{"totalPages":5}}`
-	cli, asked := countedPages(t, bad, bad, bad, bad, bad)
+	bodies := make([]string, 5)
+	for i := range bodies {
+		bodies[i] = fmt.Sprintf(`{"list":[{"amount":%d}],"pagination":{"totalPages":5}}`, i)
+	}
+	cli, asked := countedPages(t, bodies...)
 	errs := 0
 	for _, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}) {
 		require.ErrorContains(t, err, "list[0]")
@@ -881,7 +888,7 @@ func TestWallet_badRowKeepsTheOthers(t *testing.T) {
 		assert.Equal(t, []acquiring.WalletCard{{CardToken: "tok-good", MaskedPan: "424242******4242"}}, cards)
 	}
 	_, err := answering(`{"wallet":[null,{}]}`).Wallet(t.Context(), "w")
-	require.ErrorContains(t, err, "2 of 2")
+	require.ErrorContains(t, err, "wallet[1]")
 }
 
 // The spec does not require the file. With an e-mail the letter is what
@@ -1037,5 +1044,35 @@ func TestPOSTransactionCancel_besideAnErrCode(t *testing.T) {
 		out, err := answering(body).POSTransactionCancelWithResponse(t.Context(), &acquiring.POSTransactionCancelRequest{RRN: "r", Amount: 100})
 		assert.Equal(t, acquiring.ErrCode("Q7"), acquiring.Code(err), body)
 		assert.Equal(t, want, out, body)
+	}
+}
+
+// The ID by which the merchant finds the payment is in the error, escaped; a
+// card has none that may be.
+func TestLostRows_nameTheID(t *testing.T) {
+	from := time.Unix(statementFrom, 0)
+	statement := func(c *acquiring.Client) error { _, err := c.Statement(t.Context(), from, time.Time{}, ""); return err }
+	const list, refund = "acquiring: rows that cannot be used: list[0]", `{"invoiceId":"i","status":"success","amount":1,"ccy":980,"cancelList":[`
+	for name, tc := range map[string]struct {
+		body, want string
+		call       func(*acquiring.Client) error
+	}{
+		"invoice": {`{"list":[{"invoiceId":"i\nx"}]}`, list + ` (invoiceId i\nx): the answer has no status`, statement},
+		"no id":   {`{"list":[{"invoiceId":["MARK"]}]}`, list + `: `, statement},
+		"rrn":     {`{"list":[` + refund + `{"rrn":"r1","ccy":980}]}]}`, list + ` (invoiceId i): cancelList[0] (rrn r1): the answer has no amount`, statement},
+		"extRef":  {refund + `{"extRef":"e1"}]}`, `cancelList[0] (extRef e1): the answer has no status`, func(c *acquiring.Client) error { _, err := c.InvoiceStatus(t.Context(), "i"); return err }},
+		"card":    {`{"wallet":[{"cardToken":"MARK"}]}`, `wallet[0]: the answer has no maskedPan`, func(c *acquiring.Client) error { _, err := c.Wallet(t.Context(), ""); return err }},
+		"subscription": {`{"list":[{"subscriptionId":"s1"}]}`, list + ` (subscriptionId s1): the answer has no status`, func(c *acquiring.Client) error {
+			_, err := c.SubscriptionList(t.Context(), acquiring.SubscriptionListOptions{DateFrom: from})
+			return err
+		}},
+		"charge": {`{"payments":[{"subscriptionId":"s1"}]}`, `payments[0] (subscriptionId s1): the answer has no status`, func(c *acquiring.Client) error {
+			_, err := c.SubscriptionPayments(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s1", DateFrom: from})
+			return err
+		}},
+	} {
+		err := tc.call(answering(tc.body))
+		require.ErrorContains(t, err, tc.want, name)
+		assert.NotContains(t, err.Error(), "MARK", name)
 	}
 }

@@ -164,12 +164,17 @@ func TestAnswerWithoutAField(t *testing.T) {
 			require.ErrorIs(t, err, monobank.ErrEmptyResponse)
 			assert.NotErrorIs(t, err, ErrOutcomeUnknown, "a read")
 			assert.False(t, monobank.MayHaveBeenDone(err))
-			if tc.body == "null" && tc.call.name != "ImportStatus" {
+			switch {
+			case tc.body == "null" && tc.call.name != "ImportStatus":
 				assert.ErrorContains(t, err, "the answer is null")
-			} else {
+			case tc.body == "[null]":
+				assert.EqualError(t, err, "business: row 1: null, not an object")
+			default:
 				assert.EqualError(t, err, "business: the response has no "+tc.field)
 			}
-			assert.False(t, got, "no result comes with the error")
+			_, only := errors.AsType[*monobank.RowError](err)
+			assert.Equal(t, strings.Contains(tc.field, " in row "), only)
+			assert.Equal(t, only, got, "a result comes only with the error of a row")
 		})
 	}
 }

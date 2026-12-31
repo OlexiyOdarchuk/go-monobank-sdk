@@ -10,7 +10,6 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -46,24 +45,22 @@ func (c *Client) Close() error { return c.c.Close() }
 // often returns the same table and invites 429. The corporate spec
 // describes the same endpoint with a limit of 1 request per minute from
 // one IP address. An answer of null instead of the table is an error
-// wrapping [monobank.ErrEmptyResponse].
+// wrapping [monobank.ErrEmptyResponse]. A row that is no object, or whose
+// currency code cannot be read, is left out, and a [monobank.RowError] comes
+// beside the others.
 // Docs: https://api.monobank.ua/docs/#operation/getCurrency
 func (c *Client) Rates(ctx context.Context) (Rates, error) {
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/bank/currency", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out Rates
-	if err := c.do(req, lenient.Into(&out, "[]", "[].currencyCodeA", "[].currencyCodeB"), http.StatusOK); err != nil {
+	var out ratesAnswer
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	// null leaves out nil, [] does not. Here and not in Rates: that type
-	// also decodes what callers store.
-	if out == nil {
-		return nil, nofield.Error("bank: the rates are null, not a list")
-	}
-
-	return out, nil
+	return out.rows, seen.Rows(out.lostRows())
 }
 
 // ServerKey fetches the bank's current public key from /bank/sync.

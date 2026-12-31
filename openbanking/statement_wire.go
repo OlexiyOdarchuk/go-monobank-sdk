@@ -8,6 +8,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // The types of this file read a statement: an odd field of one row must not
@@ -33,6 +34,27 @@ func (w statementWire) page() *TransactionsResponse {
 	return page
 }
 
+func (w *statementWire) model() any { return w.page() }
+
+// lacks reports the entries that are not in the page. Only what is no object is
+// left out: a field of the wrong form leaves the entry, see [Transaction].
+func (w *statementWire) lacks() error {
+	if w.Transactions == nil {
+		return nil
+	}
+	var lost unreadable
+	for _, list := range []struct {
+		path string
+		lost []rowerr.Lost
+	}{{"transactions.booked", w.Transactions.Booked.Lost}, {"transactions.pending", w.Transactions.Pending.Lost}} {
+		for _, l := range list.lost {
+			lost.add(l.Index, fmt.Sprintf("%s[%d]", list.path, l.Index), "", false, " is not an object")
+		}
+	}
+
+	return lost.err()
+}
+
 // LogValue and Format mask the page as [TransactionsResponse] does.
 func (w statementWire) LogValue() slog.Value { return w.page().LogValue() }
 
@@ -45,13 +67,13 @@ type accountWire struct {
 }
 
 type reportWire struct {
-	Booked  []Transaction            `json:"booked"`
-	Pending []Transaction            `json:"pending"`
+	Booked  rowerr.List[Transaction] `json:"booked"`
+	Pending rowerr.List[Transaction] `json:"pending"`
 	Links   lenientObject[linksWire] `json:"_links"`
 }
 
 func (w reportWire) report() *AccountReport {
-	report := &AccountReport{Booked: w.Booked, Pending: w.Pending}
+	report := &AccountReport{Booked: w.Booked.Rows, Pending: w.Pending.Rows}
 	if links := w.Links.value; links != nil {
 		report.Links = AccountReportLinks{First: links.First.href(), Next: links.Next.href()}
 	}

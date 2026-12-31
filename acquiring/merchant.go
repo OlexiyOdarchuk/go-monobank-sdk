@@ -107,9 +107,10 @@ var ErrInvalidPeriod = errors.New("acquiring: invalid period")
 // empty statement.
 //
 // A row whose ID, status, amount or currency cannot be read, or one of its
-// refunds, is left out and named in the error, and the other rows are
-// returned with it. Do not take such a statement for a complete one. Any
-// other field that cannot be read is empty.
+// refunds, is left out, and the other rows are returned with an error that has
+// a [monobank.RowError] for it. Such a statement is not complete: do not
+// give it to [ReconcileStatement], which would take the payment for one that the
+// bank does not have. Any other field that cannot be read is empty.
 //
 // The endpoint is not paginated: a very large range may need a higher
 // [monobank.WithMaxResponseSize] than the default 64 MiB and a longer

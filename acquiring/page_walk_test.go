@@ -1,7 +1,11 @@
 package acquiring_test
 
 import (
+	"errors"
 	"fmt"
+	"iter"
+	"math/rand/v2"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -127,7 +131,13 @@ func TestSubscriptionsAll_pageAskedFor(t *testing.T) {
 		"past, with rows, later, from 0":  {1, []string{pageBody(paging(0, 5), "a"), pageBody(paging(1, 5), "b"), pageBody(paging(2, 2), "c")}, "ab", pages},
 		"past, no rows":                   {1, []string{pageBody(paging(1, 5), "a"), pageBody(paging(2, 1))}, "a", ""},
 		"past, no rows, from 0":           {1, []string{pageBody(paging(0, 5), "a"), pageBody(paging(1, 1))}, "a", ""},
-		"past, no number":                 {1, []string{pageBody(paging(1, 5), "a"), pageBody(`{"totalPages":1}`, "b")}, "ab", ""},
+		"past, no number":                 {1, []string{pageBody(paging(1, 5), "a"), pageBody(`{"totalPages":1}`, "b")}, "a", pages},
+		"past, no number, one given":      {1, []string{pageBody(paging(1, 5), "a", "b"), pageBody(`{"totalPages":1}`, "b")}, "ab", ""},
+		"past, no number, an early one":   {1, []string{pageBody(paging(1, 5), "a"), pageBody(paging(2, 5), "b"), pageBody(`{"totalPages":1}`, "a")}, "ab", ""},
+		"past, no number, one is new":     {1, []string{pageBody(paging(1, 5), "a", "b"), pageBody(`{"totalPages":1}`, "b", "c")}, "ab", pages},
+		"past, no number, no rows":        {1, []string{pageBody(paging(1, 5), "a"), pageBody(`{"totalPages":1}`)}, "a", ""},
+		"started past, no number":         {5, []string{pageBody(`{"totalPages":3}`, "a")}, "", pages},
+		"started past, neither":           {5, []string{pageBody(`{"totalPages":3}`)}, "", ""},
 		"started past, with rows":         {5, []string{pageBody(paging(5, 3), "a")}, "", pages},
 		"started past, with rows, from 0": {5, []string{pageBody(paging(4, 3), "a")}, "", pages},
 		"started past, no rows":           {5, []string{pageBody(paging(5, 3))}, "", ""},
@@ -245,6 +255,235 @@ func TestSubscriptionsAll_unreadableRowsPastTheEnd(t *testing.T) {
 	}
 }
 
+// Without a date a charge has no key, and an unreadable row has none either. A
+// bank that gives its last page once more, with a totalPages below the page
+// asked for, has ended the list; one more row than on that page may be the first
+// of others.
+func TestSubscriptionPaymentsAll_lastPageAgainWithoutKeys(t *testing.T) {
+	const a, b, bad = `{"status":"failed","amount":2,"ccy":980}`, `{"status":"failed","amount":3,"ccy":980}`, `{"amount":"x"}`
+	page := func(total int, rows ...string) string {
+		return fmt.Sprintf(`{"payments":[%s],"pagination":{"totalPages":%d}}`, strings.Join(rows, ","), total)
+	}
+	for name, tc := range map[string]struct {
+		second     []string
+		rows, bad  int
+		incomplete bool
+	}{
+		"the same":            {[]string{a, a, bad}, 2, 1, false},
+		"a part of it":        {[]string{a}, 2, 1, false},
+		"another charge":      {[]string{a, a, b}, 2, 1, true},
+		"one more alike":      {[]string{a, a, a}, 2, 1, true},
+		"another unreadable":  {[]string{a, `{"amount":"y"}`}, 2, 1, true},
+		"one more unreadable": {[]string{bad, bad}, 2, 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cli, asked := countedPages(t, page(3, a, a, bad), page(1, tc.second...))
+			rows, bad := 0, 0
+			var last error
+			for _, err := range cli.SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{
+				SubscriptionID: "s", DateFrom: time.Unix(statementFrom, 0),
+			}) {
+				if _, ok := errors.AsType[*monobank.RowError](err); ok {
+					bad++
+				} else if err != nil {
+					require.NoError(t, last)
+					last = err
+				} else {
+					rows++
+				}
+			}
+			assert.Equal(t, []int{tc.rows, tc.bad, 2}, []int{rows, bad, *asked})
+			if !tc.incomplete {
+				require.NoError(t, last)
+
+				return
+			}
+			require.ErrorContains(t, last, "totalPages 1")
+			require.ErrorIs(t, last, monobank.ErrEmptyResponse)
+		})
+	}
+}
+
+// Whatever rows cannot be read, each of the others is given once and in order,
+// and each bad one is reported once with its place on its page.
+func TestSubscriptionsAll_unreadableRowsProperty(t *testing.T) {
+	for seed := range uint64(200) {
+		rnd := rand.New(rand.NewPCG(seed, 0x677))
+		var bodies, want, got []string
+		var places, wantPlaces []int
+		id := 0
+		total := 1 + rnd.IntN(6)
+		for page := 1; page <= total; page++ {
+			var rows []string
+			for i := range 1 + rnd.IntN(5) {
+				id++
+				if rnd.IntN(3) == 0 {
+					wantPlaces = append(wantPlaces, i)
+					rows = append(rows, fmt.Sprintf([]string{`%d`, `[%d]`, `{"subscriptionId":"s%d","amount":"x"}`}[rnd.IntN(3)], id))
+
+					continue
+				}
+				want = append(want, fmt.Sprintf("s%d", id))
+				rows = append(rows, fmt.Sprintf(`{"subscriptionId":"s%d","status":"active","amount":1}`, id))
+			}
+			number := paging(page, total)
+			if seed%2 == 0 {
+				number = fmt.Sprintf(`{"totalPages":%d}`, total)
+			}
+			bodies = append(bodies, `{"list":[`+strings.Join(rows, ",")+`],"pagination":`+number+`}`)
+		}
+		for s, err := range pages(t, bodies...).SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}) {
+			if err == nil {
+				got = append(got, s.SubscriptionID)
+
+				continue
+			}
+			row, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok, "seed %d: %v", seed, err)
+			places = append(places, row.Index)
+		}
+		require.Equal(t, want, got, "seed %d", seed)
+		require.Equal(t, wantPlaces, places, "seed %d", seed)
+	}
+}
+
+// A bank that gives the same page for ever, and promises more, does not hold a
+// caller who goes on after a RowError.
+func TestSubscriptionsAll_badRowsRepeated(t *testing.T) {
+	const good, bad = `{"subscriptionId":"a","status":"active","amount":1,"ccy":980,"chargedAt":"2026-01-01T00:00:00Z"}`, `{"subscriptionId":"b"}`
+	for name, tc := range map[string]struct {
+		rows     string
+		numbered bool
+		asked    int
+		text     string
+	}{
+		"only bad":           {bad, false, 3, "the same page 3 times in a row"},
+		"only bad, numbered": {bad, true, 10, "10 pages in a row without a new row"},
+		"both":               {good + "," + bad, false, 3, "the same page 3 times in a row"},
+		"both, numbered":     {good + "," + bad, true, 11, "10 pages in a row without a new row"},
+		"null, numbered":     {"null", true, 10, "10 pages in a row without a new row"},
+	} {
+		if tc.numbered {
+			tc.asked = 11 // the first page is all new
+		}
+		for list, walk := range map[string]func(*acquiring.Client) error{
+			"list": func(c *acquiring.Client) (last error) {
+				return lastOf(c.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}))
+			},
+			"payments": func(c *acquiring.Client) (last error) {
+				return lastOf(c.SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "a", DateFrom: time.Unix(statementFrom, 0)}))
+			},
+		} {
+			rows := tc.rows
+			if list == "payments" {
+				rows = strings.ReplaceAll(rows, `"b"`, `"a"`)
+			}
+			bodies := make([]string, 20)
+			for i := range bodies {
+				number := fmt.Sprintf(`{"totalPages":%d}`, i+2)
+				if tc.numbered {
+					number = paging(i+1, i+2)
+				}
+				bodies[i] = `{"` + list + `":[` + rows + `],"pagination":` + number + `}`
+			}
+			cli, asked := countedPages(t, bodies...)
+			err := walk(cli)
+			require.ErrorContains(t, err, tc.text, "%s, %s", name, list)
+			_, ok := errors.AsType[*monobank.RowError](err)
+			assert.False(t, ok)
+			assert.Equal(t, tc.asked, *asked, "%s, %s", name, list)
+		}
+	}
+}
+
+func lastOf[T any](seq iter.Seq2[T, error]) (last error) {
+	for _, err := range seq {
+		last = err
+	}
+
+	return last
+}
+
+// Whatever pages the bank repeats, a walk loses no row before it ends, gives none
+// twice, and ends: at most ten requests go by without a row that is new.
+func TestSubscriptionsAll_repeatedPagesProperty(t *testing.T) {
+	stopped := 0
+	for seed := range uint64(300) {
+		rnd := rand.New(rand.NewPCG(seed, 0x704))
+		var pages, bodies []string
+		var ids [][]string // of the readable rows
+		id := 0
+		for range 1 + rnd.IntN(8) {
+			var rows, good []string
+			for range 1 + rnd.IntN(3) {
+				if id++; rnd.IntN(2) == 0 {
+					rows = append(rows, fmt.Sprintf(`{"subscriptionId":"s%d","status":"active","chargedAt":"%[1]d"}`, id))
+				} else {
+					good = append(good, fmt.Sprintf("s%d", id))
+					rows = append(rows, fmt.Sprintf(`{"subscriptionId":"s%d","status":"active","amount":%[1]d,"ccy":980,"chargedAt":"2026-01-01T00:00:%02[1]dZ"}`, id))
+				}
+			}
+			pages, ids = append(pages, strings.Join(rows, ",")), append(ids, good)
+		}
+		numbered := seed%2 == 0
+		var order []int
+		at := 0
+		for i := range 60 {
+			if rnd.IntN(3) == 0 && at < len(pages)-1 {
+				at++
+			}
+			order = append(order, at)
+			number := `{"totalPages":60}`
+			if numbered {
+				number = paging(i+1, 60)
+			}
+			bodies = append(bodies, `{"%s":[`+pages[at]+`],"pagination":`+number+`}`)
+		}
+		for _, list := range []string{"list", "payments"} {
+			all := make([]string, len(bodies))
+			for i := range bodies {
+				all[i] = fmt.Sprintf(bodies[i], list)
+				if list == "payments" { // of the subscription that was asked for
+					all[i] = regexp.MustCompile(`"subscriptionId":"s\d+",`).ReplaceAllString(all[i], "")
+				}
+			}
+			cli, asked := countedPages(t, all...)
+			var got []string
+			var last error
+			if list == "list" {
+				for s, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}) {
+					if last = err; err == nil {
+						got = append(got, s.SubscriptionID)
+					}
+				}
+			} else {
+				for p, err := range cli.SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: time.Unix(statementFrom, 0)}) {
+					if last = err; err == nil {
+						got = append(got, fmt.Sprintf("s%d", p.Amount))
+					}
+				}
+			}
+			var want []string
+			for i := range order[:*asked] {
+				if i == 0 || order[i] != order[i-1] {
+					want = append(want, ids[order[i]]...)
+				}
+			}
+			// The page that ends the walk for being the same a third time gives nothing new.
+			require.Equal(t, want, got, "seed %d, %s", seed, list)
+			fresh := order[*asked-1] + 1
+			require.LessOrEqual(t, *asked, fresh*11, "seed %d, %s", seed, list)
+			if *asked < len(bodies) {
+				require.Error(t, last)
+				_, ok := errors.AsType[*monobank.RowError](last)
+				require.False(t, ok)
+				stopped++
+			}
+		}
+	}
+	assert.Greater(t, stopped, 300)
+}
+
 // Pages with nothing but rows already given yield nothing, so the caller
 // cannot stop the walk: it has to end by itself.
 func TestSubscriptionsAll_pagesWithoutANewRow(t *testing.T) {
@@ -291,7 +530,7 @@ func TestSubscriptionsAll_pagesWithoutANewRow(t *testing.T) {
 func TestSubscriptionListAll_badRowsAreNotSilent(t *testing.T) {
 	bodies := make([]string, 13)
 	for i := range bodies {
-		bodies[i] = fmt.Sprintf(`{"list":[{"subscriptionId":"a","status":"active","amount":2},{}],"pagination":{"currentPage":%d,"totalPages":13}}`, i+1)
+		bodies[i] = fmt.Sprintf(`{"list":[{"subscriptionId":"a","status":"active","amount":2},{"amount":%d}],"pagination":{"currentPage":%d,"totalPages":13}}`, i, i+1)
 	}
 	cli, asked := countedPages(t, bodies...)
 	errs := 0

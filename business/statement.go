@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -32,12 +33,32 @@ import (
 // Personal/Corporate Open API; it is not known whether the server
 // enforces one.
 //
-// A row without an amount, or with null for it, is an error wrapping
-// [monobank.ErrEmptyResponse] that names the row, counting from 1. A row
-// without a time is returned with a zero Time.
+// A row that cannot be read is left out, and a [monobank.RowError] comes beside
+// the others. So is one without an amount, or with null for it; the error then
+// wraps [monobank.ErrEmptyResponse] too. A row without a time is returned with a
+// zero Time.
 // https://corp-api.monobank.ua/docs/#operation/get-statement
 func (c *Client) Statement(ctx context.Context, account string, from, to time.Time,
 	direction StatementDirection, limit int) (StatementItems, error) {
+
+	page, err := c.statementPage(ctx, account, from, to, direction, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	return page.items, lostRows("", page.lost)
+}
+
+// statementPage is an answer of [Client.Statement].
+type statementPage struct {
+	items StatementItems
+	lost  []rowerr.Lost
+	// came is the number of rows, the lost ones included.
+	came int
+}
+
+func (c *Client) statementPage(ctx context.Context, account string, from, to time.Time,
+	direction StatementDirection, limit int) (*statementPage, error) {
 
 	// Refuse to construct a URL with the zero value of time.Time,
 	// which encodes to Unix=-62135596800 and silently asks the bank for
@@ -80,19 +101,17 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var rows []statementRow
-	if err := c.do(req, &rows, http.StatusOK); err != nil {
+	var list rowerr.List[statementRow]
+	if err := c.do(req, &list, http.StatusOK); err != nil {
 		return nil, err
 	}
-	out := make(StatementItems, len(rows))
-	for i := range rows {
-		if !rows[i].hasAmount {
-			return nil, seen.Missing("[].amount", noFieldError(inRow("amount", i)))
-		}
-		out[i] = rows[i].StatementItem
+	out := make(StatementItems, len(list.Rows))
+	for i := range list.Rows {
+		out[i] = list.Rows[i].StatementItem
 	}
+	_ = seen.Rows(lostRows("", list.Lost)) // the caller makes it again
 
-	return out, nil
+	return &statementPage{out, list.Lost, list.Len()}, nil
 }
 
 // StatementMaxLimit is the largest limit the spec allows for

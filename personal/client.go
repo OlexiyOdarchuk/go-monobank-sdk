@@ -132,11 +132,11 @@ func (c *Client) pause(ctx context.Context, d time.Duration) error {
 // The interval counts from the end of a call, not from its start: the
 // client may have retried it, and the bank's limit applies to the last
 // request it got.
-func (c *Client) statementFetcher(ctx context.Context, accountID string) bank.StatementFetcher {
+func (c *Client) statementFetcher(ctx context.Context, accountID string) statement.PageFetcher {
 	every := c.c.StatementPacing()
 	var last time.Time
 
-	return func(from, to time.Time) (bank.Transactions, error) {
+	return func(from, to time.Time) (*statement.Page, error) {
 		if every > 0 && !last.IsZero() {
 			if d := every - c.clock().Sub(last); d > 0 {
 				if err := c.pause(ctx, d); err != nil {
@@ -146,11 +146,8 @@ func (c *Client) statementFetcher(ctx context.Context, accountID string) bank.St
 		}
 		page, err := c.statementPage(ctx, accountID, from, to)
 		last = c.clock()
-		if err != nil {
-			return nil, err
-		}
 
-		return page.All, nil
+		return page, err
 	}
 }
 
@@ -245,12 +242,11 @@ func checkPeriod(from, to time.Time) error {
 // bank's clock.
 //
 // An answer of null, not a list, is an error wrapping
-// [monobank.ErrEmptyResponse]. A row without id, time or amount is an error
-// that names its place in the answer. A
-// row whose id or time cannot be read is an error too. One with an amount
-// or a currency code that cannot be read is left out, and the other rows come
-// with an error matching [bank.ErrStatementRowsUnreadable]. Another field of an
-// unexpected JSON type reads as absent.
+// [monobank.ErrEmptyResponse]. A row without id, time or amount is left out,
+// and so is one in which one of these, another amount or the currency code cannot
+// be read. The other rows come with an error that has a [monobank.RowError] for
+// each lost one and matches [bank.ErrStatementRowsUnreadable]. Another field of
+// an unexpected JSON type reads as absent.
 //
 // The rows do not carry the account currency, so Amount and Balance
 // may come with a zero Code; [bank.Transaction] says when, and
@@ -262,7 +258,7 @@ func (c *Client) Transactions(ctx context.Context, accountID string, from, to ti
 		return nil, err
 	}
 
-	return page.Rows, page.Refused()
+	return page.Rows, page.Lost()
 }
 
 func (c *Client) statementPage(ctx context.Context, accountID string, from, to time.Time) (*statement.Page, error) {
@@ -278,6 +274,8 @@ func (c *Client) statementPage(ctx context.Context, accountID string, from, to t
 		uri += "/" + strconv.FormatInt(to.Unix(), 10)
 	}
 
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -287,6 +285,8 @@ func (c *Client) statementPage(ctx context.Context, accountID string, from, to t
 	if err := c.do(req, out, http.StatusOK); err != nil {
 		return nil, err
 	}
+
+	_ = seen.Rows(out.Lost()) // the caller gets it from the page
 
 	return out, nil
 }
@@ -310,10 +310,10 @@ func (c *Client) statementPage(ctx context.Context, accountID string, from, to t
 // rows newer than that hour are not returned, and there is no error, even
 // when to comes from elsewhere (a webhook, a database, the last row).
 //
-// The rows that cannot be read are left out, and an error matching
-// [bank.ErrStatementRowsUnreadable] comes at the end, after the rest of the
-// range. If the error matches nothing else, no other row is missing, and there
-// is no need to call again.
+// The rows that cannot be read, see [Client.Transactions], are left out, and the
+// rest of the range is read. The error then matches
+// [bank.ErrStatementRowsUnreadable]. If [errors.As] finds a [monobank.RowError]
+// in it, nothing but such rows is missing, and there is no need to call again.
 //
 // The spec allows one statement call per 60 s, so consecutive requests
 // of one range call are spaced by [monobank.WithStatementPacing]
@@ -352,15 +352,8 @@ func (c *Client) TransactionsRange(ctx context.Context, accountID string, from, 
 	if to.IsZero() {
 		to = now
 	}
-	var all bank.Transactions
-	_, err := statement.Range(ctx, from, to, now, c.statementFetcher(ctx, accountID),
-		func(tx bank.Transaction) bool {
-			all = append(all, tx)
 
-			return true
-		})
-
-	return all, err
+	return statement.All(ctx, from, to, now, c.statementFetcher(ctx, accountID))
 }
 
 // webhookRequest is the body of POST /personal/webhook. Filter is not a

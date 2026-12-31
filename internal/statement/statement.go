@@ -10,8 +10,11 @@ import (
 	"fmt"
 	"time"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // futureSlack is how far past the caller's clock the walk may start, so
@@ -40,31 +43,79 @@ const futureSlack = int64(time.Hour / time.Second)
 // to it would end with an error after hundreds of requests.
 //
 // It returns cont=false when yield stopped the iteration, and the
-// first error of a fetch, wrapped with the window it failed in. A stand-in for
-// a row that cannot be read (see [Page.All]) is not passed to yield. The walk
-// goes on, and the error for all of them comes at its end, joined with that of
-// a fetch if there is one.
-func Range(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetcher,
-	yield func(bank.Transaction) bool) (cont bool, err error) {
+// first error of a fetch, wrapped with the window it failed in.
+//
+// For a row that cannot be read yield gets a [monobank.RowError], in the place
+// that the time of the row gives it, or before the other rows of its page if
+// that time cannot be read or is outside the window; the walk goes on. So a
+// caller who stops at any error has not passed over a row. Such a row without a
+// time can come on two pages, and is then reported twice. When the range takes
+// more than one request, the text names the window of the row's page. A full page without any time ends the walk, as
+// nothing tells what is left of the window.
+func Range(ctx context.Context, from, to, now time.Time, fetch PageFetcher,
+	yield func(bank.Transaction, error) bool) (cont bool, err error) {
 
-	var refused refusal
-	cont, err = walk(ctx, from, to, now, fetch, func(tx bank.Transaction) bool {
-		if row, ok := standsFor(&tx); ok {
-			refused = append(refused, row)
+	// The errors for the stand-ins of the last page, by their ID.
+	var lost map[string][]*monobank.RowError
+	whole := windowText(from, to)
 
-			return true
+	return walk(ctx, from, to, now, func(from, to time.Time) (bank.Transactions, error) {
+		page, err := fetch(from, to)
+		if err != nil {
+			return nil, err
+		}
+		standIns, timed := page.standIns(from, to)
+		if n := len(standIns); n >= bank.StatementMaxRows && len(page.Rows) == 0 && timed == 0 {
+			return nil, jsonfield.Unusable(fmt.Errorf("bank: a full page of %d rows has no time that can be read, so the rest of the statement cannot be paged", n))
+		}
+		// The numbers count anew in each page, so with several the text says in
+		// which.
+		in := windowText(from, to)
+		if in == whole {
+			in = ""
+		}
+		lost = make(map[string][]*monobank.RowError, len(standIns))
+		for i, row := range rowerr.Of(page.lostIn(in)) {
+			id := standIns[i].ID
+			lost[id] = append(lost[id], row)
 		}
 
-		return yield(tx)
-	})
-	switch {
-	case !cont || len(refused) == 0:
-		return cont, err
-	case err == nil:
-		return true, refused
-	}
+		return append(standIns, page.Rows...), nil
+	}, func(tx bank.Transaction) bool {
+		if rows := lost[tx.ID]; len(rows) > 0 {
+			lost[tx.ID] = rows[1:]
 
-	return true, errors.Join(refused, err)
+			return yield(bank.Transaction{}, rows[0])
+		}
+
+		return yield(tx, nil)
+	})
+}
+
+// windowText is the text of a window for an error.
+func windowText(from, to time.Time) string {
+	return time.Unix(from.Unix(), 0).Format(time.RFC3339) + ".." + time.Unix(to.Unix(), 0).Format(time.RFC3339)
+}
+
+// PageFetcher fetches a single window [from, to], as a [bank.StatementFetcher].
+type PageFetcher func(from, to time.Time) (*Page, error)
+
+// All collects what [Range] gives: the rows, and the error for those that
+// cannot be read together with the one that ended the walk, if there is one.
+func All(ctx context.Context, from, to, now time.Time, fetch PageFetcher) (bank.Transactions, error) {
+	var all bank.Transactions
+	var lost []*monobank.RowError
+	_, err := Range(ctx, from, to, now, fetch, func(tx bank.Transaction, err error) bool {
+		if row, ok := errors.AsType[*monobank.RowError](err); ok {
+			lost = append(lost, row)
+		} else {
+			all = append(all, tx)
+		}
+
+		return true
+	})
+
+	return all, rowerr.End(rowerr.Join(lost, lostPrefix), err)
 }
 
 // CheckFrom refuses a from that is not later than 1970-01-01 UTC, in the whole
@@ -111,8 +162,7 @@ func walk(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetc
 		wFrom, wTo := time.Unix(start, 0), time.Unix(end, 0)
 		cont, err := bank.DrainWindow(wFrom, wTo, fetch, yield)
 		if err != nil {
-			return true, fmt.Errorf("range %s..%s: %w",
-				wFrom.Format(time.RFC3339), wTo.Format(time.RFC3339), err)
+			return true, fmt.Errorf("range %s: %w", windowText(wFrom, wTo), err)
 		}
 		if !cont {
 			return false, nil

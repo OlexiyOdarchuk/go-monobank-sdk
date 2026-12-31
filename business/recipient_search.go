@@ -200,7 +200,9 @@ func (r SalaryRegistryRecipientError) Format(f fmt.State, verb rune) {
 // identifier gives RECIPIENT_NOT_FOUND as well.
 //
 // A 200 without a registryState, or with a blank one, or without recipients, is
-// an error wrapping [monobank.ErrEmptyResponse]. An empty list is not.
+// an error wrapping [monobank.ErrEmptyResponse]. An empty list is not. A
+// recipient that cannot be read is left out, and a [monobank.RowError] comes
+// beside the result with the others.
 // https://corp-api.monobank.ua/docs/#operation/search-salary-registry-recipients
 func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchSalaryRegistryRecipientRequest) (*SalaryRegistryRecipientSearchResponse, error) {
 	if in == nil {
@@ -228,16 +230,16 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	readpost.Mark(req)
-	var out SalaryRegistryRecipientSearchResponse
+	var out recipientsAnswer
 	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if blank(string(out.RegistryState)) {
 		return nil, seen.Missing("registryState", noFieldError("registryState"))
 	}
-	if out.Recipients == nil {
+	if out.Recipients.Rows == nil {
 		return nil, seen.Missing("recipients", noFieldError("recipients"))
 	}
 
-	return &out, nil
+	return out.result(), seen.Rows(lostRows("recipients", out.Recipients.Lost))
 }

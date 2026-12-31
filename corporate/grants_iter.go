@@ -11,6 +11,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // ErrGrantCursorRepeated ends [Client.GrantsIter] when the bank returns a
@@ -30,11 +31,11 @@ const maxGrantsLimit = 100
 //		process(g)
 //	}
 //
-// An error is the last element, and the grants before it are valid. One that
-// matches only [ErrGrantsUnreadable] comes after the last page and names the
-// rows that were left out. Any other ends the walk early, so the rest was not
-// read; it holds the rows left out before it too. A cursor that the bank returns a second time is
-// [ErrGrantCursorRepeated]. Each range over the sequence starts from the
+// A row that cannot be read gives a [monobank.RowError] after the grants of its
+// page, and the walk goes on. The loop above stops there; to read the rest, go on
+// after such an error. Any other error is the last element and ends the walk
+// early, so the rest was not read; the grants before it are valid. A cursor that
+// the bank returns a second time is [ErrGrantCursorRepeated]. Each range over the sequence starts from the
 // first page.
 //
 // The bank allows 10 requests a minute per X-Key-Id, and every one counts,
@@ -48,38 +49,38 @@ const maxGrantsLimit = 100
 func (c *Client) GrantsIter(ctx context.Context) iter.Seq2[GrantInfo, error] {
 	return func(yield func(GrantInfo, error) bool) {
 		var (
-			cursor     string
-			used       = map[string]bool{}
-			unreadable error // what was skipped on the pages so far
+			cursor string
+			used   = map[string]bool{}
 		)
-		end := func(err error) {
-			if err = errors.Join(unreadable, err); err != nil {
-				_ = yield(GrantInfo{}, err)
-			}
-		}
-		for n := 1; ; n++ {
+		for {
 			page, err := c.grantsPage(ctx, maxGrantsLimit, cursor, c.grantsPace.wait)
-			if err != nil {
-				if !errors.Is(err, ErrGrantsUnreadable) {
-					end(err)
+			if page == nil {
+				_ = yield(GrantInfo{}, err)
 
-					return
-				}
-				unreadable = errors.Join(unreadable, fmt.Errorf("page %d: %w", n, err))
+				return
 			}
 			for i := range page.Grants {
 				if !yield(page.Grants[i], nil) {
 					return
 				}
 			}
-			if page.NextCursor == nil {
-				end(nil)
+			rows := rowerr.Of(err)
+			for _, row := range rows {
+				if !yield(GrantInfo{}, row) {
+					return
+				}
+			}
+			if err != nil && rows == nil {
+				_ = yield(GrantInfo{}, err)
 
+				return
+			}
+			if page.NextCursor == nil {
 				return
 			}
 			cursor = *page.NextCursor
 			if used[cursor] {
-				end(ErrGrantCursorRepeated)
+				_ = yield(GrantInfo{}, ErrGrantCursorRepeated)
 
 				return
 			}

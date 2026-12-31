@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // The bookingStatus parameter of the published spec takes "booked", "pending"
@@ -88,7 +90,7 @@ func TestAccountReport_logHasTheCountOfPendingRows(t *testing.T) {
 		Booked:  TransactionList{{TransactionID: "b1"}},
 		Pending: TransactionList{{TransactionID: "p1", Creditor: &Party{Name: "SECRETNAME"}}, {TransactionID: "p2"}},
 	}
-	wire := reportWire{Booked: report.Booked, Pending: report.Pending}
+	wire := reportWire{Booked: rowerr.List[Transaction]{Rows: report.Booked}, Pending: rowerr.List[Transaction]{Rows: report.Pending}}
 	for _, v := range []any{report, TransactionsResponse{Transactions: &report}, wire, statementWire{Transactions: &wire}} {
 		out := fmt.Sprintf("%+v", v)
 		assert.Contains(t, out, "booked:1")

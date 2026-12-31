@@ -163,9 +163,8 @@ func TestTransactionsRangeIter_zeroToIsNowOnEveryRange(t *testing.T) {
 }
 
 // A statement row with "time":null is read as a row without a time, which
-// cannot be placed in the window: the range and the iterator stop with an
-// error, where they would skip it or end early with rows unread.
-func TestTransactionsRange_rowWithNullTimeIsAnError(t *testing.T) {
+// cannot be placed in the window: it is reported, and the other rows come.
+func TestTransactionsRange_rowWithNullTime(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"id":"1","time":1700000100,"amount":1},{"id":"no-time","time":null,"amount":1}]`))
 	})
@@ -173,9 +172,9 @@ func TestTransactionsRange_rowWithNullTimeIsAnError(t *testing.T) {
 
 	got, err := c.TransactionsRange(context.Background(), "rq", "0", from, to)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "row 2 of 2")
+	assert.Contains(t, err.Error(), "row 2: no time")
 	assert.NotContains(t, err.Error(), "no-time")
-	assert.Empty(t, got)
+	assert.Len(t, got, 1)
 
 	var iterErr error
 	for _, err := range c.TransactionsRangeIter(context.Background(), "rq", "0", from, to) {
@@ -184,7 +183,7 @@ func TestTransactionsRange_rowWithNullTimeIsAnError(t *testing.T) {
 		}
 	}
 	require.Error(t, iterErr)
-	assert.Contains(t, iterErr.Error(), "row 2 of 2")
+	assert.Contains(t, iterErr.Error(), "row 2: no time")
 }
 
 func TestTransactionsRangeKeepsOutOfBoundsError(t *testing.T) {
