@@ -1,0 +1,33 @@
+---
+// Starts the animation of the home page and works its button: the loop has no end, and a
+// move longer than 5 s must have a way to stop it (WCAG 2.2.2). The pictures and the button
+// are in the page's frontmatter, from which Starlight builds the hero: the page has the
+// still and a hidden button, so without scripts nothing moves that cannot be stopped.
+// Under `prefers-reduced-motion` it stays that way.
+// `#still` and a new `#play-N` work as in Animation.astro. The loop starts on the still, and
+// the browser keeps the old picture until the new one is there, so nothing jumps.
+---
+
+<script>
+  const hero = document.querySelector<HTMLElement>('.hero-html');
+  const button = hero?.querySelector<HTMLButtonElement>('.mono-animation-button');
+  if (hero && button) {
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    let run = 0;
+    let playing = false;
+    const show = (play: boolean) => {
+      playing = play;
+      run += 1;
+      for (const image of hero.querySelectorAll('img')) image.src = `${image.src.split('#')[0]}#${play ? `play-${run}` : 'still'}`;
+      button.textContent = play ? button.dataset.stop! : button.dataset.play!;
+    };
+    button.addEventListener('click', () => show(!playing));
+    const follow = () => {
+      button.hidden = reduce.matches;
+      if (reduce.matches && playing) show(false);
+    };
+    reduce.addEventListener('change', follow);
+    follow();
+    if (!reduce.matches) show(true);
+  }
+</script>
