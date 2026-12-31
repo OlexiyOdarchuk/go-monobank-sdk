@@ -118,7 +118,8 @@ const inNames = "\u00b7\u30fb\u3007"
 // digits, marks and the characters of inNames pass, which names of every
 // script are written with; the mapping turns many of the others, circled
 // letters for example, into ASCII. It does so with the digits of two blocks
-// too, so they are refused: with them a name becomes an IPv4 address.
+// too, so they are refused: with them a name becomes an IPv4 address. A label
+// that mixes writing directions is refused by clients, see mixesDirections.
 //
 // Letters that only the mapping table tells from the others still pass,
 // U+2102 (a double-struck C) for example: the standard library has no such
@@ -138,8 +139,61 @@ func misreadHost(host string) string {
 			return "the host has a character that is not a letter, a digit or a mark"
 		}
 	}
+	host, _, _ = strings.Cut(host, ":") // the port
+	if slices.ContainsFunc(strings.Split(host, "."), mixesDirections) {
+		return "a label of the host mixes writing directions"
+	}
 
 	return ""
+}
+
+// rightToLeft are the scripts whose letters are written from right to left,
+// those of Unicode 15 (Go 1.26). Later ones are not named.
+var rightToLeft = []*unicode.RangeTable{
+	unicode.Adlam, unicode.Arabic, unicode.Avestan, unicode.Chorasmian, unicode.Cypriot,
+	unicode.Elymaic, unicode.Hanifi_Rohingya, unicode.Hatran, unicode.Hebrew,
+	unicode.Imperial_Aramaic, unicode.Inscriptional_Pahlavi, unicode.Inscriptional_Parthian,
+	unicode.Kharoshthi, unicode.Lydian, unicode.Mandaic, unicode.Manichaean,
+	unicode.Mende_Kikakui, unicode.Meroitic_Cursive, unicode.Meroitic_Hieroglyphs,
+	unicode.Nabataean, unicode.Nko, unicode.Old_Hungarian, unicode.Old_North_Arabian,
+	unicode.Old_Sogdian, unicode.Old_South_Arabian, unicode.Old_Turkic, unicode.Old_Uyghur,
+	unicode.Palmyrene, unicode.Phoenician, unicode.Psalter_Pahlavi, unicode.Samaritan,
+	unicode.Sogdian, unicode.Syriac, unicode.Thaana, unicode.Yezidi,
+}
+
+// isRightToLeft reports whether r is a letter of a right-to-left script. The
+// digits of N'Ko and Adlam are written so too, and U+0640, which lengthens an
+// Arabic letter, is of no script to Unicode.
+func isRightToLeft(r rune) bool {
+	return r == '\u0640' || unicode.IsLetter(r) && unicode.In(r, rightToLeft...) ||
+		unicode.IsDigit(r) && unicode.In(r, unicode.Nko, unicode.Adlam)
+}
+
+// isArabicNumber reports whether r is a digit that stands only among
+// right-to-left letters: the Arabic-Indic ones and those of Hanifi Rohingya.
+// U+06F0 to U+06F9 are like the ASCII digits.
+func isArabicNumber(r rune) bool {
+	return r >= '\u0660' && r <= '\u0669' || unicode.IsDigit(r) && unicode.Is(unicode.Hanifi_Rohingya, r)
+}
+
+// mixesDirections reports whether label breaks the rule for right-to-left
+// names (RFC 5893, section 2), so that no client looks it up: a label with
+// right-to-left letters or Arabic numbers begins with such a letter and has
+// no letter of another script. The rest of the rule is not checked, because
+// the standard library has no table of the bidirectional classes.
+func mixesDirections(label string) bool {
+	var rightToLeft, leftToRight bool
+	for _, r := range label {
+		switch {
+		case isRightToLeft(r), isArabicNumber(r):
+			rightToLeft = true
+		case unicode.IsLetter(r):
+			leftToRight = true
+		}
+	}
+	first, _ := utf8.DecodeRuneInString(label)
+
+	return rightToLeft && (leftToRight || !isRightToLeft(first))
 }
 
 // hasDotSegment reports whether path has a segment "." or "..". Clients
