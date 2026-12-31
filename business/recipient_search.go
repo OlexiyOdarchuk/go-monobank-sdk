@@ -3,13 +3,13 @@ package business
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -215,9 +215,9 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 	if err := checkPerson("", in.INN, in.DocumentType, in.DocumentNumber, in.DocumentSeries); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "business", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()

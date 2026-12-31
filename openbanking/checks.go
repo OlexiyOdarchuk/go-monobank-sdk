@@ -14,7 +14,8 @@ import (
 // ErrInvalidRequest is wrapped in the error of a call whose header, path
 // or query parameter, or body field does not have the form or a value the
 // spec gives it, or breaks a rule that the method's doc calls the SDK's
-// own. Nothing is sent. The text names the field and the rule,
+// own. So it is for text that is not UTF-8, for example in windows-1251, in the
+// path, the query or the body. Nothing is sent. The text names the field and the rule,
 // never the value. Each method lists what it checks. Beyond that, every
 // method checks its [PaymentProduct], if it takes one, and its
 // X-Request-ID, see [ContextWithRequestID] and [RequestIDAuth].

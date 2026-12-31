@@ -1583,7 +1583,8 @@ case acquiring.HealthActive:       // ok
   process, in no guaranteed order: compare `modifiedDate` yourself.
 - `OnUnparsed` receives a signed state the SDK cannot read (one with a key
   repeated in its object at any depth too), or one without
-  `invoiceId`, `status`, `amount` or `ccy` (`*acquiring.UnparsedWebhook`).
+  `invoiceId`, `status`, `amount` or `ccy`, or a refund's status
+  (`*acquiring.UnparsedWebhook`).
   Without that function: 400, and `ErrWebhookUnparsed` in `OnError`; set at
   least one of the two.
 - `Deduper` / `NewMemoryDeduper(n)` — LRU; the handler keys a delivery
@@ -1722,7 +1723,8 @@ Every endpoint with a natural cursor ships an `iter.Seq2` wrapper:
   the booked entries, then the pending ones. A cursor that repeats is
   `openbanking.ErrRepeatedPage`, a link without one is `openbanking.ErrUnreadablePageLink`.
 - `acquiring.Client.SubscriptionListAll` / `SubscriptionPaymentsAll` —
-  subscriptions and their payments.
+  subscriptions and their payments. Do not change subscriptions inside the
+  loop: the rest of the list moves, and some are never seen. Collect the IDs first.
 
 All honor `break` (stop further HTTP calls) and `ctx.Done()`.
 

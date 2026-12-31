@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // Limits of merchantPaymInfo in the spec (v2412). maxLength counts
@@ -64,12 +67,15 @@ var (
 	// ErrInvalidRequest is returned for a request that breaks another rule
 	// of the spec, before it is sent. The text says which:
 	//
+	//   - any call: text that is not UTF-8, for example in windows-1251, in the
+	//     body or the query;
 	//   - [Client.WalletPayment]: not exactly one of CardToken, GToken and
 	//     AToken, no Currency or no InitiationKind;
 	//   - [Client.SyncPayment]: not exactly one of CardData, ApplePay and
 	//     GooglePay, or no Currency;
-	//   - [Client.SubscriptionCreate]: an Interval that is not a number
-	//     above 0 with one of d, w, m, y;
+	//   - [Client.CreateInvoice]: a negative Currency or Validity;
+	//   - [Client.SubscriptionCreate]: the same, or an Interval that is not a
+	//     number above 0 with one of d, w, m, y;
 	//   - [Client.SubscriptionEdit]: an Action other than
 	//     [SubscriptionCancel];
 	//   - [Client.SubscriptionList], [Client.SubscriptionPayments] and their
@@ -219,6 +225,19 @@ func checkInterval(interval string) error {
 	return nil
 }
 
+// checkCurrencyAndValidity refuses a negative currency code and a negative
+// lifetime in request, the name of the type. Zero of either stays off the wire.
+func checkCurrencyAndValidity(request string, ccy currency.Code, validity int64) error {
+	switch {
+	case ccy < 0:
+		return invalid(request + ".Currency must not be negative")
+	case validity < 0:
+		return invalid(request + ".Validity must not be negative")
+	}
+
+	return nil
+}
+
 // checkPage checks the period and the page of a subscription list. The
 // query has whole seconds, so they are what is compared.
 func checkPage(from, to time.Time, limit, page int) error {
@@ -239,7 +258,7 @@ func checkPage(from, to time.Time, limit, page int) error {
 // [BasketItem.Total] drops. Any other request is what encoding/json makes
 // of in.
 func marshalOrder(in any, info *MerchantPaymInfo) ([]byte, error) {
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil || info == nil || !slices.ContainsFunc(info.BasketOrder, isFreeLine) {
 		return body, err
 	}
@@ -257,14 +276,14 @@ func marshalOrder(in any, info *MerchantPaymInfo) ([]byte, error) {
 			lines[i]["total"] = json.RawMessage("0")
 		}
 	}
-	if order["basketOrder"], err = json.Marshal(lines); err != nil {
+	if order["basketOrder"], err = reqtext.Marshal(lines, "acquiring", ErrInvalidRequest); err != nil {
 		return nil, err
 	}
-	if req["merchantPaymInfo"], err = json.Marshal(order); err != nil {
+	if req["merchantPaymInfo"], err = reqtext.Marshal(order, "acquiring", ErrInvalidRequest); err != nil {
 		return nil, err
 	}
 
-	return json.Marshal(req)
+	return reqtext.Marshal(req, "acquiring", ErrInvalidRequest)
 }
 
 func isFreeLine(line BasketItem) bool {

@@ -117,21 +117,23 @@ func TestBatchEmployeeIdentification_limits(t *testing.T) {
 			assertUploadRefused(t, oneEmployee(id), "employee 1: identification must be 1 to 50 characters")
 		})
 	}
+	t.Run("refused 50 bad bytes", func(t *testing.T) {
+		assertUploadRefused(t, oneEmployee(strings.Repeat("\xff", 50)), "employees[0].identification is not valid UTF-8")
+	})
 	t.Run("refused blank", func(t *testing.T) {
 		assertUploadRefused(t, oneEmployee(" "), "employee 1: identification is empty or blank")
 	})
 	sent := map[string]string{
-		"1 ascii":      "1",
-		"1 cyrillic":   "ж",
-		"1 emoji":      "😀",
-		"2 ascii":      "12",
-		"49 ascii":     strings.Repeat("1", 49),
-		"50 ascii":     strings.Repeat("1", 50),
-		"26 cyrillic":  cyr(26),
-		"49 cyrillic":  cyr(49),
-		"50 cyrillic":  cyr(50),
-		"50 emoji":     emoji(50),
-		"50 bad bytes": strings.Repeat("\xff", 50),
+		"1 ascii":     "1",
+		"1 cyrillic":  "ж",
+		"1 emoji":     "😀",
+		"2 ascii":     "12",
+		"49 ascii":    strings.Repeat("1", 49),
+		"50 ascii":    strings.Repeat("1", 50),
+		"26 cyrillic": cyr(26),
+		"49 cyrillic": cyr(49),
+		"50 cyrillic": cyr(50),
+		"50 emoji":    emoji(50),
 	}
 	for name, id := range sent {
 		t.Run("sent "+name, func(t *testing.T) {
