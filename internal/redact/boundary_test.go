@@ -118,3 +118,11 @@ func TestSnippetCutBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestSnippetControlCharacters(t *testing.T) {
+	// A control character of ASCII (up to 0x1f, and 0x7f) becomes a space, so
+	// the text stays on one line; its printable neighbours are kept.
+	if got, want := redact.Snippet([]byte("a\x00b\x1fc d!e~f\x7fg"), 100), "a b c d!e~f g"; got != want {
+		t.Errorf("Snippet = %q, want %q", got, want)
+	}
+}
