@@ -109,19 +109,18 @@ func TestUndocumented_Models(t *testing.T) {
 		reflect.TypeFor[OrderStateInfo](), reflect.TypeFor[OrderShortInfo](), reflect.TypeFor[CreateOrderResponse](),
 		reflect.TypeFor[ReturnResponse](), reflect.TypeFor[CheckInstallmentsResponse](), reflect.TypeFor[QRCartIdentifierResponse](),
 		reflect.TypeFor[ValidateClientResponse](), reflect.TypeFor[ValidateClientSimpleResponse](),
-		asReport(new(DailyReportResponse)).typ(), asLetter(new(OrderData)).typ(),
+		reflect.TypeFor[reportWire](), asLetter(new(OrderData)).typ(),
 	)
 }
 
 // The types that also read a text are named by what the spec says.
 func TestUndocumented_ExpectedTypes(t *testing.T) {
-	report, letter := asReport(new(DailyReportResponse)).typ(), asLetter(new(OrderData)).typ()
+	report, letter := reflect.TypeFor[reportWire](), asLetter(new(OrderData)).typ()
 	for _, tt := range []struct {
 		model      reflect.Type
 		body, want string
 	}{
-		{report, `{"orders":[{"commission_percent":"1.5","total_sum":"x"}]}`, "orders[].total_sum: expected a number, got a string"},
-		{report, `{"orders":[{"commission_percent":true}]}`, "orders[].commission_percent: expected a number, got a boolean"},
+		{report, `{"orders":{"SECRET":1}}`, "orders: expected an array, got an object"},
 		{letter, `{"header":{"request_id":5,"contract_number":true}}`, "header.contract_number: expected a string, got a boolean"},
 		{letter, `{"expansion":{"invoice":{"invoice_amount":true}}}`, "expansion.invoice.invoice_amount: expected a number, got a boolean"},
 		{letter, `{"expansion":{"bank":{"available_parts_count":"three"}}}`, "expansion.bank.available_parts_count: expected an integer, got a string"},

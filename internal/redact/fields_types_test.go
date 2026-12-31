@@ -482,7 +482,7 @@ var shownFields = map[string][]string{
 		"jar.SendInfo.LongJarID", "openbanking.AccountDetails.ResourceID", "openbanking.AccountOptions.ConsentID",
 		"openbanking.CreateConsentResponse.ConsentID", "openbanking.CreatePaymentResponse.PaymentID",
 		"openbanking.PaymentAuthorisationsResponse.AuthorisationIDs",
-		"openbanking.StartAuthorisationResponse.AuthorisationID", "openbanking.Transaction.TransactionID",
+		"openbanking.Transaction.TransactionID",
 		"webhook/relay.KeyInfo.ID", "webhook/relay.TargetStatus.ID",
 	},
 	"an internal counter, limit or lock": {

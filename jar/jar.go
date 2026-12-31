@@ -82,6 +82,7 @@ import (
 	"slices"
 	"strings"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
@@ -107,8 +108,7 @@ const (
 
 // ErrNotFound indicates the jar does not exist or the ID is invalid:
 // a 404, or a 400 with errCode DEFAULT_ERROR and errText "invalid
-// alias" from api.monobank.ua, where the error also wraps the
-// [*APIError]. A missing short id is not ErrNotFound: send.monobank.ua
+// alias" from api.monobank.ua. The error also wraps the [*APIError]. A missing short id is not ErrNotFound: send.monobank.ua
 // currently answers it with a 200 and errCode 7014, whose text it also
 // uses for a temporary failure; see [Client.ByShortID].
 var ErrNotFound = errors.New("jar: not found")
@@ -158,7 +158,8 @@ var ErrInsecureBaseURL = errors.New("jar: base URL must be https for non-loopbac
 var ErrInvalidBaseURL = errors.New("jar: invalid base URL")
 
 // MaxResponseBytes is the cap on response size. Jar-endpoint bodies
-// are tiny (<10 KiB); 1 MiB leaves plenty of headroom.
+// are tiny (<10 KiB); 1 MiB leaves plenty of headroom. A 200 with a longer body
+// is an error wrapping [monobank.ErrResponseTooLarge] and the [*APIError].
 const MaxResponseBytes = 1 << 20
 
 // APIError is a non-success response from either jar endpoint. The
@@ -227,6 +228,13 @@ func (e *APIError) Error() string {
 	}
 
 	return msg
+}
+
+// Is reports whether the status is that of target, one of
+// [monobank.ErrUnauthorized], [monobank.ErrForbidden], [monobank.ErrNotFound]
+// and [monobank.ErrTooManyRequests].
+func (e *APIError) Is(target error) bool {
+	return (&monobank.APIError{StatusCode: e.StatusCode}).Is(target)
 }
 
 // LogValue implements [slog.LogValuer] with the text of Error.
@@ -428,9 +436,9 @@ func (aux *sendAnswer) sendInfo() (s SendInfo) {
 	s.JarGoal, s.JarStatus = aux.JarGoal.V, aux.JarStatus.V
 	s.IsTrusted, s.OwnerName = aux.IsTrusted.V, aux.OwnerName.V
 	switch {
-	case aux.LongJarID != "":
+	case strings.TrimSpace(aux.LongJarID) != "":
 		s.LongJarID = aux.LongJarID
-	case aux.ExtJarID != "":
+	case strings.TrimSpace(aux.ExtJarID) != "":
 		s.LongJarID = aux.ExtJarID
 	}
 
@@ -458,7 +466,7 @@ func (c *sentCurrency) UnmarshalJSON(raw []byte) error {
 type Option func(*Client)
 
 // WithHTTPClient installs a custom *http.Client (default is an
-// *http.Client with a 15-second timeout, which applies to each attempt
+// *http.Client with a 60-second timeout, which applies to each attempt
 // of a retried call). A nil client is ignored, as in
 // [monobank.WithHTTPClient]. The client keeps a copy of h with
 // CheckRedirect replaced, and leaves h unchanged: the jar endpoints do
@@ -541,7 +549,7 @@ type Client struct {
 	userAgentErr error
 }
 
-// New returns a client with a 15-second default timeout per attempt that
+// New returns a client with a 60-second default timeout per attempt that
 // does not follow redirects, and that retries [Client.ByLongID] and
 // [Client.ByShortID] by default (see [WithRetry]). It returns an error
 // when [WithAPIBaseURL] / [WithSendBaseURL] were given an http:// URL on
@@ -614,7 +622,8 @@ func isInsecureBaseURL(u string) bool {
 // A 200 answer with an errCode, an errorCode or an errorDescription, or
 // without jarId, amount or currency (null and an empty jarId included), is not
 // returned as a jar:
-// the error wraps an [*APIError] with StatusCode 200. The other fields may
+// the error wraps an [*APIError] with StatusCode 200, as it does for a 200 that
+// is not JSON. The other fields may
 // be missing and are then empty, and so are those of another JSON type; see
 // [Info.HasClosed].
 //
@@ -669,7 +678,7 @@ func (c *Client) byLongID(
 		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL, longJarID))
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	// Only a 200 needs its body whole. For any other status the status is
 	// the answer, so a body that breaks off must not hide it: a 429 or a
 	// 5xx is still retried and still reaches the caller as the bank's
@@ -678,8 +687,9 @@ func (c *Client) byLongID(
 		return nil, networkFailure(ctx, "read response body", scrubURL(err, u, safeURL, longJarID))
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, ErrNotFound
+		return nil, notFound(body)
 	}
+	body, tooLarge := cutBody(body)
 	if resp.StatusCode != http.StatusOK {
 		apiErr := decodeAPIError(resp.StatusCode, body)
 		if isTransientStatus(resp.StatusCode) {
@@ -688,6 +698,9 @@ func (c *Client) byLongID(
 
 		return nil, apiErr
 	}
+	if tooLarge != nil {
+		return nil, tooLarge
+	}
 	if err := errCodeIn200(body); err != nil {
 		return nil, err
 	}
@@ -695,7 +708,7 @@ func (c *Client) byLongID(
 	out, err := decodeInfo(body)
 	seen.Decoded(new(infoAnswer), body, err)
 	if err != nil {
-		return nil, fmt.Errorf("jar: decode response: %w", err)
+		return nil, undecoded(err, body)
 	}
 	if err := requireJarField(body, "jarId", "amount", "goal", "title", "ownerName", "currency"); err != nil {
 		return nil, seen.Missing("jarId", err)
@@ -809,8 +822,9 @@ type shortIDRequest struct {
 //
 // A 200 answer with an errCode, an errorCode or an errorDescription, or
 // without any of extJarId, longJarId, jarAmount and jarGoal, is not returned as
-// a jar: the error
-// wraps an [*APIError] with StatusCode 200. An answer with one of those
+// a jar, nor is one with a blank extJarId or longJarId and no other id: the
+// error wraps an [*APIError] with StatusCode 200, as it does for a 200 that is
+// not JSON. An answer with one of those
 // fields but no jarAmount is returned with [SendInfo.HasJarAmount] false.
 // Another field that could not be read is zero, see [SendInfo].
 //
@@ -875,15 +889,16 @@ func (c *Client) byShortID(
 		return nil, networkFailure(ctx, "do request", scrubURL(err, u, safeURL))
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	// As in byLongID: only a 200 needs its body whole, and for any other
 	// status a body that breaks off must not hide the status.
 	if err != nil && resp.StatusCode == http.StatusOK {
 		return nil, networkFailure(ctx, "read response body", scrubURL(err, u, safeURL))
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, ErrNotFound
+		return nil, notFound(respBody)
 	}
+	respBody, tooLarge := cutBody(respBody)
 	if resp.StatusCode != http.StatusOK {
 		apiErr := decodeAPIError(resp.StatusCode, respBody)
 		if isTransientStatus(resp.StatusCode) {
@@ -891,6 +906,9 @@ func (c *Client) byShortID(
 		}
 
 		return nil, apiErr
+	}
+	if tooLarge != nil {
+		return nil, tooLarge
 	}
 	if err := errCodeIn200(respBody); err != nil {
 		return nil, err
@@ -901,14 +919,41 @@ func (c *Client) byShortID(
 	err = jsonfield.Unmarshal(respBody, &answer)
 	seen.Decoded(&answer, respBody, err)
 	if err != nil {
-		return nil, fmt.Errorf("jar: decode response: %w", err)
+		return nil, undecoded(err, respBody)
 	}
 	if err := requireJarField(respBody, "extJarId", "longJarId", "jarAmount", "jarGoal"); err != nil {
 		return nil, seen.Missing("extJarId", err)
 	}
 	out := answer.sendInfo()
+	if out.LongJarID == "" && requireJarField(respBody, "extJarId", "longJarId") == nil { // one came, and it is blank
+		return nil, seen.Missing("extJarId", fmt.Errorf("jar: response has no extJarId: %w", parseAPIError(http.StatusOK, respBody)))
+	}
 
 	return &out, nil
+}
+
+// notFound is the error of a 404.
+func notFound(body []byte) error {
+	body, _ = cutBody(body)
+
+	return fmt.Errorf("%w: %w", ErrNotFound, parseAPIError(http.StatusNotFound, body))
+}
+
+// cutBody returns body up to [MaxResponseBytes], and the error of a 200 whose
+// body is longer.
+func cutBody(body []byte) ([]byte, error) {
+	if len(body) <= MaxResponseBytes {
+		return body, nil
+	}
+	body = body[:MaxResponseBytes]
+
+	return body, fmt.Errorf("jar: %w: more than %d bytes: %w",
+		monobank.ErrResponseTooLarge, MaxResponseBytes, parseAPIError(http.StatusOK, body))
+}
+
+// undecoded is the error of a 200 whose body is not the JSON of the endpoint.
+func undecoded(err error, body []byte) error {
+	return fmt.Errorf("jar: decode response: %w: %w", err, parseAPIError(http.StatusOK, body))
 }
 
 // errCodeIn200 returns the failure a 200 body reports, if it reports

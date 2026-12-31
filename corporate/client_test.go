@@ -64,7 +64,7 @@ func TestCheckAuth(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method)
 		assert.Equal(t, "/personal/auth/request", r.URL.Path)
-		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
 	})
 
 	require.NoError(t, c.CheckAuth(context.Background(), "rq-1"))

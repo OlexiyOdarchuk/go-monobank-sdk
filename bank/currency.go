@@ -36,19 +36,23 @@ type Rate struct {
 }
 
 // UnmarshalJSON decodes Rate. A null date leaves Date zero, as an absent
-// one does; epoch.Seconds alone would fail on it.
+// one does; epoch.Seconds alone would fail on it. A currency code may also be
+// text, with its digits or its letters.
 func (r *Rate) UnmarshalJSON(data []byte) error {
 	type raw Rate
 	var aux struct {
 		raw
 		// Shallower than raw.Date, so encoding/json fills this one: null
 		// leaves the pointer nil and never reaches epoch.Seconds.
-		Date *epoch.Seconds `json:"date"`
+		Date          *epoch.Seconds `json:"date"`
+		CurrencyCodeA currencyCode   `json:"currencyCodeA"`
+		CurrencyCodeB currencyCode   `json:"currencyCodeB"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 	*r = Rate(aux.raw)
+	r.CurrencyCodeA, r.CurrencyCodeB = int(aux.CurrencyCodeA), int(aux.CurrencyCodeB)
 	if aux.Date != nil {
 		r.Date = *aux.Date
 	}

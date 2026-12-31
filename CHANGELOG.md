@@ -9,6 +9,11 @@
 
 ### Added
 
+- `corporate.Settings.HasPermission` — чи було у відповіді `GetSettings` поле `permission`: так
+  відсутнє чи `null` відрізняється від «дозволів немає». `Settings` без назв полів у коді перестане
+  компілюватися (#666).
+- `bank.ErrStatementRowsUnreadable` — помилка виписки, частину рядків якої не вдалося прочитати
+  (#666), див. «Fixed».
 - **`monobanktest.NewPersonalWebhookSigner` (#670)** підписує вебхуки персонального й корпоративного
   API, як банк (`X-Sign`, `X-Key-Id`), для тестів `webhook.NewHandler` і
   `corporate.NewBankRequestHandler`. Публічний ключ віддає `Server.WithPersonalWebhookKey` або сам
@@ -57,6 +62,7 @@
     `false`.
 
 - `openbanking.AcceptedError` і `openbanking.ErrUnreadablePageLink` (#589), див. «Changed».
+- `openbanking.ErrUnreadableRow` — рядок списку, якого немає в результаті (#672), див. «Changed».
 
 - `bank.Rates.Pair` знаходить рядок курсу пари; `bank.Jar.HasBalance` показує, чи був у відповіді
   баланс банки; `personal.ErrInvalidReceiver` і `personal.ErrInvalidPurpose` (#593).
@@ -68,6 +74,12 @@
 - `installment.OrderStateInfo.IsWaitingForStoreConfirm` — чи замовлення у стані
   `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`; `installment.ErrInvalidBaseURL` і
   `installment.ErrInvalidStoreID` — помилки `New` про хибні налаштування (#582).
+- `installment.OrderStateInfo.IsPaid` — чи покупка відбулася: `SUCCESS` із `ACTIVE` або `DONE`. Самого
+  `SUCCESS` замало: його має й повернуте замовлення (#672).
+- `installment.ErrInvalidResultCallback` — адреса для callback-а, на яку SDK не дає його надсилати;
+  `installment.WithInsecureResultCallback` дозволяє в ній `http` для розробки (#672).
+- `installment.APIError` і `jar.APIError` за статусом відповідають помилкам кореневого пакета:
+  `monobank.ErrUnauthorized`, `ErrForbidden`, `ErrNotFound`, `ErrTooManyRequests` (#672).
 
 - **Увага: `corporate.BankRequestHandler` дедуплікує за замовчуванням (#604).** Повтор
   отримує 200 без `OnRequest`. Ключ — `bank-request|` і `statementItem.id`, як радить
@@ -627,6 +639,34 @@
 
 ### Changed
 
+- **Увага: `corporate` і `personal` перевіряють відповіді зі статусом 200 суворіше (#666).**
+  - `CheckAuth` і `CheckAuthStatus`: доступ підтверджує лише порожній об'єкт JSON або об'єкт з
+    `validUntil` чи `prolongStatus`. Відповідь зі статусом без жодного описаного поля — помилка,
+    як і будь-яке інше тіло. Обидва методи оцінюють відповідь однаково: якщо поля статусу не вдалося
+    прочитати або `prolongStatus` прийшов без `validUntil`, це `ErrAccessStatusUnreadable`. Кому досить
+    знати, що банк відповів 200, перевіряє її через `errors.Is`.
+  - `RevokeGrant` без `requestId`, `Rename` і `RenameCancel` без `renameRequest` — помилка
+    (`monobank.ErrEmptyResponse`), яка каже, що дію могло бути виконано, і де це перевірити:
+    `Grants` чи `GetSettings`. Помилка `nil` від `Rename` і `RenameCancel` означає лише, що банк
+    прийняв виклик: дивіться `RenameRequest.Status`. Така сама помилка, разом із результатом, у
+    `Rename`, коли `renameRequest` має іншу назву, ніж у запиті: це може бути давніша заявка.
+  - `SignatureStatus`, `PaymentStatus`, `CancelPayment` і `RevokeGrant`: відповідь з іншим ID, ніж у
+    запиті, — помилка без результату.
+  - Повторений ключ поля, яке читається, — помилка в `CheckAuth`, `CheckAuthStatus`,
+    `SignatureStatus`, `RegistrationStatus`, `RegistrationCancel`, `RevokeGrant`, `Rename`,
+    `RenameCancel`, `UpdateCompany`, `PaymentStatus` і `CancelPayment`.
+  - `SetWebHook`, `SetWebHookWithFilter`, `DeleteWebHook` і `SignatureCancel`: успіх — порожнє
+    тіло або цілий JSON без помилки в ньому. Інше тіло, наприклад сторінка проксі, — помилка, яка
+    каже, що операцію могло бути виконано.
+
+  Якщо ваші тести підставляють такі відповіді, доповніть їх.
+- **Увага: виписка в `personal` і `corporate` та `bank.DrainWindow` не приймають `from`, не
+  пізніший за 1970-01-01 UTC (#666).** Це нульовий `time.Time` або незаданий Unix-час; помилка —
+  `bank.ErrInvalidTimeRange`, запит не надсилається. Щоб прочитати всю історію, передайте дату,
+  раніше за яку рахунку не було.
+- **Увага: `corporate.New` не приймає `*auth.CorpAuthMaker`, що дорівнює `nil`
+  (`ErrEmptyAuthMaker`), а `UpdateCompany` — символи в `Permissions`, які не є латинськими літерами
+  (`ErrInvalidCompanyUpdate`) (#666).**
 - **Увага: `business` перевіряє відповіді зі статусом 2xx суворіше (#663).** Помилкою є:
   - відповідь `PayslipPDF`, що не починається з `%PDF-`: JSON, сторінка HTML, порожнє тіло;
   - рахунок без `currency` або з `currency: 0` в `Accounts` і `Account`, як і без `iban` чи `balance`;
@@ -663,6 +703,17 @@
   дізнатися, чий це рахунок (#669):** минуло 3 с, client-info не прочитано або від останнього
   читання минуло менше хвилини. Id рахунку в повідомленні нема. Про події рахунку, який точно
   чужий, повідомлень нема.
+- **`webhook/relay`: читання client-info власника триває й тоді, коли подія, що його почала, вже не
+  чекає (#683).** Подія, як і раніше, чекає до 3 с від свого приходу, а читання має власні 5 с:
+  пізня відповідь оновлює список рахунків для наступних подій. `ClientInfo` з `Options.Owner`
+  викликається в окремій горутині; `Shutdown` скасовує його й чекає на завершення, але не довше за
+  власний контекст. Якщо читання не вдалося, причина є в повідомленнях про події наступної хвилини. З `*personal.Client` одне читання — це один запит, без повторів після
+  5xx чи 429.
+- **`webhook/relay`: client-info без жодного рахунку — невдале читання (#683).** Подія, що на нього
+  чекала, не пересилається, а `OnError` отримує причину. Її рахунок не вважається чужим, а id, які
+  є у відповіді, додаються до списку.
+- **`webhook/relay`: ціль на паузі не видаляється за `APIOptions.FailureTTL` (#683).** Спроба, що
+  почалася до паузи й завершилася невдало під час неї чи пізніше, не рахується.
 - **Увага: текст запиту не в UTF-8 — помилка кожного методу кожного клієнта, і нічого не надсилається
   (#662).** Досі `encoding/json` мовчки замінював такі байти на U+FFFD: імʼя, призначення платежу чи
   номер у windows-1251 доходили до банку зміненими, а два різні номери могли стати однаковими. Тепер
@@ -817,6 +868,10 @@
 - `jar`: інший тип JSON у необовʼязковому полі (назва, ціль, імʼя, аватар тощо) більше не є
   помилкою всієї відповіді; поле лишається порожнім. ID, сума й валюта перевіряються, як і
   досі (#600).
+- **Увага: `jar.ByShortID` повертає помилку, якщо `extJarId` чи `longJarId` у відповіді порожній, а
+  іншого ID немає (#672).** Відповідь 200, що не є JSON або більша за `MaxResponseBytes`, — помилка
+  з `*jar.APIError` і статусом 200; для завеликої вона відповідає й `monobank.ErrResponseTooLarge`.
+  404 теж має `*jar.APIError` поруч із `ErrNotFound`, тож порівнюйте через `errors.Is`, а не `==`.
 
 - **Увага: адресу вебхука, яку можна прочитати як іншу, відхилено (#620).** SDK надсилає адресу
   такою, як її написано, або не надсилає зовсім. Відхиляються `\` і текст не в UTF-8 будь-де;
@@ -934,8 +989,7 @@
   чи статусу документа в `SignatureStatus`; `ClientInfo` і `SignatureStatus` разом із помилкою
   повертають те, що вдалося прочитати. Після `Auth`, `Register` і `SignatureCreate`
   помилка каже, що запит міг бути створений; `SignatureCreate` разом із нею повертає відповідь,
-  якщо в ній є `requestId`. `CheckAuthStatus` вважає доступ безстроковим лише за `{}`: порожнє
-  тіло дає `ErrAccessStatusUnreadable`, а те, що вдалося прочитати, повертається з помилкою.
+  якщо в ній є `requestId`.
   `MonoID` із самими пробілами в полях повертає `ErrNoMonoIDData`.
 - **Увага: `corporate.Auth`, `AuthWithOptions`, `Register` і `SignatureCreate` надсилаються один раз
   і з `WithUnsafeRetries` (#596).** `RegistrationStatus` лише читає, тож повторюється, як `GET`.
@@ -984,6 +1038,18 @@
   це тепер `*json.UnmarshalTypeError`, а не `*time.ParseError`.
 - `openbanking.RevokeConsent` і `CancelPayment` читають статус із власним `X-Request-ID`, а не з
   тим, що заданий через `ContextWithRequestID` (#589).
+- **Увага: `openbanking.Accounts` і `Balances` повертають рядки, які вдалося прочитати, разом із
+  помилкою `ErrUnreadableRow` про решту (#672).** Пропущено рахунок без `resourceId` і баланс без
+  придатного `balanceAmount` (сума й код валюти з трьох великих латинських літер) або з
+  `creditLimitIncluded`, що не є `true` чи `false`; помилка називає місце рядка, від 0. Якщо рядок потрібен, перевіряйте `err`, а не лише результат.
+- **Увага: `openbanking.TestCertificateStatus` зі статусом `approved` без сертифіката — помилка,
+  а запит на сертифікат із ключем, що не є ECDSA, `RequestTestCertificate` відхиляє до надсилання
+  з `ErrInvalidRequest` (#672).**
+- **Увага: `openbanking.StartConsentAuthorisation` і `StartPaymentAuthorisation` повертають
+  `*AcceptedError`, якщо посилання `scaRedirect` прийшло без адреси (#672).** Авторизацію створено, і
+  вона повертається поруч із помилкою. Відповідь без цього посилання — не помилка.
+- `openbanking.StartAuthorisationResponse` у `fmt` та `slog` показує не ID авторизації, а лише те, чи
+  він є (#672).
 
 - **Увага: неповні відповіді `personal`, `corporate` і `bank` тепер є помилкою (#593).** `null`
   замість виписки чи курсів, дані клієнта без `clientId` (лише `personal`), статус або скасування
@@ -1016,6 +1082,22 @@
   контексту виклик може тривати довше, ніж раніше. Виклики, що створюють або змінюють,
   надсилаються один раз, як і досі. Якщо ви повторюєте запити самі, вимкніть це через
   `installment.WithRetry(1, 0, 0)` (#583).
+
+- **Увага: `installment` повертає помилку там, де відповідь 200 не дає того, заради чого зроблено
+  виклик (#672).** Усі вони — `ErrIncompleteResponse`:
+  - `ReturnOrder` зі статусом, відмінним від `OK`. Банк міг прийняти повернення: помилка має статус
+    і повідомлення банку, відповідь повертається разом із нею;
+  - `OrderState`, `ConfirmOrder` і `RejectOrder` з відповіддю про інший `order_id`;
+  - дані гарантійного листа без жодного поля специфікації;
+  - операція в `DailyReport`, що не є об'єктом, без `order_id` або без придатної `total_sum`,
+    `transferred_sum` чи `commission`, і повернення в `OrderData` без придатної суми. Решта рядків повертається разом із помилкою, яка
+    називає номер пропущеного, від 1. Не підсумовуйте такий результат.
+- **Увага: `installment.CreateOrder` і `CreateQRCartWithResponse` перевіряють `ResultCallback` до
+  надсилання (#672):** це абсолютний `https` URL із хостом і без пробілів, інакше
+  `ErrInvalidResultCallback`. Відхиляються також адреси з логіном, з fragment, зі зворотною скісною
+  рискою та із сегментами `.` і `..` у шляху. `http` приймається лише на localhost і loopback-IP; для розробки його
+  дозволяє `installment.WithInsecureResultCallback(true)`, решта перевірок адреси діє й тоді.
+  Порожній у `CreateOrder` не надсилається, як і раніше.
 
 - **Увага: `installment` перевіряє налаштування в `New` і відхиляє неповні відповіді (#582).**
   `New` повертає `ErrInvalidBaseURL`, якщо базова адреса без схеми `http(s)` чи хоста або має ім'я
@@ -2666,9 +2748,7 @@
 - **`corporate.Client.CheckAuthStatus`** — `CheckAuth`, що повертає
   тіло відповіді 200: до коли діє доступ (`ValidUntil`) і чи клієнту
   запропоновано його продовжити (`ProlongStatus`,
-  `ProlongWaitDecision`). Якщо тіло 200 не вдалося розібрати, метод
-  повертає нульовий статус разом із помилкою
-  `corporate.ErrAccessStatusUnreadable`: доступ однаково надано.
+  `ProlongWaitDecision`).
 - **`corporate.AuthReasonOf` і тип `AuthReason`** — причина 401 для
   `X-Request-Id` (`AuthReasonPending`, `AuthReasonRejected`,
   `AuthReasonExpired`, `AuthReasonAccessPeriodExpired`,
@@ -2748,12 +2828,23 @@
 
 ### Fixed
 
+- **`corporate`, `personal` і `bank`: необов'язкове поле іншого типу JSON не губить усю відповідь
+  (#666).** Текст і прапорці читаються як відсутні, код валюти — і числом, і текстом. Це
+  стосується виписки, даних клієнта, банок, курсів, часу ключа банку, налаштувань компанії, стану
+  підпису та `expiresAt` у `RevokeGrant`. **Увага:** рядок виписки, у якому не читається сума,
+  баланс, комісія, кешбек чи код валюти, не повертається, а решта рядків приходить разом із
+  помилкою `bank.ErrStatementRowsUnreadable`; `TransactionsRange` та ітератор віддають її останньою.
+  Вебхуки читаються так само суворо, як і раніше.
 - **`business`: зарплатний реєстр не губить ID через інше поле (#663).** `CreateSalaryRegistry` і
   `SubmitSalaryRegistryBatch` повертають результат з ID разом із помилкою, коли інше поле відповіді
   має не той тип або відповідь обірвалася після ID. `CreateTimestamp`, а також `UpdatedAt` у `SalaryRegistryStatus`, помилки більше не
   дають: число лишається текстом, решта типів — порожньо.
 - `openbanking.Client.RequestTestCertificate` не вважає успіхом помилку власного транспорту чи
   лімітера застосунку, яка відповідає `monobank.ErrEmptyResponse` (#663).
+- `openbanking` (#672): клієнтський сертифікат надсилається щоразу, коли сервер його просить, також
+  коли в переліку центрів сервера немає того, хто його видав. `_links` іншої форми не робить
+  відповідь 201 помилкою, а посилання звичайним текстом читається як адреса. Непотрібне поле іншого
+  типу не губить списку рахунків чи балансів.
 - `business.Client.StatementAll` віддає один раз холд, який закрився з іншою сумою між двома
   сторінками, розрізаними на його секунді: із сумою і статусом, які мав спершу. Операцію, про яку
   не можна сказати напевно, що це та сама, обхід віддає ще раз, а не губить (#663).
@@ -2839,6 +2930,12 @@
     значення;
   - відповідь 405 від `CallbackHandler` має заголовок `Allow: POST`; `Accept` запиту PDF називає
     і JSON, у якому приходять помилки.
+- `installment` (#672):
+  - callback і відповіді, де `message` чи інше непотрібне поле має інший тип, читаються без нього;
+    `order_sub_state`, що не є текстом, порожній;
+  - `CreateOrder` і `CreateQRCartWithResponse` повертають ID, прочитаний до обриву відповіді, разом
+    із помилкою;
+  - порожній документ поруч із заповненим не потрапляє в текст для підпису гарантійного листа.
 
 - `webhook/relay` повідомляє `OnError` про події з черги цілі, які після зміни фільтра цілі
   чи scope ключа більше не проходять (#575): зазвичай одне повідомлення на зміну з id цілі,

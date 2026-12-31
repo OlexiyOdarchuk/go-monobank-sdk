@@ -66,10 +66,10 @@ func apiCalls() map[string]apiCall {
 		"GuaranteeLetterPDF": {true, "/api/order/guarantee/letter", `%PDF-1.7`, ok, func(ctx context.Context, c *Client) error {
 			return errorOf(c.GuaranteeLetterPDF(ctx, letter))
 		}},
-		"GuaranteeLetterData": {true, "/api/order/data/for/guarantee/letter", `{}`, ok, func(ctx context.Context, c *Client) error {
+		"GuaranteeLetterData": {true, "/api/order/data/for/guarantee/letter", `{"header":{"request_id":"r"}}`, ok, func(ctx context.Context, c *Client) error {
 			return errorOf(c.GuaranteeLetterData(ctx, letter))
 		}},
-		"GuaranteeLetterDataV2": {true, "/api/v2/order/data/for/guarantee/letter", `{}`, ok, func(ctx context.Context, c *Client) error {
+		"GuaranteeLetterDataV2": {true, "/api/v2/order/data/for/guarantee/letter", `{"header":{"request_id":"r"}}`, ok, func(ctx context.Context, c *Client) error {
 			return errorOf(c.GuaranteeLetterDataV2(ctx, letter))
 		}},
 		"ValidateClient": {true, "/api/v2/client/validate", `{"found":true}`, ok, func(ctx context.Context, c *Client) error {

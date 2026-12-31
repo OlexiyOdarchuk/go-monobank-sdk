@@ -42,7 +42,8 @@ const (
 	clientInfoJSON  = `{"clientId":"SECRET","name":"SECRET","permissions":"psfj","accounts":[` + accountJSON + `],"jars":[]}`
 	statementJSON   = `[{"id":"SECRET","time":1700000000,"description":"SECRET","mcc":"5411","amount":-100,"operationAmount":-100,"currencyCode":980,"counterEdrpou":123}]`
 	paymentJSON     = `{"paymentId":"SECRET","externalId":"SECRET","status":"ENUM(success)","amount":10000,"ccy":980,"legs":[{"maskedPan":"SECRET","amount":1,"status":"success"}]}`
-	providerJSON    = `{"contactPerson":"SECRET","email":"SECRET","status":"ENUM(Approved)"}`
+	providerJSON    = `{"contactPerson":"SECRET","email":"SECRET","status":"ENUM(Approved)","renameRequest":{"id":"SECRET","status":"review"}}`
+	signatureJSON   = `{"requestId":"SECRET","documents":[{"name":"SECRET","hash":"SECRET","status":"ENUM(pending)","signers":[{"name":"SECRET","tin":123}]}]}`
 	businessAccJSON = `{"iban":"SECRET","currency":980,"balance":12.5}`
 	businessRowJSON = `{"id":"SECRET","time":1700000000,"amount":100,"currencyCode":"980","status":"ENUM(DONE)","counterName":"SECRET"}`
 	contactJSON     = `{"id":"SECRET","leClientID":5,"fullName":"SECRET","inn":"SECRET","documentType":"ENUM(ID_CARD)","iban":"SECRET"}`
@@ -51,10 +52,11 @@ const (
 	authorisedJSON  = `{"authorisationId":"SECRET","scaStatus":"ENUM(started)"}`
 	invoiceJSON     = `{"invoiceId":"SECRET","status":"ENUM(success)","amount":4200,"ccy":980,"cancelList":[{"status":"success","amount":1,"ccy":980,"extRef":"SECRET"}]}`
 	directJSON      = `{"invoiceId":"SECRET","status":"ENUM(success)","amount":4200,"ccy":980}`
-	orderJSON       = `{"order_id":"SECRET","state":"ENUM(SUCCESS)","order_sub_state":"ACTIVE","message":"SECRET"}`
-	orderInfoJSON   = `{"total_sum":10.5,"source":"ENUM(INTERNET)","store_order_id":"SECRET","maskedCard":"SECRET","iban":"SECRET"}`
-	letterJSON      = `{"header":{"request_id":"SECRET"},"expansion":{"customer":{"inn":123},"invoice":{"invoice_number":5,"invoice_amount":"10.5"},"bank":{"available_parts_count":"3"}}}`
-	obPaymentJSON   = `{"paymentId":"SECRET","transactionStatus":"ENUM(RCVD)"}`
+	// The answer has to be about the order of the call.
+	orderJSON     = `{"order_id":"` + callID + `","state":"ENUM(SUCCESS)","order_sub_state":"ACTIVE","message":"SECRET"}`
+	orderInfoJSON = `{"total_sum":10.5,"source":"ENUM(INTERNET)","store_order_id":"SECRET","maskedCard":"SECRET","iban":"SECRET"}`
+	letterJSON    = `{"header":{"request_id":"SECRET"},"expansion":{"customer":{"inn":123},"invoice":{"invoice_number":5,"invoice_amount":"10.5"},"bank":{"available_parts_count":"3"}}}`
+	obPaymentJSON = `{"paymentId":"SECRET","transactionStatus":"ENUM(RCVD)"}`
 )
 
 // bankKey is a public key of the form that monobank publishes, as in the tests
@@ -73,12 +75,15 @@ var answers = map[string]string{
 	"POST /personal/payment/status":                 paymentJSON,
 	"POST /personal/payment/cancel":                 paymentJSON,
 
-	"corporate.Client.CheckAuth":              "", // it does not look at the body
+	// The answer has to be about the payment or the request that was asked for.
+	"personal.Client.PaymentStatus":           strings.Replace(paymentJSON, "SECRET", callID, 1),
+	"personal.Client.CancelPayment":           strings.Replace(paymentJSON, "SECRET", callID, 1),
+	"corporate.Client.SignatureStatus":        strings.Replace(signatureJSON, "SECRET", callID, 1),
 	"corporate.Client.MonoID":                 `{"clientId":"SECRET","fName":"SECRET","gender":"ENUM(man)","inn":123}`,
 	"POST /personal/auth/request":             `{"tokenRequestId":"SECRET","acceptUrl":"https://mbnk.app/SECRET"}`,
 	"GET /personal/auth/request":              `{"validUntil":"2026-01-02T15:04:05Z","prolongStatus":"ENUM(waitDecision)"}`,
 	"GET /personal/corp/grants":               `{"grants":[{"requestIdMask":"SECRET","name":"SECRET","grantedAt":"2026-01-02T15:04:05Z"}]}`,
-	"POST /personal/corp/grants/revoke":       `{"requestId":"SECRET","expiresAt":"SECRET"}`,
+	"POST /personal/corp/grants/revoke":       `{"requestId":"` + callID + `","expiresAt":"SECRET"}`,
 	"POST /personal/auth/registration":        `{"status":"ENUM(New)"}`,
 	"POST /personal/auth/registration/status": `{"status":"ENUM(Approved)","keyId":"SECRET"}`,
 	"POST /personal/auth/registration/cancel": `{"status":"ENUM(Canceled)"}`,
@@ -87,7 +92,7 @@ var answers = map[string]string{
 	"POST /personal/corp/rename/cancel":       providerJSON,
 	"POST /personal/corp/update":              providerJSON,
 	"POST /personal/signature/create":         `{"requestId":"SECRET","deeplink":"https://mbnk.app/SECRET"}`,
-	"GET /personal/signature/status":          `{"requestId":"SECRET","documents":[{"name":"SECRET","hash":"SECRET","status":"ENUM(pending)","signers":[{"name":"SECRET","tin":123}]}]}`,
+	"GET /personal/signature/status":          signatureJSON,
 
 	"GET /ext/v1/accounts":                               `[` + businessAccJSON + `]`,
 	"GET /ext/v1/accounts/{IBAN}":                        businessAccJSON,
@@ -167,11 +172,11 @@ var answers = map[string]string{
 	"POST /api/order/state":                        orderJSON,
 	"POST /api/order/confirm":                      orderJSON,
 	"POST /api/order/reject":                       orderJSON,
-	"POST /api/order/return":                       `{"status":"SECRET"}`,
+	"POST /api/order/return":                       `{"status":"OK"}`,
 	"POST /api/order/info":                         orderInfoJSON,
 	"POST /api/order/data":                         orderInfoJSON,
 	"POST /api/order/check/paid":                   `{"fully_paid":true,"bank_can_return_money_to_card":true}`,
-	"POST /api/store/report":                       `{"orders":[{"order_id":"SECRET","total_sum":10.5,"commission_percent":"1.5","pay_parts":3}]}`,
+	"POST /api/store/report":                       `{"orders":[{"order_id":"SECRET","total_sum":10.5,"transferred_sum":10,"commission":"0.5","commission_percent":"1.5","pay_parts":3}]}`,
 	"POST /api/client/validate":                    `{"found":true,"client":{"first_name":"SECRET","inn":"SECRET"}}`,
 	"POST /api/v2/client/validate":                 `{"found":true}`,
 	"POST /api/order/data/for/guarantee/letter":    letterJSON,

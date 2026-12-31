@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 )
 
@@ -64,11 +66,55 @@ func TestPage_namesTheRow(t *testing.T) {
 	const good = `{"id":"a","time":1554466347,"amount":-95000},`
 	many := strings.Repeat(good, 480)
 	for row, want := range map[string]string{
-		`{"id":"a","time":1,"amount":"MARK"}`: `field "[480].amount" is not a whole number`,
+		`{"id":["MARK"],"time":1,"amount":1}`: `row 481 of 482 of the statement: field "id" is not text`,
 		`{"time":1,"amount":1}`:               "row 481 of 482 of the statement has no id",
 		`{"id":"a","amount":1}`:               "row 481 of 482 of the statement has no time",
 	} {
 		err := jsonfield.Unmarshal([]byte("["+many+row+","+strings.TrimSuffix(good, ",")+"]"), new(Page))
 		require.EqualError(t, err, want)
 	}
+}
+
+// 0 would look like data, so the row goes and an error tells; the walk still
+// gets a stand-in for it. The other fields read as absent.
+func TestPage_leaves(t *testing.T) {
+	var p Page
+	require.NoError(t, json.Unmarshal([]byte(`[{"id":"a","time":3,"amount":1,"hold":"MARK"},{"id":"b","time":2,"amount":1,"balance":"MARK","mcc":"x"},
+		{"id":"c","time":1,"amount":{},"description":"MARK"}]`), &p))
+	require.Len(t, p.Rows, 1)
+	assert.Equal(t, "a", p.Rows[0].ID)
+	require.EqualError(t, p.Refused(),
+		"bank: some rows of the statement cannot be read (2 rows): balance of the row with time 2, amount of the row with time 1")
+	require.Len(t, p.Dropped(), 1)
+	assert.Equal(t, []string{"[]", "hold"}, p.Dropped()[0].Path)
+
+	require.Len(t, p.All, 3)
+	row, ok := standsFor(&p.All[2])
+	assert.True(t, ok)
+	assert.Equal(t, refusedRow{at: 1, field: "amount"}, row)
+	_, ok = standsFor(&p.All[0])
+	assert.False(t, ok)
+
+	// No text of an answer can pass for a stand-in.
+	require.NoError(t, json.Unmarshal([]byte("[{\"id\":\"a\",\"time\":3,\"amount\":1,\"description\":\"\xffamount\"}]"), &p))
+	_, ok = standsFor(&p.All[0])
+	assert.False(t, ok)
+	assert.NoError(t, p.Refused())
+}
+
+// An error of a later request does not hide that rows were left out.
+func TestRange_joinsTheRefusalWithAnError(t *testing.T) {
+	var p Page
+	require.NoError(t, json.Unmarshal([]byte(`[{"id":"a","time":1700000009,"amount":"x"}]`), &p))
+	to := time.Unix(1_700_000_010, 0)
+	calls := 0
+	_, err := Range(t.Context(), to.AddDate(0, -2, 0), to, to, func(_, _ time.Time) (bank.Transactions, error) {
+		if calls++; calls == 1 {
+			return p.All, nil
+		}
+
+		return nil, assert.AnError
+	}, func(bank.Transaction) bool { t.Error("no row can be read"); return true })
+	require.ErrorIs(t, err, bank.ErrStatementRowsUnreadable)
+	require.ErrorIs(t, err, assert.AnError)
 }

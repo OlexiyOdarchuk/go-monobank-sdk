@@ -34,7 +34,8 @@ internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
 internal/inprogress    counts verified deliveries, for WaitForHandlers       -
 internal/keylock       per-key lock that serializes webhook deliveries       -
-internal/lenient       error-body code read as text whatever its JSON type   -
+internal/lenient       values of another JSON type: text of error bodies,
+                       optional fields of an answer                         internal
 internal/masktest      checks of a masked view, for this module's tests      -
 internal/notsent       whether a call was sent, and refused each time        -
 internal/repeated      a 4xx on a repeated delete: gone, or unknown         root, internal
@@ -50,6 +51,7 @@ internal/transport     HTTP transport of the SDK's own clients, time limits     
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/undocopt      gives the root client a package's models, for undoc   internal
 internal/useragent     the User-Agent of every request to the bank          -
+internal/sameid        compares the id of an answer with the one asked for
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 internal/webhookurltest  addresses for the tests of that check               -
 
@@ -148,7 +150,15 @@ specs mark no field of these as required, but an empty id, an empty state or a `
 look like a result. A string of whitespace only counts as missing. The details of an installment order are refused only when they have no
 known field at all, because an order not made through the API may lack `store_order_id`.
 After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
-bank may have done the work and that the order has to be read before a repeat.
+bank may have done the work and that the order has to be read before a repeat. A 200 of
+`ReturnOrder` with a status other than `OK` and an answer of `OrderState`, `ConfirmOrder` or
+`RejectOrder` about another order are that error too. Ids are compared by `internal/sameid`: two
+UUIDs without regard to case, any other text exactly.
+
+A list whose rows stand alone keeps the readable ones: `openbanking.Accounts` and `Balances`
+(`ErrUnreadableRow`), the operations of `installment.DailyReport` and the returns of `OrderData`
+(`ErrIncompleteResponse`) come beside an error that names the others by position. A row is lost
+only for what it is read for, its id or its money, so that a sum nobody sent is never 0.00.
 
 A `corporate` answer without the id, link or status the call is made for is an error that
 wraps `ErrEmptyResponse`; after `Auth`, `Register` and `SignatureCreate` any 200 that cannot
@@ -159,8 +169,11 @@ bank checks the signature with the key from the body; they go without `X-Key-Id`
 
 A date that decides access never reads as "without end" when it cannot be read. In
 `GrantInfo` such an `expiresAt` is a pointer to the zero time with the text beside it, and
-the rest of the page is kept; `CheckAuthStatus` returns `ErrAccessStatusUnreadable` with what
-could be read, and takes only a JSON object for an answer. A missing `expiresAt` is a pointer to
+the rest of the page is kept; `CheckAuth` and `CheckAuthStatus` judge an answer in the same way, and a
+status whose fields could not be read, or that has a `prolongStatus` without a `validUntil`, is
+`ErrAccessStatusUnreadable` in both; the latter returns what could be read with it. Only an empty JSON object, or one with `validUntil` or `prolongStatus`, confirms the
+access: a status answer without any described field is an error (decision of
+2026-12-31, as in monobank-rs). A missing `expiresAt` is a pointer to
 the zero time too, with no text: only null means "no expiry" (agreed with monobank-rs).
 
 A page of grants is read row by row. A number in a text field is kept as text
@@ -249,8 +262,8 @@ In a caller's own `Client.Do` a field that `v` can show (`errcode.Shown`) is an 
 nothing beside it too; one that it cannot show always is, and a decoding error names the first field
 there is. An error status that the caller expects is the caller's to read.
 
-A `business` write that needs nothing from its answer, deletes included, takes an empty body or any
-whole JSON value without one of these fields for done. Anything else, such as a page of a proxy, is an
+A `business`, `corporate` or `personal` write that needs nothing from its answer, deletes included,
+takes an empty body or any whole JSON value without one of these fields for done. Anything else, such as a page of a proxy, is an
 error that says that the operation may have been done (decision of 2026-12-31, agreed with
 monobank-rs). It is read into an `errcode.Unneeded`, by whose type the client knows an empty body to
 be enough: an error that only matches `ErrEmptyResponse` may come from the application's transport. `PayslipPDF` gives only a body that starts with `%PDF-`.
@@ -363,8 +376,9 @@ with `ErrRateLimited` wrapped around it for a 429.
 
 The jar endpoints are in no published spec, so an answer is checked only for what a jar
 cannot do without: `ByLongID` returns an error for one without `jarId`, `amount` or
-`currency`, `ByShortID` for one with none of its jar fields, and a missing `jarAmount` shows
-in `SendInfo.HasJarAmount`.
+`currency`, `ByShortID` for one with none of its jar fields or with a blank id and no other, and a
+missing `jarAmount` shows in `SendInfo.HasJarAmount`. The error of a 200 that was read to its
+end wraps an `*APIError` with that status; that of one that broke off is the error of the read.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. A token that cannot be one is refused before the wait, so it takes no
@@ -406,7 +420,8 @@ and never sends a request with `from` equal to `to`, which the bank answers with
 walks the windows from `to` backwards, so the whole range comes newest first, the same
 order as in monobank-rs, and a caller can go on after a failure from the last row it got.
 Both the range helpers and `bank.DrainWindow` return `bank.ErrInvalidTimeRange` without
-a request when `to` precedes `from`. A later HTTP 400 remains an error alongside the rows
+a request when `to` precedes `from` and when `from` is not later than 1970-01-01 UTC, which is
+a time that was not set. A later HTTP 400 remains an error alongside the rows
 already delivered. The SDK cannot infer the end of history from a range error. A `to` more than an
 hour past the client's clock is cut to that hour, because the walk starts there and the
 bank refuses a window that starts in the future. Each
@@ -422,7 +437,11 @@ within one second, the rest of that second cannot be fetched, and the drain stop
 (`time` missing or `null`, read as the zero time) cannot be placed in the window, so it
 stops the drain with an error too. The statement calls themselves refuse a `null` answer and
 a row without `id`, `time` or `amount` (`internal/statement.Page`); `bank.Transaction` does
-not, because webhooks decode it as well. An open-ended `to` is
+not, because webhooks decode it as well. A row with an amount, a balance or a currency code that
+cannot be read is left out, because 0 would look like data, and the other rows come with
+`bank.ErrStatementRowsUnreadable`; a row whose `id` or `time` cannot be read is an error of the whole
+page, as it has no place in the walk. For the walk a stand-in keeps the place of a row that is left
+out, so a full page still counts 500, and `Range` gives the error at its end. An open-ended `to` is
 fixed when a call, or each range over an iterator, starts. The `personal` helpers also
 wait between their own requests, because the bank allows one statement call a minute.
 
@@ -497,6 +516,15 @@ one.
   (`openbanking/statement_wire.go`), so the same `Amount` in a balance or a payment stays
   strict, and so does `openbanking.Date`, the end of a consent. A decoding error names the
   field, not its value.
+- In the answers of `bank`, `personal` and `corporate` an optional field of another JSON type reads
+  as absent and does not cost the rest (`lenient.Into`): the call decodes strictly first, and only
+  when that fails looks for the members that do not fit. What the call needs is named there and
+  stays strict: ids, and the lists of accounts, jars, managed clients and signers with their TIN and
+  EDRPOU. It is the call that is lenient, not the models, so a webhook still refuses such an event.
+  An answer about another id than was asked for (`SignatureStatus`, `PaymentStatus`, `CancelPayment`,
+  `RevokeGrant`) is an error without a result. In an answer that tells an access, a status or what a
+  change did, a repeated key of a field that is read is an error (`lenient.Repeated`), in any letter
+  case as `encoding/json` reads it; no report is made of it.
 - `openbanking` reports a field the spec requires that is missing, null or blank
   (`monobank.ErrEmptyResponse`), as `business` does: the ids and statuses, `accounts`,
   `balances`, `account`, and all six of a consent. The spec has no such list for the 201 of a
@@ -524,7 +552,7 @@ one.
   production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
   no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read
   (`internal/readpost`). Only a certificate request is accepted as a CSR: one PEM block that
-  parses, or its base64. The block alone is sent, as base64.
+  parses, or its base64, and in `RequestTestCertificate` with an ECDSA key. The block alone is sent, as base64.
 - `acquiring` checks a 200 answer in the call, not in an `UnmarshalJSON` (`answers.go`): the
   webhook handler and callers decode the same types, and a method on one is promoted into
   the structs that embed it. A write needs its id and status (or the page's URL), a row of
@@ -640,7 +668,9 @@ one.
   the id is a the id is a UUID to the bank. A supplied invoice date must be a real
   YYYY-MM-DD date after the number check (`ErrInvalidInvoice`). `DailyReport` refuses a blank date (`ErrEmptyDate`) and one that is
   not a real `YYYY-MM-DD` date (`ErrInvalidDate`). The other fields without a stated limit
-  (`result_callback`, `store_name`, `iban_account`) are left to the bank. The checks
+  (`store_name`, `iban_account`) are left to the bank. A `result_callback` has the form that
+  `internal/webhookurl` asks of a webhook address (`ErrInvalidResultCallback`);
+  `WithInsecureResultCallback` lets http through and lifts no other rule. The checks
   run in a fixed order, which the godoc states, and the first fault gives the error.
   `acquiring` does the same with the limits its spec states, after its older checks
   (payment type, amount, `ErrTestMode`): `CreateInvoice`, `PaymentDirect` and
@@ -1139,12 +1169,21 @@ The account rule (`accounts.go`) keeps the owner's ids from client-info, and the
 ids that a read showed to be someone else's, under a lock of their own (`owner.mu`), held
 for a look or a change only. An account in either set is answered at once, whatever the
 context or the time and also while a read is in progress. For another account the event
-waits for its turn to read (`owner.sem`, one read at a time) until 3 s after it arrived. No
-read starts with less than 500 ms of that left, because it would most likely fail and would
-use up the one read a minute. What a read lists is added to the known ids: an id never
-changes owner, so an answer without it takes nothing away. An event whose account stays unknown (the time ran out, the read failed, or the last
-one was under a minute ago) is not relayed and is one report to `OnError`, without the id;
-one of an account known to be someone else's is silent. While the relay is stopping, the
+starts a read or joins the one in progress (`ownerRead`, one at a time), and waits for it
+until 3 s after the event arrived. An event with less than 100 ms of that left starts none.
+The read has a goroutine and a limit of its own (5 s), because the next one is a minute away:
+an answer that comes after its event has given up updates the ids all the same. With a
+`*personal.Client` it is one request (`internal/noretry`); a reader of the caller's own gets
+the context without that mark, because it may make other calls with it. What a read
+lists is added to the known ids: an id never changes owner, so an answer without it takes
+nothing away. What it does not list is someone else's only for events that arrived before the
+read began; a later one may be of a jar made since. An answer without accounts is a failed
+read that tells nothing about the ids it lacks, but those it names, and its clientId, are
+used. The reason of a failed read is in the reports of the events that waited for it and of
+those that come within the minute; the read itself reports nothing. An event whose account stays unknown (the
+time ran out, the read failed, or the last one was under a minute ago) is not relayed and is
+one report to `OnError`, without the id; one of an account known to be someone else's is
+silent. While the relay is stopping, the
 former is refused with 503 like the event of a known account, and not reported. The account-token check reads the
 owner's clientId from the same place, under the same limit.
 
@@ -1284,7 +1323,9 @@ reachable; those of the account and the admin have their own, which
 (`target.lost`): with the time alone, one lost event, a quiet day and one more were enough.
 The count is in memory only; the state file has the time. An event counts when it is given
 up, not at a failed attempt, so a short outage after a quiet day does not remove a target
-whose retries would succeed. Validation GETs are limited (`checkLimiter`): one in flight
+whose retries would succeed. A paused target is not removed, and an attempt that a pause
+overtook and that fails, during the pause or after it, changes neither the time nor the count
+(`job.closes`). Validation GETs are limited (`checkLimiter`): one in flight
 and 10 a minute per owner, 16 in flight in the relay; past that `429 RATE_LIMITED`, with
 nothing fetched or saved. The relay-wide limit of targets answers `409 TOO_MANY_TARGETS`,
 that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held back
@@ -1393,7 +1434,7 @@ again:
 
 ## Background work
 
-The SDK starts goroutines in four packages, at nine `go` statements.
+The SDK starts goroutines in four packages, at ten `go` statements.
 
 - In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
   It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its
@@ -1422,6 +1463,12 @@ The SDK starts goroutines in four packages, at nine `go` statements.
 - `targetDialer.race`, while a target registered over HTTP or adopted is being connected to,
   starts one goroutine per address tried. It returns only when all have ended: the first
   connection made cancels the others, and one made all the same is closed.
+- `owner.begin` starts `read` for a read of the owner's client-info, at most one at a time
+  and one a minute. It exits when `Options.Owner` returns; its context ends after 5 s, or
+  when `Relay.Shutdown` cancels it. `Shutdown` waits for it last, and not past its own
+  context, so a reader that ignores its context can outlive the relay; its answer then changes
+  memory only. A panic of `Options.Owner` is recovered there and counts as a failed read, and
+  so does `runtime.Goexit`.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
   when all workers and attempts have finished.
 - In `internal/undoc`, `publish` starts `deliver` for a report of undocumented API
@@ -1451,8 +1498,10 @@ released, so `Shutdown` does not wait for the callback. A delivery is either que
 before draining starts or refused with 503. If the shutdown context ends first, the
 relay cancels in-flight attempts and still waits for the workers and attempts to exit.
 It closes idle HTTP connections and counts unsent jobs as dropped. When `Shutdown`
-returns, no goroutine of the relay is left (nor an idle connection of its HTTP client).
-The one exception is a concurrent call: a second `Shutdown` whose own context ends while
+returns, no goroutine of the relay is left (nor an idle connection of its HTTP client),
+except a read of client-info whose reader ignores its context, and then only when the
+shutdown context has ended.
+Another exception is a concurrent call: a second `Shutdown` whose own context ends while
 it waits for the first returns at once with that error.
 
 `OnError` runs on the goroutine that met the problem: the worker of a target (the queues and
@@ -1520,8 +1569,10 @@ error answer, `Decoded` at a body it decoded itself. A package that decodes an a
 field that did not come, puts an `undocopt.Answer` into the call's context (`Watch`) and calls
 `Decoded` or `Missing` on it. `acquiring` reads every body itself, field by field, and gives
 `Decoded` the result: its error is an `undoc.FieldError`, which names the field the call could not
-use, so the report is about that one and not about an optional field that is odd too. A missing
-field gives one warn for each endpoint and field; the payload has no form for it, so it is neither
+use, so the report is about that one and not about an optional field that is odd too. An optional
+field that `lenient.Into` left out is reported at the end of the call as an unknown value, with the
+JSON type that came, and a statement row that was left out as an answer that does not decode.
+A missing field gives one warn for each endpoint and field; the payload has no form for it, so it is neither
 sent nor given to `OnReport`. A body that broke off or was not read to its end is passed over. An
 answer with an `errCode`, an `errorCode` or an `errorDescription` is an error before it is decoded, so nothing is reported of its fields.
 Four calls of `acquiring` have the `errCode` as data beside the state; when such an answer cannot be

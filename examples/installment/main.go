@@ -102,7 +102,10 @@ func main() {
 			log.Fatalf("ConfirmOrder: %v", err)
 		}
 		fmt.Printf("Confirmed → %s/%s\n", confirmed.State, confirmed.OrderSubState)
+		state = confirmed
 	}
+	// SUCCESS є і в повернутого замовлення, тож вирішує IsPaid.
+	fmt.Printf("Paid → %v\n", state.IsPaid())
 }
 
 func waitForTerminalOrConfirm(ctx context.Context, cli *installment.Client, orderID string) (*installment.OrderStateInfo, error) {

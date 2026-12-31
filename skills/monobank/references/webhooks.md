@@ -100,6 +100,11 @@ status, amount or currency (in acquiring also the status of a refund). Without i
 one 400, and only `OnError` hears of the event. `OnPayment` in `webhook.Options` gets the
 final state of a payment created without a callback URL.
 
+In an installment callback, read the state with `installment.Client.OrderState` and match the
+order. Hand over the goods of an ordinary order at `IN_PROCESS/WAITING_FOR_STORE_CONFIRM`, then
+call `installment.Client.ConfirmOrder`; those of a QR cart at `SUCCESS/ACTIVE`. `SUCCESS` alone is
+also a returned order: `installment.OrderStateInfo.IsPaid` is true only with `ACTIVE` or `DONE`.
+
 Verify the original bytes before trusting any fields. Re-encoding JSON can change
 the signed bytes. Keep the personal callback path secret and restrict accepted
 accounts. The personal bank request can time out after five seconds and return after

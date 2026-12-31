@@ -111,7 +111,9 @@ type ConsentStatusResponse struct {
 //
 // After a 201 whose answer cannot be used or has an errCode, an errorCode or an
 // errorDescription the error is an [AcceptedError],
-// and the result has what could be read. Do not repeat the call then.
+// and the result has what could be read. Do not repeat the call then. When the
+// result has no ConsentID, for example because the answer broke off, the
+// consent id is only in the body, [AcceptedError.Body].
 //
 // opts.PSU.IPAddress is mandatory. Identify the customer through
 // PSU.ID/IDType for a natural person or sole proprietor, and through
@@ -165,7 +167,9 @@ func (c *Client) CreateConsent(
 	opts.PSU.apply(req.Header)
 	setIfNotEmpty(req.Header, HeaderTPPRedirectURI, opts.TPPRedirectURI)
 
-	return create[CreateConsentResponse](c, req, "CreateConsent", "consentId")
+	out, err := create[createConsentWire](c, req, "CreateConsent", "consentId")
+
+	return out.response(), err
 }
 
 // StartConsentAuthorisation opens the SCA process for a consent. The
@@ -180,7 +184,8 @@ func (c *Client) CreateConsent(
 //
 // After a 201 whose answer cannot be used or has an errCode, an errorCode or an
 // errorDescription the error is an [AcceptedError],
-// and the result has what could be read. Do not repeat the call then.
+// and the result has what could be read. Do not repeat the call then. A
+// scaRedirect link without an address is such an answer.
 //
 // Track the outcome with [Client.ConsentStatus] — the consent becomes
 // usable at [ConsentValid].
@@ -194,7 +199,9 @@ func (c *Client) StartConsentAuthorisation(ctx context.Context, consentID string
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return create[StartAuthorisationResponse](c, req, "StartConsentAuthorisation", "authorisationId", "scaStatus")
+	out, err := create[startAuthorisationWire](c, req, "StartConsentAuthorisation", "authorisationId", "scaStatus")
+
+	return out.response(), err
 }
 
 // Consent reads back the full consent: the accounts and rights it

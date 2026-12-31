@@ -28,6 +28,13 @@ import (
 // SDK cannot follow it. A link without an address is no next page.
 var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable pageId, the statement goes on")
 
+// ErrUnreadableRow is wrapped in the error that [Client.Accounts] and
+// [Client.Balances] return beside the result when a row of the list was left
+// out of it: an account without resourceId, a balance without a readable
+// balanceAmount. The text names the rows by their place in the answer, from 0,
+// and never a value.
+var ErrUnreadableRow = errors.New("openbanking: a row of the answer could not be read")
+
 // AcceptedError is returned by [Client.CreateConsent],
 // [Client.StartConsentAuthorisation], [Client.CreatePayment],
 // [Client.StartPaymentAuthorisation] and [Client.RequestTestCertificate] when
@@ -131,7 +138,7 @@ func (c *Client) do(req *http.Request, v any, expected int) error {
 }
 
 // read sends a request for data and returns the answer, which has to have
-// the required fields.
+// the required fields. Only an [incomplete] answer comes beside an error.
 func read[T any](c *Client, req *http.Request, required ...string) (*T, error) {
 	var (
 		a   answer
@@ -146,8 +153,31 @@ func read[T any](c *Client, req *http.Request, required ...string) (*T, error) {
 	if err := a.decode(sendErr, &out, required); err != nil {
 		return nil, err
 	}
+	if r, ok := any(&out).(incomplete); ok {
+		if path, err := r.lacks(); err != nil {
+			return &out, a.seen.Missing(path, err)
+		}
+	}
 
 	return &out, nil
+}
+
+// incomplete is an answer that can be decoded and still lack something: path
+// is where, err the error of the call.
+type incomplete interface {
+	lacks() (path string, err error)
+}
+
+// wire is a private type that reads the answer of an exported one. The reports
+// of undocumented behaviour are about the exported one.
+type wire interface{ model() any }
+
+func modelOf(out any) any {
+	if w, ok := out.(wire); ok {
+		return w.model()
+	}
+
+	return out
 }
 
 // withHeaders is a result that has headers of the answer beside its body.
@@ -191,6 +221,11 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 	if err := a.decode(sendErr, &out, required); err != nil {
 		return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: err}
 	}
+	if r, ok := any(&out).(incomplete); ok {
+		if path, err := r.lacks(); err != nil {
+			return &out, &AcceptedError{Call: call, Body: a.body.Bytes(), Err: a.seen.Missing(path, err)}
+		}
+	}
 
 	return &out, nil
 }
@@ -211,13 +246,13 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 		case errors.Is(err, io.EOF):
 			return errEmptyBody
 		default:
-			a.seen.Decoded(out, nil, err)
+			a.seen.Decoded(modelOf(out), nil, err)
 		}
 
 		return fmt.Errorf("decode response: %w", jsonfield.NotJSON(err))
 	}
 	err := jsonfield.Unmarshal(value, out)
-	a.seen.Decoded(out, value, err)
+	a.seen.Decoded(modelOf(out), value, err)
 	if err != nil {
 		return fmt.Errorf("decode response: %w", err)
 	}

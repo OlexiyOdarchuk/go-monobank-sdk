@@ -42,6 +42,12 @@ type TransactionsResponse struct {
 // Set opts.WithBalance to have the balances embedded instead of
 // calling [Client.Balances] per account — one request against
 // frequencyPerDay instead of N+1.
+//
+// An account without a resourceId is left out, and so is a balance that
+// [Client.Balances] would leave out. The error then wraps [ErrUnreadableRow]
+// and comes beside the accounts that could be read, so look at the list also
+// when there is an error. Another field of an account that cannot be read is
+// empty.
 func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountList, error) {
 	if isBlank(opts.ConsentID) {
 		return nil, ErrMissingConsentID
@@ -61,12 +67,13 @@ func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountLis
 	}
 	opts.apply(req.Header)
 
-	out, err := read[AccountsResponse](c, req, "accounts")
-	if err != nil {
+	out, err := read[accountsWire](c, req, "accounts")
+	if out == nil {
 		return nil, err
 	}
+	accounts, _ := out.read()
 
-	return out.Accounts, nil
+	return accounts.Accounts, err
 }
 
 // Balances returns every balance of one account. accountID is the
@@ -75,6 +82,13 @@ func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountLis
 // The consent must grant [AccessBalances] on that account. The spec
 // does not say whether a consent without that right is refused or
 // simply answered with nothing, so handle both.
+//
+// A balance is left out when its balanceAmount has no currency or an amount
+// that is not a number in the form of the spec, or when its
+// creditLimitIncluded is neither true nor false. The error then wraps
+// [ErrUnreadableRow] and comes beside the balances that could be read, so look
+// at the result also when there is an error. Another field that cannot be read
+// is empty.
 func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOptions) (*BalancesResponse, error) {
 	if badID(accountID) {
 		return nil, ErrEmptyID
@@ -94,7 +108,13 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 	}
 	opts.apply(req.Header)
 
-	return read[BalancesResponse](c, req, "account", "balances")
+	out, err := read[balancesWire](c, req, "account", "balances")
+	if out == nil {
+		return nil, err
+	}
+	balances, _ := out.read()
+
+	return balances, err
 }
 
 // Transactions returns one page of an account's statement. The

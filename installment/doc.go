@@ -39,7 +39,7 @@
 //     IN_PROCESS/WAITING_FOR_STORE_CONFIRM.
 //  4. The merchant hands over the goods and calls
 //     [Client.ConfirmOrder]; the order moves to SUCCESS/ACTIVE and
-//     the installment becomes active.
+//     the installment becomes active ([OrderStateInfo.IsPaid]).
 //  5. On rejection — [Client.RejectOrder]; for returns —
 //     [Client.ReturnOrder].
 //

@@ -122,7 +122,7 @@ func TestDrainWindow_EarlyStop(t *testing.T) {
 
 func TestDrainWindow_FetchError(t *testing.T) {
 	want := assert.AnError
-	cont, err := DrainWindow(time.Unix(0, 0), time.Unix(100, 0),
+	cont, err := DrainWindow(time.Unix(1, 0), time.Unix(100, 0),
 		func(_, _ time.Time) (Transactions, error) { return nil, want },
 		func(Transaction) bool { return true },
 	)
@@ -333,14 +333,15 @@ func TestDrainWindow_RowWithoutTimeIsAnError(t *testing.T) {
 	}
 }
 
-// A row with a real time of 0 (the Unix epoch) is a time, not a missing one.
+// A row with a real time of 0 (the Unix epoch) is a time, not a missing one:
+// it is a row before from, which is skipped, and not an error.
 func TestDrainWindow_EpochZeroRowIsNotMissing(t *testing.T) {
 	var tx Transaction
 	require.NoError(t, json.Unmarshal([]byte(`{"id":"epoch","time":0}`), &tx))
 	require.False(t, tx.Time.IsZero())
 
 	var got Transactions
-	_, err := DrainWindow(time.Unix(-10, 0), time.Unix(10, 0),
+	_, err := DrainWindow(time.Unix(1, 0), time.Unix(10, 0),
 		func(_, _ time.Time) (Transactions, error) { return Transactions{tx}, nil },
 		func(tx Transaction) bool {
 			got = append(got, tx)
@@ -348,7 +349,7 @@ func TestDrainWindow_EpochZeroRowIsNotMissing(t *testing.T) {
 			return true
 		})
 	require.NoError(t, err)
-	assert.Len(t, got, 1)
+	assert.Empty(t, got)
 }
 
 func TestDrainWindowReversed(t *testing.T) {

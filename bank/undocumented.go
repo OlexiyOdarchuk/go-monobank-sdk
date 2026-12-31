@@ -74,6 +74,9 @@ type (
 )
 
 // ReadsAs says which type a report gives.
+func (*currencyCode) ReadsAs() reflect.Type { return reflect.TypeFor[int32]() }
+
+// ReadsAs says which type a report gives.
 func (*numericCode) ReadsAs() reflect.Type { return reflect.TypeFor[int32]() }
 
 // codeText is a field that [textOrNumber] reads.

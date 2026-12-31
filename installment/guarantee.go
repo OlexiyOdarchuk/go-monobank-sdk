@@ -3,6 +3,9 @@ package installment
 import (
 	"context"
 	"net/http"
+	"reflect"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // GuaranteeLetterPDF returns the guarantee letter for an order, as the
@@ -55,6 +58,7 @@ func letterBody(in *OrderDataRequest) OrderDataRequest {
 // number. Decoding an [OrderData] yourself does not do that: outside [Invoice]
 // and [Bank] such a number is then an error. An amount that is not an exact
 // number of kopecks does not fail the letter; see [Invoice.InvoiceAmountRaw].
+// A letter without any field of the spec is [ErrIncompleteResponse].
 //
 // POST /api/order/data/for/guarantee/letter  (200 → OrderData)
 //
@@ -63,11 +67,7 @@ func (c *Client) GuaranteeLetterData(ctx context.Context, in *OrderDataRequest) 
 	if err := checkLetter(in); err != nil {
 		return nil, err
 	}
-	var out OrderData
-	if err := c.doJSON(ctx, "/api/order/data/for/guarantee/letter", letterBody(in), asLetter(&out), http.StatusOK); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return c.letterData(ctx, "/api/order/data/for/guarantee/letter", in)
 }
 
 // GuaranteeLetterDataV2 is the version 2 of GuaranteeLetterData: it
@@ -83,9 +83,21 @@ func (c *Client) GuaranteeLetterDataV2(ctx context.Context, in *OrderDataRequest
 	if err := checkLetter(in); err != nil {
 		return nil, err
 	}
+	return c.letterData(ctx, "/api/v2/order/data/for/guarantee/letter", in)
+}
+
+// letterData is the shared body of the two calls that answer with an
+// [OrderData]. The spec requires no field of it.
+func (c *Client) letterData(ctx context.Context, path string, in *OrderDataRequest) (*OrderData, error) {
 	var out OrderData
-	if err := c.doJSON(ctx, "/api/v2/order/data/for/guarantee/letter", letterBody(in), asLetter(&out), http.StatusOK); err != nil {
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
+	if err := c.doJSON(ctx, path, letterBody(in), asLetter(&out), http.StatusOK); err != nil {
 		return nil, err
 	}
+	if !hasField(reflect.ValueOf(&out)) {
+		return nil, incomplete(seen, "header", "no field of the letter")
+	}
+
 	return &out, nil
 }
