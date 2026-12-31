@@ -1,15 +1,20 @@
 package laravelmonobank_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/laravelmonobank"
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/monobanktest"
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
@@ -156,6 +161,60 @@ func TestABankErrorAnswers502(t *testing.T) {
 
 	client.Get("/balance").AssertStatus(http.StatusBadGateway)
 	client.GetJSON("/balance").AssertStatus(http.StatusBadGateway)
+}
+
+// An answer that the SDK could not use is the bank's failure, whatever is wrong
+// with it, and not the application's.
+func TestAnUnusableAnswerAnswers502(t *testing.T) {
+	for name, body := range map[string]string{
+		"a refusal in a 200":         `{"errCode":"X","errText":"y"}`,
+		"empty":                      "",
+		"null":                       "null",
+		"without the client id":      `{}`,
+		"a page":                     "<html>",
+		"cut short":                  `{"clientId":"a"`,
+		"more than one value":        `{"clientId":"a"} {}`,
+		"a field of another type":    `{"clientId":5}`,
+		"a list":                     `[]`,
+		"a type that decodes itself": `{"clientId":"a","accounts":[{"id":"b","currencyCode":"x"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := monobanktest.NewServer(t)
+			srv.Handle(http.MethodGet, "/personal/client-info", monobanktest.ResponderFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, body)
+			}))
+			client := newAppWith(t, laravel.Options{Routes: laravel.Routes{Web: bankRoute}},
+				map[string]string{"MONOBANK_PERSONAL_TOKEN": "personal-token"}, func(cfg *laravelmonobank.Config) {
+					cfg.ClientOptions = append(cfg.ClientOptions, srv.Option())
+				})
+
+			client.Get("/balance").AssertStatus(http.StatusBadGateway)
+		})
+	}
+}
+
+// The errors that say so, one by one, and those that say something else.
+func TestErrorsOfAnUnusableAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{fmt.Errorf("a: %w", monobank.ErrEmptyResponse), http.StatusBadGateway},
+		{fmt.Errorf("a: %w", monobank.ErrResponseTooLarge), http.StatusBadGateway},
+		{fmt.Errorf("a: %w", installment.ErrIncompleteResponse), http.StatusBadGateway},
+		{fmt.Errorf("a: %w", installment.ErrResponseTooLarge), http.StatusBadGateway},
+		{fmt.Errorf("a: %w", business.ErrStatementOrder), http.StatusBadGateway},
+		{&json.SyntaxError{}, http.StatusInternalServerError}, // of the application's own JSON
+		{io.ErrUnexpectedEOF, http.StatusInternalServerError},
+	} {
+		client := newAppWith(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Get("/fail", func(*web.Request) *web.Response { return web.Fail(tc.err) })
+		}}}, nil)
+
+		if got := client.Get("/fail").Status; got != tc.want {
+			t.Errorf("%v: %d, want %d", tc.err, got, tc.want)
+		}
+	}
 }
 
 func TestAMissingClientIsNotABankError(t *testing.T) {

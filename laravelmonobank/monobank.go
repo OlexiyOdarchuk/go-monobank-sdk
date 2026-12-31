@@ -75,7 +75,8 @@ func New(configure ...func(cfg *Config)) *Monobank {
 // Register implements laravel.Package. It reads [Config], checks it, builds
 // a client for each API whose variables are all set, mounts the webhook
 // routes the configuration asks for outside the web and API groups, and
-// answers 502 for a request that failed with the bank's error.
+// answers 502 for a request that failed with the bank's error or an answer
+// that the SDK could not use.
 //
 // The application does not start, and the error names the variables and
 // never their values, when:
@@ -256,10 +257,27 @@ func respondBankError(_ *web.Request, res *web.Response, err error) *web.Respons
 	return res.WithStatus(bankErrorStatus)
 }
 
-// isBankError reports whether err is an answer of the bank that the SDK
-// did not expect. acquiring.APIError usually wraps a monobank.APIError, but
-// is checked on its own in case it does not.
+// isBankError reports whether err is an answer of the bank that the SDK did
+// not expect or could not use: a refusal, one without what the call was made
+// for, one that does not decode. acquiring.APIError usually wraps a
+// monobank.APIError, but is checked on its own in case it does not.
 func isBankError(err error) bool {
+	for _, unusable := range []error{
+		monobank.ErrEmptyResponse, monobank.ErrResponseTooLarge, business.ErrStatementOrder,
+		installment.ErrIncompleteResponse, installment.ErrResponseTooLarge,
+	} {
+		if errors.Is(err, unusable) {
+			return true
+		}
+	}
+	// The errors of decoding have no exported type, only this method. One of
+	// encoding/json could be about the application's own JSON.
+	if _, ok := errors.AsType[interface {
+		error
+		UnusableAnswer()
+	}](err); ok {
+		return true
+	}
 	if _, ok := errors.AsType[*monobank.APIError](err); ok {
 		return true
 	}

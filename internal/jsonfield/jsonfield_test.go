@@ -496,6 +496,6 @@ func TestUnmarshal_hiddenField(t *testing.T) {
 		item
 		Sum string `json:"sum"`
 	}
-	err := jsonfield.Unmarshal([]byte(`{"sum":"s3cret","name":5}`), &out)
-	require.EqualError(t, err, `field "name" is not text`)
+	err := jsonfield.Unmarshal([]byte(`{"sum":"s3cret","paid":5}`), &out)
+	require.EqualError(t, err, `field "paid" is not true or false`)
 }
