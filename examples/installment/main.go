@@ -59,7 +59,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("ValidateClient: %v", err)
 	}
-	fmt.Printf("Validate %s → found=%v\n", phone, found)
+	fmt.Printf("Validate → found=%v\n", found)
 	if !found {
 		log.Fatal("client not found — спробуй інший номер")
 	}

@@ -10,7 +10,6 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 )
 
 func ExampleNew() {
@@ -21,7 +20,7 @@ func ExampleNew() {
 		log.Fatal(err)
 	}
 	for _, a := range accs {
-		fmt.Printf("%s · %.2f %s\n", a.IBAN, a.Balance, currency.Code(a.Currency))
+		fmt.Println(a.BalanceMoney())
 	}
 }
 

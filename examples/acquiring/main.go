@@ -41,7 +41,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("MerchantDetails: %s", sanitizeLogValue(err.Error()))
 	}
-	fmt.Printf("Merchant: %s (EDRPOU %s)\n", mer.MerchantName, mer.EDRPOU)
+	fmt.Printf("Merchant: %s\n", mer.MerchantName)
 
 	// Create a 1.00 UAH invoice (100 kopecks).
 	reference := fmt.Sprintf("demo-%d", time.Now().Unix()) // new for every payment attempt
