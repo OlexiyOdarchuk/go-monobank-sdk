@@ -27,7 +27,9 @@ import (
 // the bank: webhook.NewHandler or corporate.NewBankRequestHandler. It has a
 // secp256k1 key pair of its own. X-Sign is base64 of the 64-byte signature
 // (r, then s) over the SHA-256 of the body, and X-Key-Id the id of the key:
-// https://api.monobank.ua/docs/corporate.html, under GET /bank/sync.
+// https://api.monobank.ua/docs/corporate.html, under GET /bank/sync. The
+// documentation of the personal API does not describe the signature: see the
+// package webhook.
 //
 // The receiver gets the public key from the signer itself, which is a
 // webhook.KeyProvider and a corporate.BankKeyProvider, or from a [Server]
@@ -41,7 +43,14 @@ import (
 // Every signer has another key and another key id. For a change of the
 // bank's key make a second signer and serve its key instead. The receivers
 // ask for the key again 30 s after they last got it at the earliest, and
-// answer 503 until then.
+// answer 503 until then. A fast test of such a change runs in
+// testing/synctest with a small Keys of its own that switches the signers:
+// a [Server] is a real one and does not work there.
+//
+// A request of another signer is answered 503 in those 30 s too, because
+// the receiver has to ask for the key first. To test a wrong signature, set
+// X-Key-Id of the other signer's request to this signer's
+// [PersonalWebhookSigner.KeyID]: the answer is 401.
 //
 // The requests to a monoKEP callbackUrl are not signed, and need no signer.
 type PersonalWebhookSigner struct {
@@ -64,18 +73,24 @@ func NewPersonalWebhookSigner(t testing.TB) *PersonalWebhookSigner {
 
 func signerOf(priv *secp256k1.PrivateKey) *PersonalWebhookSigner {
 	point := priv.PubKey().SerializeUncompressed()
-	id := sha1.Sum(point) //nolint:gosec // see the import
 
 	return &PersonalWebhookSigner{
 		priv:     priv,
-		keyID:    hex.EncodeToString(id[:]),
+		keyID:    keyIDOf(point),
 		keyField: base64.StdEncoding.EncodeToString(point),
 	}
 }
 
+// keyIDOf is the id of the public key whose uncompressed point is point.
+func keyIDOf(point []byte) string {
+	id := sha1.Sum(point) //nolint:gosec // see the import
+
+	return hex.EncodeToString(id[:])
+}
+
 // KeyID is the id of the signer's key: X-Key-Id of its requests, and
-// serverKeyId of GET /bank/sync. The bank does not document how it makes
-// its own; this one is the SHA-1 of the public key, in hex.
+// serverKeyId of GET /bank/sync. It is the SHA-1 of the public key (the
+// uncompressed point) in hex, as the corporate spec describes.
 func (s *PersonalWebhookSigner) KeyID() string { return s.keyID }
 
 // PubKeyField is the public key as serverPubKey of GET /bank/sync has it:

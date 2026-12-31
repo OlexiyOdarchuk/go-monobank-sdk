@@ -50,6 +50,15 @@ func TestPersonalWebhookSigner_KnownVector(t *testing.T) {
 	assert.Equal(t, signature, hex.EncodeToString(sig))
 }
 
+// The example of GET /bank/sync in the personal spec
+// (https://api.monobank.ua/docs/index.html): serverPubKey and its serverKeyId.
+func TestPersonalWebhookSigner_KeyIDOfTheSpecsExample(t *testing.T) {
+	point, err := base64.StdEncoding.DecodeString(
+		"BNDZP+AGoRC+ER1plDSUCHOw2/aBNIocmD2gS/v34/b0iQ1HBo+oS3/f402e3OXA5uCxakSjuxGMP6X0XP9VIUk=")
+	require.NoError(t, err)
+	assert.Equal(t, "2626ff34473bb66260b930af946fa9641a06bcd4", keyIDOf(point))
+}
+
 // An r or s that is short in bytes is padded: the length is always 64, the
 // only form the corporate spec names.
 func TestPersonalWebhookSigner_SignatureIsAlways64Bytes(t *testing.T) {
