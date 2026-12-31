@@ -82,6 +82,22 @@ func TestClientCalls_ByteOrderMark(t *testing.T) {
 		})
 	}
 
+	// A whole answer is one, also when the connection breaks after it.
+	broken := func(mark string) map[string]outcome {
+		return callWithEach(t, csr, true, nil, &answerer{broken: errors.New("broken"), answer: func(_ int, body string, status int) (int, string) {
+			if body = good(body); strings.HasPrefix(body, "{") || strings.HasPrefix(body, "[") {
+				body = mark + body
+			}
+
+			return status, body
+		}})
+	}
+	plain := broken("")
+	for name, got := range broken(byteOrderMark) {
+		assert.Equal(t, plain[name].err, got.err, "%s, a broken connection", name)
+		assert.Equal(t, plain[name].results, got.results, "%s, a broken connection", name)
+	}
+
 	only := func(body string) answerFunc {
 		return func(_ int, _ string, status int) (int, string) { return status, body }
 	}

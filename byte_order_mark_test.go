@@ -68,8 +68,16 @@ func TestDo_byteOrderMark(t *testing.T) {
 				}
 			}
 
-			// An error of the API that is JSON does not come from the edge.
 			var api *monobank.APIError
+			require.ErrorAs(t, do(t, 400, mark+`{"errorCode":{"a":1}}`, nil), &api)
+			assert.Contains(t, api.Error(), "the answer has errorCode")
+			require.ErrorAs(t, do(t, 400, refusal, nil), &api)
+			acq, ok := acquiring.AsAPIError(api)
+			require.True(t, ok)
+			assert.Equal(t, acquiring.ErrCode("X1"), acq.Code)
+			assert.Equal(t, "why", acq.Text)
+
+			// An error of the API that is JSON does not come from the edge.
 			require.ErrorAs(t, do(t, 403, mark+`{"errorDescription":"why"}`, nil), &api)
 			assert.False(t, api.IsEdgeBlock())
 			require.ErrorAs(t, do(t, 400, mark+refusal, nil), &api)
