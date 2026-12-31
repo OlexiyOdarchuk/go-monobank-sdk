@@ -27,7 +27,8 @@ const (
 var original = http.DefaultTransport
 
 // Replaced reports whether the program has put another transport into
-// [http.DefaultTransport], which [Default] then uses.
+// [http.DefaultTransport], which [Default] then uses. A change made to the
+// fields of the transport that is there does not count.
 func Replaced() bool {
 	def, ok := http.DefaultTransport.(*http.Transport)
 
