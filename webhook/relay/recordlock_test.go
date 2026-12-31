@@ -42,6 +42,7 @@ func TestForward_WaitForTheSameEventEnds(t *testing.T) {
 			"just arrived":   {0, 3 * time.Second},
 			"waited before":  {2 * time.Second, time.Second},
 			"past the limit": {4 * time.Second, 0},
+			"in the future":  {-2 * time.Second, 3 * time.Second},
 		} {
 			d := delivery(t, body)
 			d.Arrived = d.Arrived.Add(-tt.age)
@@ -62,11 +63,11 @@ func TestForward_WaitForTheSameEventEnds(t *testing.T) {
 
 		close(record.release)
 		require.NoError(t, <-first)
-		require.NoError(t, r.Forward(t.Context(), delivery(t, body)))
+		// A free key is taken, however late the delivery is.
+		late := delivery(t, body)
+		late.Arrived = late.Arrived.Add(-time.Minute)
+		require.NoError(t, r.Forward(t.Context(), late))
 		require.NoError(t, r.Shutdown(t.Context()))
 		assert.Equal(t, 1, log.count())
-
-		// A free key is taken, however late the delivery is.
-		require.Zero(t, r.recordLocks.Len())
 	})
 }

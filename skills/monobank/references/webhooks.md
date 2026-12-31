@@ -204,11 +204,13 @@ has the new values, remove the old ones as soon as it succeeds, and rely on the 
 An application with its own token endpoint returns from `Tokens` every access token it
 issued that has not expired.
 
-Stop a server that receives webhooks on SIGTERM with the HTTP server's `Shutdown` and a
-timeout longer than `EventTimeout` (30 s by default). With a relay call its `Shutdown`
-first, with a timeout of its own. After the first signal call the `stop` function that
+Stop a server that receives webhooks on SIGTERM with the HTTP server's `Shutdown` and
+then the handler's `WaitForHandlers`, with one context for both that lasts longer than
+`EventTimeout` (30 s by default): over HTTP/2 `Shutdown` does not wait for an event whose
+connection the bank has closed. With a relay call its `Shutdown` last, with a timeout of its
+own. After the first signal call the `stop` function that
 signal.NotifyContext returned, so that a second one ends the process at once. The
-container's grace period has to be longer than the sum of both timeouts. The defaults are
+container's grace period has to be longer than the sum of the timeouts. The defaults are
 too short: Docker gives 10 s (`docker stop --timeout`, `stop_grace_period`), Kubernetes 30 s
 (`terminationGracePeriodSeconds`).
 

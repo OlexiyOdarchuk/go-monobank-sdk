@@ -697,8 +697,11 @@ func incomingHops(h http.Header) (int, bool) {
 // once it returns, the state file is not written again, so the next process
 // may have it.
 //
-// Call it before http.Server.Shutdown, which does not wait for the
-// relay. A second call waits for the first to end (or for its own ctx),
+// When the program stops, call it last, after http.Server.Shutdown and
+// [webhook.Handler.WaitForHandlers], which let the deliveries in progress
+// reach the relay: one that comes after Shutdown was called is answered 503.
+// Neither of the two waits for the relay's queues. http.Server.Shutdown waits
+// for a pull, which takes up to 25 s, so give its context more than that. A second call waits for the first to end (or for its own ctx),
 // then finds nothing left. A stopped relay does not start again.
 func (r *Relay) Shutdown(ctx context.Context) error {
 	// Stopped first, whatever happens to ctx below: a Shutdown whose ctx

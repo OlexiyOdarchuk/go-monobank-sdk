@@ -31,6 +31,7 @@ internal/banktext      escapes and cuts bank text; relay names use its set  -
 internal/keycache      webhook key cache: shared, bounded, throttled fetch   -
 internal/eventjson     lenient reader of the webhook keys the SDK uses       -
 internal/h2test        HTTP/2 server for this module's tests                 -
+internal/inprogress    counts verified deliveries, for WaitForHandlers       -
 internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
 internal/masktest      checks of a masked view, for this module's tests      -
@@ -864,8 +865,17 @@ first `OnRequest` still runs; the retry waits for it and finds the event recorde
 `webhook`, `acquiring` and `corporate` the same context covers the deduper's check, so once a delivery
 holds its key, a hang-up cannot leave it claimed but neither completed nor released;
 `Complete` and `Release` get their own 2 s on a detached context. Waiting for a concurrent
-duplicate still runs on the request's context. The handler answers only after the function
-returns, so `http.Server.Shutdown` waits for it.
+duplicate still runs on the request's context, and at most 3 s (`keylock.Limit`): then the
+answer is 503, `OnError` hears of it, and the bank repeats the delivery. The limit is that of
+monobank-rs, and all five receivers have it.
+
+The handler answers only after the function returns. `http.Server.Shutdown` waits for that
+over HTTP/1, but over HTTP/2 not once the sender has closed the connection. So each receiver
+counts its deliveries (`internal/inprogress`), and `WaitForHandlers(ctx)` waits until none is
+left or `ctx` ends. A delivery counts from the moment its signature is verified until the
+function has returned or panicked and the result is recorded; a request whose signature does
+not verify never counts. It stops nothing, and a delivery that arrives meanwhile is waited for
+too. The goroutine that builds a report of undocumented behaviour is not counted.
 
 The dedup key of a personal webhook is the transaction id. An acquiring webhook has no
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a
@@ -882,8 +892,8 @@ process (`internal/keylock`), and in `acquiring` all states of one invoice are, 
 `NoDedup` too: the docs tell the shop to compare `modifiedDate` with what it stored, a read
 and a write that two states must not do at once. That orders nothing and does not reach other
 processes, so the comparison stays the shop's. A repeat that arrives while the first is still in the
-caller's function waits and then finds the event recorded. If its request ends while it
-waits, it is answered 503, so monobank delivers it again. This does not cover several
+caller's function waits and then finds the event recorded. After 3 s, or when its request
+ends, it is answered 503, so monobank delivers it again. This does not cover several
 replicas; the godoc of `Dedup` says so. For several replicas there is `DedupClaim`
 (`ClaimDeduper`): checking and recording are one atomic `Claim` in the shared store,
 which answers acquired, done or busy. Busy is answered 503 without the caller's function;
@@ -949,8 +959,9 @@ outside the module implements it; unsealing later breaks nobody, sealing later w
 handler calls `Forward` after the signature and the age check (`MaxEventAge`, 24 h with a
 relay), after the id is claimed (unless `NoDedup` is set) and before the caller's
 function; an error from it releases the claim and is answered 500 (503 while stopping, and
-503 when the relay's record store cannot be asked or when the delivery's context ends while
-`Forward` waits for a concurrent delivery of the same event: temporary failures), so the
+503 when the relay's record store cannot be asked or when
+`Forward` waits for a concurrent delivery of the same event until 3 s after this one arrived
+or its context ends: temporary failures), so the
 bank delivers the event again. `Forward` marks those two errors with `relayseal.Temporary`,
 which the handler finds with `errors.As`; the type is internal, so the public API did not
 grow for it, and the store's error and the context error stay reachable through
@@ -1171,8 +1182,8 @@ documentation has it under "Pulling events".
   it and signals the pull: `403`. Expiry signals nobody: events for an expired key are not
   put in its mailbox, and the pull finds the key expired when its wait ends, or earlier
   when a change of keys or targets drops the expired keys. `Shutdown` stops the mailboxes
-  right after it has set the stop flag and signals every pull: `503`. So
-  `http.Server.Shutdown`, called after it, does not wait for the pulls.
+  right after it has set the stop flag and signals every pull: `503`. `http.Server.Shutdown`
+  comes before it, so that one waits for the pulls that have begun, up to 25 s.
 - **A slow or vanished client.** An answer does not remove its event; only a later cursor
   does. A client that goes away ends its request's context, and the turn is free again; if
   the server does not notice, the turn is free at the end of the wait, at most 25 s. For
@@ -1258,9 +1269,11 @@ The SDK starts goroutines in four packages, at eight `go` statements.
   serves its request, at most 25 s. `Relay.Shutdown` ends the wait but does not wait for
   the answer to be written; `http.Server.Shutdown` does.
 
-Call `Relay.Shutdown(ctx)` before `http.Server.Shutdown`, which does not wait for relay
-work. Give each a context with a timeout, and a container a grace period longer than the
-sum of the two. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
+To stop, call `http.Server.Shutdown`, then `WaitForHandlers` of the handler, then
+`Relay.Shutdown`: the events in progress reach the relay before it stops taking them. Neither
+of the first two waits for relay work. Give the first two one context and the relay another,
+each with a timeout, and a container a grace period longer than the sum. `Shutdown` of the
+server waits for a pull, up to 25 s. The defaults are too short: Docker gives 10 s, Kubernetes 30 s. The
 relay sets its stop flag under a lock that `Forward` holds for reading from its stop
 check through its last enqueue; a full queue is reported to `OnError` after that lock is
 released, so `Shutdown` does not wait for the callback. A delivery is either queued

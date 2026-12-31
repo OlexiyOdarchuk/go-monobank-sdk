@@ -159,15 +159,15 @@ type Options struct {
 	// than EventTimeout plus 2 s. The timeout only ends the context: an
 	// OnEvent that ignores ctx runs on.
 	//
-	// The handler answers after OnEvent returns. http.Server.Shutdown
-	// waits for it, so give Shutdown's context more than EventTimeout to
-	// let deliveries finish, and a container a grace period longer than
-	// that. The defaults are too short: Docker gives 10 s (docker stop
+	// The handler answers after OnEvent returns. When the program stops,
+	// call http.Server.Shutdown and then [Handler.WaitForHandlers], with a
+	// context that lasts longer than EventTimeout, to let deliveries finish,
+	// and give a container a grace period longer than that. The defaults are too short: Docker gives 10 s (docker stop
 	// --timeout, stop_grace_period), Kubernetes 30 s
 	// (terminationGracePeriodSeconds). A server WriteTimeout or the bank
-	// hanging up only means the answer does not arrive. A delivery still
-	// waiting for a concurrent duplicate (see Dedup) waits on its own
-	// request and gets 503 when that ends.
+	// hanging up only means the answer does not arrive. A delivery
+	// waits for a concurrent duplicate (see Dedup) at most 3 s and then
+	// gets 503.
 	EventTimeout time.Duration
 
 	// OnUnknownEvent is optional. It receives the raw body of a signed
@@ -306,8 +306,8 @@ type Options struct {
 	//
 	// Concurrent deliveries of the same transaction id are serialized
 	// within this Handler: the second waits for the first to finish,
-	// then checks Has again, so OnEvent runs once. If the second
-	// request's context ends while it waits, it is answered 503 (and
+	// then checks Has again, so OnEvent runs once. After 3 s of waiting,
+	// or when its request's context ends, the second is answered 503 (and
 	// OnError is called), so Mono delivers it again later. This does
 	// not extend across processes: with several
 	// replicas behind a load balancer, two of them can still receive
@@ -437,8 +437,8 @@ type Options struct {
 //     503; an event older than [Options.MaxEventAge] → 200 and nothing
 //     else; the relay could not take the event → 500 (503 when it
 //     started stopping meanwhile, when its Record store could not be
-//     asked, or when the delivery's context ended while it waited for a
-//     concurrent delivery of the same event). A body the bank signed
+//     asked, or when a concurrent delivery of the same event was still
+//     being relayed 3 s after this one arrived). A body the bank signed
 //     that Parse refuses is relayed too.
 //
 // The key is loaded lazily: [NewHandler] does no network I/O, and the
@@ -989,8 +989,8 @@ func (h *Handler) relayDetached(w http.ResponseWriter, r *http.Request, event *R
 // duplicate runs it; if only recording the id failed, the duplicate
 // still acks without running it (see unrecorded).
 //
-// Waiting for the id runs on the request's context, so a delivery the
-// bank gave up on stops waiting. From the deduper's check on it runs on
+// Waiting for the id ends after 3 s, or with the request's context, so a
+// delivery the bank gave up on stops waiting. From the deduper's check on it runs on
 // eventContext: once a delivery holds the id, the bank hanging up
 // cannot leave it claimed but neither completed nor released.
 func (h *Handler) deliver(w http.ResponseWriter, r *http.Request, event *Response, body []byte, arrived time.Time) {

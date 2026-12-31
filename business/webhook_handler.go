@@ -161,8 +161,8 @@ type WebhookHandlerOptions struct {
 	// (see [Deduper]), and make OnEvent safe to run twice.
 	//
 	// Deliveries of one payment are serialized within this handler: a repeat
-	// waits for the first to finish and then finds it recorded. One whose
-	// request ends while it waits is answered 503. With several instances,
+	// waits for the first to finish and then finds it recorded. One that
+	// has waited 3 s, or whose request ends meanwhile, is answered 503. With several instances,
 	// two of them can still process the same event at once; DedupClaim
 	// prevents that.
 	Dedup Deduper
@@ -290,10 +290,10 @@ func (o WebhookHandlerOptions) Format(f fmt.State, verb rune) { redact.Format(f,
 //
 // # Server timeouts
 //
-// The handler starts no goroutines and answers after the function returned,
-// so http.Server.Shutdown waits for it: give Shutdown's context more than
-// EventTimeout, and a container's grace period more than that: see the
-// program examples/business-webhook. See
+// The handler answers after the function returned. When the program stops,
+// call http.Server.Shutdown and then [WebhookHandler.WaitForHandlers], with
+// a context that lasts longer than EventTimeout, and give a container a grace
+// period longer than that: see the program examples/business-webhook. See
 // [WebhookHandlerOptions.BodyTimeout] for the read deadline.
 //
 // https://corp-api.monobank.ua/docs/#tag/webhooks
@@ -641,8 +641,8 @@ func (rc *webhookReceiver) readWebhookBody(reader *bodyread.Body) ([]byte, *webh
 // verified event, with the deduper around it. Events that share lockKey run
 // one at a time; key is the event's own.
 //
-// Waiting for the lock runs on the request's context, so a delivery the bank
-// gave up on stops waiting. From the deduper's check on it runs on a context
+// Waiting for the lock ends after 3 s, or with the request's context, so a
+// delivery the bank gave up on stops waiting. From the deduper's check on it runs on a context
 // the request ending does not cancel: once a delivery holds the key, the
 // bank hanging up cannot leave it claimed but neither completed nor
 // released.

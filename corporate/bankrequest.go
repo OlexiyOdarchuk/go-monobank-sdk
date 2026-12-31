@@ -179,8 +179,8 @@ type BankRequestOptions struct {
 	// one a validly signed body can pass again after a restart.
 	//
 	// Within this handler, deliveries of one event run OnRequest one at a
-	// time: a retry waits for the first to return, and if its own request
-	// ends first, it is answered 503 (and OnError is called), so the bank
+	// time: a retry waits for the first to return. After 3 s, or when its own
+	// request ends, it is answered 503 (and OnError is called), so the bank
 	// delivers it again later. This does not extend across processes: with
 	// several replicas, two of them can run OnRequest for the same event at
 	// once unless DedupClaim is set.
@@ -241,12 +241,12 @@ type BankRequestOptions struct {
 	// second retry finds the first OnRequest finished. The timeout only
 	// ends the context: an OnRequest that ignores ctx runs on.
 	//
-	// The handler answers after OnRequest returns. http.Server.Shutdown
-	// waits for it, so give Shutdown's context more than EventTimeout to
-	// let requests finish; a server WriteTimeout or the bank hanging up
-	// only means the answer does not arrive. A retry still waiting for
-	// the first delivery waits on its own request and gets 503 when that
-	// ends.
+	// The handler answers after OnRequest returns. When the program stops,
+	// call http.Server.Shutdown and then
+	// [BankRequestHandler.WaitForHandlers], with a context that lasts longer
+	// than EventTimeout, to let requests finish; a server WriteTimeout or the bank hanging up
+	// only means the answer does not arrive. A retry waits for the
+	// first delivery at most 3 s and then gets 503.
 	EventTimeout time.Duration
 
 	// Dedup is optional. The handler consults it before OnRequest and answers
@@ -310,7 +310,7 @@ type BankRequestOptions struct {
 	// OnError is optional. It receives every rejected request (with
 	// one of the errors of [VerifyBankSignature], a key-fetch error or
 	// *http.MaxBytesError), a retry that stopped waiting for the first
-	// delivery (with its request's context error) and errors from
+	// delivery (after 3 s, or with its request's context error) and errors from
 	// OnRequest and from the deduper. The errors never include the body or
 	// a header's value.
 	//
@@ -367,8 +367,8 @@ var (
 //     off);
 //   - an event held by another replica ([webhook.ClaimBusy]), or a deduper
 //     that cannot be asked → 503 without OnRequest;
-//   - a retry of an event whose request ends while it waits for the
-//     first delivery's OnRequest → 503 without OnRequest;
+//   - a retry of an event that waited 3 s for the first delivery's
+//     OnRequest, or whose request ended meanwhile → 503 without OnRequest;
 //   - OnRequest returned an error → 500; otherwise 200.
 //
 // Nothing but [BankRequestOptions.OnError] is called, asked or queued for
@@ -703,8 +703,8 @@ func (h *BankRequestHandler) serve(w http.ResponseWriter, r *http.Request, reade
 // deliver runs OnRequest for a verified body, consulting the deduper around
 // it. Deliveries with the same key ("" for a body without one) run one at a
 // time within this handler: a retry that arrives while OnRequest still runs
-// for the first waits on its own request's context and gets 503 when that
-// ends, so the bank delivers it again. Otherwise it finds the first
+// for the first waits for it at most 3 s, or until its own request's context
+// ends, and gets 503, so the bank delivers it again. Otherwise it finds the first
 // recorded, or runs OnRequest if that failed.
 //
 // From the deduper's check on it runs on a context the request ending does

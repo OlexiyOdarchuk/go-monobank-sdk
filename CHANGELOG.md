@@ -9,6 +9,11 @@
 
 ### Added
 
+- **`WaitForHandlers(ctx)` у `webhook.Handler`, `acquiring.WebhookHandler`,
+  `corporate.BankRequestHandler`, `installment.CallbackHandler` і `business.WebhookHandler` (#631)**
+  чекає, доки завершаться події, що вже обробляються. По HTTP/2 `http.Server.Shutdown` не чекає
+  на подію, з’єднання якої банк закрив. Порядок зупинки: `http.Server.Shutdown`,
+  `WaitForHandlers`, `Relay.Shutdown`; раніше документація радила зупиняти relay першим.
 - **Поле `APIError.TraceID` і методи `APIError.IsEdgeBlock` та `IsVPNBlocked` (#600).** `TraceID` —
   заголовок `Trace-Id` відповіді, для звернення до підтримки банку. Методи впізнають блокування
   адреси на межі мережі банку (403 зі сторінкою замість JSON) і відмову `VPN_BLOCKED`. `APIError` без
@@ -595,6 +600,9 @@
 
 ### Changed
 
+- **Повторна доставка чекає на першу не довше 3 с (#631)**, потім отримує 503, а `OnError` —
+  помилку; банк доставить її знову. Раніше вона чекала, доки банк закриє з’єднання. Так у всіх
+  обробниках вебхуків із перевіркою підпису й у `webhook/relay`, де межа — 3 с від приходу події.
 - **Увага: налаштування й токен перевіряються до першого запиту (#600).** Базова адреса без схеми
   чи хоста, з логіном, query, fragment або портом поза 1–65535 дає `monobank.ErrInvalidURL`
   (`jar.New` — новий `jar.ErrInvalidBaseURL`). Логін до власного проксі з Basic auth задавайте через

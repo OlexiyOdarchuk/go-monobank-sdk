@@ -20,6 +20,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -90,14 +91,14 @@ func main() {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	if err := serve(srv); err != nil {
+	if err := serve(srv, h); err != nil {
 		log.Fatal(err)
 	}
 }
 
 // serve runs srv until SIGTERM or an interrupt, then lets the events in
 // progress finish.
-func serve(srv *http.Server) error {
+func serve(srv *http.Server, h *webhook.Handler) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	failed := make(chan error, 1)
@@ -112,9 +113,10 @@ func serve(srv *http.Server) error {
 	}
 	stop() // a second signal ends the process at once
 
-	// The handler answers after OnEvent returns, so Shutdown waits for the
-	// events in progress: give it more than the default EventTimeout of 30 s.
+	// Let the events in progress finish: give them more than the default
+	// EventTimeout of 30 s. Over HTTP/2 Shutdown does not wait for an event
+	// whose connection the bank has closed; WaitForHandlers does.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	return errors.Join(srv.Shutdown(shutdownCtx), h.WaitForHandlers(shutdownCtx))
 }

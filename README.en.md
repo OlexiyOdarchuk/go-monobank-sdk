@@ -287,9 +287,12 @@ func main() {
 This short program stops at once on SIGTERM. In production let the events in
 progress finish, as [`examples/webhook`](examples/webhook) does:
 
-- on SIGTERM call `http.Server.Shutdown` with a timeout longer than
-  `EventTimeout` (30 s by default); with a relay call `Relay.Shutdown` with a
-  timeout of its own before it;
+- on SIGTERM call `http.Server.Shutdown` and then the handler's
+  `WaitForHandlers`, with one context for both that lasts longer than
+  `EventTimeout` (30 s by default). `WaitForHandlers` waits for the events in
+  progress: over HTTP/2 `Shutdown` does not wait for one whose connection the
+  bank has closed. With a relay call `Relay.Shutdown` last, with a timeout of
+  its own;
 - after the first signal call the `stop` of `signal.NotifyContext`, so that a
   second signal ends the process at once;
 - set the container's grace period longer than the sum of both timeouts. The
@@ -1290,7 +1293,7 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   a direct `ServerKey` or `PubKey` call waits for it.
 - Unless deduplication is off, concurrent deliveries of the same
   transaction run one after another within the process, so `OnEvent`
-  does not run twice. For several replicas use `DedupClaim`
+  does not run twice. The second waits at most 3 s and then gets 503. For several replicas use `DedupClaim`
   (`ClaimDeduper`) or `DedupToken` (`TokenDeduper`, the same with a token by
   which the store knows its own lease): an atomic `Claim` in the shared store, then
   `Complete` or `Release`; a delivery held by another replica gets 503.
@@ -1334,9 +1337,10 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   `OnError` gets `ErrUnknownType`.
 - `Options.EventTimeout` (30 s by default) bounds the deduper's check and
   `OnEvent`. Their context keeps the request's values but is not
-  cancelled with it. The handler answers after `OnEvent`, so
-  `http.Server.Shutdown` waits for it: give `Shutdown` more time than
-  `EventTimeout`.
+  cancelled with it. The handler answers after `OnEvent`. When
+  stopping, call `http.Server.Shutdown`, then `WaitForHandlers`, and give them
+  more time than `EventTimeout`. Every webhook handler that checks a signature
+  has `WaitForHandlers`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
   While that is not possible (30 s after any key fetch, including right
@@ -1364,10 +1368,13 @@ r, err := relay.New(relay.Options{
 if err != nil { return err }
 h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
 if err != nil { return err }
-// When stopping, before http.Server.Shutdown:
-if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
-// Then srv.Shutdown with a timeout of its own. The container's grace period
-// has to be longer than the sum of both; the defaults of Docker (10 s) and
+// When stopping: first the server, then the events in progress, the relay last.
+if err := srv.Shutdown(ctx); err != nil { log.Print(err) }
+if err := h.WaitForHandlers(ctx); err != nil { log.Print(err) }
+// Make relayCtx here, so that its timeout has not run out before.
+if err := r.Shutdown(relayCtx); err != nil { log.Print(err) }
+// The container's grace period has to be longer than the timeouts of ctx and
+// relayCtx together; the defaults of Docker (10 s) and
 // Kubernetes (30 s) are too short.
 ```
 

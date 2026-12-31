@@ -287,9 +287,11 @@ func main() {
 Ця коротка програма на SIGTERM зупиняється одразу. У продакшені дайте подіям,
 що вже обробляються, завершитися, як у [`examples/webhook`](examples/webhook):
 
-- на SIGTERM викличте `http.Server.Shutdown` з таймаутом, більшим за
-  `EventTimeout` (типово 30 с); якщо є relay, перед ним викличте
-  `Relay.Shutdown` з власним таймаутом;
+- на SIGTERM викличте `http.Server.Shutdown`, а потім `WaitForHandlers`
+  обробника, з одним контекстом на обидва, довшим за `EventTimeout` (типово
+  30 с). `WaitForHandlers` чекає на події, що вже обробляються: по HTTP/2
+  `Shutdown` не чекає на ту, з’єднання якої банк уже закрив. Якщо є relay,
+  останнім викличте `Relay.Shutdown` з власним таймаутом;
 - після першого сигналу викличте `stop` від `signal.NotifyContext`, щоб другий
   сигнал завершив процес одразу;
 - задайте контейнеру час на зупинку, більший за суму обох таймаутів.
@@ -1262,7 +1264,7 @@ sentinels дозволяють security-телеметрії розрізнят�
   `PubKey` на нього чекає.
 - Поки дедуплікацію не вимкнено, одночасні доставки тієї самої транзакції
   виконуються по черзі в межах процесу, тож `OnEvent` не запуститься
-  двічі. Для кількох реплік — `DedupClaim` (`ClaimDeduper`) або
+  двічі. Друга чекає не довше 3 с, потім отримує 503. Для кількох реплік — `DedupClaim` (`ClaimDeduper`) або
   `DedupToken` (`TokenDeduper`, те саме з токеном, за яким сховище впізнає
   свою оренду): атомарний
   `Claim` у спільному сховищі, далі `Complete` чи `Release`; доставка,
@@ -1304,9 +1306,10 @@ sentinels дозволяють security-телеметрії розрізнят�
   відповідь 200, а `OnError` отримує `ErrUnknownType`.
 - `Options.EventTimeout` (типово 30 с) обмежує перевірку дедуплікатора й
   `OnEvent`. Їхній контекст зберігає значення запиту, але не скасовується
-  разом із ним. Обробник відповідає після `OnEvent`, тож
-  `http.Server.Shutdown` чекає на нього: дайте `Shutdown` більше часу, ніж
-  `EventTimeout`.
+  разом із ним. Обробник відповідає після `OnEvent`.
+  При зупинці викличте `http.Server.Shutdown`, потім `WaitForHandlers`, і
+  дайте їм більше часу, ніж `EventTimeout`. `WaitForHandlers` мають усі
+  обробники вебхуків із перевіркою підпису.
 - Підпис, що не перевірився, коли `X-Key-Id` відрізняється від ключа в
   кеші, отримує 401 лише після перевірки ключем, отриманим уже після
   приходу запиту. Поки такого ключа отримати не можна (30 с після
@@ -1334,10 +1337,12 @@ r, err := relay.New(relay.Options{
 if err != nil { return err }
 h, err := webhook.NewHandler(ctx, webhook.Options{Keys: bank.New(), OnEvent: onEvent, Relay: r})
 if err != nil { return err }
-// При зупинці, до http.Server.Shutdown:
-if err := r.Shutdown(ctxWithDeadline); err != nil { log.Print(err) }
-// Потім srv.Shutdown із власним таймаутом. Час на зупинку контейнера має бути
-// більший за суму обох; типових 10 с у Docker і 30 с у Kubernetes замало.
+// При зупинці: спершу сервер, потім події, що обробляються, останнім relay.
+if err := srv.Shutdown(ctx); err != nil { log.Print(err) }
+if err := h.WaitForHandlers(ctx); err != nil { log.Print(err) }
+// relayCtx створіть тут, щоб його таймаут не минув раніше.
+if err := r.Shutdown(relayCtx); err != nil { log.Print(err) }
+// Час на зупинку контейнера має бути більший за суму таймаутів ctx і relayCtx; типових 10 с у Docker і 30 с у Kubernetes замало.
 ```
 
 - Ціль отримує запит банку без змін: тіло байт у байт, `X-Sign` і

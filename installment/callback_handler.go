@@ -95,7 +95,7 @@ type CallbackHandlerOptions struct {
 	// records the key only after OnEvent succeeds and releases its claim
 	// when OnEvent returns an error or panics. Within this handler,
 	// callbacks of one order_id run OnEvent one at a time; one that
-	// waits and whose request ends meanwhile is answered 503 (and
+	// has waited 3 s, or whose request ends meanwhile, is answered 503 (and
 	// OnError is called). This does not extend across processes: with
 	// several replicas, two of them can run OnEvent for the same order
 	// at once; only DedupClaim keeps them from doing so for the same
@@ -125,9 +125,10 @@ type CallbackHandlerOptions struct {
 	// [ClaimDeduper] longer than EventTimeout plus 2 s. The timeout only
 	// ends the context: an OnEvent that ignores ctx runs on.
 	//
-	// The handler answers after OnEvent returns. http.Server.Shutdown
-	// waits for it, so give Shutdown's context more than EventTimeout to
-	// let callbacks finish.
+	// The handler answers after OnEvent returns. When the program stops,
+	// call http.Server.Shutdown and then [CallbackHandler.WaitForHandlers],
+	// with a context that lasts longer than EventTimeout, to let callbacks
+	// finish.
 	EventTimeout time.Duration
 
 	// Dedup is optional. The handler skips a callback whose key
@@ -222,7 +223,7 @@ type CallbackHandlerOptions struct {
 	// [ErrCallbackBadLength] or [ErrCallbackSignatureMismatch]; a body
 	// that is not a callback, [ErrIncompleteResponse]; an oversized one,
 	// *http.MaxBytesError), a callback that stopped waiting for another
-	// of its order (with its request's context error), errors from
+	// of its order (after 3 s, or with its request's context error), errors from
 	// OnEvent and from the deduper (a failed check, record or release,
 	// and a key that is busy elsewhere). The handler adds neither the
 	// dedup key nor values from the body to the errors it makes; errors
@@ -252,8 +253,8 @@ type CallbackHandlerOptions struct {
 //   - body that did not arrive whole within
 //     [CallbackHandlerOptions.BodyTimeout] → 408;
 //   - a signed body that is not a callback (no order_id or state) → 400;
-//   - a callback whose request ends while it waits for another of its
-//     order → 503 without OnEvent;
+//   - a callback that waited 3 s for another of its order, or whose request
+//     ended meanwhile → 503 without OnEvent;
 //   - a callback already processed → 200 without OnEvent. The handler
 //     deduplicates by default, in the memory of this process
 //     ([CallbackHandlerOptions.Dedup]; [CallbackHandlerOptions.NoDedup]
@@ -452,9 +453,9 @@ func (h *CallbackHandler) serve(w http.ResponseWriter, r *http.Request, reader *
 }
 
 // deliver runs OnEvent for a verified callback, one at a time per
-// order_id, consulting the deduper around it. A callback that waits
-// does so on its own request's context and is answered 503 when that
-// ends. A callback that waited for the first with the same key then
+// order_id, consulting the deduper around it. A callback waits
+// at most 3 s, or until its own request's context ends, and is then answered
+// 503. A callback that waited for the first with the same key then
 // sees the key recorded and acks without running OnEvent; if the
 // first one's OnEvent failed, it runs OnEvent; if only recording the
 // key failed, it still acks (see unrecorded). Across processes, only a

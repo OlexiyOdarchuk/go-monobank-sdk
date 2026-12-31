@@ -81,8 +81,8 @@ type WebhookHandlerOptions struct {
 	// cannot mix two of them. That orders nothing (the later state can still
 	// run first), and other processes do not see it, so the comparison is
 	// still yours, in the database if there are several processes. An event
-	// waits for another of its invoice on its own request and is answered
-	// 503 when that ends; other invoices do not wait.
+	// waits for another of its invoice at most 3 s, or until its request
+	// ends, and is then answered 503; other invoices do not wait.
 	//
 	// It gets only an event with an invoiceId, a status, an amount and a
 	// ccy; see OnUnparsed.
@@ -140,12 +140,13 @@ type WebhookHandlerOptions struct {
 	// replica can run OnEvent alongside the first for up to EventTimeout;
 	// only DedupClaim prevents that.
 	//
-	// The handler answers after OnEvent returns. http.Server.Shutdown
-	// waits for it, so give Shutdown's context more than EventTimeout to
-	// let deliveries finish; a server WriteTimeout or Mono hanging up
-	// only means the answer does not arrive. A delivery still waiting
-	// for a concurrent duplicate (see Dedup) waits on its own request and
-	// gets 503 when that ends.
+	// The handler answers after OnEvent returns. When the program stops,
+	// call http.Server.Shutdown and then [WebhookHandler.WaitForHandlers],
+	// with a context that lasts longer than EventTimeout, to let deliveries
+	// finish; a server WriteTimeout or Mono hanging up
+	// only means the answer does not arrive. A delivery waits
+	// for another one of its invoice (see OnEvent) at most 3 s and then gets
+	// 503.
 	EventTimeout time.Duration
 
 	// Dedup is optional. The handler skips deliveries whose body was
@@ -161,9 +162,9 @@ type WebhookHandlerOptions struct {
 	//
 	// Concurrent deliveries of one invoice are serialized
 	// within this WebhookHandler (see OnEvent): the second waits for the
-	// first to finish, then checks Has, so OnEvent runs once for a repeat. If
-	// the second request's context ends while it waits, it is answered 503
-	// (and OnError is called), so Mono delivers it again later. This does not
+	// first to finish, then checks Has, so OnEvent runs once for a repeat.
+	// After 3 s of waiting, or when its request's context ends, the second is
+	// answered 503 (and OnError is called), so Mono delivers it again later. This does not
 	// extend across processes: with several replicas, two of them can still
 	// receive the same event at once and both run OnEvent. Make OnEvent
 	// idempotent, or use DedupClaim, if that matters.
@@ -638,8 +639,8 @@ func (h *WebhookHandler) checkAge(body []byte) error {
 // without running it (see unrecorded). Across processes, only a
 // [ClaimDeduper] keeps two deliveries from both running it.
 //
-// Waiting for the lock runs on the request's context, so a delivery Mono
-// gave up on stops waiting. From the deduper's check on it runs on
+// Waiting for the lock ends after 3 s, or with the request's context, so a
+// delivery Mono gave up on stops waiting. From the deduper's check on it runs on
 // eventContext: once a delivery holds the key, a dropped connection
 // cannot leave it claimed but neither completed nor released.
 func (h *WebhookHandler) deliver(w http.ResponseWriter, r *http.Request, lockKey, dkey, name string,
