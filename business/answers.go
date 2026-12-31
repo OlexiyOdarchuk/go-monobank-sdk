@@ -91,9 +91,8 @@ func (b *balanceValue) UnmarshalJSON(data []byte) error {
 
 type accountAnswer struct {
 	Account
-	// These hide the fields of Account.
-	Currency *int         `json:"currency"`
-	Balance  balanceValue `json:"balance"`
+	// It hides the field of Account.
+	Balance balanceValue `json:"balance"`
 }
 
 // account returns the account or the name of the field it lacks.
@@ -101,13 +100,13 @@ func (a accountAnswer) account() (out Account, missing string) {
 	switch {
 	case blank(a.IBAN):
 		return Account{}, "iban"
-	case a.Currency == nil:
+	case a.Currency == 0:
 		return Account{}, "currency"
 	case !a.Balance.set:
 		return Account{}, "balance"
 	}
 	out = a.Account
-	out.Currency, out.Balance = *a.Currency, a.Balance.value
+	out.Balance = a.Balance.value
 
 	return out, ""
 }

@@ -198,6 +198,22 @@ func checkErrCodeInSuccess(t *testing.T) {
 				assert.Equal(t, "Q7", code, "%s: %v", name, err)
 				assert.Equal(t, wantNotes, saidOf(name, err), "%s: %v", name, err)
 			}
+			for _, value := range []string{`null`, `""`, `" "`, `false`, `[]`, `{}`, `[null,{"a":[false," "]}]`} {
+				if !notAnObject[name] {
+					err, _ = ask(`{"errCode":` + value + `,` + good + "}")
+					require.NoError(t, err, "%s: %s", name, value)
+				}
+			}
+			for value, shown := range map[string]string{`0`: "0", `-1.5`: "-1.5", `true`: field, `["s3cret"]`: field, `{"a":0}`: field} {
+				if err, _ = ask(`{"errCode":` + value + `,` + good + "}"); data {
+					require.NoError(t, err, "%s: %s", name, value)
+
+					continue
+				}
+				require.ErrorContains(t, err, shown, "%s: %s", name, value)
+				assert.NotContains(t, err.Error(), "s3cret", name)
+				assert.Equal(t, wantNotes, saidOf(name, err), "%s: %v", name, err)
+			}
 			_, code = ask(`{"errCode":" ","list":[]}`)
 			assert.Empty(t, code, name)
 		}

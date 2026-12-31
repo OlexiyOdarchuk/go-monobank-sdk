@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 )
 
@@ -72,7 +71,7 @@ func Without(ctx context.Context) context.Context { return with(ctx, 0) }
 // caller's to read, and a field there no surprise.
 func (m Mark) Refused(body []byte, v any, success bool) bool {
 	if !success || m == 0 && isRaw(v) {
-		return lenient.Refusal(body) != ""
+		return lenient.Refusal(body)
 	}
 	kept := false
 	for name := range lenient.ReadFailure(body).Fields {
@@ -82,7 +81,7 @@ func (m Mark) Refused(body []byte, v any, success bool) bool {
 		kept = true
 	}
 
-	return kept && lenient.Refusal(body) != ""
+	return kept && lenient.Refusal(body)
 }
 
 // keeps reports whether the caller can read the field name of the answer.
@@ -158,19 +157,19 @@ func hasField(t reflect.Type, name string) bool {
 // In adds what body says of an error, if it does, to the text of err, the error
 // of an answer that cannot be decoded: that tells why.
 func In(body []byte, err error) error {
-	name, value := lenient.ReadFailure(body).First()
-	if value == "" {
+	said := lenient.ReadFailure(body).String()
+	if said == "" {
 		return err
 	}
 
-	return &named{err: err, field: name + " " + banktext.Line(value)}
+	return &named{err: err, said: said}
 }
 
 type named struct {
-	err   error
-	field string
+	err  error
+	said string
 }
 
-func (e *named) Error() string { return e.err.Error() + ", but " + e.field }
+func (e *named) Error() string { return e.err.Error() + ", but " + e.said }
 
 func (e *named) Unwrap() error { return e.err }

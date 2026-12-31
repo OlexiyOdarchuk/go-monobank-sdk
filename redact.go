@@ -30,6 +30,8 @@ var routes = splitRoutes(
 	"/ext/v1/payment/{id}/state",
 	"/ext/v1/payments/salary/registries/{id}/status",
 	"/ext/v2/payments/salary/registries", // else the {product}/{payment} of openbanking
+	"/ext/v1/salary-contacts/search",     // these two are no {id}
+	"/ext/v1/salary-contacts/batch",
 	"/ext/v1/salary-contacts/{id}",
 	// openbanking
 	"/ext/v2/accounts/{account}/balances",

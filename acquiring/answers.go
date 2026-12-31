@@ -219,8 +219,8 @@ func (c *Client) sendWrite(req *http.Request, id string) error {
 	if cut != nil {
 		// What came before the break may tell why.
 		o, _ := parseAnswer(a.body, cut)
-		if name, value := o.failure().First(); value != "" {
-			cut = both(incomplete("the answer has "+name+" "+banktext.Line(value)), cut)
+		if said := o.failure().String(); said != "" {
+			cut = both(incomplete("the answer has "+said), cut)
 		}
 
 		return mayBeDone(id, cut)
@@ -489,19 +489,20 @@ func (o object) lacks(name string) error {
 
 // withCode adds what the bank says of an error to err, if it does: it tells why.
 func (o object) withCode(err error) error {
-	name, value := o.failure().First()
-	if value == "" {
+	said := o.failure().String()
+	if said == "" {
 		return err
 	}
 
-	return (&answerError{text: err.Error() + ", but " + name + " " + banktext.Line(value), causes: []error{err}}).at(fieldOf(err))
+	return (&answerError{text: err.Error() + ", but " + said, causes: []error{err}}).at(fieldOf(err))
 }
 
 // failure returns what the fields that came say of an error.
-func (o object) failure() lenient.Failure {
-	f := lenient.Failure{ErrCode: strings.TrimSpace(o.text("errCode")), ErrorCode: strings.TrimSpace(o.text("errorCode"))}
-	if bytes.HasPrefix(o.field("errorDescription"), []byte(`"`)) {
-		f.ErrorDescription = strings.TrimSpace(o.text("errorDescription"))
+func (o object) failure() (f lenient.Failure) {
+	for name, field := range map[string]*lenient.Field{
+		"errCode": &f.ErrCode, "errorCode": &f.ErrorCode, "errorDescription": &f.ErrorDescription,
+	} {
+		_ = field.UnmarshalJSON(o.field(name)) // it never fails
 	}
 
 	return f

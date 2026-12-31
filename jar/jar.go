@@ -180,7 +180,7 @@ const MaxResponseBytes = 1 << 20
 // in a named field and return it from Unwrap.
 type APIError struct {
 	StatusCode int
-	// ErrCode is the errCode field or, when that is blank or absent, errorCode.
+	// ErrCode is the errorCode field or, when that is blank or absent, errCode.
 	// A string is kept as it is and a number as the text it was written with (5 is "5", 5.0 is "5.0", 1e3 is
 	// "1e3"), as in acquiring and monobank.APIError. It is empty when the
 	// body has neither or has null, a boolean, an object or an array
@@ -610,12 +610,13 @@ func isInsecureBaseURL(u string) bool {
 // be missing and are then empty, and so are those of another JSON type; see
 // [Info.HasClosed].
 //
-// One of these that is not blank is an error even if the body also has jar
-// fields. A number is a code like a string, 0 included. With the code TMR the error is
-// [ErrRateLimited]. An errCode that is a boolean, an object or an array is an
-// error too, but no code can be read from it: ErrCode of the [*APIError] is empty, and the
-// error is neither [ErrRateLimited] nor [ErrNotFound]. A null or empty
-// errCode is no code.
+// One of these is an error even if the body also has jar fields. A number is a
+// code like a string, 0 included. With the code TMR the error is
+// [ErrRateLimited]. A true, or an object or an array with a value in it, is an
+// error too, but no code can be read from it: ErrCode of the [*APIError] is
+// empty, and the error is neither [ErrRateLimited] nor [ErrNotFound]. null, a
+// blank string, false, and an object or an array of nothing but these are no
+// error.
 func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) {
 	if pathid.Invalid(longJarID) {
 		return nil, ErrEmptyJarID
@@ -802,12 +803,13 @@ type shortIDRequest struct {
 // fields but no jarAmount is returned with [SendInfo.HasJarAmount] false.
 // Another field that could not be read is zero, see [SendInfo].
 //
-// One of these that is not blank is an error even if the body also has jar
-// fields. A number is a code like a string, 0 included. With the code TMR the error is
-// [ErrRateLimited]. An errCode that is a boolean, an object or an array is an
-// error too, but no code can be read from it: ErrCode of the [*APIError] is empty, and the
-// error is neither [ErrRateLimited] nor [ErrNotFound]. A null or empty
-// errCode is no code.
+// One of these is an error even if the body also has jar fields. A number is a
+// code like a string, 0 included. With the code TMR the error is
+// [ErrRateLimited]. A true, or an object or an array with a value in it, is an
+// error too, but no code can be read from it: ErrCode of the [*APIError] is
+// empty, and the error is neither [ErrRateLimited] nor [ErrNotFound]. null, a
+// blank string, false, and an object or an array of nothing but these are no
+// error.
 //
 // A clientId with no jar currently comes back with ErrCode "7014", not as
 // [ErrNotFound]: the bank words 7014 as a temporary error ("try again
@@ -896,66 +898,30 @@ func (c *Client) byShortID(
 }
 
 // errCodeIn200 returns the failure a 200 body reports, if it reports
-// one: send.monobank.ua does that. An errorCode or an errorDescription that is
-// not blank marks it, as in every package, and so does a non-empty errCode:
-// errText may be absent, and a success may carry "errCode": "" (or
-// null, which is no code too, so it is no failure either: one is as
-// likely as the other from a serializer that leaves an empty field in).
-// A number is a code like a string: 7014 is the code "7014". The probe
-// reads nothing else, so that an errText of an unexpected type cannot
-// turn the failure into a success.
+// one: send.monobank.ua does that. An errCode, an errorCode or an
+// errorDescription marks it by the rule of every package, see
+// [lenient.Failure]: errText may be absent, and a success may carry
+// "errCode": "" or null. A number is a code like a string: 7014 is the code
+// "7014". The probe reads nothing else, so that an errText of an unexpected
+// type cannot turn the failure into a success.
 //
-// An errCode that is present but neither a string, a number nor null (a
-// boolean, an object or an array, in the last occurrence of the key) is
-// a failure too, with an unreadable code: it comes back as an
-// [*APIError] with an empty ErrCode, wrapped in a plain error as for the
-// other 200s of an unexpected shape (see [requireJarField]). It is
-// neither [ErrRateLimited] nor [ErrNotFound]: both are told by the code,
-// which here is unknown. The raw value is only in Body; the error text
-// never has it.
+// A field that is neither a string nor a number (true, or an object or an array
+// with a value, in the last occurrence of the key) is a failure too, with an
+// unreadable code: it comes back as an [*APIError] with an empty ErrCode,
+// wrapped in a plain error as for the other 200s of an unexpected shape (see
+// [requireJarField]). It is neither [ErrRateLimited] nor [ErrNotFound]: both are
+// told by the code, which here is unknown. The raw value is only in Body; the
+// error text never has it.
 func errCodeIn200(body []byte) error {
-	_, unreadable := probeErrCode(body)
+	said := lenient.ReadFailure(body)
 	switch {
-	case unreadable:
-		return fmt.Errorf("jar: errCode is neither a string nor a number: %w", parseAPIError(http.StatusOK, body))
-	case lenient.ReadFailure(body) != (lenient.Failure{}):
+	case said == lenient.Failure{}:
+		return nil
+	case said.Code() == "" && said.ErrorDescription.Text == "":
+		return fmt.Errorf("jar: %s is neither a string nor a number: %w", said, parseAPIError(http.StatusOK, body))
+	default:
 		return decodeAPIError(http.StatusOK, body)
 	}
-
-	return nil
-}
-
-// errCodeField reads errCode as [lenient.Text] does and also notes a value
-// of a type that holds no code. encoding/json calls UnmarshalJSON for each
-// occurrence of the key, in any letter case, and each call replaces both,
-// so the last occurrence decides.
-type errCodeField struct {
-	code       lenient.Text
-	unreadable bool
-}
-
-func (f *errCodeField) UnmarshalJSON(data []byte) error {
-	// How true, false, an object and an array begin; null is no code.
-	f.unreadable = bytes.ContainsAny(data[:min(len(data), 1)], "tf{[")
-
-	return f.code.UnmarshalJSON(data)
-}
-
-// probeErrCode reads only the errCode of body: the code, a number as the
-// text it was written with, and whether it was present with a type that
-// holds no code (a boolean, an object or an array). A body that is not
-// JSON, or not an object, has no errCode.
-func probeErrCode(body []byte) (code string, unreadable bool) {
-	var probe struct {
-		ErrCode errCodeField `json:"errCode"`
-	}
-	// errCodeField never fails, so an error is the body's own: not JSON,
-	// or not an object.
-	if json.Unmarshal(body, &probe) != nil {
-		return "", false
-	}
-
-	return string(probe.ErrCode.code), probe.ErrCode.unreadable
 }
 
 // requireJarField returns an error when body, already decoded without
@@ -993,17 +959,14 @@ func decodeAPIError(status int, body []byte) error {
 }
 
 // parseAPIError fills an [APIError] from whatever fields body has. The
-// errCode is read by [probeErrCode], so a number keeps the text it was
+// code is read by [lenient.ReadFailure], so a number keeps the text it was
 // written with, and a repeated key gives the code of its last
 // occurrence, whatever type the earlier ones had.
 func parseAPIError(status int, body []byte) *APIError {
 	var e APIError
 	_ = json.Unmarshal(body, &e) // best effort; Body keeps the original
-	code, unreadable := probeErrCode(body)
-	if strings.TrimSpace(code) == "" && !unreadable {
-		code = cmp.Or(lenient.ReadFailure(body).ErrorCode, code)
-	}
-	e.ErrCode = banktext.Code(code)
+	said := lenient.ReadFailure(body)
+	e.ErrCode, e.ErrorDescription = banktext.Code(said.Code()), said.ErrorDescription.Text
 	e.StatusCode = status
 	e.Body = body
 

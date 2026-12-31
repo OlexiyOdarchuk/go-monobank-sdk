@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
@@ -194,7 +195,7 @@ func AsAPIError(err error) (*APIError, bool) {
 	}
 	// A body with errorDescription instead of errText: use it as the
 	// text.
-	if out.Text == "" {
+	if strings.TrimSpace(out.Text) == "" {
 		out.Text = base.ErrorDescription
 	}
 	return out, true

@@ -219,12 +219,14 @@ The error of a call that changes something says once that the operation may have
 does a failure to connect. Never when `NotSent` is true. `progress.withOutcome` of the root client
 adds it; the deletes of `internal/repeated` word their 4xx themselves.
 
-A whole success with an `errCode`, an `errorCode` or an `errorDescription` that is not blank is an
+A whole success in which `errCode`, `errorCode` or `errorDescription` says something is an
 error of every call of every package, read or write, whatever stands beside it (#633 and #663, agreed
 with monobank-rs on 2026-12-31). No published spec has one of them in another successful answer.
 `Client.Do` returns it as an `APIError` with the status of the answer, `jar` as its own `APIError`,
 `installment` as `ErrIncompleteResponse` with the field in the text. `lenient.ReadFailure` reads the
-three fields (a code may be a number, a description is a string), and `internal/errcode` has the rule
+three fields alike: `null`, a blank string, `false`, and a list or an object of nothing but these say
+nothing; any other value does, 0 too. The text of the error has a string or a number as it is, and
+of a value of another type only the name of the field. `internal/errcode` has the rule
 and the marks of a call: each package sends its requests with `Strict`, and `Data` is for the four
 answers in which the `errCode` tells why a payment failed (`InvoiceStatus`, `SyncPayment`,
 `PaymentDirect` and `WalletPayment` in `acquiring`). There an `errCode` is an error only with nothing
@@ -232,8 +234,7 @@ else beside it, which `lenient.Refusal` finds out: `errText`, a trace id, `null`
 a list or an object with nothing but these in it do not count; the other two fields are always one.
 In a caller's own `Client.Do` a field that `v` can show (`errcode.Shown`) is an error only with
 nothing beside it too; one that it cannot show always is, and a decoding error names the first field
-there is. An error status that the caller expects is the caller's to read. `jar` also refuses an
-`errCode` of a type that holds no code.
+there is. An error status that the caller expects is the caller's to read.
 
 A `business` write that needs nothing from its answer, deletes included, takes an empty body or any
 whole JSON value without one of these fields for done. Anything else, such as a page of a proxy, is an
@@ -513,11 +514,11 @@ one.
   any other error ends it.
 - An unexpected HTTP status is a `*monobank.APIError`, matched with `errors.Is` against
   sentinels such as `monobank.ErrNotFound` or read with `errors.As`. Its `ErrorCode` is the
-  body's `errorCode` (corp-api) or, when that gives no code, `errCode` (acquiring, a relay),
+  body's `errorCode` (corp-api) or, when that is blank or gives no code, `errCode` (acquiring, a relay),
   cut to 512 characters as in monobank-rs; the sentinels go by the status alone, so a code
   `TMR` at a status other than 429 is not `monobank.ErrTooManyRequests`;
-  Its `ErrorDescription` is the first of `errorDescription`, `errText` and `message` that is a
-  text. `Error()` shows the status, the method, the route template, the code and the
+  Its `ErrorDescription` is the first of `errorDescription`, `errText` and `message` that is not
+  blank (a number in the first is a text too). `Error()` shows the status, the method, the route template, the code and the
   description, and neither the body nor the values of the path; `fmt` with every verb, `slog`
   and `encoding/json` keep to the same (decision of 2026-12-30). `IsEdgeBlock` and
   `IsVPNBlocked` go by rules shared with monobank-rs, which the bank does not document. An

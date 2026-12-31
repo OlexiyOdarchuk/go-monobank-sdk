@@ -538,10 +538,11 @@ func TestDo_failureBesideData(t *testing.T) {
 		ID, ErrCode string
 	}
 	for body, want := range map[string][2]string{
-		`{"id":"a","errCode":"X"}`:             {"", ""},
-		`{"id":"a","errorCode":"X"}`:           {"X", ""},
-		`{"id":"a","errorDescription":"why"}`:  {"", "why"},
-		`{"errCode":" ","errorDescription":7}`: {"", ""},
+		`{"id":"a","errCode":"X"}`:              {"", ""},
+		`{"id":"a","errorCode":"X"}`:            {"X", ""},
+		`{"id":"a","errorDescription":"why"}`:   {"", "why"},
+		`{"errCode":" ","errorDescription":7}`:  {"", "7"},
+		`{"errCode":" ","errorDescription":[]}`: {"", ""},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
 		require.NoError(t, err)

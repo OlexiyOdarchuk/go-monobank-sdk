@@ -142,6 +142,12 @@ func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
 		{"business delete contact", "/ext/v1/salary-contacts/{id}", bizCall(func(c *business.Client) error {
 			return c.DeleteContact(ctx, contactID)
 		})},
+		{"business contact search", "/ext/v1/salary-contacts/search", bizCall(func(c *business.Client) error {
+			return errOf(c.SearchContacts(ctx, "query", 1, 0))
+		})},
+		{"business contact batch", "/ext/v1/salary-contacts/batch", bizCall(func(c *business.Client) error {
+			return c.DeleteContactsBatch(ctx, []string{contactID})
+		})},
 		{"openbanking balances", "/ext/v2/accounts/{account}/balances", obCall(func(c *openbanking.Client) error {
 			return errOf(c.Balances(ctx, accID, ao))
 		})},

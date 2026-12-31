@@ -65,7 +65,8 @@ func TestMark_Refused(t *testing.T) {
 			assert.True(t, tc.mark.Refused(at(alone), tc.v, !tc.failure), "%s: %s alone", name, field)
 			assert.Equal(t, bytes.Contains([]byte(tc.refused), []byte(field)),
 				tc.mark.Refused(at(beside), tc.v, !tc.failure), "%s: %s beside data", name, field)
-			for _, body := range []string{`{"%":" ","id":"a"}`, `{"%":null}`, `[{"%":"X"}]`, `{"id":"a"}`, ``} {
+			assert.True(t, tc.mark.Refused(at(`{"%":true}`), tc.v, !tc.failure), "%s: %s true", name, field)
+			for _, body := range []string{`{"%":" ","id":"a"}`, `{"%":null}`, `{"%":false}`, `{"%":[{}]}`, `[{"%":"X"}]`, `{"id":"a"}`, ``} {
 				assert.False(t, tc.mark.Refused(at(body), tc.v, !tc.failure), "%s: %s", name, at(body))
 			}
 		}

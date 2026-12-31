@@ -324,7 +324,9 @@ func TestWrite_cutAfterAFailure(t *testing.T) {
 		`{"errCode":7,"x":`:                 "the answer has errCode 7",
 		`{"errorCode":"Q7","x":`:            "the answer has errorCode Q7",
 		`{"errorDescription":"no way","x":`: "the answer has errorDescription no way",
-		`{"errorDescription":7,"x":`:        "", // not a text
+		`{"errorDescription":7,"x":`:        "the answer has errorDescription 7",
+		`{"errorCode":["s3cret"],"x":`:      "the answer has errorCode;",
+		`{"errorCode":false,"x":`:           "",
 		`{"x":1,"y":`:                       "",
 	} {
 		c := acquiring.New("tok", monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {

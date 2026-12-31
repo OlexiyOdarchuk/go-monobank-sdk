@@ -625,7 +625,7 @@
 
 - **Увага: `business` перевіряє відповіді зі статусом 2xx суворіше (#663).** Помилкою є:
   - відповідь `PayslipPDF`, що не починається з `%PDF-`: JSON, сторінка HTML, порожнє тіло;
-  - рахунок без `currency` в `Accounts` і `Account`, як і без `iban` чи `balance`;
+  - рахунок без `currency` або з `currency: 0` в `Accounts` і `Account`, як і без `iban` чи `balance`;
   - тіло, що не є одним цілим JSON (наприклад, сторінка HTML), у відповіді на запис без результату:
     `CreateContact`, `DeleteContact`, `DeleteContactsBatch`, `FinalizeSalaryRegistry`,
     `SaveWebhook`, `DeletePayslips`, `DeleteImport`. Помилка каже, що операцію могло бути виконано.
@@ -785,8 +785,9 @@
   статусом відповіді й цим кодом чи текстом (`errCode` дає і `acquiring.Code`), в `jar` —
   `*jar.APIError`, в `installment` — `ErrIncompleteResponse` з назвою поля та його значенням у
   тексті. Для списання, повернення чи іншого запису результат після такої відповіді лишається
-  невідомим. Порожнє поле чи `null` — не помилка, код `0` — це код, а `errorDescription` не
-  рядком не рахується. Перевірка токена рахунку в relay діє за тим самим правилом.
+  невідомим. Не помилка — `null`, порожній рядок, `false`, а також список чи обʼєкт, де
+  немає нічого іншого. Решта значень — помилка, число теж, зокрема `0`; для значення, що не є ні
+  рядком, ні числом, текст помилки називає лише поле. Перевірка токена рахунку в relay діє за тим самим правилом.
   `corporate.Register` зі статусом `FAILED` і далі дає `ErrRegistrationFailed`, а з одним із цих
   полів поруч — ще й `*monobank.APIError`.
   - Винятки: `InvoiceStatus` (і `PollInvoice`), `SyncPayment`, `PaymentDirect` та `WalletPayment` в
@@ -2671,7 +2672,12 @@
 - `business.Client.StatementAll` віддає один раз холд, який закрився з іншою сумою між двома
   сторінками, розрізаними на його секунді (#663).
 - Помилки, журнал і трейси `SubmitSalaryRegistryBatch` називають шлях
-  `/ext/v2/payments/salary/registries`, а не шаблон Open Banking (#663).
+  `/ext/v2/payments/salary/registries`, а не шаблон Open Banking (#663). Так само свої шляхи мають
+  `SearchContacts` (`/ext/v1/salary-contacts/search`) і `DeleteContactsBatch` (`…/batch`), а не
+  `/ext/v1/salary-contacts/{id}`.
+- `monobank.APIError`: порожній рядок в `errorCode` чи `errorDescription` не заступає заповнене
+  поле, яке йде за ним: `errCode`, `errText` або `message`. Число в `errorDescription` лишається
+  текстом, яким його записано (#663).
 
 - **`nil` замість контексту більше не дає паніки (#652).** Кожен метод клієнтів, що приймає
   контекст, а також `Limiter.Wait`, `KeyedLimiter.Wait` і `WaitKey`, `Warm` та `WaitForHandlers`
@@ -2966,14 +2972,14 @@
 
 - **`jar.Client.ByLongID` і `ByShortID` не повертають банку за відповідь 200, у якій
   `errCode` не рядок (#216).** Раніше таке тіло декодувалось як банка.
-  Число тепер є кодом (див. #486 у «Changed»), а булеве значення,
-  обʼєкт чи масив дають помилку `jar: errCode is neither a string nor a number: …` з
+  Число тепер є кодом (див. #486 у «Changed»), а `true` та
+  обʼєкт чи масив зі значенням усередині дають помилку `jar: errCode is neither a string nor a number: …` з
   `*jar.APIError` (статус 200, порожній `ErrCode`: код невідомий, сире тіло в `Body`,
   значення поля в тексті помилки немає). Це не `jar.ErrRateLimited` і не
   `jar.ErrNotFound`, навіть коли повторений ключ починався з `TMR`. Для відповідей
   4xx/5xx `ErrCode` за такого значення теж порожній; `429` і далі
-  `jar.ErrRateLimited` за статусом. `errCode: null` помилкою не є, як і `errCode: ""`:
-  це «коду немає». Тіло без `errCode` декодується, як і раніше.
+  `jar.ErrRateLimited` за статусом. `errCode: null` помилкою не є, як і `errCode: ""`,
+  `false`, `{}` та `[]`: це «коду немає». Тіло без `errCode` декодується, як і раніше.
 - **`laravelmonobank.Monobank` тримає секрети адрес вебхуків за вказівником,**
   як `auth.Personal` тримає токен. Тож `Monobank` у неекспортованому полі іншої
   структури, у `fmt.Errorf("%w", …)` чи з `%p` друкує на їхньому місці адресу, а

@@ -234,6 +234,7 @@ func TestAPIError_textAndDescription(t *testing.T) {
 		{"empty ones are skipped", `{"errorDescription":"","errText":"","message":"m"}`, "", "m", ": m"},
 		{"another type is skipped", `{"errorDescription":{"a":1},"errText":7,"message":"m"}`, "", "m", ": m"},
 		{"another type alone", `{"message":["s3cret"]}`, "", "", ": no readable message"},
+		{"a code that cannot be shown", `{"errorCode":["s3cret"]}`, "", "", ": the answer has errorCode"},
 		{"a page", `<html>s3cret</html>`, "", "", ": no readable message"},
 		{"nothing", ``, "", "", ": no readable message"},
 		{"escaped code", `{"errorCode":"A\nB","errorDescription":"d"}`, "A\nB", "d", `: A\nB: d`},
