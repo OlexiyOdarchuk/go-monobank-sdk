@@ -1,6 +1,7 @@
 package notsent
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptrace"
 	"strings"
@@ -49,6 +50,10 @@ func TestConnection_Failed(t *testing.T) {
 				}
 			}
 			assert.Equal(t, want, conn.Failed())
+			plain := &http.Client{Transport: &http.Transport{}}
+			assert.Equal(t, want, conn.None(errors.New("down"), plain))
+			assert.False(t, conn.None(nil, plain), "an answer")
+			assert.False(t, conn.None(errors.New("down"), http.DefaultClient.Transport), "another client")
 		})
 	}
 }

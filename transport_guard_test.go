@@ -139,35 +139,45 @@ func (c *failingConn) Write(p []byte) (int, error) {
 
 // A connection that breaks before anything is written lets the transport
 // take another one, as it does without the SDK.
-func TestClient_Do_bodylessRepeatAllowedWhenNothingWritten(t *testing.T) {
-	var posts atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			posts.Add(1)
-		}
-		_, _ = io.WriteString(w, "{}")
-	}))
-	t.Cleanup(srv.Close)
-	var conns []*failingConn // dials happen one at a time
-	tr := &http.Transport{MaxConnsPerHost: 1, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
-		conns = append(conns, &failingConn{Conn: conn})
+func TestClient_Do_repeatAllowedWhenNothingWritten(t *testing.T) {
+	for name, cc := range map[string]callClass{
+		"POST without a body":         {method: http.MethodPost},
+		"DELETE":                      {method: http.MethodDelete},
+		"DELETE with a body":          {method: http.MethodDelete, body: true},
+		"PUT":                         {method: http.MethodPut, body: true},
+		"POST with WithUnsafeRetries": {method: http.MethodPost, body: true, unsafe: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var writes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					writes.Add(1)
+				}
+				_, _ = io.WriteString(w, "{}")
+			}))
+			t.Cleanup(srv.Close)
+			var conns []*failingConn // dials happen one at a time
+			tr := &http.Transport{MaxConnsPerHost: 1, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				conns = append(conns, &failingConn{Conn: conn})
 
-		return conns[len(conns)-1], nil
-	}}
-	t.Cleanup(tr.CloseIdleConnections)
-	c := New(WithBaseURL(srv.URL), WithHTTPClient(&http.Client{Transport: tr, Timeout: 5 * time.Second}))
-	require.NoError(t, c.Do(bodyless(t, context.Background(), http.MethodGet), nil))
-	require.Len(t, conns, 1)
-	conns[0].broken.Store(true)
+				return conns[len(conns)-1], nil
+			}}
+			t.Cleanup(tr.CloseIdleConnections)
+			c := cc.client(WithBaseURL(srv.URL), WithHTTPClient(&http.Client{Transport: tr, Timeout: 5 * time.Second}), WithRetry(1, 0, 0))
+			require.NoError(t, c.Do(bodyless(t, context.Background(), http.MethodGet), nil))
+			require.Len(t, conns, 1)
+			conns[0].broken.Store(true)
 
-	require.NoError(t, c.Do(bodyless(t, context.Background(), http.MethodPost), nil))
+			require.NoError(t, c.Do(cc.request(t, t.Context()), nil))
 
-	assert.Equal(t, int32(1), posts.Load())
-	assert.Len(t, conns, 2)
+			assert.Equal(t, int32(1), writes.Load())
+			assert.Len(t, conns, 2)
+		})
+	}
 }
 
 // http2Server answers with h over HTTP/2.
