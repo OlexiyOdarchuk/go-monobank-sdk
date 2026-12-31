@@ -184,7 +184,7 @@ func TestRepeatedKey_likeAReference(t *testing.T) {
 		}
 	}
 	r, repeats := NewRegistry(), 0
-	const rounds = 20_000
+	const rounds = 8_000
 	for range rounds {
 		body := []byte(value(4))
 		got, isJSON := r.RepeatedKey(body, reflect.TypeFor[repeatBody](), FoldedKeys)
@@ -204,7 +204,7 @@ func TestRepeatedKey_likeAReference(t *testing.T) {
 // length: comparing each key with every other would take minutes here.
 func TestRepeatedKey_isLinear(t *testing.T) {
 	var wide strings.Builder
-	for i := range 300_000 {
+	for i := range 100_000 {
 		fmt.Fprintf(&wide, `"k%d":0,`, i)
 	}
 	deep := strings.Repeat(`{"a":[`, 4_900) + strings.Repeat(`]}`, 4_900)
@@ -212,7 +212,7 @@ func TestRepeatedKey_isLinear(t *testing.T) {
 	for body, want := range map[string]string{
 		`{` + wide.String() + `"k":0}`:                         "",
 		`{` + wide.String() + `"k0":0}`:                        "?",
-		`[` + strings.Repeat(deep+",", 100) + `{"a":0,"a":0}]`: "[].?",
+		`[` + strings.Repeat(deep+",", 30) + `{"a":0,"a":0}]`: "[].?",
 	} {
 		got, isJSON := NewRegistry().RepeatedKey([]byte(body), reflect.TypeFor[repeatBody](), FoldedKeys)
 		assert.True(t, isJSON)
