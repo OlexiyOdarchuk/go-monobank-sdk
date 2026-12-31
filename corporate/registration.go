@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"unicode/utf8"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -286,7 +288,8 @@ type RegistrationStatusResponse struct {
 //
 // The bank reports an application it did not save (one with this key
 // already exists) as HTTP 200 with status FAILED; Register returns
-// [ErrRegistrationFailed] for it, never a response.
+// [ErrRegistrationFailed] for it, never a response. If the answer has an
+// errCode too, the error also wraps the *monobank.APIError with it.
 //
 // A nil request is [ErrNilRequest], a logo over [MaxRegistrationLogoBytes] is
 // [ErrLogoTooLarge], an empty logo or one that does not start as a PNG or a
@@ -339,6 +342,11 @@ func (c *Client) Register(ctx context.Context, in *RegistrationRequest) (*Regist
 	seen, err := c.create(req, withoutKeyID{c.authMaker.New("")}, what, &out)
 	defer seen.Done()
 	if err != nil {
+		var refused *monobank.APIError
+		if nofield.Beside(err, &out) && out.Status == RegistrationFailed && errors.As(err, &refused) {
+			return nil, fmt.Errorf("%w: %w", ErrRegistrationFailed, refused)
+		}
+
 		return nil, err
 	}
 	if err := requireField(seen, "status", string(out.Status)); err != nil {

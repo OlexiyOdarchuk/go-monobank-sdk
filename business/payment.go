@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -81,6 +82,9 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // SenderIBAN, Receiver.IBAN, Receiver.EDRPOU, Receiver.Name and, when
 // UltimateDebit is set, its ID must not be empty or blank either.
 //
+// An answer with an errCode is an error. If it has the id too, the result comes
+// with the error: something may have been created.
+//
 // https://corp-api.monobank.ua/docs/#operation/prepare-payment
 func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	in *PaymentRequest) (*PaymentPrepared, error) {
@@ -114,7 +118,11 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
 	var out PaymentPrepared
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
+		if nofield.Beside(err, &out) && !blank(out.ID) {
+			return &out, err
+		}
+
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
@@ -256,7 +264,7 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out PaymentState
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.State)) == "" {
@@ -291,7 +299,7 @@ func (c *Client) PaymentStateByReference(ctx context.Context, externalReference 
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out PaymentState
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.State)) == "" {

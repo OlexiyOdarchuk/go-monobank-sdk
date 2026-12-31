@@ -196,6 +196,7 @@ type answerer struct {
 	where string
 	trace []string
 	warns []string
+	sent  bool // the last request had a JSON body
 }
 
 // answerFunc makes the answer of attempt out of a good one.
@@ -209,6 +210,11 @@ func (a *answerer) RoundTrip(req *http.Request) (*http.Response, error) {
 	a.note("send %s %s", req.Method, req.URL)
 	path := req.URL.EscapedPath()
 	a.where = undoc.EndpointOf(a.client, req.Method, path).Where().String()
+	a.sent = false
+	if req.Body != nil {
+		sent, _ := io.ReadAll(req.Body)
+		a.sent = json.Valid(sent)
+	}
 	body, status := goodBody(a.by, a.where), http.StatusOK
 	switch openBanking := a.client == undoc.ClientOpenBanking; {
 	case openBanking && req.Method == http.MethodPost && !strings.HasSuffix(path, "/status"):
@@ -294,6 +300,7 @@ func reportingClients(t *testing.T, a *answerer) map[undoc.Client]any {
 type outcome struct {
 	where   string
 	trace   []string
+	sent    bool // a JSON body, with the last request
 	results []any
 	err     string
 	causes  []error
@@ -345,7 +352,7 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 					got.looked[model.String()] = func(paths []string) []string { return models.Lacks(model, paths) }
 				})
 				stop()
-				got.where, got.trace, got.results, got.warns = a.where, a.trace, results, a.warns
+				got.where, got.trace, got.sent, got.results, got.warns = a.where, a.trace, a.sent, results, a.warns
 				if err != nil {
 					got.err = err.Error()
 				}
@@ -402,6 +409,8 @@ func TestClientCalls(t *testing.T) {
 		// anyWarn is an answer that some calls take, some call unparsed and
 		// some say has no field: one that fails gives one warn.
 		anyWarn bool
+		// onlyMissing is an answer whose warns are all of a missing field.
+		onlyMissing bool
 	}{
 		"ordinary": {answer: func(_ int, body string, status int) (int, string) { return status, good(body) }},
 		"unknown value": {
@@ -413,6 +422,14 @@ func TestClientCalls(t *testing.T) {
 		"a new field": {
 			answer: func(_ int, body string, status int) (int, string) { return status, withNewField(good(body)) },
 			kind:   "new-field", reports: hasBody,
+		},
+		// A blank value says no more than an absent field. A call that needs it
+		// gives the warn for that one.
+		"blank value": {
+			answer: func(_ int, body string, status int) (int, string) {
+				return status, enumValue.ReplaceAllString(body, "  ")
+			},
+			anyWarn: true, onlyMissing: true,
 		},
 		"another type": {answer: with(`"SECRET"`), kind: "unparsed", reports: hasBody},
 		"not JSON":     {answer: with(`<html>SECRET</html>`), kind: "unparsed", reports: hasBody, local: true},
@@ -471,12 +488,19 @@ func TestClientCalls(t *testing.T) {
 					continue
 				}
 				if tc.anyWarn {
-					if got.err == "" && len(got.warns) > 0 { // the call takes the first of the values
+					switch {
+					case got.err == "" && len(got.warns) > 0 && !tc.onlyMissing: // the call takes the first of the values
 						assert.Contains(t, got.warns[0], "kind=new-field", name)
-					} else {
+					case !strings.Contains(got.err, "outside the period"): // the error of the iterator over pages
 						assert.Equal(t, got.err != "", len(got.warns) == 1, "%s: %s", name, got.err)
 					}
 					assert.LessOrEqual(t, len(got.warns), 1, name)
+					if tc.onlyMissing {
+						assert.Empty(t, got.reports, name)
+						for _, warn := range got.warns {
+							assert.Contains(t, warn, " was missing", name)
+						}
+					}
 
 					continue
 				}
@@ -492,6 +516,7 @@ func TestClientCalls(t *testing.T) {
 					if request := requestPart.FindString(report); name != "personal.Client.SetWebHookWithFilter" {
 						assert.NotContains(t, request, `"?"`, "%s: a name that the request's type lacks", name)
 					}
+					assert.Equal(t, got.sent, !strings.Contains(requestPart.FindString(report), `"body":null`), "%s: %s needs its type in Requests", name, got.where)
 					if tc.local {
 						assert.Error(t, got.reports[0].Validate(undoc.SharedVocab()), name)
 
@@ -842,16 +867,25 @@ func TestClientCalls_BrokenBody(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		body   string
-	}{{http.StatusOK, `{"clientId":`}, {http.StatusOK, `<html>`}, {http.StatusTeapot, `{"clientId":7}`}} {
+		sent   int
+	}{
+		{http.StatusOK, `{"clientId":`, 3},
+		{http.StatusOK, `<html>`, 1}, // no JSON, whole or not
+		{http.StatusTeapot, `{"clientId":7}`, 1},
+	} {
 		var h answerer
+		sent := 0
 		undoc.ResetForTests()
-		c := personal.New("t", monobank.WithRetry(1, 0, 0), monobank.WithLogger(slog.New(&h)),
+		c := personal.New("t", monobank.WithRetry(3, 1, 1), monobank.WithLogger(slog.New(&h)),
 			monobank.WithRoundTripper(doFunc(func(r *http.Request) (*http.Response, error) {
+				sent++
+
 				return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: brokenBody{strings.NewReader(tc.body)}, Request: r}, nil
 			})))
 		_, err := c.ClientInfo(t.Context())
 		assert.Error(t, err)
 		assert.Empty(t, h.warns, "%d %s", tc.status, tc.body)
+		assert.Equal(t, tc.sent, sent, "%d %s", tc.status, tc.body)
 	}
 }
 
@@ -1022,5 +1056,36 @@ func TestClientCalls_NilContext(t *testing.T) {
 				assert.False(t, out[1].IsNil(), "%s: no error", v.Type().Method(i).Name)
 			}, "%s.%s", client, v.Type().Method(i).Name)
 		}
+	}
+}
+
+// An answer that decoded and lacks nothing, but that the call does not take,
+// is not looked at for new fields.
+func TestClientCalls_NoNewFieldsOfARefusedAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		call func(context.Context, ...monobank.Option) error
+	}{
+		"ServerKey": {`{"serverKeyId":"a","serverPubKey":"no key","new":1}`, func(ctx context.Context, o ...monobank.Option) error {
+			_, err := bank.New(o...).ServerKey(ctx)
+
+			return err
+		}},
+		"MonoID": {`{"clientId":"a","new":1}`, func(ctx context.Context, o ...monobank.Option) error {
+			c, err := corporate.New(corpAuth{}, o...)
+			require.NoError(t, err)
+			_, err = c.MonoID(ctx, "a")
+			require.ErrorIs(t, err, corporate.ErrNoMonoIDData)
+
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := capture(t)
+			require.Error(t, tc.call(t.Context(), monobank.WithLogger(slog.New(slog.DiscardHandler)),
+				monobank.WithHTTPClient(&http.Client{Transport: transportFunc(func(*http.Request) (int, string) { return http.StatusOK, tc.body })})))
+			assert.Empty(t, *got)
+			undoc.Looked(func(where string, _ *undoc.Registry, _ reflect.Type) { t.Error("looked at", where) })
+		})
 	}
 }

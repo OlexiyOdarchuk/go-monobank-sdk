@@ -13,6 +13,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/answerheader"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
@@ -30,7 +31,8 @@ var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable
 // [Client.StartConsentAuthorisation], [Client.CreatePayment],
 // [Client.StartPaymentAuthorisation] and [Client.RequestTestCertificate] when
 // the bank answered 201 and the answer cannot be used: a field the spec
-// requires is missing, or the body is not the JSON of the spec or broke off.
+// requires is missing, the body is not the JSON of the spec or broke off, or it
+// has an errCode, whatever stands beside that.
 // What the call creates may exist, so do not repeat the call.
 //
 // The method also returns its result, with the fields that could be read:
@@ -119,7 +121,7 @@ func (a *answer) watch(req *http.Request) {
 // do sends req and has the error of another status take its code and text
 // from the bank's first message.
 func (c *Client) do(req *http.Request, v any, expected int) error {
-	*req = *req.WithContext(errmessage.With(req.Context(), firstMessage))
+	*req = *req.WithContext(errmessage.With(errcode.Strict(req.Context()), firstMessage))
 
 	return c.c.Do(req, v, expected)
 }
@@ -177,7 +179,9 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 	if r, ok := any(&out).(withHeaders); ok {
 		r.setHeaders(a.header)
 	}
-	if inAnswer { // an errCode and no data
+	if inAnswer { // it has an errCode; what stands beside it is not lost
+		_ = json.Unmarshal(refused.Body, &out)
+
 		return &out, &AcceptedError{Call: call, Body: refused.Body, Err: refused}
 	}
 	if err := a.decode(sendErr, &out, required); err != nil {
@@ -208,11 +212,11 @@ func (a *answer) decode(readErr error, out any, required []string) error {
 	err := jsonfield.Unmarshal(value, out)
 	a.seen.Decoded(out, value, err)
 	if err != nil {
-		return a.seen.Named(fmt.Errorf("decode response: %w", err))
+		return fmt.Errorf("decode response: %w", err)
 	}
 	var fields map[string]json.RawMessage
 	if err := jsonfield.Unmarshal(value, &fields); err != nil {
-		return a.seen.Named(fmt.Errorf("decode response: %w", err))
+		return fmt.Errorf("decode response: %w", err)
 	}
 	for _, name := range required {
 		if !hasField(fields, name) {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,20 +20,23 @@ import (
 	"go.laravel.com/laraveltest"
 )
 
-// Laravel reads a JSON body before the handler, and leaves one of another
-// type to it. Whoever reads, the read ends at the earlier of the limits that
-// apply, and the answer is 408.
+// The handler reads a body of any type. The read ends at the earlier of its
+// own limit and Laravel's, and the answer is 408.
 func TestABodyThatStopsArriving(t *testing.T) {
 	const short, long = 150 * time.Millisecond, time.Minute
 	for name, tt := range map[string]struct {
+		path           string
 		contentType    string
 		laravel, route time.Duration
 	}{
-		"JSON, Laravel's limit":                 {"application/json", short, long},
-		"another type, Laravel's limit first":   {"text/plain", short, long},
-		"another type, the handler's first":     {"text/plain", long, short},
-		"another type, the handler's only":      {"text/plain", 0, short},
-		"another type, no limit of the handler": {"text/plain", short, -1},
+		"JSON, Laravel's limit first":           {personalPath, "application/json", short, long},
+		"JSON, the handler's first":             {personalPath, "application/json", long, short},
+		"another type, Laravel's limit first":   {personalPath, "text/plain", short, long},
+		"another type, the handler's first":     {personalPath, "text/plain", long, short},
+		"another type, the handler's only":      {personalPath, "text/plain", 0, short},
+		"another type, no limit of the handler": {personalPath, "text/plain", short, -1},
+		"business, the handler's first":         {businessPath, "application/json", long, short},
+		"business, Laravel's limit first":       {businessPath, "application/json", short, long},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -47,6 +51,8 @@ func TestABodyThatStopsArriving(t *testing.T) {
 					cfg.ClientOptions = append(cfg.ClientOptions, fake.Option())
 					cfg.PersonalWebhook.BodyTimeout = tt.route
 					cfg.PersonalWebhook.OnEvent = func(context.Context, *webhook.Response) error { return nil }
+					cfg.BusinessWebhook = businessOptions(t, &runs{})
+					cfg.BusinessWebhook.BodyTimeout = tt.route
 				})},
 			})
 			if err != nil {
@@ -65,9 +71,14 @@ func TestABodyThatStopsArriving(t *testing.T) {
 			if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			_, err = io.WriteString(conn, "POST "+personalPath+" HTTP/1.1\r\nHost: example.com\r\n"+
-				"Content-Type: "+tt.contentType+"\r\nX-Sign: "+personalSign+"\r\nX-Key-Id: "+personalKeyID+"\r\n"+
-				"Content-Length: 100\r\n\r\n{")
+			header := businessDelivery(t, businessPath, businessSigningSecret, businessAccessToken).Header
+			header.Set("Content-Type", tt.contentType)
+			header.Set("X-Sign", personalSign)
+			header.Set("X-Key-Id", personalKeyID)
+			var sent strings.Builder
+			_ = header.Write(&sent)
+			_, err = io.WriteString(conn, "POST "+tt.path+" HTTP/1.1\r\nHost: example.com\r\n"+
+				sent.String()+"Content-Length: 100\r\n\r\n{")
 			if err != nil {
 				t.Fatal(err)
 			}

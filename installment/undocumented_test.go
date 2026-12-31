@@ -5,9 +5,13 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,4 +130,20 @@ func TestUndocumented_ExpectedTypes(t *testing.T) {
 		assert.True(t, ok, tt.want)
 		assert.Equal(t, tt.want, m.Text())
 	}
+}
+
+// The warn of an order without any field of the model names one that every
+// order has.
+func TestUndocumented_NoOrderFields(t *testing.T) {
+	undoc.ResetForTests()
+	t.Cleanup(undoc.ResetForTests)
+	var log strings.Builder
+	undoc.Configure(&undoc.Settings{Logger: slog.New(slog.NewTextHandler(&log, nil))})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"a":1}`) }))
+	defer srv.Close()
+	c, err := New("store", "secret", WithBaseURL(srv.URL))
+	require.NoError(t, err)
+	_, err = c.OrderInfo(t.Context(), "a")
+	require.ErrorIs(t, err, ErrIncompleteResponse)
+	assert.Contains(t, log.String(), ", and total_sum was missing")
 }

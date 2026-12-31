@@ -19,8 +19,12 @@ func TestCounter_BeginsAtOnceAfterTheLast(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- c.Wait(context.Background(), "pkg") }()
 		synctest.Wait()
-		end()
-		end = c.Begin()
+		// Under one lock: between end and Begin the waiter could rightly see
+		// that nothing is counted.
+		c.mu.Lock()
+		c.endLocked()
+		c.n++
+		c.mu.Unlock()
 		synctest.Wait()
 		assert.Empty(t, done)
 		end()

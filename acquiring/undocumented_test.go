@@ -108,39 +108,42 @@ func TestUndocumented_Answers(t *testing.T) {
 		missing string
 		fails   bool
 	}{
-		"ccy as text":            {call: statement, body: row(`"amount":1,"ccy":"980"`)},
-		"ccy is no currency":     {call: statement, body: row(`"amount":1,"ccy":"zzz"`), want: []string{"list[].ccy", "integer", "string"}, fails: true},
-		"ccy is a boolean":       {call: statement, body: row(`"amount":1,"ccy":true`), want: []string{"list[].ccy", "integer", "boolean"}, fails: true},
-		"ccy with a fraction":    {call: statement, body: row(`"amount":1,"ccy":98.5`), want: []string{"list[].ccy", "integer", "number"}, fails: true},
-		"ccy out of range":       {call: statement, body: row(`"amount":1,"ccy":3000000000`), want: []string{"list[].ccy", "integer", "integer"}, fails: true},
-		"ccy below zero":         {call: statement, body: row(`"amount":1,"ccy":-980`), want: []string{"list[].ccy", "integer", "integer"}, fails: true},
-		"no ccy":                 {call: statement, body: row(`"amount":1`), missing: "list[].ccy", fails: true},
-		"ccy is null":            {call: statement, body: row(`"amount":1,"ccy":null`), missing: "list[].ccy", fails: true},
-		"ccy is blank":           {call: statement, body: row(`"amount":1,"ccy":" "`), missing: "list[].ccy", fails: true},
-		"ccy is 0":               {call: statement, body: row(`"amount":1,"ccy":0`), missing: "list[].ccy", fails: true},
-		"another field, ccy":     {call: statement, body: row(`"amount":"x","ccy":"UAH"`), want: []string{"list[].amount", "integer", "string"}, fails: true},
-		"not the first that is":  {call: statement, body: row(`"maskedPan":5,"amount":"x","ccy":980`), want: []string{"list[].amount", "integer", "string"}, fails: true},
-		"two rows, the first":    {call: statement, body: `{"list":[{"status":"success","amount":1,"ccy":980,"invoiceId":5},{"invoiceId":"a","status":"success","amount":"x","ccy":980}]}`, want: []string{"list[].invoiceId", "string", "integer"}, fails: true},
-		"a refund's ccy":         {call: statement, body: row(`"amount":1,"ccy":980,"cancelList":[{"amount":1,"ccy":980},{"amount":1,"ccy":"zz"}]`), want: []string{"list[].cancelList[].ccy", "integer", "string"}, fails: true},
-		"a refund without ccy":   {call: statement, body: row(`"amount":1,"ccy":980,"cancelList":[{"amount":1}]`), missing: "list[].cancelList[].ccy", fails: true},
-		"a receiver's amount":    {call: statement, body: row(`"amount":1,"ccy":980,"splitReceiverList":[{"amount":"x"}]`), want: []string{"list[].splitReceiverList[].amount", "integer", "string"}, fails: true},
-		"a row is null":          {call: statement, body: `{"list":[null]}`, want: []string{"list[]", "object", "null"}, fails: true},
-		"a row is no object":     {call: statement, body: `{"list":[5]}`, want: []string{"list[]", "object", "integer"}, fails: true},
-		"no list":                {call: statement, body: `{"list":5}`, want: []string{"list", "array", "integer"}, fails: true},
-		"left empty":             {call: statement, body: row(`"maskedPan":5,"amount":1,"ccy":980`)},
-		"a number for a code":    {call: statement, body: row(`"rrn":5,"amount":1,"ccy":980`)},
-		"invoice's ccy":          {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":"zz"}`, want: []string{"ccy", "integer", "string"}, fails: true},
-		"finalAmount":            {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":980,"finalAmount":"x"}`, want: []string{"finalAmount", "integer", "string"}, fails: true},
-		"finalAmount, a refund":  {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":980,"finalAmount":"x","cancelList":[{"status":"success","amount":true,"ccy":980}]}`, want: []string{"finalAmount", "integer", "string"}, fails: true},
-		"T2P, a number for ccy":  {call: payment, body: `{"status":"success","ccy":980}`},
-		"T2P, a type for status": {call: payment, body: `{"status":5}`, want: []string{"status", "string", "integer"}, fails: true},
-		"T2P, nothing":           {call: payment, body: `{"bank":"x"}`, missing: "status", fails: true},
-		"optional ccy":           {call: qr, body: `{"shortQrId":"a"}`},
-		"QR's ccy":               {call: qr, body: `{"shortQrId":"a","ccy":"zz"}`, want: []string{"ccy", "integer", "string"}, fails: true},
-		"errCode explains":       {call: create, body: `{"invoiceId":"a","errCode":"SECRET"}`, fails: true},
-		"errCode alone":          {call: create, body: `{"errCode":"SECRET"}`, fails: true},
-		"no page":                {call: create, body: `{"invoiceId":"a"}`, missing: "pageUrl", fails: true},
-		"key without an id":      {call: importKey, body: `{"result":{}}`, missing: "result.keyId", fails: true},
+		"ccy as text":             {call: statement, body: row(`"amount":1,"ccy":"980"`)},
+		"ccy is no currency":      {call: statement, body: row(`"amount":1,"ccy":"zzz"`), want: []string{"list[].ccy", "integer", "string"}, fails: true},
+		"ccy is a boolean":        {call: statement, body: row(`"amount":1,"ccy":true`), want: []string{"list[].ccy", "integer", "boolean"}, fails: true},
+		"ccy with a fraction":     {call: statement, body: row(`"amount":1,"ccy":98.5`), want: []string{"list[].ccy", "integer", "number"}, fails: true},
+		"ccy out of range":        {call: statement, body: row(`"amount":1,"ccy":3000000000`), want: []string{"list[].ccy", "integer", "integer"}, fails: true},
+		"ccy below zero":          {call: statement, body: row(`"amount":1,"ccy":-980`), want: []string{"list[].ccy", "integer", "integer"}, fails: true},
+		"no ccy":                  {call: statement, body: row(`"amount":1`), missing: "list[].ccy", fails: true},
+		"ccy is null":             {call: statement, body: row(`"amount":1,"ccy":null`), missing: "list[].ccy", fails: true},
+		"ccy is blank":            {call: statement, body: row(`"amount":1,"ccy":" "`), missing: "list[].ccy", fails: true},
+		"ccy is 0":                {call: statement, body: row(`"amount":1,"ccy":0`), missing: "list[].ccy", fails: true},
+		"another field, ccy":      {call: statement, body: row(`"amount":"x","ccy":"UAH"`), want: []string{"list[].amount", "integer", "string"}, fails: true},
+		"not the first that is":   {call: statement, body: row(`"maskedPan":5,"amount":"x","ccy":980`), want: []string{"list[].amount", "integer", "string"}, fails: true},
+		"two rows, the first":     {call: statement, body: `{"list":[{"status":"success","amount":1,"ccy":980,"invoiceId":5},{"invoiceId":"a","status":"success","amount":"x","ccy":980}]}`, want: []string{"list[].invoiceId", "string", "integer"}, fails: true},
+		"a refund's ccy":          {call: statement, body: row(`"amount":1,"ccy":980,"cancelList":[{"amount":1,"ccy":980},{"amount":1,"ccy":"zz"}]`), want: []string{"list[].cancelList[].ccy", "integer", "string"}, fails: true},
+		"a refund without ccy":    {call: statement, body: row(`"amount":1,"ccy":980,"cancelList":[{"amount":1}]`), missing: "list[].cancelList[].ccy", fails: true},
+		"a receiver's amount":     {call: statement, body: row(`"amount":1,"ccy":980,"splitReceiverList":[{"amount":"x"}]`), want: []string{"list[].splitReceiverList[].amount", "integer", "string"}, fails: true},
+		"a row is null":           {call: statement, body: `{"list":[null]}`, want: []string{"list[]", "object", "null"}, fails: true},
+		"a row is no object":      {call: statement, body: `{"list":[5]}`, want: []string{"list[]", "object", "integer"}, fails: true},
+		"a row's errCode":         {call: statement, body: row(`"amount":1,"errCode":"SECRET"`), missing: "list[].ccy", fails: true},
+		"a row's errCode, amount": {call: statement, body: row(`"amount":"x","ccy":980,"errCode":"SECRET"`), want: []string{"list[].amount", "integer", "string"}, fails: true},
+		"a list after another":    {call: statement, body: row(`"maskedPan":5,"amount":1,"ccy":980,"cancelList":5`), want: []string{"list[].cancelList", "array", "integer"}, fails: true},
+		"no list":                 {call: statement, body: `{"list":5}`, want: []string{"list", "array", "integer"}, fails: true},
+		"left empty":              {call: statement, body: row(`"maskedPan":5,"amount":1,"ccy":980`)},
+		"a number for a code":     {call: statement, body: row(`"rrn":5,"amount":1,"ccy":980`)},
+		"invoice's ccy":           {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":"zz"}`, want: []string{"ccy", "integer", "string"}, fails: true},
+		"finalAmount":             {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":980,"finalAmount":"x"}`, want: []string{"finalAmount", "integer", "string"}, fails: true},
+		"finalAmount, a refund":   {call: invoiceStatus, body: `{"invoiceId":"a","status":"success","amount":1,"ccy":980,"finalAmount":"x","cancelList":[{"status":"success","amount":true,"ccy":980}]}`, want: []string{"finalAmount", "integer", "string"}, fails: true},
+		"T2P, a number for ccy":   {call: payment, body: `{"status":"success","ccy":980}`},
+		"T2P, a type for status":  {call: payment, body: `{"status":5}`, want: []string{"status", "string", "integer"}, fails: true},
+		"T2P, nothing":            {call: payment, body: `{"bank":"x"}`, missing: "status", fails: true},
+		"optional ccy":            {call: qr, body: `{"shortQrId":"a"}`},
+		"QR's ccy":                {call: qr, body: `{"shortQrId":"a","ccy":"zz"}`, want: []string{"ccy", "integer", "string"}, fails: true},
+		"errCode explains":        {call: create, body: `{"invoiceId":"a","errCode":"SECRET"}`, fails: true},
+		"errCode alone":           {call: create, body: `{"errCode":"SECRET"}`, fails: true},
+		"no page":                 {call: create, body: `{"invoiceId":"a"}`, missing: "pageUrl", fails: true},
+		"key without an id":       {call: importKey, body: `{"result":{}}`, missing: "result.keyId", fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			warns, reports, err := seen(t, tt.body, tt.call)
@@ -249,5 +252,58 @@ func TestUndocumented_KnownError(t *testing.T) {
 		`{"errCode":"x"`:                                          false,
 	} {
 		assert.Equal(t, want, undocumented().KnownError([]byte(body)), body)
+	}
+}
+
+// In these four answers the errCode is data beside the state. It explains why
+// such an answer lacks a field or has one that cannot be read, but not a value
+// that nobody has described.
+func TestUndocumented_ErrCodeAsData(t *testing.T) {
+	const amount = `"amount":1,"ccy":980`
+	for name, call := range map[string]func(context.Context, *Client) error{
+		"InvoiceStatus": invoiceStatus,
+		"PaymentDirect": func(ctx context.Context, c *Client) error {
+			_, err := c.PaymentDirect(ctx, &PaymentDirectRequest{Amount: 1})
+
+			return err
+		},
+		"SyncPayment": func(ctx context.Context, c *Client) error {
+			_, err := c.SyncPayment(ctx, &SyncPaymentRequest{Amount: 1, Currency: 980, ApplePay: &ApplePayPayload{}})
+
+			return err
+		},
+		"WalletPayment": func(ctx context.Context, c *Client) error {
+			_, err := c.WalletPayment(ctx, &WalletPaymentRequest{CardToken: "a", Amount: 1, Currency: 980, InitiationKind: "merchant"})
+
+			return err
+		},
+	} {
+		for _, tt := range []struct {
+			fields string
+			// alone is what is reported without the errCode, beside is with it.
+			alone, beside string
+			fails         bool
+		}{
+			{fields: `"invoiceId":"a","status":"failure",` + amount},
+			{fields: `"invoiceId":"a",` + amount, alone: ", and status was missing", fails: true},
+			{fields: `"invoiceId":"a","status":" ",` + amount, alone: ", and status was missing", fails: true},
+			{fields: `"invoiceId":"a","status":5,` + amount, alone: ", and status was an integer where the SDK expects a string", fails: true},
+			{fields: `"invoiceId":"a","status":"newOne",` + amount, alone: "kind=unknown-value", beside: "kind=unknown-value"},
+		} {
+			for code, want := range map[string]string{"": tt.alone, `,"errCode":"SECRET"`: tt.beside} {
+				body := "{" + tt.fields + code + "}"
+				warns, _, err := seen(t, body, call)
+				assert.Equal(t, tt.fails, err != nil, "%s, %s: %v", name, body, err)
+				assert.NotContains(t, warns, "SECRET")
+				if want == "" {
+					assert.NotContains(t, warns, "undocumented API behaviour", "%s, %s", name, body)
+				} else {
+					assert.Contains(t, warns, want, "%s, %s", name, body)
+				}
+				if tt.fails && code != "" {
+					assert.Equal(t, 1, strings.Count(err.Error(), "errCode SECRET"), "%s: %v", name, err)
+				}
+			}
+		}
 	}
 }

@@ -81,7 +81,7 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var rows []statementRow
-	if err := c.c.Do(req, &rows, http.StatusOK); err != nil {
+	if err := c.do(req, &rows, http.StatusOK); err != nil {
 		return nil, err
 	}
 	out := make(StatementItems, len(rows))
@@ -168,7 +168,7 @@ func (c *Client) Operation(ctx context.Context, id, externalReference string) (*
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var row statementRow
-	if err := c.c.Do(req, &row, http.StatusOK); err != nil {
+	if err := c.do(req, &row, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if blank(row.ID) {

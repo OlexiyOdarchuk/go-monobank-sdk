@@ -1,7 +1,10 @@
 package monobank_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,25 +17,52 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
-// withoutRequiredField are the methods whose answers have no field that must be
-// there, so an answer cannot show by a missing one that it is a refusal.
-var withoutRequiredField = map[string]bool{
-	"business.Contacts": true, "business.ContactsAll": true, "business.PayslipPDF": true,
-	"business.SearchContacts": true, "business.SearchContactsAll": true,
-	"corporate.CheckAuthStatus": true, "corporate.Rename": true, "corporate.RenameCancel": true,
-	"corporate.RevokeGrant": true, "corporate.UpdateCompany": true,
-	"installment.GuaranteeLetterData": true, "installment.GuaranteeLetterDataV2": true,
+// errCodeIsData are the methods whose answer can carry the code of a failed
+// payment (decision of 2026-12-31 in #633).
+var errCodeIsData = map[string]bool{
+	"acquiring.InvoiceStatus": true, "acquiring.PollInvoice": true,
+	"acquiring.SyncPayment": true, "acquiring.PaymentDirect": true, "acquiring.WalletPayment": true,
 }
 
-// A whole answer with an errCode and nothing else is a refusal, whatever the
-// method was to return. With something beside it the model reads the answer: an
-// error for a field that is not there names the errCode, and an answer without a
-// required field that has an errCode is an error.
-// The rule is the one of #633.
+// completeAnswer has every field that a method needs, and ofItsOwn those that
+// another method needs with another value.
+const completeAnswer = `"id":"i","invoiceId":"i","pageUrl":"https://a.example","status":"success","amount":100,"ccy":980,
+	"merchantId":"m","shortQrId":"q","subscriptionId":"s","payments":[],"wallet":[],"key":"k","iban":"UA1","balance":1,
+	"state":"DRAFT","registryState":"SAVED","tokenRequestId":"t","acceptUrl":"https://a.example","permissions":"p","grants":[],
+	"requestId":"r","deeplink":"https://a.example","clientId":"c","paymentId":"p","order_id":"o","fully_paid":true,"orders":[],
+	"found":true,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
+	"authorisationIds":["a"],"authorisationId":"a","scaStatus":"received","access":{},"balances":[],"transactions":{}`
+
+var ofItsOwn = map[string]string{
+	"acquiring.MonoPayKeyImport":    `"result":{"keyId":"k"}`,
+	"acquiring.Receipt":             `"file":"JVBERi0="`,
+	"business.ImportStatus":         `"result":{"status":"COMPLETED","totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}`,
+	"business.SendPayslipsToMobile": `"result":{"status":"ok","employeesSent":1}`,
+	"openbanking.Consent":           `"consentType":"detailed","recurringIndicator":true,"validTo":"2026-01-02","frequencyPerDay":4`,
+	"business.UploadPayslips":       `"result":{"status":"ok","batchStats":{"employeesInBatch":2,"successInBatch":1,"failedInBatch":1},"overallStats":{"totalEmployees":2,"totalSuccessEmployees":1,"totalFailedEmployees":1}}`,
+}
+
+// notAnObject are the methods whose good answer is a list, a document or a key.
+var notAnObject = map[string]bool{
+	"bank.Rates": true, "bank.ServerKey": true, "business.AccountBalances": true, "business.Accounts": true,
+	"business.SalaryRegistryTypes": true, "business.Statement": true, "business.StatementAll": true,
+	"corporate.MonoID": true, "corporate.Transactions": true, "corporate.TransactionsRange": true, "corporate.TransactionsRangeIter": true,
+	"personal.Transactions": true, "personal.TransactionsRange": true, "personal.TransactionsRangeIter": true,
+	"installment.GuaranteeLetterPDF": true,
+}
+
+// A whole answer with an errCode is an error, whatever stands beside it, unless
+// the code is data of that answer. The rule is the one of #633.
 func TestEveryCall_errCodeInSuccess(t *testing.T) {
 	// GrantsIter paces its requests: 10 a minute.
 	synctest.Test(t, checkErrCodeInSuccess)
@@ -76,6 +106,10 @@ func checkErrCodeInSuccess(t *testing.T) {
 	require.Greater(t, len(reads), 60)
 
 	check := func(name string, w writeCall, write bool) {
+		wantNotes := 0
+		if write {
+			wantNotes = 1
+		}
 		status := http.StatusOK
 		if !slices.Contains(w.expected, http.StatusOK) {
 			status = w.expected[0]
@@ -113,41 +147,37 @@ func checkErrCodeInSuccess(t *testing.T) {
 				continue
 			}
 			assert.Equal(t, "Q7", code, "%s, %s: %v", name, body, err)
-			said := 0
-			for _, note := range notes {
-				said += strings.Count(err.Error(), note)
-			}
-			if name == "acquiring.Receipt" {
-				said = strings.Count(err.Error(), "the letter may have been sent")
-			}
-			want := 0
-			if write {
-				want = 1
-			}
-			assert.Equal(t, want, said, "%s, %s: %v", name, body, err)
+			assert.Equal(t, wantNotes, saidOf(name, err), "%s, %s: %v", name, body, err)
 		}
 
 		if !strings.HasPrefix(name, "jar.") { // a stricter rule of its own
 			err, code := ask(`{"errCode":"Q7","other":1}`)
-			if !assert.Error(t, err, name) {
-				return
-			}
-			switch {
-			case w.noData:
-			case withoutRequiredField[name]:
+			require.Error(t, err, name)
+			if errCodeIsData[name] {
+				assert.Empty(t, code, name)
+				assert.Contains(t, err.Error(), ", but errCode Q7", name)
+			} else {
 				assert.Equal(t, "Q7", code, "%s: %v", name, err)
-			default:
-				// The same error as without the errCode, which it names.
-				same, _ := ask(`{"other":1}`)
-				assert.Contains(t, err.Error(), "but errCode Q7", name)
-				if same == nil { // a list that may be absent
-					assert.Contains(t, name, "acquiring.")
-
-					return
-				}
-				assert.Equal(t, same.Error(), strings.Replace(err.Error(), ", but errCode Q7", "", 1), name)
-				assert.Equal(t, errors.Is(same, monobank.ErrEmptyResponse), errors.Is(err, monobank.ErrEmptyResponse), name)
-				assert.Equal(t, errors.Is(same, installment.ErrIncompleteResponse), errors.Is(err, installment.ErrIncompleteResponse), name)
+			}
+			if err, code = ask(`{"errCode":"Q7","status":"error","message":"m"}`); !errCodeIsData[name] {
+				require.Error(t, err, name)
+				assert.Equal(t, "Q7", code, "%s: %v", name, err)
+			}
+			good := completeAnswer
+			if own, ok := ofItsOwn[name]; ok {
+				good += "," + own
+			}
+			if !notAnObject[name] {
+				err, _ = ask("{" + good + "}")
+				require.NoError(t, err, name)
+			}
+			err, code = ask(`{"errCode":"Q7",` + good + "}")
+			if errCodeIsData[name] {
+				require.NoError(t, err, name)
+			} else {
+				require.Error(t, err, name)
+				assert.Equal(t, "Q7", code, "%s: %v", name, err)
+				assert.Equal(t, wantNotes, saidOf(name, err), "%s: %v", name, err)
 			}
 			_, code = ask(`{"errCode":" ","list":[]}`)
 			assert.Empty(t, code, name)
@@ -161,4 +191,204 @@ func checkErrCodeInSuccess(t *testing.T) {
 		// Auth is a short form of AuthWithOptions; the receipt is sent by e-mail.
 		check(name, w, name == "corporate.Auth" || name == "acquiring.Receipt")
 	}
+}
+
+// saidOf counts how often err, of the method name, says that the bank may have
+// done it.
+func saidOf(name string, err error) (n int) {
+	if name == "acquiring.Receipt" {
+		return strings.Count(err.Error(), "the letter may have been sent")
+	}
+	for _, note := range notes {
+		n += strings.Count(err.Error(), note)
+	}
+
+	return n
+}
+
+// What a write has made is not lost when an errCode stands beside its id: the
+// result comes with the error. Any other error comes alone (decision of
+// 2026-12-31 in #633).
+func TestWrites_idBesideAnErrCode(t *testing.T) {
+	bank := &replies{}
+	opts := []monobank.Option{monobank.WithHTTPDoer(bank), monobank.WithRetry(1, 1, 1)}
+	parts, err := installment.New("store", "secret", installment.WithBaseURL("https://bank.example"),
+		installment.WithHTTPClient(&http.Client{Transport: bank}))
+	require.NoError(t, err)
+	corp, err := corporate.New(publicMaker{}, opts...)
+	require.NoError(t, err)
+	biz, own, shop := business.New("tok", opts...), personal.New("tok", opts...), acquiring.New("tok", opts...)
+	open := openbanking.New(opts...)
+	ctx := t.Context()
+	const (
+		uuid = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+		iban = "UA413220010000026206347644036"
+	)
+	recipients := business.SalaryRecipients{{INN: "3262002039", IBAN: iban, FullName: "Тест", Amount: 100}}
+	products := []installment.Product{{Name: "a", Count: 1, Sum: installment.MoneyFromKopecks(100)}}
+	calls := map[string]struct {
+		answer string // with %s for the id
+		call   func() (id string, err error)
+	}{
+		"business.PreparePayment": {`"id":"%s"`, func() (string, error) {
+			out, err := biz.PreparePayment(ctx, uuid, &business.PaymentRequest{
+				SenderIBAN: iban, Receiver: business.PaymentReceiver{IBAN: iban, EDRPOU: "12345678", Name: "ТОВ"},
+				Destination: "оплата за послуги", Amount: 100, Currency: "980",
+			})
+
+			return idOf(out, func() string { return out.ID }), err
+		}},
+		"business.CreateSalaryRegistry": {`"id":"%s"`, func() (string, error) {
+			out, err := biz.CreateSalaryRegistry(ctx, uuid, &business.CreateSalaryRegistryRequest{
+				RegistryName: "a", SenderIBAN: iban, SalaryRegistryType: "salary", From: "2026-01-01", To: "2026-01-31", Recipients: recipients,
+			})
+
+			return idOf(out, func() string { return out.ID }), err
+		}},
+		"business.SubmitSalaryRegistryBatch": {`"id":"%s"`, func() (string, error) {
+			out, err := biz.SubmitSalaryRegistryBatch(ctx, uuid, &business.SubmitSalaryRegistryBatchRequest{
+				RegistryReference: "r", RegistryName: "a", SenderIBAN: iban, SalaryRegistryType: "salary",
+				From: "2026-01-01", To: "2026-01-31", Recipients: recipients,
+			})
+
+			return idOf(out, func() string { return out.ID }), err
+		}},
+		"corporate.Auth": {`"tokenRequestId":"%s","acceptUrl":"https://a.example"`, func() (string, error) {
+			out, err := corp.Auth(ctx, "https://example.test/callback")
+
+			return idOf(out, func() string { return out.RequestID }), err
+		}},
+		"corporate.AuthWithOptions": {`"tokenRequestId":"%s","acceptUrl":"https://a.example"`, func() (string, error) {
+			out, err := corp.AuthWithOptions(ctx, "", corporate.AuthOptions{})
+
+			return idOf(out, func() string { return out.RequestID }), err
+		}},
+		"corporate.SignatureCreate": {`"requestId":"%s"`, func() (string, error) {
+			out, err := corp.SignatureCreate(ctx, &corporate.SignatureCreateRequest{Documents: []corporate.Document{{
+				Name: "a.pdf", Type: "pdf", Hash: strings.Repeat("ab", 32), HashType: corporate.HashDstu256,
+			}}})
+
+			return idOf(out, func() string { return out.RequestID }), err
+		}},
+		"installment.CreateOrder": {`"order_id":"%s"`, func() (string, error) {
+			out, err := parts.CreateOrder(ctx, &installment.CreateOrderRequest{
+				StoreOrderID: "ORD-1", ClientPhone: "+380501234561", TotalSum: installment.MoneyFromKopecks(250000), Products: products,
+				Invoice:           installment.CreateOrderInvoice{Number: "INV-1", Date: "2026-05-13", Source: installment.SourceInternet},
+				AvailablePrograms: []installment.Program{{AvailablePartsCount: []int{3}}},
+			})
+
+			return idOf(out, func() string { return out.OrderID }), err
+		}},
+		"installment.CreateQRCartWithResponse": {`"id":"%s"`, func() (string, error) {
+			out, err := parts.CreateQRCartWithResponse(ctx, &installment.CreateQRCartRequest{
+				QRID: "q", StoreOrderID: uuid, ResultCallback: "https://example.test/cb", Products: products,
+			})
+
+			return idOf(out, func() string { return out.ID }), err
+		}},
+		"personal.CreatePayment": {`"paymentId":"%s"`, func() (string, error) {
+			out, err := own.CreatePayment(ctx, personal.PaymentCreateRequest{
+				ExternalID: "order", Receiver: personal.PaymentReceiver{Type: personal.PaymentReceiverPhone, Phone: "0500000000"},
+				Amount: money.New(15000, currency.UAH), Purpose: "purpose", CallbackURL: "https://example.test/callback",
+			})
+
+			return idOf(out, func() string { return out.PaymentID }), err
+		}},
+		"personal.CancelPayment": {`"paymentId":"%s"`, func() (string, error) {
+			out, err := own.CancelPayment(ctx, "p")
+
+			return idOf(out, func() string { return out.PaymentID }), err
+		}},
+		"openbanking.CreatePayment": {`"paymentId":"%s"`, func() (string, error) {
+			account := openbanking.PaymentAccountReference{IBAN: iban, Currency: "UAH"}
+			out, err := open.CreatePayment(ctx, openbanking.InstantCreditTransfers, &openbanking.CreatePaymentRequest{
+				InstructedAmount: openbanking.Amount{Currency: "UAH", Value: "1.00"}, CreditorAccount: account, DebtorAccount: account,
+				Creditor: openbanking.Creditor{Name: "a", CreditorID: "12345678", CreditorIDType: openbanking.CreditorUSRC},
+			}, openbanking.InitiationOptions{PSU: openbanking.PSU{IPAddress: "192.0.2.1"}})
+
+			return idOf(out, func() string { return out.PaymentID }), err
+		}},
+		"acquiring.POSTransactionCancelWithResponse": {`"tranId":"%s"`, func() (string, error) {
+			out, err := shop.POSTransactionCancelWithResponse(ctx, &acquiring.POSTransactionCancelRequest{RRN: "r", Amount: 100})
+
+			return idOf(out, func() string { return out.TranID }), err
+		}},
+		"acquiring.MonoPayKeyImport": {`"result":{"keyId":"%s"}`, func() (string, error) {
+			return shop.MonoPayKeyImport(ctx, &acquiring.MonoPayKeyImportRequest{KeyValue: "a"})
+		}},
+		"acquiring.CreateInvoice": {`"invoiceId":"%s"`, func() (string, error) {
+			out, err := shop.CreateInvoice(ctx, &acquiring.CreateInvoiceRequest{Amount: 100})
+
+			return idOf(out, func() string { return out.InvoiceID }), err
+		}},
+		"acquiring.SubscriptionCreate": {`"subscriptionId":"%s"`, func() (string, error) {
+			out, err := shop.SubscriptionCreate(ctx, &acquiring.SubscriptionCreateRequest{Amount: 100, Interval: "1m"})
+
+			return idOf(out, func() string { return out.SubscriptionID }), err
+		}},
+	}
+	for name, tc := range calls {
+		created := name == "installment.CreateOrder" || name == "installment.CreateQRCartWithResponse" || name == "openbanking.CreatePayment"
+		status := http.StatusOK
+		if created {
+			status = http.StatusCreated
+		}
+		ask := func(body string, cut bool) (string, error) {
+			bank.sent, bank.list = 0, []reply{{status, body, cut}}
+			id, err := tc.call()
+			assert.Equal(t, 1, bank.sent, name)
+			require.Error(t, err, "%s: %s", name, body)
+			assert.Equal(t, 1, saidOf(name, err), "%s: %v", name, err)
+
+			return id, err
+		}
+		with := func(id string) string { return strings.Replace(tc.answer, "%s", id, 1) }
+		id, err := ask(`{"errCode":"Q7",`+with("made-1")+`}`, false)
+		assert.Equal(t, "made-1", id, name)
+		beside := `,"state":5,"status":5,"message":5,"deeplink":5,"pageUrl":5}`
+		if name == "personal.CancelPayment" { // its status is read with the rest or not at all
+			beside = `,"payment":5}`
+		}
+		again, _ := ask(`{"errCode":"Q7",`+with("made-1")+beside, false)
+		assert.Equal(t, "made-1", again, "%s: another field cannot be read", name)
+		assert.Contains(t, err.Error(), "Q7", name)
+		var logged strings.Builder
+		slog.New(slog.NewJSONHandler(&logged, nil)).Error("x", "err", err)
+		asJSON, _ := json.Marshal(err)
+		for _, view := range []string{err.Error(), fmt.Sprintf("%v %+v %#v %q", err, err, err, err), logged.String(), string(asJSON)} {
+			if name != "acquiring.CreateInvoice" && name != "acquiring.SubscriptionCreate" { // theirs is no secret
+				assert.NotContains(t, view, "made-1", name)
+			}
+		}
+
+		for _, none := range []string{`{"errCode":"Q7"}`, `{"errCode":"Q7",` + with(" ") + `}`, `{"errCode":"Q7","other":1}`} {
+			id, _ = ask(none, false)
+			assert.Equal(t, "", strings.TrimSpace(id), "%s: %s", name, none)
+		}
+		status = http.StatusAccepted // no method expects it
+		for _, body := range []string{`{` + with("made-1") + `}`, `{"errCode":"Q7",` + with("made-1") + `}`} {
+			id, _ = ask(body, false)
+			assert.Equal(t, "", id, "%s: 202 %s", name, body)
+		}
+		if status = http.StatusOK; created {
+			status = http.StatusCreated
+		}
+		if strings.HasPrefix(name, "installment.") { // without an errCode there is no result
+			id, _ = ask(`{`+with("made-1")+`,"order_id":5,"id":5}`, false)
+			assert.Equal(t, "", id, name)
+		}
+		id, _ = ask(`{"errCode":"Q7",`+with("made-1"), true)
+		if !strings.HasPrefix(name, "acquiring.") || name == "acquiring.MonoPayKeyImport" {
+			assert.Equal(t, "", id, name)
+		}
+	}
+}
+
+// idOf returns the id of out, "" if there is no result.
+func idOf[T any](out *T, id func() string) string {
+	if out == nil {
+		return ""
+	}
+
+	return id()
 }

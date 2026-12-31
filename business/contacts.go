@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
@@ -173,9 +172,8 @@ func (c *Client) contacts(ctx context.Context, limit, offset int) (*contactsAnsw
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var out contactsAnswer
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -230,9 +228,8 @@ func (c *Client) searchContacts(ctx context.Context, query string, limit, offset
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var out contactsAnswer
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -259,7 +256,7 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out Contact
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if blank(out.ID) {
@@ -293,7 +290,7 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
+	return c.do(req, nil, http.StatusOK, http.StatusNoContent)
 }
 
 // DeleteContact removes a contact by its UUID. For batch removal
@@ -347,7 +344,7 @@ func (c *Client) doDelete(req *http.Request, expected ...int) error {
 }
 
 func (c *Client) sendDelete(req *http.Request, expected ...int) (repeated.Outcome, error) {
-	return repeated.Send(req, func(req *http.Request) error { return c.c.Do(req, nil, expected...) })
+	return repeated.Send(req, func(req *http.Request) error { return c.do(req, nil, expected...) })
 }
 
 // DeleteContactsBatch removes a batch of contacts by their UUIDs.

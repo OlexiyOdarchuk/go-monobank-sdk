@@ -66,6 +66,9 @@ type MonoPayKeyListResponse struct {
 // The request is sent once, also with [monobank.WithUnsafeRetries]: a
 // repeat could add the key a second time. After a lost response look for
 // the key in [Client.MonoPayKeyList].
+//
+// An answer with an errCode is an error. If it has the keyId too, the result comes
+// with the error: something may have been created.
 func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportRequest) (string, error) {
 	if in == nil {
 		return "", ErrNilRequest
@@ -84,6 +87,10 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 	}
 	out, err := readWrite(c, req, new(MonoPayKeyImportResponse), "", "result")
 	if err != nil {
+		if out != nil && beside(err) != nil && !blankID(out.Result.KeyID) {
+			return out.Result.KeyID, err
+		}
+
 		return "", err
 	}
 

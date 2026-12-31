@@ -50,6 +50,7 @@ type Monobank struct {
 	acquiringWebhook       *acquiring.WebhookHandler
 	acquiringWebhookSecret *string
 	installmentCallback    *installment.CallbackHandler
+	businessWebhook        *business.WebhookHandler
 }
 
 // heldSecret returns the path secret, or "" when none is held.
@@ -89,9 +90,12 @@ func New(configure ...func(cfg *Config)) *Monobank {
 //   - MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET or
 //     MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET is shorter than 32 characters
 //     or has characters other than letters, digits, "-" and "_";
-//   - a webhook's OnEvent is set without its path secret, or the path
-//     secret without OnEvent, or the acquiring route without an acquiring
-//     token, or the installment route without the installment client.
+//   - the personal or acquiring webhook's OnEvent is set without its path
+//     secret, or the path secret without OnEvent, or the acquiring route
+//     without an acquiring token, or the installment route without the
+//     installment client;
+//   - Config.BusinessWebhook has OnEvent, SigningSecrets, Tokens or
+//     OnUnparsed set, but not all four, or options its handler refuses.
 //
 // With MONOBANK_ACQUIRING_TEST_TOKEN set and APP_ENV production, the
 // application starts and logs a warning. So it does with
@@ -282,6 +286,7 @@ func (m *Monobank) LogValue() slog.Value {
 		slog.Bool("installment", m.installment != nil),
 		slog.Bool("personal_webhook", m.personalWebhook != nil),
 		slog.Bool("acquiring_webhook", m.acquiringWebhook != nil),
+		slog.Bool("business_webhook", m.businessWebhook != nil),
 		slog.Bool("installment_callback", m.installmentCallback != nil),
 	)
 }

@@ -25,7 +25,7 @@ func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var rows []accountAnswer
-	if err := c.c.Do(req, &rows, http.StatusOK); err != nil {
+	if err := c.do(req, &rows, http.StatusOK); err != nil {
 		return nil, err
 	}
 	out := make(Accounts, len(rows))
@@ -60,7 +60,7 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var answer accountAnswer
-	if err := c.c.Do(req, &answer, http.StatusOK); err != nil {
+	if err := c.do(req, &answer, http.StatusOK); err != nil {
 		return nil, err
 	}
 	out, missing := answer.account()
@@ -102,7 +102,7 @@ func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo str
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var rows []balancePointAnswer
-	if err := c.c.Do(req, &rows, http.StatusOK); err != nil {
+	if err := c.do(req, &rows, http.StatusOK); err != nil {
 		return nil, err
 	}
 	out := make([]BalancePoint, len(rows))

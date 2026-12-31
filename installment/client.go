@@ -23,7 +23,6 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
@@ -810,7 +809,7 @@ func (c *Client) attempt(
 	ctx context.Context, call *notsent.Call, path, accept string, body []byte, n int, wantStatus []int,
 	read func(*http.Response) error,
 ) error {
-	req, err := http.NewRequestWithContext(undocopt.With(errcode.Without(ctx), nil), http.MethodPost, c.baseURL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(undocopt.With(ctx, nil), http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("installment: build request: %w", c.scrubURL(err, path))
 	}
@@ -916,24 +915,24 @@ func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any
 	if err != nil && !jsonfield.Whole(body) { // whole JSON before a break is enough
 		return err
 	}
-	if out == nil {
-		if code := lenient.ErrCode(body); code != "" {
-			return errCodeError(code)
+	if err := refusal(body); err != nil {
+		if out != nil {
+			_ = decodeJSON(body, out) // for hasErrCode
 		}
 
-		return nil
+		return err
 	}
-	if code := errcode.From(ctx).Refusal(body); code != "" {
-		return errCodeError(code)
+	if out == nil {
+		return nil
 	}
 	v := bytes.TrimSpace(body)
 	if len(v) == 0 {
 		return errEmptyBody
 	}
-	if string(v) == "null" {
+	if string(v) == "null" { // it would decode without an error and leave out empty
 		err = errEmptyBody
 	} else if err = decodeJSON(body, out); err != nil {
-		err = errcode.In(body, fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err))
+		err = fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
 	}
 	if seen := undocopt.From(ctx); seen != nil {
 		seen.Decoded(modelOf(out, err), body, err)
@@ -944,14 +943,38 @@ func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any
 
 var errEmptyBody = fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 
-// incomplete is the error of the answer to the call with ctx, which has what
-// is missing: "no order_id".
+// incomplete is the error of an answer that lacks the field at path, in words:
+// "no order_id". seen gives the warn.
 func incomplete(seen *undocopt.Answer, path, missing string) error {
 	return seen.Missing(path, fmt.Errorf("%w: %s", ErrIncompleteResponse, missing))
 }
 
-func errCodeError(code string) error {
-	return fmt.Errorf("%w: the answer has errCode %s", ErrIncompleteResponse, banktext.Line(code))
+// refusal is the error of an answer with an errCode, whatever stands beside it,
+// nil for any other.
+func refusal(body []byte) error {
+	if code := lenient.ErrCode(body); code != "" {
+		return errCodeError(code)
+	}
+
+	return nil
+}
+
+// errCodeError is the error of an answer with an errCode, which it is. The
+// call has decoded into its model what stands beside the code.
+type errCodeError string
+
+func (code errCodeError) Error() string {
+	return ErrIncompleteResponse.Error() + ": the answer has errCode " + banktext.Line(string(code))
+}
+
+func (errCodeError) Unwrap() error { return ErrIncompleteResponse }
+
+// hasErrCode reports whether err is an errCodeError: a write may have made
+// something, and its id stands beside the code.
+func hasErrCode(err error) bool {
+	_, ok := errors.AsType[errCodeError](err)
+
+	return ok
 }
 
 // readResponse reads the body of a response to path that has the
@@ -1008,13 +1031,13 @@ func (c *Client) doPDF(ctx context.Context, path string, in any) ([]byte, error)
 		if len(body) == 0 {
 			return fmt.Errorf("%w: empty body", ErrIncompleteResponse)
 		}
-		if code := lenient.Refusal(body); code != "" {
-			return errCodeError(code)
+		if err := refusal(body); err != nil {
+			return err
 		}
 		// A proxy or a gateway can answer 200 with a page of its own.
 		if !looksLikeLetter(body) {
-			return errcode.In(body, fmt.Errorf("%w: body is neither a PDF nor CMS SignedData (Content-Type %q)",
-				ErrIncompleteResponse, resp.Header.Get("Content-Type")))
+			return fmt.Errorf("%w: body is neither a PDF nor CMS SignedData (Content-Type %q)",
+				ErrIncompleteResponse, resp.Header.Get("Content-Type"))
 		}
 		pdf = body
 

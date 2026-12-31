@@ -63,6 +63,15 @@ func TestCheckAuth_pendingOnlyForUnauthorized(t *testing.T) {
 	}
 	assert.False(t, IsAuthPending(nil))
 	assert.Empty(t, AuthReasonOf(nil))
+
+	// An errCode beside the description changes nothing.
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"errCode":"UNAUTHORIZED","errorDescription":"X-Request-Id unauthorized"}`))
+	})
+	assert.True(t, IsAuthPending(c.CheckAuth(t.Context(), "rq-1")))
+	_, err := c.CheckAuthStatus(t.Context(), "rq-1")
+	assert.True(t, IsAuthPending(err))
 }
 
 func TestTransactions_retriesOn5xx(t *testing.T) {

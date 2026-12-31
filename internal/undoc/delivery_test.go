@@ -102,7 +102,9 @@ func TestDelivery_NothingToSee(t *testing.T) {
 	before := undoc.StateForTests()
 	assert.Nil(t, delivery(`{}`).Values(delivered{}))
 	assert.Nil(t, delivery(`{}`).Values(delivered{Status: accountBlack}))
-	assert.Nil(t, delivery(`{}`).UnknownType("", undoc.Answered200ToOnUnknownType))
+	for _, blank := range []string{"", " \t"} {
+		assert.Nil(t, delivery(`{}`).UnknownType(blank, undoc.Answered200ToOnUnknownType))
+	}
 	for _, body := range []string{`{}`, `null`, `{"id":null}`, `{"id":"a","id":"b"}`, `{"new":1}`} {
 		assert.Nil(t, delivery(body).Unparsed(), body)
 	}

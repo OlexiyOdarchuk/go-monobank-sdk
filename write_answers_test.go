@@ -65,7 +65,7 @@ type replies struct {
 func (b *replies) Do(r *http.Request) (*http.Response, error) {
 	a := b.list[min(b.sent, len(b.list)-1)]
 	b.sent++
-	b.marked = b.marked || errcode.From(r.Context()) != nil
+	b.marked = b.marked || errcode.IsMarked(r.Context())
 	if a.status == lost {
 		return nil, io.ErrUnexpectedEOF
 	}

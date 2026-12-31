@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -254,7 +256,7 @@ func (r SignatureStatusResponse) every(ok func(DocumentStatus) bool) bool {
 // The request is sent once, also with monobank.WithUnsafeRetries: the spec
 // asks not to create a second request for a document while the first is not
 // finished. After a timeout or a 5xx the first may exist. An answer that
-// cannot be read, or has no requestId or deeplink, is an error that says so;
+// cannot be read, has an errCode, or no requestId or deeplink, is an error;
 // if it has the requestId, the response is returned with the error, so
 // that the request can be canceled with [Client.SignatureCancel].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-monoKEP/paths/~1personal~1signature~1create/post
@@ -279,6 +281,10 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 	seen, err := c.create(req, c.authMaker.New(""), what, &out)
 	defer seen.Done()
 	if err != nil {
+		if nofield.Beside(err, &out) && strings.TrimSpace(out.RequestID) != "" {
+			return &out, err
+		}
+
 		return nil, err
 	}
 	if err := requireField(seen, "requestId", out.RequestID); err != nil {

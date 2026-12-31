@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 )
 
 // Delivery is a webhook delivery that a receiver looks at for undocumented
@@ -72,7 +73,7 @@ func (d Delivery) UnknownType(value string, done Action) (s *Sighting) {
 	Guard(nil, func() {
 		a, parts, path := d.answer(done), d.parts(), Path{[]string{"type"}}
 		key := a.key(UnknownValue, &parts, path.String(), value)
-		if value == "" || passOver(thisProcess(), key) {
+		if strings.TrimSpace(value) == "" || passOver(thisProcess(), key) {
 			return
 		}
 		s = d.sighting(a, func(status int) Action {

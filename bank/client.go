@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -52,7 +53,7 @@ func (c *Client) Rates(ctx context.Context) (Rates, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out Rates
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	// null leaves out nil, [] does not. Here and not in Rates: that type
@@ -78,7 +79,7 @@ func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
 	}
 	keyfetch.Bind(req)
 	var raw bankSyncResponse
-	if err := c.c.Do(req, &raw, http.StatusOK); err != nil {
+	if err := c.do(req, &raw, http.StatusOK); err != nil {
 		return nil, err
 	}
 	key, err := raw.asServerKey()
@@ -90,8 +91,16 @@ func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
 	case err != nil:
 		seen.Drop()
 
-		return nil, seen.Named(err)
+		return nil, err
 	}
 
 	return key, nil
+}
+
+// do is [monobank.Client.Do] of this package: an errCode in the answer is an
+// error whatever stands beside it, see package errcode.
+func (c *Client) do(req *http.Request, v any, statuses ...int) error {
+	*req = *req.WithContext(errcode.Strict(req.Context()))
+
+	return c.c.Do(req, v, statuses...)
 }

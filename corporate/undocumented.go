@@ -62,6 +62,12 @@ var undocumented = sync.OnceValue(func() *undocopt.Package {
 			"POST /personal/corp/update":              reflect.TypeFor[UpdateCompanyRequest](),
 			"POST /personal/corp/webhook":             reflect.TypeFor[webhookRequest](),
 			"POST /personal/signature/create":         reflect.TypeFor[SignatureCreateRequest](),
+			"POST /personal/corp/rename": reflect.TypeFor[struct {
+				Name string `json:"name"`
+			}](),
+			"POST /personal/corp/grants/revoke": reflect.TypeFor[struct {
+				RequestID string `json:"requestId"`
+			}](),
 		},
 	}
 })

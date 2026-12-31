@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"reflect"
 
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 )
 
@@ -31,8 +29,7 @@ type Response struct {
 // undocumented behaviour. The root client fills it after each attempt and
 // looks at what it decodes itself; a package that decodes an answer, or
 // finds that a field is missing, tells it here. None of the methods changes
-// anything for the call, but [Answer.Missing] and [Answer.Named] add the errCode
-// of the answer to the error. Those of an Answer that was not filled, because the
+// anything for the call. Those of an Answer that was not filled, because the
 // call failed before, do nothing.
 type Answer struct {
 	Response
@@ -79,17 +76,13 @@ func (a *Answer) Set(r Response) { *a = Answer{Response: r} }
 // did not decode into v. v is a pointer to the type that has the names of the
 // body in its JSON tags. body is nil when it is not JSON.
 //
-// A body that breaks off is no behaviour of the API and is passed over, and so
-// is one that did not decode but has an errCode, which explains it. Do not
+// A body that breaks off is no behaviour of the API and is passed over. Do not
 // call it for an empty one.
 func (a *Answer) Decoded(v any, body []byte, err error) {
 	if brokeOff(err) && !json.Valid(body) {
 		return
 	}
 	a.model, a.body = reflect.TypeOf(v), body
-	if err != nil && lenient.ErrCode(body) != "" {
-		return
-	}
 	a.good = err == nil && len(body) > 0
 	a.look(func(pkg *Package) {
 		missing, isMissing := errors.AsType[interface {
@@ -126,13 +119,10 @@ func brokeOff(err error) bool {
 }
 
 // Missing gives the warn that the answer, already given to [Answer.Decoded],
-// came without the field at path, unless an errCode in it explains that, and
-// returns [Answer.Named] of err. path is spelled as [undoc.Answer.Missing] says.
+// came without the field at path, and returns err. path is spelled as
+// [undoc.Answer.Missing] says.
 func (a *Answer) Missing(path string, err error) error {
 	a.good = false
-	if lenient.ErrCode(a.body) != "" {
-		return a.Named(err)
-	}
 	a.look(func(pkg *Package) { a.answer(pkg, undoc.ReturnedDecodeError).Missing(path) })
 
 	return err
@@ -152,9 +142,6 @@ func (a *Answer) Done() {
 // Drop says that the call does not take the answer for a reason that is neither
 // an error of [Answer.Decoded] nor a missing field.
 func (a *Answer) Drop() { a.good = false }
-
-// Named is [errcode.In] for the answer given to [Answer.Decoded].
-func (a *Answer) Named(err error) error { return errcode.In(a.body, err) }
 
 // Refused reports an answer with a status the call did not expect, when the
 // API does not document it. known says that body is an error of the API.

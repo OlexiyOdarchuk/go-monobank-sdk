@@ -731,8 +731,10 @@ leave out a row without a field it needs (ID, status, amount, currency) and retu
 the other rows together with the error; so does `InvoiceStatus` with the refund history. Such an
 answer is not complete.
 
-A 200 with an `errCode` and no data is a refusal by the bank: `acquiring.Code(err)` gives
-the code. For a charge, a refund or another write the outcome is still unknown after it, and
+A 200 with an `errCode` is an error, also with data beside it: `acquiring.Code(err)` gives the
+code, and if the id of what was made is there too, the result comes with the error. The
+exceptions are `InvoiceStatus`, `SyncPayment`, `PaymentDirect` and `WalletPayment`, where the
+`ErrCode` of the answer tells why a payment failed. For a charge, a refund or another write the outcome is still unknown after it, and
 the rules above apply: it does not allow a new attempt.
 
 Before you decide that an order is paid or unpaid:
@@ -1537,8 +1539,8 @@ stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Set LocalPayment.Status: without it a hold or failure row passes as a match.
-// Refunds are checked only with LocalPayment.Refunded set; when there were none,
-// Refunded: &money.Money{} reports every one in cancelList.
+// Refunds are always checked: without LocalPayment.Refunded every one in cancelList is a
+// "refund" mismatch.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket builder with validation (the classic mistakes: missing code, or
@@ -1557,6 +1559,7 @@ if _, err := cli.InvoiceStatus(ctx, id); err != nil {
     }
     if e, ok := acquiring.AsAPIError(err); ok { log.Println(e.Code, e.Text) }
 }
+// For a write look at StatusCode first: after a 200 with the code TMR it may have been done.
 
 // 5. Subscription lifecycle classifier that drives grace logic.
 // Keep access during grace only for subscribers who have paid at least once.
@@ -1770,13 +1773,13 @@ sub-module so OTel doesn't get pulled into projects that don't use it.
 ### Undocumented behaviour reports
 
 The [`undocumented`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/undocumented)
-package sets what the SDK does when monobank answers in a way its documentation does not
-describe: a body that does not decode, an unknown enum value, or an undocumented status or error
-body. Reports come from the clients of all packages (`jar` only for a 200: its API has no
-published spec) and from the webhook handlers (`webhook`, `acquiring`, `corporate`, `installment`,
-`business`), the latter only for events with a valid signature. A report changes neither the result of a call nor
-its error. When an answer lacks a field that the call needs, the SDK only logs the warning: this
-case is not sent and `OnReport` does not get it.
+package sets what the SDK does when monobank answers in a way its documentation does not describe:
+a body that does not decode, an unknown enum value, or an undocumented status or error body.
+Reports come from the clients of all packages (`jar` only for a 200: its API has no published
+spec) and from the webhook handlers (`webhook`, `acquiring`, `corporate`, `installment`,
+`business`), the latter only for events with a valid signature. A report changes neither the
+result of a call nor its error. When an answer lacks a field that the call needs, the SDK only
+logs the warning: this case is not sent and `OnReport` does not get it.
 
 A new field that the SDK's model lacks breaks nothing, so the SDK looks for one only with
 `OnReport` or `Autoreport` set: in the first successful answer of an endpoint, or event, and then
@@ -1813,15 +1816,15 @@ Never sent: values, ids, names, amounts, tokens, header and query values, unknow
 As with any request, the server sees the IP address: the program's, or that of the proxy set
 in the environment (`HTTPS_PROXY`), which reports go through too.
 
-Each report goes once per process, in the background, at most 2 at a time and 20 an hour,
-within 5 s. Nothing is sent from test binaries, `go run`, debug builds, an SDK version that is
-not a release, a client with a base URL set by the application (also the same one) or a changed HTTP client, or a webhook receiver whose
-keys do not come from the SDK's own client. Reports of `business` webhooks and `installment`
-callbacks are never sent: the application gives the secret that they are checked with, so the
-event may not be the bank's. The warning and `OnReport` still work for them. A report with an endpoint or a field name outside
-the list shared with the server is not sent either. Production Open Banking needs a client
-certificate, so its HTTP client is always a changed one and its reports are never sent; the
-warning and `OnReport` work.
+Each report goes once per process, in the background, at most 2 at a time and 20 an hour, within 5
+s. Nothing is sent from test binaries, `go run`, debug builds, an SDK version that is not a
+release, a client with a base URL set by the application (also the same one) or a changed HTTP
+client, or a webhook receiver whose keys do not come from the SDK's own client. Reports of
+`business` webhooks and `installment` callbacks are never sent: the application gives the secret
+that they are checked with, so the event may not be the bank's. The warning and `OnReport` still
+work for them. A report with an endpoint or a field name outside the list shared with the server
+is not sent either. Production Open Banking needs a client certificate, so its HTTP client is
+always a changed one and its reports are never sent; the warning and `OnReport` work.
 
 `Config.OnReport` gives the reports to your code, with or without `Autoreport`;
 `monobanktest.CaptureReports(t)` gives them to a test.

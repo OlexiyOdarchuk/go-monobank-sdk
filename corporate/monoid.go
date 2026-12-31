@@ -116,7 +116,7 @@ func (c *Client) MonoID(ctx context.Context, requestID string) (*MonoIDInfo, err
 	if out.empty() {
 		seen.Drop()
 
-		return nil, seen.Named(ErrNoMonoIDData)
+		return nil, ErrNoMonoIDData
 	}
 	return &out, nil
 }
