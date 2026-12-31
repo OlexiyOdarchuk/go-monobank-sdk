@@ -20,9 +20,9 @@ func (e Error) Error() string { return string(e) }
 
 func (Error) Unwrap() error { return monobank.ErrEmptyResponse }
 
-// Beside decodes into out what stands beside the errCode, errorCode or errorDescription in the answer of err,
-// a refusal although its status is the one of a success: a write may have made
-// something, and its id is there. A field that cannot be read does not take
+// Beside decodes into out what stands beside the errCode, the errorCode or the
+// errorDescription in the answer of err, a refusal although its status is the
+// one of a success: a write may have made something, and its id is there. A field that cannot be read does not take
 // it away. It reports whether err is such an error.
 func Beside(err error, out any) bool {
 	var refused *monobank.APIError

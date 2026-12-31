@@ -180,10 +180,10 @@ const MaxResponseBytes = 1 << 20
 // in a named field and return it from Unwrap.
 type APIError struct {
 	StatusCode int
-	// ErrCode is the errCode field or, when that has no code, errorCode. A string is kept as it is and a number
-	// as the text it was written with (5 is "5", 5.0 is "5.0", 1e3 is
+	// ErrCode is the errCode field or, when that is blank or absent, errorCode.
+	// A string is kept as it is and a number as the text it was written with (5 is "5", 5.0 is "5.0", 1e3 is
 	// "1e3"), as in acquiring and monobank.APIError. It is empty when the
-	// body has no errCode or has null, a boolean, an object or an array
+	// body has neither or has null, a boolean, an object or an array
 	// there; the raw value is then only in Body. The name of the field
 	// matches in any letter case (ERRCODE too), and when it is repeated the
 	// last one decides, whatever its type. A code longer than 512 characters
@@ -604,15 +604,16 @@ func isInsecureBaseURL(u string) bool {
 // a 200 that reports an error are returned at once.
 //
 // A 200 answer with an errCode, an errorCode or an errorDescription, or
-// without jarId, amount or currency (null and an empty jarId included), is not returned as a jar:
+// without jarId, amount or currency (null and an empty jarId included), is not
+// returned as a jar:
 // the error wraps an [*APIError] with StatusCode 200. The other fields may
 // be missing and are then empty, and so are those of another JSON type; see
 // [Info.HasClosed].
 //
-// One of these that is not blank is an error even if the body also has jar fields. A
-// number is a code like a string, 0 included. With the code TMR the error is
-// [ErrRateLimited]. An errCode that is a boolean, an object or an array is an error too, but no
-// code can be read from it: ErrCode of the [*APIError] is empty, and the
+// One of these that is not blank is an error even if the body also has jar
+// fields. A number is a code like a string, 0 included. With the code TMR the error is
+// [ErrRateLimited]. An errCode that is a boolean, an object or an array is an
+// error too, but no code can be read from it: ErrCode of the [*APIError] is empty, and the
 // error is neither [ErrRateLimited] nor [ErrNotFound]. A null or empty
 // errCode is no code.
 func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) {
@@ -795,15 +796,16 @@ type shortIDRequest struct {
 // status and a 200 that reports an error are returned at once.
 //
 // A 200 answer with an errCode, an errorCode or an errorDescription, or
-// without any of extJarId, longJarId, jarAmount and jarGoal, is not returned as a jar: the error
+// without any of extJarId, longJarId, jarAmount and jarGoal, is not returned as
+// a jar: the error
 // wraps an [*APIError] with StatusCode 200. An answer with one of those
 // fields but no jarAmount is returned with [SendInfo.HasJarAmount] false.
 // Another field that could not be read is zero, see [SendInfo].
 //
-// One of these that is not blank is an error even if the body also has jar fields. A
-// number is a code like a string, 0 included. With the code TMR the error is
-// [ErrRateLimited]. An errCode that is a boolean, an object or an array is an error too, but no
-// code can be read from it: ErrCode of the [*APIError] is empty, and the
+// One of these that is not blank is an error even if the body also has jar
+// fields. A number is a code like a string, 0 included. With the code TMR the error is
+// [ErrRateLimited]. An errCode that is a boolean, an object or an array is an
+// error too, but no code can be read from it: ErrCode of the [*APIError] is empty, and the
 // error is neither [ErrRateLimited] nor [ErrNotFound]. A null or empty
 // errCode is no code.
 //

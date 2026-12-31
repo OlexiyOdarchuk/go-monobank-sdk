@@ -32,7 +32,7 @@ var ErrUnreadablePageLink = errors.New("openbanking: _links.next has no readable
 // [Client.StartPaymentAuthorisation] and [Client.RequestTestCertificate] when
 // the bank answered 201 and the answer cannot be used: a field the spec
 // requires is missing, the body is not the JSON of the spec or broke off, or it
-// has an errCode, whatever stands beside that.
+// has an errCode, an errorCode or an errorDescription, whatever stands beside that.
 // What the call creates may exist, so do not repeat the call.
 //
 // The method also returns its result, with the fields that could be read:
@@ -179,7 +179,7 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 	if r, ok := any(&out).(withHeaders); ok {
 		r.setHeaders(a.header)
 	}
-	if inAnswer { // it has an errCode; what stands beside it is not lost
+	if inAnswer { // it says of an error; what stands beside it is not lost
 		_ = json.Unmarshal(refused.Body, &out)
 
 		return &out, &AcceptedError{Call: call, Body: refused.Body, Err: refused}

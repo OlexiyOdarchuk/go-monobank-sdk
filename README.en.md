@@ -726,16 +726,16 @@ bank confirms the outcome.
 A 200 without a field the call needs is an error too, and `errors.Is` finds
 `monobank.ErrEmptyResponse` in it. For a write (an invoice, a charge, a refund)
 it says that the operation may have been done: that is a lost response, and the
-same rules apply. So it does for an answer that broke off in the middle or has an
-`errCode`. `Statement`, `SubscriptionList`, `SubscriptionPayments` and `Wallet`
+same rules apply. So it does for an answer that broke off in the middle or says of an
+error (see below). `Statement`, `SubscriptionList`, `SubscriptionPayments` and `Wallet`
 leave out a row without a field it needs (ID, status, amount, currency) and return
 the other rows together with the error; so does `InvoiceStatus` with the refund history. Such an
 answer is not complete.
 
-A 200 with an `errCode` is an error, also with data beside it: `acquiring.Code(err)` gives the
-code, and if the id of what was made is there too, the result comes with the error. The
+A 200 with an `errCode`, an `errorCode` or an `errorDescription` is an error in every package, also
+with data beside it: `acquiring.Code(err)` gives the `errCode`, and if the id of what was made is there too, the result comes with the error. The
 exceptions are `InvoiceStatus`, `SyncPayment`, `PaymentDirect` and `WalletPayment`, where the
-`ErrCode` of the answer tells why a payment failed. For a charge, a refund or another write the outcome is still unknown after it, and
+`errCode` of the answer tells why a payment failed. For a charge, a refund or another write the outcome is still unknown after it, and
 the rules above apply: it does not allow a new attempt.
 
 Before you decide that an order is paid or unpaid:

@@ -122,13 +122,14 @@
 //   - A write whose 200 has no body in the docs, such as
 //     [Client.RemoveInvoice], needs nothing, and an empty body or a 204 is a
 //     success. A body that broke off, even before its first byte, is an
-//     error, since it could have held an errCode; it matches the cause.
-//   - An errCode in a 200 is a [*monobank.APIError] with that code, not
+//     error, since it could have held one of the next three; it matches the cause.
+//   - An errCode, an errorCode or an errorDescription in a 200 is a
+//     [*monobank.APIError] with that code or text, not
 //     [monobank.ErrEmptyResponse], whatever stands beside it: [Code] and the
-//     predicates such as [IsNotFound] read it. For a write the outcome is
+//     predicates such as [IsNotFound] read the errCode. For a write the outcome is
 //     still unknown, and if the ID of what it made is there too, the result
 //     comes with the error. In [Client.InvoiceStatus], [Client.SyncPayment],
-//     [Client.PaymentDirect] and [Client.WalletPayment] the code tells why a
+//     [Client.PaymentDirect] and [Client.WalletPayment] the errCode tells why a
 //     payment failed: there it is the ErrCode of the answer, and an error only
 //     with nothing else in the body.
 //   - A row with money needs its ID, status, amount and currency, as far as

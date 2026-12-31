@@ -82,7 +82,8 @@ import (
 // The spec documents 201 for a new order and names no status for a repeated
 // store_order_id, so a 200 with an order_id is a success too.
 //
-// An answer with an errCode, an errorCode or an errorDescription is an error. If it has the order_id too, the result comes
+// An answer with an errCode, an errorCode or an errorDescription is an error.
+// If it has the order_id too, the result comes
 // with the error: something may have been created.
 //
 // POST /api/order/create  (201 → CreateOrderResponse)

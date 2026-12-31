@@ -67,7 +67,8 @@ type MonoPayKeyListResponse struct {
 // repeat could add the key a second time. After a lost response look for
 // the key in [Client.MonoPayKeyList].
 //
-// An answer with an errCode is an error. If it has the keyId too, the result comes
+// An answer with an errCode, an errorCode or an errorDescription is an error.
+// If it has the keyId too, the result comes
 // with the error: something may have been created.
 func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportRequest) (string, error) {
 	if in == nil {

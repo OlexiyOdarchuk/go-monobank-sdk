@@ -40,7 +40,7 @@
 // [monobank.ErrEmptyResponse], not an empty value. Not checked are _links,
 // which the SDK does not need, and the fields of the entries of a list. When
 // a call that creates or starts something was accepted with 201 and its
-// answer cannot be used or has an errCode, the error is an [AcceptedError].
+// answer cannot be used or has an errCode, an errorCode or an errorDescription, the error is an [AcceptedError].
 //
 // The text of a [monobank.APIError] is the code and the text of the bank's
 // first message; see [Messages] for all of them.
