@@ -1247,7 +1247,10 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			}
 			again := body.cut()
 			if _, notJSON := errors.AsType[*json.SyntaxError](err); notJSON {
-				// Nothing to report of a page that broke off.
+				// Nothing to report of a page that broke off. A server that sends
+				// no end holds the call here as after valid JSON: until the body
+				// limit, the context or the time-out of the attempt ends the wait.
+				// Such a page is not asked for again, broken off or not.
 				if drain(); !body.cut() {
 					p.decoded(v, nil, err)
 				}
