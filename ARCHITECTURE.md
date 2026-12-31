@@ -1325,7 +1325,8 @@ relay itself, does not hold up other events or checks. The per-event record lock
 exception, by design: a full queue and a failed `Record.Add` are reported under it, a target's
 late `Match` runs under it, and only a repeat of the same event waits for it (a
 `webhook.Handler` also holds a repeat until `Forward` returns, unless its `NoDedup` is set).
-That wait ends with the context of the delivery, and the handler answers it 503.
+That wait ends 3 s after the delivery arrived, or with its context, and the handler answers
+it 503.
 
 Reports of undocumented API behaviour keep process-wide state in `internal/undoc`,
 because a warn is given once per process: the settings from `undocumented.Configure`

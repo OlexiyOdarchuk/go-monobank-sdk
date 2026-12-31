@@ -70,6 +70,7 @@ func TestMap_LockWithin(t *testing.T) {
 		again, err := l.LockWithin(t.Context(), "k", 2*time.Second)
 		require.NoError(t, err)
 		again()
+		synctest.Wait() // the first unlock runs on a goroutine of its own
 		assert.Zero(t, l.Len())
 	})
 }
