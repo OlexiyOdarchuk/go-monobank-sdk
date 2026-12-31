@@ -948,6 +948,9 @@ left or `ctx` ends. A delivery counts from the moment its signature is verified 
 function has returned or panicked and the result is recorded; a request whose signature does
 not verify never counts. It stops nothing, and a delivery that arrives meanwhile is waited for
 too. The goroutine that builds a report of undocumented behaviour is not counted.
+`laravelmonobank.Monobank.WaitForHandlers` does it for the routes the package mounted, in turn
+within one `ctx`. Laravel's own server does not need it, as it speaks HTTP/1 only and its stop
+waits for the handlers up to `SERVER_SHUTDOWN_TIMEOUT`; the package adds no shutdown tick.
 
 The dedup key of a personal webhook is the transaction id. An acquiring webhook has no
 delivery id, and a redelivery repeats the signed body, so the acquiring handler keys a

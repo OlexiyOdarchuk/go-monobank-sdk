@@ -223,6 +223,76 @@ callback підписано секретом самого магазину, то
   каже, чи банк повторює callback після помилки: стан замовлення, callback якого не
   прийшов чи не вдався, перевіряйте опитуванням (`OrderState`).
 
+## Зупинка
+
+Під власним сервером Laravel (`laravel.Run`, `App.Serve`) робити нічого не треба, крім одного:
+задайте `SERVER_SHUTDOWN_TIMEOUT`, довший за `EventTimeout` вебхуків. Типові 20 с менші за
+типові 30 с `EventTimeout`, тож Laravel завершив би програму, поки `OnEvent` ще працює.
+
+```ini
+SERVER_SHUTDOWN_TIMEOUT=45
+```
+
+Прийнята подія триває щонайбільше `EventTimeout` і ще 7 с: до 3 с очікування, 2 с перевірки
+дедуплікатора і 2 с запису; з relay ще 4 с на його `Record`. З типовим `EventTimeout` це
+37 с, з relay 41 с. `OnEvent`, який не зважає на свій `ctx`, може тривати довше. Час на
+зупинку контейнера задайте ще на кілька секунд більшим.
+
+Коли застосунок стоїть за власним `http.Server`, після його `Shutdown` викличте
+`Monobank.WaitForHandlers`: по HTTP/2 `Shutdown` не чекає на подію, з'єднання якої банк уже
+закрив. Він чекає на всі змонтовані маршрути, а коли `ctx` закінчився раніше, помилка називає
+обробники, що ще працюють. Порядок такий (`mono` — результат `laravelmonobank.New`, `events` —
+ваш relay, якщо він є, з окремим контекстом):
+
+```go
+relayErr := events.Shutdown(relayCtx)
+ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+defer cancel()
+err := errors.Join(relayErr, srv.Shutdown(ctx), mono.WaitForHandlers(ctx),
+	app.Close()) // закриває базу, тож останнім
+```
+
+Relay зупиняє застосунок. Якщо ви самі викликаєте `App.Serve`, зупиніть relay після нього і
+перед `app.Close()`:
+
+```go
+err := app.Serve(ctx, ":8080")
+relayCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err = errors.Join(err, events.Shutdown(relayCtx), app.Close())
+```
+
+Ці 10 с додаються до `SERVER_SHUTDOWN_TIMEOUT`: врахуйте їх у часі на зупинку контейнера.
+
+`laravel.Run` закриває застосунок сам, тож під ним викличте `Relay.Shutdown` у власному `Tick`:
+
+```go
+laravel.Options{
+	Ticks: []laravel.Tick{{
+		Name:          "relay:stop",
+		Every:         math.MaxInt64, // лише під час зупинки
+		RunOnShutdown: true,
+		Run: func(ctx context.Context) error {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+
+			return events.Shutdown(ctx)
+		},
+	}},
+}
+```
+
+Власна межа тут потрібна: `ctx` цього `Tick` не має дедлайну, тож із недоступною ціллю
+зупинка тривала б увесь `SERVER_SHUTDOWN_TIMEOUT`. `Tick` виконується в межах цього часу, після
+сервера. Якщо наприкінці його ще працює ваша робота з `laravel.Background`, Laravel не
+запускає `Tick` зовсім, і черга relay губиться без повідомлення. Так само вона губиться, коли
+relay ніхто не зупиняє.
+
+В обох випадках першим зупиняється сервер, а relay до того приймає події й далі. Потім relay
+досилає чергу; що не встиг, відкидає і повідомляє в `OnError` relay. Банк ці події вже не
+повторить, бо отримав 200. Запит `GET /relay/v1/events/next`, що чекає на подію, затримує
+зупинку сервера до 25 с.
+
 ## Версії
 
 Тег `laravelmonobank/v0.Y.Z`, де `Y` — мінорна версія Laravel Go: `v0.7.x` працює з

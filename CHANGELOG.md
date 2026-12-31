@@ -510,6 +510,10 @@
   `BusinessWebhookRoute`) з `business.WebhookHandler`, коли задано
   `Config.BusinessWebhook.OnEvent`. Адресу видачі токенів обслуговує застосунок, приклад у
   README модуля.
+- **`laravelmonobank`: `Monobank.WaitForHandlers(ctx)` (#638)** чекає на події всіх змонтованих
+  вебхуків. Потрібен застосунку за власним `http.Server`, після його `Shutdown`. Під сервером
+  Laravel задайте `SERVER_SHUTDOWN_TIMEOUT=45`: типові 20 с менші за `EventTimeout`.
+- `business.WebhookHandlerOptions` у логах показує, чи задано `DedupToken`.
 - **`installment.CallbackHandler`: дедуплікатор (#198).** Нові поля
   `CallbackHandlerOptions.Dedup`, `DedupContext` і `DedupClaim` з тими самими
   відповідями, що в `acquiring`, і власні типи пакета: `Deduper`, `ContextDeduper`,
