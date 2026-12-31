@@ -148,6 +148,7 @@ func TestLimiter_deadline(t *testing.T) {
 // The rule in full, against a plain model: the calls that stay are served in
 // the order they came, each at the first moment the bucket has a token.
 func TestLimiter_model(t *testing.T) {
+	// No testify in the loop: with -race it took most of the time.
 	const every = 10 * time.Second
 	for seed := range uint64(300) {
 		r := rand.New(rand.NewPCG(seed, 1)) //nolint:gosec // a test
@@ -167,18 +168,20 @@ func TestLimiter_model(t *testing.T) {
 		var waiting []*list.Element
 		for now := time.Duration(0); now < 5*time.Minute; now += time.Second {
 			for len(waiting) > 0 && free(now) {
-				require.True(t, first(waiting[0]))
-				require.Zero(t, l.take(at(now), waiting[0]), "seed %d at %s", seed, now)
+				if !first(waiting[0]) || l.take(at(now), waiting[0]) != 0 {
+					t.Fatalf("seed %d at %s: the first in the queue does not get the token", seed, now)
+				}
 				served, waiting = append(served, now), waiting[1:]
 			}
-			if len(waiting) > 0 {
-				require.NotZero(t, l.take(at(now), waiting[0]), "seed %d at %s", seed, now)
+			if len(waiting) > 0 && l.take(at(now), waiting[0]) == 0 {
+				t.Fatalf("seed %d at %s: a token that is not there yet", seed, now)
 			}
 			switch r.IntN(8) {
 			case 0, 1:
 				turn, err := l.enter(at(now), time.Time{})
-				require.NoError(t, err)
-				require.Equal(t, len(waiting) == 0 && free(now), turn == nil, "seed %d at %s", seed, now)
+				if atOnce := len(waiting) == 0 && free(now); err != nil || atOnce != (turn == nil) {
+					t.Fatalf("seed %d at %s: at once %t, want %t, error %v", seed, now, turn == nil, atOnce, err)
+				}
 				if turn == nil {
 					served = append(served, now)
 				} else {
@@ -192,7 +195,9 @@ func TestLimiter_model(t *testing.T) {
 				}
 			}
 			for i, w := range waiting {
-				require.Equal(t, i == 0, first(w))
+				if first(w) != (i == 0) {
+					t.Fatalf("seed %d at %s: place %d in the queue, first %t", seed, now, i, first(w))
+				}
 			}
 		}
 	}
