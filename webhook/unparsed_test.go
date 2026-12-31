@@ -39,20 +39,20 @@ func TestUnparsedReason(t *testing.T) {
 		`"text"`:                              "body: expected an object, got a string",
 		`{"type":5,"data":{}}`:                "type: expected a string, got a number",
 		`{"type":"StatementItem","data":"x"}`: "data: expected an object, got a string",
-		`{"type":"StatementItem","data":{"account":7}}`:        "data.account: expected a string, got a number",
-		`{"type":"StatementItem","data":{"statementItem":[]}}`: "data.statementItem: expected an object, got an array",
-		item(`"amount":"-100"`):                                "data.statementItem.amount: expected an integer, got a string",
-		item(`"amount":1.5`):                                   fraction,
-		item(`"amount":1e400`):                                 fraction,
-		item(`"mcc":98765432198765`):                           "data.statementItem.mcc: expected an integer, got an integer out of range",
-		item(`"time":"1554466347"`):                            "data.statementItem.time: expected an integer, got a string",
-		item(`"hold":"no"`):                                    "data.statementItem.hold: expected a boolean, got a string",
-		item(`"currencyCode":{}`):                              "data.statementItem.currencyCode: expected an integer, got an object",
-		item(`"id":true`):                                      "data.statementItem.id: expected a string, got a boolean",
-		// The decoder matches keys regardless of case, and the last of
-		// repeated keys wins.
+		`{"type":"StatementItem","data":{"account":7}}`:                 "data.account: expected a string, got a number",
+		`{"type":"StatementItem","data":{"statementItem":[]}}`:          "data.statementItem: expected an object, got an array",
+		item(`"amount":"-100"`):                                         "data.statementItem.amount: expected an integer, got a string",
+		item(`"amount":1.5`):                                            fraction,
+		item(`"amount":1e400`):                                          fraction,
+		item(`"mcc":98765432198765`):                                    "data.statementItem.mcc: expected an integer, got an integer out of range",
+		item(`"time":"1554466347"`):                                     "data.statementItem.time: expected an integer, got a string",
+		item(`"hold":"no"`):                                             "data.statementItem.hold: expected a boolean, got a string",
+		item(`"currencyCode":{}`):                                       "data.statementItem.currencyCode: expected an integer, got an object",
+		`{"type":"StatementItem","data":{"statementItem":{"id":true}}}`: "data.statementItem.id: expected a string, got a boolean",
+		// The decoder matches keys regardless of case, and a repeated key
+		// comes before a value of another type.
 		item(`"Amount":"x"`):            "data.statementItem.amount: expected an integer, got a string",
-		item(`"amount":5,"amount":"x"`): "data.statementItem.amount: expected an integer, got a string",
+		item(`"amount":5,"amount":"x"`): "data.statementItem.amount: repeated",
 		// The first broken field in the order of the SDK's fields.
 		item(`"balance":"x","amount":"y"`): "data.statementItem.amount: expected an integer, got a string",
 		// A null time is read as unset, so it is not the broken field.

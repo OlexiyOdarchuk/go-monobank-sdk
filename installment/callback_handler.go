@@ -257,7 +257,8 @@ type CallbackHandlerOptions struct {
 //   - body over the limit → 413, at once when Content-Length says so;
 //   - body that did not arrive whole within
 //     [CallbackHandlerOptions.BodyTimeout] → 408;
-//   - a signed body that is not a callback (no order_id or state) → 400;
+//   - a signed body that is not a callback (no order_id or state, or a
+//     key repeated in its object at any depth) → 400;
 //   - a callback that still waits for another of its order 3 s after it
 //     arrived, or whose request
 //     ended meanwhile → 503 without OnEvent;

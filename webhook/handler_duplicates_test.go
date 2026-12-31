@@ -10,23 +10,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Of a key that comes twice OnEvent gets the last value alone, so a field of
-// an earlier one does not make the event whole.
-func TestHandler_repeatedItemDoesNotHideWhatIsMissing(t *testing.T) {
-	const missingID = "data.statementItem.id: missing"
+// An object that comes twice is named itself, whatever its copies lack or have.
+func TestHandler_repeatedItemIsUnparsed(t *testing.T) {
+	const item, data = "data.statementItem: repeated", "data: repeated"
 	event := func(rest string) string {
 		return `{"type":"StatementItem","data":{"account":"mine","statementItem":{` + wholeItem + `}` + rest + `}`
 	}
 	for name, tc := range map[string]struct{ body, reason string }{
-		"empty item":              {event(`,"statementItem":{}}`), missingID},
-		"empty item, other case":  {event(`,"StatementItem":{}}`), missingID},
-		"empty item, second data": {event(`},"data":{"statementItem":{}}`), missingID},
-		"second data, other case": {event(`},"DATA":{"STATEMENTITEM":{}}`), missingID},
-		"null item":               {event(`,"statementItem":null}`), "data.statementItem: missing"},
+		"empty item":              {event(`,"statementItem":{}}`), item},
+		"empty item, other case":  {event(`,"StatementItem":{}}`), item},
+		"empty item, second data": {event(`},"data":{"statementItem":{}}`), data},
+		"second data, other case": {event(`},"DATA":{"STATEMENTITEM":{}}`), data},
+		"null item":               {event(`,"statementItem":null}`), item},
 		"split between two": {`{"type":"StatementItem","data":{"account":"mine","statementItem":{"id":"tx","time":1},` +
-			`"statementItem":{"amount":1,"currencyCode":980}}}`, missingID},
-		"the last lacks the amount": {event(`,"statementItem":{"id":"tx","time":1,"currencyCode":980}}`),
-			"data.statementItem.amount: missing"},
+			`"statementItem":{"amount":1,"currencyCode":980}}}`, item},
+		"the last lacks the amount": {event(`,"statementItem":{"id":"tx","time":1,"currencyCode":980}}`), item},
+		"the last is whole": {`{"type":"StatementItem","data":{"account":"mine","statementItem":{},"statementItem":{` +
+			wholeItem + `}}}`, item},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, accounts := range [][]string{nil, {"mine"}} {
@@ -40,14 +40,6 @@ func TestHandler_repeatedItemDoesNotHideWhatIsMissing(t *testing.T) {
 			}
 		})
 	}
-
-	// The last one is whole: that is what OnEvent gets.
-	g := &received{}
-	assert.Equal(t, http.StatusOK, g.overHTTP(t, Options{})(
-		`{"type":"StatementItem","data":{"statementItem":{},"statementItem":{`+wholeItem+`}}}`))
-	require.Len(t, g.events, 1)
-	assert.Equal(t, "tx", g.events[0].Data.Transaction.ID)
-	assert.Equal(t, int64(-95000), g.events[0].Data.Transaction.Amount.Minor)
 }
 
 func TestHandler_blankIDIsMissing(t *testing.T) {
@@ -68,8 +60,8 @@ func TestHandler_incompleteEventIsRelayedAsRead(t *testing.T) {
 	assert.Equal(t, "mine", rl.forwarded()[0].Event.Data.AccountID)
 }
 
-// Repeated keys of a payment, and keys in another letter case, are read as
-// personal.PaymentStatus reads them.
+// Keys of a payment in another letter case are read as personal.PaymentStatus
+// reads them; a repeated one makes it unparsed.
 func TestHandler_paymentWithUnusualKeys(t *testing.T) {
 	g := &received{}
 	post := g.overHTTP(t, Options{OnPayment: g.onPayment, OnUnparsed: g.onUnparsed, OnUnknownEvent: g.onUnknown})

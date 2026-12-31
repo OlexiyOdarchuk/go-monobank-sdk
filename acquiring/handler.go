@@ -94,7 +94,8 @@ type WebhookHandlerOptions struct {
 	OnEvent func(ctx context.Context, inv *InvoiceStatusResponse) error
 
 	// OnUnparsed is optional. It receives a signed event that OnEvent would
-	// get wrong or not at all: one [ParseWebhook] refuses, or one without an
+	// get wrong or not at all: one [ParseWebhook] refuses, such as one with a
+	// key that its object has twice at any depth, or one without an
 	// invoiceId, a status, an amount or a ccy (see [UnparsedWebhook]). A body
 	// of another kind, such as one for a subscription's address, has no
 	// invoiceId either. A nil error → 200: the event does not come again, so

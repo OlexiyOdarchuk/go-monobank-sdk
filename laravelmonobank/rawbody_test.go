@@ -175,6 +175,9 @@ func TestASignedBodyThatIsNotJSONReachesTheReceiver(t *testing.T) {
 	}
 }
 
+// Laravel's parser refuses a repeated key too. The receiver decides on it:
+// OnUnparsed gets the body, and installment, which has none, answers its own
+// 400 and tells OnError.
 func TestASignedBodyWithARepeatedKeyReachesTheReceiver(t *testing.T) {
 	for path, body := range map[string]string{
 		personalPath:    strings.Replace(personalBody, `{`, `{"type":"StatementItem",`, 1),
@@ -183,9 +186,20 @@ func TestASignedBodyWithARepeatedKeyReachesTheReceiver(t *testing.T) {
 	} {
 		t.Run(path, func(t *testing.T) {
 			a := newRawRoutes(t)
-			a.post(t, path, body, body).AssertStatus(http.StatusOK)
-			if a.events != 1 {
-				t.Errorf("OnEvent ran %d times, want 1", a.events)
+			res := a.post(t, path, body, body)
+			if path == installmentPath {
+				res.AssertStatus(http.StatusBadRequest)
+				if a.errors != 1 {
+					t.Errorf("OnError ran %d times, want 1", a.errors)
+				}
+			} else {
+				res.AssertStatus(http.StatusOK)
+				if len(a.unparsed) != 1 || a.unparsed[0] != body {
+					t.Errorf("OnUnparsed got %q, want the signed body once", a.unparsed)
+				}
+			}
+			if a.events != 0 {
+				t.Errorf("OnEvent ran %d times, want 0", a.events)
 			}
 		})
 	}

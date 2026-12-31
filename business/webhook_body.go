@@ -3,6 +3,7 @@ package business
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/vtopc/epoch"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 )
 
 // The body of a payment webhook is read by a table of fields and not by
@@ -76,6 +78,9 @@ var webhookFields = []webhookField{
 // read, and otherwise says why it was not; p is then empty.
 func readWebhookPayment(body []byte) (p WebhookPayment, reason string) {
 	p, reason = readWebhookFields(body)
+	if reason == "" {
+		reason = repeatedKey(body)
+	}
 	switch {
 	case reason == "":
 		return p, ""
@@ -84,6 +89,21 @@ func readWebhookPayment(body []byte) (p WebhookPayment, reason string) {
 		return WebhookPayment{}, "the body holds bytes that are not UTF-8"
 	default:
 		return WebhookPayment{}, reason
+	}
+}
+
+// repeatedKey says which key of a payment event its object has twice, also of
+// the ones that are not read; "" when none does. Names are compared exactly,
+// as readWebhookFields reads them.
+func repeatedKey(body []byte) string {
+	path, isJSON := webhookModels().RepeatedKey(body, reflect.TypeFor[webhookBody](), undoc.ExactKeys)
+	switch {
+	case !isJSON: // eventjson has read it, and has no limit of depth
+		return "the body is nested deeper than the decoder reads"
+	case path != "":
+		return path + ": duplicate field"
+	default:
+		return ""
 	}
 }
 

@@ -55,7 +55,7 @@ error reports sent to a third-party service and in log lines written while a req
 handled: keep all of them as private as `.env`.
 
 The SDK's handler reads the body itself, JSON too, before Laravel would parse it. So a signed
-body that is not valid JSON reaches `OnUnparsed` (installment has none: the bank gets a 400 and
+body that is not valid JSON or has a repeated key reaches `OnUnparsed` (installment has none: the bank gets a 400 and
 `OnError` the reason), and a request with the right address gets the handler's answer.
 `MaxBodyBytes` in the webhook's options limits the size of a body (1 MiB by default), and
 `BodyTimeout` the reading of the whole body: 0 means 10 s, a negative value no limit of the
