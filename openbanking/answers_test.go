@@ -250,7 +250,7 @@ func TestCreates_incompleteAnswer(t *testing.T) {
 				}
 			}
 
-			// The answer is not JSON, or a field beside the id has another type.
+			// The answer is not the JSON of the spec.
 			for _, body := range []string{"", "null", "<html>", "[]", `{"` + tc.required[0].name} {
 				_, got, err := post(body)
 				requireAccepted(t, err, tc.name, body)
@@ -258,7 +258,7 @@ func TestCreates_incompleteAnswer(t *testing.T) {
 			}
 			body := object(append([]field{{"_links", `5`}}, tc.required...), nil)
 			id, _, err := post(body)
-			requireAccepted(t, err, tc.name, body)
+			require.NoError(t, err)
 			assert.Equal(t, "new1", id)
 		})
 	}
@@ -572,18 +572,10 @@ func TestReads_amountOfAnotherType(t *testing.T) {
 		`{"currency":"UAH","amount":1.5}`, `{"currency":980,"amount":"1.5"}`, `{"currency":"UAH","amount":{}}`, `"1.5"`,
 	} {
 		cli, _ := newTestClient(t, jsonHandler(http.StatusOK,
-			`{"account":{},"balances":[{"balanceAmount":`+amount+`,"balanceType":"closingBooked"}]}`))
-		_, err := cli.Balances(t.Context(), "a1", AccountOptions{ConsentID: "c1"})
-		assert.ErrorContains(t, err, "decode response", amount)
-
-		cli, _ = newTestClient(t, jsonHandler(http.StatusOK,
 			`{"transactionStatus":"RCVD","paymentId":"p1","instructedAmount":`+amount+`}`))
-		_, err = cli.Payment(t.Context(), CreditTransfers, "p1")
+		_, err := cli.Payment(t.Context(), CreditTransfers, "p1")
 		assert.ErrorContains(t, err, "decode response", amount)
 	}
-	cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"account":{"currency":980},"balances":[]}`))
-	_, err := cli.Balances(t.Context(), "a1", AccountOptions{ConsentID: "c1"})
-	assert.ErrorContains(t, err, "decode response")
 }
 
 // A struct of a caller that embeds one of these types keeps its own fields.
@@ -623,7 +615,7 @@ func TestReads_decodingErrorHasNoValue(t *testing.T) {
 		{"date with a time", "validTo", `{"validTo":"2024-12-31T` + marker + `"}`, consent},
 		{"number too large", "frequencyPerDay", `{"frequencyPerDay":` + marker + `99999999999999999999}`, consent},
 		{"number with a fraction", "frequencyPerDay", `{"frequencyPerDay":1.` + marker + `}`, consent},
-		{"number for a text", "currency", `{"account":{},"balances":[{"balanceAmount":{"currency":` + marker + `}}]}`,
+		{"number for a list", "balances", `{"account":{},"balances":` + marker + `}`,
 			func(ctx context.Context, c *Client) error {
 				_, err := c.Balances(ctx, "a1", AccountOptions{ConsentID: "c1"})
 

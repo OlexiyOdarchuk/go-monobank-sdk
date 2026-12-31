@@ -38,7 +38,9 @@
 // An answer without a field the spec requires (an id, a status, the list of
 // accounts or balances, the account they belong to) is an error wrapping
 // [monobank.ErrEmptyResponse], not an empty value. Not checked are _links,
-// which the SDK does not need, and the fields of the entries of a list. When
+// which the SDK does not need: a link that cannot be read is left out. An
+// account or a balance of a list that cannot be read is left out too, and the
+// error, which wraps [ErrUnreadableRow], comes beside the other rows. When
 // a call that creates or starts something was accepted with 201 and its
 // answer cannot be used or has an errCode, an errorCode or an errorDescription, the error is an [AcceptedError].
 //
@@ -508,7 +510,8 @@ const DefaultTimeout = transport.Timeout
 // that presents the QWAC client certificate during the TLS
 // handshake. Pass the result to [monobank.WithHTTPClient]. The client
 // does not follow redirects; a 3xx answer comes back as a
-// [monobank.APIError].
+// [monobank.APIError]. The certificate is sent whenever the server asks for
+// one, also when the authorities the server names do not include its issuer.
 //
 // Authentication is the handshake — there is no token and no
 // Authorization header. A missing, expired or revoked certificate is
@@ -527,6 +530,10 @@ func NewMTLSHTTPClient(cfg MTLSConfig) (*http.Client, error) {
 
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
+		// Certificates alone is not sent when the server's list of
+		// authorities does not name the issuer; the call then fails without
+		// a word about the certificate.
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &cert, nil },
 		// The bank negotiates TLS 1.2 or better; pinning the floor
 		// here keeps a caller's older default from weakening it.
 		MinVersion: tls.VersionTLS12,

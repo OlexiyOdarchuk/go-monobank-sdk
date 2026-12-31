@@ -152,7 +152,7 @@ func TestMoney_malformedAmountFailsTheCall(t *testing.T) {
 		{"OrderInfo reverse sum", `{"reverse_list":[{"sum":"1.-5"}]}`, func(c *installment.Client) error {
 			return errOf(c.OrderInfo(ctx, "o"))
 		}},
-		{"DailyReport commission", `{"orders":[{"total_sum":100},{"commission":62.49975}]}`, func(c *installment.Client) error {
+		{"DailyReport commission", `{"orders":[{"order_id":"o","total_sum":100,"transferred_sum":1,"commission":62.49975}]}`, func(c *installment.Client) error {
 			return errOf(c.DailyReport(ctx, "2026-05-13"))
 		}},
 	}

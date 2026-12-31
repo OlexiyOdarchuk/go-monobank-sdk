@@ -144,7 +144,8 @@ type APIOptions struct {
 	// have been given up for it since it began to fail: the third attempt
 	// failed, or the answer was not one to retry. The attempts of one event
 	// count once. The events are counted in memory, so after a restart from
-	// zero; the time is in the state file. 0 means 24 hours. Targets from
+	// zero; the time is in the state file. A paused target is not
+	// removed, and a failure of an attempt that a pause overtook does not count. 0 means 24 hours. Targets from
 	// Options.Targets are never removed.
 	FailureTTL time.Duration
 

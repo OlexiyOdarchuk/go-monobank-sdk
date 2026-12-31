@@ -34,6 +34,8 @@ type QRCartIdentifierResponse struct {
 //     of a new cart (seen on 2026-12-24); the spec names only the 404.
 //   - No [Client.ConfirmOrder] call is needed: the order is confirmed
 //     automatically, and no WAITING_FOR_STORE_CONFIRM callback is sent.
+//     Hand the goods over at SUCCESS/ACTIVE, when [OrderStateInfo.IsPaid]
+//     is true.
 //   - The cart lives 15 minutes. If the code is not scanned, a
 //     FAIL/CONFIRM_TIME_EXPIRED callback ([SubConfirmTimeExpired]) is
 //     sent. If the client scanned it but did not confirm within 15
@@ -59,9 +61,9 @@ type QRCartIdentifierResponse struct {
 // store_order_id. A client who scanned the code before the cancellation can
 // still complete that purchase.
 //
-// The following is refused before sending; the nil UUID and
-// whitespace-only text are the SDK's own rule, the rest is what the
-// spec states. The checks run in this order, the products one by one,
+// The following is refused before sending; the nil UUID,
+// whitespace-only text and the form of ResultCallback are the SDK's own
+// rule, the rest is what the spec states. The checks run in this order, the products one by one,
 // and a request with several faults gets the error of the first:
 //
 //   - a QRID that is empty or only whitespace: [ErrEmptyQRID];
@@ -69,8 +71,9 @@ type QRCartIdentifierResponse struct {
 //     hexadecimal digits with hyphens, in either case, or is the nil
 //     UUID: [ErrInvalidStoreOrderID];
 //   - a ResultCallback that is empty or only whitespace:
-//     [ErrEmptyResultCallback]. The spec gives it no format, so whether
-//     it is a URL is not checked;
+//     [ErrEmptyResultCallback]. One that is not an absolute https URL with a
+//     host and without spaces (http only on localhost or a loopback IP, see
+//     [WithInsecureResultCallback]): [ErrInvalidResultCallback];
 //   - no Products: [ErrEmptyProducts];
 //   - a product whose Name is empty, only whitespace or longer than 500
 //     characters: [ErrInvalidProductName];
@@ -79,20 +82,20 @@ type QRCartIdentifierResponse struct {
 //     UAH ([ErrBelowMinimum]).
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error.
-// If it has the id too, the result comes
-// with the error: something may have been created.
+// When the id could be read, also from an answer that broke off after it, the
+// result comes with the error: the cart may have been created.
 //
 // POST /api/v1/qr/cart  (201 → QRCartIdentifierResponse)
 func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartRequest) (*QRCartIdentifierResponse, error) {
-	if err := checkQRCart(in); err != nil {
+	if err := c.checkQRCart(in); err != nil {
 		return nil, err
 	}
-	var out QRCartIdentifierResponse
+	var out createdCart
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
 	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
-		if hasErrCode(err) && !isBlank(out.ID) {
-			return &out, mayBeDone(err)
+		if !isBlank(out.ID) {
+			return &QRCartIdentifierResponse{ID: out.ID}, mayBeDone(err)
 		}
 
 		return nil, mayBeDone(err)
@@ -101,7 +104,7 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 		return nil, mayBeDone(incomplete(seen, "id", "no id"))
 	}
 
-	return &out, nil
+	return &QRCartIdentifierResponse{ID: out.ID}, nil
 }
 
 // CreateQRCart puts a cart of goods behind one of the store's QR
@@ -112,7 +115,7 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 // callbacks, and this method throws it away. It refuses the same
 // requests before sending.
 func (c *Client) CreateQRCart(ctx context.Context, in *CreateQRCartRequest) error {
-	if err := checkQRCart(in); err != nil {
+	if err := c.checkQRCart(in); err != nil {
 		return err
 	}
 	// The body is not decoded, so a 201 the SDK cannot parse still

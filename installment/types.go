@@ -26,7 +26,9 @@ func (s OrderState) IsTerminal() bool {
 	return s == StateSuccess || s == StateFail
 }
 
-// IsSuccess reports whether the order completed successfully.
+// IsSuccess reports whether the order completed successfully. It is true also
+// for one that was returned: the state is then SUCCESS with [SubReturned]. To
+// decide about goods or money use [OrderStateInfo.IsPaid].
 func (s OrderState) IsSuccess() bool { return s == StateSuccess }
 
 // OrderSubState is the detailed state of an order.
@@ -198,6 +200,19 @@ func (i OrderStateInfo) IsWaitingForStoreConfirm() bool {
 	return i.State == StateInProcess && i.OrderSubState == SubWaitingForStoreConfirm
 }
 
+// IsPaid reports whether the sale went through and was not returned: SUCCESS
+// with ACTIVE (the plan is active) or DONE (the client has paid it off). It is
+// false for a returned order, which is SUCCESS too, and for an order_sub_state
+// that is missing or not known here. Whether the client has paid all the parts
+// is [Client.CheckPaid].
+//
+// It is the moment to hand over the goods of a QR cart. Those of an order made
+// with [Client.CreateOrder] are handed over earlier, see
+// [OrderStateInfo.IsWaitingForStoreConfirm].
+func (i OrderStateInfo) IsPaid() bool {
+	return i.State == StateSuccess && (i.OrderSubState == SubActive || i.OrderSubState == SubDone)
+}
+
 // OrderShortInfo is the response of /api/order/info (deprecated) and
 // /api/order/data.
 type OrderShortInfo struct {
@@ -244,8 +259,8 @@ type ReturnAdditionalParams struct {
 // ReturnResponse is the response of /api/order/return.
 type ReturnResponse struct {
 	// Status is "OK" on success, the only value the spec documents.
-	// [Client.ReturnOrder] refuses only an answer without it; its godoc
-	// says what to do with another value.
+	// [Client.ReturnOrder] returns an answer with another one beside an
+	// error.
 	Status string `json:"status"`
 }
 

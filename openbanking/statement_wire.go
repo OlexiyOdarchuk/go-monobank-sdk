@@ -131,8 +131,12 @@ func (w lenientParty) party() *Party {
 	return &Party{Name: string(w.value.Name)}
 }
 
-// lenientObject is an object of a statement; value is nil when there is none.
-type lenientObject[T any] struct{ value *T }
+// lenientObject is an object of an answer; value is nil when there is none.
+type lenientObject[T any] struct {
+	value *T
+	// odd says that what came is neither null nor a T.
+	odd bool
+}
 
 // UnmarshalJSON never fails: what is not an object leaves no value.
 func (o *lenientObject[T]) UnmarshalJSON(data []byte) error {
@@ -140,9 +144,13 @@ func (o *lenientObject[T]) UnmarshalJSON(data []byte) error {
 	if o.value != nil {
 		v = *o.value
 	}
-	o.value = nil
-	if string(data) != "null" && json.Unmarshal(data, &v) == nil {
+	o.value, o.odd = nil, false
+	switch {
+	case string(data) == "null":
+	case json.Unmarshal(data, &v) == nil:
 		o.value = &v
+	default:
+		o.odd = true
 	}
 
 	return nil

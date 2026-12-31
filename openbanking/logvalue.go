@@ -455,10 +455,11 @@ func (h Href) LogValue() slog.Value {
 func (h Href) Format(f fmt.State, verb rune) { redact.Format(f, verb, h.LogValue()) }
 
 // LogValue implements [slog.LogValuer], keeping the SCA links out of
-// the log for the reason given on [Href.LogValue].
+// the log for the reason given on [Href.LogValue]. Of the authorisation id
+// only its presence is logged.
 func (r StartAuthorisationResponse) LogValue() slog.Value {
 	return slog.GroupValue(
-		slog.String("authorisationId", r.AuthorisationID),
+		slog.Bool("authorisationIdSet", r.AuthorisationID != ""),
 		slog.String("scaStatus", string(r.SCAStatus)),
 		slog.Bool("scaRedirectSet", r.Links.SCARedirect != nil),
 		slog.Bool("scaStatusLinkSet", r.Links.SCAStatus != nil),

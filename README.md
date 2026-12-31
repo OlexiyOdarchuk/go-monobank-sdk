@@ -809,8 +809,9 @@ if err != nil { return err }
 Невалідна довжина підпису → `ErrCallbackBadLength`; невалідний MAC →
 `ErrCallbackSignatureMismatch` — окремі sentinel-и для security-телеметрії.
 Тіло callback розбирається типізовано: `installment.ParseCallback(body)` →
-`*OrderStateInfo`, а `state.IsTerminal()` / `state.IsSuccess()` кажуть, чи
-стан фінальний.
+`*OrderStateInfo`. `info.State.IsTerminal()` каже, чи стан фінальний, а `info.IsPaid()` — чи
+покупка відбулася: `SUCCESS` із `ACTIVE` або `DONE`. Самого `SUCCESS` замало: його має й
+повернуте замовлення (`SUCCESS/RETURNED`).
 
 Готовий `http.Handler` для адреси з `result_callback` —
 `installment.NewCallbackHandler`: він обмежує розмір тіла, перевіряє підпис на
@@ -831,7 +832,8 @@ if err != nil { return err }
 може знову запустити `OnEvent`. Callback —
 лише підказка: прочитайте стан через
 `OrderState`, на `WAITING_FOR_STORE_CONFIRM` видайте товар (один раз на `order_id`) і
-тоді викличте `ConfirmOrder`, як у схемі зі специфікації. Якщо `ConfirmOrder` повернув
+тоді викличте `ConfirmOrder`, як у схемі зі специфікації. Товар із QR-кошика видають на
+`SUCCESS/ACTIVE`, без `ConfirmOrder`. Якщо `ConfirmOrder` повернув
 помилку, перевірте замовлення через `OrderState` ще раз. Замовлення, callback якого не
 прийшов, теж перевіряйте через `OrderState`.
 
@@ -878,7 +880,7 @@ if err != nil { return err }
 суворіші — кешуй `LongJarID` і ходи лише в `ByLongID` для регулярних оновлень.
 
 `ByLongID` повертає помилку, якщо у відповіді немає `jarId`, `amount` чи `currency`.
-`ByShortID` повертає й відповідь без балансу: тоді `HasJarAmount` дорівнює `false`, а
+`ByShortID` повертає помилку, якщо ID у відповіді порожній, і повертає відповідь без балансу: тоді `HasJarAmount` дорівнює `false`, а
 `JarAmount` — 0.
 
 `ByLongID` і `ByShortID` самі повторюють запит після 429, 5xx або мережевої помилки: 3 спроби разом із
@@ -994,8 +996,8 @@ cli := personal.New(token,
 (для `X-Callback URL`; колбек необовʼязковий — без нього підтвердження
 відстежується опитуванням `CheckAuth`, де очікування — це 401
 «X-Request-Id unauthorized», див. `corporate.IsAuthPending` і
-`corporate.AuthReasonOf`). Кожен з пакетів має власну
-`WithInsecureBaseURL` / `AllowInsecureCallback` для opt-out.
+`corporate.AuthReasonOf`) і для `ResultCallback` в `installment`. Кожен з пакетів має власну
+`WithInsecureBaseURL` / `AllowInsecureCallback` / `WithInsecureResultCallback` для opt-out.
 
 ### Маскування токенів і персональних даних
 
@@ -1211,11 +1213,11 @@ sentinels дозволяють security-телеметрії розрізнят�
 - `monobank.{ErrEmptyRequest, ErrInvalidURL, ErrInsecureBaseURL, ErrEmptyResponse, ErrResponseTooLarge, ErrInvalidUserAgent}`
 - `auth.{ErrEmptyToken, ErrInvalidToken}` — порожній X-Token або такий, що починається чи закінчується пробілом або має недозволений у заголовку символ, відхиляється до першого запиту.
 - `business.{ErrIdempotencyKeyRequired, ErrInvalidRequest, ErrInvalidTimeRange, ErrInvalidWebhook, ErrInvalidWebhookHandler, ErrNilRequest, ErrUnknownCurrency, ErrWebhookBadSignature, ErrWebhookHeader, ErrWebhookStale, ErrWebhookToken, ErrWebhookVersion}`
-- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
+- `installment.{ErrBelowMinimum, ErrEmptyOrderID, ErrEmptyStoreReturnID, ErrEmptyDate, ErrInvalidDate, ErrEmptyPhone, ErrInvalidPhone, ErrEmptyQRID, ErrInvalidStoreOrderID, ErrEmptyResultCallback, ErrInvalidResultCallback, ErrInvalidInvoice, ErrInvalidPrograms, ErrEmptyProducts, ErrInvalidProductName, ErrInvalidProductCount, ErrInvalidEDRPOUCode, ErrEmptyStoreID, ErrInvalidStoreID, ErrEmptySecret, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent}`
 - `acquiring.{ErrEmptyID, ErrInvalidPaymentType, ErrSaveCardRequired, ErrEmptyRedirectURL, ErrDestinationTooLong, ErrCommentTooLong, ErrTooManyMetadata, ErrInvalidDiscount, ErrInvalidRequest, ErrInvalidMonoPayKey, ErrInvalidMonoPayPayload, ErrInvalidMonoPayRequestID, ErrBadSignature, ErrWebhookStale, ErrWebhookNoTimestamp}`
 - `personal.{ErrEmptyID, ErrInsecureWebHook, ErrInvalidWebHook}`
 - `corporate.{ErrInsecureCallback, ErrInvalidCallback, ErrInsecureWebHook, ErrInvalidWebHook, ErrInvalidRegistration, ErrInvalidCompanyName, ErrInvalidCompanyUpdate, ErrInvalidPermissions, ErrInvalidSendID, ErrInvalidSignatureRequest, ErrPublicKeyMismatch, ErrNoPublicKey, ErrLogoTooLarge, ErrLogoWrongType, ErrEmptyAuthMaker, ErrEmptyID, ErrNilRequest}`
-- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink}`
+- `openbanking.{ErrEmptyID, ErrInvalidCA, ErrInvalidRequest, ErrMissingBookingStatus, ErrMissingConsentID, ErrMissingPSUIPAddress, ErrNilRequest, ErrNoClientCert, ErrOutcomeUnknown, ErrRepeatedPage, ErrUnreadablePageLink, ErrUnreadableRow}`
 - `jar.{ErrNotFound, ErrRateLimited, ErrEmptyJarID, ErrEmptyClientID, ErrInvalidClientID, ErrInsecureBaseURL, ErrInvalidBaseURL, ErrInvalidUserAgent, ErrInvalidPayLink, ErrInvalidShareLink}`
 - `money.ErrOverflow` — int64 overflow на `Add/Sub/Mul`.
 

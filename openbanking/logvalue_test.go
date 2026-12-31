@@ -103,11 +103,11 @@ func TestDTOs_LogValueRedacts(t *testing.T) {
 			Email: "ivan@example.com", EDRPOU: taxID,
 		}, []string{name, taxID, "+380501234567", "ivan@example.com"}},
 		{"StartAuthorisationResponse", openbanking.StartAuthorisationResponse{
-			AuthorisationID: "auth-1",
+			AuthorisationID: "SECRETauth",
 			Links: openbanking.AuthorisationLinks{
 				SCARedirect: &openbanking.Href{Href: "https://bank.example/sca?token=SECRETSCA"},
 			},
-		}, []string{"SECRETSCA"}},
+		}, []string{"SECRETSCA", "SECRETauth"}},
 		{"Payment", openbanking.Payment{
 			Creditor:        openbanking.Creditor{Name: name, CreditorID: taxID},
 			CreditorAccount: openbanking.PaymentAccountReference{IBAN: iban},
