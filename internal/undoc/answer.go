@@ -58,24 +58,32 @@ func (a Answer) Status(e Endpoint, knownFormat bool) {
 }
 
 func (a Answer) values(p process, v any) {
+	if news, s := a.look(p, v); len(news) > 0 {
+		a.Seen = func() SeenParts { return *s }
+		a.report(p, news)
+	}
+}
+
+// found is an unknown value of an answer. value is "" when nothing may be
+// said about it.
+type found struct {
+	enum  reflect.Type
+	path  Path
+	value string
+	key   answerKey
+}
+
+// look gives the unknown values of v that are not passed over, at most
+// maxValues, and the parts of the answer if there was one to look at.
+func (a Answer) look(p process, v any) (news []found, s *SeenParts) {
 	plan := (*enumPlan)(nil)
 	if t := reflect.TypeOf(v); t != nil {
 		plan = a.Models.plan(t)
 	}
 	if plan == nil {
-		return
+		return nil, nil
 	}
-	type found struct {
-		enum  reflect.Type
-		path  Path
-		value string
-		key   answerKey
-	}
-	var (
-		news []found
-		s    *SeenParts
-		here map[[2]string]struct{}
-	)
+	var here map[[2]string]struct{}
 	plan.walk(reflect.ValueOf(v), make([]string, 0, 16), func(enum reflect.Type, segs []string, value string) bool {
 		path := Path{segs}.String()
 		if a.Models.withheld(enum, path) {
@@ -95,6 +103,13 @@ func (a Answer) values(p process, v any) {
 
 		return len(news) < maxValues
 	})
+
+	return news, s
+}
+
+// report builds and publishes a report for each of news.
+func (a Answer) report(p process, news []found) {
+	s := a.Seen()
 	for _, n := range news {
 		hit := a.Models.EnumHit(n.enum, n.path, n.value, typeAt(s.Body, n.path.segs, n.value))
 		a.publish(p, a.Models.UnknownValue(a.Where, a.Action, s.Seen(), hit), n.key)
@@ -131,7 +146,7 @@ func (a Answer) unparsed(p process, err error) {
 func (a Answer) status(p process, e Endpoint, knownFormat bool) {
 	s := a.Seen()
 	key := a.key(UnexpectedStatus, &s, strconv.Itoa(s.Status), strconv.FormatBool(knownFormat), typeOf(s.Body).String())
-	if passOver(p, key) || !e.Unexpected(s.Status, knownFormat, s.Body) {
+	if !e.Unexpected(s.Status, knownFormat, s.Body) || passOver(p, key) {
 		return
 	}
 	a.publish(p, a.Models.UnexpectedStatus(a.Where, a.Action, s.Seen()), key)
@@ -231,8 +246,7 @@ type behaviour struct {
 	built time.Time
 }
 
-// remember keeps b under key. When the set is full, the reports are built
-// each time.
+// remember keeps b under key, if there is room.
 func remember(key answerKey, b behaviour) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -260,7 +274,7 @@ func recall(key answerKey) (behaviour, bool) {
 func passOver(p process, key answerKey) bool {
 	b, ok := recall(key)
 	if !ok {
-		return false
+		return !room(p.now)
 	}
 	todo := pending(b.sig, b.value, p.now, Current())
 	if todo.warn {
@@ -284,13 +298,35 @@ const unplacedEvery = time.Minute
 // due reports whether a report of key may be built at now, and counts it as
 // built if so.
 func due(key answerKey, now time.Time) bool {
-	if b, ok := recall(key); ok && now.Sub(b.built) < unplacedEvery && !now.Before(b.built) {
+	b, ok := recall(key)
+	if !ok && !room(now) || ok && within(b.built, now) {
 		return false
 	}
 	remember(key, behaviour{built: now})
 
 	return true
 }
+
+// room reports whether a report of a behaviour that is not remembered may be
+// built at now. When no more can be remembered, that is once in
+// [unplacedEvery] for all of them together, and the call counts as that one.
+func room(now time.Time) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	if len(st.behaviours) < maxSeen {
+		return true
+	}
+	if within(st.crowded, now) {
+		return false
+	}
+	st.crowded = now
+
+	return true
+}
+
+// within reports whether now is less than [unplacedEvery] after last. A
+// clock that went back opens the limit again.
+func within(last, now time.Time) bool { return now.Sub(last) < unplacedEvery && !now.Before(last) }
 
 // built counts the reports built here, for the tests.
 var built atomic.Int64

@@ -1242,7 +1242,7 @@ again:
 
 ## Background work
 
-The SDK starts goroutines in four packages, at seven `go` statements.
+The SDK starts goroutines in four packages, at eight `go` statements.
 
 - In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
   It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its
@@ -1276,6 +1276,9 @@ The SDK starts goroutines in four packages, at seven `go` statements.
   hour; a report that finds both places busy is dropped, there is no queue. `OnReport` is the
   application's code, so a callback that never returns keeps its goroutine and place. There is
   nothing to stop: a send in progress at exit is lost.
+- In `internal/undoc`, `Sighting.Answered` starts a goroutine for a verified webhook delivery
+  that shows undocumented behaviour. It builds the report, logs the warn and exits. One runs
+  at a time. A logger that never returns keeps it, and then the receivers report nothing more.
 - Besides the `go` statements, `accountCheck.store` in `webhook/relay` sets a
   `time.AfterFunc` for the client-info it keeps for an account token (only for
   `GET /personal/client-info`). The callback drops it from memory after 60 s.
@@ -1341,7 +1344,11 @@ report an empty string, which is also what an absent field decodes to.
 
 Building a report reads the whole body, so a repeated behaviour is passed over before that. The
 process remembers, under a hash of the endpoint, action, options and field or value, which
-report it built (at most 1024). It builds that report again only if the report could go now:
+report it built, at most 1024 of them. That set can fill before the set of warns, because one
+warn covers several of its entries, such as the same value under two actions. From then on one
+report a minute is built for all new behaviours together. When the set of warns is full,
+detection stops for the process, with one last warn, and nothing is built any more. The process
+builds a report again only if it could go now:
 not while the hour is full or both slots are busy. A decoding error is remembered by the field
 it names, and only if the report was about the same field. Reports for errors that do not
 say where they are, or whose report was about another field, are built at most once a minute.
@@ -1350,6 +1357,17 @@ What an API's package knows of its answers (the registry of its models and how i
 look) is an `undocopt.Package`, for example `undocumented` in `acquiring`. The root client does
 not take it yet: nothing sets `undocopt.Of`. A test in the package checks that every enum and
 decoder its response types reach is described, and that the walk reaches every enum.
+
+A webhook receiver fills an `undoc.Delivery`, only after it has verified the signature (in
+`business` the access token and the signature), so a delivery the bank did not sign leaves
+nothing in the state above. Its `Values`, `UnknownType` and `Unparsed` look at the event
+before the application's function, which may change it, and give an `undoc.Sighting` or nil;
+the headers and the body are copied only when something was seen. The report needs the status of the answer, so `Serve` notes it and `Answered` builds the
+report and logs the warn on a goroutine of its own: neither a large body nor a slow logger holds
+up the answer. What another delivery shows while that goroutine works is dropped, and reported
+when it comes again. There is no report when the application's function panics. Only a body
+that does not decode is `unparsed`; one with a missing or empty field goes to `OnUnparsed` as
+before and is not reported. The unsigned monoKEP callback and `webhook/relay` report nothing.
 
 `held` in `sender.go` has every condition that keeps a report from being sent: a test binary,
 `go run`, a debug build, an SDK version that is not a release, a changed base URL or HTTP
@@ -1372,7 +1390,7 @@ names. The copies are in `testdata/undocumented/shared/`. CI checks offline that
 what these files give and that its specs are the pinned ones, and a test calls every method
 of every client and looks its requests up in the table. A weekly workflow compares the copies
 with monobank-rs. An endpoint outside the shared list (today `GET /bank/jar/{longJarId}`)
-will give the warn and never be sent. No client or handler makes a report yet.
+will give the warn and never be sent. The webhook receivers make reports, the clients do not yet.
 
 ## Staying true to the API
 

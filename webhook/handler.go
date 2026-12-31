@@ -15,6 +15,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/memdedup"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
@@ -847,19 +848,23 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 		// the body, not by what Parse makes of it, so the targets whose
 		// filter does not test the broken key still get it. Its account is
 		// in Accounts, cannot be read, or Accounts is not set.
-		h.process(w, r, unparsedKey(body), "OnUnparsed", func(ctx context.Context) error {
-			if h.opts.OnUnparsed == nil {
-				h.reportError(d.unparsed.err())
+		h.delivered(r, body).Unparsed().Serve(w, func(w http.ResponseWriter) {
+			h.process(w, r, unparsedKey(body), "OnUnparsed", func(ctx context.Context) error {
+				if h.opts.OnUnparsed == nil {
+					h.reportError(d.unparsed.err())
 
-				return nil
-			}
+					return nil
+				}
 
-			return h.opts.OnUnparsed(ctx, d.unparsed)
-		}, d.event, body, arrived)
+				return h.opts.OnUnparsed(ctx, d.unparsed)
+			}, d.event, body, arrived)
+		})
 	case d.payment != nil:
-		h.process(w, r, unparsedKey(body), "OnPayment", func(ctx context.Context) error {
-			return h.opts.OnPayment(ctx, d.payment)
-		}, nil, body, arrived)
+		h.delivered(r, body).Values(*d.payment).Serve(w, func(w http.ResponseWriter) {
+			h.process(w, r, unparsedKey(body), "OnPayment", func(ctx context.Context) error {
+				return h.opts.OnPayment(ctx, d.payment)
+			}, nil, body, arrived)
+		})
 	case d.event == nil:
 		// Without data nothing in the body tells one event from the next,
 		// and a repeat cannot be told from a new one. Without a function
@@ -874,9 +879,11 @@ func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, bod
 		if dedup != nil && h.opts.OnUnknownEvent == nil {
 			dedup = &optionalClaim{TokenDeduper: dedup, report: h.reportError}
 		}
-		h.processWith(dedup, w, r, id, "OnUnknownEvent", func(ctx context.Context) error {
-			return h.unknown(ctx, body)
-		}, nil, body, arrived)
+		h.delivered(r, body).UnknownType(typeOf(body), undoc.Answered200ToOnUnknownType).Serve(w, func(w http.ResponseWriter) {
+			h.processWith(dedup, w, r, id, "OnUnknownEvent", func(ctx context.Context) error {
+				return h.unknown(ctx, body)
+			}, nil, body, arrived)
+		})
 	case h.otherAccount(d.event):
 		// Accounts limits what OnEvent gets, not what the relay passes
 		// on: that has its own rule.

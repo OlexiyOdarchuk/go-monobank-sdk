@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/vtopc/epoch"
 
@@ -198,8 +199,14 @@ var models = sync.OnceValue(func() *undoc.Registry {
 	r.Keys(reflect.TypeFor[bank.Transaction](), reflect.TypeFor[bank.Transaction]())
 	// personal.PaymentStatus reads the keys of its own tags too.
 	r.Keys(reflect.TypeFor[personal.PaymentStatus](), reflect.TypeFor[personal.PaymentStatus]())
+	undoc.Enum(r, personal.PaymentAwaitingConfirmation, personal.PaymentConfirmed, personal.PaymentProcessing,
+		personal.PaymentSuccess, personal.PaymentPartiallyCompleted, personal.PaymentFailed, personal.PaymentDeclined,
+		personal.PaymentExpired, personal.PaymentCancelled)
+	undoc.Enum(r, personal.PaymentLegPlanned, personal.PaymentLegProcessing, personal.PaymentLegSuccess, personal.PaymentLegFailed)
+	undoc.Enum(r, personal.PaymentReceiverIBAN, personal.PaymentReceiverCard, personal.PaymentReceiverPhone)
 	r.Leaf(reflect.TypeFor[money.Money](), undoc.Integer)
 	r.Leaf(reflect.TypeFor[epoch.Seconds](), undoc.Integer)
+	r.Leaf(reflect.TypeFor[time.Time](), undoc.String)
 
 	return r
 })
@@ -234,20 +241,30 @@ func unparsedAccount(body []byte) (account string, ok bool) {
 	return account, ok && account != ""
 }
 
-// otherType reports whether body has a single top-level "type" that is a
-// string other than StatementItem, read as the relay reads it. Parse
-// refuses such a body when its data has another shape than Data, but
-// the event is of a type the SDK does not know, not a broken one.
+// otherType reports whether body is an event of a type the SDK does not know.
+// Parse refuses such a body when its data has another shape than Data, but it
+// is not a broken one.
 func otherType(body []byte) bool {
+	_, ok := unknownType(body)
+
+	return ok
+}
+
+// unknownType gives the single top-level "type" of body when that is a string
+// other than StatementItem, read as the relay reads it.
+func unknownType(body []byte) (name string, ok bool) {
 	root, ok := eventjson.Read(body)
 	if !ok {
-		return false
+		return "", false
 	}
 	o, _ := root.(eventjson.Object)
-	v, found, single := o.Member("type")
-	s, isString := v.(string)
+	v, _, single := o.Member("type")
+	name, isString := v.(string)
+	if !single || !isString || name == TypeStatementItem {
+		return "", false
+	}
 
-	return found && single && isString && s != TypeStatementItem
+	return name, true
 }
 
 // eventShape renders body with every value replaced by its JSON type, at
@@ -332,21 +349,32 @@ func hasKey(body []byte, key string) bool {
 	return slices.ContainsFunc(o, func(m eventjson.Member) bool { return strings.EqualFold(m.Key, key) })
 }
 
+// paymentFields are the fields of a payment's final state, strict for the
+// ones that say what happened to which payment. The rest is there for its
+// names, which a report shows.
+type paymentFields struct {
+	PaymentID *string `json:"paymentId"`
+	Status    *string `json:"status"`
+	Amount    *int64  `json:"amount"`
+	Currency  *int32  `json:"ccy"`
+
+	ExternalID json.RawMessage `json:"externalId"`
+	Purpose    json.RawMessage `json:"purpose"`
+	Receiver   json.RawMessage `json:"receiver"`
+	Legs       json.RawMessage `json:"legs"`
+	ExpiresAt  json.RawMessage `json:"expiresAt"`
+	Modified   json.RawMessage `json:"modified"`
+}
+
 // readPayment reads the final state of a payment. reason is "" when it has
 // the fields that say what happened to which payment; otherwise it says
 // what is wrong, without a value from the body. personal.PaymentStatus
 // leaves an amount or a currency it cannot read at zero, so they are read
 // here strictly.
 func readPayment(body []byte) (payment *personal.PaymentStatus, reason string) {
-	type strict struct {
-		PaymentID *string `json:"paymentId"`
-		Status    *string `json:"status"`
-		Amount    *int64  `json:"amount"`
-		Currency  *int32  `json:"ccy"`
-	}
-	var v strict
+	var v paymentFields
 	if json.Unmarshal(body, &v) != nil {
-		if m, ok := models().Mismatch(body, reflect.TypeFor[strict]()); ok {
+		if m, ok := models().Mismatch(body, reflect.TypeFor[paymentFields]()); ok {
 			return nil, m.Text()
 		}
 
