@@ -353,5 +353,5 @@ func (c *Client) SignatureCancel(ctx context.Context, requestID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.do(req, c.authMaker.New(""), nil, http.StatusOK)
+	return c.do(req, c.authMaker.New(""), nil, http.StatusOK, http.StatusNoContent)
 }

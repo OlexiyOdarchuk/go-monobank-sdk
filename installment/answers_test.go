@@ -150,10 +150,10 @@ func TestCreateOrder_200WithAnIDIsAnOrder(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusCreated} {
 		_, err = clientReturning(t, status, `{"message":"limit\nis used up","phone":"MARK"}`).CreateOrder(t.Context(), minimumsOrder())
 		require.ErrorIs(t, err, installment.ErrIncompleteResponse)
-		require.EqualError(t, err, "installment: incomplete response: no order_id: limit\\nis used up")
+		require.EqualError(t, err, "installment: incomplete response: no order_id: limit\\nis used up; the operation may have been done")
 	}
 	_, err = clientReturning(t, http.StatusOK, `{"message":{"a":"MARK"}}`).CreateOrder(t.Context(), minimumsOrder())
-	require.EqualError(t, err, "installment: incomplete response: no order_id")
+	require.EqualError(t, err, "installment: incomplete response: no order_id; the operation may have been done")
 }
 
 // Only for an order: the spec makes a 201 with an id the proof of a cart.
@@ -431,10 +431,10 @@ func TestDecodeErrorsNameTheField(t *testing.T) {
 		{`{"orders":[{"order_id":"o"},null,{"order_id":4149}]}`, report, pre + `field "orders[2].order_id" is not text`},
 		// The first in the order of the type, whatever encoding/json met first.
 		{`{"orders":[{"commission_percent":true,"pay_parts":"4149"}]}`, report, pre + `field "orders[0].pay_parts" is not a whole number`},
-		{`{"order_id":4149}`, order, pre + `field "order_id" is not text`},
+		{`{"order_id":4149}`, order, pre + `field "order_id" is not text; the operation may have been done`},
 		// Only the last value of a repeated key is looked at.
 		{`{"iban":4149,"iban":"i"}`, data, pre + "a field has a value of another type"},
-		{`["4149"]`, order, pre + "not a JSON object"},
+		{`["4149"]`, order, pre + "not a JSON object; the operation may have been done"},
 		{`["4149"]`, data, pre + "not a JSON object"},
 		{`{"total_sum":4149,Ж`, data, pre + "not JSON (offset "},
 	} {

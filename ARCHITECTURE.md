@@ -37,6 +37,7 @@ internal/keylock       per-key lock that serializes webhook deliveries       -
 internal/lenient       error-body code read as text whatever its JSON type   -
 internal/masktest      checks of a masked view, for this module's tests      -
 internal/notsent       whether a call was sent, and refused each time        -
+internal/repeated      a 4xx on a repeated delete: gone, or unknown         root, internal
 internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
@@ -187,7 +188,9 @@ the numbers, and `WithRetry(1, 0, 0)` turns retries off; there is no separate op
 that. After a failure of the network it is not known whether the server got the request, so
 only reads (`GET`, `HEAD`, `OPTIONS`, a `POST` marked read-only) and requests with an
 `Idempotency-Key` are retried, with the same numbers (decision of 2026-12-30, as in
-monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. An attempt that
+monobank-rs); `PUT`, `DELETE` and a write under `WithUnsafeRetries` are not. The deletes that
+go through `internal/repeated` are, if no answer began (`internal/lostanswer`; decision of
+2026-12-31): the SDK knows what a 404 on their repeat means. An attempt that
 got no connection sent nothing, so it is retried whatever the request, one marked
 `internal/noretry` included: a call sent once is repeated only when no connection was made.
 `NotSent` answers the same question for the caller (decision of 2026-12-30): a mark in the
@@ -201,8 +204,22 @@ standard transport, because another one may not report its connections: an `*htt
 whose `Transport` is nil or an `*http.Transport` itself, without a `TLSNextProto` of the
 caller's (`notsent.Reports`; decision of 2026-12-30). A protocol added with
 `RegisterProtocol` cannot be seen from outside.
-Such an attempt does not count as sent (`notsent.Tracker.Sent`) where `business` and `openbanking` read a 4xx on a
-repeated `DELETE`. An answer that breaks off is an error without a retry. A `Retry-After` within the cap is
+Such an attempt, like one answered with 429 or another refusal, does not count as carried out
+where `business` and `openbanking` read a 4xx on a repeated `DELETE`. `internal/repeated` has
+the rules (decision of 2026-12-30): after an attempt that may have been carried out, which for
+these calls is a lost answer or a 5xx, a 404 with an empty body or a JSON object means "already gone", and any other 4xx leaves the outcome open.
+`DeleteContactsBatch` takes every such 4xx for an unknown outcome, and `openbanking` reads the state.
+
+An answer that breaks off is a failure of the network too, so the same calls are repeated, but
+for the deletes.
+For a call that changes something, an unusable answer with an expected status (broken off, over
+the limit, not the JSON expected) is an error that says that the operation may have been done.
+The root client adds it once, also for a call without a response body; a package that
+words it itself passes an `io.Writer`, and then the client adds nothing. A success status that
+was not expected (202) is no refusal, so its `APIError` says the same; a method that returns only
+an error and expects 200 takes a 204 for done (decision of 2026-12-31). A whole JSON object, list
+or string before the break is enough for such a call (`jsonfield.Whole`). A 4xx after an attempt with an
+`Idempotency-Key` that may have been carried out says so and asks for the same key. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
 (`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
 not begun either. That error, and the one of a context that ends or a rate limiter that
@@ -461,7 +478,8 @@ three times in a row is `monobank.ErrEmptyResponse`.
   and `jar.APIError` do the same with their code and text, and `installment.APIError` with
   its message and trace id, each cut in the text to 512 characters.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
-  have their own `APIError` types. The codes of `acquiring` and `jar` have the same limit of
+  have their own `APIError` types, printed alike by `fmt`, `slog` and `encoding/json` as the
+  root one is. The codes of `acquiring` and `jar` have the same limit of
   512 characters. In both a rate limit (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
   is any 429 or `TMR` at any status: `TMR` is documented only under 429, but the jar endpoints
   send it with a 200 too. `openbanking.Messages` returns the entries of the body's

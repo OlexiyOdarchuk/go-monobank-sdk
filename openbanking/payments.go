@@ -220,16 +220,17 @@ func (c *Client) PaymentStatus(
 // body. The spec states no precondition, so which payments are still
 // cancellable is up to the bank — check the status afterwards.
 //
-// By default a 5xx is retried ([monobank.WithRetry]), so the first
-// attempt may cancel the payment while a gateway answers 502, and the
-// repeated attempt then gets a 4xx for a payment that is no longer
+// By default the request is repeated after a 5xx and after an attempt that
+// got no answer ([monobank.WithRetry]). The first attempt may cancel the payment
+// all the same, and the repeated one then gets a 4xx for a payment that is no longer
 // cancellable. So when a repeated attempt ends in a 4xx,
 // CancelPayment reads [Client.PaymentStatus]: [StatusCancelled] is
 // success, any other status returns the bank's 4xx, and a failed read
 // returns an error wrapping [ErrOutcomeUnknown], the 4xx
 // [monobank.APIError] and the read's error. An id set with
-// [ContextWithRequestID] goes with the DELETE; the read has its own. A 4xx on
-// the first attempt is returned as it is. After any other error, a timeout or a
+// [ContextWithRequestID] goes with the DELETE; the read has its own. A 404 of that
+// read, after a 404 with an empty body or a JSON object too, is success. A 4xx is returned
+// as it is on the first attempt and after attempts refused with 429. After any other error, a timeout or a
 // 5xx included, the payment may or may not have been cancelled: read
 // its status before acting.
 func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paymentID string) error {
@@ -242,19 +243,14 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	repeated, err := c.sendCounted(req, http.StatusNoContent)
-	if !repeated || !isClientError(err) {
-		return err
-	}
-	st, stErr := c.PaymentStatus(ownRequestID(ctx), product, paymentID)
-	if stErr != nil {
-		return fmt.Errorf("%w: %w; status read: %w", ErrOutcomeUnknown, err, stErr)
-	}
-	if st.TransactionStatus == StatusCancelled {
-		return nil
-	}
+	return c.remove(req, func(ctx context.Context) (bool, error) {
+		st, err := c.PaymentStatus(ctx, product, paymentID)
+		if err != nil {
+			return false, err
+		}
 
-	return err
+		return st.TransactionStatus == StatusCancelled, nil
+	})
 }
 
 // StartPaymentAuthorisation opens the SCA process for a payment.

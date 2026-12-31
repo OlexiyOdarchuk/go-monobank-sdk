@@ -361,17 +361,17 @@ func TestRetryShortID_brokenBodyOfTransientStatus(t *testing.T) {
 }
 
 // A 200 whose body breaks off has no jar to return: it is a failed read,
-// and it is not retried.
+// and is repeated as one.
 func TestRetryShortID_brokenBodyOf200IsAFailedRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"extJarId"`, bodyErr: io.ErrUnexpectedEOF}, okShort}}
+		s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"extJarId"`, bodyErr: io.ErrUnexpectedEOF}}}
 
 		info, err := lookUpShort(t.Context(), clientOver(t, s))
 
 		assert.Nil(t, info)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		require.ErrorContains(t, err, "jar: read response body")
-		assert.Equal(t, 1, s.count())
+		assert.Equal(t, 3, s.count())
 	})
 }
 

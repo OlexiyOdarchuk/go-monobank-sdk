@@ -51,6 +51,8 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // returned [PaymentPrepared.ID] is the key for polling the state via
 // [Client.PaymentState]. idempotencyKey is required: use a new
 // UUID v4 per logical attempt — repeating with the same key is safe.
+// An error that says that an earlier attempt may have done the operation, a 4xx
+// after a 502 for example, is to be repeated only with that key.
 // An empty key is [ErrIdempotencyKeyRequired].
 //
 // A 200 without an id, or with one of whitespace only, is an error
@@ -112,7 +114,7 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, noFieldError("id")
+		return nil, errNoIDOfWrite
 	}
 
 	return &out, nil

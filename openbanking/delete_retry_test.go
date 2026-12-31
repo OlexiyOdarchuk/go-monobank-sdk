@@ -294,3 +294,41 @@ func TestDelete_4xxAfterNoConnectionIsError(t *testing.T) {
 		})
 	}
 }
+
+// The rules of 2026-12-30: an attempt refused with 429 changed nothing, so
+// nothing is read back; after one that may have been carried out the status
+// decides, and a 404 of both means that nothing is left.
+func TestDelete_repeatRefused(t *testing.T) {
+	for _, tc := range deleteCases {
+		for _, r := range []struct {
+			name          string
+			deletes       []int
+			statusCode    int
+			statusBody    string
+			reads         int
+			done, unknown bool
+		}{
+			{"429, 404", []int{429, 404}, 200, tc.done, 0, false, false},
+			{"429, 400", []int{429, 400}, 200, tc.done, 0, false, false},
+			{"502, 404, read says done", []int{502, 404}, 200, tc.done, 1, true, false},
+			{"502, 404, read says live", []int{502, 404}, 200, tc.live, 1, false, false},
+			{"502, 404, read 404", []int{502, 404}, 404, `{}`, 1, true, false},
+			{"502, 404, read 403", []int{502, 404}, 403, `{}`, 1, false, true},
+			{"502, 404, read 404 with a page", []int{502, 404}, 404, `<html>`, 1, false, true},
+			{"502, 409, read 404", []int{502, 409}, 404, `{}`, 1, false, true},
+		} {
+			t.Run(tc.name+" "+r.name, func(t *testing.T) {
+				f := &fakeBank{deletes: r.deletes, statusCode: r.statusCode, statusBody: r.statusBody}
+				err := tc.call(t.Context(), f.serve(t, tc.statusPath))
+				assert.Equal(t, r.reads, f.statusCalls)
+				if r.done {
+					require.NoError(t, err)
+
+					return
+				}
+				assertStatusError(t, err, r.deletes[1])
+				assert.Equal(t, r.unknown, errors.Is(err, ErrOutcomeUnknown))
+			})
+		}
+	}
+}

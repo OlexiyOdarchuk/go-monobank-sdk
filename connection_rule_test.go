@@ -164,21 +164,6 @@ func TestCouldNotConnect_transportOfTheCaller(t *testing.T) {
 	}
 }
 
-// An attempt that was answered was sent, whatever was reported of its
-// connection.
-func TestTracker_answeredAttemptIsSent(t *testing.T) {
-	tr := &http.Transport{}
-	tr.RegisterProtocol("http", roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		httptrace.ContextClientTrace(r.Context()).GetConn("127.0.0.1:80")
-
-		return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
-	}))
-	c := New(WithBaseURL("http://127.0.0.1"), WithHTTPClient(&http.Client{Transport: tr}))
-	ctx, call := notsent.Track(t.Context())
-	require.ErrorIs(t, c.Do(callClass{method: http.MethodDelete}.request(t, ctx), nil), ErrNotFound)
-	assert.Equal(t, 1, call.Sent())
-}
-
 // What the SDK keeps in the context of a call does not reach a hook, which
 // may use that context for a call of its own.
 func TestRequestHook_contextHasNoMarksOfTheCall(t *testing.T) {
@@ -196,7 +181,7 @@ func TestRequestHook_contextHasNoMarksOfTheCall(t *testing.T) {
 	require.NoError(t, c.Do(callClass{method: http.MethodPost, body: true, marked: true}.request(t, ctx), nil))
 	assert.False(t, marked)
 	assert.EqualValues(t, 3, d.calls.Load(), "the call of the hook keeps its own retries")
-	assert.Equal(t, 1, call.Sent())
+	assert.False(t, call.EarlierMayBeDone(), "the calls of the hook are not of this one")
 }
 
 // The same for a marked call that nobody tracks.

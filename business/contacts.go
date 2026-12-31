@@ -11,8 +11,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
 )
 
 // ErrNilRequest is returned from endpoints when a nil body
@@ -288,7 +287,7 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.c.Do(req, nil, http.StatusOK)
+	return c.c.Do(req, nil, http.StatusOK, http.StatusNoContent)
 }
 
 // DeleteContact removes a contact by its UUID. For batch removal
@@ -296,11 +295,14 @@ func (c *Client) CreateContact(ctx context.Context, in *CreateContactRequest) er
 // canonical form is refused with [ErrInvalidRequest] before any request
 // is made, as in [Client.ContactByID].
 //
-// By default a 5xx is retried ([monobank.WithRetry]). It can come
-// from a proxy after the bank has deleted the contact; the repeated
-// attempt then gets 404. DeleteContact returns nil for a 404 on a
+// By default the request is repeated after a 5xx and after an attempt that
+// got no answer ([monobank.WithRetry]). The bank may have deleted the contact
+// then; the repeated attempt gets 404. DeleteContact returns nil for a 404 on a
 // repeated attempt, since the contact is gone either way, and the 404
-// error only when the first attempt got it. After any other error the
+// error when the first attempt got it or the earlier ones were refused with
+// 429. The 404 has to have an empty body or a JSON object; one with another
+// body, or another 4xx on a repeated attempt, is returned wrapped in
+// [ErrOutcomeUnknown]. After any other error the
 // contact may or may not have been deleted; deleting it again is
 // safe.
 // https://corp-api.monobank.ua/docs/#operation/delete-salary-contact-by-id
@@ -314,7 +316,7 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 		return fmt.Errorf("create request: %w", err)
 	}
 
-	return c.doDelete(req, http.StatusOK)
+	return c.doDelete(req, http.StatusOK, http.StatusNoContent)
 }
 
 // ErrOutcomeUnknown is wrapped, together with the bank's answer, in
@@ -325,24 +327,21 @@ func (c *Client) DeleteContact(ctx context.Context, id string) error {
 // giving up on it.
 var ErrOutcomeUnknown = errors.New("business: an earlier attempt may have applied the request")
 
-// sendCounted sends req through c.c.Do and reports whether it was sent
-// more than once. An attempt that could not connect was not sent.
-func (c *Client) sendCounted(req *http.Request, expected ...int) (repeated bool, err error) {
-	ctx, call := notsent.Track(req.Context())
-	err = c.c.Do(req.WithContext(ctx), nil, expected...)
-
-	return call.Sent() > 1, err
-}
-
 // doDelete sends a DELETE of a single target, which is gone once any
 // attempt succeeds, so a 404 on a repeated attempt is success.
 func (c *Client) doDelete(req *http.Request, expected ...int) error {
-	repeated, err := c.sendCounted(req, expected...)
-	if repeated && errors.Is(err, monobank.ErrNotFound) {
+	switch outcome, err := c.sendDelete(req, expected...); outcome {
+	case repeated.Gone:
 		return nil
+	case repeated.Unknown:
+		return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
+	default:
+		return err
 	}
+}
 
-	return err
+func (c *Client) sendDelete(req *http.Request, expected ...int) (repeated.Outcome, error) {
+	return repeated.Send(req, func(req *http.Request) error { return c.c.Do(req, nil, expected...) })
 }
 
 // DeleteContactsBatch removes a batch of contacts by their UUIDs.
@@ -355,10 +354,11 @@ func (c *Client) doDelete(req *http.Request, expected ...int) error {
 // is made; the error names the position of the first such id, counting from 1,
 // and does not repeat it.
 //
-// By default a 5xx is retried ([monobank.WithRetry]). A 404 on a
-// repeated attempt does not tell whether the earlier attempt deleted
+// By default the request is repeated after a 5xx and after an attempt that
+// got no answer ([monobank.WithRetry]). A 404 or another 4xx on
+// a repeated attempt does not tell whether the earlier attempt deleted
 // the contacts or one of the ids does not exist, so it is returned
-// wrapped in [ErrOutcomeUnknown] as well as the 404
+// wrapped in [ErrOutcomeUnknown] as well as the
 // [monobank.APIError]: look the contacts up ([Client.ContactByID])
 // before acting on it. After any other error some or all of the
 // contacts may have been deleted.
@@ -381,8 +381,8 @@ func (c *Client) DeleteContactsBatch(ctx context.Context, ids []string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	repeated, err := c.sendCounted(req, http.StatusOK)
-	if repeated && errors.Is(err, monobank.ErrNotFound) {
+	outcome, err := c.sendDelete(req, http.StatusOK, http.StatusNoContent)
+	if outcome != repeated.Plain {
 		return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
 	}
 
