@@ -365,6 +365,31 @@ func TestRecordThatHangsIsAnsweredWith503(t *testing.T) {
 	})
 }
 
+// The bank hanging up while the record's store is asked does not stop the
+// event: it is queued and processed.
+func TestBankHangingUpDuringTheRecordCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &attemptLog{answer: answerWith(ok200)}
+		record := newStuckRecord(true)
+		r := newRelay(t, Options{Record: record}, l)
+		t.Cleanup(func() { shutdownNow(t, r) })
+		var reported errs
+		h := lockWaitHandler(t, r, time.Second, reported.add)
+		ctx, hangUp := context.WithCancel(t.Context())
+		req := fromBank(t, stmt("acc", "tx1", -1)).WithContext(ctx)
+		answered := make(chan int, 1)
+		go func() { answered <- serveBank(h, req) }()
+		<-record.entered
+		hangUp()
+		synctest.Wait()
+		close(record.release)
+		assert.Equal(t, http.StatusOK, <-answered)
+		synctest.Wait()
+		assert.Equal(t, 1, l.count())
+		assert.Empty(t, reported.text())
+	})
+}
+
 // A panic in the handler's OnError, called for the failed wait, does not reach
 // the bank: the answer stays 503.
 func TestWaitForTheSameEventWithAPanickingOnErrorIsStill503(t *testing.T) {
