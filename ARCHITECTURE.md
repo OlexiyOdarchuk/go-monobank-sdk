@@ -1178,12 +1178,21 @@ The account rule (`accounts.go`) keeps the owner's ids from client-info, and the
 ids that a read showed to be someone else's, under a lock of their own (`owner.mu`), held
 for a look or a change only. An account in either set is answered at once, whatever the
 context or the time and also while a read is in progress. For another account the event
-waits for its turn to read (`owner.sem`, one read at a time) until 3 s after it arrived. No
-read starts with less than 500 ms of that left, because it would most likely fail and would
-use up the one read a minute. What a read lists is added to the known ids: an id never
-changes owner, so an answer without it takes nothing away. An event whose account stays unknown (the time ran out, the read failed, or the last
-one was under a minute ago) is not relayed and is one report to `OnError`, without the id;
-one of an account known to be someone else's is silent. While the relay is stopping, the
+starts a read or joins the one in progress (`ownerRead`, one at a time), and waits for it
+until 3 s after the event arrived. An event with less than 100 ms of that left starts none.
+The read has a goroutine and a limit of its own (5 s), because the next one is a minute away:
+an answer that comes after its event has given up updates the ids all the same. With a
+`*personal.Client` it is one request (`internal/noretry`); a reader of the caller's own gets
+the context without that mark, because it may make other calls with it. What a read
+lists is added to the known ids: an id never changes owner, so an answer without it takes
+nothing away. What it does not list is someone else's only for events that arrived before the
+read began; a later one may be of a jar made since. An answer without accounts is a failed
+read that tells nothing about the ids it lacks, but those it names, and its clientId, are
+used. The reason of a failed read is in the reports of the events that waited for it and of
+those that come within the minute; the read itself reports nothing. An event whose account stays unknown (the
+time ran out, the read failed, or the last one was under a minute ago) is not relayed and is
+one report to `OnError`, without the id; one of an account known to be someone else's is
+silent. While the relay is stopping, the
 former is refused with 503 like the event of a known account, and not reported. The account-token check reads the
 owner's clientId from the same place, under the same limit.
 
@@ -1323,7 +1332,9 @@ reachable; those of the account and the admin have their own, which
 (`target.lost`): with the time alone, one lost event, a quiet day and one more were enough.
 The count is in memory only; the state file has the time. An event counts when it is given
 up, not at a failed attempt, so a short outage after a quiet day does not remove a target
-whose retries would succeed. Validation GETs are limited (`checkLimiter`): one in flight
+whose retries would succeed. A paused target is not removed, and an attempt that a pause
+overtook and that fails, during the pause or after it, changes neither the time nor the count
+(`job.closes`). Validation GETs are limited (`checkLimiter`): one in flight
 and 10 a minute per owner, 16 in flight in the relay; past that `429 RATE_LIMITED`, with
 nothing fetched or saved. The relay-wide limit of targets answers `409 TOO_MANY_TARGETS`,
 that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held back
@@ -1432,7 +1443,7 @@ again:
 
 ## Background work
 
-The SDK starts goroutines in four packages, at nine `go` statements.
+The SDK starts goroutines in four packages, at ten `go` statements.
 
 - In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
   It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its
@@ -1461,6 +1472,12 @@ The SDK starts goroutines in four packages, at nine `go` statements.
 - `targetDialer.race`, while a target registered over HTTP or adopted is being connected to,
   starts one goroutine per address tried. It returns only when all have ended: the first
   connection made cancels the others, and one made all the same is closed.
+- `owner.begin` starts `read` for a read of the owner's client-info, at most one at a time
+  and one a minute. It exits when `Options.Owner` returns; its context ends after 5 s, or
+  when `Relay.Shutdown` cancels it. `Shutdown` waits for it last, and not past its own
+  context, so a reader that ignores its context can outlive the relay; its answer then changes
+  memory only. A panic of `Options.Owner` is recovered there and counts as a failed read, and
+  so does `runtime.Goexit`.
 - `Relay.Shutdown` starts a waiter that closes the completion channel and returns
   when all workers and attempts have finished.
 - In `internal/undoc`, `publish` starts `deliver` for a report of undocumented API
@@ -1490,8 +1507,10 @@ released, so `Shutdown` does not wait for the callback. A delivery is either que
 before draining starts or refused with 503. If the shutdown context ends first, the
 relay cancels in-flight attempts and still waits for the workers and attempts to exit.
 It closes idle HTTP connections and counts unsent jobs as dropped. When `Shutdown`
-returns, no goroutine of the relay is left (nor an idle connection of its HTTP client).
-The one exception is a concurrent call: a second `Shutdown` whose own context ends while
+returns, no goroutine of the relay is left (nor an idle connection of its HTTP client),
+except a read of client-info whose reader ignores its context, and then only when the
+shutdown context has ended.
+Another exception is a concurrent call: a second `Shutdown` whose own context ends while
 it waits for the first returns at once with that error.
 
 `OnError` runs on the goroutine that met the problem: the worker of a target (the queues and
