@@ -50,11 +50,10 @@ import (
 //     SetStatus. Its text shows any URL in it as scheme, host and
 //     route template, without the query.
 //
-// The span of an attempt is put in the request's context: the hook
-// replaces the context of the *http.Request passed to [monobank.Client.Do]
-// with one that has the span. After Do returns, req.Context() of the
-// caller holds the span of the last attempt, already ended; a span
-// started from that context is a child of it. Retries are traced per
+// The span of an attempt is put in the context of the request of that
+// attempt, so the spans of a transport are its children. The request passed
+// to [monobank.Client.Do] is not changed (up to v2.3 of the root module its
+// context held the span of the last attempt). Retries are traced per
 // attempt, each as a sibling span.
 //
 // The response hook finds the span through resp.Request, so it also ends
@@ -84,8 +83,8 @@ func WithTracer(tracer trace.Tracer) monobank.Option {
 	requestHook := func(r *http.Request) {
 		parent := r.Context()
 		if prev, ok := parent.Value(key).(*attempt); ok {
-			// A retry of the same request: its span is a sibling of the
-			// previous attempt's, not a child.
+			// A retry on the same request, as root modules up to v2.3 make it:
+			// its span is a sibling of the previous attempt's, not a child.
 			parent = prev.parent
 		}
 		ctx, span := tracer.Start(parent, "monobank HTTP "+r.Method,

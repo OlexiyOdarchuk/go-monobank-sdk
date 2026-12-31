@@ -472,12 +472,10 @@ func WithUserAgentPrefix(app string) Option {
 
 // Client is the installment API client. Build one via [New].
 type Client struct {
-	h *http.Client
-	// connections says whether h reports its connections, see [notsent.Reports].
-	connections func() bool
-	baseURL     string
-	baseURLSet  bool // by the application, for the reports
-	storeID     string
+	h          *http.Client
+	baseURL    string
+	baseURLSet bool // by the application, for the reports
+	storeID    string
 	// secret is behind a pointer to a string because fmt prints such
 	// a pointer as an address for every verb, also where the Client
 	// is printed as a plain value without its methods.
@@ -541,7 +539,6 @@ func New(storeID, secret string, opts ...Option) (*Client, error) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidBaseURL, problem)
 	}
 	c.baseURL = strings.TrimRight(c.baseURL, "/")
-	c.connections = notsent.Reports(c.h)
 	if c.userAgentErr != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUserAgent, c.userAgentErr)
 	}
@@ -783,7 +780,7 @@ func (c *Client) scrubURL(err error, path string) error {
 		pairs = append(pairs, r.from, r.to)
 	}
 
-	return redact.Error(err, strings.NewReplacer(pairs...).Replace)
+	return redact.Cut(redact.Error(err, strings.NewReplacer(pairs...).Replace))
 }
 
 // post sends in as a signed JSON POST and gives an answer whose status is one
@@ -831,7 +828,7 @@ func (c *Client) attempt(
 	// No idempotency key, so the transport must not repeat it. That holds
 	// for a read too: its repeats are counted by the policy.
 	noretry.DisableReplay(req)
-	resp, err := call.Do(c.h.Do, c.connections, req)
+	resp, err := call.Do(c.h, req)
 	if err != nil {
 		err = noAnswer{fmt.Errorf("installment: do request: %w", c.scrubURL(err, path))}
 		if ctx.Err() != nil {

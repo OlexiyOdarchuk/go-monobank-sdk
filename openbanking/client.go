@@ -342,8 +342,8 @@ func requestIDFromContext(ctx context.Context) string {
 // operations and forgetting it turns every call into a 400.
 //
 // The generated id stays stable across the SDK's internal retries:
-// [monobank.Client.Do] calls SetAuth on every attempt, on the same
-// request, and SetAuth keeps an X-Request-ID that is already there. So
+// [monobank.Client.Do] calls SetAuth on every attempt, with the headers
+// it set before, and SetAuth keeps an X-Request-ID that is already there. So
 // the generator runs once per call, and a retried request reaches the
 // bank under the id it was first sent with.
 type RequestIDAuth struct {

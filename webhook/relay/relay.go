@@ -150,7 +150,9 @@ type Options struct {
 	// that a changed filter or key scope no longer lets through (their
 	// number, with the target's id), events dropped before a relay key
 	// pulled them (with the key's id), deliveries lost at Shutdown,
-	// client-info that could not be read, a Record.Add that failed; and
+	// client-info that could not be read, an event not relayed because it
+	// could not be told whose account it is (one report per event, see
+	// "Whose events" in the package documentation), a Record.Add that failed; and
 	// from the HTTP API, a state file that could not be written and a bank
 	// that could not check an account token. The errors name a target by
 	// its host or its id only, and hold no credential, path or client
@@ -458,11 +460,19 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		// The handler verified it, so this does not happen.
 		return nil
 	}
-	if !r.accounts.allow(ctx, &e, d.Arrived, r.reportError) {
+	ok, problem := r.accounts.allow(ctx, &e, d.Arrived)
+	if !ok && problem == nil {
 		return nil
 	}
 	if r.Stopping() {
+		// Also when it is unknown whose account it is: the bank delivers
+		// the event again, and the next instance may tell.
 		return webhook.ErrShuttingDown
+	}
+	if problem != nil {
+		r.reportError(problem)
+
+		return nil
 	}
 	key := recordKey(d)
 	// ctx alone is no limit for this wait: the handler's has no end, and the

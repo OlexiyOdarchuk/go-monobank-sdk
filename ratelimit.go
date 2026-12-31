@@ -291,7 +291,8 @@ func NewKeyedLimiter(every time.Duration, burst int, idleTTL time.Duration) *Key
 	return k
 }
 
-// Stop stops the background sweeper. Safe to call multiple times,
+// Stop stops the background sweeper, for every client that has this limiter;
+// [Client.Close] calls it. Safe to call multiple times,
 // and on a limiter without a sweeper (idleTTL <= 0) — in that case
 // it is a no-op. After Stop the limiter still serves Wait/WaitKey
 // calls correctly; the buckets are simply no longer evicted
