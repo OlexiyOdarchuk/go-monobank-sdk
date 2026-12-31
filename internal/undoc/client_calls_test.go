@@ -1079,6 +1079,14 @@ func TestClientCalls_NoNewFieldsOfARefusedAnswer(t *testing.T) {
 
 			return err
 		}},
+		"Grants": {`{"grants":[],"nextCursor":{},"new":1}`, func(ctx context.Context, o ...monobank.Option) error {
+			c, err := corporate.New(corpAuth{}, o...)
+			require.NoError(t, err)
+			_, err = c.Grants(ctx, 1, "")
+			require.ErrorIs(t, err, corporate.ErrGrantsUnreadable)
+
+			return err
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := capture(t)
