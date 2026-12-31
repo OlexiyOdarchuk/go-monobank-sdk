@@ -146,8 +146,9 @@ jobs:
     # run by chance. Only runs on one Go version. The packages are dealt out
     # to five runners: on one they share its processors, and the slowest
     # came close to the time limit. -short leaves out the tests that would
-    # give the same result ten times: they read the sources or compare a table
-    # one call after another. Both test jobs run them, with -race too.
+    # give the same result ten times: they read the sources, compare a table
+    # one call after another, or have goroutines that only split the work of a
+    # pure function. Both test jobs run them, with -race too.
     strategy:
       fail-fast: false
       matrix:

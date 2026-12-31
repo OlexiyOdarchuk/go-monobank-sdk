@@ -80,7 +80,7 @@ var noRequests = map[string]string{
 // the calls takes: give calls the arguments.
 func TestEveryRequestIsInTheTable(t *testing.T) {
 	if testing.Short() {
-		t.Skip("reads the sources")
+		t.Skip("calls every method once and reads the sources")
 	}
 	csr := certificateRequest(t)
 	var log requestLog
