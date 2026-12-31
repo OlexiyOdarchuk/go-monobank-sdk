@@ -43,3 +43,7 @@ func TestWithTracer_undocumentedAnswer(t *testing.T) {
 	assert.Empty(t, quiet)
 	assert.Contains(t, warned, "undocumented API behaviour")
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
