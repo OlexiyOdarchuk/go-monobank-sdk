@@ -80,7 +80,9 @@ type RelayDelivery struct {
 	// relay keeps its own copy if it needs one after Forward returns.
 	Body []byte
 	// Event is the parsed body, or nil when its type is not one the SDK
-	// knows ([ErrUnknownType]) or [Parse] refused it.
+	// knows ([ErrUnknownType]) or [Parse] refused it. For a body that Parse
+	// refuses only because a key is repeated it is not nil, and has the last
+	// value of that key.
 	Event *Response
 	// Arrived is when the handler took up the request. The bank hangs up
 	// 5 s after it sent the request, so waits inside Forward count from

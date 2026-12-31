@@ -157,8 +157,8 @@ func TestWebhookPayment_Accepted(t *testing.T) {
 		whReplace(t, `"version":1,`, ``),
 		whReplace(t, `"version":1`, `"version":2`),
 		whReplace(t, `"version":1`, `"version":1e400`),
-		whReplace(t, `"version":1`, `"version":1,"version":"x","Payment":7`),
-		whReplace(t, `"new":42`, `"new":[[{"id":1}]],"new":"\ud800","Reverse":"x","ID":1`),
+		whReplace(t, `"version":1`, `"version":1,"Version":"x","Payment":7`),
+		whReplace(t, `"new":42`, `"new":[[{"id":1}]],"New":"\ud800","Reverse":"x","ID":1`),
 		whReplace(t, `"new":42`, "\"new\":\"\xff\""),
 		whReplace(t, `"id":"pay"`, `"\u0069d":"pay"`),
 		" \r\n\t" + whPayment + "\n",
@@ -334,10 +334,11 @@ func TestUnparsedWebhook_MoreReasons(t *testing.T) {
 }
 
 // The payment is never guessed from a deeply nested body, and nothing fails
-// on one.
+// on one. One deeper than encoding/json reads is unparsed.
 func TestUnparsedWebhook_DeepNesting(t *testing.T) {
 	deep := strings.Repeat("[", 100_000) + strings.Repeat("]", 100_000)
-	whRead(t, whReplace(t, `"new":42`, `"new":`+deep))
+	assert.Equal(t, "the body is nested deeper than the decoder reads",
+		whRefused(t, whReplace(t, `"new":42`, `"new":`+deep)).Reason)
 	u := whRefused(t, whReplace(t, `"pay"`, deep))
 	assert.Regexp(t, whReason, u.Reason)
 	assert.True(t, strings.HasPrefix(u.Reason, "payment.id: expected a string, got "), u.Reason)

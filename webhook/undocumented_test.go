@@ -71,10 +71,14 @@ func TestHandler_Undocumented(t *testing.T) {
 		"no id":   undoctest.Signed(noID, 200),
 		"no type": undoctest.Signed(`{}`, 200),
 		"empty":   undoctest.Signed(`{"type":""}`, 200),
-		// Two keys that encoding/json takes for one: the type is the exact one.
-		"type twice":        undoctest.Signed(`{"type":"NewKind","Type":"StatementItem","data":["SECRET"]}`, 200, at+`unknown-value "type" answered-200-to-OnUnknownType 200`),
+		// Two keys that encoding/json takes for one: a repeat is no such
+		// behaviour, and data may have any shape in a type that is not known.
+		"type twice":        undoctest.Signed(`{"type":"NewKind","Type":"StatementItem","data":["SECRET"]}`, 200),
 		"type twice, known": undoctest.Signed(`{"type":"StatementItem","Type":"SECRET","data":{}}`, 200),
-		"type null":         undoctest.Signed(`{"type":null}`, 200),
+		// A field of another type is told all the same.
+		"repeat beside a broken field": undoctest.Signed(`{"type":"StatementItem","data":{"account":7,"x":1,"x":2}}`, 200,
+			at+`unparsed "data.account" answered-200-to-OnUnparsed 200`),
+		"type null": undoctest.Signed(`{"type":null}`, 200),
 	}
 	undoctest.Receiver(t, func() http.Handler { return reporting(t, nil) }, signed, deliveries, forgeries)
 

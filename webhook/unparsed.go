@@ -61,7 +61,8 @@ const shapeNote = "every value replaced by its JSON type; keys the SDK knows, an
 	"is a type the SDK knows, are kept; other keys are shown as \"?\""
 
 // Unparsed is a signed event that [Parse] refuses (a value of another JSON
-// type than the SDK expects, or a body that is not JSON), or one without a
+// type than the SDK expects, a key that its object has twice, or a body that
+// is not JSON), or one without a
 // field the spec shows in every event, which would look like a payment with
 // empty fields. The handler gives it to [Options.OnUnparsed], which lists
 // the fields.
@@ -241,6 +242,54 @@ func unparsedAccount(body []byte) (account string, ok bool) {
 	return account, ok && account != ""
 }
 
+// repeatedTime reports whether the time of a statement event is not known
+// because a key on the way to it is there twice.
+func repeatedTime(body []byte) bool {
+	root, _ := eventjson.Read(body)
+	data, twice := folded(root, "data")
+	if twice {
+		return true
+	}
+	item, twice := folded(data, "statementItem")
+	if twice {
+		return true
+	}
+	_, twice = folded(item, "time")
+
+	return twice
+}
+
+// repeatedAccount is [repeatedTime] for data.account and the type, without
+// which the account says nothing.
+func repeatedAccount(body []byte) bool {
+	root, _ := eventjson.Read(body)
+	if _, twice := folded(root, "type"); twice {
+		return true
+	}
+	data, twice := folded(root, "data")
+	if twice {
+		return true
+	}
+	_, twice = folded(data, "account")
+
+	return twice
+}
+
+// folded is the value of key in v, in any letter case, as encoding/json
+// matches it; twice says that there are several.
+func folded(v any, key string) (value any, twice bool) {
+	o, _ := v.(eventjson.Object)
+	n := 0
+	for _, m := range o {
+		if strings.EqualFold(m.Key, key) {
+			value = m.Value
+			n++
+		}
+	}
+
+	return value, n > 1
+}
+
 // otherType reports whether body is an event of a type the SDK does not know.
 // Parse refuses such a body when its data has another shape than Data, but it
 // is not a broken one.
@@ -289,8 +338,7 @@ func unparsedKey(body []byte) string {
 // selects by it. Parse leaves an absent or null field at its zero value, so
 // the same decoder is asked again, and both agree on what a key is.
 //
-// The item is read on its own: of a "statementItem" that comes twice Parse
-// keeps the last one alone, while encoding/json would merge the two here.
+// A body with a repeated key does not come here: [Parse] refuses it.
 func missingField(body []byte, account bool) string {
 	var v struct {
 		Data struct {
@@ -366,6 +414,21 @@ type paymentFields struct {
 	Modified   json.RawMessage `json:"modified"`
 }
 
+// repeatedKey says which key of body its object has twice, or "" when none
+// does and for a body that is not JSON.
+func repeatedKey(body []byte) string {
+	model := reflect.TypeFor[Response]()
+	if isPayment(body) {
+		model = reflect.TypeFor[personal.PaymentStatus]()
+	}
+	path, _ := models().RepeatedKey(body, model, undoc.FoldedKeys)
+	if path == "" {
+		return ""
+	}
+
+	return path + ": repeated"
+}
+
 // readPayment reads the final state of a payment. reason is "" when it has
 // the fields that say what happened to which payment; otherwise it says
 // what is wrong, without a value from the body. personal.PaymentStatus
@@ -409,6 +472,9 @@ func unparsedReason(body []byte) string {
 		}
 
 		return "the body is not JSON"
+	}
+	if reason := repeatedKey(body); reason != "" {
+		return reason
 	}
 	if isPayment(body) {
 		if _, reason := readPayment(body); reason != "" {

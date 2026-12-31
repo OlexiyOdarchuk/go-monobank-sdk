@@ -142,6 +142,17 @@ func isWebhookPath(path string) bool {
 	return true
 }
 
+// repeatedKey says which key of body its object has twice, or "" when none
+// does and for a body that is not JSON.
+func repeatedKey(body []byte) string {
+	path, _ := undocumented().Models.RepeatedKey(body, reflect.TypeFor[InvoiceStatusResponse](), undoc.FoldedKeys)
+	if path == "" {
+		return ""
+	}
+
+	return path + ": repeated"
+}
+
 // readWebhookEvent reads a verified body for OnEvent. reason is "" when it
 // can be given to OnEvent; otherwise it says what is wrong, without a value
 // from the body, and inv is nil.
@@ -150,6 +161,9 @@ func readWebhookEvent(body []byte) (inv *InvoiceStatusResponse, reason string) {
 	if err != nil {
 		if !json.Valid(body) {
 			return nil, "the body is not JSON"
+		}
+		if reason := repeatedKey(body); reason != "" {
+			return nil, reason
 		}
 		if m, ok := undocumented().Models.Mismatch(body, reflect.TypeFor[InvoiceStatusResponse]()); ok {
 			return nil, m.Text()
