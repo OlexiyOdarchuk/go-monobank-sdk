@@ -1398,23 +1398,25 @@ at start: paused for everybody, reported by id and owner, while the file keeps t
 its owner set, so options that allow it again bring it back; so does registering its URL
 again once it is allowed, and until then that is refused like a new registration.
 `AdoptExisting` runs one at a time. It undoes the target it added only when the bank
-definitely refused the new webhook (every attempt got a 4xx but 408 and 429) or the client
-did not send the call, and nobody edited the target meanwhile; after anything else the bank
+definitely refused the new webhook (no attempt ended in anything but a 4xx other than 408) or got
+nothing of the call, and nobody edited the target meanwhile; after anything else the bank
 may have switched, so the target stays and the call can be repeated. "Not sent" is reported
 to a tracker in the call's context (`internal/notsent`) together with the error, so the
 errors stay as they are; it counts only for a returned error that is the reported one,
 compared with `==`, or wraps it alone: a join, or an `Is` method that says "same", does not
-count. Without such a report the result is unknown. Those who report: `Client.Do` when no
+count. Those who report: `Client.Do` when no
 attempt got as far as the transport (an option error, an invalid request, the authorizer,
 the rate limiter, also when the context ends in it), and the address and filter checks of
-`personal.SetWebHook` and `SetWebHookWithFilter`. The line is the call of the transport:
-every error after it stays unknown, a failed DNS lookup or a refused connection included, as
-in monobank-rs. An attempt that got no connection leaves nothing to undo, though, so it does
-not make a later refusal uncertain. The same tracker holds whether an attempt that asks for a change (not a
-`GET`, `HEAD` or `OPTIONS`) ended without such a refusal: `Client.Do` marks it right after
-the transport returns, for each attempt, because the retry loop returns only the last
-outcome. With `WithUnsafeRetries` a 4xx on a retry after a 5xx or a 429 is then an unknown
-result. The tracker does not see what a caller's own `WebhookClient` sends by another path
+`personal.SetWebHook` and `SetWebHookWithFilter`. That line is the call of the transport.
+Past it, the target stays exactly when the text says that the result is unknown and
+`MayHaveBeenDone` is true, a mark that `notsent.Openf` adds with the text (#702, decision of
+2026-12-31, as in monobank-rs): when the client says so of the error, when an attempt that it told the
+tracker of may have been carried out, which `Client.Do` marks for each one, because the retry loop
+returns only the last outcome, and when nothing rules it out. Ruled out it is by a 4xx but 408, and by a
+call that got no connection (`IsNotSent`), which only the transport of net/http can show. A 429 counts
+only if the client told the tracker of one: another is of a request that the relay knows nothing of. So
+with `WithUnsafeRetries` a 4xx after a 5xx is an unknown result, and one after a 429 a refusal.
+The tracker does not see what a caller's own `WebhookClient` sends by another path
 or without the ctx, so such a client returns a 4xx `APIError` only when all its attempts
 were refused, and otherwise an error of its own without one. An adoption that is given up
 leaves a target to delete by id, or it gets events once the bank sends them to the relay.
