@@ -2,6 +2,7 @@ package bodyread_test
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -138,24 +139,125 @@ func TestEveryReceiverAnswersBeforeAnUnreadBody(t *testing.T) {
 	}
 }
 
-// The checks of a payment's headers come before its body is read.
-func TestBusinessAnswersBeforeAnUnreadBodyOfAPost(t *testing.T) {
-	const limit = 1500 * time.Millisecond
+// signatureHeaders are the headers with the signature of the receivers that
+// check them before the body.
+var signatureHeaders = map[string]string{
+	"webhook": "X-Sign", "acquiring": "X-Sign", "installment": "Signature", "business payment": "X-Bank-Signature",
+}
+
+// headersBeforeBody calls test with every receiver of signatureHeaders and
+// its headers without a signature, and with ones that no key could verify.
+func headersBeforeBody(t *testing.T, limit time.Duration, test func(t *testing.T, e *endpoint, header http.Header)) {
+	t.Helper()
+	found := 0
 	for _, e := range receivers(t, limit) {
-		if e.name != "business payment" {
+		name, ok := signatureHeaders[e.name]
+		if !ok {
 			continue
 		}
-		c := dial(t, e.handler)
-		start := time.Now()
-		c.ask("POST", &e, nil, "Content-Length: 100\r\n", "1")
-		resp := c.answer("POST")
-		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-		assert.True(t, resp.Close, "Connection: close")
-		assert.Less(t, time.Since(start), limit)
-		_, err := c.r.ReadByte()
-		require.ErrorIs(t, err, io.EOF)
-		assert.Less(t, time.Since(start), 3*limit)
+		found++
+		require.NotEmpty(t, e.header.Get(name), e.name)
+		for what, value := range map[string]string{"missing": "", "not base64": "not base64!", "short": "AAAA", "44 characters": strings.Repeat("!", 44)} {
+			t.Run(e.name+" "+what, func(t *testing.T) {
+				t.Parallel()
+				e := e
+				for _, own := range receivers(t, limit) {
+					if own.name == e.name {
+						e = own // with a count of reports of its own
+					}
+				}
+				header := e.header.Clone()
+				if header.Del(name); value != "" {
+					header.Set(name, value)
+				}
+				test(t, &e, header)
+			})
+		}
 	}
+	require.Equal(t, len(signatureHeaders), found)
+}
+
+// The signature header is checked before the body: the answer does not wait
+// for a body that does not come, nor for the end of one that began.
+func TestSignatureHeaderIsCheckedBeforeTheBody(t *testing.T) {
+	const limit = time.Hour // no answer here may be the end of it
+	headersBeforeBody(t, limit, func(t *testing.T, e *endpoint, header http.Header) {
+		for _, body := range []struct{ framing, part string }{
+			{"Content-Length: 100\r\n", ""},
+			{"Content-Length: 100\r\n", "1"},
+			{"Content-Length: 2097152\r\n", ""}, // over the limit too
+			{"Transfer-Encoding: chunked\r\n", "1\r\n{\r\n"},
+			{"Transfer-Encoding: chunked\r\n", "zz\r\n"},
+			{"Transfer-Encoding: chunked\r\n", ""},
+		} {
+			before := e.reports.Load()
+			c := dial(t, e.handler)
+			c.ask("POST", e, header, body.framing, body.part)
+			resp := c.answer("POST")
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%q", body)
+			assert.True(t, resp.Close, "Connection: close, %q", body)
+			assert.EqualValues(t, 1, e.reports.Load()-before, "OnError")
+			_, ok := errors.AsType[*http.MaxBytesError](*e.last.Load())
+			assert.False(t, ok, "the header comes before the size")
+		}
+	})
+}
+
+// The bank's check of a personal address is a POST without a body, however
+// it says so: 200 whatever its headers are, and the connection stays open.
+func TestEmptyPostIsAnsweredWhateverItsSignatureHeader(t *testing.T) {
+	headersBeforeBody(t, time.Hour, func(t *testing.T, e *endpoint, header http.Header) {
+		if e.name != "webhook" {
+			return
+		}
+		c := dial(t, e.handler)
+		for _, body := range []struct{ framing, part string }{
+			{"Content-Length: 0\r\n", ""},
+			{"", ""},
+			{"Transfer-Encoding: chunked\r\n", "0\r\n\r\n"},
+			{"", ""},
+		} {
+			c.ask("POST", e, header, body.framing, body.part)
+			resp := c.answer("POST")
+			assert.Equal(t, http.StatusOK, resp.StatusCode, "%q", body)
+			assert.False(t, resp.Close, "%q", body)
+		}
+		assert.Zero(t, e.reports.Load(), "OnError")
+
+		// The end of a chunked body may come a little later.
+		c.ask("POST", e, header, "Transfer-Encoding: chunked\r\n", "")
+		time.Sleep(100 * time.Millisecond)
+		_, err := io.WriteString(c, "0\r\n\r\n")
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, c.answer("POST").StatusCode)
+		assert.Zero(t, e.reports.Load(), "OnError")
+	})
+}
+
+// The same over HTTP/2, where only the stream ends.
+func TestSignatureHeaderIsCheckedBeforeTheBodyOverHTTP2(t *testing.T) {
+	headersBeforeBody(t, time.Hour, func(t *testing.T, e *endpoint, header http.Header) {
+		srv := serve(t, e.handler, true)
+		post := func(body io.Reader) int {
+			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+e.path, body)
+			require.NoError(t, err)
+			req.Header = header
+			resp, err := srv.Client().Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			return resp.StatusCode
+		}
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		assert.Equal(t, http.StatusUnauthorized, post(reader))
+		if e.name == "webhook" {
+			assert.Equal(t, http.StatusOK, post(http.NoBody))
+			assert.Equal(t, http.StatusOK, post(io.NopCloser(strings.NewReader(""))))
+		}
+	})
 }
 
 // Over HTTP/2 only the stream ends: the next request uses the connection.

@@ -229,3 +229,41 @@ func TestServerReadTimeout(t *testing.T) {
 		require.Equal(t, tc.override, len(w.deadlines) > 0, "server timeout %v", tc.server)
 	}
 }
+
+// Empty reads nothing of a body with a Content-Length, at most a byte of
+// another one, and waits a second for it.
+func TestEmpty(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			body   string
+			length int64
+			empty  bool
+			left   string
+		}{
+			{"", 0, true, ""}, {"", -1, true, ""}, {"", 2, false, ""}, {"ok", 2, false, "ok"}, {"ok", -1, false, "k"},
+		} {
+			w := &writer{ResponseRecorder: httptest.NewRecorder()}
+			body := strings.NewReader(tc.body)
+			r := httptest.NewRequest("POST", "/", io.NopCloser(body))
+			r.ContentLength = tc.length
+			now := time.Now()
+			require.Equal(t, tc.empty, Begin(w, r, -1).Empty(), "%+v", tc)
+			left, err := io.ReadAll(body)
+			require.NoError(t, err)
+			require.Equal(t, tc.left, string(left))
+			require.Equal(t, !tc.empty, w.Header().Get("Connection") == "close", "%+v", tc)
+			switch {
+			case tc.length >= 0:
+				require.Empty(t, w.deadlines)
+			case tc.empty:
+				require.Equal(t, []time.Time{now.Add(time.Second), {}}, w.deadlines)
+			default:
+				require.Equal(t, []time.Time{now.Add(time.Second)}, w.deadlines)
+			}
+		}
+		// A body that broke off is not an empty one.
+		r := httptest.NewRequest("POST", "/", iotest.ErrReader(io.ErrUnexpectedEOF))
+		r.ContentLength = -1
+		require.False(t, Begin(httptest.NewRecorder(), r, 0).Empty())
+	})
+}

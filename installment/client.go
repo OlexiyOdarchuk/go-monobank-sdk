@@ -715,14 +715,26 @@ func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 	if !c.hasSecret() {
 		return fmt.Errorf("%w: %w", ErrCallbackSignatureMismatch, ErrEmptySecret)
 	}
-	const wantLen = 44 // base64.StdEncoding.EncodedLen(sha256.Size)
-	if len(signatureHeader) != wantLen {
-		return ErrCallbackBadLength
+	if err := checkSignatureForm(signatureHeader); err != nil {
+		return err
 	}
 	want := c.Sign(body)
 	if !hmac.Equal([]byte(want), []byte(signatureHeader)) {
 		return ErrCallbackSignatureMismatch
 	}
+	return nil
+}
+
+// checkSignatureForm refuses, with the error of [Client.VerifyCallback], a
+// signature header that is not the base64 of an HMAC-SHA256.
+func checkSignatureForm(signatureHeader string) error {
+	if len(signatureHeader) != base64.StdEncoding.EncodedLen(sha256.Size) {
+		return ErrCallbackBadLength
+	}
+	if mac, err := base64.StdEncoding.DecodeString(signatureHeader); err != nil || len(mac) != sha256.Size {
+		return ErrCallbackSignatureMismatch
+	}
+
 	return nil
 }
 

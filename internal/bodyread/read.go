@@ -13,6 +13,10 @@ import (
 // defaultTimeout is the limit when the application sets none.
 const defaultTimeout = 10 * time.Second
 
+// emptyWait is how long [Body.Empty] waits for a chunked body to end or to
+// begin. An empty one ends in the packet of the headers or right after it.
+const emptyWait = time.Second
+
 // Body is the body of one request, with its limits already in force.
 type Body struct {
 	w          http.ResponseWriter
@@ -29,7 +33,7 @@ type Body struct {
 // as behind a ResponseWriter without Unwrap, only the server's own timeouts
 // apply.
 //
-// Until [Body.Read] has read the body to its end, an answer closes an
+// Until [Body.Read] or [Body.Empty] has met the end of the body, an answer closes an
 // HTTP/1 connection. Over HTTP/2 only the stream ends, and a Connection
 // header would close the connection the other requests use.
 func Begin(w http.ResponseWriter, r *http.Request, timeout time.Duration) *Body {
@@ -72,6 +76,36 @@ func (b *Body) Read(maxBytes int64) ([]byte, error) {
 
 		return data, &readError{err}
 	}
+	b.finish()
+
+	return data, nil
+}
+
+// Empty reports whether the request has no body, for a handler that refuses it
+// for its headers unless it has none. A body with a Content-Length is not
+// touched. Of another one at most a byte is read, within a second: a body that
+// neither ends nor begins by then, or breaks off, is not empty. After false
+// the body is not to be read, and an answer closes an HTTP/1 connection.
+func (b *Body) Empty() bool {
+	switch {
+	case b.r.ContentLength == 0 || b.r.Body == nil || b.r.Body == http.NoBody:
+		return true
+	case b.r.ContentLength > 0:
+		return false
+	}
+	if b.ctl.SetReadDeadline(time.Now().Add(emptyWait)) == nil {
+		b.limited = true
+	}
+	if _, err := io.ReadFull(b.r.Body, make([]byte, 1)); !errors.Is(err, io.EOF) {
+		return false
+	}
+	b.finish()
+
+	return true
+}
+
+// finish undoes what Begin set, once the body was read to its end.
+func (b *Body) finish() {
 	if b.limited {
 		// The server may already be waiting for another request. Leaving
 		// this deadline in place could cancel the current handler's
@@ -84,8 +118,6 @@ func (b *Body) Read(maxBytes int64) ([]byte, error) {
 			b.w.Header()["Connection"] = b.connection
 		}
 	}
-
-	return data, nil
 }
 
 // Read is [Begin] and [Body.Read] for a handler that reads the body first.
