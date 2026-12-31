@@ -701,6 +701,10 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // final, follow the InvoiceID with [Client.PollInvoice], which stops at
 // [InvoiceHold] only with [PollOptions].TreatHoldAsTerminal.
 //
+// An entry of CancelList that cannot be used gives an error next to the result,
+// as in [Client.InvoiceStatus]. The payment may have been made then: read the
+// InvoiceID and the Status before you pay or refund again.
+//
 // The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response do not charge again; see "Unknown outcomes" in the
 // package documentation.

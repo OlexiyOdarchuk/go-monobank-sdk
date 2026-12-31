@@ -756,9 +756,15 @@
   - помилка виклику: `business.Client.Account`, `jar.Client.ByLongID`, а також декодування `bank.Account`, `bank.Jar`, `bank.Transaction` і
     `bank.Rate` із JSON, який ви зберегли;
   - `acquiring`: рядок списку пропущено й названо в помилці; у стані інвойсу чи підписки — помилка;
-  - код 0 без помилки: рахунки й банки в `ClientInfo`, `personal.PaymentStatus`,
-    `jar.Client.ByShortID`, `Amount` рядка виписки `business`, `T2PPaymentStatus` і відповіді
-    `acquiring` на оплату;
+  - код 0 без помилки, як без валюти: рахунки й банки в `ClientInfo`, `personal.PaymentStatus`,
+    `jar.Client.ByShortID`, `Amount` рядка виписки `business`, `T2PPaymentStatus`, відповіді
+    `acquiring` на оплату, `QRDetails` і повернення в `CancelList` стану інвойсу. Поле (назва й тип,
+    без значення) потрапляє у звіт про недокументовану поведінку, крім виписки `business` (#707);
+  - **увага:** запис `CancelList` у відповіді `acquiring.SyncPayment`, який не вдалося прочитати (наприклад,
+    `"amount":"x"` або `ccy` текстом поза 1–999), тепер дає помилку поруч із результатом, як в `InvoiceStatus`:
+    вона називає номер запису й поле, а решта повернень на місці. Раніше весь `CancelList` зникав без помилки.
+    `monobank.MayHaveBeenDone` для неї `true`: перш ніж платити чи повертати кошти ще раз, прочитайте
+    `InvoiceID`, `Status` і `CancelList` результату (#707);
   - вебхуки (`webhook`, `acquiring`, `business`): подія йде в `OnUnparsed`, а не в `OnEvent` чи
     `OnPayment`; `webhook.Parse` і `acquiring.ParseWebhook` повертають помилку. Подія `webhook` з кодом 0 —
     теж `OnUnparsed`, як і без коду.
@@ -1023,7 +1029,7 @@
 - `acquiring`: порожній `ccy` (`""` або самі пробіли) чи `0` там, де специфікація його не вимагає
   (`cancelList` інвойсу, також у вебхуку, і `QRDetails`), означає, що валюти немає: `Currency`
   дорівнює 0. Раніше це була помилка (0 — лише в `cancelList` з `InvoiceStatus` і `PollInvoice`).
-  Відʼємний або завеликий `ccy` у `QRDetails` тепер помилка. `SyncPayment` лишає в `CancelList`
+  `SyncPayment` лишає в `CancelList`
   повернення з порожнім `ccy`: раніше воно зникало зі списку без помилки (#660).
 - **Увага: подію `acquiring.WebhookHandler`, де `ccy` самого інвойсу дорівнює 0 або де число в `ccy`
   інвойсу чи `cancelList` не є кодом валюти (відʼємне або завелике), отримує `OnUnparsed`, а не

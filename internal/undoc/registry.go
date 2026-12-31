@@ -279,6 +279,35 @@ var (
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
 
+// Has reports whether the type t has the field at path, in which "[]" is an
+// element of a list.
+func (r *Registry) Has(t reflect.Type, path []string) bool {
+	if t == nil {
+		return false
+	}
+	n := r.schema(t)
+	for _, seg := range path {
+		if n == nil {
+			return false
+		}
+		if seg == elemSeg {
+			if n.kind != listNode {
+				return false
+			}
+			n = n.elem
+
+			continue
+		}
+		i, ok := n.lookup(seg)
+		if !ok {
+			return false
+		}
+		n = n.fields[i].node
+	}
+
+	return true
+}
+
 // schema is the schema of t, built once and cached.
 func (r *Registry) schema(t reflect.Type) *node {
 	r.mu.Lock()

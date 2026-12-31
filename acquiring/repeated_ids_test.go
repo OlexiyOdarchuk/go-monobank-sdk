@@ -114,17 +114,17 @@ func TestLists_repeatedIDInARow(t *testing.T) {
 	}
 }
 
-// SyncPayment reads its answer as a whole, the refunds with it, and InvoiceStatus
-// the refunds one by one.
+// SyncPayment and InvoiceStatus read the refunds one by one.
 func TestInvoice_repeatedFieldOfARefund(t *testing.T) {
 	const body = `{"invoiceId":"a1","status":"success","amount":100,"ccy":980,"cancelList":[{"status":"success","amount":100,"amount":1,"ccy":980}]}`
 	cli, _ := countedPages(t, body, body)
-	_, err := cli.SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
+	out, err := cli.SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
 		Amount: 100, Currency: 980, ApplePay: &acquiring.ApplePayPayload{Token: "a", Exp: "0130"},
 	})
-	require.ErrorContains(t, err, `field "cancelList[].amount" is repeated`)
+	require.ErrorContains(t, err, `cancelList[0]: field "amount" is repeated`)
+	assert.Equal(t, "a1", out.InvoiceID)
 	assert.True(t, monobank.MayHaveBeenDone(err))
-	out, err := cli.InvoiceStatus(t.Context(), "a1")
+	out, err = cli.InvoiceStatus(t.Context(), "a1")
 	require.ErrorContains(t, err, `cancelList[0]: field "amount" is repeated`)
 	assert.Equal(t, "a1", out.InvoiceID)
 }

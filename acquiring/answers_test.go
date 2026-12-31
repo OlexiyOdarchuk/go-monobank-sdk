@@ -401,7 +401,7 @@ func TestWriteAnswers_errorEscapesTheID(t *testing.T) {
 func TestWriteAnswers_otherFieldsMayBeUnreadable(t *testing.T) {
 	for _, extra := range []string{
 		`"createdDate":""`, `"createdDate":17`, `"modifiedDate":null`, `"modifiedDate":{}`,
-		`"amount":"x"`, `"ccy":"x"`, `"failureReason":7`, `"tdsUrl":[]`, `"cancelList":7`, `"paymentInfo":[]`,
+		`"amount":"x"`, `"ccy":"x"`, `"failureReason":7`, `"tdsUrl":[]`, `"cancelList":null`, `"paymentInfo":[]`,
 	} {
 		c := answering(`{"invoiceId":"p2_x","status":"success",` + extra + `}`)
 		pay, err := c.WalletPayment(t.Context(), &acquiring.WalletPaymentRequest{
@@ -531,7 +531,7 @@ func TestInvoiceStatus_badRefundEntry(t *testing.T) {
 	const good = `{"status":"success","amount":100,"ccy":980,"extRef":"r1"}`
 	for name, entry := range map[string]string{
 		"null": `null`, "empty": `{}`, "no status": `{"amount":1,"ccy":980}`, "unreadable amount": `{"status":"success","amount":"x","ccy":980}`,
-		"negative currency": `{"status":"success","amount":1,"ccy":-1}`, "not an object": `7`,
+		"unknown currency": `{"status":"success","amount":1,"ccy":"zz"}`, "not an object": `7`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			inv, err := answering(`{"invoiceId":"p2_x","status":"success","amount":4200,"ccy":980,"cancelList":[`+entry+`,`+good+`]}`).

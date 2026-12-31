@@ -56,3 +56,14 @@ func TestDecode(t *testing.T) {
 		}
 	}
 }
+
+func TestOutside(t *testing.T) {
+	for in, want := range map[string]struct{ number, text bool }{
+		`-1`: {true, true}, `1000`: {true, true}, `4294968276`: {true, true}, `99999999999999999999`: {true, true}, `-99999999999999999999`: {true, true},
+		`0`: {}, `-0`: {}, `1`: {}, `999`: {}, `null`: {}, ``: {}, `98.5`: {}, `1e400`: {}, `1e3`: {}, `true`: {}, `{}`: {}, `[]`: {},
+		`"1000"`: {false, true}, `"-1"`: {false, true}, `"000"`: {}, `"980"`: {}, `"UAH"`: {}, `""`: {}, `"1000 "`: {},
+	} {
+		assert.Equal(t, want.number, ccy.Outside(json.RawMessage(in)), in)
+		assert.Equal(t, want.text, ccy.OutsideOrText(json.RawMessage(in)), in)
+	}
+}
