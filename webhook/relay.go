@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/dedupclaim"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/eventjson"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
@@ -37,24 +38,22 @@ var (
 // The handler's [Options.Accounts] does not limit what is relayed: the
 // relay applies its own account rule.
 //
-// The handler calls Stopping at the start of every POST and answers 503
-// while it returns true. For each verified, new event it calls Forward
-// once, before OnEvent or any other function of the caller;
-// unless [Options.NoDedup] is set, after the event's id is claimed, so
-// a delivery already processed is not given to Forward. The relay of
-// relay.New is told of it apart, and passes it on only if it did not
-// because of X-Mono-Relay-Hops. A nil error lets the
-// handler go on. An error wrapping [ErrShuttingDown] is answered 503,
-// and so is one from the relay's record store when it cannot be asked,
-// also because the time it shares with the deduper's check is over,
-// or one for the end of the 3 s since the delivery arrived while Forward
-// waited for a concurrent delivery of the same event (each a temporary failure);
-// any other error is answered 500. In each case
-// the caller's function is not called and the id's claim is released,
-// so the bank delivers the event again. A signed body that [Parse]
-// refuses is given to Forward too, with a nil Event, unless it is older
-// than MaxEventAge; its id for the deduper is the SHA-256 of the body
-// (see [Options.OnUnparsed]).
+// The handler calls Stopping at the start of every POST and answers 503 while
+// it returns true. For each verified, new event it calls Forward once, before
+// OnEvent or any other function of the caller; unless [Options.NoDedup] is
+// set, after the event's id is claimed, so a delivery already processed is
+// not given to Forward. The relay of relay.New is told of it apart, and
+// passes it on only if it did not because of X-Mono-Relay-Hops. A nil error
+// lets the handler go on. An error wrapping [ErrShuttingDown] is answered
+// 503, and so is one from the relay's record store when it cannot be asked,
+// also because the time it shares with the deduper's check is over, or one
+// for the end of the 3 s since the delivery arrived while Forward waited for
+// a concurrent delivery of the same event (each a temporary failure); any
+// other error is answered 500. In each case the caller's function is not
+// called and the id's claim is released, so the bank delivers the event
+// again. A signed body that [Parse] refuses is given to Forward too, with a
+// nil Event, unless it is older than MaxEventAge; its id for the deduper is
+// the SHA-256 of the body (see [Options.OnUnparsed]).
 //
 // Forward runs inside the bank's 5 s and must not wait for the
 // targets. Its context does not end with the request, nor after
@@ -191,6 +190,9 @@ func (h *Handler) relay(w http.ResponseWriter, r *http.Request, event *Response,
 			return again.ForwardRepeat(ctx, relayseal.Seal{}, d)
 		}
 	}
+	// A Forward that keeps its context for later does not keep the limit of
+	// this delivery's store calls.
+	defer dedupclaim.Close(r.Context())
 	err := forward(context.WithoutCancel(r.Context()), &RelayDelivery{
 		Header:  r.Header.Clone(),
 		Body:    body,

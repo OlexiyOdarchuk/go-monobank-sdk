@@ -167,10 +167,11 @@ type Options struct {
 	// check (Has or Claim) and, with Relay, the calls of its record store.
 	// Each has at most 2 s, and together they may last until 4 s after the
 	// delivery arrived or take 2 s, whichever ends later. When a wait or a
-	// check takes longer, the answer is 503. Recording an event that the relay
-	// has queued has at least 1 s. So OnEvent starts within the bank's 5 s, or
-	// 1 s later when that record is slow. The deduper's record gets 2 s of its
-	// own after OnEvent.
+	// check takes longer, the answer is 503. The check of the relay's record has
+	// at least 0.5 s, and recording an event that the relay has queued 1 s. So
+	// the checks are over within the bank's 5 s, or 5.5 s when that of the
+	// relay needs its 0.5 s, and OnEvent starts at most 1 s after them. The
+	// deduper's record gets 2 s of its own after OnEvent.
 	//
 	// The handler answers after OnEvent returns. When the program stops,
 	// call http.Server.Shutdown and then [Handler.WaitForHandlers], with a

@@ -52,8 +52,8 @@ type Deduper interface {
 // Deduper: Has before OnEvent, Add only after OnEvent succeeded.
 //
 // Each call gets 2 s, or less as the Record of a relay, where the calls for
-// one event also have a limit together; return ctx.Err() when they run out: the handler cannot
-// stop a call that ignores its context.
+// one event also have a limit together; return ctx.Err() when they run out:
+// the handler cannot stop a call that ignores its context.
 //
 // See [Options.DedupContext] for how the handler answers
 // when Has or Add fails.
@@ -96,11 +96,11 @@ const (
 // replica that stopped inside OnEvent does not hold the id forever. Make the
 // lease longer than [Options.EventTimeout] plus 4 s (34 s with the default),
 // since Claim itself may take 2 s, OnEvent then runs that long and Complete
-// gets 2 s; with [Options.Relay], whose waits and Record come before
-// OnEvent, plus 8 s (38 s). It should also be shorter than Mono's first
-// redelivery, 60 s later: a delivery that finds the claim expired runs OnEvent again. Complete marks
-// the id done for as long as redeliveries are possible; Release drops the
-// claim so that the next delivery runs OnEvent.
+// gets 2 s; with [Options.Relay], whose waits and Record come before OnEvent,
+// plus 8 s (38 s). It should also be shorter than Mono's first redelivery,
+// 60 s later: a delivery that finds the claim expired runs OnEvent again.
+// Complete marks the id done for as long as redeliveries are possible;
+// Release drops the claim so that the next delivery runs OnEvent.
 //
 // Each call gets 2 s; return ctx.Err() when they run out: the handler cannot
 // stop a call that ignores its context. The context does not end with the

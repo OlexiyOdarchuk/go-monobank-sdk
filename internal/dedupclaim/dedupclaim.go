@@ -22,6 +22,7 @@ type limitKey struct{}
 type limit struct {
 	arrived time.Time
 	used    atomic.Int64 // time inside the calls
+	closed  atomic.Bool
 }
 
 // left is how long a call that starts now may last.
@@ -37,9 +38,9 @@ func (l *limit) left() time.Duration {
 //
 // ctx has no deadline: the waits between the calls have limits of their own.
 // The zero time and one in the future count as now. A limit that ctx already
-// has stays.
+// has stays, unless [Close] has ended it.
 func Share(ctx context.Context, arrived time.Time) context.Context {
-	if l, _ := ctx.Value(limitKey{}).(*limit); l != nil {
+	if l, _ := ctx.Value(limitKey{}).(*limit); l != nil && !l.closed.Load() {
 		return ctx
 	}
 
@@ -48,6 +49,15 @@ func Share(ctx context.Context, arrived time.Time) context.Context {
 	}
 
 	return context.WithValue(ctx, limitKey{}, &limit{arrived: arrived})
+}
+
+// Close ends the limit of ctx with the delivery it is for: a later [Share] of
+// ctx, by somebody who kept it, starts a new one. Calls that were given the
+// limit before keep it.
+func Close(ctx context.Context) {
+	if l, _ := ctx.Value(limitKey{}).(*limit); l != nil {
+		l.closed.Store(true)
+	}
 }
 
 // Begin returns the context of one store call: it ends after what is left of
@@ -78,10 +88,11 @@ type Store[S any] interface {
 }
 
 // Claim is d.Claim on a context that keeps the values of ctx but not its end,
-// and ends after [Timeout], or what [Share] leaves it. A Claim that failed may still have taken the key.
-// When it gave its token with the error, Claim releases the key, with a
-// [Timeout] of its own; without one a release could drop somebody else's claim. An error
-// of that release says nothing new, since the key may not be held at all.
+// and ends after [Timeout], or what [Share] leaves it. A Claim that failed
+// may still have taken the key. When it gave its token with the error, Claim
+// releases the key, with a [Timeout] of its own; without one a release could
+// drop somebody else's claim. An error of that release says nothing new,
+// since the key may not be held at all.
 func Claim[S any](ctx context.Context, d Store[S], key string) (state S, token string, err error) {
 	state, token, err = claim(ctx, d, key)
 	if err != nil && token != "" {

@@ -184,13 +184,13 @@ func TestStoreLimit_FirstDelivery(t *testing.T) {
 	}
 }
 
-// After a late key the claim and Record.Has share 2 s; the claim is released
-// with 2 s of its own, and nothing is queued.
+// After a late key the claim and Record.Has share 2 s, but Has has at least
+// 0.5 s; the claim is released with 2 s of its own, and nothing is queued.
 func TestStoreLimit_LateKey(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		run := newStoreRun(t, newSlowStores(slow), Options{}, lateKey)
-		assert.Equal(t, "503 6.8s", run.deliver(stmt("acc", "tx", 1), "")) // 2.9 + 2 + 1.9
-		assert.Equal(t, []string{"Claim 2s", "Has 100ms", "Release 2s"}, run.stores.took())
+		assert.Equal(t, "503 7.2s", run.deliver(stmt("acc", "tx", 1), "")) // 2.9 + 1.9 + 0.5 + 1.9
+		assert.Equal(t, []string{"Claim 2s", "Has 500ms", "Release 2s"}, run.stores.took())
 		assert.Contains(t, run.reported.text(), "relay: record check: context deadline exceeded")
 		assert.Zero(t, run.events.Load())
 		assert.Zero(t, run.log.count())
@@ -251,8 +251,8 @@ func TestStoreLimit_LateEventThatWaitsForASmallerCounter(t *testing.T) {
 		})
 		start := time.Now()
 		assert.Equal(t, http.StatusServiceUnavailable, run.send(late, stmt("acc", "tx", 1), ""))
-		assert.Equal(t, 4900*time.Millisecond, time.Since(start))
-		assert.Equal(t, []string{"Claim 2s", "Has 100ms"}, stores.took())
+		assert.Equal(t, 5300*time.Millisecond, time.Since(start))
+		assert.Equal(t, []string{"Claim 2s", "Has 500ms"}, stores.took())
 		synctest.Wait()
 		assert.Zero(t, run.log.count())
 
@@ -353,6 +353,119 @@ func TestStoreLimit_UnknownTypeWithADeduperThatHangs(t *testing.T) {
 		assert.Equal(t, []string{"Claim 2s"}, deduper.took())
 		assert.Equal(t, []string{"Has 2s", "Add 1s"}, run.stores.took())
 		assert.Equal(t, 1, runs)
+		assert.Equal(t, 1, run.log.count())
+	})
+}
+
+// hungTokens is a DedupToken store that does not answer: the claim may have
+// been taken, so it is released.
+type hungTokens struct{ *slowStores }
+
+func (s hungTokens) Claim(ctx context.Context, _ string) (webhook.ClaimState, string, error) {
+	return 0, "token", s.call(ctx, "Claim")
+}
+
+func (s hungTokens) Complete(ctx context.Context, _, _ string) error { return s.call(ctx, "Complete") }
+func (s hungTokens) Release(ctx context.Context, _, _ string) error  { return s.call(ctx, "Release") }
+
+// Record.Has has at least 0.5 s, however long the deduper took, so a quick
+// Record lets the event through.
+func TestStoreLimit_HasAfterTheLimit(t *testing.T) {
+	const unknown = `{"type":"New","data":{"account":"acc"}}`
+	unknownType := func(change ...func(*webhook.Options)) func(*webhook.Options) {
+		return func(o *webhook.Options) {
+			onUnknown := o.OnUnknownEvent
+			o.OnUnknownEvent = nil
+			o.OnUnknownType = func(ctx context.Context, body []byte) { _ = onUnknown(ctx, body) }
+			for _, c := range change {
+				c(o)
+			}
+		}
+	}
+	for name, tt := range map[string]struct {
+		body    string
+		deduper *slowStores
+		change  func(*webhook.Options, *slowStores)
+		answer  string
+		calls   []string
+	}{
+		"claim and release hang": {
+			unknown, newSlowStores(time.Hour),
+			func(o *webhook.Options, s *slowStores) {
+				o.DedupClaim, o.DedupToken = nil, hungTokens{s}
+				unknownType()(o)
+			},
+			"200 4.8s", []string{"Claim 2s", "Release 2s"},
+		},
+		"claim and release hang, late key": {
+			unknown, newSlowStores(time.Hour),
+			func(o *webhook.Options, s *slowStores) {
+				o.DedupClaim, o.DedupToken = nil, hungTokens{s}
+				unknownType(lateKey)(o)
+			},
+			"200 7.7s", []string{"Claim 2s", "Release 2s"},
+		},
+		"claim hangs, late key": {
+			unknown, newSlowStores(time.Hour),
+			func(o *webhook.Options, s *slowStores) { o.DedupClaim = slowDeduper{s}; unknownType(lateKey)(o) },
+			"200 5.7s", []string{"Claim 2s"},
+		},
+		"the deduper ignores its context": {
+			stmt("acc", "tx", 1), &slowStores{takes: 4050 * time.Millisecond, ignoreCtx: true, done: map[string]bool{}},
+			func(o *webhook.Options, s *slowStores) { o.DedupClaim = slowDeduper{s} },
+			"200 8.9s", []string{"Claim 2s", "Complete 2s"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				run := newStoreRun(t, newSlowStores(400*time.Millisecond), Options{},
+					func(o *webhook.Options) { tt.change(o, tt.deduper) })
+				assert.Equal(t, tt.answer, run.deliver(tt.body, ""))
+				assert.Equal(t, tt.calls, tt.deduper.took())
+				assert.Equal(t, []string{"Has 500ms", "Add 1s"}, run.stores.took())
+				assert.Equal(t, int32(1), run.events.Load())
+				assert.Equal(t, 1, run.log.count())
+			})
+		})
+	}
+}
+
+// laterForward passes an event on after the handler has gone on, with the
+// context the handler gave it.
+type laterForward struct {
+	*Relay
+	later func() error
+}
+
+func (l *laterForward) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
+	l.later = func() error { return l.Relay.Forward(ctx, d) }
+
+	return nil
+}
+
+// The limit ends with the handler's call of the relay: a Forward made later
+// with its context has one of its own, each time.
+func TestStoreLimit_ForwardAfterTheDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stores := newSlowStores(slow)
+		later := &laterForward{}
+		run := newStoreRun(t, stores, Options{}, func(o *webhook.Options) {
+			later.Relay = o.Relay.(*Relay)
+			o.Relay = later
+			lateKey(o)
+		})
+		assert.Equal(t, "200 6.7s", run.deliver(stmt("acc", "tx", 1), ""))
+		assert.Equal(t, []string{"Claim 2s", "Complete 2s"}, stores.took())
+
+		stores.takes = time.Hour
+		for range 2 {
+			require.ErrorIs(t, later.later(), context.DeadlineExceeded)
+			assert.Equal(t, []string{"Has 2s"}, stores.took())
+		}
+		stores.takes = 500 * time.Millisecond
+		require.NoError(t, later.later())
+		assert.Equal(t, []string{"Has 2s", "Add 1.5s"}, stores.took())
+		synctest.Wait()
 		assert.Equal(t, 1, run.log.count())
 	})
 }

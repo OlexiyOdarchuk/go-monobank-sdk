@@ -1411,11 +1411,11 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   is not part of it: up to 3 s after the delivery arrived for the waits, and
   the time for the stores, which are the deduper's check and a relay's
   `Record`: up to 2 s a call, and together until 4 s after the arrival or 2 s
-  for all calls, whichever ends later. Recording an event that the relay has
-  queued has at least 1 s. The handler answers after `OnEvent`. When stopping,
-  call `http.Server.Shutdown`, then `WaitForHandlers`, and give them 10 s more
-  than `EventTimeout`. Every webhook and callback handler has
-  `WaitForHandlers`.
+  for all calls, whichever ends later. The check of the `Record` has at least
+  0.5 s, and recording an event that the relay has queued 1 s. The handler
+  answers after `OnEvent`. When stopping, call `http.Server.Shutdown`, then
+  `WaitForHandlers`, and give them 10 s more than `EventTimeout`. Every webhook
+  and callback handler has `WaitForHandlers`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
   While that is not possible (30 s after any key fetch, including right
