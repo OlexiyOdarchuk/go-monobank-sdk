@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
@@ -106,12 +107,13 @@ func (v MonoIDInfo) Format(f fmt.State, verb rune) { redact.Format(f, verb, v.Lo
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) MonoID(ctx context.Context, requestID string) (*MonoIDInfo, error) {
 	var wire monoIDWire
+	ctx = errcode.Watch(ctx)
 	if err := c.clientInfo(ctx, requestID, &wire); err != nil {
 		return nil, err
 	}
 	out := wire.info()
 	if out.empty() {
-		return nil, ErrNoMonoIDData
+		return nil, errcode.Named(ctx, ErrNoMonoIDData)
 	}
 	return &out, nil
 }

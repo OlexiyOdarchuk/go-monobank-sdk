@@ -12,6 +12,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/answerheader"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
@@ -178,6 +179,10 @@ func create[T any](c *Client, req *http.Request, call string, required ...string
 // what came is complete. After an error out has the fields that could be
 // read.
 func (a *answer) decode(readErr error, out any, required []string) error {
+	return errcode.In(a.body.Bytes(), a.decodeFields(readErr, out, required))
+}
+
+func (a *answer) decodeFields(readErr error, out any, required []string) error {
 	var value json.RawMessage
 	if err := json.NewDecoder(bytes.NewReader(a.body.Bytes())).Decode(&value); err != nil {
 		switch {

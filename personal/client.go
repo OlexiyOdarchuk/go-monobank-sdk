@@ -49,6 +49,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
@@ -161,13 +162,14 @@ func (c *Client) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out bank.ClientInfo
+	*req = *req.WithContext(errcode.Watch(req.Context()))
 	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	// Here and not in bank.ClientInfo: the corporate API leaves clientId
 	// out under some permissions.
 	if strings.TrimSpace(out.ID) == "" {
-		return &out, nofield.Error("personal: the response has no clientId")
+		return &out, errcode.Named(req.Context(), nofield.Error("personal: the response has no clientId"))
 	}
 
 	return &out, nil

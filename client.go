@@ -21,6 +21,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/basecheck"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errmessage"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
@@ -518,10 +519,11 @@ func (c Client) StatementPacing() time.Duration {
 //
 // A JSON object with a non-empty errCode and nothing else is an [*APIError] in
 // every mode, whatever the status: the bank refused the call. An errText, a
-// trace id and keys with null or an empty value beside it do not count. With v
-// == nil nothing reads the other keys, so an errCode is enough. A Writer is
-// checked if it has Bytes() []byte, as [bytes.Buffer] does, and what the call
-// wrote is then taken back.
+// trace id and keys with no value but empty ones at any depth do not count.
+// With v == nil nothing reads the other keys, so an errCode is enough, also if
+// the answer to a read breaks off after it came whole. A Writer is checked if
+// it has Bytes() []byte, and what the call wrote is then taken back with Len()
+// int and Truncate(int); [bytes.Buffer] has all three.
 //
 // Accept is application/json unless req has one of its own.
 //
@@ -618,6 +620,7 @@ type progress struct {
 	// header gets the headers of an answer with an expected status, if the
 	// call asked for them.
 	header *http.Header
+	answer *errcode.Answer // see package errcode, or nil
 	// undo takes back what an attempt wrote to the caller's writer.
 	undo func()
 	// pending says that the last attempt may have been carried out, earlier that
@@ -732,17 +735,18 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	routeKey := limitkey.From(req.Context())
 	p.errorMessage = errmessage.From(req.Context())
 	p.header = answerheader.From(req.Context())
+	p.answer = errcode.From(req.Context())
 	// A handler's key fetch neither waits for a slot nor takes one of the
 	// caller's: the bank waits only seconds for the handler's answer.
 	limiter := c.limiter
 	if keyfetch.Is(req) {
 		limiter = nil
 	}
-	if routeKey != "" || p.errorMessage != nil || p.header != nil || r.marked ||
+	if routeKey != "" || p.errorMessage != nil || p.header != nil || p.answer != nil || r.marked ||
 		basecheck.From(req.Context()) != nil || notsent.Tracked(req.Context()) {
 		ctx := errmessage.With(limitkey.With(req.Context(), ""), nil)
 		ctx = basecheck.With(answerheader.Capture(ctx, nil), nil)
-		ctx = noretry.Without(notsent.Untrack(ctx))
+		ctx = noretry.Without(notsent.Untrack(errcode.Without(ctx)))
 		own := req.WithContext(ctx)
 		if readpost.Is(req) {
 			readpost.Mark(own) // the mark is for one *http.Request
@@ -1123,12 +1127,12 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 	switch out := v.(type) {
 	case nil:
 		b, err := io.ReadAll(body)
-		if !write && err != nil {
-			return nil // a read without a result: there is nothing to miss
-		}
-		// The bank says "done" with the whole answer: the part that did not
-		// come could have held an error.
 		if err != nil && !jsonfield.Whole(b) {
+			if !write {
+				return nil // a read without a result: there is nothing to miss
+			}
+			// The bank says "done" with the whole answer: the part that did not
+			// come could have held an error.
 			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
 		}
 		if lenient.ErrCode(b) != "" {
@@ -1140,7 +1144,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		if err != nil && !(write && jsonfield.Whole(b)) {
 			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
 		}
-		if lenient.Refusal(b) != "" {
+		if p.answer.Refusal(b) != "" {
 			return &answerError{refusal: b}
 		}
 		*out = b
@@ -1159,12 +1163,16 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 		n, err := io.Copy(out, body)
 		// A writer that shows what it got is checked as a model is.
 		if got, ok := v.(interface{ Bytes() []byte }); ok {
-			if b := got.Bytes(); had <= len(b) && lenient.Refusal(b[had:]) != "" {
-				b = bytes.Clone(b[had:])
-				if back != nil {
-					back.Truncate(had)
+			if b := got.Bytes(); had <= len(b) {
+				b = b[had:]
+				if p.answer.Refusal(b) != "" {
+					b = bytes.Clone(b)
+					if back != nil {
+						back.Truncate(had)
+					}
+					return &answerError{refusal: b}
 				}
-				return &answerError{refusal: b}
+				p.answer.Keep(b)
 			}
 		}
 		if err != nil {
@@ -1199,7 +1207,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 
 			return &answerError{doing: doing, cause: redactError(jsonfield.NotJSON(err), req.URL), cut: body.cut()}
 		}
-		if lenient.Refusal(value) != "" {
+		if p.answer.Refusal(value) != "" {
 			return &answerError{refusal: value}
 		}
 		if string(value) == "null" {
@@ -1214,8 +1222,9 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			return &answerError{doing: doing, cause: errDataAfterJSON}
 		}
 		drain()
+		p.answer.Keep(value)
 		if err := jsonfield.Unmarshal(value, v); err != nil {
-			return &answerError{doing: doing, cause: err}
+			return &answerError{doing: doing, cause: errcode.In(value, err)}
 		}
 
 		return nil

@@ -846,3 +846,49 @@ func TestInvoiceStatusResponse_unreadablePaymentInfo(t *testing.T) {
 		assert.Nil(t, inv.PaymentInfo)
 	}
 }
+
+// The error of a refusal names the operation, as any other of a write does.
+func TestRefusalIn200_namesTheOperation(t *testing.T) {
+	cli := answering(`{"errCode":"X"}`)
+	_, err := cli.CancelInvoicePartial(t.Context(), &acquiring.PartialCancelRequest{InvoiceID: "inv-7", ExtRef: "r", Amount: 1})
+	require.ErrorContains(t, err, "the operation (inv-7) may have been done")
+	_, err = cli.POSTransactionCancelWithResponse(t.Context(), &acquiring.POSTransactionCancelRequest{RRN: "rrn-7", Amount: 1})
+	require.ErrorContains(t, err, "the operation (rrn-7) may have been done")
+}
+
+// An answer without a required field that has an errCode is an error: here the
+// spec does not require the list. A list that it requires has to have rows
+// then. The errCode of an invoice is data.
+func TestLists_errCode(t *testing.T) {
+	const (
+		row  = `{"subscriptionId":"s","status":"active","amount":100,"ccy":980}`
+		page = `"pagination":{"totalPages":0}`
+	)
+	subscriptions := func(body string) error {
+		_, err := answering(body).SubscriptionList(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(1767225600, 0)})
+
+		return err
+	}
+	payments := func(body string) error {
+		_, err := answering(body).SubscriptionPayments(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: time.Unix(1767225600, 0)})
+
+		return err
+	}
+	terminals := func(body string) error {
+		_, err := answering(body).Terminals(t.Context())
+
+		return err
+	}
+	for name, err := range map[string]error{
+		"no rows":           subscriptions(`{"errCode":"X","list":[],` + page + `}`),
+		"null":              subscriptions(`{"errCode":"X","list":null,` + page + `}`),
+		"rows":              subscriptions(`{"errCode":"X","list":[` + row + `]}`),
+		"rows of terminals": terminals(`{"errCode":"X","list":[{"code":"c"}]}`),
+		"no payments":       payments(`{"errCode":"X","payments":[],` + page + `}`),
+	} {
+		require.ErrorContains(t, err, "errCode X", name)
+	}
+	require.NoError(t, subscriptions(`{"errCode":"","list":[],`+page+`}`))
+	require.NoError(t, terminals(`{"list":[{"code":"c"}]}`))
+	require.NoError(t, payments(`{"errCode":null,"payments":[],`+page+`}`))
+}

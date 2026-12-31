@@ -110,11 +110,11 @@ func (c *Client) PreparePayment(ctx context.Context, idempotencyKey string,
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
 	var out PaymentPrepared
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, errNoIDOfWrite
+		return nil, noIDOfWrite(req)
 	}
 
 	return &out, nil
@@ -250,11 +250,11 @@ func (c *Client) PaymentState(ctx context.Context, id string) (*PaymentState, er
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out PaymentState
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.State)) == "" {
-		return nil, noFieldError("state")
+		return nil, noField(req, "state")
 	}
 
 	return &out, nil
@@ -283,11 +283,11 @@ func (c *Client) PaymentStateByReference(ctx context.Context, externalReference 
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out PaymentState
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.State)) == "" {
-		return nil, noFieldError("state")
+		return nil, noField(req, "state")
 	}
 
 	return &out, nil

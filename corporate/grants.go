@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -263,7 +264,7 @@ func (c *Client) grantsPage(ctx context.Context, limit int, cursor string, pace 
 		return nil, err
 	}
 	if wire.Grants == nil {
-		return nil, nofield.Error("corporate: the response has no grants")
+		return nil, errcode.Named(req.Context(), nofield.Error("corporate: the response has no grants"))
 	}
 
 	return wire.page()

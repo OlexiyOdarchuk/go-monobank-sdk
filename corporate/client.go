@@ -96,6 +96,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 )
 
 // ErrEmptyAuthMaker is returned from [New] when authMaker is nil.
@@ -181,6 +182,8 @@ func (c *Client) Close() error { return c.c.Close() }
 func (c *Client) do(req *http.Request, a auth.Authorizer, v any, statuses ...int) error {
 	signed := c.c
 	monobank.WithAuth(a)(&signed)
+
+	*req = *req.WithContext(errcode.Watch(req.Context()))
 
 	return signed.Do(req, v, statuses...)
 }

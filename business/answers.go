@@ -13,6 +13,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -29,6 +30,19 @@ type noFieldError string
 func (field noFieldError) Error() string { return "business: the response has no " + string(field) }
 
 func (noFieldError) Unwrap() error { return monobank.ErrEmptyResponse }
+
+// noField is the noFieldError of the answer to req, with the errCode of that
+// answer if it has one.
+func noField(req *http.Request, field string) error {
+	return errcode.Named(req.Context(), noFieldError(field))
+}
+
+// do is [monobank.Client.Do] for a call that reads its answer.
+func (c *Client) do(req *http.Request, v any, statuses ...int) error {
+	*req = *req.WithContext(errcode.Watch(req.Context()))
+
+	return c.c.Do(req, v, statuses...)
+}
 
 // inRow names a field of row i of a list, counting from 1.
 func inRow(field string, i int) string { return fmt.Sprintf("%s in row %d", field, i+1) }
@@ -143,6 +157,12 @@ type payslipResult[T any] interface {
 // readPayslipAnswer unwraps mono's `{"result": ...}` envelope used by
 // /ext/v1/payslips/* and /ext/v1/payslip-imports/* responses.
 func readPayslipAnswer[T any, P payslipResult[T]](body []byte) (*T, error) {
+	out, err := decodePayslipAnswer[T, P](body)
+
+	return out, errcode.In(body, err)
+}
+
+func decodePayslipAnswer[T any, P payslipResult[T]](body []byte) (*T, error) {
 	var wrap struct {
 		Result *T `json:"result"`
 	}
@@ -187,7 +207,7 @@ func (b *answerBody) ReadFrom(r io.Reader) (int64, error) {
 // error after a 200 has come is a payslipOutcomeError.
 func (c *Client) writePayslips(req *http.Request) ([]byte, error) {
 	var body answerBody
-	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
+	if err := c.do(req, &body, http.StatusOK); err != nil {
 		var refused *monobank.APIError
 		switch {
 		case !body.received:
@@ -363,7 +383,8 @@ func decodeStatementItem(data []byte) (item StatementItem, hasAmount bool, err e
 	return item, r.Amount != nil, nil
 }
 
-// errNoIDOfWrite is of a call with an Idempotency-Key that the bank answered
-// with a success and without the id of what it made.
-var errNoIDOfWrite = fmt.Errorf(
-	"%w; the operation may have been done: repeat it only with the same Idempotency-Key", noFieldError("id"))
+// noIDOfWrite is the error of a call with an Idempotency-Key that the bank
+// answered with a success and without the id of what it made.
+func noIDOfWrite(req *http.Request) error {
+	return fmt.Errorf("%w; the operation may have been done: repeat it only with the same Idempotency-Key", noField(req, "id"))
+}

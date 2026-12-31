@@ -278,10 +278,10 @@ func (c *Client) SignatureCreate(ctx context.Context, in *SignatureCreateRequest
 	if err := c.create(req, c.authMaker.New(""), what, &out); err != nil {
 		return nil, err
 	}
-	if err := requireField("requestId", out.RequestID); err != nil {
+	if err := requireField(req.Context(), "requestId", out.RequestID); err != nil {
 		return nil, mayExist(what, err)
 	}
-	if err := requireField("deeplink", out.Deeplink); err != nil {
+	if err := requireField(req.Context(), "deeplink", out.Deeplink); err != nil {
 		return &out, mayExist(what, err)
 	}
 	return &out, nil
@@ -317,11 +317,11 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 		return nil, err
 	}
 	out := wire.response()
-	if err := requireField("requestId", out.RequestID); err != nil {
+	if err := requireField(req.Context(), "requestId", out.RequestID); err != nil {
 		return &out, err
 	}
 	for i := range out.Documents {
-		if err := requireField(fmt.Sprintf("documents[%d].status", i), string(out.Documents[i].Status)); err != nil {
+		if err := requireField(req.Context(), fmt.Sprintf("documents[%d].status", i), string(out.Documents[i].Status)); err != nil {
 			return &out, err
 		}
 	}

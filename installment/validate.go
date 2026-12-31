@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 )
 
 // maxPhoneDigits is the most digits an international number has after the
@@ -319,12 +321,13 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 		Found  *bool       `json:"found"`
 		Client *ClientInfo `json:"client"`
 	}
+	ctx = errcode.Watch(ctx)
 	if err := c.doJSON(ctx, "/api/client/validate",
 		ValidateClientRequest{Phone: phone}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if out.Found == nil {
-		return nil, fmt.Errorf("%w: no found", ErrIncompleteResponse)
+		return nil, incomplete(ctx, "no found")
 	}
 
 	return &ValidateClientResponse{Found: *out.Found, Client: out.Client}, nil
@@ -345,12 +348,13 @@ func (c *Client) ValidateClient(ctx context.Context, phone string) (bool, error)
 	var out struct {
 		Found *bool `json:"found"`
 	}
+	ctx = errcode.Watch(ctx)
 	if err := c.doJSON(ctx, "/api/v2/client/validate",
 		ValidateClientRequest{Phone: phone}, &out, http.StatusOK); err != nil {
 		return false, err
 	}
 	if out.Found == nil {
-		return false, fmt.Errorf("%w: no found", ErrIncompleteResponse)
+		return false, incomplete(ctx, "no found")
 	}
 
 	return *out.Found, nil

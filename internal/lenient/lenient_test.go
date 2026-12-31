@@ -2,6 +2,8 @@ package lenient
 
 import (
 	"encoding/json"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -105,7 +107,12 @@ func TestRefusal(t *testing.T) {
 		`{"errCode":"X","traceId":"t"}`:                          "X", `{"errCode":"X","trace_id":7}`: "X", `{"Trace-Id":"t","errCode":"X"}`: "X",
 		`{"errCode":"X","errCode":"Y"}`: "Y",
 
-		`{"errCode":"X","list":[{}]}`: "", `{"errCode":"X","list":[null]}`: "", `{"errCode":"X","o":{"a":null}}`: "",
+		`{"errCode":"X","list":[{}]}`: "X", `{"errCode":"X","list":[null]}`: "X", `{"errCode":"X","o":{"a":null}}`: "X",
+		`{"o":{"a":[{"b":[" ",null],"c":""},[[]]]},"errCode":"X"}`: "X", `{"errCode":"X","s":"\u0020\n"}`: "X",
+		`{"errCode":"X","list":[null,0]}`: "", `{"errCode":"X","o":{"a":false}}`: "", `{"errCode":"X","o":{"a":{"b":["c"]}}}`: "",
+		`{"errCode":"X","o":{"errCode":"Y"}}`: "", `{"errCode":"X","s":" b"}`: "", `{"errCode":"X","s":"\u0062"}`: "",
+		`{"errCode":"X","o":{"a":[}}`: "", `{"errCode":"X","o":{"a" null}}`: "", `{"errCode":"X","s":" }`: "",
+
 		`{"errCode":"X","a":0}`: "", `{"errCode":"X","a":false}`: "", `{"errCode":"X","a":"b"}`: "", `{"a":"b","errCode":"X"}`: "",
 		`{"errCode":"X","errCode":""}`: "", `{"errCode":""}`: "", `{"errCode":" "}`: "", `{"errCode":null}`: "", `{"errCode":{}}`: "",
 		`{"errCode":["X"]}`: "", `{"errCode":true}`: "", `{"errText":"no"}`: "", `{}`: "", ``: "", `null`: "", `"errCode"`: "",
@@ -115,6 +122,32 @@ func TestRefusal(t *testing.T) {
 		if got := Refusal([]byte(body)); got != want {
 			t.Errorf("%s: got %q, want %q", body, got, want)
 		}
+	}
+}
+
+// A nesting that encoding/json does not read is no answer, and must not
+// exhaust the stack.
+func TestRefusal_depth(t *testing.T) {
+	nested := func(n int) string {
+		return `{"errCode":"X","list":` + strings.Repeat("[", n) + strings.Repeat("]", n) + `}`
+	}
+	if got := Refusal([]byte(nested(9_000))); got != "X" {
+		t.Errorf("9000 lists: got %q", got)
+	}
+	if got := Refusal([]byte(nested(20_000_000))); got != "" {
+		t.Errorf("20 million lists: got %q", got)
+	}
+}
+
+// A document in an answer is not decoded to see that it is there.
+func TestRefusal_longString(t *testing.T) {
+	body := []byte(`{"file":"` + strings.Repeat("A", 4<<20) + `"}`)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	Refusal(body)
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; got > 1<<20 {
+		t.Errorf("%d bytes allocated for a body of 4 MB", got)
 	}
 }
 

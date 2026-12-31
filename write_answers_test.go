@@ -18,6 +18,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/corporate"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
@@ -56,11 +57,15 @@ type reply struct {
 type replies struct {
 	list []reply
 	sent int
+	// marked says that a request had what a call keeps for itself, which a
+	// call that a hook makes with its context would share.
+	marked bool
 }
 
 func (b *replies) Do(r *http.Request) (*http.Response, error) {
 	a := b.list[min(b.sent, len(b.list)-1)]
 	b.sent++
+	b.marked = b.marked || errcode.From(r.Context()) != nil
 	if a.status == lost {
 		return nil, io.ErrUnexpectedEOF
 	}

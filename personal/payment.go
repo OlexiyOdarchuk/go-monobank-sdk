@@ -14,6 +14,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
@@ -438,10 +439,11 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 	}
 	var out PaymentCreateResponse
 	if err := jsonfield.Unmarshal(answer.body.Bytes(), &out); err != nil {
-		return nil, outcomeUnknown(fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err))
+		return nil, outcomeUnknown(errcode.In(answer.body.Bytes(),
+			fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err)))
 	}
 	if strings.TrimSpace(out.PaymentID) == "" {
-		return &out, outcomeUnknown(nofield.Error("the response has no paymentId"))
+		return &out, outcomeUnknown(errcode.In(answer.body.Bytes(), nofield.Error("the response has no paymentId")))
 	}
 
 	return &out, nil
@@ -562,12 +564,13 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 	if strings.TrimSpace(paymentID) == "" {
 		return nil, errEmptyPaymentID
 	}
+	ctx = errcode.Watch(ctx)
 	var out PaymentStatus
 	if err := c.postPayment(ctx, "/personal/payment/status", true, paymentIDRequest{paymentID}, &out); err != nil {
 		return nil, err
 	}
 
-	return &out, checkStatus(&out)
+	return &out, errcode.Named(ctx, checkStatus(&out))
 }
 
 // CancelPayment cancels a payment still awaiting confirmation. The bank
@@ -604,10 +607,11 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 	}
 	var out PaymentStatus
 	if err := jsonfield.Unmarshal(answer.body.Bytes(), &out); err != nil {
-		return nil, maybeCancelled(fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err))
+		return nil, maybeCancelled(errcode.In(answer.body.Bytes(),
+			fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err)))
 	}
 	if err := checkStatus(&out); err != nil {
-		return &out, maybeCancelled(err)
+		return &out, maybeCancelled(errcode.In(answer.body.Bytes(), err))
 	}
 
 	return &out, nil

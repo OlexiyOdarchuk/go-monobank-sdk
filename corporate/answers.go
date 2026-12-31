@@ -2,6 +2,7 @@ package corporate
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,15 +11,16 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 )
 
 // requireField returns an error when a field that the spec requires is
-// missing from a 200 or blank.
-func requireField(field, value string) error {
+// missing from the 200 that the call with ctx kept, or blank.
+func requireField(ctx context.Context, field, value string) error {
 	if strings.TrimSpace(value) == "" {
-		return nofield.Error("corporate: the response has no " + field)
+		return errcode.Named(ctx, nofield.Error("corporate: the response has no "+field))
 	}
 
 	return nil
@@ -45,7 +47,7 @@ func (c *Client) create(req *http.Request, a auth.Authorizer, what string, out a
 		return mayExist(what, monobank.ErrEmptyResponse)
 	}
 	if err := jsonfield.Unmarshal(answer.body.Bytes(), out); err != nil {
-		return mayExist(what, fmt.Errorf("decode response: %w", err))
+		return mayExist(what, errcode.In(answer.body.Bytes(), fmt.Errorf("decode response: %w", err)))
 	}
 
 	return nil

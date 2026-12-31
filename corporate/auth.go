@@ -15,6 +15,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -202,10 +203,10 @@ func (c *Client) AuthWithOptions(
 	if err := c.create(req, c.authMaker.NewPermissions(permissions...), what, &out); err != nil {
 		return nil, err
 	}
-	if err := requireField("tokenRequestId", out.RequestID); err != nil {
+	if err := requireField(req.Context(), "tokenRequestId", out.RequestID); err != nil {
 		return nil, mayExist(what, err)
 	}
-	if err := requireField("acceptUrl", out.AcceptURL); err != nil {
+	if err := requireField(req.Context(), "acceptUrl", out.AcceptURL); err != nil {
 		return nil, mayExist(what, err)
 	}
 	return &out, nil
@@ -331,7 +332,8 @@ var ErrAccessStatusUnreadable = errors.New("corporate: access is granted, but it
 // CheckAuthStatus returns an [AccessStatus] with what could be read together
 // with an error that matches [ErrAccessStatusUnreadable], because access is
 // granted all the same. An empty body is such an error too: for access
-// without an end the bank returns an empty object.
+// without an end the bank returns an empty object. A status answer with an
+// errCode is an error, a [monobank.APIError].
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1auth~1request/get
 func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*AccessStatus, error) {
 	if err := checkRequestID(requestID); err != nil {
@@ -343,6 +345,7 @@ func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*Access
 	}
 	// The body is read raw so that a 200 that does not decode can be
 	// told apart from a request the bank refused.
+	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var body []byte
 	if err := c.do(req, c.authMaker.New(requestID), &body, http.StatusOK); err != nil {
 		return nil, err

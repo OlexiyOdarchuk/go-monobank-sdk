@@ -42,6 +42,7 @@ internal/redact        masking rules; masked text for fmt and error chains   -
 internal/relayseal     seals webhook.Relay; marks a Forward error for 503;
                        checks MaxBodyBytes against a relay                   -
 internal/retrywait     marks the refusal of a retry pause past the deadline -
+internal/errcode       the errCode of a success: refusals, error texts      internal
 internal/jsonfield     decoding errors that name the field, not its value   internal
 internal/transport     HTTP transport of the SDK's own clients, time limits     -
 internal/undoc         reports of undocumented API behaviour: names, types   internal
@@ -219,11 +220,14 @@ adds it; the deletes of `internal/repeated` word their 4xx themselves.
 
 A whole success with a non-empty `errCode` and nothing in its other keys is a refusal of any
 call, read or write, in every package (#633, agreed with monobank-rs on 2026-12-31).
-`lenient.Refusal` has the rule: `errText`, a trace id, `null`, a blank string, an empty list and
-an empty object do not count. `Client.Do` returns it as an `APIError` with the status of the
+`lenient.Refusal` has the rule: `errText`, a trace id, `null`, a blank string, and a list or an
+object with nothing but these in it do not count. `Client.Do` returns it as an `APIError` with the status of the
 answer, `installment` as `ErrIncompleteResponse` with the code in the text. With a value in
-another key the model reads the answer; a method that returns only an error has none, so there an
-`errCode` is enough. `jar` is stricter: any `errCode` in a 200 is an error.
+another key the model reads the answer, and if a field that must be there is missing, the error
+names the `errCode`. An answer without a required field that has an `errCode` is an error: such a
+method marks its call with `errcode.WithoutRequiredField`, and the lists that acquiring does not
+require do the same check in `object.list`. A method that returns only an error reads nothing, so
+there an `errCode` is enough too. `jar` is stricter: any `errCode` in a 200 is an error.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.

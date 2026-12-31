@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keyfetch"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 )
@@ -71,8 +72,14 @@ func (c *Client) ServerKey(ctx context.Context) (*ServerKey, error) {
 	}
 	keyfetch.Bind(req)
 	var raw bankSyncResponse
+	*req = *req.WithContext(errcode.Watch(req.Context()))
 	if err := c.c.Do(req, &raw, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return raw.asServerKey()
+	key, err := raw.asServerKey()
+	if err != nil {
+		return nil, errcode.Named(req.Context(), err)
+	}
+
+	return key, nil
 }

@@ -712,12 +712,21 @@
   могли надіслати.
 - **Увага: 200 з `errCode` і без даних — помилка кожного виклику, що читає чи змінює (#633).**
   Наприклад, `{"errCode": "X", "list": []}` — уже не порожня виписка. `errText`, номер трасування,
-  `null`, порожні рядок, список чи обʼєкт даними не вважаються. Це `*monobank.APIError` зі статусом
+  `null`, порожній рядок, а також список чи обʼєкт, де немає нічого іншого, даними не вважаються. Це `*monobank.APIError` зі статусом
   200 і кодом (`acquiring.Code` теж його дає, але `monobank.ErrEmptyResponse` у ній уже немає), а в
-  `installment` — `ErrIncompleteResponse` з кодом у тексті. Якщо поруч є дані, відповідь читається
-  як раніше. Для методу, що повертає лише помилку, досить самого `errCode`. Порожній чи `null`
-  `errCode` — не помилка. Те саме для власних запитів через `Client.Do`, також у `*[]byte` і
-  `*bytes.Buffer`.
+  `installment` — `ErrIncompleteResponse` з кодом у тексті. Для списання, повернення чи іншого
+  запису результат після такої відповіді лишається невідомим. Якщо поруч є дані, відповідь
+  читається як раніше, а помилка про відсутнє поле тепер називає `errCode` в усіх пакетах. Для
+  методу, що повертає лише помилку, досить самого `errCode`. Порожній чи `null` `errCode` — не
+  помилка. Те саме для власних запитів через `Client.Do`, також у `*[]byte` і `*bytes.Buffer`.
+  `acquiring.Client.PollInvoice` після 200 з кодом `TMR` опитує далі.
+- **Увага: відповідь без обовʼязкового поля, що має `errCode`, — помилка (#633).** Це
+  `corporate`: `CheckAuthStatus`, `RevokeGrant`, `Rename`, `RenameCancel`, `UpdateCompany`;
+  `business`: `Contacts`, `ContactsAll`, `SearchContacts`, `SearchContactsAll`, `PayslipPDF`;
+  `installment`: `GuaranteeLetterData`, `GuaranteeLetterDataV2`; `openbanking`:
+  `RequestTestCertificate`; `acquiring`: списки, які специфікація не вимагає (`Statement`,
+  `SubscriptionList`, `Terminals`, `Employees` та інші). `SubscriptionPayments` і `Wallet` з
+  `errCode` і без рядків — теж помилка.
 - **Увага: видалення повторюються й після втраченої відповіді (#587).** `DeleteContact`,
   `DeleteContactsBatch`, `DeletePayslips` і `DeleteImport` у `business`, `RevokeConsent` і
   `CancelPayment` в `openbanking` SDK повторює, коли зʼєднання розірвалося чи минув тайм-аут спроби,

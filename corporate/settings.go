@@ -93,7 +93,7 @@ func (c *Client) GetSettings(ctx context.Context) (*Settings, error) {
 	if err := c.do(req, c.authMaker.New(""), &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if err := requireField("id", out.ID); err != nil {
+	if err := requireField(req.Context(), "id", out.ID); err != nil {
 		return nil, err
 	}
 	return &out, nil

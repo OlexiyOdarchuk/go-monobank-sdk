@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 )
@@ -37,10 +38,11 @@ import (
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1client-info/get
 func (c *Client) ClientInfo(ctx context.Context, requestID string) (*bank.ClientInfo, error) {
 	var out bank.ClientInfo
+	ctx = errcode.Watch(ctx)
 	if err := c.clientInfo(ctx, requestID, &out); err != nil {
 		return nil, err
 	}
-	if err := requireField("permissions", out.Permissions); err != nil {
+	if err := requireField(ctx, "permissions", out.Permissions); err != nil {
 		return &out, err
 	}
 

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/repeated"
 )
 
@@ -171,8 +172,9 @@ func (c *Client) contacts(ctx context.Context, limit, offset int) (*contactsAnsw
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var out contactsAnswer
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -227,8 +229,9 @@ func (c *Client) searchContacts(ctx context.Context, query string, limit, offset
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var out contactsAnswer
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -253,11 +256,11 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out Contact
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if blank(out.ID) {
-		return nil, noFieldError("id")
+		return nil, noField(req, "id")
 	}
 
 	return &out, nil

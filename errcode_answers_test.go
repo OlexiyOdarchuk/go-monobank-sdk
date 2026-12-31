@@ -18,8 +18,20 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/jar"
 )
 
+// withoutRequiredField are the methods whose answers have no field that must be
+// there, so an answer cannot show by a missing one that it is a refusal.
+var withoutRequiredField = map[string]bool{
+	"business.Contacts": true, "business.ContactsAll": true, "business.PayslipPDF": true,
+	"business.SearchContacts": true, "business.SearchContactsAll": true,
+	"corporate.CheckAuthStatus": true, "corporate.Rename": true, "corporate.RenameCancel": true,
+	"corporate.RevokeGrant": true, "corporate.UpdateCompany": true,
+	"installment.GuaranteeLetterData": true, "installment.GuaranteeLetterDataV2": true,
+}
+
 // A whole answer with an errCode and nothing else is a refusal, whatever the
-// method was to return. With something beside it the model reads the answer.
+// method was to return. With something beside it the model reads the answer: an
+// error for a field that is not there names the errCode, and an answer without a
+// required field that has an errCode is an error.
 // The rule is the one of #633.
 func TestEveryCall_errCodeInSuccess(t *testing.T) {
 	// GrantsIter paces its requests: 10 a minute.
@@ -93,6 +105,7 @@ func checkErrCodeInSuccess(t *testing.T) {
 		}
 		for _, body := range []string{
 			`{"errCode":"Q7"}`, `{"errCode":"Q7","errText":"no"}`, `{"errCode":"Q7","list":[]}`,
+			`{"errCode":"Q7","result":{"list":[],"grants":[null,{"id":" "}]}}`,
 			`{"errText":"no","traceId":"tr","result":null,"data":{},"id":"","errCode":"Q7"}`,
 		} {
 			err, code := ask(body)
@@ -116,15 +129,31 @@ func checkErrCodeInSuccess(t *testing.T) {
 
 		if !strings.HasPrefix(name, "jar.") { // a stricter rule of its own
 			err, code := ask(`{"errCode":"Q7","other":1}`)
-			if w.noData {
-				assert.Error(t, err, name)
-			} else if !strings.HasPrefix(name, "installment.") {
-				assert.Empty(t, code, "%s: %v", name, err)
+			if !assert.Error(t, err, name) {
+				return
+			}
+			switch {
+			case w.noData:
+			case withoutRequiredField[name]:
+				assert.Equal(t, "Q7", code, "%s: %v", name, err)
+			default:
+				// The same error as without the errCode, which it names.
+				same, _ := ask(`{"other":1}`)
+				assert.Contains(t, err.Error(), "but errCode Q7", name)
+				if same == nil { // a list that may be absent
+					assert.Contains(t, name, "acquiring.")
+
+					return
+				}
+				assert.Equal(t, same.Error(), strings.Replace(err.Error(), ", but errCode Q7", "", 1), name)
+				assert.Equal(t, errors.Is(same, monobank.ErrEmptyResponse), errors.Is(err, monobank.ErrEmptyResponse), name)
+				assert.Equal(t, errors.Is(same, installment.ErrIncompleteResponse), errors.Is(err, installment.ErrIncompleteResponse), name)
 			}
 			_, code = ask(`{"errCode":" ","list":[]}`)
 			assert.Empty(t, code, name)
 		}
 	}
+	defer func() { assert.False(t, bank.marked) }()
 	for name, w := range writes {
 		check(name, w, true)
 	}

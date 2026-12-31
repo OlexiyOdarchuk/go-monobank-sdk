@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 )
 
 // Limits of the payslip schemas in the spec: BatchPayslipRequest.employees
@@ -214,7 +216,7 @@ func (c *Client) ImportStatus(ctx context.Context, period string) (*ImportStatus
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var answer []byte
-	if err := c.c.Do(req, &answer, http.StatusOK); err != nil {
+	if err := c.do(req, &answer, http.StatusOK); err != nil {
 		return nil, err
 	}
 	out, err := readPayslipAnswer[importStatusAnswer](answer)
@@ -323,8 +325,9 @@ func (c *Client) PayslipPDF(ctx context.Context, identification, period string) 
 	}
 	req.Header.Set("Accept", "application/pdf")
 
+	*req = *req.WithContext(errcode.WithoutRequiredField(req.Context()))
 	var body []byte
-	if err := c.c.Do(req, &body, http.StatusOK); err != nil {
+	if err := c.do(req, &body, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return body, nil

@@ -118,11 +118,11 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
 	var out SalaryRegistryCreated
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, errNoIDOfWrite
+		return nil, noIDOfWrite(req)
 	}
 
 	return &out, nil
@@ -142,7 +142,7 @@ func (c *Client) SalaryRegistryTypes(ctx context.Context) ([]SalaryRegistryType,
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out []SalaryRegistryType
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -176,11 +176,11 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out SalaryRegistryStatus
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(string(out.Status)) == "" {
-		return nil, noFieldError("status")
+		return nil, noField(req, "status")
 	}
 
 	return &out, nil
@@ -263,11 +263,11 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
 	var out SalaryRegistryBatchAccepted
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(out.ID) == "" {
-		return nil, errNoIDOfWrite
+		return nil, noIDOfWrite(req)
 	}
 
 	return &out, nil

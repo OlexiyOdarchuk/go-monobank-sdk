@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
@@ -103,16 +104,17 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 		OrderID string       `json:"order_id"`
 		Message lenient.Text `json:"message"` // says why there is no order_id
 	}
+	ctx = errcode.Watch(ctx)
 	if err := c.doJSON(noretry.With(ctx), "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
 		return nil, mayBeDone(err)
 	}
 	if isBlank(out.OrderID) {
 		if out.Message != "" {
 			// The bank says why there is no order.
-			return nil, mayBeDone(fmt.Errorf("%w: no order_id: %s", ErrIncompleteResponse, banktext.Line(string(out.Message))))
+			return nil, mayBeDone(incomplete(ctx, "no order_id: "+banktext.Line(string(out.Message))))
 		}
 
-		return nil, mayBeDone(fmt.Errorf("%w: no order_id", ErrIncompleteResponse))
+		return nil, mayBeDone(incomplete(ctx, "no order_id"))
 	}
 
 	return &CreateOrderResponse{OrderID: out.OrderID}, nil
@@ -140,15 +142,16 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 		return nil, ErrEmptyOrderID
 	}
 	var out OrderStateInfo
+	ctx = errcode.Watch(ctx)
 	if err := c.doJSON(ctx, path,
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if isBlank(out.OrderID) {
-		return nil, fmt.Errorf("%w: no order_id", ErrIncompleteResponse)
+		return nil, incomplete(ctx, "no order_id")
 	}
 	if isBlank(string(out.State)) {
-		return nil, fmt.Errorf("%w: no state", ErrIncompleteResponse)
+		return nil, incomplete(ctx, "no state")
 	}
 
 	return &out, nil
@@ -274,9 +277,10 @@ func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnRes
 		body.AdditionalParams = nil
 	}
 	var out ReturnResponse
+	ctx = errcode.Watch(ctx)
 	err := c.doJSON(noretry.With(ctx), "/api/order/return", &body, &out, http.StatusOK)
 	if err == nil && isBlank(out.Status) {
-		err = fmt.Errorf("%w: no status", ErrIncompleteResponse)
+		err = incomplete(ctx, "no status")
 	}
 	if err != nil {
 		return nil, readBeforeRepeat(err, "made the return: read the order with OrderData")
@@ -305,12 +309,13 @@ func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderSh
 		return nil, ErrEmptyOrderID
 	}
 	var out OrderShortInfo
+	ctx = errcode.Watch(ctx)
 	if err := c.doJSON(ctx, path,
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if !hasOrderField(&out) {
-		return nil, fmt.Errorf("%w: no order fields", ErrIncompleteResponse)
+		return nil, incomplete(ctx, "no order fields")
 	}
 
 	return &out, nil
@@ -364,12 +369,13 @@ func (c *Client) CheckPaid(ctx context.Context, orderID string) (*CheckInstallme
 		FullyPaid                *bool `json:"fully_paid"`
 		BankCanReturnMoneyToCard bool  `json:"bank_can_return_money_to_card"`
 	}
+	ctx = errcode.Watch(ctx)
 	if err := c.doJSON(ctx, "/api/order/check/paid",
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if out.FullyPaid == nil {
-		return nil, fmt.Errorf("%w: no fully_paid", ErrIncompleteResponse)
+		return nil, incomplete(ctx, "no fully_paid")
 	}
 
 	return &CheckInstallmentsResponse{

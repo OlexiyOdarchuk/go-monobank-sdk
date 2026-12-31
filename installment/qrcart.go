@@ -2,9 +2,9 @@ package installment
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 )
 
@@ -84,11 +84,12 @@ func (c *Client) CreateQRCartWithResponse(ctx context.Context, in *CreateQRCartR
 		return nil, err
 	}
 	var out QRCartIdentifierResponse
+	ctx = errcode.Watch(ctx)
 	if err := c.doJSON(noretry.With(ctx), "/api/v1/qr/cart", in, &out, http.StatusCreated); err != nil {
 		return nil, mayBeDone(err)
 	}
 	if isBlank(out.ID) {
-		return nil, mayBeDone(fmt.Errorf("%w: no id", ErrIncompleteResponse))
+		return nil, mayBeDone(incomplete(ctx, "no id"))
 	}
 
 	return &out, nil

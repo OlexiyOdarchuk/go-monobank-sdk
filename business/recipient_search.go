@@ -225,11 +225,11 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 	}
 	readpost.Mark(req)
 	var out SalaryRegistryRecipientSearchResponse
-	if err := c.c.Do(req, &out, http.StatusOK); err != nil {
+	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if blank(string(out.RegistryState)) {
-		return nil, noFieldError("registryState")
+		return nil, noField(req, "registryState")
 	}
 
 	return &out, nil
