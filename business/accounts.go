@@ -7,15 +7,17 @@ import (
 	"net/url"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // Accounts returns every account of the company, one row per account
 // (a company may hold several accounts in the same currency).
 //
-// A row without an iban, a currency or a balance, or with null for it or 0 for
-// the currency, is an error wrapping [monobank.ErrEmptyResponse] that names the row, counting from
-// 1: a balance nobody sent is not returned as 0.
+// A row that cannot be read is left out, and a [monobank.RowError] comes beside
+// the others. So is one without an iban, a currency or a balance, or with null
+// for it or 0 for the currency: a balance nobody sent is not returned as 0. The
+// error then wraps [monobank.ErrEmptyResponse] too.
 // https://corp-api.monobank.ua/docs/#operation/get-all-accounts
 func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 	ctx, seen := undocopt.Watch(ctx)
@@ -24,20 +26,16 @@ func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var rows []accountAnswer
-	if err := c.do(req, &rows, http.StatusOK); err != nil {
+	var list rowerr.List[accountAnswer]
+	if err := c.do(req, &list, http.StatusOK); err != nil {
 		return nil, err
 	}
-	out := make(Accounts, len(rows))
-	for i, row := range rows {
-		acc, missing := row.account()
-		if missing != "" {
-			return nil, seen.Missing("[]."+missing, noFieldError(inRow(missing, i)))
-		}
-		out[i] = acc
+	out := make(Accounts, len(list.Rows))
+	for i, row := range list.Rows {
+		out[i], _ = row.account()
 	}
 
-	return out, nil
+	return out, seen.Rows(lostRows("", list.Lost))
 }
 
 // Account returns a single account by its IBAN. Handy when you need
@@ -80,8 +78,8 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 // does a date that is not YYYY-MM-DD or does not exist, or a dateTo before
 // dateFrom.
 //
-// A day without a balance, or with null for it, is an error wrapping
-// [monobank.ErrEmptyResponse] that names the row, counting from 1.
+// A day that cannot be read, or without a balance, is left out, and a
+// [monobank.RowError] comes beside the others, as in [Client.Accounts].
 // https://corp-api.monobank.ua/docs/#operation/get-account-balances
 func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo string) ([]BalancePoint, error) {
 	if err := checkIBAN("iban", iban); err != nil {
@@ -101,20 +99,17 @@ func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo str
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var rows []balancePointAnswer
-	if err := c.do(req, &rows, http.StatusOK); err != nil {
+	var list rowerr.List[balancePointAnswer]
+	if err := c.do(req, &list, http.StatusOK); err != nil {
 		return nil, err
 	}
-	out := make([]BalancePoint, len(rows))
-	for i, row := range rows {
-		if !row.Balance.set {
-			return nil, seen.Missing("[].balance", noFieldError(inRow("balance", i)))
-		}
+	out := make([]BalancePoint, len(list.Rows))
+	for i, row := range list.Rows {
 		out[i] = row.BalancePoint
 		out[i].Balance = row.Balance.value
 	}
 
-	return out, nil
+	return out, seen.Rows(lostRows("", list.Lost))
 }
 
 func checkPathID(field, id string) error {

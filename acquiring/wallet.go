@@ -25,7 +25,7 @@ import (
 // mask, log individual elements or just the count.
 //
 // A card that is null or has no CardToken or MaskedPan is left out, and the
-// others come together with an error.
+// others come together with a [monobank.RowError].
 func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, error) {
 	q := url.Values{}
 	if walletID != "" {

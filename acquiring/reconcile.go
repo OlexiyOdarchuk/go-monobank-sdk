@@ -375,7 +375,9 @@ func (r *Reconciliation) Clean() bool {
 // ReconcileStatement diffs a bank statement (from [Client.Statement])
 // against local records keyed by invoiceId. It is a pure function —
 // no I/O — so it is trivial to unit-test and can run over a statement
-// page you already fetched.
+// page you already fetched. It cannot know of rows that [Client.Statement] left
+// out: do not reconcile a statement that came with an error, or a payment that
+// the bank has can be in OnlyLocal.
 //
 // For each invoiceId it reports: present only in the statement
 // (OnlyRemote), present only locally (OnlyLocal), or present on both

@@ -3,10 +3,13 @@ package business
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -308,4 +311,139 @@ func walkToTheError(seq iter.Seq2[Contact, error]) (got int, err error) {
 	}
 
 	return got, nil
+}
+
+// A contact that cannot be read counts for the offset and for a full page, and
+// costs no other contact, also when a whole page is of such.
+func TestContactsWalk_unreadableProperty(t *testing.T) {
+	for seed := range uint64(200) {
+		rng := rand.New(rand.NewPCG(seed, 0x677))
+		var rows, want []string
+		bad := 0
+		for i := range rng.IntN(40) {
+			switch id := fmt.Sprintf("c%d", i); rng.IntN(4) {
+			case 0:
+				rows, bad = append(rows, `["`+id+`"]`), bad+1
+			case 1:
+				rows, bad = append(rows, `{"id":{"x":"`+id+`"}}`), bad+1
+			default:
+				rows, want = append(rows, `{"id":"`+id+`"}`), append(want, id)
+			}
+		}
+		pageSize := 1 + rng.IntN(6)
+		c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			from := min(offset, len(rows))
+			page := rows[from:min(from+pageSize, len(rows))]
+			more := ""
+			if seed%2 == 0 {
+				more = fmt.Sprintf(`"hasMore":%t,`, from+pageSize < len(rows))
+			}
+			_, _ = w.Write([]byte(`{` + more + `"contacts":[` + strings.Join(page, ",") + `]}`))
+		})
+		var got []string
+		lost := 0
+		for contact, err := range c.ContactsAll(t.Context(), pageSize) {
+			if _, ok := errors.AsType[*monobank.RowError](err); ok {
+				lost++
+
+				continue
+			}
+			require.NoError(t, err, "seed %d", seed)
+			got = append(got, contact.ID)
+		}
+		require.Equal(t, want, got, "seed %d", seed)
+		require.Equal(t, bad, lost, "seed %d", seed)
+	}
+}
+
+// Whatever the bank repeats, a walk loses no contact before it ends, gives none
+// twice, and ends: at most ten requests in a row bring nothing new.
+func TestContactsWalk_repeatedPagesProperty(t *testing.T) {
+	stopped := 0
+	for seed := range uint64(300) {
+		rng := rand.New(rand.NewPCG(seed, 0x704))
+		var pages []string
+		var ids [][]string
+		id := 0
+		for range 1 + rng.IntN(8) {
+			var rows, good []string
+			for range 1 + rng.IntN(3) {
+				if id++; rng.IntN(2) == 0 {
+					rows = append(rows, fmt.Sprintf(`[%d]`, id))
+				} else {
+					good = append(good, strconv.Itoa(id))
+					rows = append(rows, fmt.Sprintf(`{"id":"%d"}`, id))
+				}
+			}
+			pages, ids = append(pages, strings.Join(rows, ",")), append(ids, good)
+		}
+		const most = 60
+		at, calls := 0, 0
+		var want []string
+		fresh := 0
+		c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			if calls > 0 && at < len(pages)-1 && rng.IntN(3) == 0 {
+				at++
+			}
+			if at == fresh {
+				want = append(want, ids[at]...)
+				fresh++
+			}
+			calls++
+			_, _ = fmt.Fprintf(w, `{"hasMore":%t,"contacts":[%s]}`, calls < most, pages[at])
+		})
+		var got []string
+		var last error
+		for contact, err := range c.ContactsAll(t.Context(), 3) {
+			if last = err; err == nil {
+				got = append(got, contact.ID)
+			}
+		}
+		require.Equal(t, want, got, "seed %d", seed)
+		require.LessOrEqual(t, calls, fresh*(maxStalePages+1), "seed %d", seed)
+		if calls < most {
+			require.Error(t, last)
+			_, ok := errors.AsType[*monobank.RowError](last)
+			require.False(t, ok, "seed %d", seed)
+			stopped++
+		}
+	}
+	assert.Greater(t, stopped, 200)
+}
+
+// Two pages that take turns are never the same as the one before.
+func TestContactsWalk_unreadablePagesInTurns(t *testing.T) {
+	calls := 0
+	c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls++; calls > 30 {
+			t.Error("the walk does not end")
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"hasMore":true,"contacts":[[%d]]}`, calls%2)
+	})
+	var last error
+	for _, err := range c.ContactsAll(t.Context(), 1) {
+		last = err
+	}
+	require.ErrorContains(t, last, "10 pages in a row without a new contact")
+	assert.Equal(t, 2+maxStalePages, calls)
+}
+
+// Pages of unreadable contacts, each another one, are no walk in place.
+func TestContactsWalk_manyUnreadablePages(t *testing.T) {
+	const pages = maxStalePages + 5
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		_, _ = fmt.Fprintf(w, `{"hasMore":%t,"contacts":[[%d]]}`, offset+1 < pages, offset)
+	})
+	n := 0
+	for _, err := range c.ContactsAll(t.Context(), 1) {
+		_, ok := errors.AsType[*monobank.RowError](err)
+		require.True(t, ok, "%v", err)
+		n++
+	}
+	assert.Equal(t, pages, n)
 }

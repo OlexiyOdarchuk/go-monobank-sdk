@@ -24,9 +24,10 @@ import (
 //
 // An operation that is not an object, has no order_id, or whose total_sum,
 // transferred_sum or commission is missing or cannot be read is left out: it is
-// never one of 0.00. The error, an ErrIncompleteResponse too, names it by its
-// position, counting from 1, and comes beside the other operations, so the sums
-// of the result are then not those of the day.
+// never one of 0.00. The error has a [monobank.RowError] for it, which is an
+// ErrIncompleteResponse too and names it by its position, counting from 1, and
+// comes beside the other operations, so the sums of the result are then not those
+// of the day.
 // Any other field may be missing or have an odd type and is then zero or
 // empty. A commission_percent or pay_parts that is a string holding a number
 // is read as that number; decoding a [ReportOrder] yourself does not do that.
@@ -48,7 +49,7 @@ func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, e
 	}
 	orders, lost := out.read()
 	if err := lost.err(); err != nil {
-		return orders, seen.Missing(lost.path, err)
+		return orders, seen.Rows(err)
 	}
 
 	return orders, nil

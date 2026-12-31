@@ -125,16 +125,16 @@ func TestTransactions_incompleteAnswer(t *testing.T) {
 	from := time.Unix(1_700_000_000, 0)
 	for body, want := range map[string]string{
 		`null`:                     "null",
-		`[{"time":1,"amount":1}]`:  "has no id",
-		`[{"id":"a","amount":1}]`:  "has no time",
-		`[{"id":"a","time":1}]`:    "has no amount",
-		`[{"id":"a","time":null}]`: "has no time",
-		`[{"id":null,"time":1}]`:   "has no id",
+		`[{"time":1,"amount":1}]`:  "row 1: no id",
+		`[{"id":"a","amount":1}]`:  "row 1: no time",
+		`[{"id":"a","time":1}]`:    "row 1: no amount",
+		`[{"id":"a","time":null}]`: "row 1: no time",
+		`[{"id":null,"time":1}]`:   "row 1: no id",
 	} {
 		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
 		txs, err := c.Transactions(context.Background(), "rq-1", "0", from, from.Add(time.Hour))
 		require.ErrorContains(t, err, want, body)
-		assert.Nil(t, txs)
+		assert.Empty(t, txs)
 		txs, err = c.TransactionsRange(context.Background(), "rq-1", "0", from, from.Add(time.Hour))
 		require.ErrorContains(t, err, want, body)
 		assert.Empty(t, txs)

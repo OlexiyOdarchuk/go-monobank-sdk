@@ -11,6 +11,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -157,19 +158,23 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 // these aliases must be passed in
 // CreateSalaryRegistryRequest.SalaryRegistryType. AdditionalPurposeAllowed
 // says whether recipients of that type may carry
-// [SalaryRecipient.AdditionalPurpose].
+// [SalaryRecipient.AdditionalPurpose]. A type that cannot be read is left out,
+// and a [monobank.RowError] comes beside the others.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-registries-types
 func (c *Client) SalaryRegistryTypes(ctx context.Context) ([]SalaryRegistryType, error) {
+	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/payments/salary/registries/types", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out []SalaryRegistryType
+	var out rowerr.List[SalaryRegistryType]
 	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	return out, nil
+
+	return out.Rows, seen.Rows(lostRows("", out.Lost))
 }
 
 // SalaryRegistryStatus returns the current state of a salary

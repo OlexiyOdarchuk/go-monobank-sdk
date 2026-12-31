@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // ErrRepeatedPage is the error of [Client.TransactionsAll] when the bank's
@@ -26,6 +27,10 @@ var ErrRepeatedPage = errors.New("openbanking: the next statement page was alrea
 //		}
 //		process(tx)
 //	}
+//
+// An entry that cannot be read, see [Client.Transactions], gives a
+// [monobank.RowError] after the entries of its page, and the iteration goes on.
+// The loop above stops there; to read the rest, go on after such an error.
 //
 // A failed page gives one error, after the entries of the pages before it,
 // and ends the iteration: what was read is then a part of the statement. That
@@ -60,7 +65,7 @@ func (c *Client) TransactionsAll(
 
 				return
 			}
-			// A page may come together with an error about its link.
+			// A page may come together with an error about its link or its rows.
 			page, err := c.Transactions(ctx, accountID, opts)
 			if page != nil && page.Transactions != nil {
 				for _, tx := range slices.Concat(page.Transactions.Booked, page.Transactions.Pending) {
@@ -69,7 +74,13 @@ func (c *Client) TransactionsAll(
 					}
 				}
 			}
-			if err != nil {
+			rows := rowerr.Of(err)
+			for _, row := range rows {
+				if !yield(Transaction{}, row) {
+					return
+				}
+			}
+			if err != nil && rows == nil {
 				_ = yield(Transaction{}, err)
 
 				return

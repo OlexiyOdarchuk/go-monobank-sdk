@@ -3,109 +3,157 @@ package statement
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
-	"strings"
+	"time"
+
+	"github.com/vtopc/epoch"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
-// Page decodes the answer of a statement call. It refuses what would look
-// like a statement without those rows: null instead of the array, which
-// would end a walk as an empty window does, and a row without id, time or
-// amount.
+// Page decodes the answer of a statement call. It refuses null instead of the
+// array, which would end a walk as an empty window does.
 //
-// An optional field of another JSON type reads as absent. An amount or a
-// currency code that cannot be read costs its row, and [Page.Refused] says so:
-// 0 would look like data. A row whose id or time cannot be read has no place in
-// the walk, so it is an error of the whole page.
+// A row that cannot be read is left out, and [Page.Lost] says so: one that is
+// no object, that lacks an id, a time or an amount, or of which one of these,
+// another amount or the currency code cannot be read. 0 would look like data.
+// Any other field of another JSON type reads as absent.
 //
 // The checks are here and not in [bank.Transactions], because that type also
 // decodes webhooks and what callers store.
 type Page struct {
 	// Rows are the rows that could be read.
 	Rows bank.Transactions
-	// All has a stand-in for each other row too, for [Range]: the walk needs
-	// their number and times.
-	All bank.Transactions
 
-	refused refusal
+	lost    []lostRow
 	dropped []lenient.Left
 }
 
-// UnmarshalJSON decodes the array. An error names the row, not what it holds.
+// lostRow is a row that cannot be read.
+type lostRow struct {
+	rowerr.Lost
+	// raw tells the row from others.
+	raw string
+	// at is its time; without a readable one timed is false.
+	at    epoch.Seconds
+	timed bool
+}
+
+// UnmarshalJSON decodes the array.
 func (p *Page) UnmarshalJSON(data []byte) error {
 	if bytes.Equal(data, []byte("null")) {
 		return nofield.Error("the statement is null, not a list of transactions")
 	}
 	*p = Page{}
 	var rows []pageRow
-	if err := json.Unmarshal(data, &rows); err != nil {
-		return p.oneByOne(data, err)
+	if json.Unmarshal(data, &rows) != nil || slices.ContainsFunc(rows, func(r pageRow) bool { return r.missing != "" }) {
+		return p.oneByOne(data)
 	}
-	out := make(bank.Transactions, len(rows))
+	p.Rows = make(bank.Transactions, len(rows))
 	for i := range rows {
-		if err := rows[i].check(i, len(rows)); err != nil {
-			return err
-		}
-		out[i] = rows[i].tx
+		p.Rows[i] = rows[i].tx
 	}
-	p.Rows, p.All = out, out
 
 	return nil
 }
 
-// oneByOne decodes a page in which something does not fit, as err says.
-func (p *Page) oneByOne(data []byte, err error) error {
+// oneByOne decodes a page in which something does not fit.
+func (p *Page) oneByOne(data []byte) error {
 	var rows []json.RawMessage
-	if json.Unmarshal(data, &rows) != nil {
+	if err := json.Unmarshal(data, &rows); err != nil {
 		return err
 	}
-	good, all := make(bank.Transactions, 0, len(rows)), make(bank.Transactions, 0, len(rows))
-	var refused refusal
-	var dropped []lenient.Left
+	p.Rows = make(bank.Transactions, 0, len(rows))
 	for i, raw := range rows {
-		var row pageRow
-		lost, err := row.read(raw)
-		if err != nil {
-			return wrongRow{fmt.Errorf("row %d of %d of the statement: %w", i+1, len(rows), err)}
-		}
-		if err := row.check(i, len(rows)); err != nil {
-			return err
-		}
-		costly := ""
-		for _, f := range lost {
-			if name := f.Path[0]; costly == "" && slices.Contains(needed, name) {
-				costly = name
-			}
-		}
-		if costly != "" {
-			one := refusedRow{at: row.tx.Time.Unix(), field: costly, index: i}
-			refused = append(refused, one)
-			all = append(all, one.standIn(row.tx))
+		var good pageRow // most rows are
+		if json.Unmarshal(raw, &good) == nil && good.missing == "" {
+			p.Rows = append(p.Rows, good.tx)
 
 			continue
 		}
-		for _, f := range lost {
-			dropped = append(dropped, lenient.Left{Path: append([]string{"[]"}, f.Path...), Raw: f.Raw})
+		tx, dropped, lost := readRow(raw)
+		if lost != nil {
+			lost.Index, lost.raw = i, string(raw)
+			p.lost = append(p.lost, *lost)
+
+			continue
 		}
-		good, all = append(good, row.tx), append(all, row.tx)
+		for _, f := range dropped {
+			p.dropped = append(p.dropped, lenient.Left{Path: append([]string{"[]"}, f.Path...), Raw: f.Raw})
+		}
+		p.Rows = append(p.Rows, tx)
 	}
-	p.Rows, p.All, p.refused, p.dropped = good, all, refused, dropped
 
 	return nil
 }
 
 // needed are the fields that cost the row when they cannot be read.
-var needed = []string{"amount", "operationAmount", "currencyCode", "balance", "commissionRate", "cashbackAmount"}
+var needed = []string{"id", "time", "amount", "operationAmount", "currencyCode", "balance", "commissionRate", "cashbackAmount"}
 
-// Refused is the error for the rows that are not in Rows, nil if there are
-// none. It matches [bank.ErrStatementRowsUnreadable].
-func (p *Page) Refused() error { return p.refused.err() }
+// readRow decodes one row, and returns the optional fields that were left out,
+// or why the row is lost.
+func readRow(raw json.RawMessage) (tx bank.Transaction, dropped []lenient.Left, lost *lostRow) {
+	if err := rowerr.NotObject(raw); err != nil {
+		return tx, nil, &lostRow{Lost: rowerr.Lost{Err: err}}
+	}
+	in := lenient.Into(&tx)
+	if err := in.UnmarshalJSON(numericCurrency(raw)); err != nil {
+		return tx, nil, &lostRow{Lost: rowerr.Lost{Err: err}}
+	}
+	missing := missingIn(raw)
+	unreadable := func(name string) bool {
+		return slices.ContainsFunc(in.Dropped(), func(f lenient.Left) bool { return f.Path[0] == name })
+	}
+	l := lostRow{at: tx.Time, timed: !tx.Time.IsZero()}
+	at := slices.IndexFunc(needed, unreadable)
+	switch {
+	case missing != "":
+		l.Field, l.Missing, l.Err = missing, true, errors.New("no "+missing)
+	case at >= 0:
+		l.Field, l.Err = needed[at], fmt.Errorf("%s cannot be read", needed[at])
+	default:
+		return tx, in.Dropped(), nil
+	}
+
+	return tx, nil, &l
+}
+
+// lostPrefix begins the error of every lost row.
+var lostPrefix = bank.ErrStatementRowsUnreadable.Error() + ": "
+
+// Lost is the error for the rows that are not in Rows, nil if there are none.
+// It matches [bank.ErrStatementRowsUnreadable].
+func (p *Page) Lost() error { return p.lostIn("") }
+
+// lostIn is [Page.Lost] with the window of the page in the text, "" for none.
+func (p *Page) lostIn(window string) error {
+	if window != "" {
+		window = " of " + window
+	}
+	lost := make([]rowerr.Lost, len(p.lost))
+	for i := range p.lost {
+		lost[i] = p.lost[i].Lost
+	}
+
+	return rowerr.New("", lost, lostPrefix, func(l rowerr.Lost) error {
+		return fmt.Errorf("%w: row %d%s: %w", bank.ErrStatementRowsUnreadable, l.Index+1, window, l.Err)
+	})
+}
+
+// LogValue and Format mask the page, which has the text of the lost rows.
+func (Page) LogValue() slog.Value { return slog.StringValue(redact.Mask) }
+
+// Format prints the mask for every verb.
+func (p Page) Format(f fmt.State, verb rune) { redact.Format(f, verb, p.LogValue()) }
 
 // Model and Dropped are for the reports of undocumented behaviour, see package
 // undocopt.
@@ -114,125 +162,34 @@ func (p *Page) Model() any { return p }
 // Dropped are the optional fields that were left out.
 func (p *Page) Dropped() []lenient.Left { return p.dropped }
 
-// refusal is the error for rows that cannot be read.
-type refusal []refusedRow
-
-type refusedRow struct {
-	at    int64
-	field string
-	// index is the place in the page.
-	index int
-}
-
-func (r refusal) err() error {
-	if len(r) == 0 {
-		return nil
-	}
-
-	return r
-}
-
-func (r refusal) Error() string {
-	const shown = 3
-	var b strings.Builder
-	noun := "rows"
-	if len(r) == 1 {
-		noun = "row"
-	}
-	fmt.Fprintf(&b, "%v (%d %s): ", bank.ErrStatementRowsUnreadable, len(r), noun)
-	for i, row := range r[:min(len(r), shown)] {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		fmt.Fprintf(&b, "%s of the row with time %d", row.field, row.at)
-	}
-	if len(r) > shown {
-		b.WriteString(" and others")
-	}
-
-	return b.String()
-}
-
-// UnusableAnswer marks the error for laravelmonobank, see
-// [jsonfield.Unusable].
-func (r refusal) UnusableAnswer() {}
-
-func (r refusal) Unwrap() error { return bank.ErrStatementRowsUnreadable }
-
-// FieldAt is the first of the fields, for a report.
-func (r refusal) FieldAt() (path string, missing bool) {
-	return fmt.Sprintf("[%d].%s", r[0].index, r[0].field), false
-}
-
-// standInMark starts the Description of a stand-in. No decoded text has it: it
-// is not UTF-8, and encoding/json replaces such bytes.
+// standInMark starts the ID of a stand-in. No decoded text has it: it is not
+// UTF-8, and encoding/json replaces such bytes.
 const standInMark = "\xff"
 
-// standIn has what [bank.DrainWindow] tells the row by. The field stands in the
-// Description, so the same row of the next page is equal to it.
-func (r refusedRow) standIn(tx bank.Transaction) bank.Transaction {
-	return bank.Transaction{ID: tx.ID, Time: tx.Time, Description: standInMark + r.field}
+// standIns returns a row for each lost one, so that [bank.DrainWindow] counts
+// it and gives it in its place. The ID has the text of the row: the same row of
+// the next page is equal to it, and no readable row is. One without a time, or
+// with one outside the window from..to that was asked for, gets the end of the
+// window: there it does not move the walk, and is not passed over. timed counts
+// the rest.
+func (p *Page) standIns(from, to time.Time) (rows bank.Transactions, timed int) {
+	rows = make(bank.Transactions, len(p.lost))
+	for i, l := range p.lost {
+		rows[i] = bank.Transaction{ID: standInMark + l.raw, Time: epoch.NewSeconds(to)}
+		if at := l.at.Unix(); l.timed && from.Unix() <= at && at <= to.Unix() {
+			rows[i].Time = l.at
+			timed++
+		}
+	}
+
+	return rows, timed
 }
-
-// standsFor returns the row that tx stands in for, if it does.
-func standsFor(tx *bank.Transaction) (row refusedRow, ok bool) {
-	field, ok := strings.CutPrefix(tx.Description, standInMark)
-
-	return refusedRow{at: tx.Time.Unix(), field: field}, ok
-}
-
-// wrongRow is an error that says where the fault is and shows no value, so
-// package jsonfield leaves it as it is.
-type wrongRow struct{ error }
-
-func (e wrongRow) Unwrap() error { return e.error }
-func (wrongRow) Explained()      {}
-
-// missingField is the error of a row that lacks a field, which it names.
-type missingField struct{ name, text string }
-
-func (e missingField) Error() string { return e.text }
-
-// MissingField is the field's path in the answer, for a report of
-// undocumented behaviour.
-func (e missingField) MissingField() string { return "[]." + e.name }
-
-// NamesField tells package jsonfield that the text says where the fault is
-// and shows no value.
-func (missingField) NamesField() {}
 
 // pageRow is a row and the first field it cannot do without that is absent
 // or null, "" for none. An empty id is a value: the walk can tell such rows.
 type pageRow struct {
 	tx      bank.Transaction
 	missing string
-}
-
-// check returns an error for a field that the row lacks. i is its place among
-// the n rows.
-func (r *pageRow) check(i, n int) error {
-	if r.missing == "" {
-		return nil
-	}
-
-	return missingField{r.missing, fmt.Sprintf("row %d of %d of the statement has no %s", i+1, n, r.missing)}
-}
-
-// read decodes a row of which some fields may not fit, and returns those. id
-// and time have to.
-func (r *pageRow) read(data json.RawMessage) ([]lenient.Left, error) {
-	if json.Unmarshal(data, r) == nil {
-		return nil, nil
-	}
-	data = numericCurrency(data)
-	var tx bank.Transaction
-	in := lenient.Into(&tx, "id", "time")
-	if err := in.UnmarshalJSON(data); err != nil {
-		return nil, err
-	}
-	*r = pageRow{tx: tx, missing: missingIn(data)}
-
-	return in.Dropped(), nil
 }
 
 // numericCurrency turns the letters of a currency code into its number.

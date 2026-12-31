@@ -143,7 +143,9 @@ func checkSearchQuery(query string) error {
 // request. For free-form search use [Client.SearchContacts].
 //
 // An answer without contacts, or with null for it, is an error wrapping
-// [monobank.ErrEmptyResponse], and not an empty list.
+// [monobank.ErrEmptyResponse], and not an empty list. A contact that cannot be
+// read is left out, and a [monobank.RowError] comes beside the page. It counts
+// for the offset of the next page.
 // https://corp-api.monobank.ua/docs/#operation/get-salary-contacts
 func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage, error) {
 	answer, err := c.contacts(ctx, limit, offset)
@@ -151,7 +153,7 @@ func (c *Client) Contacts(ctx context.Context, limit, offset int) (*ContactsPage
 		return nil, err
 	}
 
-	return answer.page(), nil
+	return answer.page(), lostRows("contacts", answer.Contacts.Lost)
 }
 
 func (c *Client) contacts(ctx context.Context, limit, offset int) (*contactsAnswer, error) {
@@ -191,7 +193,8 @@ func (c *Client) contacts(ctx context.Context, limit, offset int) (*contactsAnsw
 // An empty query is not refused: the spec makes it optional, and it is
 // left out of the request, as is a limit of 0 or less.
 //
-// An answer without contacts is an error, as in [Client.Contacts].
+// An answer without contacts is an error, and one that cannot be read is left
+// out, as in [Client.Contacts].
 // https://corp-api.monobank.ua/docs/#operation/search-salary-contacts
 func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset int) (*ContactsPage, error) {
 	answer, err := c.searchContacts(ctx, query, limit, offset)
@@ -199,7 +202,7 @@ func (c *Client) SearchContacts(ctx context.Context, query string, limit, offset
 		return nil, err
 	}
 
-	return answer.page(), nil
+	return answer.page(), lostRows("contacts", answer.Contacts.Lost)
 }
 
 func (c *Client) searchContacts(ctx context.Context, query string, limit, offset int) (*contactsAnswer, error) {
@@ -241,9 +244,10 @@ func (c *Client) readContacts(req *http.Request) (*contactsAnswer, error) {
 	if err := c.do(req.WithContext(ctx), &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if out.Contacts == nil {
+	if out.Contacts.Rows == nil {
 		return nil, seen.Missing("contacts", noFieldError("contacts"))
 	}
+	_ = seen.Rows(lostRows("contacts", out.Contacts.Lost)) // the caller makes it again
 
 	return &out, nil
 }

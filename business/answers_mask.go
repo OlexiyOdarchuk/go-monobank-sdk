@@ -33,6 +33,12 @@ func (registryStatusAnswer) Format(f fmt.State, verb rune) { maskFormat(f, verb)
 func (contactsAnswer) LogValue() slog.Value          { return maskValue() }
 func (contactsAnswer) Format(f fmt.State, verb rune) { maskFormat(f, verb) }
 
+func (recipientsAnswer) LogValue() slog.Value          { return maskValue() }
+func (recipientsAnswer) Format(f fmt.State, verb rune) { maskFormat(f, verb) }
+
+func (statementPage) LogValue() slog.Value          { return maskValue() }
+func (statementPage) Format(f fmt.State, verb rune) { maskFormat(f, verb) }
+
 func (uploadAnswer) LogValue() slog.Value          { return maskValue() }
 func (uploadAnswer) Format(f fmt.State, verb rune) { maskFormat(f, verb) }
 

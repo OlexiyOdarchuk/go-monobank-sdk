@@ -121,15 +121,10 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 		return
 	}
 	a.dropped = read.Dropped()
-	if refused, ok := read.(interface{ Refused() error }); ok && refused.Refused() != nil {
-		a.good = false
-		a.look(func(pkg *Package) { a.answer(pkg, undoc.ReturnedDecodeError).Unparsed(refused.Refused()) })
-	}
 }
 
 // lenientAnswer is what an answer was decoded into with optional fields left
-// out: a [lenient.Answer], or a page of a statement. One with rows that the call
-// refuses has a method Refused with their error too.
+// out: a [lenient.Answer], a list of package rowerr or a page of a statement.
 type lenientAnswer interface {
 	Model() any
 	Dropped() []lenient.Left
@@ -157,6 +152,28 @@ func (a *Answer) Missing(path string, err error) error {
 			a.answer(pkg, undoc.ReturnedDecodeError).Unparsed(unreadable(path))
 		} else {
 			a.answer(pkg, undoc.ReturnedDecodeError).Missing(path)
+		}
+	})
+
+	return err
+}
+
+// Rows gives the warn for err, the error of rows that the call left out of an
+// answer already given to [Answer.Decoded], and returns err, which may be nil.
+func (a *Answer) Rows(err error) error {
+	if err == nil {
+		return nil
+	}
+	a.good = false
+	a.look(func(pkg *Package) {
+		at, missing := "", false
+		if field, ok := errors.AsType[undoc.FieldError](err); ok {
+			at, missing = field.FieldAt()
+		}
+		if missing {
+			a.answer(pkg, undoc.ReturnedDecodeError).Missing(at)
+		} else {
+			a.answer(pkg, undoc.ReturnedDecodeError).Unparsed(err)
 		}
 	})
 

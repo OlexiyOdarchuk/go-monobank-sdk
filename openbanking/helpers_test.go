@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -736,4 +737,44 @@ func TestRequestTestCertificate_errCode(t *testing.T) {
 		require.ErrorAs(t, err, &accepted, body)
 		require.ErrorContains(t, err, "Q7", body)
 	}
+}
+
+// An entry that is no object costs neither the other entries nor the next pages.
+func TestTransactionsAll_unreadableRows(t *testing.T) {
+	odd := func(s string) string { return strings.Replace(s, `"booked":[`, `"booked":[7,`, 1) }
+	s := &statement{pages: map[string]string{
+		"":  odd(page("A", []string{"b1"}, []string{"p1"})),
+		"A": odd(page("", []string{"b2"}, nil)),
+	}}
+	ids, errs := drain(t.Context(), s.client(t), statementOptions())
+	assert.Equal(t, []string{"b1", "p1", "b2"}, ids)
+	require.Len(t, errs, 2)
+	for _, err := range errs {
+		row, ok := errors.AsType[*monobank.RowError](err)
+		require.True(t, ok)
+		assert.Zero(t, row.Index)
+		require.EqualError(t, err, ErrUnreadableRow.Error()+": transactions.booked[0] is not an object")
+	}
+
+	// With the next page out of reach more than rows is missing.
+	s.pages["A"] = strings.Replace(odd(page("B", []string{"b2"}, nil)), "pageId", "other", 1)
+	ids, errs = drain(t.Context(), s.client(t), statementOptions())
+	assert.Equal(t, []string{"b1", "p1", "b2"}, ids)
+	require.Len(t, errs, 2)
+	require.ErrorIs(t, errs[1], ErrUnreadablePageLink)
+	require.ErrorIs(t, errs[1], ErrUnreadableRow)
+	_, only := errors.AsType[*monobank.RowError](errs[1])
+	assert.False(t, only)
+}
+
+// Which balances an account has is not known then, so it is not only a row.
+func TestAccounts_balancesNotAList(t *testing.T) {
+	cli, _ := newTestClient(t, jsonHandler(http.StatusOK, `{"accounts":[{"resourceId":"a","balances":7},7]}`))
+	accounts, err := cli.Accounts(t.Context(), AccountsOptions{AccountOptions: AccountOptions{ConsentID: "c1"}, WithBalance: true})
+	assert.Len(t, accounts, 1)
+	require.ErrorIs(t, err, ErrUnreadableRow)
+	require.ErrorContains(t, err, "accounts[0].balances is not a list")
+	require.ErrorContains(t, err, "accounts[1] is not an object")
+	_, only := errors.AsType[*monobank.RowError](err)
+	assert.False(t, only)
 }

@@ -3,6 +3,7 @@ package corporate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -206,8 +207,8 @@ func TestGrantsIter_context(t *testing.T) {
 	})
 }
 
-// An unreadable row costs neither the other grants nor the next pages, and
-// the error is the last element.
+// An unreadable row costs neither the other grants nor the next pages: its
+// error comes after the grants of its page.
 func TestGrantsIter_unreadableRows(t *testing.T) {
 	pages := map[string]string{
 		"":  `{"grants":[{"name":"1"},null,{"name":"2"}],"nextCursor":"a"}`,
@@ -215,23 +216,38 @@ func TestGrantsIter_unreadableRows(t *testing.T) {
 		"b": `{"grants":[7,{"name":"4"}]}`,
 	}
 	b := &grantsBank{answer: func(_ int, cursor string) (int, string) { return 200, pages[cursor] }}
-	names, err := collect(b.client(t), context.Background())
-	assert.Equal(t, []string{"1", "2", "3", "4"}, names)
-	require.ErrorIs(t, err, ErrGrantsUnreadable)
-	assert.ErrorContains(t, err, "page 1")
-	assert.ErrorContains(t, err, "page 3")
+	// walk gives the names, "row N" for an unreadable one, and the last error.
+	walk := func() (got []string, last error) {
+		for g, err := range b.client(t).GrantsIter(context.Background()) {
+			require.NoError(t, last, "it ends the walk")
+			if row, ok := errors.AsType[*monobank.RowError](err); ok {
+				require.ErrorIs(t, err, ErrGrantsUnreadable)
+				got = append(got, fmt.Sprintf("row %d", row.Index))
+			} else if err != nil {
+				last = err
+			} else {
+				got = append(got, g.Name)
+			}
+		}
 
-	// The error that ends the walk does not hide it.
+		return got, last
+	}
+	got, err := walk()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1", "2", "row 1", "3", "4", "row 0"}, got)
+
 	pages["a"] = `{}`
-	names, err = collect(b.client(t), context.Background())
-	assert.Equal(t, []string{"1", "2"}, names)
-	require.ErrorIs(t, err, ErrGrantsUnreadable)
+	got, err = walk()
+	assert.Equal(t, []string{"1", "2", "row 1"}, got)
 	require.ErrorIs(t, err, monobank.ErrEmptyResponse)
 
-	pages["a"] = `{"grants":[{"name":"3"}],"nextCursor":1}`
-	names, err = collect(b.client(t), context.Background())
-	assert.Equal(t, []string{"1", "2", "3"}, names)
+	// More than rows is lost then, although a row is too.
+	pages["a"] = `{"grants":[{"name":"3"},null],"nextCursor":1}`
+	got, err = walk()
+	assert.Equal(t, []string{"1", "2", "row 1", "3"}, got)
+	require.ErrorIs(t, err, ErrGrantsUnreadable)
 	require.ErrorContains(t, err, "nextCursor")
+	require.ErrorContains(t, err, "row 2 of 2")
 }
 
 // A wait refused before a retry ends the call with the bank's last answer.
