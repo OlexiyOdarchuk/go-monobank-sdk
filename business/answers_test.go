@@ -292,6 +292,7 @@ func TestPayslipWrite_unreadableAnswer(t *testing.T) {
 // A 200 says that the bank took the request, also when its body cannot be
 // read to the end.
 func TestPayslipWrite_bodyNotReadToTheEnd(t *testing.T) {
+	t.Parallel()
 	broken := map[string]struct {
 		handler http.HandlerFunc
 		opts    []monobank.Option
@@ -339,6 +340,7 @@ func TestPayslipWrite_bodyNotReadToTheEnd(t *testing.T) {
 		}
 		for name, tc := range broken {
 			t.Run(call.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
 				wait := time.Minute
 				if errors.Is(tc.want, context.DeadlineExceeded) {
 					wait = 300 * time.Millisecond
@@ -352,6 +354,7 @@ func TestPayslipWrite_bodyNotReadToTheEnd(t *testing.T) {
 		}
 		// Without a 200 the error stays as it is.
 		t.Run(call.name+"/no answer", func(t *testing.T) {
+			t.Parallel()
 			err := do(t, noAnswer, 300*time.Millisecond)
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 			assert.NotErrorIs(t, err, ErrOutcomeUnknown)

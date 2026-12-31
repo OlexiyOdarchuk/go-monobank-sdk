@@ -557,25 +557,30 @@ func checkDrained(t *testing.T, name string, bank *fakeStatementBank, from, to i
 	}
 	assert.Equal(t, overflowing, reported, "%s: overflow reported for exactly the full seconds", name)
 
+	// No testify in the loops: with -race it took most of the time.
 	seen := map[string]bool{}
 	for i, id := range got.ids {
-		require.False(t, seen[id], "%s: %s twice", name, id)
+		if seen[id] {
+			t.Fatalf("%s: %s twice", name, id)
+		}
 		seen[id] = true
-		if i > 0 {
-			require.LessOrEqual(t, timeOf[got.ids[i-1]], timeOf[id], "%s: not oldest first", name)
+		if i > 0 && timeOf[got.ids[i-1]] > timeOf[id] {
+			t.Fatalf("%s: %s is not oldest first", name, id)
 		}
 	}
 	for _, r := range bank.rows {
 		inWindow := r.ts >= from && r.ts <= to
 		switch {
-		case !inWindow:
-			assert.False(t, seen[r.id], "%s: %s outside the window", name, r.id)
-		case !overflowing[r.ts]:
-			assert.True(t, seen[r.id], "%s: %s missing", name, r.id)
+		case !inWindow && seen[r.id]:
+			t.Errorf("%s: %s outside the window", name, r.id)
+		case inWindow && !overflowing[r.ts] && !seen[r.id]:
+			t.Errorf("%s: %s missing", name, r.id)
 		}
 	}
 	for _, req := range bank.requests() {
-		require.Less(t, req[0], req[1], "%s: request with from >= to", name)
+		if req[0] >= req[1] {
+			t.Fatalf("%s: request with from >= to: %d, %d", name, req[0], req[1])
+		}
 	}
 }
 
