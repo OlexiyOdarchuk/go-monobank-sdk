@@ -11,10 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -92,33 +94,37 @@ type grantsWire struct {
 }
 
 // page reads w. The error names what could not be read; the page has the rest.
+// It has no [monobank.RowError] if the cursor is lost, as the list may go on.
 func (w grantsWire) page() (*GrantsListResponse, error) {
 	out := GrantsListResponse{Grants: make(GrantList, 0, len(w.Grants))}
-	var problems []string
+	var lost []rowerr.Lost
 	for i, row := range w.Grants {
 		var g grantWire
-		// null decodes into a struct without an error.
-		if len(row) == 0 || row[0] != '{' || json.Unmarshal(row, &g) != nil {
-			problems = append(problems, fmt.Sprintf("row %d of %d", i+1, len(w.Grants)))
+		err := rowerr.NotObject(row)
+		if err == nil {
+			err = jsonfield.Unmarshal(row, &g)
+		}
+		if err != nil {
+			lost = append(lost, rowerr.Lost{Index: i, Field: rowerr.FieldOf(err), Err: err})
 
 			continue
 		}
 		out.Grants = append(out.Grants, g.grant())
 	}
+	err := rowerr.New("grants", lost, ErrGrantsUnreadable.Error()+": ", func(l rowerr.Lost) error {
+		return fmt.Errorf("%w: row %d of %d: %w", ErrGrantsUnreadable, l.Index+1, len(w.Grants), l.Err)
+	})
 	if len(w.NextCursor) > 0 && json.Unmarshal(w.NextCursor, &out.NextCursor) != nil {
 		out.NextCursor = nil
-		problems = append(problems, "nextCursor, so the list may go on")
+		err = rowerr.End(err, fmt.Errorf("%w: nextCursor, so the list may go on", ErrGrantsUnreadable))
 	}
 	// An empty cursor asks for the first page, so a caller that loops until
 	// nil would start over.
 	if out.NextCursor != nil && strings.TrimSpace(*out.NextCursor) == "" {
 		out.NextCursor = nil
 	}
-	if problems != nil {
-		return &out, fmt.Errorf("%w: %s", ErrGrantsUnreadable, strings.Join(problems, ", "))
-	}
 
-	return &out, nil
+	return &out, err
 }
 
 func (w grantsWire) LogValue() slog.Value {
@@ -218,8 +224,10 @@ func (p GrantsListResponse) Format(f fmt.State, verb rune) { redact.Format(f, ve
 // [Client.GrantsIter] reads all pages and keeps to the limit below.
 //
 // A row that is not a JSON object, null included, is not in the page, and the
-// error beside the page matches [ErrGrantsUnreadable]; the other rows and the
-// cursor are there, so a caller can go on. An answer without grants is an
+// error beside the page has a [monobank.RowError] for it, which matches
+// [ErrGrantsUnreadable] too; the other rows and the cursor are there, so a caller
+// can go on. A nextCursor that cannot be read is an ErrGrantsUnreadable without a
+// RowError: there may be more grants, and nothing leads to them. An answer without grants is an
 // error wrapping monobank.ErrEmptyResponse, without a page. In the text
 // fields of a row a number is kept as text, and a value of another type is
 // left empty.

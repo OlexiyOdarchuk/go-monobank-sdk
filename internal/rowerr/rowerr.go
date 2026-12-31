@@ -170,7 +170,7 @@ func (l *List[T]) UnmarshalJSON(data []byte) error {
 			continue
 		}
 		if err := jsonfield.Unmarshal(raw, &row); err != nil {
-			lost.Field, lost.Err = fieldOf(err), err
+			lost.Field, lost.Err = FieldOf(err), err
 		} else if r, ok := any(&row).(Lacker); ok && r.Lacks() != "" {
 			lost.Field, lost.Missing = r.Lacks(), true
 			lost.Err = errors.New("no " + lost.Field)
@@ -228,9 +228,9 @@ func NotObject(raw json.RawMessage) error {
 	}
 }
 
-// fieldOf is the path of the field that err, of [jsonfield.Unmarshal], is
+// FieldOf is the path of the field that err, of [jsonfield.Unmarshal], is
 // about, "" if it does not say.
-func fieldOf(err error) string {
+func FieldOf(err error) string {
 	if at, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		return at.Field
 	}

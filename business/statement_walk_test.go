@@ -648,3 +648,68 @@ func TestStatementWalk_givenOnAPartOfTheSecond(t *testing.T) {
 	w = statementWalk{seen: map[statementKey]int{keyOf(a): 1, keyOf(b): 1}}
 	assert.Equal(t, []bool{true}, w.given(StatementItems{aClosed}, true))
 }
+
+// Whatever rows cannot be read, the walk gives each of the others once and
+// reports every bad one.
+func TestStatementAll_unreadableRowsProperty(t *testing.T) {
+	paged := 0
+	for seed := range uint64(300) {
+		rng := rand.New(rand.NewPCG(seed, 0x677))
+		var rows []fakeRow
+		want, bad := []string{}, 0
+		ts := t0
+		pageSize := 2 + rng.IntN(5)
+		for i := range 5 + rng.IntN(40) {
+			ts += rng.Int64N(3)
+			row := fakeRow{id: fmt.Sprintf("r%d", i), ts: ts, fields: fmt.Sprintf(`"id":"r%d","amount":1`, i)}
+			switch rng.IntN(12) {
+			case 0:
+				row.fields = fmt.Sprintf(`"id":"r%d","amount":"x"`, i)
+			case 1:
+				row.fields = fmt.Sprintf(`"id":"r%d"`, i)
+			case 2: // the last of the two times counts, so the bank still sorts it
+				row.fields = fmt.Sprintf(`"id":"r%d","amount":1,"time":null`, i)
+			case 3:
+				row.fields = fmt.Sprintf(`"id":"r%d","amount":1,"time":"x"`, i)
+			default:
+				want = append(want, row.id)
+				bad--
+			}
+			bad++
+			rows = append(rows, row)
+		}
+		bank := newFakeBank(t, rows)
+		bank.excludesFrom = seed%2 == 0
+		got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001",
+			time.Unix(t0, 0), time.Unix(ts, 0), pageSize), false)
+		require.ElementsMatch(t, want, got.ids, "seed %d", seed)
+		require.GreaterOrEqual(t, len(got.errs), bad, "seed %d", seed)
+		for _, err := range got.errs {
+			_, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok, "seed %d: %v", seed, err)
+		}
+		if len(bank.requests()) > 2 {
+			paged++
+		}
+	}
+	assert.Greater(t, paged, 100)
+}
+
+// Nothing tells where such a page ends, so the rest cannot be asked for.
+func TestStatementAll_fullPageWithoutATime(t *testing.T) {
+	for _, n := range []int{StatementMaxLimit, StatementMaxLimit - 1} {
+		body := "[" + strings.TrimSuffix(strings.Repeat(`{"id":"a","amount":1},`, n), ",") + "]"
+		got := drain(clientAnswering(t, body).StatementAll(context.Background(), "UA293220010000026000000000001",
+			time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
+		assert.Empty(t, got.ids)
+		last := got.errs[len(got.errs)-1]
+		_, only := errors.AsType[*monobank.RowError](last)
+		assert.Equal(t, n < StatementMaxLimit, only)
+		if n == StatementMaxLimit {
+			require.ErrorIs(t, last, ErrStatementOrder)
+			require.Len(t, got.errs, n+1)
+		} else {
+			require.Len(t, got.errs, n)
+		}
+	}
+}

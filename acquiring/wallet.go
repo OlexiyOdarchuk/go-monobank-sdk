@@ -25,7 +25,7 @@ import (
 // mask, log individual elements or just the count.
 //
 // A card that is null or has no CardToken or MaskedPan is left out, and the
-// others come together with an error.
+// others come together with a [monobank.RowError].
 func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, error) {
 	q := url.Values{}
 	if walletID != "" {
@@ -45,8 +45,7 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 		if err != nil {
 			return nil, err
 		}
-		// A card has no field that may stand in an error.
-		out.Wallet, err = readRows("wallet", "", rows, readWalletCard)
+		out.Wallet, err = readRows("wallet", rows, readWalletCard)
 
 		return &out, err
 	})

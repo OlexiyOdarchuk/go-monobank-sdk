@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // accountsPath is the account-information collection.
@@ -44,8 +45,8 @@ type TransactionsResponse struct {
 // frequencyPerDay instead of N+1.
 //
 // An account without a resourceId is left out, and so is a balance that
-// [Client.Balances] would leave out. The error then wraps [ErrUnreadableRow]
-// and comes beside the accounts that could be read, so look at the list also
+// [Client.Balances] would leave out. The error then has a [monobank.RowError] for
+// each, which wraps [ErrUnreadableRow], and comes beside the accounts that could be read, so look at the list also
 // when there is an error. Another field of an account that cannot be read is
 // empty.
 func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountList, error) {
@@ -85,8 +86,8 @@ func (c *Client) Accounts(ctx context.Context, opts AccountsOptions) (AccountLis
 //
 // A balance is left out when its balanceAmount has no currency or an amount
 // that is not a number in the form of the spec, or when its
-// creditLimitIncluded is neither true nor false. The error then wraps
-// [ErrUnreadableRow] and comes beside the balances that could be read, so look
+// creditLimitIncluded is neither true nor false. The error then has a
+// [monobank.RowError] for each, which wraps [ErrUnreadableRow], and comes beside the balances that could be read, so look
 // at the result also when there is an error. Another field that cannot be read
 // is empty.
 func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOptions) (*BalancesResponse, error) {
@@ -126,7 +127,9 @@ func (c *Client) Balances(ctx context.Context, accountID string, opts AccountOpt
 // from the list the Berlin Group standard names, which the bank does not
 // document: see [AccountReport.Pending]. A field of an entry that does not
 // have the form of the spec is left empty, and the page is still returned:
-// see [Transaction.UnmarshalJSON].
+// see [Transaction.UnmarshalJSON]. An entry that is not an object at all is left
+// out, and the error beside the page has a [monobank.RowError] for it, which
+// wraps [ErrUnreadableRow].
 //
 // Paging is cursor-based: when Transactions.Links.Next is set, pull its
 // pageId query parameter (see [NextPageID]) into opts.PageID and repeat
@@ -174,15 +177,15 @@ func (c *Client) Transactions(
 	opts.apply(req.Header)
 
 	wire, err := read[statementWire](c, req, "account")
-	if err != nil {
+	if wire == nil {
 		return nil, err
 	}
 	page := wire.page()
 	if _, ok := NextPageID(page); !ok && hasNextLink(page) {
-		return page, ErrUnreadablePageLink
+		err = rowerr.End(err, ErrUnreadablePageLink)
 	}
 
-	return page, nil
+	return page, err
 }
 
 // NextPageID extracts the pageId cursor from a statement's next-page

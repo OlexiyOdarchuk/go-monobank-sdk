@@ -1,13 +1,15 @@
 package openbanking
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"strings"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 )
 
 // The types of this file read the answers in which an odd field must not cost
@@ -131,29 +133,21 @@ func (w startAuthorisationWire) Format(f fmt.State, verb rune) { redact.Format(f
 
 // unreadable collects the rows, and the fields of rows, that were left out.
 type unreadable struct {
-	path  string // of the first one
-	texts []string
+	path string // of the first one
+	rows []*monobank.RowError
+	// more is for the first list that is lost as a whole, so that nothing tells
+	// how many rows are missing.
+	more error
 }
 
-func (u *unreadable) add(row, field, text string) {
-	if u.path == "" {
-		u.path = row + field
-	}
-	u.texts = append(u.texts, row+text)
+// add takes the row at index i of its list, whose path is row.
+func (u *unreadable) add(i int, row, field, text string) {
+	u.path = cmp.Or(u.path, row+field)
+	u.rows = append(u.rows, &monobank.RowError{Index: i, Err: fmt.Errorf("%w: %s%s", ErrUnreadableRow, row, text)})
 }
-
-// maxNamedRows limits the text of the error.
-const maxNamedRows = 3
 
 func (u *unreadable) err() error {
-	switch n := len(u.texts); {
-	case n == 0:
-		return nil
-	case n > maxNamedRows:
-		return fmt.Errorf("%w: %s; and %d more", ErrUnreadableRow, strings.Join(u.texts[:maxNamedRows], "; "), n-maxNamedRows)
-	default:
-		return fmt.Errorf("%w: %s", ErrUnreadableRow, strings.Join(u.texts, "; "))
-	}
+	return rowerr.End(rowerr.Join(u.rows, ErrUnreadableRow.Error()+": "), u.more)
 }
 
 type accountsWire struct {
@@ -171,15 +165,16 @@ func (w *accountsWire) read() (*AccountsResponse, unreadable) {
 		row := fmt.Sprintf("accounts[%d]", i)
 		switch {
 		case r.value == nil:
-			lost.add(row, "", " is not an object")
+			lost.add(i, row, "", " is not an object")
 
 			continue
 		case isBlank(string(r.value.ResourceID)):
-			lost.add(row, ".resourceId", " has no resourceId")
+			lost.add(i, row, ".resourceId", " has no resourceId")
 
 			continue
 		case r.value.Balances.odd:
-			lost.add(row, ".balances", ".balances is not a list")
+			lost.path = cmp.Or(lost.path, row+".balances")
+			lost.more = cmp.Or(lost.more, fmt.Errorf("%w: %s.balances is not a list", ErrUnreadableRow, row))
 		}
 		account := AccountDetails{
 			ResourceID: string(r.value.ResourceID), IBAN: string(r.value.IBAN),
@@ -250,20 +245,20 @@ func readBalances(of string, rows []balanceRowWire, lost *unreadable) []Balance 
 	for i, r := range rows {
 		row := fmt.Sprintf("%sbalances[%d]", of, i)
 		if r.value == nil {
-			lost.add(row, "", " is not an object")
+			lost.add(i, row, "", " is not an object")
 
 			continue
 		}
 		amount, credit := r.value.BalanceAmount.value, r.value.CreditLimitIncluded
 		switch {
 		case amount == nil:
-			lost.add(row, ".balanceAmount", noAmount)
+			lost.add(i, row, ".balanceAmount", noAmount)
 		case !currencyPattern.MatchString(string(amount.Currency)):
-			lost.add(row, ".balanceAmount.currency", noAmount)
+			lost.add(i, row, ".balanceAmount.currency", noAmount)
 		case !amountPattern.MatchString(string(amount.Value)):
-			lost.add(row, ".balanceAmount.amount", noAmount)
+			lost.add(i, row, ".balanceAmount.amount", noAmount)
 		case credit.odd: // without it the credit limit may pass for the customer's own money
-			lost.add(row, ".creditLimitIncluded", " has no readable creditLimitIncluded")
+			lost.add(i, row, ".creditLimitIncluded", " has no readable creditLimitIncluded")
 		default:
 			out = append(out, Balance{
 				BalanceAmount:       Amount{Currency: string(amount.Currency), Value: string(amount.Value)},

@@ -614,9 +614,10 @@ func TestStatement_badRowKeepsTheOthers(t *testing.T) {
 			require.Len(t, rows, 2, "the readable rows come with the error")
 			assert.Equal(t, "ok", rows[0].InvoiceID)
 			assert.Equal(t, "ok", rows[1].InvoiceID)
-			if strings.Contains(row, `"i"`) {
-				assert.Contains(t, err.Error(), "invoiceId i")
-			}
+			assert.NotContains(t, err.Error(), "invoiceId i", "nothing of the answer is quoted")
+			row, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok)
+			assert.Equal(t, 1, row.Index, "the row of the statement, not one of its refunds")
 		})
 	}
 
@@ -633,7 +634,7 @@ func TestStatement_badRowKeepsTheOthers(t *testing.T) {
 // A long list of bad rows must not make an error of any length.
 func TestStatement_manyBadRows(t *testing.T) {
 	_, err := answering(`{"list":[`+strings.Repeat(`{},`, 5000)+`{}]}`).Statement(t.Context(), time.Unix(statementFrom, 0), time.Time{}, "")
-	require.ErrorContains(t, err, "5001")
+	require.ErrorContains(t, err, "; and 4998 more")
 	assert.Less(t, len(err.Error()), 500)
 }
 
@@ -881,7 +882,7 @@ func TestWallet_badRowKeepsTheOthers(t *testing.T) {
 		assert.Equal(t, []acquiring.WalletCard{{CardToken: "tok-good", MaskedPan: "424242******4242"}}, cards)
 	}
 	_, err := answering(`{"wallet":[null,{}]}`).Wallet(t.Context(), "w")
-	require.ErrorContains(t, err, "2 of 2")
+	require.ErrorContains(t, err, "wallet[1]")
 }
 
 // The spec does not require the file. With an e-mail the letter is what

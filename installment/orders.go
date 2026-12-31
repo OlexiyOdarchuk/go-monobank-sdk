@@ -392,9 +392,10 @@ func hasField(v reflect.Value) bool {
 // one that cannot be read is an error without a result.
 //
 // A return in ReverseList whose sum is missing or cannot be read is left out.
-// The error, an ErrIncompleteResponse too, names it by its position, counting
-// from 1, and comes beside the order with the other returns. The same goes for
-// a reverse_list that is not a list. Do not count or add up the returns then.
+// The error has a [monobank.RowError] for it, which is an ErrIncompleteResponse
+// too and names it by its position, counting from 1, and comes beside the order
+// with the other returns. A reverse_list that is not a list is such an error
+// without a RowError. Do not count or add up the returns then.
 //
 // An [*APIError] may have an empty Message, here and in
 // [Client.CheckPaid]: decide by its StatusCode.

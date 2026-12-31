@@ -178,7 +178,7 @@ func TestDecodeError_namesTheFieldNotTheValue(t *testing.T) {
 		"acquiring, not an object": {`["` + value + `"]`, "not a JSON object", func(o ...monobank.Option) error {
 			return fails(acquiring.New("tok", o...).InvoiceStatus(ctx, "a"))
 		}},
-		"acquiring, a list": {`{"list":[{"qrId":["` + value + `"]}]}`, `field "[0].qrId"`, func(o ...monobank.Option) error {
+		"acquiring, a list": {`{"list":[{"qrId":["` + value + `"]}]}`, `list[0]: field "qrId"`, func(o ...monobank.Option) error {
 			return fails(acquiring.New("tok", o...).QRList(ctx))
 		}},
 		"acquiring": {`{"invoiceId":"a","status":"success","amount":"` + value + `"}`, "amount that cannot be read", func(o ...monobank.Option) error {

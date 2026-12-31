@@ -31,7 +31,8 @@ import "fmt"
 // RowError as if the row had been read.
 type RowError struct {
 	// Index is the place of the row, from 0, in its list of the answer it came
-	// in. An iterator reads many answers, and Index counts anew in each.
+	// in. An iterator reads many answers, and Index counts anew in each. Where an
+	// answer has more than one list, Err names it.
 	Index int
 	// Err says which row it is, what is wrong with it and, where the field is
 	// known, its name, never what the row holds. It wraps the error of the

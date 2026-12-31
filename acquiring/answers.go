@@ -22,7 +22,9 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -79,7 +81,7 @@ func (e *answerError) at(path string, missing bool) *answerError {
 
 // fieldOf is the field that err is about.
 func fieldOf(err error) (path string, missing bool) {
-	if e, ok := errors.AsType[*answerError](err); ok {
+	if e, ok := errors.AsType[undoc.FieldError](err); ok {
 		return e.FieldAt()
 	}
 
@@ -695,11 +697,11 @@ func (o object) list(name string, required bool) ([]json.RawMessage, error) {
 	return rows, nil
 }
 
-// readList sends a read about asked and reads the list name of its answer. One row of a
-// wrong type fails the call; [readRows] is for the lists of money. model is
-// the body around the rows.
+// readList sends a read about asked and reads the list name of its answer. A
+// row that cannot be read is left out, as in [readRows], which is for the lists
+// of money. model is the body around the rows.
 func readList[T, Row any](c *Client, req *http.Request, asked askedFor, name string, required bool, model func([]Row) *T) ([]Row, error) {
-	var out []Row
+	var out rowerr.List[Row]
 	_, err := fetch(c, req, asked, func(o object) (*T, error) {
 		if _, err := o.list(name, required); err != nil {
 			return nil, err
@@ -710,76 +712,59 @@ func readList[T, Row any](c *Client, req *http.Request, asked askedFor, name str
 			}
 		}
 
-		return model(out), nil
+		return model(out.Rows), lostRows(name, out.Lost)
 	})
 
-	return out, err
+	return out.Rows, err
 }
 
-// maxNamedRows bounds the text of the error of [readRows].
-const maxNamedRows = 3
-
 // readRows reads the rows of the list name one by one. The rows that read
-// says are unusable are left out and named in the error, by position and by
-// the field idName: one bad row must neither pass for an empty one nor hide
-// the others.
-func readRows[T any](name, idName string, rows []json.RawMessage, read func(object) (T, error)) ([]T, error) {
+// says are unusable are left out and named in the error, by position: one bad
+// row must neither pass for an empty one nor hide the others.
+func readRows[T any](name string, rows []json.RawMessage, read func(object) (T, error)) ([]T, error) {
 	if rows == nil {
 		return nil, nil
 	}
 	out := make([]T, 0, len(rows))
-	var named []string
-	var causes []error
-	first, missing := "", false
-	bad := 0
+	var bad []rowerr.Lost
 	for i, raw := range rows {
-		var o object
+		err := rowerr.NotObject(raw)
 		var row T
-		err := jsonfield.Unmarshal(raw, &o)
-		switch {
-		case err != nil:
-			err = &answerError{text: "not an object", causes: []error{err}}
-		case o == nil:
-			err = incomplete("null")
-		default:
-			row, err = read(o)
+		if err == nil {
+			var o object
+			if err = jsonfield.Unmarshal(raw, &o); err == nil {
+				row, err = read(o)
+			}
 		}
 		if err == nil {
 			out = append(out, row)
 
 			continue
 		}
-		bad++
-		if bad == 1 {
-			first, missing = fieldOf(err)
-			first = strings.TrimSuffix(fmt.Sprintf("%s[%d].%s", name, i, first), ".")
-		}
-		if bad > maxNamedRows {
-			continue
-		}
-		at := fmt.Sprintf("%s[%d]", name, i)
-		if id := o.text(idName); id != "" {
-			at += " (" + idName + " " + banktext.Line(id) + ")"
-		}
-		named = append(named, at+": "+strings.TrimPrefix(err.Error(), "acquiring: "))
-		causes = append(causes, err)
-	}
-	if bad == 0 {
-		return out, nil
-	}
-	text := fmt.Sprintf("acquiring: %d of %d rows cannot be used: %s", bad, len(rows), strings.Join(named, "; "))
-	if bad > maxNamedRows {
-		text += "; and others"
+		field, missing := fieldOf(err)
+		bad = append(bad, rowerr.Lost{Index: i, Field: field, Missing: missing, Err: err})
 	}
 
-	return out, (&answerError{text: text, causes: causes}).at(first, missing)
+	return out, lostRows(name, bad)
+}
+
+// lostRows is the error for the rows of the list name that were left out, nil
+// if there are none.
+func lostRows(name string, lost []rowerr.Lost) error {
+	const prefix = "acquiring: rows that cannot be used: "
+
+	return rowerr.New(name, lost, prefix, func(l rowerr.Lost) error {
+		text := strings.TrimPrefix(strings.TrimPrefix(l.Err.Error(), prefix), "acquiring: ")
+
+		return (&answerError{text: fmt.Sprintf("%s%s[%d]: %s", prefix, name, l.Index, text), causes: []error{l.Err}}).at(l.Field, l.Missing)
+	})
 }
 
 // readInvoice reads the state of an invoice. An entry of cancelList or a
 // finalAmount that cannot be used gives an error next to the state: without
 // the entry a refund would go unseen, and 0 is not what was captured.
 func readInvoice(o object) (*InvoiceStatusResponse, error) {
-	refunds, refundsErr := readRefunds(o, "extRef", readCancelOp)
+	refunds, refundsErr := readRefunds(o, readCancelOp)
 	o.drop(fieldCancelList)
 	out, bad := decode[InvoiceStatusResponse](o)
 	out.CancelList = refunds
@@ -787,7 +772,7 @@ func readInvoice(o object) (*InvoiceStatusResponse, error) {
 		return &out, err
 	}
 
-	return &out, both(unreadable(bad, "finalAmount"), refundsErr)
+	return &out, rowerr.End(refundsErr, unreadable(bad, "finalAmount"))
 }
 
 // both returns one error of a and b, either of which may be nil.
@@ -801,7 +786,7 @@ func both(a, b error) error {
 
 // readRefunds reads the cancelList of an invoice or of a statement row; an
 // invoice without refunds has none.
-func readRefunds[T any](o object, idName string, read func(object) (T, error)) ([]T, error) {
+func readRefunds[T any](o object, read func(object) (T, error)) ([]T, error) {
 	if o.field(fieldCancelList) == nil {
 		return nil, nil
 	}
@@ -810,7 +795,7 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 		return nil, err
 	}
 
-	return readRows(fieldCancelList, idName, entries, read)
+	return readRows(fieldCancelList, entries, read)
 }
 
 // readCancelOp needs the status. The spec does not require the amount and
@@ -830,7 +815,7 @@ func readCancelOp(o object) (CancelOp, error) {
 
 // readStatementRow needs the money of the row and of each of its refunds.
 func readStatementRow(o object) (StatementInvoice, error) {
-	refunds, err := readRefunds(o, "rrn", readStatementRefund)
+	refunds, err := readRefunds(o, readStatementRefund)
 	if err != nil {
 		return StatementInvoice{}, err
 	}
@@ -882,7 +867,39 @@ const (
 // rowsPage is one page of a list as far as it could be read.
 type rowsPage[T any] struct {
 	rows []T
+	// raw are all the rows as they came.
+	raw []json.RawMessage
 	pageNumber
+}
+
+// lostTexts returns the text of each row that err is about.
+func (p *rowsPage[T]) lostTexts(err error) []string {
+	var out []string
+	for _, row := range rowerr.Of(err) {
+		if row.Index < len(p.raw) {
+			out = append(out, string(p.raw[row.Index]))
+		}
+	}
+
+	return out
+}
+
+// hasNew reports whether the page has a row that is neither in given nor on the
+// page before, of whose rows each stands for one: without a key nothing else
+// tells a row given once more from another one alike. lost and lostBefore are
+// the texts of the rows that cannot be read.
+func (p *rowsPage[T]) hasNew(before *rowsPage[T], key func(T) string, given map[string]bool, lost, lostBefore []string) bool {
+	left := map[any]int{}
+	for _, row := range before.rows {
+		left[row]++
+	}
+	for _, text := range lostBefore {
+		left[text]++
+	}
+	isNew := func(row any) bool { left[row]--; return left[row] < 0 }
+
+	return slices.ContainsFunc(p.rows, func(row T) bool { return !given[key(row)] && isNew(row) }) ||
+		slices.ContainsFunc(lost, func(text string) bool { return isNew(text) })
 }
 
 // pageNumber is what a paged answer says of its place. A number it does not
@@ -920,14 +937,15 @@ func (o object) pageNumber() pageNumber {
 	return n
 }
 
-// walkPages yields the rows of every page from the given one on. fetch
-// returns a page, nil if there is none to go on from, and what is wrong with
-// it. key returns what tells a row from every other one, "" if nothing does:
+// walkPages yields the rows of every page from the given one on, and after them
+// an error for each that cannot be read. fetch returns a page and the error of
+// its rows, or no page and what ends the walk. key returns what tells a row from every other one, "" if nothing does:
 // a row that an earlier page has given is left out by it. The walk ends with an
 // error if the bank does not follow the page number: another currentPage
-// than the one asked for, rows of a page past its own totalPages, or, with no
-// currentPage, the same page maxSamePages times in a row while more are
-// promised. So it does after maxEmptyPages in a
+// than the one asked for, rows of a page past its own totalPages (with no
+// currentPage only if one of them is new: a bank may give its last page once
+// more), or, with no currentPage, the same page maxSamePages times in a row
+// while more are promised. So it does after maxEmptyPages in a
 // row, as the number of pages is then hardly right, and after maxStalePages in
 // a row without a new row: such pages yield nothing, so the caller could not
 // stop the walk.
@@ -940,6 +958,8 @@ func walkPages[T comparable](
 		numbers            pageNumbers
 		repeats            pageRepeats[T]
 		given              = map[string]bool{}
+		before             = &rowsPage[T]{}
+		lostBefore         []string
 	)
 	if page == 0 {
 		page = 1
@@ -965,12 +985,20 @@ func walkPages[T comparable](
 
 			return
 		}
-		if total := got.total(); total > 0 {
+		lost := got.lostTexts(err)
+		if total := got.total(); got.Current == nil && total > 0 && total < page {
+			if got.hasNew(before, key, given, lost, lostBefore) {
+				_ = yield(none, incomplete(fmt.Sprintf("the answer to page %d has new rows, but totalPages %d", page, total)))
+			}
+
+			return
+		} else if total > 0 {
 			last = total
 		}
+		before, lostBefore = got, lost
 		if got.Current != nil {
 			repeats = pageRepeats[T]{} // it is the page asked for, whatever its rows
-		} else if repeats.count(got.rows, err) >= maxSamePages && page < last {
+		} else if repeats.count(got.rows, lost) >= maxSamePages && page < last {
 			_ = yield(none, incomplete(fmt.Sprintf("the same page %d times in a row, up to page %d of %d", maxSamePages, page, last)))
 
 			return
@@ -991,9 +1019,9 @@ func walkPages[T comparable](
 				given[id] = true
 			}
 		}
-		if err != nil {
+		for _, row := range rowerr.Of(err) {
 			stale = 0
-			if !yield(none, err) {
+			if !yield(none, row) {
 				return
 			}
 		}
@@ -1071,22 +1099,18 @@ func (n *pageNumbers) check(asked int, got pageNumber, hasRows bool) error {
 // in between do not matter.
 type pageRepeats[T comparable] struct {
 	rows  []T
-	bad   string
+	bad   []string
 	times int
 }
 
-// count takes the next page: its rows and the error for those that cannot be
+// count takes the next page: its rows and the texts of those that cannot be
 // read. Without a readable row it cannot be told whether two pages are the
 // same.
-func (r *pageRepeats[T]) count(rows []T, err error) int {
-	if len(rows) == 0 && err == nil {
+func (r *pageRepeats[T]) count(rows []T, bad []string) int {
+	if len(rows) == 0 && len(bad) == 0 {
 		return 0
 	}
-	bad := ""
-	if err != nil {
-		bad = err.Error()
-	}
-	if len(rows) == 0 || bad != r.bad || !slices.Equal(rows, r.rows) {
+	if len(rows) == 0 || !slices.Equal(bad, r.bad) || !slices.Equal(rows, r.rows) {
 		r.times = 0
 	}
 	r.rows, r.bad = rows, bad
