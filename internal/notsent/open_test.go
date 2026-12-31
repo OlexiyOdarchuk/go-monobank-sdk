@@ -90,6 +90,7 @@ func TestCall_openErrorOfAnotherCall(t *testing.T) {
 		assert.False(t, notsent.IsOpen(err), "a read, %s", name)
 		assert.False(t, notsent.IsNotSent(err), "a read, %s", name)
 		require.ErrorIs(t, err, io.EOF)
+		assert.False(t, notsent.IsNotSent(read.End(wrap(notSent))), "a read, %s", name)
 
 		err = unsent.End(wrap(foreign))
 		assert.False(t, notsent.IsOpen(err), "not sent, %s", name)
