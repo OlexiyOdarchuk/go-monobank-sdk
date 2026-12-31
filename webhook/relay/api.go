@@ -98,12 +98,15 @@ type APIOptions struct {
 	// temporary files an interrupted write left next to it. Each write
 	// replaces the file with a new one by rename, so a symlink at this
 	// path is replaced by a regular file. A relative path is made absolute
-	// once, in [New], which fails if the working directory is unknown.
+	// once, in [New], which fails if the working directory is unknown. New
+	// also fails, with an error that matches [fs.ErrNotExist], if the
+	// directory of the file does not exist; it does not create one.
 	//
 	// One relay at a time has the file: [New] locks the file with the same
 	// name and ".lock" beside it, waits up to 30 s for another process or
 	// relay to end, and then fails with [ErrStateFileInUse]. Stop the old
-	// process before, or while, the new one starts: see "One process at a
+	// process before, or while, the new one starts, and give both the same
+	// path, not a link to the file: see "One process at a
 	// time" in the package documentation. Keep the file on a local disk.
 	//
 	// A target in it that the options no longer allow (IngressURL,

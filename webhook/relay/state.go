@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
@@ -168,13 +169,39 @@ func absolutePath(path string) (string, error) {
 	return dir + string(filepath.Separator) + path, nil
 }
 
+// checkDirectory fails when there is no directory for the state file at path,
+// an absolute one. Without this New would start without a lock, and a second
+// relay could join it once somebody has made the directory. Any other trouble
+// is left to the lock and to the reading of the file.
+func checkDirectory(path string) error {
+	// Not filepath.Dir, which cleans: see absolutePath.
+	dir, _ := filepath.Split(path)
+	// Windows looks up "file\" as a name that is not valid.
+	if d := strings.TrimRight(dir, string(filepath.Separator)); len(d) > len(filepath.VolumeName(dir)) {
+		dir = d
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%w: its directory does not exist: %w", errState, withoutPath(err))
+	case errors.Is(err, syscall.ENOTDIR), err == nil && !info.IsDir():
+		return fmt.Errorf("%w: its directory does not exist, as a part of the path is not a directory: %w",
+			errState, fs.ErrNotExist)
+	}
+
+	return nil
+}
+
 // openState locks the state file and puts what it holds in memory. Nothing
 // of it is read before the lock is held: the process that has it may still
 // write. Without a lock to be had, the relay works as if alone, with one
-// warning.
+// warning; without a directory for the file it does not start.
 func (a *api) openState() (err error) {
 	a.stateFile, err = absolutePath(a.stateFile)
 	if err != nil {
+		return err
+	}
+	if err := checkDirectory(a.stateFile); err != nil {
 		return err
 	}
 	a.lock, err = lockStateFile(a.stateFile)
