@@ -57,6 +57,8 @@
 // links are public by design, so the package does not strip them from
 // it. It is escaped and cut, see [APIError.Error].
 //
+// A jar id that is not UTF-8 is an error, and nothing is sent.
+//
 // # Logs
 //
 // [Info] and [SendInfo] in slog and in fmt show the id, amounts, goal
@@ -88,6 +90,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -626,6 +629,9 @@ func (c *Client) ByLongID(ctx context.Context, longJarID string) (*Info, error) 
 	if pathid.Invalid(longJarID) {
 		return nil, ErrEmptyJarID
 	}
+	if err := reqtext.String(longJarID, "longJarID", "jar", nil); err != nil {
+		return nil, err
+	}
 	var info *Info
 	var call notsent.Call
 	var seen undocopt.Answer
@@ -824,9 +830,9 @@ func (c *Client) ByShortID(ctx context.Context, clientID string) (*SendInfo, err
 	if !isShareID(clientID) {
 		return nil, ErrInvalidClientID
 	}
-	body, err := json.Marshal(shortIDRequest{C: "hello", ClientID: clientID, Pc: jarShortIDMode})
+	body, err := reqtext.Marshal(shortIDRequest{C: "hello", ClientID: clientID, Pc: jarShortIDMode}, "jar", ErrInvalidClientID)
 	if err != nil {
-		return nil, fmt.Errorf("jar: marshal: %w", err)
+		return nil, err
 	}
 	var info *SendInfo
 	var call notsent.Call

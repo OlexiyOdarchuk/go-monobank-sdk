@@ -15,6 +15,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/currency"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -389,6 +390,9 @@ func noIDOfWrite(seen *undocopt.Answer) error {
 // do is [monobank.Client.Do] of this package: an errCode in the answer is an
 // error whatever stands beside it, see package errcode.
 func (c *Client) do(req *http.Request, v any, statuses ...int) error {
+	if err := reqtext.URL(req.URL, "business", ErrInvalidRequest); err != nil {
+		return err
+	}
 	*req = *req.WithContext(errcode.Strict(req.Context()))
 
 	return c.c.Do(req, v, statuses...)

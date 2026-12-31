@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -427,7 +428,7 @@ func TestCreateOrder_refusalText(t *testing.T) {
 }
 
 // The rules for text and phones agree with a reading by hand, and what they
-// let through is sent once.
+// let through is sent once, if it is UTF-8.
 func FuzzCreateOrderText(f *testing.F) {
 	for _, list := range [][]string{goodPhones, badPhones, blanksAnd(
 		"", "a", " a ", "\u200b", "\xff", strings.Repeat("ї", 50), strings.Repeat("ї", 51), strings.Repeat("ї", 64), strings.Repeat("ї", 65),
@@ -470,6 +471,12 @@ func FuzzCreateOrderText(f *testing.F) {
 			in := minimumsOrder()
 			tc.set(in)
 			_, err := cli.CreateOrder(t.Context(), in)
+			if tc.valid && !utf8.ValidString(s) {
+				require.ErrorContains(t, err, "is not valid UTF-8", tc.field)
+				require.Zero(t, sent)
+
+				continue
+			}
 			if tc.valid {
 				require.NoError(t, err, tc.field)
 				require.Equal(t, 1, sent)

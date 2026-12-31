@@ -3,12 +3,12 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // MonoPayKey is the merchant's public key used to sign requests to
@@ -67,8 +67,9 @@ type MonoPayKeyListResponse struct {
 // repeat could add the key a second time. After a lost response look for
 // the key in [Client.MonoPayKeyList].
 //
-// An answer with an errCode is an error. If it has the keyId too, the result comes
-// with the error: something may have been created.
+// An answer with an errCode is an error, and so is one that broke off. If the
+// keyId came all the same, it is returned with the error: the key may have been
+// added.
 func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportRequest) (string, error) {
 	if in == nil {
 		return "", ErrNilRequest
@@ -76,9 +77,9 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 	if strings.TrimSpace(in.KeyValue) == "" {
 		return "", invalid("MonoPayKeyImportRequest.KeyValue is required")
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return "", fmt.Errorf("marshal: %w", err)
+		return "", err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/monopay/pubkey-import", bytes.NewReader(body))
@@ -87,11 +88,11 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 	}
 	out, err := readWrite(c, req, new(MonoPayKeyImportResponse), "", "result")
 	if err != nil {
-		if out != nil && beside(err) != nil && !blankID(out.Result.KeyID) {
-			return out.Result.KeyID, err
+		if out == nil || blankID(out.Result.KeyID) {
+			return "", err
 		}
 
-		return "", err
+		return out.Result.KeyID, err
 	}
 
 	return out.Result.KeyID, nil
@@ -108,9 +109,9 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 	if blankID(keyID) {
 		return emptyID("keyID")
 	}
-	body, err := json.Marshal(MonoPayKeyDeleteRequest{KeyID: keyID})
+	body, err := reqtext.Marshal(MonoPayKeyDeleteRequest{KeyID: keyID}, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/monopay/pubkey-delete", bytes.NewReader(body))

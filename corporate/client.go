@@ -86,6 +86,11 @@
 // An answer without an id, a link or a status that the call is made for is an
 // error wrapping monobank.ErrEmptyResponse. After a create call it says that
 // the request may have been created.
+//
+// Text that is not UTF-8 in a request, for example in windows-1251, is an error
+// that names the field, and nothing is sent. It matches the error of the call for
+// a bad request, such as [ErrInvalidSignatureRequest], or [ErrEmptyID] for an
+// id.
 package corporate
 
 import (
@@ -97,6 +102,8 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/auth"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -114,12 +121,21 @@ var ErrNilRequest = errors.New("corporate: request body is nil")
 // Every call that takes a request ID returns the same error for an empty or
 // blank one, and its text ends with ": requestID". It also returns it for a
 // request ID with spaces at its ends or a control character, and says so in
-// the text.
+// the text; so it does for an account id or a request ID that is not UTF-8.
 var ErrEmptyID = errors.New("corporate: empty identifier")
 
 // errEmptyAccountID is ErrEmptyID with the name of the argument, because the
 // calls that take an account id take a request id too.
 var errEmptyAccountID = fmt.Errorf("%w: accountID", ErrEmptyID)
+
+// checkAccountID refuses an account id that cannot be a part of the path.
+func checkAccountID(id string) error {
+	if pathid.Invalid(id) {
+		return errEmptyAccountID
+	}
+
+	return reqtext.String(id, "accountID", "corporate", ErrEmptyID)
+}
 
 // Client is the corporate Open API client.
 type Client struct {

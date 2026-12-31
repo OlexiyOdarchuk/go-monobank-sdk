@@ -3,7 +3,6 @@ package corporate
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
@@ -165,9 +165,9 @@ func (c *Client) DeleteWebHook(ctx context.Context) error {
 
 // postWebHook sends uri as is; an empty one removes the webhook.
 func (c *Client) postWebHook(ctx context.Context, uri string) error {
-	body, err := json.Marshal(webhookRequest{WebHookURL: uri})
+	body, err := reqtext.Marshal(webhookRequest{WebHookURL: uri}, "corporate", ErrInvalidWebHook)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/personal/corp/webhook", bytes.NewReader(body))
 	if err != nil {

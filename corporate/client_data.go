@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/pathid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/statement"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
@@ -98,8 +97,8 @@ func (c *Client) clientInfo(ctx context.Context, requestID string, out any) erro
 // [bank.Transactions.SetAccountCurrency] sets it.
 // https://api.monobank.ua/docs/corporate.html#tag/Korporativne-API:-kliyentski-personalni-dani/paths/~1personal~1statement~1{account}~1{from}~1{to}/get
 func (c *Client) Transactions(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
-	if pathid.Invalid(accountID) {
-		return nil, errEmptyAccountID
+	if err := checkAccountID(accountID); err != nil {
+		return nil, err
 	}
 	if err := checkRequestID(requestID); err != nil {
 		return nil, err
@@ -170,8 +169,8 @@ func (c *Client) Transactions(ctx context.Context, requestID, accountID string, 
 // starts. No request has from equal to to, which the spec answers with
 // 400 ("Value 'to' must be greater than 'from'").
 func (c *Client) TransactionsRange(ctx context.Context, requestID, accountID string, from, to time.Time) (bank.Transactions, error) {
-	if pathid.Invalid(accountID) {
-		return nil, errEmptyAccountID
+	if err := checkAccountID(accountID); err != nil {
+		return nil, err
 	}
 	if err := checkRequestID(requestID); err != nil {
 		return nil, err

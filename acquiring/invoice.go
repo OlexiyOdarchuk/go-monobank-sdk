@@ -3,7 +3,6 @@ package acquiring
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/errcode"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/reqtext"
 )
 
 // ErrNilRequest is returned from mutating endpoints when a nil body
@@ -21,8 +21,8 @@ var ErrNilRequest = errors.New("acquiring: request body is nil")
 
 // ErrInvalidAmount is returned before any request is sent, so no money
 // moved:
-//   - by [Client.CancelInvoice] and [Client.FinalizeInvoice] when Amount
-//     is negative (zero means the whole amount there);
+//   - by [Client.CancelInvoice] when Amount is negative (zero means the
+//     whole amount there);
 //   - by [Client.CreateInvoice] when Amount is negative, whatever the
 //     PaymentType; when PaymentType is empty, [PaymentDebit] or
 //     [PaymentHold] and Amount is zero; and when PaymentType is
@@ -73,13 +73,20 @@ var ErrInvalidPaymentType = errors.New("acquiring: invalid payment type")
 //   - [ErrDestinationTooLong] and [ErrCommentTooLong]: over 280 characters;
 //   - [ErrTooManyMetadata]: over 10 entries;
 //   - [ErrInvalidDiscount]: a Value that the spec does not allow, first in
-//     MerchantPaymInfo.Discounts, then in the basket lines.
+//     MerchantPaymInfo.Discounts, then in the basket lines;
+//   - [ErrInvalidRequest]: a negative Currency or Validity.
 //
 // Three rules of the docs are not checked, since the bank may relax them:
 // PaymentHold works only with Currency 980 (UAH), a QR cash desk (QrID)
 // takes only PaymentDebit, and WithAppURL is not supported with QrID or
 // for PaymentVerification.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--create
+//
+// An invoice in EUR or USD: monobank is reported to settle it in hryvnias, so
+// its status, its webhooks, its row in the statement and its refunds may be in
+// UAH. That was said in monobank's developer chat (noted 2026-12-17), and the
+// specs do not say it. Store the amount and the currency you asked for, and do
+// not expect the same ones back.
 //
 // The request is sent once, also with [monobank.WithUnsafeRetries].
 // After a lost response see "Unknown outcomes" in the package
@@ -104,9 +111,12 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 	if err := checkOrderData(in.MerchantPaymInfo); err != nil {
 		return nil, err
 	}
+	if err := checkCurrencyAndValidity("CreateInvoiceRequest", in.Currency, in.Validity); err != nil {
+		return nil, err
+	}
 	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/create", bytes.NewReader(body))
@@ -203,9 +213,9 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 	if in.Amount < 0 {
 		return nil, fmt.Errorf("%w: CancelRequest.Amount must not be negative", ErrInvalidAmount)
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/cancel", bytes.NewReader(body))
@@ -254,9 +264,9 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 	if err := requirePositiveAmount("FinalizeRequest.Amount", in.Amount); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/finalize", bytes.NewReader(body))
@@ -275,6 +285,12 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 // new ExtRef for every attempt, and a new attempt only as described for
 // CancelInvoice. For a split-scheme invoice give Items with
 // SplitReceiverID (see [CancelItem]).
+//
+// The request names no currency, and for an invoice in EUR or USD the docs do
+// not say which one Amount is in. It may be UAH: monobank is reported to settle
+// such an invoice in hryvnias. That was said in monobank's developer chat (noted
+// 2026-12-17), and the specs do not say it. See Amount and Currency of
+// [Client.InvoiceStatus], and ask the bank before the first such refund.
 //
 // The request is sent once, also with [monobank.WithUnsafeRetries].
 //
@@ -388,9 +404,9 @@ func requirePositiveAmount(field string, amount int64) error {
 // invoiceID, and reads the answer into out. Both callers move money, so it
 // is sent once.
 func moveMoney[T any](ctx context.Context, c *Client, path string, in any, out *T, invoiceID string) (*T, error) {
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
@@ -416,9 +432,9 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 	if blankID(invoiceID) {
 		return emptyID("invoiceID")
 	}
-	body, err := json.Marshal(RemoveRequest{InvoiceID: invoiceID})
+	body, err := reqtext.Marshal(RemoveRequest{InvoiceID: invoiceID}, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
+		return err
 	}
 	req, err := http.NewRequestWithContext(noretry.With(ctx), http.MethodPost,
 		"/api/merchant/invoice/remove", bytes.NewReader(body))
@@ -523,6 +539,10 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
+	// Also in send, but there it would get the note.
+	if err := reqtext.URL(req.URL, "acquiring", ErrInvalidRequest); err != nil {
+		return nil, err
+	}
 	const mayBeSent = "the letter may have been sent"
 	a, err := c.send(req)
 	if err != nil {
@@ -596,7 +616,7 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 	}
 	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(errcode.Data(noretry.With(ctx)), http.MethodPost,
 		"/api/merchant/invoice/payment-direct", bytes.NewReader(body))
@@ -650,9 +670,9 @@ func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*Sync
 	if err := checkSyncPayment(in); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(in)
+	body, err := reqtext.Marshal(in, "acquiring", ErrInvalidRequest)
 	if err != nil {
-		return nil, fmt.Errorf("marshal: %w", err)
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(errcode.Data(noretry.With(ctx)), http.MethodPost,
 		"/api/merchant/invoice/sync-payment", bytes.NewReader(body))
