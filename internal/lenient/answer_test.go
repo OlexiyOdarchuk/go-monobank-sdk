@@ -77,7 +77,7 @@ func TestAnswer(t *testing.T) {
 		assert.Same(t, &got, a.Model())
 	}
 	for body, want := range map[string]string{
-		`{"need":5}`:                        `field "need" is not a JSON object`,
+		`{"need":5}`:                        `field "need" is not an object`,
 		`{"text":5,"need":{"id":["MARK"]}}`: `field "need.id" is not text`,
 		`[]`:                                `not a JSON object`,
 		`"MARK"`:                            `not a JSON object`,

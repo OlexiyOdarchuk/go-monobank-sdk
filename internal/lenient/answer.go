@@ -20,6 +20,11 @@ type Field struct {
 	Raw json.RawMessage
 }
 
+// At is the path as text, such as "accounts[].id".
+func (f Field) At() string { return at(f.Path) }
+
+func at(path []string) string { return strings.ReplaceAll(strings.Join(path, "."), ".[]", "[]") }
+
 // Answer decodes an answer of which the optional fields may come as another
 // JSON type than the API documents. Such a field reads as absent, so it does
 // not cost the caller the fields beside it, and is kept for a report of
@@ -96,23 +101,23 @@ func (c *cleaner) clean(data json.RawMessage, t reflect.Type, path []string, fit
 	}
 	var parts []json.RawMessage
 	good := true
-	part := func(value json.RawMessage, as reflect.Type, at []string, fits func(json.RawMessage) bool) (json.RawMessage, bool) {
+	part := func(value json.RawMessage, as reflect.Type, where []string, fits func(json.RawMessage) bool) (json.RawMessage, bool) {
 		if fits(value) {
 			return value, true
 		}
 		had := len(c.dropped)
-		cleaned, ok := c.clean(value, as, at, fits)
+		cleaned, ok := c.clean(value, as, where, fits)
 		switch {
 		case ok:
 			return cleaned, true
-		case c.strict[strings.ReplaceAll(strings.Join(at, "."), ".[]", "[]")]:
+		case c.strict[at(where)]:
 			good = false
 
 			return cleaned, true
 		}
 		// The whole of it goes, and what was dropped inside with it.
 		if c.dropped = c.dropped[:had]; had < maxDropped {
-			c.dropped = append(c.dropped, Field{append([]string(nil), at...), value})
+			c.dropped = append(c.dropped, Field{append([]string(nil), where...), value})
 		}
 
 		return nil, false

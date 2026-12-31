@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"slices"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
@@ -39,6 +40,8 @@ type Answer struct {
 	body  []byte
 	// good says that the body decoded and that nothing is missing in it.
 	good bool
+	// dropped are the optional fields that were left out.
+	dropped []lenient.Field
 }
 
 type key struct{}
@@ -84,8 +87,8 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 	if brokeOff(err) && !json.Valid(body) {
 		return
 	}
-	read, isLoose := v.(looseAnswer)
-	if isLoose {
+	read, isLenient := v.(lenientAnswer)
+	if isLenient {
 		v = read.Model()
 	}
 	a.model, a.body = reflect.TypeOf(v), body
@@ -111,21 +114,20 @@ func (a *Answer) Decoded(v any, body []byte, err error) {
 			a.answer(pkg, undoc.DecodedAsUnknown).Values(v)
 		}
 	})
-	if !isLoose || err != nil {
+	if !isLenient || err != nil {
 		return
 	}
-	if dropped := read.Dropped(); len(dropped) > 0 {
-		a.look(func(pkg *Package) { a.answer(pkg, undoc.DecodedAsUnknown).Unread(dropped) })
-	}
+	a.dropped = read.Dropped()
 	if refused, ok := read.(interface{ Refused() error }); ok && refused.Refused() != nil {
+		a.good = false
 		a.look(func(pkg *Package) { a.answer(pkg, undoc.ReturnedDecodeError).Unparsed(refused.Refused()) })
 	}
 }
 
-// looseAnswer is what an answer was decoded into with optional fields left
+// lenientAnswer is what an answer was decoded into with optional fields left
 // out: a [lenient.Answer], or a page of a statement. One with rows that the call
 // refuses has a method Refused with their error too.
-type looseAnswer interface {
+type lenientAnswer interface {
 	Model() any
 	Dropped() []lenient.Field
 }
@@ -146,19 +148,41 @@ func brokeOff(err error) bool {
 // [undoc.Answer.Missing] says.
 func (a *Answer) Missing(path string, err error) error {
 	a.good = false
-	a.look(func(pkg *Package) { a.answer(pkg, undoc.ReturnedDecodeError).Missing(path) })
+	at := slices.IndexFunc(a.dropped, func(f lenient.Field) bool { return f.At() == path })
+	a.look(func(pkg *Package) {
+		if at >= 0 { // it came, but could not be read
+			a.answer(pkg, undoc.ReturnedDecodeError).Unparsed(unreadable(path))
+		} else {
+			a.answer(pkg, undoc.ReturnedDecodeError).Missing(path)
+		}
+	})
 
 	return err
 }
 
-// Done looks for keys of the answer that the model does not have. Every call
-// that keeps an Answer defers it: only at its end is it known that the call
-// takes the answer. One that did not decode or lacks a field is not looked at.
+// unreadable is an error of the field at a path.
+type unreadable string
+
+func (e unreadable) Error() string { return "the field " + string(e) + " cannot be read" }
+
+// FieldAt is for [undoc.FieldError].
+func (e unreadable) FieldAt() (path string, missing bool) { return string(e), false }
+
+// Done reports the optional fields that were left out, and looks for keys of
+// the answer that the model does not have. Every call that keeps an Answer
+// defers it: only at its end is it known that the call takes the answer. One
+// that did not decode or lacks a field is not looked at.
 func (a *Answer) Done() {
-	if a == nil || !a.good || !undoc.Looks() {
+	if a == nil || !a.good {
 		return
 	}
 	a.good = false
+	if len(a.dropped) > 0 {
+		a.look(func(pkg *Package) { a.answer(pkg, undoc.DecodedAsUnknown).Unread(a.dropped) })
+	}
+	if !undoc.Looks() {
+		return
+	}
 	a.look(func(pkg *Package) { a.answer(pkg, undoc.DecodedAsUnknown).NewFields(a.model, a.body) })
 }
 

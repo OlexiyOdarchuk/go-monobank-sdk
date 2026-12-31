@@ -177,11 +177,12 @@ func standsFor(tx *bank.Transaction) (row refusedRow, ok bool) {
 	return refusedRow{at: tx.Time.Unix(), field: field}, ok
 }
 
-// wrongRow is an error that says where the fault is and shows no value.
+// wrongRow is an error that says where the fault is and shows no value, so
+// package jsonfield leaves it as it is.
 type wrongRow struct{ error }
 
 func (e wrongRow) Unwrap() error { return e.error }
-func (wrongRow) NamesField()     {}
+func (wrongRow) Explained()      {}
 
 // missingField is the error of a row that lacks a field, which it names.
 type missingField struct{ name, text string }
