@@ -6,8 +6,8 @@ so share one limiter across accounts.
 Range helpers pace requests within one invocation. Coordinate concurrent jobs separately
 with `monobank.WithRateLimiter` and `monobank.NewLimiter`. Its calls wait in a queue, in
 the order they came. A call whose turn would not come before its context's deadline fails
-at once with an error that matches `context.DeadlineExceeded`, while `ctx.Err()` is still
-nil: check the error, and pause before calling again. With
+at once with an error that matches DeadlineExceeded of package context, while the context
+itself has not ended: check the error, and pause before calling again. With
 `monobank.NewKeyedLimiter`, the personal client uses one bucket for all statements
 of a client and one per payment route; the Open Banking account calls use one
 per consent; client info and the other calls share the empty key. A key set with `monobank.WithLimiterKey` wins over the route default,
