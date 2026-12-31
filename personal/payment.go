@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,6 +21,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nofield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
@@ -249,21 +251,51 @@ func (o *optional[T]) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ReadsAs says which type a report of undocumented behaviour gives.
+func (*optional[T]) ReadsAs() reflect.Type { return reflect.TypeFor[T]() }
+
+// paymentCreateWire is the JSON of a [PaymentCreateResponse].
+type paymentCreateWire struct {
+	PaymentID lenient.Text           `json:"paymentId"`
+	Status    optional[PaymentState] `json:"status"`
+	ExpiresAt optional[time.Time]    `json:"expiresAt"`
+	Payer     optional[struct {
+		MaskedPAN optional[string]          `json:"maskedPan"`
+		Type      optional[PaymentCardType] `json:"type"`
+	}] `json:"payer"`
+	Receiver optional[struct {
+		MaskedName optional[string] `json:"maskedName"`
+	}] `json:"receiver"`
+}
+
+// paymentStatusWire is the JSON of a [PaymentStatus].
+type paymentStatusWire struct {
+	PaymentID  lenient.Text            `json:"paymentId"`
+	ExternalID optional[string]        `json:"externalId"`
+	Status     PaymentState            `json:"status"`
+	Amount     optional[money.Money]   `json:"amount"`
+	Currency   optional[currency.Code] `json:"ccy"`
+	Purpose    optional[string]        `json:"purpose"`
+	Receiver   optional[struct {
+		Type       optional[PaymentReceiverType] `json:"type"`
+		Masked     optional[string]              `json:"masked"`
+		MaskedName optional[string]              `json:"maskedName"`
+	}] `json:"receiver"`
+	Legs      optional[[]optional[paymentLegWire]] `json:"legs"`
+	ExpiresAt optional[time.Time]                  `json:"expiresAt"`
+	Modified  optional[time.Time]                  `json:"modified"`
+}
+
+type paymentLegWire struct {
+	MaskedPAN optional[string]          `json:"maskedPan"`
+	Amount    optional[money.Money]     `json:"amount"`
+	Status    optional[PaymentLegState] `json:"status"`
+}
+
 // UnmarshalJSON decodes PaymentCreateResponse; see the type on which
 // fields may be missing or malformed.
 func (p *PaymentCreateResponse) UnmarshalJSON(data []byte) error {
-	var w struct {
-		PaymentID lenient.Text           `json:"paymentId"`
-		Status    optional[PaymentState] `json:"status"`
-		ExpiresAt optional[time.Time]    `json:"expiresAt"`
-		Payer     optional[struct {
-			MaskedPAN optional[string]          `json:"maskedPan"`
-			Type      optional[PaymentCardType] `json:"type"`
-		}] `json:"payer"`
-		Receiver optional[struct {
-			MaskedName optional[string] `json:"maskedName"`
-		}] `json:"receiver"`
-	}
+	var w paymentCreateWire
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
@@ -282,27 +314,7 @@ func (p *PaymentCreateResponse) UnmarshalJSON(data []byte) error {
 // to the total and to every card debit; see the type on which fields may
 // be missing or malformed.
 func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
-	type leg struct {
-		MaskedPAN optional[string]          `json:"maskedPan"`
-		Amount    optional[money.Money]     `json:"amount"`
-		Status    optional[PaymentLegState] `json:"status"`
-	}
-	var w struct {
-		PaymentID  lenient.Text            `json:"paymentId"`
-		ExternalID optional[string]        `json:"externalId"`
-		Status     PaymentState            `json:"status"`
-		Amount     optional[money.Money]   `json:"amount"`
-		Currency   optional[currency.Code] `json:"ccy"`
-		Purpose    optional[string]        `json:"purpose"`
-		Receiver   optional[struct {
-			Type       optional[PaymentReceiverType] `json:"type"`
-			Masked     optional[string]              `json:"masked"`
-			MaskedName optional[string]              `json:"maskedName"`
-		}] `json:"receiver"`
-		Legs      optional[[]optional[leg]] `json:"legs"`
-		ExpiresAt optional[time.Time]       `json:"expiresAt"`
-		Modified  optional[time.Time]       `json:"modified"`
-	}
+	var w paymentStatusWire
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
@@ -424,6 +436,7 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 		return nil, err
 	}
 
+	ctx, seen := undocopt.Watch(ctx)
 	var answer paymentAnswer
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/create", false, p, &answer); err != nil {
 		switch {
@@ -437,11 +450,13 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 		return nil, outcomeUnknown(monobank.ErrEmptyResponse)
 	}
 	var out PaymentCreateResponse
-	if err := jsonfield.Unmarshal(answer.body.Bytes(), &out); err != nil {
+	err := jsonfield.Unmarshal(answer.body.Bytes(), &out)
+	seen.Decoded(&out, answer.body.Bytes(), err)
+	if err != nil {
 		return nil, outcomeUnknown(fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err))
 	}
 	if strings.TrimSpace(out.PaymentID) == "" {
-		return &out, outcomeUnknown(nofield.Error("the response has no paymentId"))
+		return &out, outcomeUnknown(seen.Missing("paymentId", nofield.Error("the response has no paymentId")))
 	}
 
 	return &out, nil
@@ -551,12 +566,13 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 	if strings.TrimSpace(paymentID) == "" {
 		return nil, errEmptyPaymentID
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	var out PaymentStatus
 	if err := c.postPayment(ctx, "/personal/payment/status", true, paymentIDRequest{paymentID}, &out); err != nil {
 		return nil, err
 	}
 
-	return &out, checkStatus(&out)
+	return &out, checkStatus(seen, &out)
 }
 
 // CancelPayment cancels a payment still awaiting confirmation. The bank
@@ -579,6 +595,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 	if strings.TrimSpace(paymentID) == "" {
 		return nil, errEmptyPaymentID
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	var answer paymentAnswer
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/cancel", false, paymentIDRequest{paymentID}, &answer); err != nil {
 		switch {
@@ -592,10 +609,12 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 		return nil, maybeCancelled(monobank.ErrEmptyResponse)
 	}
 	var out PaymentStatus
-	if err := jsonfield.Unmarshal(answer.body.Bytes(), &out); err != nil {
+	err := jsonfield.Unmarshal(answer.body.Bytes(), &out)
+	seen.Decoded(&out, answer.body.Bytes(), err)
+	if err != nil {
 		return nil, maybeCancelled(fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err))
 	}
-	if err := checkStatus(&out); err != nil {
+	if err := checkStatus(seen, &out); err != nil {
 		return &out, maybeCancelled(err)
 	}
 
@@ -616,12 +635,12 @@ func maybeCancelled(err error) error {
 }
 
 // checkStatus refuses an answer that does not name the payment or its state.
-func checkStatus(p *PaymentStatus) error {
+func checkStatus(seen *undocopt.Answer, p *PaymentStatus) error {
 	if strings.TrimSpace(p.PaymentID) == "" {
-		return nofield.Error("personal: the response has no paymentId")
+		return seen.Missing("paymentId", nofield.Error("personal: the response has no paymentId"))
 	}
 	if strings.TrimSpace(string(p.Status)) == "" {
-		return nofield.Error("personal: the response has no status")
+		return seen.Missing("status", nofield.Error("personal: the response has no status"))
 	}
 
 	return nil

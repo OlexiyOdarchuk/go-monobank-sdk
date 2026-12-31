@@ -487,8 +487,9 @@ three times in a row is `monobank.ErrEmptyResponse`.
   its message and trace id, each cut in the text to 512 characters.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
   have their own `APIError` types, printed alike by `fmt`, `slog` and `encoding/json` as the
-  root one is. The codes of `acquiring` and `jar` have the same limit of
-  512 characters. In both a rate limit (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
+  root one is. The codes of `acquiring` and `jar` are read the same way (a number keeps the text
+  it was written with) and have the same limit of 512 characters. In both a rate limit
+  (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
   is any 429 or `TMR` at any status: `TMR` is documented only under 429, but the jar endpoints
   send it with a 200 too. `openbanking.Messages` returns the entries of the body's
   `apiClientMessages` or, when none of them is an object, of `tppMessages`, the name the
@@ -660,10 +661,10 @@ A deadline set by middleware is replaced. A method a receiver does not take is a
 with `Allow`; only the personal one takes `GET` and `HEAD`, as only its spec describes a
 check with `GET`. Where the deadline cannot be set, the body is read without it and the
 server's own
-timeouts apply. The routes of `laravelmonobank` have the same default, but Laravel reads a
-JSON body before the handler, so only Laravel's limit applies to it: `SERVER_BODY_TIMEOUT`,
-how long a body may go without new data. When the handler reads the body, the earlier of the
-two ends the read.
+timeouts apply. The routes of `laravelmonobank` are mounted with `Router.Handle`, so the handler
+reads the body there too, before Laravel parses it: a signed body Laravel would refuse with its
+own 400 reaches the handler, and its answers and limits hold. Laravel's `SERVER_BODY_TIMEOUT`,
+how long a body may go without new data, applies as well; the earlier of the two ends the read.
 
 `personal.Client.SetWebHook` and `corporate.Client.SetWebHook` check the address before
 they send it (`internal/webhookurl`): it has to be https, or http on loopback, with a host
@@ -1385,7 +1386,8 @@ A hook fills an `undoc.Answer` and calls `Values`, `Unparsed` or `Status`, and t
 does: the method runs inside `undoc.Guard`, builds the report if there is one, and gives it
 to `undoc.Publish`. `Values` walks the decoded answer along a plan of its type that is built
 once and leads only to registered enums, so an answer without enums costs one lookup. It
-reports at most four unknown values at once, not counting those it passes over, and does not
+reports at most four unknown values at once, not counting those it passes over, looks at the
+first 256 different ones, as monobank-rs does, and does not
 report an empty string, which is also what an absent field decodes to.
 
 Building a report reads the whole body, so a repeated behaviour is passed over before that. The
@@ -1400,8 +1402,17 @@ it names, and only if the report was about the same field. Reports for errors th
 say where they are, or whose report was about another field, are built at most once a minute.
 
 What an API's package knows of its answers (the registry of its models and how its errors
-look) is an `undocopt.Package`, for example `undocumented` in `acquiring`. The root client does
-not take it yet: nothing sets `undocopt.Of`. A test in the package checks that every enum and
+look) is an `undocopt.Package`, which `undocopt.Install` gives to its root client: `bank`,
+`personal`, `corporate`, `business` and `openbanking` do so, `acquiring` has one but does not
+install it yet, and `installment` and `jar`, with clients of their own, have none. The root client
+looks at the last attempt of a call, after the retries and the hooks: `Refused` at an error answer,
+`Decoded` at a body it decoded itself. A package that decodes an answer, or needs a field that did
+not come, puts an `undocopt.Answer` into the call's context (`Watch`) and calls `Decoded` or
+`Missing` on it. A missing field gives one warn for each endpoint and field; the payload has no
+form for it, so it is neither sent nor given to `OnReport`. A body that broke off or was not read to
+its end is passed over. Nothing of this changes the result of a call, its error, its retries or what
+the hooks, the debug log and `otelmonobank` see; `client_calls_test.go` in `internal/undoc` compares
+them for every method. A test in the package checks that every enum and
 decoder its response types reach is described, and that the walk reaches every enum.
 
 A webhook receiver fills an `undoc.Delivery`, only after it has verified the signature (in
@@ -1435,8 +1446,8 @@ owns and the report server checks reports against: the endpoints and webhooks, a
 names. The copies are in `testdata/undocumented/shared/`. CI checks offline that the table is
 what these files give and that its specs are the pinned ones, and a test calls every method
 of every client and looks its requests up in the table. A weekly workflow compares the copies
-with monobank-rs. An endpoint outside the shared list (today `GET /bank/jar/{longJarId}`)
-will give the warn and never be sent. The webhook receivers make reports, the clients do not yet.
+with monobank-rs. An endpoint outside the shared list, of
+which there is none today, would give the warn and never be sent.
 
 ## Staying true to the API
 

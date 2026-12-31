@@ -10,6 +10,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // SearchSalaryRegistryRecipientRequest selects a registry by ID or
@@ -218,6 +219,7 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
+	ctx, seen := undocopt.Watch(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		"/ext/v2/payments/salary/registries/recipients/search", bytes.NewReader(body))
 	if err != nil {
@@ -229,7 +231,7 @@ func (c *Client) SearchSalaryRegistryRecipients(ctx context.Context, in *SearchS
 		return nil, err
 	}
 	if blank(string(out.RegistryState)) {
-		return nil, noFieldError("registryState")
+		return nil, seen.Missing("registryState", noFieldError("registryState"))
 	}
 
 	return &out, nil

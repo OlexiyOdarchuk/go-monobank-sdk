@@ -175,6 +175,10 @@ func (m *Monobank) buildBusinessWebhook(cfg *Config) error {
 // and without the API group's middleware, such as an application's own
 // authentication.
 //
+// They are Handle routes and not Post, for which Laravel parses a JSON body
+// first: a signed body it refuses would get its 400, and neither OnUnparsed
+// nor OnError would hear of the event.
+//
 // The secret is a route parameter, compared inside the route, so the
 // route's pattern ({secret}) is what route:list, a route conflict at
 // startup and the trace's route name show, never the secret itself.
@@ -188,47 +192,42 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 	}
 	app.Bare(func(route *routing.Router, _ *config.Config) {
 		if personalHandler != nil {
-			serve := secretRoute(personalSecret, personalHandler)
+			secret := pathSecret(personalSecret)
 			// The bank checks the address with a GET and sets the webhook
 			// only when it gets 200.
-			route.Get(personalWebhookPrefix+"{secret}", serve)
-			route.Post(personalWebhookPrefix+"{secret}", serve).Name(PersonalWebhookRoute)
+			route.Handle("GET "+personalWebhookPrefix+"{secret}", personalHandler).Middleware(secret)
+			route.Handle("POST "+personalWebhookPrefix+"{secret}", personalHandler).Middleware(secret).
+				Name(PersonalWebhookRoute)
 		}
 		if acquiringHandler != nil {
-			route.Post(acquiringWebhookPrefix+"{secret}", secretRoute(acquiringSecret, acquiringHandler)).
-				Name(AcquiringWebhookRoute)
+			route.Handle("POST "+acquiringWebhookPrefix+"{secret}", acquiringHandler).
+				Middleware(pathSecret(acquiringSecret)).Name(AcquiringWebhookRoute)
 		}
 		if businessHandler != nil {
-			route.Post(businessWebhookPath, web.WrapHandler(businessHandler)).Name(BusinessWebhookRoute)
+			route.Handle("POST "+businessWebhookPath, businessHandler).Name(BusinessWebhookRoute)
 		}
 		if installmentHandler != nil {
-			route.Post(installmentCallbackPath, web.WrapHandler(installmentHandler)).Name(InstallmentCallbackRoute)
+			route.Handle("POST "+installmentCallbackPath, installmentHandler).Name(InstallmentCallbackRoute)
 		}
 	})
 }
 
-// secretRoute serves handler when the request's {secret} is secret, and
-// answers anything else with Laravel's own 404, whose body does not depend
-// on the guess.
-//
-// The route is not a standard one (Router.Handle), because only a
-// web.Handler can answer with Laravel's own 404. Laravel reads a body only
-// when the handler asks for input, and keeps it readable when it does, so
-// the SDK's handler still verifies the signature over the body as sent.
-func secretRoute(secret string, handler http.Handler) web.Handler {
-	serve := web.WrapHandler(handler)
+// pathSecret lets a request through when its {secret} is secret, and answers
+// anything else with Laravel's own 404, whose body does not depend on the
+// guess.
+func pathSecret(secret string) web.Middleware {
 	// Hashed first, so the comparison takes the same time whatever the
 	// length of the guess.
 	want := sha256.Sum256([]byte(secret))
 
-	return func(r *web.Request) *web.Response {
+	return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		got := sha256.Sum256([]byte(r.PathValue("secret")))
 		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
 			return web.Abort(http.StatusNotFound)
 		}
 
-		return serve(r)
-	}
+		return next(r)
+	})
 }
 
 // WaitForHandlers waits until the events that the package's webhook routes
