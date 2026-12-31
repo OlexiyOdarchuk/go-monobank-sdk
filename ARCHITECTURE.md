@@ -312,7 +312,7 @@ evicted only when it is full again and has no waiter, so eviction does not reset
 A `Limiter` serves waiting calls in the order they came: they stand in a queue, and only
 the first one watches the clock. A cancelled wait leaves the queue and those behind it move
 up. A wait that would last until the context's deadline or longer is refused at once, with
-the marked error of `internal/retrywait`, so that polling can tell it from a request that
+the marked error of `internal/retrywait`, so that polling and the relay can tell it from a request that
 timed out. The time is an argument of the code that decides, which the tests use.
 
 The personal client supplies one default limiter key for all statement calls

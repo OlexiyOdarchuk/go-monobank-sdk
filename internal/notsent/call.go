@@ -11,21 +11,27 @@ import (
 // reached the server. It is for one goroutine.
 type Call struct{ sent bool }
 
-// Attempted records an attempt that was given to the transport. over says that
-// its context had ended before that: a transport for which reports, the
-// function [Reports] gave for its client, is true does not connect then.
-func (c *Call) Attempted(err error, conn *Connection, over bool, reports func() bool) {
-	if err == nil || !conn.Failed() && !over || reports == nil || !reports() {
+// Attempted records an attempt that was given to the transport. reports is
+// what [Reports] gave for its client.
+func (c *Call) Attempted(err error, conn *Connection, reports func() bool) {
+	if err == nil || !conn.Failed() || reports == nil || !reports() {
 		c.sent = true
 	}
 }
 
-// Do sends req with do, a client's Do method, and records the attempt.
+// Do sends req with do, a client's Do method, and records the attempt. If the
+// context of req has ended, it returns the context's error and sends nothing.
 func (c *Call) Do(do func(*http.Request) (*http.Response, error), reports func() bool, req *http.Request) (*http.Response, error) {
+	if err := req.Context().Err(); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+
+		return nil, err
+	}
 	req, conn := Watch(req)
-	over := req.Context().Err() != nil
 	resp, err := do(req)
-	c.Attempted(err, conn, over, reports)
+	c.Attempted(err, conn, reports)
 
 	return resp, err
 }

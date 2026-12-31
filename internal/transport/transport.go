@@ -7,6 +7,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -72,7 +73,8 @@ func (s *shared) CloseIdleConnections() {
 func Limit(tr *http.Transport) *http.Transport {
 	dial := tr.DialContext
 	if dial == nil {
-		if tr.Dial != nil { //nolint:staticcheck // a caller may still set it on http.DefaultTransport
+		// On js net/http uses the Fetch API only without a dial function.
+		if tr.Dial != nil || runtime.GOOS == "js" { //nolint:staticcheck // a caller may still set Dial
 			return tr
 		}
 		dial = (&net.Dialer{}).DialContext

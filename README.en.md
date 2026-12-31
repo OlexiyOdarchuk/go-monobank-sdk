@@ -689,8 +689,8 @@ answer nor a `failure` entry closes an attempt: go to rule 4.
    the buyer has its page, then check the status again.
 2. **A lost response** (no answer, 408, 429, 5xx) means unknown, not failed.
    The exception is `monobank.NotSent(err)` being `true`: the request certainly
-   did not reach the bank, and the attempt is closed. Give every attempt a new `Reference`, stored with the order before sending.
-   Look at all rows with that `Reference` in `Statement`, from before the first
+   did not reach the bank, and the attempt is closed. Give every attempt a new
+   `Reference`, stored with the order before sending. Look at all rows with that `Reference` in `Statement`, from before the first
    attempt until now, with the `code` the invoice was created with; for a QR
    cash desk read `QRDetails` first, or a payment made between the two reads
    shows in neither. `success` proves a payment, `hold` and `processing` are

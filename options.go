@@ -28,9 +28,12 @@ type Option func(*Client)
 // WithHTTPClient sets a custom *http.Client (handy for timeouts,
 // custom transports, proxies). nil or omission falls back to the
 // built-in client: the settings of [http.DefaultTransport] with 10 seconds
-// to connect and 60 seconds for an attempt as a whole. The timeout of httpClient is used as it is, so
-// &http.Client{} means no timeout; to change only the timeout, pass
-// &http.Client{Timeout: d}.
+// to connect and 60 seconds for an attempt as a whole. A change made to
+// http.DefaultTransport in place after the first call is not followed: put
+// another transport there, or pass a client of your own.
+//
+// The timeout of httpClient is used as it is, so &http.Client{} means no
+// timeout; to change only the timeout, pass &http.Client{Timeout: d}.
 //
 // The SDK keeps a copy of httpClient with CheckRedirect replaced, and
 // leaves httpClient itself unchanged: no monobank endpoint redirects,

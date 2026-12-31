@@ -888,7 +888,13 @@ func (c *Client) attempt(
 	if c.onReq != nil {
 		c.onReq(req)
 	}
-	if err := checkRequestHeaders(req); err != nil {
+	err := checkRequestHeaders(req)
+	if err == nil {
+		if err = req.Context().Err(); err != nil {
+			p.stage = "the context had ended"
+		}
+	}
+	if err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
@@ -926,9 +932,8 @@ func (c *Client) attempt(
 
 	start := time.Now()
 	notsent.Reached(p.ctx)
-	over := send.Context().Err() != nil
 	resp, rawErr := c.http.Do(send)
-	p.call.Attempted(rawErr, conn, over, c.connections)
+	p.call.Attempted(rawErr, conn, c.connections)
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
 	unconnected := rawErr != nil && conn.Failed() && c.connections != nil && c.connections()
@@ -941,7 +946,7 @@ func (c *Client) attempt(
 	p.earlier, p.pending = p.earlier || p.pending, open
 	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)
-	err := redactError(rawErr, req.URL)
+	err = redactError(rawErr, req.URL)
 
 	if c.onResp != nil {
 		hookErr := err

@@ -22,5 +22,17 @@ func (pastDeadline) Unwrap() error { return context.DeadlineExceeded }
 // [context.DeadlineExceeded] and wraps it.
 var ErrPastDeadline error = pastDeadline{}
 
+// OnlyPastDeadline reports whether err is [ErrPastDeadline] or wraps it with
+// no other cause beside it, such as the failure a pause was to follow.
+func OnlyPastDeadline(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if _, ok := err.(pastDeadline); ok { //nolint:errorlint // each level is looked at
+			return true
+		}
+	}
+
+	return false
+}
+
 // IsPastDeadline reports whether err holds [ErrPastDeadline].
 func IsPastDeadline(err error) bool { return errors.Is(err, ErrPastDeadline) }
