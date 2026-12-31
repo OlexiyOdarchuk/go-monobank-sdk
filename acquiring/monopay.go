@@ -86,7 +86,7 @@ func (c *Client) MonoPayKeyImport(ctx context.Context, in *MonoPayKeyImportReque
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)
 	}
-	out, err := readWrite(c, req, new(MonoPayKeyImportResponse), "", "result")
+	out, err := readWrite(c, req, new(MonoPayKeyImportResponse), askedFor{}, "result")
 	if err != nil {
 		if out == nil || blankID(out.Result.KeyID) {
 			return "", err
@@ -118,7 +118,7 @@ func (c *Client) MonoPayKeyDelete(ctx context.Context, keyID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.sendWrite(req, keyID)
+	return c.sendWrite(req, askedFor{field: "keyId", id: keyID, inside: "result"})
 }
 
 // MonoPayKeyList returns every imported merchant key.
@@ -132,5 +132,5 @@ func (c *Client) MonoPayKeyList(ctx context.Context) ([]MonoPayKey, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readList(c, req, "result", false, func(rows []MonoPayKey) *MonoPayKeyListResponse { return &MonoPayKeyListResponse{Result: rows} })
+	return readList(c, req, askedFor{}, "result", true, func(rows []MonoPayKey) *MonoPayKeyListResponse { return &MonoPayKeyListResponse{Result: rows} })
 }

@@ -171,8 +171,9 @@ func (c *Client) posTransactionCancel(
 		lang = DefaultPOSLanguage
 	}
 	req.Header.Set("Accept-Language", lang)
+	asked := askedFor{field: "rrn", id: in.RRN}
 	if !readBody {
-		return nil, c.sendWrite(req, in.RRN)
+		return nil, c.sendWrite(req, asked)
 	}
 	a, err := c.send(req)
 	if err != nil {
@@ -199,6 +200,9 @@ func (c *Client) posTransactionCancel(
 	}
 	o.asText("tranId")
 	out, bad := decode[POSTransactionCancelResponse](o)
+	if err == nil {
+		err = asked.check(o)
+	}
 	if err == nil {
 		err = o.need(bad, fieldStatus)
 	}
@@ -242,7 +246,7 @@ func (c *Client) POSTransactionCancelStatus(ctx context.Context, cancelRef strin
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return fetch(c, req, func(o object) (*POSTransactionCancelStatusResponse, error) {
+	return fetch(c, req, askedFor{field: "cancelRef", id: cancelRef}, func(o object) (*POSTransactionCancelStatusResponse, error) {
 		o.asText("cancelRef", "originalTranId", "rrn")
 		out, bad := decode[POSTransactionCancelStatusResponse](o)
 		// The spec requires no field, but without any of these the answer is

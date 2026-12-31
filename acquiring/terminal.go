@@ -184,7 +184,7 @@ func (c *Client) Terminals(ctx context.Context) ([]Terminal, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readList(c, req, fieldList, false, func(rows []Terminal) *TerminalListResponse { return &TerminalListResponse{List: rows} })
+	return readList(c, req, askedFor{}, fieldList, false, func(rows []Terminal) *TerminalListResponse { return &TerminalListResponse{List: rows} })
 }
 
 // T2PPaymentStatus looks up a T2P payment by externalPaymentId — the
@@ -229,7 +229,7 @@ func (c *Client) T2PPaymentStatus(ctx context.Context, externalPaymentID string)
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return fetch(c, req, func(o object) (*T2PPaymentStatusResponse, error) {
+	return fetch(c, req, askedFor{field: "externalPaymentId", id: externalPaymentID}, func(o object) (*T2PPaymentStatusResponse, error) {
 		out, bad := decode[T2PPaymentStatusResponse](o)
 		// The spec requires no field, but without any of these the answer is
 		// not about a payment.

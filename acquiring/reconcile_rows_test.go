@@ -471,3 +471,30 @@ func TestReconcileStatement_copiesWithAndWithoutACancelList(t *testing.T) {
 	assert.True(t, rec.Clean(), "%+v", rec)
 	assert.Len(t, acquiring.ReconcileStatement(rows, nil).OnlyRemote, 1)
 }
+
+// Without a local status only a paid or a failed row can be a clean match: in the
+// other two the money has not been taken yet.
+func TestReconcileStatement_rowInProgressWithoutALocalStatus(t *testing.T) {
+	unknown := acquiring.LocalPayment{Amount: uah(100)}
+	row := func(status acquiring.ProcessingStatus, date string) acquiring.StatementInvoice {
+		return acquiring.StatementInvoice{
+			InvoiceID: reconcileInvoiceID, Status: status, Date: date, Amount: uah(100), Currency: currency.UAH,
+		}
+	}
+	const nine, ten = "2026-06-01T09:00:00Z", "2026-06-01T10:00:00Z"
+	for _, status := range []acquiring.ProcessingStatus{acquiring.StatusHold, acquiring.StatusProcessing} {
+		rec := reconcileOne(unknown, row(status, ten))
+		assert.False(t, rec.Clean(), status)
+		assert.Equal(t, []acquiring.Mismatch{{
+			InvoiceID: reconcileInvoiceID, Reason: "status", RemoteStatus: status,
+		}}, rec.Mismatches)
+
+		known := acquiring.LocalPayment{Amount: uah(100), Status: status}
+		assert.True(t, reconcileOne(known, row(status, ten)).Clean(), status)
+		// The paid row explains the one from before it.
+		assert.True(t, reconcileOne(unknown, row(status, nine), row(acquiring.StatusSuccess, ten)).Clean(), status)
+	}
+	for _, status := range []acquiring.ProcessingStatus{acquiring.StatusSuccess, acquiring.StatusFailure, "settled"} {
+		assert.True(t, reconcileOne(unknown, row(status, ten)).Clean(), status)
+	}
+}

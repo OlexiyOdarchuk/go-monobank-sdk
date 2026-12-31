@@ -40,7 +40,7 @@ func (c *Client) Wallet(ctx context.Context, walletID string) ([]WalletCard, err
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out WalletResponse
-	_, err = fetch(c, req, func(o object) (*WalletResponse, error) {
+	_, err = fetch(c, req, askedFor{field: "walletId", id: walletID, inside: "wallet", secret: true}, func(o object) (*WalletResponse, error) {
 		rows, err := o.list("wallet", true)
 		if err != nil {
 			return nil, err
@@ -76,7 +76,7 @@ func (c *Client) DeleteCard(ctx context.Context, cardToken string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.sendWrite(req, "")
+	return c.sendWrite(req, askedFor{field: "cardToken", id: cardToken, secret: true})
 }
 
 // checkWalletTokens refuses a token of whitespace only. An empty one is
@@ -156,5 +156,5 @@ func (c *Client) WalletPayment(ctx context.Context, in *WalletPaymentRequest) (*
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readWrite(c, req, new(WalletPaymentResponse), "", fieldInvoiceID, fieldStatus)
+	return readWrite(c, req, new(WalletPaymentResponse), askedFor{}, fieldInvoiceID, fieldStatus)
 }

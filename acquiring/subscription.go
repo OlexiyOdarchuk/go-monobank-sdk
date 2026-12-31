@@ -289,7 +289,7 @@ func (c *Client) SubscriptionCreate(ctx context.Context, in *SubscriptionCreateR
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readWrite(c, req, new(SubscriptionCreateResponse), "", fieldSubscriptionID, fieldPageURL)
+	return readWrite(c, req, new(SubscriptionCreateResponse), askedFor{}, fieldSubscriptionID, fieldPageURL)
 }
 
 // SubscriptionEdit manages an existing subscription. The only
@@ -335,7 +335,7 @@ func (c *Client) SubscriptionEdit(ctx context.Context, in *SubscriptionEditReque
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.sendWrite(req, in.SubscriptionID)
+	return c.sendWrite(req, askedFor{field: fieldSubscriptionID, id: in.SubscriptionID})
 }
 
 // SubscriptionRemove invalidates a subscription that has not been
@@ -362,7 +362,7 @@ func (c *Client) SubscriptionRemove(ctx context.Context, subscriptionID string) 
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.sendWrite(req, subscriptionID)
+	return c.sendWrite(req, askedFor{field: fieldSubscriptionID, id: subscriptionID})
 }
 
 // SubscriptionStatus returns the subscription's current state:
@@ -382,7 +382,7 @@ func (c *Client) SubscriptionStatus(ctx context.Context, subscriptionID string) 
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readObject(c, req, new(SubscriptionStatusResponse),
+	return readObject(c, req, new(SubscriptionStatusResponse), askedFor{field: fieldSubscriptionID, id: subscriptionID},
 		fieldSubscriptionID, fieldStatus, fieldAmount, fieldCurrency)
 }
 
@@ -432,8 +432,8 @@ func (c *Client) subscriptionList(ctx context.Context, opts SubscriptionListOpti
 	}
 
 	var place pageNumber
-	out, err := fetch(c, req, func(o object) (*SubscriptionsListResponse, error) {
-		rows, err := o.list(fieldList, false)
+	out, err := fetch(c, req, askedFor{}, func(o object) (*SubscriptionsListResponse, error) {
+		rows, err := o.list(fieldList, true)
 		if err != nil {
 			return nil, err
 		}
@@ -503,7 +503,8 @@ func (c *Client) subscriptionPayments(ctx context.Context, opts SubscriptionPaym
 	}
 
 	var place pageNumber
-	out, err := fetch(c, req, func(o object) (*SubscriptionPaymentsResponse, error) {
+	asked := askedFor{field: fieldSubscriptionID, id: opts.SubscriptionID, inside: "payments"}
+	out, err := fetch(c, req, asked, func(o object) (*SubscriptionPaymentsResponse, error) {
 		rows, err := o.list("payments", true)
 		if err != nil {
 			return nil, err

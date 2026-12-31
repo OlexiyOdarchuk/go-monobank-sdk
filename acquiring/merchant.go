@@ -22,7 +22,7 @@ func (c *Client) MerchantDetails(ctx context.Context) (*MerchantDetails, error) 
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readObject(c, req, new(MerchantDetails), "merchantId")
+	return readObject(c, req, new(MerchantDetails), askedFor{}, "merchantId")
 }
 
 // Employees lists the merchant's active employees (for example,
@@ -46,7 +46,7 @@ func (c *Client) Employees(ctx context.Context) ([]Employee, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readList(c, req, fieldList, false, func(rows []Employee) *EmployeeList { return &EmployeeList{List: rows} })
+	return readList(c, req, askedFor{}, fieldList, true, func(rows []Employee) *EmployeeList { return &EmployeeList{List: rows} })
 }
 
 // PubKey returns the merchant public key (a base64-encoded PEM x.509
@@ -64,7 +64,7 @@ func (c *Client) PubKey(ctx context.Context) (*ServerKey, error) {
 	}
 	keyfetch.Bind(req)
 
-	return readObject(c, req, new(ServerKey), "key")
+	return readObject(c, req, new(ServerKey), askedFor{}, "key")
 }
 
 // Submerchants lists the submerchants configured under this
@@ -80,7 +80,7 @@ func (c *Client) Submerchants(ctx context.Context) ([]Submerchant, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readList(c, req, fieldList, false, func(rows []Submerchant) *SubmerchantList { return &SubmerchantList{List: rows} })
+	return readList(c, req, askedFor{}, fieldList, true, func(rows []Submerchant) *SubmerchantList { return &SubmerchantList{List: rows} })
 }
 
 // ErrInvalidPeriod is returned by [Client.Statement], before any
@@ -103,7 +103,8 @@ var ErrInvalidPeriod = errors.New("acquiring: invalid period")
 // CancelList, so check it before you ship. A missing row proves nothing.
 //
 // To look for a payment whose response was lost, see "Unknown outcomes" in
-// the package documentation.
+// the package documentation. An answer without the list is an error and not an
+// empty statement.
 //
 // A row whose ID, status, amount or currency cannot be read, or one of its
 // refunds, is left out and named in the error, and the other rows are
@@ -141,8 +142,8 @@ func (c *Client) Statement(ctx context.Context, from, to time.Time, code string)
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out StatementResponse
-	_, err = fetch(c, req, func(o object) (*StatementResponse, error) {
-		rows, err := o.list(fieldList, false)
+	_, err = fetch(c, req, askedFor{}, func(o object) (*StatementResponse, error) {
+		rows, err := o.list(fieldList, true)
 		if err != nil {
 			return nil, err
 		}

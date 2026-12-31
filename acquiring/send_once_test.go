@@ -51,12 +51,12 @@ func sendOnceMoney() []onceCase {
 		}),
 		post("PaymentDirect", "invoice/payment-direct", func(c *acquiring.Client) error {
 			return onceErr(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{
-				Amount: 1, InitiationKind: acquiring.InitMerchant,
+				Amount: 1, CardData: docsCard(), InitiationKind: acquiring.InitMerchant,
 			}))
 		}),
 		post("SyncPayment", "invoice/sync-payment", func(c *acquiring.Client) error {
 			return onceErr(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
-				Amount: 1, Currency: currency.UAH, CardData: &acquiring.SyncCardData{},
+				Amount: 1, Currency: currency.UAH, CardData: docsSyncCard(),
 			}))
 		}),
 		post("WalletPayment", "wallet/payment", func(c *acquiring.Client) error {

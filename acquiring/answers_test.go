@@ -36,7 +36,7 @@ type answerCase struct {
 	needs []string
 	// write: the error has to say that the operation may have been done.
 	write bool
-	// empty: the spec requires no field, so {} is a valid answer.
+	// empty: the spec says that the only field may be missing, so {} is a valid answer.
 	empty bool
 	call  func(context.Context, *acquiring.Client) error
 }
@@ -44,7 +44,7 @@ type answerCase struct {
 // anyAnswer has the fields that the calls cannot do without, except result,
 // which is a list in one of them. It is for tests of what was sent.
 const anyAnswer = `{"id":"i","invoiceId":"i","subscriptionId":"s","shortQrId":"q","merchantId":"m","status":"success",
-	"amount":100,"ccy":980,"pageUrl":"https://pay","key":"k","file":"cGRm","wallet":[],"payments":[]}`
+	"amount":100,"ccy":980,"pageUrl":"https://pay","key":"k","file":"cGRm","list":[],"wallet":[],"payments":[]}`
 
 const (
 	invoiceAnswer = `{"invoiceId":"p2_x","status":"success","amount":4200,"ccy":980}`
@@ -79,12 +79,12 @@ func answerCases() []answerCase {
 			}},
 		{name: "PaymentDirect", write: true, needs: []string{"invoiceId", "status"}, good: invoiceAnswer,
 			call: func(ctx context.Context, c *acquiring.Client) error {
-				return errOf(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 1, InitiationKind: merchant}))
+				return errOf(c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 1, CardData: docsCard(), InitiationKind: merchant}))
 			}},
 		{name: "SyncPayment", write: true, needs: []string{"invoiceId", "status"}, good: invoiceAnswer,
 			call: func(ctx context.Context, c *acquiring.Client) error {
 				return errOf(c.SyncPayment(ctx, &acquiring.SyncPaymentRequest{
-					Amount: 1, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "t"},
+					Amount: 1, Currency: currency.UAH, ApplePay: applePay(),
 				}))
 			}},
 		{name: "WalletPayment", write: true, needs: []string{"invoiceId", "status"}, good: invoiceAnswer,
@@ -136,28 +136,28 @@ func answerCases() []answerCase {
 				return errOf(c.POSTransactionCancelStatus(ctx, "r"))
 			}},
 
-		// The spec does not require the list, so {} is an empty one.
-		{name: "Statement", empty: true, good: `{"list":[]}`,
+		// Only the list of the terminals may be missing, as the spec says.
+		{name: "Statement", needs: []string{"list"}, good: `{"list":[]}`,
 			call: func(ctx context.Context, c *acquiring.Client) error {
 				return errOf(c.Statement(ctx, from, time.Time{}, ""))
 			}},
-		{name: "SubscriptionList", empty: true, good: `{"list":[]}`,
+		{name: "SubscriptionList", needs: []string{"list"}, good: `{"list":[]}`,
 			call: func(ctx context.Context, c *acquiring.Client) error {
 				return errOf(c.SubscriptionList(ctx, acquiring.SubscriptionListOptions{DateFrom: from}))
 			}},
-		{name: "QRList", empty: true, good: `{"list":[]}`,
+		{name: "QRList", needs: []string{"list"}, good: `{"list":[]}`,
 			call: func(ctx context.Context, c *acquiring.Client) error { return errOf(c.QRList(ctx)) }},
-		{name: "Submerchants", empty: true, good: `{"list":[]}`,
+		{name: "Submerchants", needs: []string{"list"}, good: `{"list":[]}`,
 			call: func(ctx context.Context, c *acquiring.Client) error { return errOf(c.Submerchants(ctx)) }},
-		{name: "Employees", empty: true, good: `{"list":[]}`,
+		{name: "Employees", needs: []string{"list"}, good: `{"list":[]}`,
 			call: func(ctx context.Context, c *acquiring.Client) error { return errOf(c.Employees(ctx)) }}, //nolint:staticcheck // deprecated, but still a call that returns data
-		{name: "SplitReceivers", empty: true, good: `{"list":[]}`,
+		{name: "SplitReceivers", needs: []string{"list"}, good: `{"list":[]}`,
 			call: func(ctx context.Context, c *acquiring.Client) error { return errOf(c.SplitReceivers(ctx)) }},
 		{name: "Terminals", empty: true, good: `{"list":null}`,
 			call: func(ctx context.Context, c *acquiring.Client) error { return errOf(c.Terminals(ctx)) }},
-		{name: "FiscalChecks", empty: true, good: `{"checks":[]}`,
+		{name: "FiscalChecks", needs: []string{"checks"}, good: `{"checks":[]}`,
 			call: func(ctx context.Context, c *acquiring.Client) error { return errOf(c.FiscalChecks(ctx, "p2_x")) }},
-		{name: "MonoPayKeyList", empty: true, good: `{"result":[]}`,
+		{name: "MonoPayKeyList", needs: []string{"result"}, good: `{"result":[]}`,
 			call: func(ctx context.Context, c *acquiring.Client) error { return errOf(c.MonoPayKeyList(ctx)) }},
 	}
 }
@@ -228,13 +228,14 @@ func TestAnswers_needTheirFields(t *testing.T) {
 		for _, field := range tc.needs {
 			t.Run(tc.name+"/"+field, func(t *testing.T) {
 				bad := map[string]string{"absent": "", "null": `null`, "another type": `{"a":[true]}`}
-				switch field {
-				case "amount":
+				list := strings.Contains(tc.good, `"`+field+`":[`)
+				switch {
+				case field == "amount":
 					bad["text"], bad["fraction"] = `"4200"`, `42.5`
-				case "ccy":
+				case field == "ccy":
 					bad["zero"], bad["negative"], bad["over int32"] = `0`, `-980`, `2147483648`
 					bad["unknown text"], bad["empty text"] = `"hryvnia"`, `""`
-				case "payments", "wallet":
+				case list:
 					// A list without rows, as the docs say of the terminals.
 					delete(bad, "null")
 				default:
@@ -288,7 +289,7 @@ func TestMonoPayKeyImport_keyIDOfABrokenAnswer(t *testing.T) {
 	// The part of an object that came counts only if a field of it is whole.
 	for body, came := range map[string]bool{`{"paymentInfo":{"rrn":"1"`: true, `{"paymentInfo":{"rrn":`: false, `{"paymentInfo":{`: false} {
 		out, err := breakingOff(t, body).SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
-			Amount: 1, Currency: currency.UAH, CardData: &acquiring.SyncCardData{},
+			Amount: 1, Currency: currency.UAH, CardData: docsSyncCard(),
 		})
 		require.ErrorContains(t, err, mayHaveBeenDone, body)
 		assert.Equal(t, came, out != nil, body)
@@ -351,7 +352,7 @@ func TestPaymentStates_unreadableStatusOrAmount(t *testing.T) {
 // needs to find out what came of it.
 func TestWriteAnswers_errorKeepsTheID(t *testing.T) {
 	c := answering(`{"invoiceId":"p2_x","amount":4200,"ccy":980}`)
-	pay, err := c.PaymentDirect(t.Context(), &acquiring.PaymentDirectRequest{Amount: 1, InitiationKind: acquiring.InitMerchant})
+	pay, err := c.PaymentDirect(t.Context(), &acquiring.PaymentDirectRequest{Amount: 1, CardData: docsCard(), InitiationKind: acquiring.InitMerchant})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "p2_x")
 	assert.Contains(t, err.Error(), "status")
@@ -378,14 +379,14 @@ func TestWriteAnswers_errorKeepsTheID(t *testing.T) {
 
 	// An id of another type is not read, but it is shown.
 	_, err = answering(`{"invoiceId":42,"status":"success"}`).PaymentDirect(t.Context(),
-		&acquiring.PaymentDirectRequest{Amount: 1, InitiationKind: acquiring.InitMerchant})
+		&acquiring.PaymentDirectRequest{Amount: 1, CardData: docsCard(), InitiationKind: acquiring.InitMerchant})
 	require.ErrorContains(t, err, "42")
 }
 
 // The text of an error must stay on one line, whatever the bank sent.
 func TestWriteAnswers_errorEscapesTheID(t *testing.T) {
 	_, err := answering(`{"invoiceId":"a\nb","errCode":"c\nd"}`).PaymentDirect(t.Context(),
-		&acquiring.PaymentDirectRequest{Amount: 1, InitiationKind: acquiring.InitMerchant})
+		&acquiring.PaymentDirectRequest{Amount: 1, CardData: docsCard(), InitiationKind: acquiring.InitMerchant})
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "\n")
 }
@@ -406,7 +407,7 @@ func TestWriteAnswers_otherFieldsMayBeUnreadable(t *testing.T) {
 		assert.Equal(t, acquiring.StatusSuccess, pay.Status)
 
 		sync, err := c.SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
-			Amount: 1, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "t"},
+			Amount: 1, Currency: currency.UAH, ApplePay: applePay(),
 		})
 		require.NoError(t, err, extra)
 		assert.Equal(t, "p2_x", sync.InvoiceID)
@@ -450,7 +451,7 @@ func TestAnswers_numberWhereTextIsExpected(t *testing.T) {
 	}
 	check(answering(body).InvoiceStatus(t.Context(), "p2_x"))
 	check(answering(body).SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
-		Amount: 1, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "t"},
+		Amount: 1, Currency: currency.UAH, ApplePay: applePay(),
 	}))
 
 	rows, err := answering(`{"list":[{"invoiceId":"p2_x","status":"success","amount":4200,"ccy":"980","approvalCode":1,"rrn":2,
@@ -488,7 +489,7 @@ func TestAnswers_numberWhereTextIsExpected(t *testing.T) {
 
 func TestAnswers_currencyAsText(t *testing.T) {
 	pay, err := answering(`{"invoiceId":"p2_x","status":"success","amount":4200,"ccy":"980"}`).PaymentDirect(t.Context(),
-		&acquiring.PaymentDirectRequest{Amount: 1, InitiationKind: acquiring.InitMerchant})
+		&acquiring.PaymentDirectRequest{Amount: 1, CardData: docsCard(), InitiationKind: acquiring.InitMerchant})
 	require.NoError(t, err)
 	assert.Equal(t, uah(4200), pay.Amount)
 	assert.Equal(t, currency.UAH, pay.Currency)
@@ -763,10 +764,12 @@ func TestSubscriptionsAll_emptyPageBeforeTheLast(t *testing.T) {
 	const (
 		row   = `{"subscriptionId":"s","status":"success","amount":2,"ccy":980}`
 		other = `{"subscriptionId":"t","status":"success","amount":2,"ccy":980}`
+		// A charge has no id.
+		otherCharge = `{"status":"success","amount":2,"ccy":980}`
 	)
 	from := time.Unix(statementFrom, 0)
 	page := func(rows, pagination string) string {
-		return `{"payments":[` + rows + `],"list":[` + rows + `],"pagination":` + pagination + `}`
+		return `{"payments":[` + strings.ReplaceAll(rows, other, otherCharge) + `],"list":[` + rows + `],"pagination":` + pagination + `}`
 	}
 	for name, tc := range map[string]struct {
 		bodies []string
@@ -986,10 +989,10 @@ func TestLists_errCode(t *testing.T) {
 func TestUnreadableField_namesTheErrCode(t *testing.T) {
 	for _, body := range []string{
 		`{"errCode":"Q7","invoiceId":400,"status":"created","amount":1,"ccy":980}`,
-		`{"errCode":"Q7","invoiceId":"i","status":400,"amount":1,"ccy":980}`,
-		`{"errCode":"Q7","invoiceId":"i","status":"created","amount":1,"ccy":0}`,
+		`{"errCode":"Q7","invoiceId":"400","status":400,"amount":1,"ccy":980}`,
+		`{"errCode":"Q7","invoiceId":"400","status":"created","amount":1,"ccy":0}`,
 	} {
-		_, err := answering(body).InvoiceStatus(t.Context(), "i")
+		_, err := answering(body).InvoiceStatus(t.Context(), "400")
 		require.ErrorContains(t, err, ", but errCode Q7", body)
 	}
 }
@@ -1007,7 +1010,7 @@ func TestPaymentAnswers_errCode(t *testing.T) {
 	})
 	require.NoError(t, err)
 	sync, err := cli.SyncPayment(t.Context(), &acquiring.SyncPaymentRequest{
-		Amount: 100, Currency: currency.UAH, ApplePay: &acquiring.ApplePayPayload{Token: "a"},
+		Amount: 100, Currency: currency.UAH, ApplePay: applePay(),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"59", "59", "59"}, []string{direct.ErrCode, wallet.ErrCode, sync.ErrCode})

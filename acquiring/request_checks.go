@@ -72,7 +72,13 @@ var (
 	//   - [Client.WalletPayment]: not exactly one of CardToken, GToken and
 	//     AToken, no Currency or no InitiationKind;
 	//   - [Client.SyncPayment]: not exactly one of CardData, ApplePay and
-	//     GooglePay, or no Currency;
+	//     GooglePay, no Currency, an Exp of any of the three as for
+	//     [Client.PaymentDirect], or a PAN or a CVV that is not empty in
+	//     CardData as there;
+	//   - [Client.PaymentDirect]: a CardData.PAN other than 12 to 19 digits, an
+	//     Exp other than 4 digits as MMYY with a month from 01 to 12, or a CVV
+	//     other than 3 or 4 digits. Whether the card has expired is for the bank
+	//     to say;
 	//   - [Client.CreateInvoice]: a negative Currency or Validity;
 	//   - [Client.SubscriptionCreate]: the same, or an Interval that is not a
 	//     number above 0 with one of d, w, m, y;
@@ -208,9 +214,63 @@ func checkSyncPayment(in *SyncPaymentRequest) error {
 		return invalid("SyncPaymentRequest needs exactly one of CardData, ApplePay and GooglePay")
 	case in.Currency <= 0:
 		return invalid("SyncPaymentRequest.Currency is required")
+	case in.ApplePay != nil:
+		return checkExpiry("SyncPaymentRequest.ApplePay.Exp", in.ApplePay.Exp)
+	case in.GooglePay != nil:
+		return checkExpiry("SyncPaymentRequest.GooglePay.Exp", in.GooglePay.Exp)
+	}
+	card := in.CardData
+	if err := checkCard("SyncPaymentRequest.CardData", card.PAN, card.Exp); err != nil || card.CVV == "" {
+		return err // the spec does not require the CVV here
+	}
+
+	return checkCVV("SyncPaymentRequest.CardData.CVV", card.CVV)
+}
+
+// checkCardData checks the form of the card of payment-direct.
+func checkCardData(card CardData) error {
+	if err := checkCard("PaymentDirectRequest.CardData", card.PAN, card.Exp); err != nil {
+		return err
+	}
+
+	return checkCVV("PaymentDirectRequest.CardData.CVV", card.CVV)
+}
+
+// checkCard checks the number and the expiry of the card in owner. The spec
+// gives the number no length: 12 to 19 digits are those of ISO/IEC 7812 that
+// cards have. The check digit is not looked at, since the spec asks for it only
+// in test mode.
+func checkCard(owner, pan, exp string) error {
+	if !isDigits(pan, 12, 19) {
+		return invalid(owner + ".PAN must be 12 to 19 digits and nothing else")
+	}
+
+	return checkExpiry(owner+".Exp", exp)
+}
+
+// checkExpiry checks for "mmyy", the only form in the spec. A date in the past
+// is left to the bank, as the test mode takes one.
+func checkExpiry(field, exp string) error {
+	if !isDigits(exp, 4, 4) || exp[:2] < "01" || exp[:2] > "12" {
+		return invalid(field + " must be MMYY, four digits with a month from 01 to 12")
 	}
 
 	return nil
+}
+
+// checkCVV takes 3 digits, as the docs describe the code, and 4, since they
+// also say that the test mode takes any.
+func checkCVV(field, cvv string) error {
+	if !isDigits(cvv, 3, 4) {
+		return invalid(field + " must be 3 or 4 digits")
+	}
+
+	return nil
+}
+
+// isDigits reports whether s is from least to most ASCII digits.
+func isDigits(s string, least, most int) bool {
+	return len(s) >= least && len(s) <= most && strings.Trim(s, "0123456789") == ""
 }
 
 // checkInterval accepts the form the spec gives, {number}{unit}, with the

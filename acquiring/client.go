@@ -112,6 +112,16 @@
 // returns an error that matches [monobank.ErrEmptyResponse] when a field is
 // absent, null or blank; the text names the field.
 //
+//   - An answer about another invoice, subscription, payment, key or QR desk
+//     than the one asked for is an error wherever it has the ID, a read and
+//     [Client.PollInvoice] included. The IDs are compared exactly, letter case
+//     too, and the text has both, except for the card token of
+//     [Client.DeleteCard] and the wallet ID of [Client.Wallet]. A read returns
+//     nothing with it. One that did not come is an error only where the docs
+//     promise it.
+//   - A list needs its field: without it the answer does not say that there is
+//     nothing. null is an empty list. Only [Client.Terminals] may lack it, as
+//     the docs say.
 //   - A write needs the ID and the status it returns, or the ID and the
 //     PageURL. Its error says that the operation may have been done, names
 //     its ID if it is known, and comes with what could be read of the
@@ -121,7 +131,8 @@
 //     or string came before that.
 //   - A write whose 200 has no body in the docs, such as
 //     [Client.RemoveInvoice], needs nothing: an empty body, a 204 and any whole
-//     JSON value without one of the fields of the next point are a success. Any
+//     JSON value without the ID of something else and without one of the fields
+//     of the next point are a success. Any
 //     other body, such as an HTML page of a proxy, is an error that says the
 //     operation may have been done. So is one that broke off, even before its
 //     first byte, since it could have held one; it matches the cause.

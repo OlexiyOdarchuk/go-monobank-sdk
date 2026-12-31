@@ -34,10 +34,10 @@ var errCodeIsData = map[string]bool{
 	"acquiring.SyncPayment": true, "acquiring.PaymentDirect": true, "acquiring.WalletPayment": true,
 }
 
-// completeAnswer has every field that a method needs, and ofItsOwn those that
-// another method needs with another value.
-const completeAnswer = `"id":"i","invoiceId":"i","pageUrl":"https://a.example","status":"success","amount":100,"ccy":980,
-	"merchantId":"m","shortQrId":"q","subscriptionId":"s","payments":[],"wallet":[],"key":"k","iban":"UA1","balance":1,
+// completeAnswer has every field that a method needs, with the id "a1" that the
+// calls ask for, and ofItsOwn those that another method needs with another value.
+const completeAnswer = `"id":"a1","invoiceId":"a1","pageUrl":"https://a.example","status":"success","amount":100,"ccy":980,
+	"merchantId":"m","shortQrId":"q","subscriptionId":"a1","payments":[],"list":[],"checks":[],"wallet":[],"key":"k","iban":"UA1","balance":1,
 	"state":"DRAFT","registryState":"SAVED","tokenRequestId":"t","acceptUrl":"https://a.example","permissions":"p","grants":[],
 	"requestId":"r","deeplink":"https://a.example","clientId":"c","paymentId":"p","order_id":"o","fully_paid":true,"orders":[],
 	"found":true,"accounts":[],"account":{"iban":"UA1"},"consentStatus":"valid","consentId":"c","transactionStatus":"RCVD",
@@ -45,6 +45,7 @@ const completeAnswer = `"id":"i","invoiceId":"i","pageUrl":"https://a.example","
 
 var ofItsOwn = map[string]string{
 	"acquiring.MonoPayKeyImport":    `"result":{"keyId":"k"}`,
+	"acquiring.MonoPayKeyList":      `"result":[]`,
 	"acquiring.Receipt":             `"file":"JVBERi0="`,
 	"business.Account":              `"currency":980`,
 	"business.ImportStatus":         `"result":{"status":"COMPLETED","totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}`,

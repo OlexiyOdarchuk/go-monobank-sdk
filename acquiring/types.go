@@ -571,6 +571,8 @@ type CancelRequest struct {
 
 // CancelResponse is the response to POST /api/merchant/invoice/cancel.
 type CancelResponse struct {
+	// Status is [StatusSuccess], [StatusProcessing] or [StatusFailure]. A refund
+	// that failed comes this way too, with a nil error, so check it.
 	Status       ProcessingStatus `json:"status"`
 	CreatedDate  string           `json:"createdDate"`
 	ModifiedDate string           `json:"modifiedDate"`
@@ -686,13 +688,17 @@ type ReceiptResponse struct {
 
 // CardData is the raw card details supplied with payment-direct. The
 // current docs and the older ReDoc spec both mark all three fields
-// required, so each is always sent.
+// required, so each is always sent. [Client.PaymentDirect] refuses a value of
+// another form with [ErrInvalidRequest], before sending.
 type CardData struct {
-	// PAN is the card number.
+	// PAN is the card number: 12 to 19 digits without spaces. In test mode the
+	// bank takes any number with a valid check digit (the Luhn algorithm); the
+	// SDK does not look at that digit.
 	PAN string `json:"pan"`
-	// Exp is the expiry date as mmyy, for example "0642".
+	// Exp is the expiry date as mmyy, four digits without a slash, for
+	// example "0642".
 	Exp string `json:"exp"`
-	// CVV is the card verification code.
+	// CVV is the card verification code: 3 digits, or 4.
 	CVV string `json:"cvv"`
 }
 
@@ -783,7 +789,8 @@ const (
 	DPAN CardDataType = "DPAN"
 )
 
-// SyncCardData is the wire card payload for /sync-payment.
+// SyncCardData is the wire card payload for /sync-payment. PAN, Exp and a CVV
+// that is not empty have the form that [CardData] describes.
 type SyncCardData struct {
 	PAN          string       `json:"pan"`
 	Type         CardDataType `json:"type"`
@@ -805,7 +812,8 @@ type SyncCardData struct {
 // decryption — not the raw encrypted container. To pass the raw
 // container instead, use [WalletPaymentRequest.AToken].
 type ApplePayPayload struct {
-	Token        string `json:"token"`
+	Token string `json:"token"`
+	// Exp is the expiry date as mmyy, for example "0642".
 	Exp          string `json:"exp"`
 	EciIndicator string `json:"eciIndicator"`
 	Cryptogram   string `json:"cryptogram,omitempty"`
@@ -816,7 +824,8 @@ type ApplePayPayload struct {
 // To pass the raw Google Pay token instead, use
 // [WalletPaymentRequest.GToken].
 type GooglePayPayload struct {
-	Token        string `json:"token"`
+	Token string `json:"token"`
+	// Exp is the expiry date as mmyy, for example "0642".
 	Exp          string `json:"exp"`
 	EciIndicator string `json:"eciIndicator"`
 	Cryptogram   string `json:"cryptogram,omitempty"`

@@ -436,7 +436,10 @@ func TestPaymentDirect_orderOfChecks(t *testing.T) {
 		split,
 		{acquiring.ErrInvalidAmount, func() { in.Amount = 1 }},
 	}, infoSteps...)
-	steps = append(steps, step{acquiring.ErrEmptyRedirectURL, func() { in.RedirectURL = "https://example.com" }})
+	steps = append(steps,
+		step{acquiring.ErrEmptyRedirectURL, func() { in.RedirectURL = "https://example.com" }},
+		step{acquiring.ErrInvalidRequest, func() { in.CardData = docsCard() }},
+	)
 
 	requireOrder(t, func(c *acquiring.Client) error { return errOf(c.PaymentDirect(context.Background(), in)) }, steps)
 }
