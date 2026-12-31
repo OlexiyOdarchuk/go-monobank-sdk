@@ -758,6 +758,23 @@ func TestStatementAll_unreadableRowOutOfOrder(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, 1, row.Index)
 	}
+
+	// Nor among such rows: the second one goes back, and the error comes first.
+	// Two rows alike keep their numbers.
+	bad := func(at int64) string { return fmt.Sprintf(`{"id":"x","time":%d,"amount":"x"}`, at) }
+	for body, want := range map[string][]int{
+		bad(t0+4) + "," + bad(t0+2): {1, 0},
+		bad(t0+4) + "," + bad(t0+4): {0, 1},
+	} {
+		got := drain(clientAnswering(t, "["+body+"]").StatementAll(t.Context(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
+		var rows []int
+		for _, err := range got.errs {
+			row, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok)
+			rows = append(rows, row.Index)
+		}
+		assert.Equal(t, want, rows)
+	}
 }
 
 // The number of a row without a time counts the unreadable rows before it, and

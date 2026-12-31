@@ -257,8 +257,13 @@ func TestLists_unreadableRows(t *testing.T) {
 			}](err)
 			assert.True(t, unusable)
 			assert.ElementsMatch(t, []int{1, 3, 4}, rowErrorsIn(err), "a row without a time comes first in a range")
-			_, ok := errors.AsType[*monobank.RowError](err)
-			assert.True(t, ok)
+			lost, ok := errors.AsType[*monobank.RowError](err)
+			require.True(t, ok)
+			_, unusable = errors.AsType[interface {
+				error
+				UnusableAnswer()
+			}](lost)
+			assert.True(t, unusable, "one row by itself")
 			assert.NotContains(t, err.Error(), value)
 			assert.NotContains(t, err.Error(), "7,", "no value of a row")
 			if tc.sentinel != nil {

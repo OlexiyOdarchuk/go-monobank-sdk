@@ -412,6 +412,26 @@ func TestContactsWalk_repeatedPagesProperty(t *testing.T) {
 	assert.Greater(t, stopped, 200)
 }
 
+// Two pages that take turns are never the same as the one before.
+func TestContactsWalk_unreadablePagesInTurns(t *testing.T) {
+	calls := 0
+	c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls++; calls > 30 {
+			t.Error("the walk does not end")
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"hasMore":true,"contacts":[[%d]]}`, calls%2)
+	})
+	var last error
+	for _, err := range c.ContactsAll(t.Context(), 1) {
+		last = err
+	}
+	require.ErrorContains(t, last, "10 pages in a row without a new contact")
+	assert.Equal(t, 2+maxStalePages, calls)
+}
+
 // Pages of unreadable contacts, each another one, are no walk in place.
 func TestContactsWalk_manyUnreadablePages(t *testing.T) {
 	const pages = maxStalePages + 5
