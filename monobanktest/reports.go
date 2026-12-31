@@ -26,7 +26,7 @@ const maxReports = 1024
 // its test. Reports of other tests that run at the same time come into the
 // channel too.
 //
-// No client or handler makes reports yet.
+// The webhook handlers make reports, no client does yet.
 func CaptureReports(t testing.TB) <-chan undocumented.Report {
 	t.Helper()
 	reports := make(chan undocumented.Report, maxReports)

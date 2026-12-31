@@ -674,7 +674,7 @@ func (h *BankRequestHandler) serve(w http.ResponseWriter, r *http.Request, reade
 		return
 	}
 
-	h.deliver(w, r, key, body)
+	h.look(r, body).Serve(w, func(w http.ResponseWriter) { h.deliver(w, r, key, body) })
 }
 
 // deliver runs OnRequest for a verified body, consulting the deduper around

@@ -38,6 +38,13 @@ func Capture(f func(*Report)) (stop func(), ok bool) {
 	}, true
 }
 
+func isCapturing() bool {
+	mu.Lock()
+	defer mu.Unlock()
+
+	return capturing != nil
+}
+
 // capture gives rep to the active capture and reports whether there is one.
 func capture(rep *Report) bool {
 	mu.Lock()

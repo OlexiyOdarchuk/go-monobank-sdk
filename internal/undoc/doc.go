@@ -20,6 +20,10 @@
 // that sends the report and calls OnReport: at most two at a time, none
 // otherwise.
 //
+// A webhook receiver fills a [Delivery] after it has verified the signature,
+// and never before. The delivery is looked at before the application's
+// function gets it, and reported when the answer to the bank is known.
+//
 // The process state is one per process, because a warn is given once per
 // process: the [Settings] that the public package undocumented stores, the
 // bounded sets of reports already warned about, sent and given to OnReport

@@ -181,11 +181,4 @@ func isWebhookPath(path string) bool {
 }
 
 // webhookKeys are the keys a report shows: any other key may be data.
-var webhookKeys = sync.OnceValue(func() undoc.Names {
-	type envelope struct {
-		Version int            `json:"version"`
-		Payment WebhookPayment `json:"payment"`
-	}
-
-	return undoc.NewRegistry().Names(reflect.TypeFor[envelope]())
-})
+var webhookKeys = sync.OnceValue(func() undoc.Names { return webhookModels().Names(reflect.TypeFor[webhookBody]()) })
