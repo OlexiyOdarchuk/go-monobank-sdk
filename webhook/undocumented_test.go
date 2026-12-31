@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -64,9 +65,16 @@ func TestHandler_Undocumented(t *testing.T) {
 		"foreign key id":  func(body string) *http.Request { return signedPOST(body, signWith(t, strangerKey(), body), "2") },
 	}
 	const at = "webhook:statement "
+	event := func(top, item string) string { // an old one is ignored
+		return fmt.Sprintf(`{%s"type":"StatementItem","data":{"account":"SECRET","statementItem":{%s"id":"SECRET","time":%d,"amount":1,"currencyCode":980}}}`,
+			top, item, time.Now().Unix())
+	}
 	deliveries := map[string]undoctest.Delivery{
 		"broken field": undoctest.Signed(brokenAmount, 200, at+`unparsed "data.statementItem.amount" answered-200-to-OnUnparsed 200`),
 		"new type":     undoctest.Signed(newType, 200, at+`unknown-value "type" answered-200-to-OnUnknownType 200`),
+		"new fields": undoctest.Signed(event(`"SECRET":1,`, `"SECRET":{"id":1},`), 200,
+			at+`new-field "?" decoded-as-unknown 200`, at+`new-field "data.statementItem.?" decoded-as-unknown 200`),
+		"known": undoctest.Signed(event("", ""), 200),
 		// These go where they went, and are no behaviour a report describes.
 		"no id":   undoctest.Signed(noID, 200),
 		"no type": undoctest.Signed(`{}`, 200),
@@ -100,8 +108,12 @@ func TestHandler_Undocumented(t *testing.T) {
 		"too old":            {func(o *Options) { o.MaxEventAge = time.Second }, brokenAmount, 200, nil},
 		"payment":            {onPayment, brokenPayment, 200, []string{at + `unparsed "amount" answered-200-to-OnUnparsed 200`}},
 		"payment's state":    {onPayment, newState, 200, []string{at + `unknown-value "status" decoded-as-unknown 200`}},
-		"payment, no id":     {onPayment, `{"paymentId":"","status":"newState","amount":4200,"ccy":980}`, 200, nil},
-		"nobody takes it":    {nil, newState, 200, nil},
+		"payment's new field": {
+			onPayment, `{"paymentId":"SECRET","status":"success","amount":4200,"ccy":980,"receiver":{"SECRET":"SECRET"}}`, 200,
+			[]string{at + `new-field "receiver.?" decoded-as-unknown 200`},
+		},
+		"payment, no id":  {onPayment, `{"paymentId":"","status":"newState","amount":4200,"ccy":980}`, 200, nil},
+		"nobody takes it": {nil, newState, 200, nil},
 	} {
 		status, reports := undoctest.Serve(t, reporting(t, tt.change), signed(tt.body))
 		assert.Equal(t, tt.status, status, name)

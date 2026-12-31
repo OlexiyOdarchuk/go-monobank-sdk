@@ -1783,6 +1783,11 @@ spec) and from the webhook handlers (`webhook`, `acquiring`, `corporate`, `insta
 result of a call nor its error. When an answer lacks a field that the call needs, the SDK only
 logs the warning: this case is not sent and `OnReport` does not get it.
 
+A new field that the SDK's model lacks breaks nothing, so the SDK looks for one only with
+`OnReport` or `Autoreport` set: in the first successful answer of an endpoint, or event, and then
+at most once an hour. A report does not show the field's name, only the place and the JSON type; a
+`null` does not count. The look reads the body again: about 10 ms for a statement of 500 rows.
+
 By default the SDK logs one warning per report and process, with a link to a prefilled issue,
 and sends nothing. Only the application turns sending on, in `main`:
 

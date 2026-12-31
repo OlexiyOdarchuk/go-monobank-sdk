@@ -28,6 +28,42 @@ func TestInstall(t *testing.T) {
 	assert.Equal(t, undoc.ClientAcquiring, c.pkg().Client)
 }
 
+// Without a wish for reports the end of a call costs nothing: not even the
+// endpoint is looked up.
+func TestAnswer_Done_onlyWhenAskedFor(t *testing.T) {
+	for name, tt := range map[string]struct {
+		settings *undoc.Settings
+		want     int
+	}{
+		"default":  {nil, 0},
+		"OnReport": {&undoc.Settings{OnReport: func(*undoc.Report) {}}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			undoc.ResetForTests()
+			t.Cleanup(undoc.ResetForTests)
+			undoc.Configure(tt.settings)
+			looked := 0
+			answer := undocopt.Response{
+				Method: "GET", Path: "/personal/client-info", Status: 200,
+				Package: func() *undocopt.Package {
+					looked++
+
+					return &undocopt.Package{Client: undoc.ClientPersonal, Models: undoc.NewRegistry()}
+				},
+				Parts: func(*undocopt.Package) undoc.SeenParts { return undoc.SeenParts{Attempt: 1} },
+			}
+			var a undocopt.Answer
+			var v struct{}
+			body := []byte(`{}`)
+			a.Set(answer)
+			a.Decoded(&v, body, nil)
+			looked = 0
+			a.Done()
+			assert.Equal(t, tt.want, looked)
+		})
+	}
+}
+
 // quoted has its value as JSON in a string.
 type quoted struct{ value int }
 

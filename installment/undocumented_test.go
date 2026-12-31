@@ -63,7 +63,9 @@ func TestCallbackHandler_Undocumented(t *testing.T) {
 		),
 		"broken":   undoctest.Signed(`{"order_id":5,"state":"SUCCESS"}`, 400, at+`unparsed "order_id" answered-400 400`),
 		"no order": undoctest.Signed(`{"state":"NEW_STATE"}`, 400),
-		"known":    undoctest.Signed(cbBody, 200),
+		"new field": undoctest.Signed(`{"order_id":"SECRET","state":"SUCCESS","SECRET":true}`, 200,
+			at+`new-field "?" decoded-as-unknown 200`),
+		"known": undoctest.Signed(cbBody, 200),
 	}, forgeries)
 	undoctest.Receiver(t, handler(assert.AnError), signed, map[string]undoctest.Delivery{
 		"it fails": undoctest.Signed(`{"order_id":"SECRET","state":"NEW_STATE"}`, 500, at+`unknown-value "state" decoded-as-unknown 500`),

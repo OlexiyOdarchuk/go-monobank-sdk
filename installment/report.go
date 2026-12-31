@@ -35,6 +35,7 @@ func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, e
 	}
 	var out DailyReportResponse
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	if err := c.doJSONLimit(ctx, "/api/store/report",
 		DailyReportRequest{Date: date}, asReport(&out), maxDailyReportResponseBytes, http.StatusOK); err != nil {
 		return nil, err

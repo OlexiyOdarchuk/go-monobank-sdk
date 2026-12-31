@@ -248,6 +248,7 @@ func (c *Client) grantsPage(ctx context.Context, limit int, cursor string, pace 
 		return nil, ErrInvalidGrantCursor
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/personal/corp/grants", http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -267,6 +268,10 @@ func (c *Client) grantsPage(ctx context.Context, limit int, cursor string, pace 
 	if wire.Grants == nil {
 		return nil, seen.Missing("grants", nofield.Error("corporate: the response has no grants"))
 	}
+	page, err := wire.page()
+	if err != nil {
+		seen.Drop()
+	}
 
-	return wire.page()
+	return page, err
 }

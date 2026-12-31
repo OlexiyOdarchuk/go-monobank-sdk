@@ -25,6 +25,13 @@
 //
 // An answer without a field that the call needs gives the warn only: a report
 // has no form for it, so it is not sent and [Config].OnReport does not get it.
+//
+// A field the model does not have breaks nothing, so by default the SDK does
+// not look for one. With [Config].OnReport or [Config].Autoreport it looks in
+// the first successful answer of an endpoint, or event of a webhook, and then at
+// most once an hour. The report gives the place and the JSON type; the name may
+// itself be data, and no report, link or warn shows it. A field that is null in
+// the whole body does not count, nor do the keys of a map.
 package undocumented
 
 import (
@@ -123,8 +130,8 @@ const (
 	// UnexpectedStatus is a status, or an error body, the spec does not
 	// list.
 	UnexpectedStatus Kind = "unexpected-status"
-	// NewField is a field the SDK's model does not have. No report has this
-	// kind yet.
+	// NewField is a field the SDK's model does not have. It is looked for only
+	// with [Config].OnReport or [Config].Autoreport.
 	NewField Kind = "new-field"
 )
 

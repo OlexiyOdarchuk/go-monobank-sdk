@@ -249,6 +249,7 @@ func (c *Client) ContactByID(ctx context.Context, id string) (*Contact, error) {
 		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"/ext/v1/salary-contacts/"+url.PathEscape(id), http.NoBody)
 	if err != nil {

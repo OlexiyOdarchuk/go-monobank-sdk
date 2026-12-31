@@ -75,6 +75,7 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	}
 
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
@@ -161,6 +162,7 @@ func (c *Client) Operation(ctx context.Context, id, externalReference string) (*
 	uri := "/ext/v1/statement?" + q.Encode()
 
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

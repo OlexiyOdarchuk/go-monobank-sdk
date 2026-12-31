@@ -39,16 +39,27 @@ type Sighting struct {
 	// decode.
 	news []found
 	err  error
+	// model is the type to look for new fields with, nil for no look.
+	model reflect.Type
 }
 
 // Values looks for the values in v, what the body was decoded into, that
-// their enums do not know, as [Answer.Values] does.
+// their enums do not know, as [Answer.Values] does, and the body for keys
+// that the type of v does not have, as [Answer.NewFields] does.
 func (d Delivery) Values(v any) (s *Sighting) {
 	Guard(nil, func() {
 		a := d.answer(DecodedAsUnknown)
-		if news, _ := a.look(thisProcess(), v); len(news) > 0 {
-			s = d.sighting(a, func(int) Action { return DecodedAsUnknown })
-			s.news = news
+		p, model := thisProcess(), reflect.TypeOf(v)
+		news, _ := a.look(p, v)
+		// Counted as looked at only when it is: this one may not get its turn.
+		fields := model != nil && looksAt(d.Body) && lookDue(lookKey{d.Where.String(), model, d.Models}, p.now, false)
+		if len(news) == 0 && !fields {
+			return
+		}
+		s = d.sighting(a, func(int) Action { return DecodedAsUnknown })
+		s.news = news
+		if fields {
+			s.model = model
 		}
 	})
 
@@ -189,7 +200,12 @@ func (s *Sighting) report() {
 
 			return
 		}
-		s.answer.report(thisProcess(), s.news)
+		if len(s.news) > 0 {
+			s.answer.report(thisProcess(), s.news)
+		}
+		if s.model != nil {
+			s.answer.newFields(thisProcess(), s.model, s.parts.Body)
+		}
 	})
 }
 

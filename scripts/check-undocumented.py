@@ -3,24 +3,29 @@
 
 A report of undocumented API behaviour names an endpoint and says that a
 status is not in the spec. Both come from internal/undoc/endpoints_gen.go,
-which this script writes from three files:
+which this script writes from the files:
 
   * testdata/undocumented/endpoints.json: every route of the published
-    specs with its documented statuses, and the hash of each spec it was
-    read from. The specs are the SOURCES of check-spec-drift.py; a route in
-    several specs has the statuses of all of them;
+    specs with its documented statuses, the hash of each spec it was
+    read from and the hash of answers.json. The specs are the SOURCES of
+    check-spec-drift.py; a route in several specs has the statuses of all
+    of them;
+  * testdata/undocumented/answers.json, written with it: every field that the
+    specs give for the successful answers of a route. A test of internal/undoc
+    checks that the models know them all, so that none is reported as new;
   * testdata/undocumented/shared/where.json and fields.json: the endpoints,
     webhooks and JSON names the report server accepts, copied byte for byte
     from edge/report/ of monobank-rs, which owns them.
 
 Usage:  check-undocumented.py             offline, run by CI: the Go file is
-                                          what the three files give, and the
+                                          what the three files give, the
                                           hashes are those of
-                                          testdata/spec-checksums.json
+                                          testdata/spec-checksums.json, and
+                                          answers.json has its own
         check-undocumented.py --upstream  the shared lists are those on the
                                           main branch of monobank-rs; run weekly
         check-undocumented.py --update    download the lists and the specs
-                                          and write all four files; needs PyYAML
+                                          and write all the files; needs PyYAML
 
 --update reads only specs whose hash is pinned. When one has changed, it
 updates the lists, keeps the old statuses and exits 1: check the package
@@ -31,6 +36,7 @@ endpoints.json, with the Go file written to match, pass it; only --update
 reads the specs again, and its diff shows the edit.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import pathlib
@@ -47,6 +53,7 @@ _spec.loader.exec_module(drift)
 UPSTREAM = "https://raw.githubusercontent.com/OlexiyOdarchuk/monobank-rs/main/edge/report/"
 SHARED = "testdata/undocumented/shared"
 ENDPOINTS = "testdata/undocumented/endpoints.json"
+ANSWERS = "testdata/undocumented/answers.json"
 PINS = "testdata/spec-checksums.json"
 GO_FILE = "internal/undoc/endpoints_gen.go"
 
@@ -58,6 +65,7 @@ WITHOUT_SPEC = ("GET /bank/jar/{longJarId}", "POST /api/handler")
 # What each list may hold. The entries go into Go source, so nothing that
 # needs an escape may pass.
 ROUTE = re.compile(r"(?:GET|POST|PUT|PATCH|DELETE) (?:/[A-Za-z0-9_.{}-]+)+")
+FIELD = re.compile(r"[A-Za-z0-9_-]{1,64}")
 SHARED_ENTRY = {
     "where.json": re.compile(ROUTE.pattern + r"|webhook:[a-z]+"),
     "fields.json": re.compile(r"[A-Za-z0-9_]{1,64}"),
@@ -83,6 +91,50 @@ def routes(specs: list[dict]) -> dict[str, list[int]]:
                     raise ValueError(f"{route}: unexpected responses {statuses}")
                 found.setdefault(route, set()).update(map(int, statuses))
     return {route: sorted(found[route]) for route in sorted(found)}
+
+
+def resolve(spec: dict, node: dict) -> dict:
+    """What the $ref of node leads to, or node itself."""
+    while "$ref" in node:
+        at, node = node["$ref"], spec
+        for key in at.removeprefix("#/").split("/"):
+            node = node[key.replace("~1", "/").replace("~0", "~")]
+    return node
+
+
+def field_paths(spec: dict, schema: dict, path: str, above: frozenset, found: set[str]) -> None:
+    """Add the paths of the fields under schema, written as a report does. A
+    schema inside itself is walked once."""
+    if schema.get("$ref") in above:
+        return
+    above |= {schema["$ref"]} if "$ref" in schema else set()
+    schema = resolve(spec, schema)
+    for part in (part for key in ("allOf", "oneOf", "anyOf") for part in schema.get(key, [])):
+        field_paths(spec, part, path, above, found)
+    for name, value in (schema.get("properties") or {}).items():
+        if not FIELD.fullmatch(name):
+            raise ValueError(f"unexpected field {name!r}")
+        at = f"{path}.{name}" if path else name
+        found.add(at)
+        field_paths(spec, value, at, above, found)
+    if "items" in schema:
+        field_paths(spec, schema["items"], path + "[]", above, found)
+
+
+def answers(specs: list[dict]) -> dict[str, list[str]]:
+    """The fields of the successful answers of every route that has some."""
+    found: dict[str, set[str]] = {}
+    for spec in specs:
+        for path, operations in spec["paths"].items():
+            for method in METHODS:
+                fields = found.setdefault(f"{method.upper()} {path.split('?')[0]}", set())
+                for status, response in operations.get(method, {}).get("responses", {}).items():
+                    if not str(status).startswith("2"):
+                        continue
+                    response = resolve(spec, response)
+                    for body in (response, *(response.get("content") or {}).values()):
+                        field_paths(spec, body.get("schema") or {}, "", frozenset(), fields)
+    return {route: sorted(found[route]) for route in sorted(found) if found[route]}
 
 
 def shared_list(name: str, body: bytes) -> list[str]:
@@ -127,6 +179,10 @@ def pins() -> dict[str, str]:
     return {name: pin["sha256"] for name, pin in json.loads((ROOT / PINS).read_text()).items()}
 
 
+def sha256(path: str) -> str:
+    return hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
+
+
 def go_source() -> str:
     shared = read_shared()
     table = json.loads((ROOT / ENDPOINTS).read_text())["routes"]
@@ -140,6 +196,8 @@ def check() -> int:
     for name in sorted(hashes.keys() | pinned.keys()):
         if hashes.get(name) != pinned.get(name):
             problems.append(f"{ENDPOINTS} was not read from the {name} spec pinned in {PINS}")
+    if json.loads((ROOT / ENDPOINTS).read_text()).get("answers") != sha256(ANSWERS):
+        problems.append(f"{ANSWERS} is not the file that was written with {ENDPOINTS}")
     if go_source() != (ROOT / GO_FILE).read_text():
         problems.append(f"{GO_FILE} is not what {ENDPOINTS} and {SHARED}/ give")
     for problem in problems:
@@ -185,7 +243,7 @@ def download_specs() -> dict:
             spec = yaml.safe_load(body)
         hashes[name] = sha
         specs.append(spec)
-    return {"specs": hashes, "routes": routes(specs)}
+    return {"specs": hashes, "routes": routes(specs), "answers": answers(specs)}
 
 
 def update() -> int:
@@ -197,8 +255,10 @@ def update() -> int:
     try:
         table = download_specs()
         lines = ",\n".join(f"    {json.dumps(r)}: {json.dumps(s)}" for r, s in table["routes"].items())
+        (ROOT / ANSWERS).write_text(json.dumps(table["answers"], indent=1) + "\n")
         (ROOT / ENDPOINTS).write_text(
-            f'{{\n  "specs": {json.dumps(table["specs"], indent=4)[:-1]}  }},\n  "routes": {{\n{lines}\n  }}\n}}\n')
+            f'{{\n  "specs": {json.dumps(table["specs"], indent=4)[:-1]}  }},\n'
+            f'  "answers": "{sha256(ANSWERS)}",\n  "routes": {{\n{lines}\n  }}\n}}\n')
     except Exception as exc:  # noqa: BLE001 — any failure keeps the old statuses
         print(f"the statuses are kept as they were: {exc}")
         code = 1

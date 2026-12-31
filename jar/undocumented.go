@@ -17,8 +17,13 @@ import (
 // undocumented API behaviour. Neither endpoint has a published spec, so only an
 // answer that the call cannot use is one: not a status, nor an error body.
 var undocumented = sync.OnceValue(func() *undocopt.Package {
+	r := undoc.NewRegistry()
+	// Known fields that the results leave out.
+	r.Unread(reflect.TypeFor[infoAnswer](), "blago")
+	r.Unread(reflect.TypeFor[sendAnswer](), "Ps", "caption", "clientType", "config", "googleApplePay", "isReplenishable", "jarType", "rate")
+
 	return &undocopt.Package{
-		Client: undoc.ClientJar, Models: undoc.NewRegistry(),
+		Client: undoc.ClientJar, Models: r,
 		Requests: map[string]reflect.Type{"POST /api/handler": reflect.TypeFor[shortIDRequest]()},
 	}
 })

@@ -208,6 +208,7 @@ func (c *Client) AuthWithOptions(
 	const what = "the access request"
 	var out TokenRequest
 	seen, err := c.create(req, c.authMaker.NewPermissions(permissions...), what, &out)
+	defer seen.Done()
 	if err != nil {
 		if nofield.Beside(err, &out) && strings.TrimSpace(out.RequestID) != "" {
 			return &out, err
@@ -352,6 +353,7 @@ func (c *Client) CheckAuthStatus(ctx context.Context, requestID string) (*Access
 		return nil, err
 	}
 	ctx, seen := undocopt.Watch(ctx)
+	defer seen.Done()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlPathAuth, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)

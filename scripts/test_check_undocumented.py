@@ -47,6 +47,38 @@ class Routes(unittest.TestCase):
                 cu.routes([{"paths": paths}])
 
 
+def answer(schema, status="200"):
+    return {"responses": {status: {"content": {"application/json": {"schema": schema}}}}}
+
+
+class Fields(unittest.TestCase):
+    def test_every_place_of_a_field(self):
+        row = {"properties": {"id": {}, "next": {"$ref": "#/components/schemas/Row"}}}
+        spec = {"components": {"schemas": {"Row": row, "Rows": {"type": "array", "items": {"$ref": "#/components/schemas/Row"}}},
+                               "responses": {"R": answer({"$ref": "#/components/schemas/Rows"})["responses"]["200"]}},
+                "paths": {
+                    "/list": {"get": {"responses": {"200": {"$ref": "#/components/responses/R"}}}},
+                    "/all": {"get": answer({"allOf": [{"properties": {"a": {}}}, {"oneOf": [{"properties": {"b": {"items": {
+                        "properties": {"c": {}}}}}}, {"properties": {"d": {}}}]}]}, "201")}}}
+        self.assertEqual(cu.answers([spec]), {
+            "GET /list": ["[].id", "[].next"], "GET /all": ["a", "b", "b[].c", "d"]})
+
+    def test_the_fields_of_every_spec_are_joined(self):
+        a = {"paths": {"/x": {"get": answer({"properties": {"a": {}}})}}}
+        b = {"paths": {"/x?y={y}": {"get": {"responses": {200: {"schema": {"properties": {"b": {}}}}}}}}}
+        self.assertEqual(cu.answers([a, b]), {"GET /x": ["a", "b"]})
+
+    def test_errors_and_answers_without_fields_are_left_out(self):
+        spec = {"paths": {"/x": {"get": answer({"properties": {"a": {}}}, "400")}, "/y": {"get": answer({"type": "string"})},
+                          "/z": {"get": op("200")}, "/m": {"get": answer({"additionalProperties": {"properties": {"a": {}}}})}}}
+        self.assertEqual(cu.answers([spec]), {})
+
+    def test_an_odd_name_is_refused(self):
+        for name in ('a"', "a.b", "", "a" * 65):
+            with self.subTest(name), self.assertRaises(ValueError):
+                cu.answers([{"paths": {"/x": {"get": answer({"properties": {name: {}}})}}}])
+
+
 class SharedLists(unittest.TestCase):
     def test_good_lists(self):
         self.assertEqual(cu.shared_list("where.json", b'["GET /a/{id}", "webhook:statement"]'),
@@ -83,7 +115,7 @@ class Tree(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = pathlib.Path(tmp.name)
-        self.spec = {"paths": {"/a": {"get": op("200")}}}
+        self.spec = {"paths": {"/a": {"get": answer({"properties": {"id": {}}})}}}
         self.sha = {"one": "h1"}
         self.where, self.fields = b'[\n  "GET /a"\n]\n', b'[\n  "id"\n]\n'
         for path in ("testdata/undocumented", "internal/undoc"):
@@ -128,8 +160,18 @@ class Tree(unittest.TestCase):
         self.assertIn('\t"GET /a",\n', self.go())
         self.assertIn('\t"id",\n', self.go())
 
+    def test_the_documented_fields_are_written(self):
+        path = self.root / cu.ANSWERS
+        self.assertEqual(json.loads(path.read_text()), {"GET /a": ["id"]})
+        self.spec, self.sha = {"paths": {"/a": {"get": answer({"properties": {"b": {}}})}}}, {"one": "h2"}
+        self.assertEqual(self.run_main("--update")[0], 1)  # not pinned
+        self.assertEqual(json.loads(path.read_text()), {"GET /a": ["id"]})
+        self.pins(self.sha)
+        self.assertEqual(self.run_main("--update")[0], 0)
+        self.assertEqual(json.loads(path.read_text()), {"GET /a": ["b"]})
+
     def test_every_edit_by_hand_fails_the_check(self):
-        for name in (cu.GO_FILE, cu.SHARED + "/where.json", cu.SHARED + "/fields.json", cu.ENDPOINTS):
+        for name in (cu.GO_FILE, cu.SHARED + "/where.json", cu.SHARED + "/fields.json", cu.ENDPOINTS, cu.ANSWERS):
             path = self.root / name
             old = path.read_text()
             new = old.replace("/a", "/b").replace('"id"', '"ib"')
@@ -139,6 +181,12 @@ class Tree(unittest.TestCase):
                 self.assertEqual(self.run_main()[0], 1)
             path.write_text(old)
             self.assertEqual(self.run_main()[0], 0)
+
+    def test_emptied_answers_fail_the_check(self):
+        (self.root / cu.ANSWERS).write_text("{}\n")
+        code, out = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn(cu.ANSWERS, out)
 
     def test_a_new_pin_needs_a_new_table(self):
         self.pins({"one": "h2"})

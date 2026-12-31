@@ -46,6 +46,8 @@ var undocumented = sync.OnceValue(func() *undocopt.Package {
 	undoc.Enum(r, HashGost, HashDstu256)
 	undoc.SensitiveEnum(r, MonoIDPassport, MonoIDForeignPassport, MonoIDCard, MonoIDResidencePermit)
 	undoc.SensitiveEnum(r, MonoIDMan, MonoIDWoman)
+	// The accounts that the same endpoint gives with other permissions.
+	r.Unread(reflect.TypeFor[monoIDWire](), "name", "webHookUrl", "permissions", "accounts", "jars", "managedClients", "isAdult")
 	r.Leaf(reflect.TypeFor[time.Time](), undoc.String)
 	r.Keys(reflect.TypeFor[statement.Page](), reflect.TypeFor[[]bank.Transaction]())
 	r.Keys(reflect.TypeFor[grantsWire](), reflect.TypeFor[grantsModel]())
