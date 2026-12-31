@@ -43,13 +43,13 @@ func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 // Account returns a single account by its IBAN. Handy when you need
 // the current balance for a specific account without fetching the
 // full list via [Client.Accounts].
-// An empty or blank IBAN returns [ErrInvalidRequest] before sending.
+// What has not the form of an IBAN returns [ErrInvalidRequest] before sending.
 //
 // An answer without the iban, the currency or the balance, or with null for it
 // or 0 for the currency, is an error wrapping [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/get-account
 func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
-	if err := checkPathID("iban", iban); err != nil {
+	if err := checkIBAN("iban", iban); err != nil {
 		return nil, err
 	}
 	uri := "/ext/v1/accounts/" + url.PathEscape(iban)
@@ -76,7 +76,7 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 // inclusive. The IsFinal field in the response indicates whether the
 // balance for that date may still change (for the last date within
 // the business day it is false).
-// An empty or blank IBAN returns [ErrInvalidRequest] before sending, and so
+// What has not the form of an IBAN returns [ErrInvalidRequest] before sending, and so
 // does a date that is not YYYY-MM-DD or does not exist, or a dateTo before
 // dateFrom.
 //
@@ -84,7 +84,7 @@ func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 // [monobank.ErrEmptyResponse] that names the row, counting from 1.
 // https://corp-api.monobank.ua/docs/#operation/get-account-balances
 func (c *Client) AccountBalances(ctx context.Context, iban, dateFrom, dateTo string) ([]BalancePoint, error) {
-	if err := checkPathID("iban", iban); err != nil {
+	if err := checkIBAN("iban", iban); err != nil {
 		return nil, err
 	}
 	if err := checkPeriod("dateFrom", dateFrom, "dateTo", dateTo); err != nil {

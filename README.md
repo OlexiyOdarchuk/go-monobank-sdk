@@ -472,7 +472,10 @@ if err != nil { return err }
 Для зарплатних реєстрів (`CreateSalaryRegistry`, `SubmitSalaryRegistryBatch`)
 ключ має бути UUID, а `id` у `SalaryRegistryStatus` і непорожній `RegistryID` у
 `SearchSalaryRegistryRecipients` теж: інше значення відхиляється локально
-(`ErrInvalidRequest`), запит не надсилається.
+(`ErrInvalidRequest`), запит не надсилається. Так само відхиляються IBAN не за
+формою (для `UA` — 29 символів), ІПН не з 10 цифр, керівні символи та код і назва
+отримувача, переплутані місцями. Виняток — `AdditionalInfo`: його шаблон у специфікації
+дозволяє керівні символи, крім переносу рядка, тож вони надсилаються як є.
 
 ### Вебхуки про платежі
 

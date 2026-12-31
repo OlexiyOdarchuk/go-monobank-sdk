@@ -34,7 +34,7 @@ func sentBody(t *testing.T, do func(c *Client) error) (bodies []string, err erro
 
 			return
 		}
-		_, _ = w.Write([]byte(`{"id":"id-1","registryState":"DONE"}`))
+		_, _ = w.Write([]byte(`{"id":"id-1","registryState":"DONE","recipients":[]}`))
 	})
 
 	return bodies, do(c)
@@ -62,8 +62,8 @@ func requireSentAs(t *testing.T, in any, do func(c *Client) error) {
 
 func validPayment() PaymentRequest {
 	return PaymentRequest{
-		SenderIBAN:  "UA-from",
-		Receiver:    PaymentReceiver{IBAN: "UA-to", EDRPOU: "123", Name: "X"},
+		SenderIBAN:  "UA293220010000026000000000001",
+		Receiver:    PaymentReceiver{IBAN: "UA213223130000026007233566001", EDRPOU: "123", Name: "X"},
 		Destination: "test payment",
 		Amount:      100,
 		Currency:    "980",
@@ -71,19 +71,19 @@ func validPayment() PaymentRequest {
 }
 
 func validRecipient() SalaryRecipient {
-	return SalaryRecipient{FullName: "Петренко П.", INN: "3096889974", IBAN: "UA2", Amount: 1}
+	return SalaryRecipient{FullName: "Петренко П.", INN: "3096889974", IBAN: "UA213223130000026007233566001", Amount: 1}
 }
 
 func validRegistry() CreateSalaryRegistryRequest {
 	return CreateSalaryRegistryRequest{
-		RegistryName: "серпень", SenderIBAN: "UA1", SalaryRegistryType: "salary",
+		RegistryName: "серпень", SenderIBAN: "UA293220010000026000000000001", SalaryRegistryType: "salary",
 		From: "2025-08-01", To: "2025-08-31", Recipients: SalaryRecipients{validRecipient()},
 	}
 }
 
 func validBatch() SubmitSalaryRegistryBatchRequest {
 	return SubmitSalaryRegistryBatchRequest{
-		RegistryReference: testRegistryReference, SenderIBAN: "UA1", SalaryRegistryType: "salary",
+		RegistryReference: testRegistryReference, SenderIBAN: "UA293220010000026000000000001", SalaryRegistryType: "salary",
 		From: "2025-08-01", To: "2025-08-31", Recipients: SalaryRecipients{validRecipient()},
 	}
 }
@@ -185,7 +185,7 @@ func TestCreateSalaryRegistry_requiredFields(t *testing.T) {
 		{"recipient 1: iban is empty or blank", func(r *CreateSalaryRegistryRequest) { r.Recipients[0].IBAN = "" }},
 		{"recipient 1: fullName is empty or blank", func(r *CreateSalaryRegistryRequest) { r.Recipients[0].FullName = " " }},
 		{"recipient 2: fullName is empty or blank", func(r *CreateSalaryRegistryRequest) {
-			r.Recipients = append(r.Recipients, SalaryRecipient{INN: "MARK", IBAN: "MARK", Amount: 1}, SalaryRecipient{Amount: 1})
+			r.Recipients = append(r.Recipients, SalaryRecipient{INN: "MARK", IBAN: testReceiverIBAN, Amount: 1}, SalaryRecipient{Amount: 1})
 		}},
 	} {
 		in := validRegistry()
@@ -195,7 +195,7 @@ func TestCreateSalaryRegistry_requiredFields(t *testing.T) {
 	requireNotSent(t, ErrInvalidRequest, "", send(CreateSalaryRegistryRequest{}))
 	requireSentAs(t, validRegistry(), send(validRegistry()))
 	oneDay := validRegistry()
-	oneDay.From, oneDay.SenderIBAN = oneDay.To, " UA1 "
+	oneDay.From = oneDay.To
 	requireSentAs(t, oneDay, send(oneDay))
 }
 
@@ -239,7 +239,7 @@ func TestSubmitSalaryRegistryBatch_requiredFields(t *testing.T) {
 func TestAccountBalances_dates(t *testing.T) {
 	send := func(from, to string) func(c *Client) error {
 		return func(c *Client) error {
-			_, err := c.AccountBalances(t.Context(), "UA1", from, to)
+			_, err := c.AccountBalances(t.Context(), "UA293220010000026000000000001", from, to)
 
 			return err
 		}
@@ -339,10 +339,10 @@ func TestPerson_taxNumberOrDocument(t *testing.T) {
 				text string
 			}{
 				{personFields{}, "inn or documentType and documentNumber is required"},
-				{personFields{inn: "MARK", docType: IDCard, number: "MARK", series: "MARK"}, "inn and a document must not be given together"},
-				{personFields{inn: "MARK", docType: IDCard}, "inn and a document must not be given together"},
-				{personFields{inn: "MARK", number: "MARK"}, "inn and a document must not be given together"},
-				{personFields{inn: "MARK", series: "MARK"}, "inn and a document must not be given together"},
+				{personFields{inn: testINN, docType: IDCard, number: "MARK", series: "MARK"}, "inn and a document must not be given together"},
+				{personFields{inn: testINN, docType: IDCard}, "inn and a document must not be given together"},
+				{personFields{inn: testINN, number: "MARK"}, "inn and a document must not be given together"},
+				{personFields{inn: testINN, series: "MARK"}, "inn and a document must not be given together"},
 			} {
 				in, do := call(tc.p)
 				if strict {
@@ -352,14 +352,13 @@ func TestPerson_taxNumberOrDocument(t *testing.T) {
 				}
 			}
 			if !strict {
-				for _, p := range []personFields{{inn: "MARK", number: " "}, {inn: "MARK", docType: "\t"}, {inn: " ", docType: IDCard, number: "MARK"}} {
+				for _, p := range []personFields{{inn: testINN, number: " "}, {inn: testINN, docType: "\t"}, {inn: " ", docType: IDCard, number: "MARK"}} {
 					_, do := call(p)
 					requireNotSent(t, ErrInvalidRequest, "is empty or blank", do)
 				}
 			}
 			for _, p := range []personFields{
 				{inn: "3096889974"},
-				{inn: " 3096889974 "}, // only a value that is all blank is refused
 				{docType: IDCard, number: "123456"},
 				{docType: OldPassport, number: "123456", series: "АБ"},
 				{docType: "NEW_TYPE", number: "1"},

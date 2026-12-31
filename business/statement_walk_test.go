@@ -39,7 +39,7 @@ func TestStatementAll_bounds(t *testing.T) {
 				for _, to := range []int64{t0, t0 + 1, t0 + 10} {
 					bank := newFakeBank(t, rows)
 					bank.excludesFrom, bank.excludesTo, bank.noIDs = v&1 != 0, v&2 != 0, v&4 != 0
-					got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc",
+					got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001",
 						time.Unix(t0, 0), time.Unix(to, 0), pageSize), true)
 					checkDrained(t, fmt.Sprintf("%s, variant %d, page %d, to +%d", name, v, pageSize, to-t0),
 						bank, t0, to, got)
@@ -53,7 +53,7 @@ func TestStatementAll_bounds(t *testing.T) {
 func TestStatementAll_pageSizeZeroIsTheMaximum(t *testing.T) {
 	for _, pageSize := range []int{0, -1} {
 		bank := newFakeBank(t, spread("op", t0, 120))
-		got := drain(bank.client(t).StatementAll(context.Background(), "acc",
+		got := drain(bank.client(t).StatementAll(context.Background(), "UA293220010000026000000000001",
 			time.Unix(t0, 0), time.Unix(t0+200, 0), pageSize), true)
 		require.Empty(t, got.errs)
 		assert.Equal(t, ids(bank.rows), got.ids)
@@ -67,7 +67,7 @@ func TestStatementAll_pageSizeZeroIsTheMaximum(t *testing.T) {
 func TestStatementAll_zeroToAsksForNoFuture(t *testing.T) {
 	bank := newFakeBank(t)
 	before := time.Now().Unix()
-	got := drain(bank.client(t).StatementAll(context.Background(), "acc", time.Unix(before-100, 0), time.Time{}, 0), true)
+	got := drain(bank.client(t).StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(before-100, 0), time.Time{}, 0), true)
 	require.Empty(t, got.errs)
 	require.Len(t, bank.requests(), 1)
 	assert.Equal(t, before-101, bank.requests()[0][0])
@@ -76,7 +76,7 @@ func TestStatementAll_zeroToAsksForNoFuture(t *testing.T) {
 
 	bank = newFakeBank(t)
 	from := time.Now()
-	got = drain(bank.client(t).StatementAll(context.Background(), "acc", from, time.Time{}, 0), true)
+	got = drain(bank.client(t).StatementAll(context.Background(), "UA293220010000026000000000001", from, time.Time{}, 0), true)
 	require.Empty(t, got.errs)
 	require.Len(t, bank.requests(), 1)
 	assert.Greater(t, bank.requests()[0][1], from.Unix())
@@ -85,7 +85,7 @@ func TestStatementAll_zeroToAsksForNoFuture(t *testing.T) {
 // With to given, the second after it is asked for on every page.
 func TestStatementAll_givenToAsksForASecondMore(t *testing.T) {
 	bank := newFakeBank(t, spread("op", t0, 5))
-	got := drain(bank.client(t).StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+10, 0), 3), true)
+	got := drain(bank.client(t).StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+10, 0), 3), true)
 	checkDrained(t, "given to", bank, t0, t0+10, got)
 	require.Greater(t, len(bank.requests()), 1)
 	for _, req := range bank.requests() {
@@ -105,7 +105,7 @@ func TestStatementWalk_openEnd(t *testing.T) {
 			c := bank.inProcessClient()
 			w := statementWalk{
 				fetch: func(lo, hi int64, limit int) (StatementItems, error) {
-					return c.Statement(t.Context(), "acc", time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
+					return c.Statement(t.Context(), "UA293220010000026000000000001", time.Unix(lo, 0), time.Unix(hi, 0), StatementDown, limit)
 				},
 				pageSize: pageSize, lo: t0, hi: t0 + 5, openEnd: true,
 			}
@@ -138,7 +138,7 @@ func pagesFrom(t *testing.T, rows []timedRow) *Client {
 		}
 		var from, to int64
 		var limit int
-		_, err := fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/ext/v1/statement/acc/"), "%d/%d", &from, &to)
+		_, err := fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/ext/v1/statement/"+testSenderIBAN+"/"), "%d/%d", &from, &to)
 		assert.NoError(t, err)
 		_, err = fmt.Sscanf(r.URL.Query().Get("limit"), "%d", &limit)
 		assert.NoError(t, err)
@@ -181,7 +181,7 @@ func TestStatementAll_sameIDTwice(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []string
-			for op, err := range pagesFrom(t, rows).StatementAll(context.Background(), "acc",
+			for op, err := range pagesFrom(t, rows).StatementAll(context.Background(), "UA293220010000026000000000001",
 				time.Unix(t0, 0), time.Unix(t0+9, 0), 2) {
 				require.NoError(t, err)
 				got = append(got, fmt.Sprintf("%s%d %t", op.ID, op.Amount.Minor, op.Reverse))
@@ -217,7 +217,7 @@ func TestStatementAll_propertyRepeatedIDs(t *testing.T) {
 		bank := newFakeBank(t, rows)
 		bank.rng = rand.New(rand.NewPCG(uint64(n), 5))
 		bank.excludesFrom, bank.excludesTo = n&1 != 0, n&2 != 0
-		got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc",
+		got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001",
 			time.Unix(t0, 0), time.Unix(t0+9, 0), pageSize), false)
 		require.Empty(t, got.errs, "case %d", n)
 		want := ids(rows)
@@ -242,7 +242,7 @@ func TestStatementAll_rowGoneAtTheCut(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `[{"id":"X","time":%d,"amount":1}]`, t0+3)
 	})
 	n := 0
-	for _, err := range c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+9, 0), 2) {
+	for _, err := range c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+9, 0), 2) {
 		require.NoError(t, err)
 		n++
 	}
@@ -258,7 +258,7 @@ func TestStatementAll_rowsWithoutIDAtTheCut(t *testing.T) {
 			rows = append(rows, timedRow{t0 + 1, fmt.Sprintf(`%s"amount":1,"ultimateDebit":{"name":%q}`, id, name)})
 		}
 		var names []string
-		for op, err := range pagesFrom(t, rows).StatementAll(context.Background(), "acc",
+		for op, err := range pagesFrom(t, rows).StatementAll(context.Background(), "UA293220010000026000000000001",
 			time.Unix(t0, 0), time.Unix(t0+9, 0), 3) {
 			require.NoError(t, err)
 			if op.UltimateDebit != nil {
@@ -288,7 +288,7 @@ func TestStatementAll_rowThatCannotBePlaced(t *testing.T) {
 		{"epoch", `[` + at(0) + `]`, ErrStatementOrder, "row 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := drain(clientAnswering(t, tc.body).StatementAll(context.Background(), "acc",
+			got := drain(clientAnswering(t, tc.body).StatementAll(context.Background(), "UA293220010000026000000000001",
 				time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
 			require.Len(t, got.errs, 1)
 			require.ErrorIs(t, got.errs[0], tc.want)
@@ -303,7 +303,7 @@ func TestStatementAll_rowThatCannotBePlaced(t *testing.T) {
 // and a crowded second before it cannot fill the page again.
 func TestStatementAll_learnsThatFromIsIncluded(t *testing.T) {
 	bank := newFakeBank(t, rowsAt("before", t0-1, 3), spread("op", t0, 8))
-	got := drain(bank.client(t).StatementAll(context.Background(), "acc",
+	got := drain(bank.client(t).StatementAll(context.Background(), "UA293220010000026000000000001",
 		time.Unix(t0, 0), time.Unix(t0+20, 0), 3), true)
 	require.Empty(t, got.errs)
 	assert.Equal(t, ids(spread("op", t0, 8)), got.ids)
@@ -319,14 +319,14 @@ func TestStatementAll_learnsThatFromIsIncluded(t *testing.T) {
 func TestStatementAll_fromTheEpoch(t *testing.T) {
 	bank := newFakeBank(t, rowsAt("op", 0, 2), rowsAt("next", 1, 2))
 	for _, to := range []int64{0, 5} {
-		got := drain(bank.client(t).StatementAll(context.Background(), "acc", time.Unix(0, 0), time.Unix(to, 0), 0), true)
+		got := drain(bank.client(t).StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(0, 0), time.Unix(to, 0), 0), true)
 		checkDrained(t, "epoch", bank, 0, to, got)
 	}
 }
 
 func TestStatementAll_crowdedSecondAfterTheEpoch(t *testing.T) {
 	bank := newFakeBank(t, rowsAt("burst", 1, StatementMaxLimit))
-	got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc", time.Unix(0, 0), time.Unix(5, 0), 0), false)
+	got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(0, 0), time.Unix(5, 0), 0), false)
 	checkDrained(t, "epoch", bank, 0, 5, got)
 }
 
@@ -357,7 +357,7 @@ func TestStatementAll_requestsAroundACrowdedSecond(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bank := newFakeBank(t, tc.rows)
-			got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc",
+			got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001",
 				time.Unix(tc.from, 0), time.Unix(t0+1000, 0), tc.pageSize), false)
 			checkDrained(t, tc.name, bank, tc.from, t0+1000, got)
 			var limits []int64
@@ -383,7 +383,7 @@ func TestStatementAll_crowdedSecondNewestFirst(t *testing.T) {
 				if bank.excludesTo && tc.crowded == t0+11 {
 					continue // the second after the window never comes
 				}
-				got := drain(bank.inProcessClient().StatementAll(context.Background(), "acc",
+				got := drain(bank.inProcessClient().StatementAll(context.Background(), "UA293220010000026000000000001",
 					time.Unix(t0, 0), time.Unix(t0+10, 0), 0), false)
 				assert.True(t, slices.ContainsFunc(got.errs, func(err error) bool {
 					return errors.Is(err, ErrStatementOrder)
@@ -398,7 +398,7 @@ func TestStatementAll_crowdedSecondNewestFirst(t *testing.T) {
 func TestStatementAll_breakAnywhere(t *testing.T) {
 	bank := newFakeBank(t, rowsAt("a", t0, 3), spread("b", t0+1, 6))
 	bank.rng = rand.New(rand.NewPCG(5, 6))
-	seq := bank.client(t).StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+20, 0), 4)
+	seq := bank.client(t).StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+20, 0), 4)
 	for stop := 1; stop <= len(bank.rows); stop++ {
 		n, before := 0, 0
 		for _, err := range seq {
@@ -510,7 +510,7 @@ func TestStatementAll_holdClosedAtTheCut(t *testing.T) {
 				_, _ = w.Write([]byte("[" + strings.Join(rows, ",") + "]"))
 			})
 			var got []string
-			for op, err := range c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+9, 0), len(tc.cut)+1) {
+			for op, err := range c.StatementAll(context.Background(), "UA293220010000026000000000001", time.Unix(t0, 0), time.Unix(t0+9, 0), len(tc.cut)+1) {
 				require.NoError(t, err)
 				got = append(got, fmt.Sprintf("%s %d", op.ID, op.Amount.Minor))
 			}

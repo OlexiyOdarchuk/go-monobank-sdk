@@ -26,8 +26,8 @@ import (
 // the operations of that second. A to before from (with a zero to, a from
 // in the future) yields one error that matches [bank.ErrInvalidTimeRange],
 // as [bank.DrainWindow] reports it, and [ErrInvalidTimeRange], and nothing
-// is fetched. Otherwise [Client.Statement] rejects an empty or blank account
-// with [ErrInvalidRequest] before sending a request.
+// is fetched. Otherwise [Client.Statement] rejects an account that has not the
+// form of an IBAN with [ErrInvalidRequest] before sending a request.
 //
 // The spec does not say whether the bank includes the bounds it is sent.
 // The iterator therefore asks for a second more on each side, so a request

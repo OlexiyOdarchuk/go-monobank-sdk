@@ -73,7 +73,7 @@ func newLimitsProbe(t *testing.T) *limitsProbe {
 		}
 		// The status is for SalaryRegistryStatus, registryState for the
 		// recipient search: an answer without them is an error.
-		_, _ = w.Write([]byte(`{"id":"pmt-1","status":"SAVED","registryState":"DONE"}`))
+		_, _ = w.Write([]byte(`{"id":"pmt-1","status":"SAVED","registryState":"DONE","contacts":[],"recipients":[]}`))
 	}))
 	t.Cleanup(srv.Close)
 	p.c = business.New("test-token",
@@ -304,7 +304,7 @@ func TestStatementLimit_refusalNeverCarriesTheValue(t *testing.T) {
 // its own error, whatever the limit is.
 func TestStatementLimit_timeRangeKeepsPrecedence(t *testing.T) {
 	p := newLimitsProbe(t)
-	_, err := p.c.Statement(t.Context(), "UA1", time.Time{}, statementTo, business.StatementDown, 501)
+	_, err := p.c.Statement(t.Context(), "UA293220010000026000000000001", time.Time{}, statementTo, business.StatementDown, 501)
 	require.ErrorIs(t, err, business.ErrInvalidTimeRange)
 	assert.NotErrorIs(t, err, business.ErrInvalidRequest)
 	p.requireNothingSent(t)
@@ -316,7 +316,7 @@ func TestStatementAll_pageSizeAboveMaximumIsSentAs500(t *testing.T) {
 	for _, pageSize := range []int{501, 1000, math.MaxInt} {
 		t.Run(strconv.Itoa(pageSize), func(t *testing.T) {
 			p := newLimitsProbe(t)
-			for _, err := range p.c.StatementAll(t.Context(), "UA1", statementFrom, statementTo, pageSize) {
+			for _, err := range p.c.StatementAll(t.Context(), "UA293220010000026000000000001", statementFrom, statementTo, pageSize) {
 				require.NoError(t, err)
 			}
 			r := p.requireOneRequest(t)

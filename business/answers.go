@@ -112,6 +112,21 @@ func (a accountAnswer) account() (out Account, missing string) {
 	return out, ""
 }
 
+// keepID takes the id from the start of body, an answer that broke off. Without
+// one it leaves what an earlier attempt of the same call brought: the
+// Idempotency-Key is the same, so the id is too.
+func keepID(id *string, body []byte) {
+	if came := jsonfield.TextBefore(body, "id"); !blank(came) {
+		*id = came
+	}
+}
+
+type paymentPreparedAnswer struct{ PaymentPrepared }
+
+// ReadPart takes the id from an answer that broke off or is no JSON as a whole:
+// the client calls it.
+func (a *paymentPreparedAnswer) ReadPart(body []byte) { keepID(&a.ID, body) }
+
 // The timestamps of a salary registry are for information, so one of another
 // type than the spec's string does not cost the rest of the answer: a number is
 // kept as text, anything else is left out.
@@ -123,7 +138,7 @@ type registryCreatedAnswer struct {
 
 // ReadPart takes the id from an answer that broke off or is no JSON as a whole:
 // the client calls it.
-func (a *registryCreatedAnswer) ReadPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
+func (a *registryCreatedAnswer) ReadPart(body []byte) { keepID(&a.ID, body) }
 
 func (a registryCreatedAnswer) result() *SalaryRegistryCreated {
 	out := a.SalaryRegistryCreated
@@ -139,7 +154,7 @@ type batchAcceptedAnswer struct {
 
 // ReadPart takes the id from an answer that broke off or is no JSON as a whole:
 // the client calls it.
-func (a *batchAcceptedAnswer) ReadPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
+func (a *batchAcceptedAnswer) ReadPart(body []byte) { keepID(&a.ID, body) }
 
 func (a batchAcceptedAnswer) result() *SalaryRegistryBatchAccepted {
 	out := a.SalaryRegistryBatchAccepted

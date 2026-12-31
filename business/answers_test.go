@@ -36,7 +36,7 @@ func TestStatement_numberInAStringField(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := clientAnswering(t, `[{"id":"a","time":1719472805,"amount":-100,`+tc.fields+`}]`)
-			items, err := c.Statement(t.Context(), "UA1", time.Unix(1719472800, 0), time.Time{}, "", 0)
+			items, err := c.Statement(t.Context(), "UA293220010000026000000000001", time.Unix(1719472800, 0), time.Time{}, "", 0)
 			require.NoError(t, err)
 			require.Len(t, items, 1)
 			assert.Equal(t, tc.edrpou, items[0].CounterEdrpou)
@@ -65,15 +65,15 @@ var (
 		return out != nil, err
 	}}
 	accountCall = answerCall{"Account", func(ctx context.Context, c *Client) (bool, error) {
-		out, err := c.Account(ctx, "UA1")
+		out, err := c.Account(ctx, "UA293220010000026000000000001")
 		return out != nil, err
 	}}
 	balancesCall = answerCall{"AccountBalances", func(ctx context.Context, c *Client) (bool, error) {
-		out, err := c.AccountBalances(ctx, "UA1", "2026-01-01", "2026-01-31")
+		out, err := c.AccountBalances(ctx, "UA293220010000026000000000001", "2026-01-01", "2026-01-31")
 		return out != nil, err
 	}}
 	statementCall = answerCall{"Statement", func(ctx context.Context, c *Client) (bool, error) {
-		out, err := c.Statement(ctx, "UA1", time.Unix(1, 0), time.Time{}, "", 0)
+		out, err := c.Statement(ctx, "UA293220010000026000000000001", time.Unix(1, 0), time.Time{}, "", 0)
 		return out != nil, err
 	}}
 	operationCall = answerCall{"Operation", func(ctx context.Context, c *Client) (bool, error) {
@@ -188,7 +188,7 @@ func TestAnswerThatIsEnough(t *testing.T) {
 		{statementCall, `[{"amount":0,"status":"NEW_STATUS","new":1}]`},
 		{operationCall, `{"id":"a","time":null,"amount":0,"status":"NEW_STATUS"}`},
 		{contactCall, `{"id":"a","documentType":"NEW_TYPE"}`},
-		{searchCall, `{"registryState":"NEW_STATE"}`},
+		{searchCall, `{"registryState":"NEW_STATE","recipients":[]}`},
 		{importCall, `{"result":{"status":"NEW","totalEmployees":0,"totalSuccessEmployees":0,"totalFailedEmployees":0,"failedEmployees":null}}`},
 		{uploadCall, `{"result":{"status":"NEW","batchStats":{"employeesInBatch":0,"successInBatch":0,"failedInBatch":0},` +
 			`"overallStats":{"totalEmployees":0,"totalSuccessEmployees":0,"totalFailedEmployees":0},"failedEmployees":null}}`},
@@ -203,18 +203,18 @@ func TestAnswerThatIsEnough(t *testing.T) {
 }
 
 func TestAccount_balanceAsAString(t *testing.T) {
-	acc, err := clientAnswering(t, `{"iban":"UA1","currency":980,"balance":"42.50"}`).Account(t.Context(), "UA1")
+	acc, err := clientAnswering(t, `{"iban":"UA1","currency":980,"balance":"42.50"}`).Account(t.Context(), "UA293220010000026000000000001")
 	require.NoError(t, err)
 	assert.Equal(t, Account{IBAN: "UA1", Currency: 980, Balance: 42.5}, *acc)
 
 	points, err := clientAnswering(t, `[{"date":"2026-01-02","balance":"-1.25","isFinal":true}]`).
-		AccountBalances(t.Context(), "UA1", "2026-01-01", "2026-01-31")
+		AccountBalances(t.Context(), "UA293220010000026000000000001", "2026-01-01", "2026-01-31")
 	require.NoError(t, err)
 	assert.Equal(t, []BalancePoint{{Date: "2026-01-02", Balance: -1.25, IsFinal: true}}, points)
 
 	// Not JSON numbers, though strconv reads some of them.
 	for _, v := range []string{`""`, `"null"`, `"NaN"`, `"Inf"`, `"0x1p4"`, `"1,5"`, `"MARK"`, `true`, `{}`, `"\"1\""`} {
-		_, err := clientAnswering(t, `{"iban":"UA1","currency":980,"balance":`+v+`}`).Account(t.Context(), "UA1")
+		_, err := clientAnswering(t, `{"iban":"UA1","currency":980,"balance":`+v+`}`).Account(t.Context(), "UA293220010000026000000000001")
 		require.Error(t, err, v)
 		assert.NotContains(t, err.Error(), "MARK")
 	}

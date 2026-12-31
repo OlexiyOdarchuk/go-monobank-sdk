@@ -144,10 +144,13 @@ func readWebhookFields(body []byte) (p WebhookPayment, reason string) {
 
 	// These have the right type and still cannot be used. They come after
 	// every type, as in monobank-rs. An empty id or status would give
-	// different payments one dedup key.
+	// different payments one dedup key, and an amount without a currency is no
+	// amount.
 	switch {
 	case strings.TrimSpace(p.ID) == "":
 		return p, "payment.id: empty"
+	case strings.TrimSpace(p.CurrencyCode) == "":
+		return p, "payment.currencyCode: empty"
 	case strings.TrimSpace(string(p.Status)) == "":
 		return p, "payment.status: empty"
 	}
