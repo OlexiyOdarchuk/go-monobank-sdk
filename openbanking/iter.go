@@ -6,6 +6,8 @@ import (
 	"iter"
 	"slices"
 	"sync/atomic"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 )
 
 // ErrRepeatedPage is the error of [Client.TransactionsAll] when the bank's
@@ -53,7 +55,7 @@ func (c *Client) TransactionsAll(
 		}
 		read := map[string]bool{opts.PageID: true}
 		for {
-			if err := ctx.Err(); err != nil {
+			if err := nilctx.Err(ctx); err != nil {
 				_ = yield(Transaction{}, err)
 
 				return

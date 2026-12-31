@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/limitkey"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
 )
 
@@ -75,7 +76,7 @@ func times(d time.Duration, n int) time.Duration {
 // Wait blocks until it is the turn of this call and a token is there, or
 // until ctx is done. See [Limiter] for a ctx whose deadline is too near.
 func (l *Limiter) Wait(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
+	if err := nilctx.Err(ctx); err != nil {
 		return err
 	}
 	if l.every <= 0 {
@@ -198,6 +199,10 @@ type limiterKeyType struct{}
 //		return err
 //	}
 func WithLimiterKey(ctx context.Context, key string) context.Context {
+	if ctx == nil {
+		return nil // the call refuses it with an error
+	}
+
 	return context.WithValue(ctx, limiterKeyType{}, key)
 }
 
@@ -348,6 +353,10 @@ func (k *KeyedLimiter) WaitKey(ctx context.Context, key string) error {
 // context via [WithLimiterKey]; if no key is present, it uses the
 // default of the route, which is "" for most calls.
 func (k *KeyedLimiter) Wait(ctx context.Context) error {
+	if ctx == nil {
+		return nilctx.Err(ctx)
+	}
+
 	return k.WaitKey(ctx, limiterKeyFrom(ctx))
 }
 
