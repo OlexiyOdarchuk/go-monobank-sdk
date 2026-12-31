@@ -25,6 +25,9 @@ var callbackModels = sync.OnceValue(func() *undoc.Registry {
 // behaviour. Its signature is made with the store's secret, which only the
 // bank has besides the store.
 func (h *CallbackHandler) delivered(r *http.Request, body []byte) undoc.Delivery {
+	if undoc.Stopped() {
+		return undoc.Delivery{} // nothing looks at it any more
+	}
 	return undoc.Delivery{
 		Where: undoc.WebhookInstallment, Via: undoc.Via{Options: h.opts.Client.changed(), KeysFromBank: true},
 		Models: callbackModels(), Header: r.Header, Model: reflect.TypeFor[OrderStateInfo](), Body: body,

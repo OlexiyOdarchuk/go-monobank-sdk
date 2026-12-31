@@ -290,6 +290,7 @@ func TestAnswerValues_BoundedMemory(t *testing.T) {
 	assert.Zero(t, all())
 	c.at.Now = c.at.Now.Add(-time.Hour)
 	assert.Equal(t, 1, all(), "the clock went back")
+	assert.Equal(t, 1024, undoc.StateForTests()[4], "remembered")
 
 	// What is in it is still kept up to date.
 	_, n = unparsedAt(t, `{"clientId":[]}`, time.Minute, own)

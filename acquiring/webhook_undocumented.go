@@ -11,6 +11,9 @@ import (
 // delivered is a verified delivery for the reports of undocumented API
 // behaviour.
 func (h *WebhookHandler) delivered(r *http.Request, body []byte) undoc.Delivery {
+	if undoc.Stopped() {
+		return undoc.Delivery{} // nothing looks at it any more
+	}
 	var via undoc.Via
 	if c, ok := h.opts.Keys.(*Client); ok && c != nil {
 		via = undoc.Via{Options: undocopt.Changed(&c.c, BaseURL), KeysFromBank: true}

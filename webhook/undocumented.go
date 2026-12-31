@@ -1,7 +1,6 @@
 package webhook
 
 import (
-	"encoding/json"
 	"net/http"
 	"reflect"
 
@@ -12,6 +11,9 @@ import (
 // delivered is a verified delivery for the reports of undocumented API
 // behaviour.
 func (h *Handler) delivered(r *http.Request, body []byte) undoc.Delivery {
+	if undoc.Stopped() {
+		return undoc.Delivery{} // nothing looks at it any more
+	}
 	model := reflect.TypeFor[Response]()
 	if isPayment(body) {
 		model = reflect.TypeFor[paymentFields]()
@@ -23,14 +25,13 @@ func (h *Handler) delivered(r *http.Request, body []byte) undoc.Delivery {
 	}
 }
 
-// typeOf is the "type" of a body, or "" when it has none that is a string.
+// typeOf is the type of an event for a report of an unknown one; "" when it
+// is one the SDK knows or cannot be told, and then there is no report.
 func typeOf(body []byte) string {
-	var event struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(body, &event) != nil {
+	if undoc.Stopped() {
 		return ""
 	}
+	name, _ := unknownType(body)
 
-	return event.Type
+	return name
 }

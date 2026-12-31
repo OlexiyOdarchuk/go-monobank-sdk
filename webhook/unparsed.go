@@ -241,20 +241,30 @@ func unparsedAccount(body []byte) (account string, ok bool) {
 	return account, ok && account != ""
 }
 
-// otherType reports whether body has a single top-level "type" that is a
-// string other than StatementItem, read as the relay reads it. Parse
-// refuses such a body when its data has another shape than Data, but
-// the event is of a type the SDK does not know, not a broken one.
+// otherType reports whether body is an event of a type the SDK does not know.
+// Parse refuses such a body when its data has another shape than Data, but it
+// is not a broken one.
 func otherType(body []byte) bool {
+	_, ok := unknownType(body)
+
+	return ok
+}
+
+// unknownType gives the single top-level "type" of body when that is a string
+// other than StatementItem, read as the relay reads it.
+func unknownType(body []byte) (name string, ok bool) {
 	root, ok := eventjson.Read(body)
 	if !ok {
-		return false
+		return "", false
 	}
 	o, _ := root.(eventjson.Object)
-	v, found, single := o.Member("type")
-	s, isString := v.(string)
+	v, _, single := o.Member("type")
+	name, isString := v.(string)
+	if !single || !isString || name == TypeStatementItem {
+		return "", false
+	}
 
-	return found && single && isString && s != TypeStatementItem
+	return name, true
 }
 
 // eventShape renders body with every value replaced by its JSON type, at

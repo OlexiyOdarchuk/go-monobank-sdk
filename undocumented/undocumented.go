@@ -73,6 +73,10 @@ type Config struct {
 	// URL or HTTP client was changed, of a webhook receiver whose keys do
 	// not come from the SDK's own client, or with a part the server does
 	// not know, such as an endpoint that is not in its list.
+	//
+	// The webhooks of business and installment are signed with a secret, so
+	// an event that the application signs itself, with a secret of its own,
+	// counts as the bank's: leave Autoreport off in such a test set-up.
 	Autoreport bool
 	// OnReport, when set, gets every report, for applications that collect
 	// reports themselves, with or without Autoreport and also when the
