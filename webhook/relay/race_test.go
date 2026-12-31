@@ -187,15 +187,18 @@ func TestDialClosesTheConnectionThatLost(t *testing.T) {
 }
 
 func TestDialFailsWithTheErrorOfTheFirstAddress(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		first, other := errors.New("first"), errors.New("other")
-		conn, took, _, _, err := raceOf(t, threeAddrs, map[string]dialAnswer{
-			silentAddr: {after: time.Second, err: first}, secondAddr: {err: other}, thirdAddr: {err: other},
+	// The first address fails before the others and after them.
+	for _, after := range []time.Duration{0, time.Second} {
+		synctest.Test(t, func(t *testing.T) {
+			first, other := errors.New("first"), errors.New("other")
+			conn, took, _, _, err := raceOf(t, threeAddrs, map[string]dialAnswer{
+				silentAddr: {after: after, err: first}, secondAddr: {err: other}, thirdAddr: {err: other},
+			})
+			assert.Nil(t, conn)
+			require.ErrorIs(t, err, first)
+			assert.Equal(t, after, took)
 		})
-		assert.Nil(t, conn)
-		require.ErrorIs(t, err, first)
-		assert.Equal(t, time.Second, took)
-	})
+	}
 }
 
 // However many silent addresses a host has, the time of one attempt is the

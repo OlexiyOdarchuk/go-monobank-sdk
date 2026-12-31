@@ -410,7 +410,8 @@ func (r *Relay) finish(t *target, j *job, o outcome) {
 	says := o.kind == delivered || r.ctx.Err() == nil
 	healthChanged := says && t.noteHealth(o.kind == delivered, time.Now())
 	again := o.kind == retry && j.attempts <= len(retryDelays) && r.ctx.Err() == nil
-	if says && !again && o.kind != delivered {
+	// Nobody asks for the count once Shutdown has cancelled the attempts.
+	if !again && o.kind != delivered {
 		t.lost++
 	}
 	remove := registered && says && t.failingLongerThan(r.api.failureTTL, time.Now())

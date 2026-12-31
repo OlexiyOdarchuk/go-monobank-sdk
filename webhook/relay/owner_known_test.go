@@ -118,8 +118,29 @@ func TestNoClientInfoReadAfterTheDeadline(t *testing.T) {
 	})
 }
 
-// An event that waited for another one's read in vain is reported; one whose
-// account the read that ended at the same moment listed is relayed.
+// An event that waited for another one's read is relayed by the list it
+// brought, without a read of its own.
+func TestEventThatWaitedForAReadIsRelayed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+			time.Sleep(time.Second)
+
+			return ownerInfo(ctx)
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		for _, account := range []string{"card", "jar"} {
+			go func() { assert.NoError(t, r.Forward(context.Background(), delivery(t, stmt(account, "1", 1)))) }()
+		}
+		time.Sleep(2 * time.Second)
+		assert.Equal(t, 2, l.count())
+		assert.Equal(t, int32(1), info.reads.Load())
+		assert.Empty(t, log.text())
+	})
+}
+
+// An event that waited for another one's read in vain is reported.
 func TestEventThatWaitedForAReadInVainIsReported(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
