@@ -236,8 +236,8 @@ func WithResponseHook(fn func(*http.Response, error)) Option {
 //
 // SECURITY: if uri uses a non-https scheme AND the host is not a
 // loopback, the client remembers [ErrInsecureBaseURL] and returns
-// it from the very first [Client.Do]. Loopback covers the literal
-// hostname "localhost" plus any IP for which
+// it from the very first [Client.Do]. Loopback covers the
+// hostname "localhost" in any case plus any IP for which
 // [net.IP.IsLoopback] is true (127.0.0.0/8 and ::1 — not just
 // 127.0.0.1). This guards against accidentally deploying with a
 // staging config that sends X-Token in cleartext. Opt out
@@ -245,8 +245,8 @@ func WithResponseHook(fn func(*http.Response, error)) Option {
 //
 // uri needs a scheme and a host. One without them, or with user info, a
 // query, a fragment or a port outside 1..65535, is refused in the same way,
-// with [ErrInvalidURL]. Give the login of a proxy in the Transport of the
-// client of [WithHTTPClient].
+// with [ErrInvalidURL]. For a reverse proxy with Basic auth set the login with
+// [WithRequestHook] and [http.Request.SetBasicAuth].
 //
 // The path of uri, if any, is put in front of every request path:
 // WithBaseURL("https://proxy.example/mono") sends client-info to
@@ -287,7 +287,7 @@ func WithInsecureBaseURL(allow bool) Option {
 }
 
 // isInsecureBaseURL reports whether the scheme is not https and the
-// host is not a loopback. Loopback means literal "localhost", or an
+// host is not a loopback. Loopback means "localhost" in any case, or an
 // IP for which [net.IP.IsLoopback] is true (127.0.0.0/8 and ::1) —
 // not only "127.0.0.1" and "::1" exactly.
 func isInsecureBaseURL(uri string) bool {
@@ -299,7 +299,7 @@ func isInsecureBaseURL(uri string) bool {
 		return false
 	}
 	host := u.Hostname()
-	if host == "localhost" {
+	if strings.ToLower(host) == "localhost" { // EqualFold also takes letters outside ASCII
 		return false
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {

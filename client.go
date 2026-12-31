@@ -48,7 +48,7 @@ var (
 	// [WithInsecureBaseURL].
 	ErrInsecureBaseURL = errors.New("base URL must be https for non-loopback hosts")
 	// ErrEmptyResponse indicates that a response with an expected status
-	// had no body where [Client.Do] was asked to decode JSON. A
+	// had no body, or null, where [Client.Do] was asked to decode JSON. A
 	// Content-Length: 0 body and an empty chunked one both give it. The
 	// calls of package business that return the id of what they made, or
 	// the state of a payment or a salary registry, wrap it for a body
@@ -109,6 +109,10 @@ type HTTPDoer interface {
 // ends up in logs. fmt with every verb and slog print the same text, and
 // encoding/json writes the same data. The fields hold everything as it was
 // sent.
+//
+// A type that embeds *APIError gets its Format, LogValue and MarshalJSON too,
+// so it prints as the APIError alone: give it methods of its own, or keep the
+// error in a named field and return it from Unwrap.
 //
 // What the bank sent is printed so that the text stays on one line and
 // readable in logs: control characters, the line and paragraph separators
@@ -217,8 +221,17 @@ func (e APIError) MarshalJSON() ([]byte, error) {
 		RetryAfter          time.Duration
 	}{
 		e.Method, templateURLString(e.URL), e.StatusCode, e.ExpectedStatusCodes,
-		e.ErrorDescription, e.ErrorCode, e.RetryAfter,
+		firstLine(e.ErrorDescription), firstLine(e.ErrorCode), e.RetryAfter,
 	})
+}
+
+// firstLine cuts s as [APIError.Error] does. encoding/json escapes it.
+func firstLine(s string) string {
+	if cut := banktext.First(s, maxErrorCodeCharacters); len(cut) < len(s) {
+		return cut + "…"
+	}
+
+	return s
 }
 
 // IsEdgeBlock reports whether e is a 403 with a page instead of an answer of
@@ -282,25 +295,23 @@ func (e *APIError) Is(target error) bool {
 	return false
 }
 
-// errorBody is the part of an error body that [APIError] keeps, as Mono
-// returns it from the personal, corporate and business APIs, and the
-// errCode of acquiring and of a relay. Other sub-packages (acquiring with
-// errCode/errText, installment with message) have their own formats and
-// parse them themselves.
+// errorBody is the part of an error body that [APIError] keeps: the
+// errorDescription and errorCode of the personal, corporate and business APIs,
+// the errCode and errText of acquiring and of a relay, and message. Package
+// installment has its own client and parses its errors itself.
 type errorBody struct {
 	ErrorDescription string
 	ErrorCode        string
 }
 
-// parseErrorBody extracts errorDescription and the code, errorCode or
+// parseErrorBody extracts the description, the first of errorDescription,
+// errText and message, and the code, errorCode or
 // else errCode, from a JSON body, and cuts the code to
 // [maxErrorCodeCharacters]. Both are "" if the body is not a complete
 // JSON object or a field is missing. A field of an unexpected type is ""
 // and does not affect the others: the codes are read by [lenient.Text], and
 // for the description encoding/json decodes the rest of the object after a
-// type mismatch, so that error is not a reason to drop the result. errText
-// is left out on purpose: as a description it would take the place of the
-// body in [APIError.Error], and the code would be gone from the text.
+// type mismatch, so that error is not a reason to drop the result.
 func parseErrorBody(body []byte) errorBody {
 	if len(body) == 0 {
 		return errorBody{}
@@ -450,8 +461,8 @@ func (c *Client) SetBaseURL(uri string) {
 	u, err := url.Parse(uri)
 	problem := baseurl.Problem(uri)
 	if err != nil || problem != "" {
-		// Preserve the first option error; subsequent failures are
-		// silenced so a later good SetBaseURL can recover state.
+		// The first option error stays, whatever is set later: a good
+		// SetBaseURL does not clear it.
 		if c.optErr == nil {
 			c.optErr = fmt.Errorf("%w: base URL: %s", ErrInvalidURL, problem)
 		}
@@ -509,7 +520,11 @@ func (c Client) StatementPacing() time.Duration {
 //   - otherwise — decoded as JSON into v. An empty body is then an
 //     error wrapping [ErrEmptyResponse], except for 204 No Content and
 //     HEAD, which have no body by definition. Endpoints that document
-//     no body pass nil.
+//     no body pass nil. null is an error wrapping [ErrEmptyResponse] too,
+//     except into a *[json.RawMessage], which gets it as it is. Data after
+//     the value is an error.
+//
+// Accept is application/json unless req has one of its own.
 //
 // A body with an expected status that is longer than the limit of
 // [WithMaxResponseSize] is an error wrapping [ErrResponseTooLarge]; in
@@ -623,10 +638,8 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	if err != nil {
 		return fmt.Errorf("parse request URL: %w", err)
 	}
-	// A target is a path on the base URL: one with a scheme or a host of its
-	// own is refused, since [url.URL.ResolveReference] would take it. Sub-packages always construct path-only
-	// requests (NewRequestWithContext + "/personal/..."), so this guard
-	// catches a misuse not a normal flow.
+	// A target is a path on the base URL; one with a scheme or a host of its
+	// own is refused.
 	if target.IsAbs() || target.Host != "" || target.User != nil {
 		return fmt.Errorf("%w: req.URL must be path-only, got %q", ErrInvalidURL, templateURL(target))
 	}

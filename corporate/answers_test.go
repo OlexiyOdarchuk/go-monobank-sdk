@@ -149,12 +149,40 @@ func TestGrantExpiry(t *testing.T) {
 		assert.Equal(t, time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC), out.Grants[1].ExpiresAt.UTC())
 		assert.Equal(t, "2026-11-01T09:00:00Z", out.Grants[1].ExpiresAtText)
 	}
-	for _, body := range []string{`{"expiresAt":null}`, `{}`} {
-		out, err := answering(t, `{"grants":[`+body+`]}`).Grants(context.Background(), 0, "")
-		require.NoError(t, err)
-		g := out.Grants[0]
-		assert.Nil(t, g.ExpiresAt, body)
-		assert.Empty(t, g.ExpiresAtText, body)
+}
+
+// The spec gives only null the meaning "no expiry": without the field the end
+// is not known. The page and the iterator read a row the same way.
+func TestGrantExpiry_onlyNullIsEndless(t *testing.T) {
+	valid := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		row  string
+		at   *time.Time
+		text string
+	}{
+		"null":       {`{"name":"a","expiresAt":null}`, nil, ""},
+		"absent":     {`{"name":"a"}`, new(time.Time{}), ""},
+		"empty row":  {`{}`, new(time.Time{}), ""},
+		"unreadable": {`{"name":"a","expiresAt":"01.11.2026"}`, new(time.Time{}), "01.11.2026"},
+		"valid":      {`{"name":"a","expiresAt":"2026-11-01T09:00:00Z"}`, &valid, "2026-11-01T09:00:00Z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := answering(t, `{"grants":[`+tc.row+`,{"name":"b","expiresAt":null}],"nextCursor":null}`)
+			page, err := c.Grants(context.Background(), 0, "")
+			require.NoError(t, err)
+			var all GrantList
+			for g, err := range c.GrantsIter(context.Background()) {
+				require.NoError(t, err)
+				all = append(all, g)
+			}
+			for _, grants := range []GrantList{page.Grants, all} {
+				require.Len(t, grants, 2)
+				assert.Equal(t, tc.at, grants[0].ExpiresAt)
+				assert.Equal(t, tc.text, grants[0].ExpiresAtText)
+				assert.Equal(t, tc.at != nil, strings.Contains(grants[0].LogValue().String(), "expires=true"))
+				assert.Nil(t, grants[1].ExpiresAt, "the row after it")
+			}
+		})
 	}
 }
 

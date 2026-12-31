@@ -292,8 +292,9 @@ type Info struct {
 	OwnerName string `json:"ownerName"`
 	OwnerIcon string `json:"ownerIcon"`
 	Amount    int64  `json:"amount"`
-	Goal      int64  `json:"goal"`
-	Currency  int    `json:"currency"`
+	// Goal is 0 when the jar has none, and when it could not be read.
+	Goal     int64 `json:"goal"`
+	Currency int   `json:"currency"`
 	// Description is the owner's text about the jar, empty without one.
 	Description string `json:"description"`
 	// Closed reports that the owner closed the jar. False can also mean
@@ -313,7 +314,7 @@ func (i Info) Money() money.Money {
 }
 
 // GoalMoney returns the jar's Goal as a typed [money.Money]. A zero
-// Goal means the jar has no target set.
+// Goal means the jar has no target set, or one that could not be read.
 func (i Info) GoalMoney() money.Money {
 	return money.New(i.Goal, currency.Code(i.Currency))
 }
@@ -321,6 +322,9 @@ func (i Info) GoalMoney() money.Money {
 // SendInfo is the subset of fields from send.monobank.ua/api/handler
 // (c="hello"). This endpoint returns a different format from
 // /bank/jar — the field names differ, so we keep a separate type.
+//
+// A field that could not be read, because its JSON type is another one, is
+// zero, JarGoal included; HasJarAmount tells that of the balance.
 //
 // In logs and fmt output it is masked: see [SendInfo.LogValue].
 type SendInfo struct {
@@ -540,7 +544,7 @@ func isInsecureBaseURL(u string) bool {
 		return false
 	}
 	host := parsed.Hostname()
-	if host == "localhost" {
+	if strings.ToLower(host) == "localhost" { // EqualFold also takes letters outside ASCII
 		return false
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
@@ -747,7 +751,8 @@ type shortIDRequest struct {
 // empty ErrCode and the error is neither [ErrRateLimited] nor
 // [ErrNotFound]. A null or empty errCode is no code. An answer with one of
 // those fields but no jarAmount is returned with [SendInfo.HasJarAmount]
-// false. A clientId
+// false. Another field that could not be read is zero, see [SendInfo].
+// A clientId
 // with no jar currently comes back that way, with ErrCode "7014", not
 // as [ErrNotFound]: the bank words 7014 as a temporary error ("try
 // again later"), so it cannot be told from a real failure.
@@ -876,7 +881,8 @@ func probeErrCode(body []byte) (code string, notString bool) {
 }
 
 // requireJarField returns an error when body, already decoded without
-// one, has none of fields or has them only as null. Such a body ({},
+// one, has none of fields or has them only as null, or a jarGoal that is not a
+// number. Such a body ({},
 // null, a failure of another shape) would otherwise come out as a jar
 // with nothing collected. One field is enough: the endpoints are
 // undocumented, so the body is not held to a schema.
@@ -886,6 +892,9 @@ func requireJarField(body []byte, fields ...string) error {
 	for key, v := range obj {
 		// EqualFold, as encoding/json matched the keys when decoding.
 		isField := func(f string) bool { return strings.EqualFold(f, key) }
+		if strings.EqualFold(key, "jarGoal") && json.Unmarshal(v, new(int64)) != nil {
+			continue // it was left out of the result
+		}
 		if string(v) != "null" && slices.ContainsFunc(fields, isField) {
 			return nil
 		}

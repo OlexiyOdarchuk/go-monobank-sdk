@@ -55,6 +55,8 @@ type state struct {
 	window       window
 	// outside are the payloads the report server would refuse.
 	outside map[[sha256.Size]byte]struct{}
+	// behaviours are what [Answer] has built a report for.
+	behaviours map[answerKey]behaviour
 }
 
 // window counts the deliveries started since start. A window lasts an hour

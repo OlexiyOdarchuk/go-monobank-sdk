@@ -526,7 +526,7 @@ func isInsecureBaseURL(u string) bool {
 		return false
 	}
 	host := parsed.Hostname()
-	if host == "localhost" {
+	if strings.ToLower(host) == "localhost" { // EqualFold also takes letters outside ASCII
 		return false
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {

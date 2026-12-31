@@ -32,11 +32,13 @@ var ErrGrantsUnreadable = errors.New("corporate: a part of the page of grants co
 // GrantedAt is zero when the bank did not send it or it could not be read;
 // check it with IsZero.
 //
-// ExpiresAt is nil when the bank sends null, which the spec defines as no
-// expiry, or leaves the field out; the two are not told apart. When the bank
-// sends a value that is not RFC 3339, ExpiresAt points to the zero time, so a
+// ExpiresAt is nil only when the bank sends null, which the spec defines as no
+// expiry. When the bank leaves the field out or sends a value that is not
+// RFC 3339, the end is not known and ExpiresAt points to the zero time, so a
 // check against the clock takes the grant as ended and never as one without
-// an end; ExpiresAt.IsZero() tells it from a real date.
+// an end; ExpiresAt.IsZero() tells it from a real date. This is how
+// [Client.Grants] and [Client.GrantsIter] read an answer; json.Unmarshal into
+// a GrantInfo follows the rules of encoding/json.
 type GrantInfo struct {
 	RequestIDMask string     `json:"requestIdMask"`
 	Name          string     `json:"name"`
@@ -46,7 +48,8 @@ type GrantInfo struct {
 	ExpiresAt     *time.Time `json:"expiresAt"`
 	// ExpiresAtText is expiresAt as the bank sent it: the text, or the JSON of
 	// a value of another type; empty for null and an absent field. It is not
-	// part of the wire format. It says what an unreadable ExpiresAt was.
+	// part of the wire format. With a zero ExpiresAt it says what could not be
+	// read; empty, that the field was absent (or an empty text).
 	ExpiresAtText string `json:"-"`
 }
 
@@ -69,9 +72,7 @@ func (w grantWire) grant() GrantInfo {
 		SendIDs:       w.SendIDs,
 		GrantedAt:     time.Time(w.GrantedAt),
 	}
-	if len(w.ExpiresAt) > 0 { // the field is there
-		g.ExpiresAt, g.ExpiresAtText = readExpiry(w.ExpiresAt)
-	}
+	g.ExpiresAt, g.ExpiresAtText = readExpiry(w.ExpiresAt)
 
 	return g
 }
@@ -142,8 +143,12 @@ func (t *lenientTexts) UnmarshalJSON(data []byte) error {
 }
 
 // readExpiry reads expiresAt: nil for null, the zero time for a value that
-// is not a date. text is the value as sent.
+// is not a date and for an absent field, whose data is empty. text is the
+// value as sent.
 func readExpiry(data json.RawMessage) (at *time.Time, text string) {
+	if len(data) == 0 {
+		return new(time.Time), ""
+	}
 	if string(data) == "null" {
 		return nil, ""
 	}
@@ -170,7 +175,8 @@ func (t *lenientTime) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// LogValue omits names, identifiers and grant details.
+// LogValue omits names, identifiers and grant details. "expires" is false
+// only for a grant without an end; an end that is not known counts as one.
 func (g GrantInfo) LogValue() slog.Value {
 	return slog.GroupValue(slog.Int("sendIDs_count", len(g.SendIDs)), slog.Bool("expires", g.ExpiresAt != nil))
 }
