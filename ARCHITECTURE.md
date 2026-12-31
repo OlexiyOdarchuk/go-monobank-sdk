@@ -1493,7 +1493,7 @@ never deleted: one that waits has it open, and the next would lock another file.
 | The lock file exists, and no open mode is permitted, or only reading where a lock needs writing (`EBADF` on NFS) | `ErrStateFileInUse` at once, which also wraps `fs.ErrPermission` |
 | There is no lock file, and this user may not create one in a directory that exists: no permission, or a read-only file system | one warning to `OnError`, works without a lock |
 | No such locks in the file system or the system: `errors.ErrUnsupported`, `ENOLCK`, `ERROR_INVALID_FUNCTION` on Windows | the same warning |
-| Anything else, of opening, creating or locking the lock file: an I/O error, a full disk, too many open files, a directory, or a link that loops or leads nowhere, in its place | an error at once that wraps the system's, not `ErrStateFileInUse`; the state file is not read (decision of 2026-12-31, as in monobank-rs) |
+| Anything else, of opening, creating or locking the lock file: an I/O error, a full disk, too many open files; or in its place a directory, a FIFO, a socket or a device (looked at before the open, which could wait), or a link that loops or leads nowhere | an error at once that wraps the system's, not `ErrStateFileInUse`; the state file is not read (decision of 2026-12-31, as in monobank-rs) |
 
 A missing directory is no warning, because it may be made later: a second relay would then lock
 the file that the first one writes without a lock. The lock is beside the name of the state file,

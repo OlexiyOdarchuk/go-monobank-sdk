@@ -591,8 +591,9 @@
 // That is so if there is no lock file and this user may not create one (no
 // permission, or a read-only file system), and if the file system or the system
 // has no such locks, as Solaris, AIX and Plan 9 here. After any other error of
-// the lock file, such as a full disk, too many open files or a directory in its
-// place, nobody knows whether another process has the state file, so New fails
-// with an error that wraps the system's. Keep the file on a local disk: over a network, a lock may not be
-// seen by other machines.
+// the lock file, such as a full disk, too many open files, or a directory, a
+// FIFO or a link to nothing in its place, nobody knows whether another process
+// has the state file, so New fails with an error that names the cause. Keep the
+// file on a local disk: over a network, a lock may not be seen by other
+// machines.
 package relay

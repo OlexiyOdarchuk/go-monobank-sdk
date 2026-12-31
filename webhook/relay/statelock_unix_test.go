@@ -5,9 +5,13 @@ package relay
 import (
 	"errors"
 	"io/fs"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -141,13 +145,15 @@ func TestLockFileOpenErrors(t *testing.T) {
 	}
 }
 
-// A directory can be opened for reading, and flock takes it.
-func TestLockFileThatIsADirectoryNotToBeWritten(t *testing.T) {
+// A directory can be opened for reading, and flock takes it. This one comes
+// after the look at the path.
+func TestLockFileThatBecomesADirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "relay.json.lock")
-	require.NoError(t, os.Mkdir(path, 0o700))
 	var opened *os.File
 	l := stateLocker{try: tryLock, open: func(path string, flag int, perm os.FileMode) (*os.File, error) {
 		if flag != os.O_RDONLY {
+			_ = os.Mkdir(path, 0o700)
+
 			return nil, &fs.PathError{Op: "open", Path: path, Err: syscall.EACCES}
 		}
 		var err error
@@ -157,9 +163,87 @@ func TestLockFileThatIsADirectoryNotToBeWritten(t *testing.T) {
 	}}
 	f, err := l.take(path)
 	assert.Nil(t, f)
-	require.ErrorIs(t, err, errDirectory)
+	require.ErrorIs(t, err, errNoFile)
 	require.NotErrorIs(t, err, ErrStateFileInUse)
 	_, warns := errors.AsType[*noLockError](err)
 	assert.False(t, warns)
 	require.ErrorIs(t, opened.Close(), os.ErrClosed)
+}
+
+// A link that leads to nothing is there, though its target may not be made.
+func TestLockLinkToWhatMayNotBeCreated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.json.lock")
+	require.NoError(t, os.Symlink("missing", path))
+	for _, errno := range []syscall.Errno{syscall.EACCES, syscall.EROFS} {
+		_, err := deniedLocker(errno, os.O_RDWR|os.O_CREATE).take(path)
+		require.ErrorIs(t, err, errno)
+		require.ErrorContains(t, err, strconv.Quote(path))
+		require.NotErrorIs(t, err, ErrStateFileInUse)
+		_, warns := errors.AsType[*noLockError](err)
+		assert.False(t, warns)
+	}
+}
+
+// Whether there is a lock file cannot be told: that is no reason to go without.
+func TestLockFileThatCannotBeLookedAt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), strings.Repeat("a", 5000))
+	_, err := deniedLocker(syscall.EACCES, os.O_RDWR, os.O_WRONLY, os.O_RDONLY).take(path)
+	require.ErrorIs(t, err, syscall.ENAMETOOLONG)
+	require.NotErrorIs(t, err, ErrStateFileInUse)
+	_, warns := errors.AsType[*noLockError](err)
+	assert.False(t, warns)
+}
+
+// deniedLocker answers errno to an open with one of the flags.
+func deniedLocker(errno syscall.Errno, flags ...int) *stateLocker {
+	return &stateLocker{try: tryLock, open: func(path string, flag int, perm os.FileMode) (*os.File, error) {
+		if slices.Contains(flags, flag) {
+			return nil, &fs.PathError{Op: "open", Path: path, Err: errno}
+		}
+
+		return os.OpenFile(path, flag, perm)
+	}}
+}
+
+// Opening a FIFO waits for the other end, past any deadline of New.
+func TestLockPathThatIsNoRegularFile(t *testing.T) {
+	socket := func(path string) error {
+		l, err := net.Listen("unix", path)
+		if err != nil {
+			return err
+		}
+		t.Cleanup(func() { _ = l.Close() })
+
+		return nil
+	}
+	for name, put := range map[string]func(lock string) error{
+		"FIFO to read":    func(lock string) error { return exec.Command("mkfifo", "-m", "0400", lock).Run() },
+		"FIFO":            func(lock string) error { return exec.Command("mkfifo", "-m", "0600", lock).Run() },
+		"socket":          socket,
+		"link to devices": func(lock string) error { return os.Symlink("/dev/null", lock) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "l") //nolint:usetesting // the name of a socket is limited to about 100 bytes
+			require.NoError(t, err)
+			defer os.RemoveAll(dir)
+			path := filepath.Join(dir, "relay.json")
+			if err := put(path + ".lock"); err != nil {
+				t.Skip(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				f, err := lockStateFile(path)
+				releaseStateFile(f)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, errNoFile)
+				require.ErrorContains(t, err, strconv.Quote(path+".lock"))
+				require.NotErrorIs(t, err, ErrStateFileInUse)
+			case <-time.After(10 * time.Second):
+				t.Fatal("still waits")
+			}
+		})
+	}
 }

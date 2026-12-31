@@ -29,7 +29,8 @@ const (
 // else has the lock.
 var errLockHeld = errors.New("locked by another process")
 
-var errDirectory = errors.New("it is a directory")
+// errNoFile is about what is in the lock file's place, after any links.
+var errNoFile = errors.New("it is no regular file")
 
 // stateLocker takes the lock of a state file with the system's calls, which
 // tests replace.
@@ -131,7 +132,10 @@ func (l *stateLocker) openOrCreate(path string) (*lockFile, error) {
 	case isHeld(createErr):
 		return nil, errLockHeld
 	case errors.Is(createErr, fs.ErrPermission) || isReadOnly(createErr):
-		return nil, &noLockError{createErr}
+		// A link that leads to nothing is there all the same.
+		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			return nil, &noLockError{createErr}
+		}
 	}
 
 	return nil, lockFailed(path, createErr)
@@ -142,16 +146,23 @@ func (l *stateLocker) openOrCreate(path string) (*lockFile, error) {
 // is the last. Only a refusal is a reason to try the next one. An error with
 // [fs.ErrNotExist] says that there is no lock file.
 func (l *stateLocker) openExisting(path string) (*lockFile, error) {
+	// Before the open, which would wait for the other end of a FIFO. What cannot
+	// be looked at is left to the open.
+	const noFile = fs.ModeDir | fs.ModeNamedPipe | fs.ModeSocket | fs.ModeDevice | fs.ModeCharDevice
+	if info, err := os.Stat(path); err == nil && info.Mode()&noFile != 0 {
+		return nil, lockFailed(path, errNoFile)
+	}
 	var denied, last error // the last refusal for want of permission, and of any kind
 	for _, flag := range []int{os.O_RDWR, os.O_WRONLY, os.O_RDONLY} {
 		f, err := l.open(path, flag, 0)
 		switch {
 		case err == nil && flag == os.O_RDONLY:
-			// A directory can be opened like this, and even locked.
+			// A directory can be opened like this, and even locked, if it came
+			// after the look above.
 			if info, err := f.Stat(); err != nil || info.IsDir() {
 				_ = f.Close()
 
-				return nil, lockFailed(path, cmp.Or(err, errDirectory))
+				return nil, lockFailed(path, cmp.Or(err, errNoFile))
 			}
 
 			return &lockFile{File: f, readOnly: last}, nil
