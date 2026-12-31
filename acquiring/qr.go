@@ -73,8 +73,8 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 // a repeat could remove an amount set on the desk in between.
 //
 // After a lost [Client.CreateInvoice] response the desk may show your
-// invoice: [Client.InvoiceStatus] of its InvoiceID has your Reference. Keep
-// it, or reset the amount and close the invoice, see "Unknown outcomes" in
+// invoice: [Client.InvoiceStatus] of its InvoiceID has your Reference, amount and
+// currency. Keep it, or reset the amount and close the invoice, see "Unknown outcomes" in
 // the package documentation: the docs do not say that a reset makes it
 // unpayable. After [CodeOrderInProgress] create no other invoice, follow
 // that one.

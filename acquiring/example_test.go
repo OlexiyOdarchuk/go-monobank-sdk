@@ -172,11 +172,20 @@ func ExampleClient_PollInvoice() {
 
 func ExampleNewWebhookHandler() {
 	cli := acquiring.New(os.Getenv("MONO_ACQUIRING_TOKEN"))
+	orders := map[string]money.Money{}
 
 	h, err := acquiring.NewWebhookHandler(context.Background(), acquiring.WebhookHandlerOptions{
 		Keys:  cli,
 		Dedup: acquiring.NewMemoryDeduper(4096), // у проді — persistent
 		OnEvent: func(_ context.Context, inv *acquiring.InvoiceStatusResponse) error {
+			// orders — ваше сховище: сума й валюта рахунку за InvoiceID,
+			// який повернув CreateInvoice. Самого Reference
+			// для оплати замало.
+			want, ok := orders[inv.InvoiceID]
+			if !ok || inv.Amount != want {
+				fmt.Println("invoice", inv.InvoiceID, "потребує перевірки")
+				return nil
+			}
 			fmt.Println("invoice", inv.InvoiceID, "→", inv.Status)
 			return nil // помилка → 500 → Mono ретраїть
 		},

@@ -81,7 +81,9 @@
 //     [Client.Statement], from before the first attempt until now, with
 //     the code the invoice was created with; for a QR cash desk read
 //     [Client.QRDetails] first, or a payment made between the two reads
-//     shows in neither. [StatusSuccess] proves a payment, [StatusHold] and
+//     shows in neither. [StatusSuccess] proves a payment if the row
+//     has the amount and the currency of the attempt too, and its InvoiceID
+//     when you know it. [StatusHold] and
 //     [StatusProcessing] are followed by invoice ID, [StatusFailure]
 //     closes the attempt only if its Reference was sent once. Nothing
 //     found, or a failed read, is still unknown: do not charge again, look
