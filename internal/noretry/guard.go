@@ -15,7 +15,7 @@ import (
 // cancellation the guard uses to stop the transport.
 var errNotRepeated = errors.New("the request was already sent; it is not sent again")
 
-// Guard returns a copy of req, which must have no body, that net/http's
+// Guard returns a copy of req that net/http's
 // HTTP/2 transport does not send again once its headers were written.
 // The request looks the same on the wire, which [DisableReplay] cannot
 // offer for a body-less POST or PATCH. Call cancel after the response
@@ -40,8 +40,7 @@ var errNotRepeated = errors.New("the request was already sent; it is not sent ag
 // stopped, because httptrace does not report the final response after
 // it. A second send after an error is stopped on HTTP/2 too. A RoundTripper that drops
 // the request's context, or that does not report to httptrace, is
-// outside the guard. Do not use it for a request with an idempotency
-// key.
+// outside the guard.
 func Guard(req *http.Request) (guarded *http.Request, cancel context.CancelFunc) {
 	ctx, cancelCause := context.WithCancelCause(req.Context())
 	g := &guard{cancel: func() { cancelCause(errNotRepeated) }}

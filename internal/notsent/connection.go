@@ -44,7 +44,13 @@ func Watch(req *http.Request) (*http.Request, *Connection) {
 // later.
 func (c *Connection) Failed() bool { return c.asked.Load() && !c.used.Load() }
 
-// Reports returns a function that reports whether doer sends its requests
+// None reports whether err, of an attempt sent with doer, leaves no doubt that
+// it had no connection.
+func (c *Connection) None(err error, doer any) bool {
+	return err != nil && c.Failed() && Reports(doer)
+}
+
+// Reports reports whether doer sends its requests
 // through a plain [http.Transport], so that [Connection.Failed] can be relied
 // on. It is false for any other client and any other RoundTripper, one that
 // wraps an http.Transport included, and for an http.Transport whose
@@ -55,22 +61,19 @@ func (c *Connection) Failed() bool { return c.asked.Load() && !c.used.Load() }
 // seen from outside: a transport that has one for https is taken for a plain
 // one.
 //
-// The transport is looked at on each call: a program may fill TLSNextProto or
+// Ask for each attempt and keep no answer: a program may fill TLSNextProto or
 // replace [http.DefaultTransport], which a client without a transport and
 // the SDK's own one use, at any time.
-func Reports(doer any) func() bool {
+func Reports(doer any) bool {
 	c, ok := doer.(*http.Client)
 	if !ok || c == nil {
-		return func() bool { return false }
+		return false
 	}
-	switch c.Transport {
-	case nil:
-		return func() bool { return plain(http.DefaultTransport) }
-	case transport.Default:
-		return func() bool { return plain(transport.Current(c.Transport)) }
+	if c.Transport == nil {
+		return plain(http.DefaultTransport)
 	}
 
-	return func() bool { return plain(c.Transport) }
+	return plain(transport.Current(c.Transport))
 }
 
 func plain(rt http.RoundTripper) bool {

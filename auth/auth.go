@@ -22,8 +22,8 @@ import "net/http"
 //
 // The shared client (monobank.Client.Do) calls SetAuth once per
 // attempt, right before the attempt is sent, so a signature with a
-// timestamp is fresh on every retry. Each call gets the same
-// *http.Request, still carrying the headers of the previous attempt:
+// timestamp is fresh on every retry. Every attempt has an *http.Request of
+// its own, which carries the headers that SetAuth left in the previous one:
 // an implementation must be idempotent and use Header.Set, not
 // Header.Add, or a retry sends duplicate values.
 type Authorizer interface {
