@@ -61,7 +61,8 @@ const shapeNote = "every value replaced by its JSON type; keys the SDK knows, an
 	"is a type the SDK knows, are kept; other keys are shown as \"?\""
 
 // Unparsed is a signed event that [Parse] refuses (a value of another JSON
-// type than the SDK expects, or a body that is not JSON), or one without a
+// type than the SDK expects, a key that its object has twice, or a body that
+// is not JSON), or one without a
 // field the spec shows in every event, which would look like a payment with
 // empty fields. The handler gives it to [Options.OnUnparsed], which lists
 // the fields.
@@ -239,6 +240,54 @@ func unparsedAccount(body []byte) (account string, ok bool) {
 	account, ok = eventjson.Account(root)
 
 	return account, ok && account != ""
+}
+
+// repeatedTime reports whether the time of a statement event is not known
+// because a key on the way to it is there twice.
+func repeatedTime(body []byte) bool {
+	root, _ := eventjson.Read(body)
+	data, twice := folded(root, "data")
+	if twice {
+		return true
+	}
+	item, twice := folded(data, "statementItem")
+	if twice {
+		return true
+	}
+	_, twice = folded(item, "time")
+
+	return twice
+}
+
+// repeatedAccount is [repeatedTime] for data.account and the type, without
+// which the account says nothing.
+func repeatedAccount(body []byte) bool {
+	root, _ := eventjson.Read(body)
+	if _, twice := folded(root, "type"); twice {
+		return true
+	}
+	data, twice := folded(root, "data")
+	if twice {
+		return true
+	}
+	_, twice = folded(data, "account")
+
+	return twice
+}
+
+// folded is the value of key in v, in any letter case, as encoding/json
+// matches it; twice says that there are several.
+func folded(v any, key string) (value any, twice bool) {
+	o, _ := v.(eventjson.Object)
+	n := 0
+	for _, m := range o {
+		if strings.EqualFold(m.Key, key) {
+			value = m.Value
+			n++
+		}
+	}
+
+	return value, n > 1
 }
 
 // otherType reports whether body is an event of a type the SDK does not know.

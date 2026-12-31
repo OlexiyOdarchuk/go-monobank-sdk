@@ -186,7 +186,8 @@ type Options struct {
 	// check, the deduper and the relay. The deduper's key is "sha256:" and
 	// the hex SHA-256 of the body; a body without "data" has nothing that
 	// tells one event from another, so it is not deduplicated. Accounts does
-	// not apply to it.
+	// not apply to it. A body with a key that its object has twice goes to
+	// OnUnparsed.
 	//
 	// When neither OnUnknownEvent nor OnUnknownType is set, such an event is
 	// answered 200 without asking the deduper, because three failed
@@ -219,8 +220,8 @@ type Options struct {
 	// A nil error → 200; an error → 500, and Mono delivers the body again. It
 	// runs as OnEvent does; the deduper's key is "sha256:" and the hex
 	// SHA-256 of the body. The body has no time that MaxEventAge checks. One
-	// without a paymentId, status, amount or ccy that can be read goes to
-	// OnUnparsed. When OnPayment is not set, the body goes where an event of
+	// without a paymentId, status, amount or ccy that can be read, or with a
+	// key that its object has twice, goes to OnUnparsed. When OnPayment is not set, the body goes where an event of
 	// an unknown type goes.
 	OnPayment func(ctx context.Context, payment *personal.PaymentStatus) error
 
@@ -251,6 +252,8 @@ type Options struct {
 	// Accounts); one whose account cannot be read does. An event whose
 	// "type" is a string other than StatementItem goes where unknown types
 	// go, whatever the shape of its data, unless a key in it is repeated.
+	// The age and the account of an event are not known when a key on the way
+	// to them is repeated, in any letter case: it is then not dropped for them.
 	// A repeated key brings the final state of a payment here too, also when
 	// OnPayment is not set.
 	OnUnparsed func(ctx context.Context, u *Unparsed) error
@@ -876,17 +879,13 @@ func (h *Handler) read(body []byte) delivery {
 
 // handle answers a verified delivery.
 func (h *Handler) handle(w http.ResponseWriter, r *http.Request, d delivery, body []byte, arrived time.Time) {
-	dated := d.event
-	if d.repeated {
-		dated = nil // the time is read from the body, where two are none
-	}
 	switch {
-	case h.tooOld(dated, body):
+	case !(d.repeated && repeatedTime(body)) && h.tooOld(d.event, body):
 		// 200: an error answer would only make the bank deliver it
 		// again, and a replay is not the bank's.
 		h.reportError(fmt.Errorf("webhook: ignored delivery: %w", ErrEventTooOld))
 		w.WriteHeader(http.StatusOK)
-	case d.unparsed != nil && h.otherAccountUnparsed(body):
+	case d.unparsed != nil && !(d.repeated && repeatedAccount(body)) && h.otherAccountUnparsed(body):
 		// As for a whole event of another account: relayed by the relay's
 		// own rule, without the deduper, so it is not recorded as handled.
 		if !h.relay(w, r, d.event, body, arrived) {

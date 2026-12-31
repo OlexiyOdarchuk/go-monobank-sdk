@@ -15,13 +15,19 @@ import (
 // package to reach Client itself.
 func init() { //nolint:gochecknoinits // see above
 	undocopt.Of = func(client any) *func() *undocopt.Package { return &client.(*Client).undocumented }
+	undocopt.SetBaseURL = func(client any, uri string) {
+		c := client.(*Client)
+		c.SetBaseURL(uri)
+		c.baseURLSet = false
+	}
 	undocopt.Changed = func(client any, baseURL string) undoc.Options { return client.(*Client).changed(baseURL) }
 }
 
 // changed is which of the settings that keep a report from being sent differ
-// from those of a client that New makes for baseURL.
+// from those of a client that New makes for baseURL. A base URL that the
+// application gave is a changed one, also when it is the same.
 func (c *Client) changed(baseURL string) (opts undoc.Options) {
-	if c.baseURL == nil || c.baseURL.String() != baseURL {
+	if c.baseURLSet || c.baseURL == nil || c.baseURL.String() != baseURL {
 		opts |= undoc.OptBaseURL
 	}
 	if c.allowInsecureBaseURL {

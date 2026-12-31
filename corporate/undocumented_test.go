@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undoc/undoctest"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
@@ -65,6 +67,27 @@ func TestBankRequestHandler_Undocumented(t *testing.T) {
 	undoctest.Receiver(t, handler(assert.AnError), signed, map[string]undoctest.Delivery{
 		"it fails": undoctest.Signed(broken, 500, at+`unparsed "data.statementItem.amount" passed-raw-to-OnRequest 500`),
 	}, forgeries)
+}
+
+// A monoKEP callback is not signed, so nothing of it is looked at.
+type wrappedKeys struct{ *bank.Client }
+
+func TestBankRequestHandler_ReportsVia(t *testing.T) {
+	own := bank.New()
+	for name, tt := range map[string]struct {
+		keys webhook.KeyProvider
+		want undoc.Via
+	}{
+		"own client":  {own, undoc.Via{KeysFromBank: true}},
+		"HTTP client": {bank.New(monobank.WithHTTPClient(&http.Client{})), undoc.Via{Options: undoc.OptHTTPClient, KeysFromBank: true}},
+		"base URL":    {bank.New(monobank.WithBaseURL("https://example.com")), undoc.Via{Options: undoc.OptBaseURL, KeysFromBank: true}},
+		"wrapped":     {wrappedKeys{own}, undoc.Via{}},
+		"application": {&fakeKeys{}, undoc.Via{}},
+	} {
+		h := &BankRequestHandler{opts: BankRequestOptions{Keys: tt.keys}}
+		d := h.delivered(httptest.NewRequest(http.MethodPost, "/", http.NoBody), nil)
+		assert.Equal(t, tt.want, d.Via, name)
+	}
 }
 
 // A monoKEP callback is not signed, so nothing of it is looked at.

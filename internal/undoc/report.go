@@ -344,6 +344,23 @@ func (r *Registry) Unparsed(where Where, action Action, s Seen) *Report {
 	return r.report(currentEnv(), Unparsed, where, action, s, nil, nil)
 }
 
+// unparsedAt is [Registry.Unparsed] for a body of which the field at path, as
+// [mismatchAt] reads it, could not be used. It is about the first field that
+// does not decode when there is no such field.
+func (r *Registry) unparsedAt(where Where, action Action, s Seen, path string) *Report {
+	rep := r.Unparsed(where, action, s)
+	parts := s.parts()
+	if parts.BodyType == nil || len(parts.Body) > maxScan || !json.Valid(parts.Body) {
+		return rep
+	}
+	if m, ok := mismatchAt(parts.Body, r.schema(parts.BodyType), path); ok {
+		rep.path, rep.expected, rep.got, rep.enum, rep.inMap, rep.hidden = m.path, m.expected, m.got, m.enum, m.inMap, m.hidden
+		rep.fit()
+	}
+
+	return rep
+}
+
 // missing is the report of a body without the field at path, for the warn
 // alone. A path that is not one of the model's leaves it at the last field
 // that is.

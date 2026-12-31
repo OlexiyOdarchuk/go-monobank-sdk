@@ -27,7 +27,8 @@ const (
 // map and those t does not have are compared exactly.
 //
 // The path is made of the names of t and ends with "?" at the first key that
-// is not one: such a key can be data.
+// is not one: such a key can be data. One longer than maxTitlePath is cut and
+// ends with "...".
 //
 // isJSON is false, and body not looked through, when encoding/json does not
 // read it: it is not JSON, or is nested deeper than 10 000 levels.
@@ -124,14 +125,22 @@ func (w *keyWalk) token(tok json.Token) (repeated bool) {
 
 func (w *keyWalk) path() string {
 	var p Path
-	for _, v := range w.stack[1:] {
-		p.segs = append(p.segs, v.seg)
-		if v.seg == unknownSeg {
-			return p.String()
+	for i := 1; i <= len(w.stack); i++ {
+		at := w.next
+		if i < len(w.stack) {
+			at = w.stack[i].keyPlace
+		}
+		longer := p.with(at.seg)
+		if len(longer.String()) > maxTitlePath {
+			return p.String() + "..."
+		}
+		p = longer
+		if at.seg == unknownSeg {
+			break
 		}
 	}
 
-	return p.with(w.next.seg).String()
+	return p.String()
 }
 
 // elem is the place of an element of a list.

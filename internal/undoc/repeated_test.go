@@ -61,6 +61,7 @@ func TestRepeatedKey(t *testing.T) {
 		{`{"type":{"x":1,"x":2}}`, "type.?", "type.?"},
 		{`{"item":[{"id":1,"id":2}]}`, "item[].?", "item[].?"},
 		{`{"new":1e400,"type":"\ud800"}`, "", ""},
+		{`{"new":1e400,"type":1,"type":2}`, "type", "type"},
 		{`{"":1,"":2}`, "?", "?"},
 	} {
 		for _, m := range []struct {
@@ -85,6 +86,21 @@ func TestRepeatedKey_notJSON(t *testing.T) {
 		got, isJSON := NewRegistry().RepeatedKey([]byte(body), reflect.TypeFor[repeatBody](), FoldedKeys)
 		assert.Equal(t, want, isJSON, "%.30s", body)
 		assert.Equal(t, want, got == "type", "%.30s", body)
+	}
+}
+
+// A path is cut where a title's is, so that a deep body gives no long reason.
+func TestRepeatedKey_longPathIsCut(t *testing.T) {
+	at := func(n int) string {
+		body := `{"list":` + strings.Repeat("[", n) + `{"a":1,"a":2}` + strings.Repeat("]", n) + `}`
+		got, _ := NewRegistry().RepeatedKey([]byte(body), reflect.TypeFor[repeatBody](), FoldedKeys)
+
+		return got
+	}
+	// "list" with 47 times "[]" and ".?", or with 48 times "[]", is 100 bytes.
+	assert.Equal(t, "list"+strings.Repeat("[]", 47)+".?", at(47))
+	for _, n := range []int{48, 49, 9_000} {
+		assert.Equal(t, "list"+strings.Repeat("[]", 48)+"...", at(n), n)
 	}
 }
 

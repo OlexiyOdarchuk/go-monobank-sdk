@@ -24,6 +24,7 @@ type Registry struct {
 	sensitive map[reflect.Type]struct{}
 	wire      map[reflect.Type]reflect.Type
 	leaves    map[reflect.Type]JSONType
+	like      map[reflect.Type]reflect.Type
 
 	// schemas caches each type's schema; a schema is never changed once
 	// built. Registering clears it.
@@ -40,6 +41,7 @@ func NewRegistry() *Registry {
 		sensitive: map[reflect.Type]struct{}{},
 		wire:      map[reflect.Type]reflect.Type{},
 		leaves:    map[reflect.Type]JSONType{},
+		like:      map[reflect.Type]reflect.Type{},
 	}
 }
 
@@ -134,6 +136,14 @@ func (r *Registry) Keys(t, wire reflect.Type) {
 	r.changed()
 }
 
+// ReadsLike registers that a value of type t is read by the decoder of the type
+// as, wherever it is: a currency code that may also come as text. A report
+// gives the type that as [readsAs].
+func (r *Registry) ReadsLike(t, as reflect.Type) {
+	r.like[t] = as
+	r.changed()
+}
+
 // Leaf registers that t, which has its own UnmarshalJSON, reads a single
 // value of JSON type jt, such as an integer for money.Money.
 func (r *Registry) Leaf(t reflect.Type, jt JSONType) {
@@ -212,7 +222,8 @@ func (n *node) lookup(key string) (int, bool) {
 }
 
 // at is the field at path, as [Path.String] writes it, and its JSON type. It
-// stops before a name the schema does not have.
+// stops before a name the schema does not have, and at a hidden field, which is
+// always shown as a string.
 func (n *node) at(path string) (p Path, jt JSONType) {
 	for seg := range strings.SplitSeq(path, ".") {
 		name := strings.TrimRight(seg, elemSeg)
@@ -222,6 +233,9 @@ func (n *node) at(path string) (p Path, jt JSONType) {
 				break
 			}
 			p, n = p.with(n.fields[i].name), n.fields[i].node
+			if sensitiveKey(name) {
+				break
+			}
 		}
 		for range strings.Count(seg, elemSeg) {
 			if n.kind != listNode {
@@ -231,7 +245,7 @@ func (n *node) at(path string) (p Path, jt JSONType) {
 		}
 	}
 
-	return p.shown(), n.jt
+	return p, n.jt
 }
 
 var (
@@ -264,6 +278,11 @@ func (r *Registry) build(t reflect.Type, memo map[reflect.Type]*node) *node {
 	}
 	n := &node{kind: leafNode, typ: t}
 	memo[t] = n
+	if as, ok := r.like[t]; ok {
+		*n = *r.build(as, memo)
+
+		return n
+	}
 	if jt, ok := r.leaves[t]; ok {
 		n.jt = jt
 

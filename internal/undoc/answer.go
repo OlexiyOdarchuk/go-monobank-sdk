@@ -49,9 +49,19 @@ func (a Answer) Values(v any) {
 	Guard(a.Logger, func() { a.values(thisProcess(), v) })
 }
 
+// FieldError is an error of a package that knows which field of an answer the
+// call could not use. path is spelled as for [Answer.Missing], but with the
+// position of an element, such as "list[2].amount"; "" when it is no single
+// field. missing says that the field did not come.
+type FieldError interface {
+	error
+	FieldAt() (path string, missing bool)
+}
+
 // Unparsed reports a body that did not decode, with the error of decoding
-// it. An empty body, one over the size limit and one that was not read to
-// its end are not reported: the hook does not call it for them.
+// it. With a [FieldError] the report is about its field. An empty body, one
+// over the size limit and one that was not read to its end are not reported:
+// the hook does not call it for them.
 func (a Answer) Unparsed(err error) {
 	Guard(a.Logger, func() { a.unparsed(thisProcess(), err) })
 }
@@ -61,7 +71,7 @@ func (a Answer) Unparsed(err error) {
 // names of the model, with "[]" for an element of a list. A report has no
 // place for it, so neither OnReport nor the report server gets one.
 func (a Answer) Missing(path string) {
-	Guard(a.Logger, func() { a.missing(thisProcess(), path) })
+	Guard(a.Logger, func() { a.missing(thisProcess(), withoutPositions(path)) })
 }
 
 // Status reports an error answer that [Endpoint.Unexpected] says is worth
@@ -142,6 +152,17 @@ func (a Answer) report(p process, news []found) {
 
 func (a Answer) unparsed(p process, err error) {
 	s := a.Seen()
+	if fe, ok := errors.AsType[FieldError](err); ok {
+		if path, _ := fe.FieldAt(); path != "" {
+			// The type that came is not in the key: finding it reads the body.
+			key := a.key(Unparsed, &s, "at", withoutPositions(path))
+			if !passOver(p, key) {
+				a.publish(p, a.Models.unparsedAt(a.Where, a.Action, s.Seen(), path), key)
+			}
+
+			return
+		}
+	}
 	at := a.Models.placeOf(err, s.BodyType)
 	key, unplaced := a.key(Unparsed, &s, at.parts...), a.key(Unparsed, &s)
 	if at.parts != nil && passOver(p, key) {

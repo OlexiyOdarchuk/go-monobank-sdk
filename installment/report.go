@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
 // DailyReport returns the merchant's daily report of operations
@@ -32,16 +34,17 @@ func (c *Client) DailyReport(ctx context.Context, date string) ([]ReportOrder, e
 		return nil, err
 	}
 	var out DailyReportResponse
+	ctx, seen := undocopt.Watch(ctx)
 	if err := c.doJSONLimit(ctx, "/api/store/report",
 		DailyReportRequest{Date: date}, asReport(&out), maxDailyReportResponseBytes, http.StatusOK); err != nil {
 		return nil, err
 	}
 	if out.Orders == nil {
-		return nil, fmt.Errorf("%w: no orders", ErrIncompleteResponse)
+		return nil, incomplete(seen, "orders", "no orders")
 	}
 	for i := range out.Orders {
 		if isBlank(out.Orders[i].OrderID) {
-			return nil, fmt.Errorf("%w: operation %d: no order_id", ErrIncompleteResponse, i+1)
+			return nil, incomplete(seen, "orders[].order_id", fmt.Sprintf("operation %d: no order_id", i+1))
 		}
 	}
 

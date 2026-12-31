@@ -75,7 +75,10 @@ func TestHandler_Undocumented(t *testing.T) {
 		// behaviour, and data may have any shape in a type that is not known.
 		"type twice":        undoctest.Signed(`{"type":"NewKind","Type":"StatementItem","data":["SECRET"]}`, 200),
 		"type twice, known": undoctest.Signed(`{"type":"StatementItem","Type":"SECRET","data":{}}`, 200),
-		"type null":         undoctest.Signed(`{"type":null}`, 200),
+		// A field of another type is told all the same.
+		"repeat beside a broken field": undoctest.Signed(`{"type":"StatementItem","data":{"account":7,"x":1,"x":2}}`, 200,
+			at+`unparsed "data.account" answered-200-to-OnUnparsed 200`),
+		"type null": undoctest.Signed(`{"type":null}`, 200),
 	}
 	undoctest.Receiver(t, func() http.Handler { return reporting(t, nil) }, signed, deliveries, forgeries)
 
