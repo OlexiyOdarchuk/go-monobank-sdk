@@ -7,6 +7,7 @@ package lenient
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 )
 
 // Text is a string field read whatever its JSON type. The error bodies
@@ -40,4 +41,17 @@ func (t *Text) UnmarshalJSON(data []byte) error {
 	}
 
 	return nil
+}
+
+// ErrCode returns the errCode of body, "" if body is not one JSON object with
+// a code that says anything.
+func ErrCode(body []byte) string {
+	var answer struct {
+		ErrCode Text `json:"errCode"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(string(answer.ErrCode))
 }

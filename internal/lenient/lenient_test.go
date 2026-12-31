@@ -95,3 +95,15 @@ func TestText_neverFails(t *testing.T) {
 		require.NoError(t, c.UnmarshalJSON([]byte(data)), data)
 	}
 }
+
+func TestErrCode(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"errCode":"X","errText":"no"}`: "X", `{"errCode":7}`: "7", ` {"ERRCODE":" X "} `: "X",
+		`{"errCode":""}`: "", `{"errCode":" "}`: "", `{"errCode":null}`: "", `{"errCode":{}}`: "", `{"errorCode":"X"}`: "",
+		`{}`: "", ``: "", `null`: "", `"errCode"`: "", `[{"errCode":"X"}]`: "", `{"errCode":"X"`: "", `{"errCode":"X"} x`: "", `<html>`: "",
+	} {
+		if got := ErrCode([]byte(body)); got != want {
+			t.Errorf("%s: got %q, want %q", body, got, want)
+		}
+	}
+}

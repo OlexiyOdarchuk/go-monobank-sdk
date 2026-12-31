@@ -3,7 +3,10 @@ package acquiring_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,4 +92,58 @@ func TestReceipt_withoutEmailIsRetried(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "cGRm", out.File)
 	assert.Equal(t, int32(2), n.Load())
+}
+
+// After an answer that does not say whether the bank acted, the letter may
+// have been sent; a refusal says that it was not (#633).
+func TestReceipt_letterMayHaveBeenSent(t *testing.T) {
+	const note = "the letter may have been sent"
+	hang := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	drop := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+	cut := func(status int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "42")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, "{")
+			_ = http.NewResponseController(w).Flush()
+			panic(http.ErrAbortHandler)
+		}
+	}
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	for name, tc := range map[string]struct {
+		answer http.HandlerFunc
+		noted  bool
+	}{
+		"408": {status(408), true}, "500": {status(500), true}, "502": {status(502), true}, "599": {status(599), true},
+		"202": {status(202), true}, "204": {status(204), true}, "304": {status(304), true},
+		"lost": {drop, true}, "timeout": {hang, true}, "cut 200": {cut(200), true}, "cut 502": {cut(502), true},
+		"400": {status(400), false}, "403": {status(403), false}, "404": {status(404), false},
+		"429": {status(429), false}, "499": {status(499), false}, "cut 403": {cut(403), false},
+	} {
+		for _, email := range []string{"me@mail.com", ""} {
+			srv := httptest.NewServer(tc.answer)
+			h := &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Second}
+			if name == "timeout" {
+				h.Timeout = 100 * time.Millisecond
+			}
+			c := acquiring.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(h), monobank.WithRetry(1, 0, 0))
+			_, err := c.Receipt(t.Context(), "p2_x", email)
+			h.CloseIdleConnections()
+			srv.Close()
+			require.Error(t, err, name)
+			want := 0
+			if tc.noted && email != "" {
+				want = 1
+			}
+			assert.Equal(t, want, strings.Count(err.Error(), note), "%s, %q: %v", name, email, err)
+		}
+	}
+
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	_, err := acquiring.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithRetry(1, 0, 0)).Receipt(t.Context(), "p2_x", "me@mail.com")
+	require.True(t, monobank.NotSent(err), "%v", err)
+	assert.NotContains(t, err.Error(), note)
 }

@@ -334,21 +334,22 @@ func isInsecureBaseURL(uri string) bool {
 // whether the server got the request, so fewer are retried: GET, HEAD,
 // OPTIONS, the read-only POST and requests with an Idempotency-Key. PUT,
 // DELETE and what only [WithUnsafeRetries] allows are returned. Six methods
-// of the SDK know what a 404 on a repeated DELETE means, so theirs is retried
-// too if no answer began: DeleteContact, DeleteContactsBatch, DeletePayslips
-// and DeleteImport of package business, RevokeConsent and CancelPayment of
-// package openbanking. A request that could not connect at all (a failed lookup, a
-// refused connection, a failed TLS handshake) was not sent, so it is retried
-// whatever it is. A request that is sent once is retried only then: when no
-// connection was made. This last rule holds only with the standard transport:
-// the default client, or an *http.Client whose Transport is nil or an
-// *http.Transport itself. Another one, a wrapper that adds tracing for
-// example, or an [HTTPDoer] may not report its connections, so with it a call
-// that is sent once, and any other write without a key, is not repeated after
-// a failed connection. An *http.Transport with a function of yours in
-// TLSNextProto counts as another one; so should one with RegisterProtocol for
-// https, but the SDK cannot see that. Nothing is retried once the caller's context
-// has ended.
+// of the SDK know what a 404 on a repeated DELETE means, so theirs is
+// retried too if no answer began: DeleteContact, DeleteContactsBatch,
+// DeletePayslips and DeleteImport of package business, RevokeConsent and
+// CancelPayment of package openbanking. A request that could not connect at
+// all (a failed lookup, a refused connection, a failed TLS handshake) was
+// not sent, so it is retried whatever it is. A request that is sent once is
+// retried only then: when no connection was made. This last rule holds only
+// with the standard transport: the default client, or an *http.Client whose
+// Transport is nil or an *http.Transport itself. Another one, a wrapper
+// that adds tracing for example, or an [HTTPDoer] may not report its
+// connections: with another transport a failed connection counts as an
+// attempt that may have been carried out, so a call that is sent once, and
+// any other write without a key, is not repeated after it. An
+// *http.Transport with a function of yours in TLSNextProto counts as
+// another one; so should one with RegisterProtocol for https, but the SDK
+// cannot see that. Nothing is retried once the caller's context has ended.
 //
 // When the attempts are used up, the error is that of the last one.
 //

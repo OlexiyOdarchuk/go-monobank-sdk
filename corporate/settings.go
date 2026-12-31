@@ -122,7 +122,8 @@ type webhookRequest struct {
 // uri is sent as it is written. One that may be read as another address is
 // an [ErrInvalidWebHook]: with a backslash or text that is not UTF-8; with a
 // % in the host, or a character outside ASCII there that is not a letter, a
-// digit or a mark, or is invisible or full-width; or with a path segment "."
+// digit or a mark, or is invisible or full-width; with a part of the host that
+// mixes left-to-right and right-to-left scripts; or with a path segment "."
 // or ".." (also written with %2e). A name that is refused, or that has a
 // letter clients read differently (ß), can be given in its xn-- form.
 //

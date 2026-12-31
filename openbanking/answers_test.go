@@ -484,7 +484,7 @@ func TestAPIError_textIsTheFirstMessage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
 				cli, _ := newTestClient(t, jsonHandler(status, tc.body), monobank.WithRetry(2, time.Millisecond, time.Millisecond))
-				for _, call := range []func() error{
+				for i, call := range []func() error{
 					func() error {
 						_, err := cli.ConsentStatus(t.Context(), "c1")
 
@@ -503,7 +503,11 @@ func TestAPIError_textIsTheFirstMessage(t *testing.T) {
 					assert.Equal(t, tc.body, string(apiErr.Body))
 					assert.Equal(t, tc.code, apiErr.ErrorCode)
 					assert.Equal(t, tc.text, apiErr.ErrorDescription)
-					assert.True(t, strings.HasSuffix(err.Error(), "): "+tc.want), err.Error())
+					want := "): " + tc.want
+					if i > 0 && status == http.StatusInternalServerError { // a write
+						want += "; the operation may have been done"
+					}
+					assert.True(t, strings.HasSuffix(err.Error(), want), err.Error())
 					assert.NotContains(t, err.Error(), "tail")
 				}
 			}
