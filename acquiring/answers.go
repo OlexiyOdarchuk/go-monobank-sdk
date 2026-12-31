@@ -770,7 +770,9 @@ func lostRows(name, idName string, lost []rowerr.Lost) error {
 
 // readInvoice reads the state of an invoice. An entry of cancelList or a
 // finalAmount that cannot be used gives an error next to the state: without
-// the entry a refund would go unseen, and 0 is not what was captured.
+// the entry a refund would go unseen, and 0 is not what was captured. The error
+// has no [monobank.RowError]: by this list a merchant decides whether to refund
+// again.
 func readInvoice(o object) (*InvoiceStatusResponse, error) {
 	refunds, refundsErr := readRefunds(o, "extRef", readCancelOp)
 	o.drop(fieldCancelList)
@@ -780,7 +782,7 @@ func readInvoice(o object) (*InvoiceStatusResponse, error) {
 		return &out, err
 	}
 
-	return &out, rowerr.End(refundsErr, unreadable(bad, "finalAmount"))
+	return &out, both(unreadable(bad, "finalAmount"), refundsErr)
 }
 
 // both returns one error of a and b, either of which may be nil.
@@ -803,7 +805,9 @@ func readRefunds[T any](o object, idName string, read func(object) (T, error)) (
 		return nil, err
 	}
 
-	return readRows(fieldCancelList, idName, entries, read)
+	refunds, err := readRows(fieldCancelList, idName, entries, read)
+
+	return refunds, rowerr.Nested(err)
 }
 
 // readCancelOp needs the status. The spec does not require the amount and
@@ -882,11 +886,10 @@ type rowsPage[T any] struct {
 
 // lostTexts returns the text of each row that err is about.
 func (p *rowsPage[T]) lostTexts(err error) []string {
-	var out []string
-	for _, row := range rowerr.Of(err) {
-		if row.Index < len(p.raw) {
-			out = append(out, string(p.raw[row.Index]))
-		}
+	rows := rowerr.Of(err)
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		out[i] = string(p.raw[row.Index])
 	}
 
 	return out
@@ -955,8 +958,8 @@ func (o object) pageNumber() pageNumber {
 // more), or, with no currentPage, the same page maxSamePages times in a row
 // while more are promised. So it does after maxEmptyPages in a
 // row, as the number of pages is then hardly right, and after maxStalePages in
-// a row without a new row: such pages yield nothing, so the caller could not
-// stop the walk.
+// a row without a new row, readable or not: the caller could not stop at a page
+// that yields nothing.
 func walkPages[T comparable](
 	ctx context.Context, page int, key func(T) string, yield func(T, error) bool, fetch func(page int) (*rowsPage[T], error),
 ) {
@@ -968,6 +971,7 @@ func walkPages[T comparable](
 		given              = map[string]bool{}
 		before             = &rowsPage[T]{}
 		lostBefore         []string
+		reported           = map[string]bool{} // the texts of the rows that cannot be read
 	)
 	if page == 0 {
 		page = 1
@@ -1027,8 +1031,11 @@ func walkPages[T comparable](
 				given[id] = true
 			}
 		}
-		for _, row := range rowerr.Of(err) {
-			stale = 0
+		for i, row := range rowerr.Of(err) {
+			if !reported[lost[i]] {
+				reported[lost[i]] = true
+				stale = 0
+			}
 			if !yield(none, row) {
 				return
 			}
@@ -1112,13 +1119,12 @@ type pageRepeats[T comparable] struct {
 }
 
 // count takes the next page: its rows and the texts of those that cannot be
-// read. Without a readable row it cannot be told whether two pages are the
-// same.
+// read.
 func (r *pageRepeats[T]) count(rows []T, bad []string) int {
 	if len(rows) == 0 && len(bad) == 0 {
 		return 0
 	}
-	if len(rows) == 0 || !slices.Equal(bad, r.bad) || !slices.Equal(rows, r.rows) {
+	if !slices.Equal(bad, r.bad) || !slices.Equal(rows, r.rows) {
 		r.times = 0
 	}
 	r.rows, r.bad = rows, bad

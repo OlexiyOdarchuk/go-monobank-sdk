@@ -357,6 +357,61 @@ func TestContactsWalk_unreadableProperty(t *testing.T) {
 	}
 }
 
+// Whatever the bank repeats, a walk loses no contact before it ends, gives none
+// twice, and ends: at most ten requests in a row bring nothing new.
+func TestContactsWalk_repeatedPagesProperty(t *testing.T) {
+	stopped := 0
+	for seed := range uint64(300) {
+		rng := rand.New(rand.NewPCG(seed, 0x704))
+		var pages []string
+		var ids [][]string
+		id := 0
+		for range 1 + rng.IntN(8) {
+			var rows, good []string
+			for range 1 + rng.IntN(3) {
+				if id++; rng.IntN(2) == 0 {
+					rows = append(rows, fmt.Sprintf(`[%d]`, id))
+				} else {
+					good = append(good, strconv.Itoa(id))
+					rows = append(rows, fmt.Sprintf(`{"id":"%d"}`, id))
+				}
+			}
+			pages, ids = append(pages, strings.Join(rows, ",")), append(ids, good)
+		}
+		const most = 60
+		at, calls := 0, 0
+		var want []string
+		fresh := 0
+		c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			if calls > 0 && at < len(pages)-1 && rng.IntN(3) == 0 {
+				at++
+			}
+			if at == fresh {
+				want = append(want, ids[at]...)
+				fresh++
+			}
+			calls++
+			_, _ = fmt.Fprintf(w, `{"hasMore":%t,"contacts":[%s]}`, calls < most, pages[at])
+		})
+		var got []string
+		var last error
+		for contact, err := range c.ContactsAll(t.Context(), 3) {
+			if last = err; err == nil {
+				got = append(got, contact.ID)
+			}
+		}
+		require.Equal(t, want, got, "seed %d", seed)
+		require.LessOrEqual(t, calls, fresh*(maxStalePages+1), "seed %d", seed)
+		if calls < most {
+			require.Error(t, last)
+			_, ok := errors.AsType[*monobank.RowError](last)
+			require.False(t, ok, "seed %d", seed)
+			stopped++
+		}
+	}
+	assert.Greater(t, stopped, 200)
+}
+
 // Pages of unreadable contacts, each another one, are no walk in place.
 func TestContactsWalk_manyUnreadablePages(t *testing.T) {
 	const pages = maxStalePages + 5

@@ -24,6 +24,10 @@ import "fmt"
 //		process(tx)
 //	}
 //
+// A RowError stands for a row of the list that the call is about, not for one of
+// a list inside a single object: an invoice of acquiring.Client.InvoiceStatus
+// that lacks a refund comes beside an error in which [errors.As] finds none.
+//
 // [errors.As] finds a RowError only if nothing but such rows is missing. An
 // error for which a call or an iterator ended before the end of the list does
 // not match, also when rows were left out before it; its text then says so. A
@@ -35,7 +39,8 @@ type RowError struct {
 	// answer has more than one list, Err names it.
 	Index int
 	// Err says which row it is, what is wrong with it and, where the field is
-	// known, its name, never what the row holds. It wraps the error of the
+	// known, its name. Of what the row holds it has at most the ID of a payment,
+	// an invoice or a subscription, by which to find it. It wraps the error of the
 	// package for such rows, if the package has one.
 	Err error
 }

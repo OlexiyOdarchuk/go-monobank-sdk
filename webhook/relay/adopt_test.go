@@ -161,7 +161,7 @@ func TestAdoptionThatWasNotSentIsUndone(t *testing.T) {
 }
 
 // Once the transport was called, only a 4xx says that the bank kept its
-// webhook.
+// webhook. For a 429 see TestAdoptionMayHaveBeenDone.
 func TestAdoptionOnceTheTransportWasCalled(t *testing.T) {
 	connectionRefused := errors.New("connection refused")
 	answers := func(status int) func(*testing.T, func()) []monobank.Option {
@@ -202,7 +202,6 @@ func TestAdoptionOnceTheTransportWasCalled(t *testing.T) {
 	}{
 		"400": {opts: answers(http.StatusBadRequest), refused: true},
 		"403": {opts: answers(http.StatusForbidden), want: monobank.ErrForbidden, refused: true},
-		"429": {opts: answers(http.StatusTooManyRequests), want: monobank.ErrTooManyRequests},
 		"500": {opts: answers(http.StatusInternalServerError)},
 		"timeout after the request was written": {opts: func(t *testing.T, _ func()) []monobank.Option {
 			return []monobank.Option{
@@ -486,7 +485,6 @@ func TestAdoptionRefusedAfterAnEarlierAttempt(t *testing.T) {
 		"400":                         {answers: []int{400}, sent: 1, refused: true},
 		"500, 400":                    {answers: []int{500, 400}, sent: 2},
 		"503, 403":                    {answers: []int{503, 403}, sent: 2},
-		"429, 400":                    {answers: []int{429, 400}, sent: 2},
 		"502, 429, 400":               {answers: []int{502, 429, 400}, sent: 3},
 		"429, 502, 400":               {answers: []int{429, 502, 400}, sent: 3},
 		"408 is not retried":          {answers: []int{408, 400}, sent: 1},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -861,8 +862,11 @@ func TestSubscriptionsAll_emptyPagesInARow(t *testing.T) {
 
 // A page of rows that cannot be read is not an empty one.
 func TestSubscriptionsAll_badPagesInARow(t *testing.T) {
-	bad := `{"list":[{}],"pagination":{"totalPages":5}}`
-	cli, asked := countedPages(t, bad, bad, bad, bad, bad)
+	bodies := make([]string, 5)
+	for i := range bodies {
+		bodies[i] = fmt.Sprintf(`{"list":[{"amount":%d}],"pagination":{"totalPages":5}}`, i)
+	}
+	cli, asked := countedPages(t, bodies...)
 	errs := 0
 	for _, err := range cli.SubscriptionListAll(t.Context(), acquiring.SubscriptionListOptions{DateFrom: time.Unix(statementFrom, 0)}) {
 		require.ErrorContains(t, err, "list[0]")

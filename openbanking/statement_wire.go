@@ -38,9 +38,9 @@ func (w *statementWire) model() any { return w.page() }
 
 // lacks reports the entries that are not in the page. Only what is no object is
 // left out: a field of the wrong form leaves the entry, see [Transaction].
-func (w *statementWire) lacks() (string, error) {
+func (w *statementWire) lacks() error {
 	if w.Transactions == nil {
-		return "", nil
+		return nil
 	}
 	var lost unreadable
 	for _, list := range []struct {
@@ -48,11 +48,11 @@ func (w *statementWire) lacks() (string, error) {
 		lost []rowerr.Lost
 	}{{"transactions.booked", w.Transactions.Booked.Lost}, {"transactions.pending", w.Transactions.Pending.Lost}} {
 		for _, l := range list.lost {
-			lost.add(l.Index, fmt.Sprintf("%s[%d]", list.path, l.Index), "", " is not an object")
+			lost.add(l.Index, fmt.Sprintf("%s[%d]", list.path, l.Index), "", false, " is not an object")
 		}
 	}
 
-	return lost.path, lost.err()
+	return lost.err()
 }
 
 // LogValue and Format mask the page as [TransactionsResponse] does.

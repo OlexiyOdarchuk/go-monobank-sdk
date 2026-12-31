@@ -48,14 +48,16 @@ const futureSlack = int64(time.Hour / time.Second)
 // For a row that cannot be read yield gets a [monobank.RowError], in the place
 // that the time of the row gives it, or before the other rows of its page if
 // that time cannot be read or is outside the window; the walk goes on. So a
-// caller who stops at any error has not passed over a row. Such a row without a time can come on two pages, and
-// is then reported twice. A full page without any time ends the walk, as
+// caller who stops at any error has not passed over a row. Such a row without a
+// time can come on two pages, and is then reported twice. When the range takes
+// more than one request, the text names the window of the row's page. A full page without any time ends the walk, as
 // nothing tells what is left of the window.
 func Range(ctx context.Context, from, to, now time.Time, fetch PageFetcher,
 	yield func(bank.Transaction, error) bool) (cont bool, err error) {
 
 	// The errors for the stand-ins of the last page, by their ID.
-	lost := map[string][]*monobank.RowError{}
+	var lost map[string][]*monobank.RowError
+	whole := windowText(from, to)
 
 	return walk(ctx, from, to, now, func(from, to time.Time) (bank.Transactions, error) {
 		page, err := fetch(from, to)
@@ -66,8 +68,14 @@ func Range(ctx context.Context, from, to, now time.Time, fetch PageFetcher,
 		if n := len(standIns); n >= bank.StatementMaxRows && len(page.Rows) == 0 && timed == 0 {
 			return nil, jsonfield.Unusable(fmt.Errorf("bank: a full page of %d rows has no time that can be read, so the rest of the statement cannot be paged", n))
 		}
-		clear(lost)
-		for i, row := range rowerr.Of(page.Lost()) {
+		// The numbers count anew in each page, so with several the text says in
+		// which.
+		in := windowText(from, to)
+		if in == whole {
+			in = ""
+		}
+		lost = make(map[string][]*monobank.RowError, len(standIns))
+		for i, row := range rowerr.Of(page.lostIn(in)) {
 			id := standIns[i].ID
 			lost[id] = append(lost[id], row)
 		}
@@ -82,6 +90,11 @@ func Range(ctx context.Context, from, to, now time.Time, fetch PageFetcher,
 
 		return yield(tx, nil)
 	})
+}
+
+// windowText is the text of a window for an error.
+func windowText(from, to time.Time) string {
+	return time.Unix(from.Unix(), 0).Format(time.RFC3339) + ".." + time.Unix(to.Unix(), 0).Format(time.RFC3339)
 }
 
 // PageFetcher fetches a single window [from, to], as a [bank.StatementFetcher].
@@ -149,8 +162,7 @@ func walk(ctx context.Context, from, to, now time.Time, fetch bank.StatementFetc
 		wFrom, wTo := time.Unix(start, 0), time.Unix(end, 0)
 		cont, err := bank.DrainWindow(wFrom, wTo, fetch, yield)
 		if err != nil {
-			return true, fmt.Errorf("range %s..%s: %w",
-				wFrom.Format(time.RFC3339), wTo.Format(time.RFC3339), err)
+			return true, fmt.Errorf("range %s: %w", windowText(wFrom, wTo), err)
 		}
 		if !cont {
 			return false, nil

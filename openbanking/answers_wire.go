@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
@@ -117,13 +118,13 @@ func (w *startAuthorisationWire) model() any { return w.response() }
 
 // lacks reports a scaRedirect without an address: the customer is to be sent
 // there. The spec allows an answer without the link.
-func (w *startAuthorisationWire) lacks() (string, error) {
+func (w *startAuthorisationWire) lacks() error {
 	const field = "_links.scaRedirect.href"
 	if links := w.Links.value; links != nil && links.SCARedirect.came && links.SCARedirect.href() == nil {
-		return field, noField(field)
+		return rowerr.At(noField(field), field, true)
 	}
 
-	return "", nil
+	return nil
 }
 
 // LogValue and Format mask the answer as [StartAuthorisationResponse] does.
@@ -133,21 +134,36 @@ func (w startAuthorisationWire) Format(f fmt.State, verb rune) { redact.Format(f
 
 // unreadable collects the rows, and the fields of rows, that were left out.
 type unreadable struct {
-	path string // of the first one
-	rows []*monobank.RowError
+	path    string // of the first one
+	missing bool   // what is at path did not come
+	rows    []*monobank.RowError
+	// nested are the balances left out of the accounts of a list: an account
+	// that lacks one is not whole, so the error is no RowError.
+	nested []*monobank.RowError
 	// more is for the first list that is lost as a whole, so that nothing tells
 	// how many rows are missing.
 	more error
 }
 
 // add takes the row at index i of its list, whose path is row.
-func (u *unreadable) add(i int, row, field, text string) {
-	u.path = cmp.Or(u.path, row+field)
-	u.rows = append(u.rows, &monobank.RowError{Index: i, Err: fmt.Errorf("%w: %s%s", ErrUnreadableRow, row, text)})
+// missing says that its field did not come.
+func (u *unreadable) add(i int, row, field string, missing bool, text string) {
+	if u.path == "" {
+		u.path, u.missing = row+field, missing
+	}
+	u.rows = append(u.rows, &monobank.RowError{Index: i, Err: jsonfield.Unusable(fmt.Errorf("%w: %s%s", ErrUnreadableRow, row, text))})
 }
 
 func (u *unreadable) err() error {
-	return rowerr.End(rowerr.Join(u.rows, ErrUnreadableRow.Error()+": "), u.more)
+	join := func(rows []*monobank.RowError) error {
+		return rowerr.JoinAt(rows, ErrUnreadableRow.Error()+": ", u.path, u.missing)
+	}
+	more := u.more
+	if more != nil {
+		more = rowerr.At(jsonfield.Unusable(more), u.path, u.missing)
+	}
+
+	return rowerr.End(join(u.rows), rowerr.End(rowerr.Nested(join(u.nested)), more))
 }
 
 type accountsWire struct {
@@ -165,15 +181,17 @@ func (w *accountsWire) read() (*AccountsResponse, unreadable) {
 		row := fmt.Sprintf("accounts[%d]", i)
 		switch {
 		case r.value == nil:
-			lost.add(i, row, "", " is not an object")
+			lost.add(i, row, "", false, " is not an object")
 
 			continue
 		case isBlank(string(r.value.ResourceID)):
-			lost.add(i, row, ".resourceId", " has no resourceId")
+			lost.add(i, row, ".resourceId", true, " has no resourceId")
 
 			continue
 		case r.value.Balances.odd:
-			lost.path = cmp.Or(lost.path, row+".balances")
+			if lost.path == "" {
+				lost.path = row + ".balances"
+			}
 			lost.more = cmp.Or(lost.more, fmt.Errorf("%w: %s.balances is not a list", ErrUnreadableRow, row))
 		}
 		account := AccountDetails{
@@ -181,7 +199,10 @@ func (w *accountsWire) read() (*AccountsResponse, unreadable) {
 			Currency: string(r.value.Currency), Product: string(r.value.Product),
 		}
 		if rows := r.value.Balances.value; rows != nil {
-			account.Balances = readBalances(row+".", *rows, &lost)
+			inner := unreadable{path: lost.path, missing: lost.missing}
+			account.Balances = readBalances(row+".", *rows, &inner)
+			lost.path, lost.missing = inner.path, inner.missing
+			lost.nested = append(lost.nested, inner.rows...)
 		}
 		out.Accounts = append(out.Accounts, account)
 	}
@@ -195,10 +216,10 @@ func (w *accountsWire) model() any {
 	return out
 }
 
-func (w *accountsWire) lacks() (string, error) {
+func (w *accountsWire) lacks() error {
 	_, lost := w.read()
 
-	return lost.path, lost.err()
+	return lost.err()
 }
 
 type balancesWire struct {
@@ -224,10 +245,10 @@ func (w *balancesWire) model() any {
 	return out
 }
 
-func (w *balancesWire) lacks() (string, error) {
+func (w *balancesWire) lacks() error {
 	_, lost := w.read()
 
-	return lost.path, lost.err()
+	return lost.err()
 }
 
 type balanceRowWire = lenientObject[balanceWire]
@@ -245,20 +266,20 @@ func readBalances(of string, rows []balanceRowWire, lost *unreadable) []Balance 
 	for i, r := range rows {
 		row := fmt.Sprintf("%sbalances[%d]", of, i)
 		if r.value == nil {
-			lost.add(i, row, "", " is not an object")
+			lost.add(i, row, "", false, " is not an object")
 
 			continue
 		}
 		amount, credit := r.value.BalanceAmount.value, r.value.CreditLimitIncluded
 		switch {
 		case amount == nil:
-			lost.add(i, row, ".balanceAmount", noAmount)
+			lost.add(i, row, ".balanceAmount", !r.value.BalanceAmount.odd, noAmount)
 		case !currencyPattern.MatchString(string(amount.Currency)):
-			lost.add(i, row, ".balanceAmount.currency", noAmount)
+			lost.add(i, row, ".balanceAmount.currency", isBlank(string(amount.Currency)), noAmount)
 		case !amountPattern.MatchString(string(amount.Value)):
-			lost.add(i, row, ".balanceAmount.amount", noAmount)
+			lost.add(i, row, ".balanceAmount.amount", isBlank(string(amount.Value)), noAmount)
 		case credit.odd: // without it the credit limit may pass for the customer's own money
-			lost.add(i, row, ".creditLimitIncluded", " has no readable creditLimitIncluded")
+			lost.add(i, row, ".creditLimitIncluded", false, " has no readable creditLimitIncluded")
 		default:
 			out = append(out, Balance{
 				BalanceAmount:       Amount{Currency: string(amount.Currency), Value: string(amount.Value)},

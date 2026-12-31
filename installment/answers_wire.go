@@ -1,7 +1,6 @@
 package installment
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,19 +127,27 @@ func (s *sum) lost(name string) error {
 
 // lostRows collects the errors of the rows that were left out of a result.
 type lostRows struct {
-	path string // of the first one
-	rows []*monobank.RowError
+	path    string // of the first one
+	missing bool   // what is at path did not come
+	rows    []*monobank.RowError
 	// more is for a list that is lost as a whole.
 	more error
 }
 
-func (l *lostRows) add(i int, path string, err error) {
-	l.path = cmp.Or(l.path, path)
-	l.rows = append(l.rows, &monobank.RowError{Index: i, Err: fmt.Errorf("%w: %w", ErrIncompleteResponse, err)})
+func (l *lostRows) add(i int, path string, missing bool, err error) {
+	if l.path == "" {
+		l.path, l.missing = path, missing
+	}
+	l.rows = append(l.rows, &monobank.RowError{Index: i, Err: jsonfield.Unusable(fmt.Errorf("%w: %w", ErrIncompleteResponse, err))})
 }
 
 func (l *lostRows) err() error {
-	return rowerr.End(rowerr.Join(l.rows, ErrIncompleteResponse.Error()+": "), l.more)
+	more := l.more
+	if more != nil {
+		more = rowerr.At(jsonfield.Unusable(more), l.path, l.missing)
+	}
+
+	return rowerr.End(rowerr.JoinAt(l.rows, ErrIncompleteResponse.Error()+": ", l.path, l.missing), more)
 }
 
 // reportWire reads a [DailyReportResponse].
@@ -172,23 +179,23 @@ func (w *reportOrderWire) order() ReportOrder {
 
 // lacks says what the operation cannot do without and does not have, nil if it
 // has all: its id and its three amounts. field is where.
-func (w *reportOrderWire) lacks() (field string, err error) {
+func (w *reportOrderWire) lacks() (field string, missing bool, err error) {
 	if w == nil {
-		return "", errors.New("not an object")
+		return "", false, errors.New("not an object")
 	}
 	if isBlank(string(w.OrderID)) {
-		return ".order_id", errors.New("no order_id")
+		return ".order_id", true, errors.New("no order_id")
 	}
 	for _, amount := range []struct {
 		name string
 		sum  *sum
 	}{{"total_sum", &w.TotalSum}, {"transferred_sum", &w.TransferredSum}, {"commission", &w.Commission}} {
 		if err := amount.sum.lost(amount.name); err != nil {
-			return "." + amount.name, err
+			return "." + amount.name, !amount.sum.came, err
 		}
 	}
 
-	return "", nil
+	return "", false, nil
 }
 
 // read returns the operations that lack nothing.
@@ -196,8 +203,8 @@ func (w *reportWire) read() ([]ReportOrder, lostRows) {
 	var lost lostRows
 	orders := make([]ReportOrder, 0, len(w.Orders))
 	for i, row := range w.Orders {
-		if field, err := row.v.lacks(); err != nil {
-			lost.add(i, "orders[]"+field, fmt.Errorf("operation %d: %w", i+1, err))
+		if field, missing, err := row.v.lacks(); err != nil {
+			lost.add(i, "orders[]"+field, missing, fmt.Errorf("operation %d: %w", i+1, err))
 
 			continue
 		}
@@ -242,12 +249,12 @@ func (w *orderWire) read() (*OrderShortInfo, lostRows) {
 	}
 	for i, r := range w.ReverseList.v {
 		if r.v == nil {
-			lost.add(i, "reverse_list[]", fmt.Errorf("return %d: not an object", i+1))
+			lost.add(i, "reverse_list[]", false, fmt.Errorf("return %d: not an object", i+1))
 
 			continue
 		}
 		if err := r.v.Sum.lost("sum"); err != nil {
-			lost.add(i, "reverse_list[].sum", fmt.Errorf("return %d: %w", i+1, err))
+			lost.add(i, "reverse_list[].sum", !r.v.Sum.came, fmt.Errorf("return %d: %w", i+1, err))
 
 			continue
 		}

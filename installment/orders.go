@@ -11,6 +11,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/rowerr"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
@@ -355,7 +356,7 @@ func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderSh
 		return nil, incomplete(seen, "total_sum", "no order fields")
 	}
 	if err := lost.err(); err != nil {
-		return info, seen.Missing(lost.path, err)
+		return info, seen.Rows(rowerr.Nested(err))
 	}
 
 	return info, nil
@@ -392,10 +393,10 @@ func hasField(v reflect.Value) bool {
 // one that cannot be read is an error without a result.
 //
 // A return in ReverseList whose sum is missing or cannot be read is left out.
-// The error has a [monobank.RowError] for it, which is an ErrIncompleteResponse
-// too and names it by its position, counting from 1, and comes beside the order
-// with the other returns. A reverse_list that is not a list is such an error
-// without a RowError. Do not count or add up the returns then.
+// The error, an ErrIncompleteResponse too, names it by its position, counting
+// from 1, and comes beside the order with the other returns. So does the error of
+// a reverse_list that is not a list. The order is not whole then, so neither has
+// a [monobank.RowError]: do not count or add up the returns.
 //
 // An [*APIError] may have an empty Message, here and in
 // [Client.CheckPaid]: decide by its StatusCode.
