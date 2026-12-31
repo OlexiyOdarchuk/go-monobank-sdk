@@ -210,6 +210,65 @@ func mismatch(raw []byte, n *node, path Path) (Mismatch, bool) {
 	}
 }
 
+// mismatchAt is the mismatch at or inside the value at path, in which a
+// position may stand in the brackets of a list. When all of the value
+// decodes, it is the value itself that the SDK could not use. ok is false when
+// there is no value at path.
+func mismatchAt(raw []byte, n *node, path string) (m Mismatch, ok bool) {
+	var p Path
+	for seg := range strings.SplitSeq(path, ".") {
+		name, rows, _ := strings.Cut(seg, "[")
+		if name != "" {
+			i, known := n.lookup(name)
+			if !known {
+				return Mismatch{}, false
+			}
+			raw, p, n = member(raw, n.fields[i].name), p.with(n.fields[i].name), n.fields[i].node
+		}
+		for rows != "" {
+			at, rest, _ := strings.Cut(rows, "]")
+			row, err := strconv.Atoi(at)
+			if err != nil || n.kind != listNode || firstByte(raw) != '[' {
+				return Mismatch{}, false
+			}
+			var elem json.RawMessage
+			each(raw, func(_ string, v json.RawMessage) bool {
+				if row == 0 {
+					elem = v
+				}
+				row--
+
+				return row >= 0
+			})
+			raw, p, n, rows = elem, p.with(elemSeg), n.elem, strings.TrimPrefix(rest, "[")
+		}
+		if raw == nil {
+			return Mismatch{}, false
+		}
+	}
+	if m, ok = mismatch(raw, n, p); !ok {
+		m = at(p, n, raw)
+	}
+	if sensitivePath(m.path.String()) {
+		m.got, m.hidden = String, true
+	}
+
+	return m, true
+}
+
+// withoutPositions is path with "[]" for each element of a list.
+func withoutPositions(path string) string {
+	var b strings.Builder
+	in := false
+	for _, c := range path {
+		if in = c == '[' || in && c != ']'; !in || c == '[' {
+			b.WriteRune(c)
+		}
+	}
+
+	return b.String()
+}
+
 // decodesQuoted reports whether raw decodes into a field of type t with
 // the ",string" option.
 func decodesQuoted(raw []byte, t reflect.Type) bool {

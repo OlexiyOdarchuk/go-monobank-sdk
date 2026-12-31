@@ -24,6 +24,7 @@ type Registry struct {
 	sensitive map[reflect.Type]struct{}
 	wire      map[reflect.Type]reflect.Type
 	leaves    map[reflect.Type]JSONType
+	like      map[reflect.Type]reflect.Type
 
 	// schemas caches each type's schema; a schema is never changed once
 	// built. Registering clears it.
@@ -40,6 +41,7 @@ func NewRegistry() *Registry {
 		sensitive: map[reflect.Type]struct{}{},
 		wire:      map[reflect.Type]reflect.Type{},
 		leaves:    map[reflect.Type]JSONType{},
+		like:      map[reflect.Type]reflect.Type{},
 	}
 }
 
@@ -132,6 +134,14 @@ func (r *Registry) EnumKnown(t reflect.Type, v string) (registered, known bool) 
 // a method ReadsAs, see [readsAs].
 func (r *Registry) Keys(t, wire reflect.Type) {
 	r.wire[t] = wire
+	r.changed()
+}
+
+// ReadsLike registers that a value of type t is read by the decoder of the type
+// as, wherever it is: a currency code that may also come as text. A report
+// gives the type that as [readsAs].
+func (r *Registry) ReadsLike(t, as reflect.Type) {
+	r.like[t] = as
 	r.changed()
 }
 
@@ -265,6 +275,11 @@ func (r *Registry) build(t reflect.Type, memo map[reflect.Type]*node) *node {
 	}
 	n := &node{kind: leafNode, typ: t}
 	memo[t] = n
+	if as, ok := r.like[t]; ok {
+		*n = *r.build(as, memo)
+
+		return n
+	}
 	if jt, ok := r.leaves[t]; ok {
 		n.jt = jt
 

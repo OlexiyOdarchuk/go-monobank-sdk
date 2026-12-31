@@ -86,6 +86,34 @@ type eventData struct {
 	Item    statementItem `json:"statementItem"`
 }
 
+// currencyCode is a number that may come as text.
+type currencyCode int
+
+type wireCurrency int
+
+func (*wireCurrency) ReadsAs() reflect.Type { return reflect.TypeFor[int]() }
+
+func (c *wireCurrency) UnmarshalJSON(b []byte) error {
+	if string(b) == `"UAH"` {
+		*c = 980
+
+		return nil
+	}
+
+	return json.Unmarshal(b, (*int)(c))
+}
+
+type invoiceRow struct {
+	InvoiceID string       `json:"invoiceId"`
+	Status    string       `json:"status"`
+	Amount    int64        `json:"amount"`
+	Ccy       currencyCode `json:"ccy"`
+}
+
+type invoiceList struct {
+	List []invoiceRow `json:"list"`
+}
+
 type grants struct {
 	Grants []struct {
 		RequestIDMask string `json:"requestIdMask"`
@@ -100,19 +128,21 @@ var (
 	whereClientInfo = undoc.WhereOf("GET", "/personal/client-info")
 	whereStatement  = undoc.WhereOf("GET", "/personal/statement/{account}/{from}/{to}")
 	whereGrants     = undoc.WhereOf("GET", "/personal/corp/grants")
+	whereInvoices   = undoc.WhereOf("GET", "/api/merchant/statement")
 	whereInvoice    = undoc.WhereOf("POST", "/api/merchant/invoice/create")
-	allowed         = undoc.NewWhereSet(whereClientInfo.String(), whereStatement.String(), whereInvoice.String(), whereGrants.String(),
+	allowed         = undoc.NewWhereSet(whereClientInfo.String(), whereStatement.String(), whereInvoice.String(), whereInvoices.String(), whereGrants.String(),
 		"webhook:statement", "webhook:acquiring", "webhook:installment", "webhook:business")
 )
 
 // vocab is the test models' names and where values, as the SDK's own
 // list would be.
 var vocab = undoc.NewVocab(allowed, registry(), reflect.TypeFor[clientInfo](),
-	reflect.TypeFor[[]statementItem](), reflect.TypeFor[invoiceRequest](), reflect.TypeFor[event](), reflect.TypeFor[tree](), reflect.TypeFor[person](), reflect.TypeFor[grants]())
+	reflect.TypeFor[[]statementItem](), reflect.TypeFor[invoiceRequest](), reflect.TypeFor[event](), reflect.TypeFor[tree](), reflect.TypeFor[person](), reflect.TypeFor[grants](), reflect.TypeFor[invoiceList]())
 
 func registry() *undoc.Registry {
 	r := undoc.NewRegistry()
 	undoc.Enum(r, accountBlack, accountWhite)
+	r.ReadsLike(reflect.TypeFor[currencyCode](), reflect.TypeFor[wireCurrency]())
 
 	return r
 }
@@ -178,7 +208,17 @@ func snapshotReports() map[string]*undoc.Report {
 	}
 	number := r.EnumHit(nil, undoc.PathOf("grants", "[]", "grantedAt"), "1700000123", undoc.Integer)
 
+	invoices := personal
+	invoices.Client = undoc.ClientAcquiring
+	invoices.Query = url.Values{"from": {"1554466347"}, "to": {"1554466348"}}
+	invoices.BodyType = reflect.TypeFor[invoiceList]()
+	invoices.Body = []byte(`{"list":[{"invoiceId":"p2_9ZgpZVsl3","status":"success","amount":4200,"ccy":"UAH"},` +
+		`{"invoiceId":"p2_9ZgpZVsl4","status":"success","amount":4200,"ccy":980},` +
+		`{"invoiceId":"p2_9ZgpZVsl5","status":"success","amount":4200,"ccy":"IvanPetrenko"}]}`)
+
 	return map[string]*undoc.Report{
+		// A currency is a number that may come as text, but not as any text.
+		"unparsed-ccy": r.Build(testEnv, undoc.Unparsed, whereInvoices, undoc.ReturnedDecodeError, invoices, nil, nil),
 		// A value that came as a number.
 		"unknown-value-integer": r.Build(testEnv, undoc.UnknownValue, whereGrants, undoc.DecodedAsUnknown,
 			corporate, &number, nil),
@@ -199,14 +239,14 @@ type snapshot struct {
 	Warn      string            `json:"warn"`
 }
 
-// A snapshot for each kind, and for two more unknown values, shared with monobank-rs: the payload, the link's fields and the warn,
-// exactly what the SDK would show or send. Run with -update to rewrite
+// A snapshot for each kind, for two more unknown values and for a
+// currency, shared with monobank-rs: the payload, the link's fields and the warn, exactly what the SDK would show or send. Run with -update to rewrite
 // them, and read the diff.
 func TestSnapshots(t *testing.T) {
 	for kind, rep := range snapshotReports() {
 		t.Run(kind, func(t *testing.T) {
 			require.NoError(t, rep.Validate(vocab))
-			assert.Equal(t, strings.TrimSuffix(strings.TrimSuffix(kind, "-hidden"), "-integer"), rep.Kind().String())
+			assert.Equal(t, strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(kind, "-hidden"), "-integer"), "-ccy"), rep.Kind().String())
 			link, err := url.Parse(rep.IssueURL())
 			require.NoError(t, err)
 			issue := map[string]string{}
