@@ -2,6 +2,7 @@ package installment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
 
 // maxPhoneDigits is the most digits an international number has after the
@@ -116,6 +118,17 @@ func isUUID(s string) bool {
 	return true
 }
 
+// checkResultCallback refuses an address that cannot get a callback. One with
+// http on any host is sent.
+func checkResultCallback(address string) error {
+	insecure := errors.New("http")
+	if err := webhookurl.Check(address, ErrInvalidResultCallback, insecure); err != nil && !errors.Is(err, insecure) {
+		return err
+	}
+
+	return nil
+}
+
 func checkQRCart(in *CreateQRCartRequest) error {
 	switch {
 	case in == nil:
@@ -127,6 +140,9 @@ func checkQRCart(in *CreateQRCartRequest) error {
 			ErrInvalidStoreOrderID)
 	case isBlank(in.ResultCallback):
 		return ErrEmptyResultCallback
+	}
+	if err := checkResultCallback(in.ResultCallback); err != nil {
+		return err
 	}
 
 	return checkProducts(in.Products)
@@ -157,6 +173,9 @@ func checkOrder(in *CreateOrderRequest) error {
 		return err
 	}
 	if err := checkProducts(in.Products); err != nil {
+		return err
+	}
+	if err := checkResultCallback(in.ResultCallback); err != nil { // an empty one is not sent
 		return err
 	}
 	if err := checkAdditionalParams(in.AdditionalParams); err != nil {
@@ -306,7 +325,8 @@ func onlyDigits(s string) bool {
 // ValidateClientLegacy is the deprecated client validation. It
 // returns the full information (full name, INN) when the client is
 // found. A response without found is [ErrIncompleteResponse], not a
-// client who was not found.
+// client who was not found. A Client that is not an object is nil, and a field
+// of it that is not text is empty.
 //
 // POST /api/client/validate  (200 → ValidateClientResponse)
 //
@@ -318,8 +338,8 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 	}
 	// A pointer tells a found that was not sent from false.
 	var out struct {
-		Found  *bool       `json:"found"`
-		Client *ClientInfo `json:"client"`
+		Found  *bool             `json:"found"`
+		Client soft[*clientWire] `json:"client"`
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
@@ -331,7 +351,7 @@ func (c *Client) ValidateClientLegacy(ctx context.Context, phone string) (*Valid
 		return nil, incomplete(seen, "found", "no found")
 	}
 
-	return &ValidateClientResponse{Found: *out.Found, Client: out.Client}, nil
+	return &ValidateClientResponse{Found: *out.Found, Client: out.Client.v.info()}, nil
 }
 
 // ValidateClient checks whether the phone belongs to a monobank

@@ -52,9 +52,11 @@ const (
 	invoiceJSON     = `{"invoiceId":"SECRET","status":"ENUM(success)","amount":4200,"ccy":980,"cancelList":[{"status":"success","amount":1,"ccy":980,"extRef":"SECRET"}]}`
 	directJSON      = `{"invoiceId":"SECRET","status":"ENUM(success)","amount":4200,"ccy":980}`
 	orderJSON       = `{"order_id":"SECRET","state":"ENUM(SUCCESS)","order_sub_state":"ACTIVE","message":"SECRET"}`
-	orderInfoJSON   = `{"total_sum":10.5,"source":"ENUM(INTERNET)","store_order_id":"SECRET","maskedCard":"SECRET","iban":"SECRET"}`
-	letterJSON      = `{"header":{"request_id":"SECRET"},"expansion":{"customer":{"inn":123},"invoice":{"invoice_number":5,"invoice_amount":"10.5"},"bank":{"available_parts_count":"3"}}}`
-	obPaymentJSON   = `{"paymentId":"SECRET","transactionStatus":"ENUM(RCVD)"}`
+	// The answer to a change is about the order of the call.
+	changedOrderJSON = `{"order_id":"` + callID + `","state":"ENUM(SUCCESS)","order_sub_state":"ACTIVE","message":"SECRET"}`
+	orderInfoJSON    = `{"total_sum":10.5,"source":"ENUM(INTERNET)","store_order_id":"SECRET","maskedCard":"SECRET","iban":"SECRET"}`
+	letterJSON       = `{"header":{"request_id":"SECRET"},"expansion":{"customer":{"inn":123},"invoice":{"invoice_number":5,"invoice_amount":"10.5"},"bank":{"available_parts_count":"3"}}}`
+	obPaymentJSON    = `{"paymentId":"SECRET","transactionStatus":"ENUM(RCVD)"}`
 )
 
 // bankKey is a public key of the form that monobank publishes, as in the tests
@@ -165,13 +167,13 @@ var answers = map[string]string{
 
 	"POST /api/order/create":                       `{"order_id":"SECRET"}`,
 	"POST /api/order/state":                        orderJSON,
-	"POST /api/order/confirm":                      orderJSON,
-	"POST /api/order/reject":                       orderJSON,
-	"POST /api/order/return":                       `{"status":"SECRET"}`,
+	"POST /api/order/confirm":                      changedOrderJSON,
+	"POST /api/order/reject":                       changedOrderJSON,
+	"POST /api/order/return":                       `{"status":"OK"}`,
 	"POST /api/order/info":                         orderInfoJSON,
 	"POST /api/order/data":                         orderInfoJSON,
 	"POST /api/order/check/paid":                   `{"fully_paid":true,"bank_can_return_money_to_card":true}`,
-	"POST /api/store/report":                       `{"orders":[{"order_id":"SECRET","total_sum":10.5,"commission_percent":"1.5","pay_parts":3}]}`,
+	"POST /api/store/report":                       `{"orders":[{"order_id":"SECRET","total_sum":10.5,"transferred_sum":10,"commission":"0.5","commission_percent":"1.5","pay_parts":3}]}`,
 	"POST /api/client/validate":                    `{"found":true,"client":{"first_name":"SECRET","inn":"SECRET"}}`,
 	"POST /api/v2/client/validate":                 `{"found":true}`,
 	"POST /api/order/data/for/guarantee/letter":    letterJSON,

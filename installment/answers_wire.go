@@ -1,0 +1,261 @@
+package installment
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+)
+
+// The types of this file read the answers in which an odd field that the call
+// is not made for must not cost the caller the rest. They are private because
+// an UnmarshalJSON of an exported type would be promoted into every struct
+// that embeds it.
+
+// answerWire is a type that reads the answer of an exported one, which model
+// gives: the reports of undocumented behaviour are about that one, because it
+// has the enums.
+type answerWire interface{ model() any }
+
+// soft is a field read as a T, zero when it is something else.
+type soft[T any] struct {
+	v   T
+	odd bool // it is neither null nor a T
+}
+
+// UnmarshalJSON never fails.
+func (s *soft[T]) UnmarshalJSON(data []byte) error {
+	*s = soft[T]{}
+	var v T
+	if json.Unmarshal(data, &v) != nil {
+		s.odd = true
+	} else {
+		s.v = v
+	}
+
+	return nil
+}
+
+// stateWire reads an [OrderStateInfo].
+type stateWire struct {
+	OrderStateInfo
+	SubState soft[string] `json:"order_sub_state"`
+	Text     soft[string] `json:"message"`
+}
+
+func (w *stateWire) info() *OrderStateInfo {
+	info := w.OrderStateInfo
+	info.OrderSubState, info.Message = OrderSubState(w.SubState.v), w.Text.v
+
+	return &info
+}
+
+func (w *stateWire) model() any { return w.info() }
+
+// createdOrder reads a [CreateOrderResponse].
+type createdOrder struct {
+	OrderID string       `json:"order_id"`
+	Message lenient.Text `json:"message"` // says why there is no order_id
+}
+
+func (a *createdOrder) readPart(body []byte) { a.OrderID = jsonfield.TextBefore(body, "order_id") }
+
+// createdCart reads a [QRCartIdentifierResponse].
+type createdCart struct {
+	ID string `json:"id"`
+}
+
+func (a *createdCart) readPart(body []byte) { a.ID = jsonfield.TextBefore(body, "id") }
+
+// returnWire reads a [ReturnResponse].
+type returnWire struct {
+	Status  lenient.Text `json:"status"`
+	Message lenient.Text `json:"message"` // says why the status is not OK
+}
+
+// clientWire reads a [ClientInfo].
+type clientWire struct {
+	FirstName  lenient.Text `json:"first_name"`
+	LastName   lenient.Text `json:"last_name"`
+	MiddleName lenient.Text `json:"middle_name"`
+	INN        lenient.Text `json:"inn"`
+}
+
+func (w *clientWire) info() *ClientInfo {
+	if w == nil {
+		return nil
+	}
+
+	return &ClientInfo{
+		FirstName: string(w.FirstName), LastName: string(w.LastName), MiddleName: string(w.MiddleName), INN: string(w.INN),
+	}
+}
+
+// sum is an amount of a row, which is left out when it has none.
+type sum struct {
+	money Money
+	came  bool
+	err   error
+}
+
+// UnmarshalJSON never fails.
+func (s *sum) UnmarshalJSON(data []byte) error {
+	*s = sum{}
+	if string(data) != "null" {
+		s.came = true
+		s.err = s.money.UnmarshalJSON(data)
+	}
+
+	return nil
+}
+
+// lost is the error of the amount called name, nil if it could be read.
+func (s *sum) lost(name string) error {
+	switch {
+	case !s.came:
+		return errors.New("no " + name)
+	case s.err != nil:
+		return fmt.Errorf("%s: %w", name, s.err)
+	default:
+		return nil
+	}
+}
+
+// lostRows collects the errors of the rows that were left out of a result.
+type lostRows struct {
+	path string // of the first one
+	errs []error
+}
+
+func (l *lostRows) add(path string, err error) {
+	if l.path == "" {
+		l.path = path
+	}
+	l.errs = append(l.errs, err)
+}
+
+// maxNamedRows limits the text of the error.
+const maxNamedRows = 3
+
+func (l *lostRows) err() error {
+	if len(l.errs) == 0 {
+		return nil
+	}
+	err := fmt.Errorf("%w: %w", ErrIncompleteResponse, l.errs[0])
+	for _, next := range l.errs[1:min(len(l.errs), maxNamedRows)] {
+		err = fmt.Errorf("%w; %w", err, next)
+	}
+	if more := len(l.errs) - maxNamedRows; more > 0 {
+		err = fmt.Errorf("%w; and %d more", err, more)
+	}
+
+	return err
+}
+
+// reportWire reads a [DailyReportResponse].
+type reportWire struct {
+	Orders []reportOrderWire `json:"orders"`
+}
+
+type reportOrderWire struct {
+	OrderID            lenient.Text      `json:"order_id"`
+	InvoiceNumber      lenient.Text      `json:"invoice_number"`
+	OrderDate          lenient.Text      `json:"order_date"`
+	PayParts           soft[letterCount] `json:"pay_parts"`
+	CommissionPercent  soft[percent]     `json:"commission_percent"`
+	TotalSum           sum               `json:"total_sum"`
+	TransferredSum     sum               `json:"transferred_sum"`
+	Commission         sum               `json:"commission"`
+	OperationTimestamp lenient.Text      `json:"operation_timestamp"`
+	ODBContractNumber  lenient.Text      `json:"odb_contract_number"`
+}
+
+func (w *reportOrderWire) order() ReportOrder {
+	return ReportOrder{
+		OrderID: string(w.OrderID), InvoiceNumber: string(w.InvoiceNumber), OrderDate: string(w.OrderDate),
+		PayParts: int(w.PayParts.v), CommissionPercent: float64(w.CommissionPercent.v),
+		TotalSum: w.TotalSum.money, TransferredSum: w.TransferredSum.money, Commission: w.Commission.money,
+		OperationTimestamp: string(w.OperationTimestamp), ODBContractNumber: string(w.ODBContractNumber),
+	}
+}
+
+// read returns the operations whose three amounts could be read.
+func (w *reportWire) read() ([]ReportOrder, lostRows) {
+	var lost lostRows
+	orders := make([]ReportOrder, 0, len(w.Orders))
+rows:
+	for i := range w.Orders {
+		row := &w.Orders[i]
+		for _, amount := range []struct {
+			name string
+			sum  *sum
+		}{{"total_sum", &row.TotalSum}, {"transferred_sum", &row.TransferredSum}, {"commission", &row.Commission}} {
+			if err := amount.sum.lost(amount.name); err != nil {
+				lost.add("orders[]."+amount.name, fmt.Errorf("operation %d: %w", i+1, err))
+
+				continue rows
+			}
+		}
+		orders = append(orders, row.order())
+	}
+
+	return orders, lost
+}
+
+// orderWire reads an [OrderShortInfo].
+type orderWire struct {
+	TotalSum        Money                      `json:"total_sum"`
+	Source          lenient.Text               `json:"source"`
+	InvoiceNumber   lenient.Text               `json:"invoice_number"`
+	InvoiceDate     lenient.Text               `json:"invoice_date"`
+	PointID         lenient.Text               `json:"point_id"`
+	StoreOrderID    lenient.Text               `json:"store_order_id"`
+	CreateTimestamp lenient.Text               `json:"create_timestamp"`
+	ReverseList     soft[[]soft[*reverseWire]] `json:"reverse_list"`
+	MaskedCard      lenient.Text               `json:"maskedCard"`
+	IBAN            lenient.Text               `json:"iban"`
+}
+
+type reverseWire struct {
+	Sum       sum          `json:"sum"`
+	Timestamp lenient.Text `json:"timestamp"`
+}
+
+// read returns the order with the returns whose amount could be read.
+func (w *orderWire) read() (*OrderShortInfo, lostRows) {
+	info := &OrderShortInfo{
+		TotalSum: w.TotalSum, Source: InvoiceSource(w.Source), InvoiceNumber: string(w.InvoiceNumber),
+		InvoiceDate: string(w.InvoiceDate), PointID: string(w.PointID), StoreOrderID: string(w.StoreOrderID),
+		CreateTimestamp: string(w.CreateTimestamp), MaskedCard: string(w.MaskedCard), IBAN: string(w.IBAN),
+	}
+	var lost lostRows
+	if w.ReverseList.odd {
+		lost.add("reverse_list", errors.New("reverse_list is not a list"))
+	}
+	if w.ReverseList.v != nil {
+		info.ReverseList = make([]Reverse, 0, len(w.ReverseList.v))
+	}
+	for i, r := range w.ReverseList.v {
+		if r.v == nil {
+			lost.add("reverse_list[]", fmt.Errorf("return %d: not an object", i+1))
+
+			continue
+		}
+		if err := r.v.Sum.lost("sum"); err != nil {
+			lost.add("reverse_list[].sum", fmt.Errorf("return %d: %w", i+1, err))
+
+			continue
+		}
+		info.ReverseList = append(info.ReverseList, Reverse{Sum: r.v.Sum.money, Timestamp: string(r.v.Timestamp)})
+	}
+
+	return info, lost
+}
+
+func (w *orderWire) model() any {
+	info, _ := w.read()
+
+	return info
+}

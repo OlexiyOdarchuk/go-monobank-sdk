@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
@@ -163,6 +164,15 @@ var ErrInvalidEDRPOUCode = errors.New("installment: invalid EDRPOU code")
 // requires, is empty or only whitespace. Nothing is sent.
 var ErrEmptyResultCallback = errors.New("installment: result_callback of a QR cart is empty")
 
+// ErrInvalidResultCallback is returned by [Client.CreateOrder] and
+// [Client.CreateQRCartWithResponse] when ResultCallback is not an absolute URL
+// with a host, or could be read as another address: it has whitespace, a
+// backslash, userinfo, a fragment, a "." or ".." segment, or a host or a port
+// that cannot exist. Nothing is sent, and the error does not repeat the
+// address. That it has to be such a URL is the SDK's own rule: the spec calls
+// the field a URL and gives it no format.
+var ErrInvalidResultCallback = errors.New("installment: result_callback is not a valid URL")
+
 // ErrEmptyProducts is returned by [Client.CreateOrder],
 // [Client.CreateQRCartWithResponse] and [Client.CreateQRCart] when the
 // request has no products: the published spec requires at least one.
@@ -233,12 +243,16 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // is neither a PDF nor a CMS-signed PDF ([Client.GuaranteeLetterPDF]),
 // does not decode, or has no order_id ([Client.CreateOrder]), no id
 // ([Client.CreateQRCartWithResponse]), no order_id or no state
-// ([Client.OrderState], [Client.ConfirmOrder], [Client.RejectOrder]), no
-// status ([Client.ReturnOrder]), no found
+// ([Client.OrderState], [Client.ConfirmOrder], [Client.RejectOrder]),
+// another order_id ([Client.ConfirmOrder], [Client.RejectOrder]), no
+// status or another one than OK ([Client.ReturnOrder]), no found
 // ([Client.ValidateClient], [Client.ValidateClientLegacy]), no
 // fully_paid ([Client.CheckPaid]), no field of the order at all
-// ([Client.OrderData], [Client.OrderInfo]), or no orders or an operation
-// without order_id ([Client.DailyReport]). A string of whitespace only
+// ([Client.OrderData], [Client.OrderInfo]) or of the letter
+// ([Client.GuaranteeLetterData], [Client.GuaranteeLetterDataV2]), no orders or
+// an operation without order_id ([Client.DailyReport]), or a row without a
+// readable sum ([Client.DailyReport], [Client.OrderData], [Client.OrderInfo]),
+// with the other rows beside the error. A string of whitespace only
 // counts as missing. The cause is wrapped too, so errors.Is also
 // matches, for example, [ErrResponseTooLarge] or [ErrInvalidMoney].
 //
@@ -338,6 +352,13 @@ func (e *APIError) Error() string {
 	}
 
 	return msg
+}
+
+// Is reports whether the status is that of target, one of
+// [monobank.ErrUnauthorized], [monobank.ErrForbidden], [monobank.ErrNotFound]
+// and [monobank.ErrTooManyRequests].
+func (e *APIError) Is(target error) bool {
+	return (&monobank.APIError{StatusCode: e.StatusCode}).Is(target)
 }
 
 // LogValue implements [slog.LogValuer] with the text of Error.
@@ -488,8 +509,8 @@ type Client struct {
 	userAgentErr error
 }
 
-// New returns a client with a 30s default timeout, pointed at
-// production. The calls that only read are repeated after a temporary
+// New returns a client with a default timeout of 60 s for one attempt,
+// pointed at production. The calls that only read are repeated after a temporary
 // failure (see [WithRetry]). For tests use [WithBaseURL] with [BaseURLSandbox] or
 // [BaseURLStage].
 //
@@ -700,18 +721,21 @@ func (c *Client) VerifyCallback(body []byte, signatureHeader string) error {
 // A body that does not decode, has no order_id or no state (whitespace
 // only counts as none), or in which an object, at any depth, has a key twice,
 // is [ErrIncompleteResponse]: which of the two values the bank meant is not
-// known. The names of the SDK's fields count as the same key in any letter
+// known. An order_sub_state or a message that is not text is empty: nothing is
+// guessed from it, so read the order with [Client.OrderState]. The names of the
+// SDK's fields count as the same key in any letter
 // case, as encoding/json matches them. The error text names the
 // field, never its value.
 func ParseCallback(body []byte) (*OrderStateInfo, error) {
-	var info OrderStateInfo
-	if err := decodeJSON(body, &info); err != nil {
+	var out stateWire
+	if err := decodeJSON(body, &out); err != nil {
 		return nil, fmt.Errorf("%w: parse callback: %w", ErrIncompleteResponse, err)
 	}
 	path, _ := undocumented().Models.RepeatedKey(body, reflect.TypeFor[OrderStateInfo](), undoc.FoldedKeys)
 	if path != "" {
 		return nil, fmt.Errorf("%w: parse callback: %s: repeated", ErrIncompleteResponse, path)
 	}
+	info := out.info()
 	// {} and null decode without an error and leave info empty.
 	if isBlank(info.OrderID) {
 		return nil, fmt.Errorf("%w: callback has no order_id", ErrIncompleteResponse)
@@ -720,7 +744,7 @@ func ParseCallback(body []byte) (*OrderStateInfo, error) {
 		return nil, fmt.Errorf("%w: callback has no state", ErrIncompleteResponse)
 	}
 
-	return &info, nil
+	return info, nil
 }
 
 // scrubURL returns err's chain with the base URL shown by its scheme
@@ -920,11 +944,13 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limi
 func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any, limit int64) error {
 	body, err := c.readResponse(r, path, limit)
 	if err != nil && !jsonfield.Whole(body) { // whole JSON before a break is enough
+		readPart(body, out)
+
 		return err
 	}
 	if err := refusal(body); err != nil {
 		if out != nil {
-			_ = decodeJSON(body, out) // for hasErrCode
+			_ = decodeJSON(body, out) // the id may stand beside it
 		}
 
 		return err
@@ -939,6 +965,7 @@ func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any
 	if string(v) == "null" { // it would decode without an error and leave out empty
 		err = errEmptyBody
 	} else if err = decodeJSON(body, out); err != nil {
+		readPart(body, out)
 		err = fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
 	}
 	if seen := undocopt.From(ctx); seen != nil {
@@ -946,6 +973,13 @@ func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any
 	}
 
 	return err
+}
+
+// readPart gives out what it can use of a body that is not JSON as a whole.
+func readPart(body []byte, out any) {
+	if part, ok := out.(interface{ readPart(body []byte) }); ok {
+		part.readPart(body)
+	}
 }
 
 var errEmptyBody = fmt.Errorf("%w: empty body", ErrIncompleteResponse)
@@ -976,14 +1010,6 @@ func (said errCodeError) Error() string {
 }
 
 func (errCodeError) Unwrap() error { return ErrIncompleteResponse }
-
-// hasErrCode reports whether err is an errCodeError: a write may have made
-// something, and its id stands beside the code.
-func hasErrCode(err error) bool {
-	_, ok := errors.AsType[errCodeError](err)
-
-	return ok
-}
 
 // readResponse reads the body of a response to path that has the
 // expected status, so its errors wrap [ErrIncompleteResponse]. It reads

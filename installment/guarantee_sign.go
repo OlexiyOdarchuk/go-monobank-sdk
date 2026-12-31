@@ -69,6 +69,13 @@ func (d *OrderData) SignedString() string {
 	return b.String()
 }
 
+// filled reports whether the document came with any field.
+func filled[T comparable](document *T) bool {
+	var empty T
+
+	return document != nil && *document != empty
+}
+
 // signedFields picks the one populated document and returns its
 // series, number, issued and date_of_issue as the signature
 // concatenation uses them.
@@ -76,19 +83,19 @@ func (d *ClientDocuments) signedFields() (series, number, issued, dateOfIssue st
 	switch {
 	case d == nil:
 		return "", "", "", ""
-	case d.Passport != nil:
+	case filled(d.Passport):
 		p := d.Passport
 
 		return p.Series, p.Number, p.Issued, p.DateOfIssue
-	case d.ResidencePermit != nil:
+	case filled(d.ResidencePermit):
 		p := d.ResidencePermit
 
 		return p.Series, p.Number, p.Issued, p.DateOfIssue
-	case d.InternationalPassport != nil:
+	case filled(d.InternationalPassport):
 		p := d.InternationalPassport
 
 		return p.Series, p.Number, "", p.DateOfIssue
-	case d.IDCard != nil:
+	case filled(d.IDCard):
 		p := d.IDCard
 
 		return p.RegistryNumber, p.Number, p.Issued, p.DateOfIssue

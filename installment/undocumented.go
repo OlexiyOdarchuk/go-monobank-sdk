@@ -71,6 +71,12 @@ func knownError(body []byte) bool {
 func (*percent) ReadsAs() reflect.Type { return reflect.TypeFor[float64]() }
 
 // ReadsAs says which type a report gives.
+func (*sum) ReadsAs() reflect.Type { return reflect.TypeFor[Money]() }
+
+// ReadsAs says which type a report gives.
+func (*soft[T]) ReadsAs() reflect.Type { return reflect.TypeFor[T]() }
+
+// ReadsAs says which type a report gives.
 func (*letterText) ReadsAs() reflect.Type { return reflect.TypeFor[string]() }
 
 // ReadsAs says which type a report gives.
@@ -111,6 +117,9 @@ func modelOf(out any, err error) any {
 		}
 
 		return w.dst
+	}
+	if w, ok := out.(answerWire); ok {
+		return w.model()
 	}
 
 	return out

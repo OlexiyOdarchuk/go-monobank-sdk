@@ -145,9 +145,6 @@ type fieldTypes struct {
 // [letterCount].
 func asLetter(dst any) *wire { return &wire{dst, letterFields} }
 
-// asReport decodes into dst, a daily report, reading percents as [percent].
-func asReport(dst any) *wire { return &wire{dst, reportFields} }
-
 var (
 	letterFields = &fieldTypes{func(t reflect.Type) reflect.Type {
 		switch {
@@ -160,13 +157,6 @@ var (
 		default:
 			return t
 		}
-	}}
-	reportFields = &fieldTypes{func(t reflect.Type) reflect.Type {
-		if t.Kind() == reflect.Float64 {
-			return reflect.TypeFor[percent]()
-		}
-
-		return t
 	}}
 )
 

@@ -3,9 +3,11 @@ package openbanking
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 )
 
 // The types of this file read the answers in which an odd field must not cost
@@ -58,6 +60,11 @@ func (w *createConsentWire) response() *CreateConsentResponse {
 
 func (w *createConsentWire) model() any { return w.response() }
 
+// LogValue and Format mask the answer as [CreateConsentResponse] does.
+func (w createConsentWire) LogValue() slog.Value { return w.response().LogValue() }
+
+func (w createConsentWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
+
 type createPaymentWire struct {
 	CreatePaymentResponse
 	Links lenientObject[startLinkWire] `json:"_links"`
@@ -76,6 +83,11 @@ func (w *createPaymentWire) response() *CreatePaymentResponse {
 }
 
 func (w *createPaymentWire) model() any { return w.response() }
+
+// LogValue and Format mask the answer as [CreatePaymentResponse] does.
+func (w createPaymentWire) LogValue() slog.Value { return w.response().LogValue() }
+
+func (w createPaymentWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
 
 type startAuthorisationWire struct {
 	StartAuthorisationResponse
@@ -98,6 +110,11 @@ func (w *startAuthorisationWire) response() *StartAuthorisationResponse {
 }
 
 func (w *startAuthorisationWire) model() any { return w.response() }
+
+// LogValue and Format mask the answer as [StartAuthorisationResponse] does.
+func (w startAuthorisationWire) LogValue() slog.Value { return w.response().LogValue() }
+
+func (w startAuthorisationWire) Format(f fmt.State, verb rune) { redact.Format(f, verb, w.LogValue()) }
 
 // unreadable collects the rows, and the fields of rows, that were left out.
 type unreadable struct {

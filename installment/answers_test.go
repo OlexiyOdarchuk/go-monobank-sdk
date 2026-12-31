@@ -313,7 +313,7 @@ func TestLetter_emptyObjectKeepsTheFields(t *testing.T) {
 
 func TestLetter_partsCount(t *testing.T) {
 	for raw, want := range map[string]int{`7`: 7, `"7"`: 7, `" 7 "`: 7, `"\t7\n"`: 7, `""`: 0, `"  "`: 0, `null`: 0} {
-		got, err := letterWith(t, `{"expansion":{"bank":{"available_parts_count":`+raw+`}}}`)
+		got, err := letterWith(t, `{"header":{"request_id":"r"},"expansion":{"bank":{"available_parts_count":`+raw+`}}}`)
 		require.NoError(t, err, raw)
 		assert.Equal(t, want, got.Expansion.Bank.AvailablePartsCount, raw)
 	}
@@ -344,14 +344,14 @@ func TestEmbeddedTypesKeepTheFieldsBeside(t *testing.T) {
 
 func TestLetter_absentAndNull(t *testing.T) {
 	for _, body := range []string{
-		`{"header":{},"expansion":{"invoice":{},"bank":{},"customer":{}}}`,
-		`{"header":{"request_id":null},"expansion":{"sign":null,"customer":{"inn":null,"document":null},
+		`{"header":{"request_id":"r"},"expansion":{"invoice":{},"bank":{},"customer":{}}}`,
+		`{"header":{"request_id":"r","contract_date":null},"expansion":{"sign":null,"customer":{"inn":null,"document":null},
 		  "invoice":{"invoice_number":null,"invoice_amount":null},
 		  "bank":{"bank_id":null,"credit_amount":null,"customer_pay_amount":null,"available_parts_count":null}}}`,
 	} {
 		got, err := letterWith(t, body)
 		require.NoError(t, err)
-		assert.Equal(t, &installment.OrderData{Expansion: installment.Expansion{
+		assert.Equal(t, &installment.OrderData{Header: installment.Header{RequestID: "r"}, Expansion: installment.Expansion{
 			Customer: &installment.Customer{}, Invoice: &installment.Invoice{}, Bank: &installment.Bank{},
 		}}, got)
 		assert.Empty(t, got.SignedString())
@@ -390,20 +390,20 @@ func TestDailyReport_commissionPercent(t *testing.T) {
 	} {
 		t.Run(raw, func(t *testing.T) {
 			got, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o","pay_parts":3,"commission_percent":`+raw+
-				`,"commission":2.51}]}`).DailyReport(t.Context(), "2026-05-13")
+				`,"total_sum":100,"transferred_sum":97.49,"commission":2.51}]}`).DailyReport(t.Context(), "2026-05-13")
 			require.NoError(t, err)
 			assert.Equal(t, []installment.ReportOrder{{OrderID: "o", PayParts: 3, CommissionPercent: want,
-				Commission: installment.NewMoney(2, 51)}}, got)
+				TotalSum: uah(10000), TransferredSum: uah(9749), Commission: uah(251)}}, got)
 		})
 	}
 	for _, raw := range []string{`""`, `" "`, `"2,5"`, `"2.5%"`, `"NaN"`, `"Inf"`, `"0x1p-2"`, `"1_0"`, `"+5"`, `"2.5 "`, `" 2.5"`,
 		`"null"`, `true`, `{}`, `[2.5]`, `1e999`, `"1e999"`} {
 		t.Run(raw, func(t *testing.T) {
-			_, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o","commission_percent":`+raw+`}]}`).
+			got, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":"o","commission_percent":`+raw+`,"total_sum":1,"transferred_sum":1,"commission":1}]}`).
 				DailyReport(t.Context(), "2026-05-13")
-			require.ErrorIs(t, err, installment.ErrIncompleteResponse)
-			assert.ErrorContains(t, err, `"orders[0].commission_percent"`)
-			assert.NotContains(t, err.Error(), "999")
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Zero(t, got[0].CommissionPercent)
 		})
 	}
 }
@@ -413,6 +413,7 @@ func TestDecodeErrorsNameTheField(t *testing.T) {
 	report := func(c *installment.Client) error { return errOf(c.DailyReport(context.Background(), "2026-05-13")) }
 	data := func(c *installment.Client) error { return errOf(c.OrderData(context.Background(), "o")) }
 	order := func(c *installment.Client) error { return errOf(c.CreateOrder(context.Background(), minimumsOrder())) }
+	state := func(c *installment.Client) error { return errOf(c.OrderState(context.Background(), "o")) }
 	const pre = "installment: incomplete response: decode response: "
 	for _, c := range []struct {
 		body string
@@ -422,18 +423,14 @@ func TestDecodeErrorsNameTheField(t *testing.T) {
 		{`{"total_sum":"4149123412341234x"}`, data, pre + `field "total_sum": installment: invalid money value: not a decimal number`},
 		{`{"total_sum":4149123412.341}`, data, pre + `field "total_sum": installment: invalid money value: more than 2 decimal places`},
 		{`{"total_sum":""}`, data, pre + `field "total_sum": installment: invalid money value: not a decimal number`},
-		{`{"reverse_list":[{"sum":1},{"sum":41491234e30}]}`, data, pre + `field "reverse_list[1].sum": installment: invalid money value: out of range`},
-		{`{"orders":[{"total_sum":1},{"commission":"4149"},{"commission":true}]}`, report, pre + `field "orders[2].commission": installment: invalid money value: not a decimal number`},
-		{`{"orders":[{"pay_parts":4149.5}]}`, report, pre + `field "orders[0].pay_parts" is not a whole number`},
+		{`{"reverse_list":[{"sum":1},{"sum":41491234e30}]}`, data, "installment: incomplete response: return 2: sum: installment: invalid money value: out of range"},
+		{`{"orders":[{"order_id":"o","total_sum":1,"transferred_sum":1,"commission":true}]}`, report,
+			"installment: incomplete response: operation 1: commission: installment: invalid money value: not a decimal number"},
 		{`{"orders":"4149"}`, report, pre + `field "orders" is not a list`},
-		{`{"orders":[{"order_id":"o"},{"Pay_Parts":"4149"}]}`, report, pre + `field "orders[1].pay_parts" is not a whole number`},
 		{`{"orders":[{"order_id":"o"},"4149"]}`, report, pre + `field "orders[1]" is not an object`},
-		{`{"orders":[{"order_id":"o"},null,{"order_id":4149}]}`, report, pre + `field "orders[2].order_id" is not text`},
-		// The first in the order of the type, whatever encoding/json met first.
-		{`{"orders":[{"commission_percent":true,"pay_parts":"4149"}]}`, report, pre + `field "orders[0].pay_parts" is not a whole number`},
 		{`{"order_id":4149}`, order, pre + `field "order_id" is not text; the operation may have been done`},
 		// Only the last value of a repeated key is looked at.
-		{`{"iban":4149,"iban":"i"}`, data, pre + "a field has a value of another type"},
+		{`{"order_id":4149,"order_id":"i"}`, state, pre + "a field has a value of another type"},
 		{`["4149"]`, order, pre + "not a JSON object; the operation may have been done"},
 		{`["4149"]`, data, pre + "not a JSON object"},
 		{`{"total_sum":4149,Ж`, data, pre + "not JSON (offset "},
@@ -454,10 +451,10 @@ func TestDecodeErrorsNameTheField(t *testing.T) {
 // The error of a type of its own keeps its place in the chain, without the
 // value there either.
 func TestDecodeErrorChainHasNoValue(t *testing.T) {
-	_, err := clientReturning(t, http.StatusOK, `{"orders":[{"pay_parts":4149.5}]}`).DailyReport(t.Context(), "2026-05-13")
+	_, err := clientReturning(t, http.StatusOK, `{"fully_paid":4149.5}`).CheckPaid(t.Context(), "o")
 	var typeErr *json.UnmarshalTypeError
 	require.ErrorAs(t, err, &typeErr)
-	assert.Equal(t, "orders.pay_parts", typeErr.Field)
+	assert.Equal(t, "fully_paid", typeErr.Field)
 	assert.Equal(t, "number", typeErr.Value)
 	_, err = installment.ParseCallback([]byte(`{"order_id":"o","state":4149}`))
 	require.EqualError(t, err, `installment: incomplete response: parse callback: field "state" is not text`)

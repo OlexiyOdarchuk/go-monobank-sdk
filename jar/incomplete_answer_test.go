@@ -148,5 +148,5 @@ func TestByLongID_namesTheFieldThatIsWrong(t *testing.T) {
 	})}))
 	require.NoError(t, err)
 	_, err = c.ByLongID(t.Context(), "a")
-	require.EqualError(t, err, `jar: decode response: field "amount" is not a whole number`)
+	require.EqualError(t, err, `jar: decode response: field "amount" is not a whole number: jar: 200`)
 }

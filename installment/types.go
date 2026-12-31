@@ -26,7 +26,8 @@ func (s OrderState) IsTerminal() bool {
 	return s == StateSuccess || s == StateFail
 }
 
-// IsSuccess reports whether the order completed successfully.
+// IsSuccess reports whether the order completed successfully. It is true also
+// for one that was returned: the state is then SUCCESS with [SubReturned].
 func (s OrderState) IsSuccess() bool { return s == StateSuccess }
 
 // OrderSubState is the detailed state of an order.
@@ -244,8 +245,8 @@ type ReturnAdditionalParams struct {
 // ReturnResponse is the response of /api/order/return.
 type ReturnResponse struct {
 	// Status is "OK" on success, the only value the spec documents.
-	// [Client.ReturnOrder] refuses only an answer without it; its godoc
-	// says what to do with another value.
+	// [Client.ReturnOrder] returns an answer with another one beside an
+	// error.
 	Status string `json:"status"`
 }
 

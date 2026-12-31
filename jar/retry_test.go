@@ -623,9 +623,9 @@ func TestDecodeErrorNamesTheField(t *testing.T) {
 	const value = "48150000999"
 	s := &scriptedBank{steps: []bankStep{{status: 200, body: `{"jarId":"a","amount":"` + value + `","jarAmount":"` + value + `"}`}}}
 	_, err := lookUp(t.Context(), clientOver(t, s))
-	require.EqualError(t, err, `jar: decode response: field "amount" is not a whole number`)
+	require.EqualError(t, err, `jar: decode response: field "amount" is not a whole number: jar: 200`)
 	_, err = clientOver(t, s).ByShortID(t.Context(), "x")
-	require.EqualError(t, err, `jar: decode response: field "jarAmount" is not a whole number`)
+	require.EqualError(t, err, `jar: decode response: field "jarAmount" is not a whole number: jar: 200`)
 }
 
 // The answer's status is what decides, not whether its body arrived whole:

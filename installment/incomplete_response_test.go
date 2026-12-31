@@ -206,13 +206,13 @@ func TestResponseWithoutRequiredFieldIsAnError(t *testing.T) {
 	}
 }
 
-func TestRecordIDOfAnotherTypeIsAnError(t *testing.T) {
+func TestRecordOfAnotherTypeIsAnError(t *testing.T) {
 	bodies := map[string][]string{
-		"OrderInfo": {`{"store_order_id":987654321}`, `{"store_order_id":["BODY-MARK"]}`, `["BODY-MARK"]`},
-		"OrderData": {`{"store_order_id":987654321}`, `{"store_order_id":["BODY-MARK"]}`, `["BODY-MARK"]`},
+		"OrderInfo": {`{"total_sum":["BODY-MARK"]}`, `["BODY-MARK"]`},
+		"OrderData": {`{"total_sum":["BODY-MARK"]}`, `["BODY-MARK"]`},
 		"DailyReport": {
 			`{"orders":"BODY-MARK"}`, `{"orders":{}}`, `{"orders":987654321}`, `{"orders":["BODY-MARK"]}`,
-			`{"orders":[{"order_id":987654321}]}`, `[]`,
+			`[]`,
 		},
 	}
 	for _, c := range callsWithResponseBody() {
@@ -294,7 +294,7 @@ func TestResponseValuesKeepTheirSpaces(t *testing.T) {
 	state, err := clientReturning(t, http.StatusOK, `{"order_id":" o ","state":" SUCCESS "}`).OrderState(ctx, "o")
 	require.NoError(t, err)
 	assert.Equal(t, installment.OrderState(" SUCCESS "), state.State)
-	orders, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":" o "}]}`).DailyReport(ctx, "2026-05-13")
+	orders, err := clientReturning(t, http.StatusOK, `{"orders":[{"order_id":" o ","total_sum":1,"transferred_sum":1,"commission":1}]}`).DailyReport(ctx, "2026-05-13")
 	require.NoError(t, err)
 	require.Len(t, orders, 1)
 	assert.Equal(t, " o ", orders[0].OrderID)
@@ -361,8 +361,8 @@ func TestFlagsOfTheResponseAreKept(t *testing.T) {
 // The spec marks no response field as required, the ones the SDK already
 // checks included, so its silence decides nothing: checked are the fields the
 // order flow cannot go on without, the flag a yes-or-no call is made for, and
-// the id of each operation of a report. Of an order's details, any one field is
-// enough.
+// the id and the sums of each operation of a report. Of an order's details and
+// of the letter, any one field is enough.
 func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 	accepted := map[string]string{
 		"CreateOrder":              `{"order_id":"o"}`,
@@ -370,15 +370,15 @@ func TestResponseWithoutOptionalFieldsIsAccepted(t *testing.T) {
 		"OrderState":               `{"order_id":"o","state":"SOME_FUTURE_STATE"}`,
 		"ConfirmOrder":             `{"order_id":"o","state":"SUCCESS"}`,
 		"RejectOrder":              `{"order_id":"o","state":"FAIL"}`,
-		"ReturnOrder":              `{"status":"SOME_FUTURE_STATUS"}`,
+		"ReturnOrder":              `{"status":"OK"}`,
 		"OrderInfo":                `{"total_sum":2500}`,
 		"OrderData":                `{"total_sum":2500}`,
 		"CheckPaid":                `{"fully_paid":false}`,
-		"GuaranteeLetterData":      `{}`,
-		"GuaranteeLetterDataV2":    `{}`,
+		"GuaranteeLetterData":      `{"header":{"request_id":"r"}}`,
+		"GuaranteeLetterDataV2":    `{"header":{"request_id":"r"}}`,
 		"ValidateClientLegacy":     `{"found":false}`,
 		"ValidateClient":           `{"found":false}`,
-		"DailyReport":              `{"orders":[{"order_id":"o"}]}`,
+		"DailyReport":              `{"orders":[{"order_id":"o","total_sum":1,"transferred_sum":1,"commission":1}]}`,
 	}
 	for _, c := range callsWithResponseBody() {
 		body, ok := accepted[c.name]

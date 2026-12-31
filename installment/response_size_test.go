@@ -78,9 +78,9 @@ func TestDailyReport_sizeLimit(t *testing.T) {
 	const limit = 32 << 20
 
 	t.Run("more operations than fit in MaxJSONResponseBytes", func(t *testing.T) {
-		const row = `{"order_id":"fa4a8249-336e-4e6d-9b85-79bc8be62377","total_sum":2499.99},`
+		const row = `{"order_id":"fa4a8249-336e-4e6d-9b85-79bc8be62377","total_sum":2499.99,"transferred_sum":2437.49,"commission":62.5},`
 		n := 2 * installment.MaxJSONResponseBytes / len(row)
-		body := `{"orders":[` + strings.Repeat(row, n) + `{"order_id":"last"}]}`
+		body := `{"orders":[` + strings.Repeat(row, n) + `{"order_id":"last","total_sum":1,"transferred_sum":1,"commission":1}]}`
 		cli := clientAnswering(t, body, ' ', 0)
 		orders, err := cli.DailyReport(context.Background(), "2026-05-13")
 		require.NoError(t, err)

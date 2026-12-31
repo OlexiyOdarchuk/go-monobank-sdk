@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
-	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
@@ -54,6 +54,8 @@ import (
 //     least 1, [ErrBelowMinimum]; at most the largest int32,
 //     [ErrInvalidProductCount]) and Sum (at least 0.01 UAH,
 //     [ErrBelowMinimum]);
+//   - ResultCallback: an absolute URL with a host and without spaces,
+//     [ErrInvalidResultCallback];
 //   - AdditionalParams: a SellerPhone of the form of ClientPhone,
 //     [ErrInvalidPhone]; then NDS and ExtInitialSum, not negative,
 //     [ErrBelowMinimum];
@@ -68,7 +70,8 @@ import (
 //
 // The SDK's own rules, which the spec does not state, refuse values that
 // cannot be right: a text of whitespace only names nothing, and an order
-// is found again by its StoreOrderID; an international number has at most
+// is found again by its StoreOrderID; a ResultCallback that is no URL gets no
+// callback; an international number has at most
 // 15 digits (ITU-T E.164); the spec's example of SellerPhone has the form
 // of ClientPhone; NDS and ExtInitialSum are amounts, so they can be 0 but
 // not less.
@@ -76,15 +79,14 @@ import (
 // The spec's schema gives 2 UAH
 // as the minimum of total_sum and its text 1 UAH, so a TotalSum from 1
 // to 1.99 UAH is sent and the bank decides. The bank also decides on
-// ResultCallback, StoreName and IBANAccount, to which the spec gives no
-// limit.
+// StoreName and IBANAccount, to which the spec gives no limit.
 //
 // The spec documents 201 for a new order and names no status for a repeated
 // store_order_id, so a 200 with an order_id is a success too.
 //
 // An answer with an errCode, an errorCode or an errorDescription is an error.
-// If it has the order_id too, the result comes
-// with the error: something may have been created.
+// When the order_id could be read, also from an answer that broke off after
+// it, the result comes with the error: the order may have been created.
 //
 // POST /api/order/create  (201 → CreateOrderResponse)
 func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*CreateOrderResponse, error) {
@@ -104,14 +106,11 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 	if m := body.FinancialCompanyMerchantInfo; m != nil && *m == (FinancialCompanyMerchantInfo{}) {
 		body.FinancialCompanyMerchantInfo = nil
 	}
-	var out struct {
-		OrderID string       `json:"order_id"`
-		Message lenient.Text `json:"message"` // says why there is no order_id
-	}
+	var out createdOrder
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
 	if err := c.doJSON(noretry.With(ctx), "/api/order/create", &body, &out, http.StatusCreated, http.StatusOK); err != nil {
-		if hasErrCode(err) && !isBlank(out.OrderID) {
+		if !isBlank(out.OrderID) {
 			return &CreateOrderResponse{OrderID: out.OrderID}, mayBeDone(err)
 		}
 
@@ -134,23 +133,24 @@ func (c *Client) CreateOrder(ctx context.Context, in *CreateOrderRequest) (*Crea
 // [Client.ConfirmOrder] after handing over the goods. All FAIL/*
 // states are terminal. A missing or blank order_id or state gives
 // [ErrIncompleteResponse], here and in [Client.ConfirmOrder] and
-// [Client.RejectOrder].
+// [Client.RejectOrder]. An order_sub_state or a message that is not text is
+// empty.
 //
 // The order of a QR cart appears only when the client scans the code; see
 // [Client.CreateQRCartWithResponse].
 //
 // POST /api/order/state  (200 → OrderStateInfo)
 func (c *Client) OrderState(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	return c.stateCall(ctx, "/api/order/state", orderID)
+	return c.stateCall(ctx, "/api/order/state", orderID, false)
 }
 
 // stateCall is the shared body of the three endpoints that answer with
-// an [OrderStateInfo].
-func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderStateInfo, error) {
+// an [OrderStateInfo]. sameOrder refuses an answer about another order.
+func (c *Client) stateCall(ctx context.Context, path, orderID string, sameOrder bool) (*OrderStateInfo, error) {
 	if isBlank(orderID) {
 		return nil, ErrEmptyOrderID
 	}
-	var out OrderStateInfo
+	var out stateWire
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
 	if err := c.doJSON(ctx, path,
@@ -163,8 +163,14 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 	if isBlank(string(out.State)) {
 		return nil, incomplete(seen, "state", "no state")
 	}
+	// An order_id is a UUID, the same one in either case.
+	if sameOrder && !strings.EqualFold(strings.TrimSpace(out.OrderID), strings.TrimSpace(orderID)) {
+		seen.Drop()
 
-	return &out, nil
+		return nil, fmt.Errorf("%w: the answer has another order_id", ErrIncompleteResponse)
+	}
+
+	return out.info(), nil
 }
 
 // mayHaveWorked reports whether err, of a call that changes something, leaves
@@ -204,6 +210,11 @@ func readBeforeRepeat(err error, done string) error {
 // activates the installment plan. Call in response to a
 // WAITING_FOR_STORE_CONFIRM state.
 //
+// Hand the goods over only when [Client.OrderState] says so
+// ([OrderStateInfo.IsWaitingForStoreConfirm]), and take the plan as active
+// only on the state that this answer has, SUCCESS: a nil error alone says
+// neither. An answer about another order_id is [ErrIncompleteResponse].
+//
 // An [*APIError] with a 4xx status other than 408 means the bank
 // refused the call.
 // After any other error from the request the outcome is unknown, and
@@ -214,14 +225,15 @@ func readBeforeRepeat(err error, done string) error {
 //
 // POST /api/order/confirm  (200 → OrderStateInfo)
 func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	out, err := c.stateCall(noretry.With(ctx), "/api/order/confirm", orderID)
+	out, err := c.stateCall(noretry.With(ctx), "/api/order/confirm", orderID, true)
 
 	return out, readBeforeRepeat(err, "confirmed the order: read its state with OrderState")
 }
 
 // RejectOrder cancels the order from the merchant's side (for
 // example, the goods are out of stock). Allowed before the goods are
-// handed over.
+// handed over. The order is cancelled when the state of the answer says so. An
+// answer about another order_id is [ErrIncompleteResponse].
 //
 // An [*APIError] with a 4xx status other than 408 means the bank
 // refused the call.
@@ -233,7 +245,7 @@ func (c *Client) ConfirmOrder(ctx context.Context, orderID string) (*OrderStateI
 //
 // POST /api/order/reject  (200 → OrderStateInfo)
 func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateInfo, error) {
-	out, err := c.stateCall(noretry.With(ctx), "/api/order/reject", orderID)
+	out, err := c.stateCall(noretry.With(ctx), "/api/order/reject", orderID, true)
 
 	return out, readBeforeRepeat(err, "cancelled the order: read its state with OrderState")
 }
@@ -257,10 +269,11 @@ func (c *Client) RejectOrder(ctx context.Context, orderID string) (*OrderStateIn
 //
 // The spec documents one value of ReturnResponse.Status, "OK"
 // (success), and gives refusals as 4xx answers; it does not say
-// whether a 200 can carry anything else. ReturnOrder does not check
-// the value: a 200 with any Status is returned with a nil error. Treat a
-// value other than "OK" like an error whose outcome is unknown, as above.
-// A 200 without a Status, or with a blank one, is [ErrIncompleteResponse].
+// whether a 200 can carry anything else. A 200 with any other Status is
+// [ErrIncompleteResponse], and the answer comes beside the error, which has
+// the bank's status and message: the return may have been accepted, so the
+// outcome is unknown, as above. A 200 without a Status, or with a blank one,
+// is the same error without a result.
 // AdditionalParams without NDS is left out of the request.
 //
 // A request that breaks one of these rules is refused and nothing is sent.
@@ -286,18 +299,29 @@ func (c *Client) ReturnOrder(ctx context.Context, in *ReturnRequest) (*ReturnRes
 	if p := body.AdditionalParams; p != nil && *p == (ReturnAdditionalParams{}) {
 		body.AdditionalParams = nil
 	}
-	var out ReturnResponse
+	const done = "made the return: read the order with OrderData"
+	var out returnWire
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
 	err := c.doJSON(noretry.With(ctx), "/api/order/return", &body, &out, http.StatusOK)
-	if err == nil && isBlank(out.Status) {
+	if err == nil && isBlank(string(out.Status)) {
 		err = incomplete(seen, "status", "no status")
 	}
 	if err != nil {
-		return nil, readBeforeRepeat(err, "made the return: read the order with OrderData")
+		return nil, readBeforeRepeat(err, done)
+	}
+	answer := &ReturnResponse{Status: string(out.Status)}
+	if out.Status != "OK" {
+		seen.Drop()
+		err = fmt.Errorf("%w: status %s", ErrIncompleteResponse, banktext.Line(string(out.Status)))
+		if out.Message != "" {
+			err = fmt.Errorf("%w: %s", err, banktext.Line(string(out.Message)))
+		}
+
+		return answer, readBeforeRepeat(err, done)
 	}
 
-	return &out, nil
+	return answer, nil
 }
 
 // OrderInfo is a deprecated version of OrderData. In new
@@ -319,36 +343,43 @@ func (c *Client) recordCall(ctx context.Context, path, orderID string) (*OrderSh
 	if isBlank(orderID) {
 		return nil, ErrEmptyOrderID
 	}
-	var out OrderShortInfo
+	var out orderWire
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
 	if err := c.doJSON(ctx, path,
 		RequestWithOrderIdentifier{OrderID: orderID}, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
-	if !hasOrderField(&out) {
+	info, lost := out.read()
+	if !hasField(reflect.ValueOf(info)) {
 		return nil, incomplete(seen, "total_sum", "no order fields")
 	}
-
-	return &out, nil
-}
-
-// hasOrderField reports whether any field of info is set. A string of
-// whitespace only counts as missing.
-func hasOrderField(info *OrderShortInfo) bool {
-	fields := reflect.ValueOf(info).Elem()
-	for i := range fields.NumField() {
-		f := fields.Field(i)
-		if f.Kind() == reflect.String {
-			if !isBlank(f.String()) {
-				return true
-			}
-		} else if !f.IsZero() {
-			return true
-		}
+	if err := lost.err(); err != nil {
+		return info, seen.Missing(lost.path, err)
 	}
 
-	return false
+	return info, nil
+}
+
+// hasField reports whether v, an answer or a part of one, has any field set. A
+// string of whitespace only counts as missing.
+func hasField(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Pointer:
+		return !v.IsNil() && hasField(v.Elem())
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if hasField(v.Field(i)) {
+				return true
+			}
+		}
+
+		return false
+	case reflect.String:
+		return !isBlank(v.String())
+	default:
+		return !v.IsZero()
+	}
 }
 
 // OrderData returns detailed information about an order, including
@@ -357,7 +388,15 @@ func hasOrderField(info *OrderShortInfo) bool {
 // [ErrIncompleteResponse],
 // here and in [Client.OrderInfo]. Any one of them may be missing and is
 // then zero, StoreOrderID included: a TotalSum of 0 can mean that the
-// response had none. An [*APIError] may have an empty Message, here and in
+// response had none. A field of an odd type is empty too, except total_sum:
+// one that cannot be read is an error without a result.
+//
+// A return in ReverseList whose sum is missing or cannot be read is left out.
+// The error, an ErrIncompleteResponse too, names it by its position, counting
+// from 1, and comes beside the order with the other returns. The same goes for
+// a reverse_list that is not a list. Do not count or add up the returns then.
+//
+// An [*APIError] may have an empty Message, here and in
 // [Client.CheckPaid]: decide by its StatusCode.
 //
 // POST /api/order/data  (200 → OrderShortInfo)
@@ -369,7 +408,8 @@ func (c *Client) OrderData(ctx context.Context, orderID string) (*OrderShortInfo
 // whether the bank can refund the money to the card on a return. A
 // response without fully_paid is [ErrIncompleteResponse], so false there
 // means that the bank said so. BankCanReturnMoneyToCard is an addition
-// to that answer: it is false also when the response leaves it out.
+// to that answer: it is false also when the response leaves it out or has
+// something else than true or false there.
 //
 // POST /api/order/check/paid  (200 → CheckInstallmentsResponse)
 func (c *Client) CheckPaid(ctx context.Context, orderID string) (*CheckInstallmentsResponse, error) {
@@ -378,8 +418,8 @@ func (c *Client) CheckPaid(ctx context.Context, orderID string) (*CheckInstallme
 	}
 	// A pointer tells a fully_paid that was not sent from false.
 	var out struct {
-		FullyPaid                *bool `json:"fully_paid"`
-		BankCanReturnMoneyToCard bool  `json:"bank_can_return_money_to_card"`
+		FullyPaid                *bool      `json:"fully_paid"`
+		BankCanReturnMoneyToCard soft[bool] `json:"bank_can_return_money_to_card"`
 	}
 	ctx, seen := undocopt.Watch(ctx)
 	defer seen.Done()
@@ -393,6 +433,6 @@ func (c *Client) CheckPaid(ctx context.Context, orderID string) (*CheckInstallme
 
 	return &CheckInstallmentsResponse{
 		FullyPaid:                *out.FullyPaid,
-		BankCanReturnMoneyToCard: out.BankCanReturnMoneyToCard,
+		BankCanReturnMoneyToCard: out.BankCanReturnMoneyToCard.v,
 	}, nil
 }

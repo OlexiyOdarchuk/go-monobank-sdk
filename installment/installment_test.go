@@ -259,24 +259,6 @@ func TestReturnOrder(t *testing.T) {
 
 // The spec documents only "OK". ReturnOrder leaves Status to the caller,
 // as its godoc says, so another value is not an error.
-func TestReturnOrder_statusNotOK(t *testing.T) {
-	for name, body := range map[string]string{
-		"other value": `{"status":"DECLINED"}`,
-		"with spaces": `{"status":" OK "}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			cli, _ := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(body))
-			})
-			resp, err := cli.ReturnOrder(context.Background(), &installment.ReturnRequest{OrderID: "o", StoreReturnID: "RET-1", Sum: installment.NewMoney(1, 0)})
-			require.NoError(t, err)
-			var want installment.ReturnResponse
-			require.NoError(t, json.Unmarshal([]byte(body), &want))
-			assert.Equal(t, want.Status, resp.Status)
-		})
-	}
-}
-
 func TestCheckPaid(t *testing.T) {
 	cli, _ := newClient(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"fully_paid":true,"bank_can_return_money_to_card":true}`))
