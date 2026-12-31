@@ -30,6 +30,10 @@ func (c *Counter) Begin() (end func()) {
 func (c *Counter) end() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.endLocked()
+}
+
+func (c *Counter) endLocked() {
 	c.n--
 	if c.n == 0 && c.none != nil {
 		close(c.none)
