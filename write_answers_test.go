@@ -223,6 +223,10 @@ func TestEveryWrite_answers(t *testing.T) {
 		if name == "acquiring.POSTransactionCancelWithResponse" {
 			empty = ok // the spec gives its 200 no body
 		}
+		page := unusable
+		if strings.HasPrefix(name, "acquiring.") {
+			page = noted // a page of a proxy proves nothing, #664
+		}
 		for kind, tc := range map[string]struct {
 			list []reply
 			want string
@@ -238,7 +242,7 @@ func TestEveryWrite_answers(t *testing.T) {
 			"errCode in text":  {[]reply{{0, `"errCode"`, false}}, noErrCode},
 			"errCode in list":  {[]reply{{0, `[{"errCode":"X"}]`, false}}, noErrCode},
 			"empty":            {[]reply{{0, "", false}}, empty},
-			"page":             {[]reply{{0, "<html>", false}}, unusable},
+			"page":             {[]reply{{0, "<html>", false}}, page},
 			"lost":             {[]reply{{lost, "", false}}, noted},
 			"lost, then a 403": {[]reply{{lost, "", false}, {403, "", false}}, noted},
 			"lost, then a 429": {[]reply{{lost, "", false}, {429, "", false}}, noted},

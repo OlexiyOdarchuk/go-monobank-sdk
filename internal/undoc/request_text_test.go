@@ -450,6 +450,7 @@ var marshalsNoRequest = map[string]string{
 	"acquiring.object.asText":           "a field of an answer",
 	"acquiring.object.currencyAsNumber": "a field of an answer",
 	"acquiring.unmarshalObject":         "an answer",
+	"acquiring.fieldsUpTo":              "a part of an answer",
 	"acquiring.decodePaymentInfo":       "an answer",
 	"business.tokenIssuer.serve":        "the answer to the bank's token request",
 	"business.writeWebhookProblem":      "the answer to a webhook",

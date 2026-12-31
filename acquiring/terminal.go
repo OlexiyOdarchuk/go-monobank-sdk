@@ -213,6 +213,9 @@ func (c *Client) Terminals(ctx context.Context) ([]Terminal, error) {
 //
 // See [T2PStatus] for which states are final.
 //
+// The spec requires no field, so Status and Amount may be absent and are then
+// empty. One that is there and cannot be read is an error.
+//
 // An empty or blank externalPaymentID returns [ErrEmptyID] before the request.
 func (c *Client) T2PPaymentStatus(ctx context.Context, externalPaymentID string) (*T2PPaymentStatusResponse, error) {
 	if blankID(externalPaymentID) {
@@ -231,6 +234,10 @@ func (c *Client) T2PPaymentStatus(ctx context.Context, externalPaymentID string)
 		// The spec requires no field, but without any of these the answer is
 		// not about a payment.
 		if err := o.needAny(bad, fieldStatus, "externalPaymentId", "internalPaymentId", "transactionId", fieldAmount); err != nil {
+			return nil, err
+		}
+		// Left empty, they would say that none came.
+		if err := unreadable(bad, fieldStatus, fieldAmount); err != nil {
 			return nil, err
 		}
 
