@@ -476,7 +476,8 @@ three times in a row is `monobank.ErrEmptyResponse`.
   and `jar.APIError` do the same with their code and text, and `installment.APIError` with
   its message and trace id, each cut in the text to 512 characters.
   `acquiring.AsAPIError` adds acquiring's `errCode` / `errText`; `installment` and `jar`
-  have their own `APIError` types. The codes of `acquiring` and `jar` have the same limit of
+  have their own `APIError` types, printed alike by `fmt`, `slog` and `encoding/json` as the
+  root one is. The codes of `acquiring` and `jar` have the same limit of
   512 characters. In both a rate limit (`acquiring.IsTooManyRequests`, `jar.ErrRateLimited`)
   is any 429 or `TMR` at any status: `TMR` is documented only under 429, but the jar endpoints
   send it with a 200 too. `openbanking.Messages` returns the entries of the body's

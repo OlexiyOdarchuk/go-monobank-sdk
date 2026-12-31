@@ -73,6 +73,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -169,6 +170,12 @@ const MaxResponseBytes = 1 << 20
 // by design, so a link or jar id the bank repeats there reaches the error
 // text. Only errors from the transport are scrubbed, of the request URL
 // and, in [Client.ByLongID], the jar id.
+//
+// fmt with every verb and slog print the text of Error, and encoding/json
+// writes the fields without Body, with each text cut as in Error. A type
+// that embeds *APIError gets its Format, LogValue and MarshalJSON too, so it
+// prints as the APIError alone: give it methods of its own, or keep the error
+// in a named field and return it from Unwrap.
 type APIError struct {
 	StatusCode int
 	// ErrCode is the errCode field. It is empty when the body has none
@@ -212,6 +219,21 @@ func (e *APIError) Error() string {
 	}
 
 	return msg
+}
+
+// LogValue implements [slog.LogValuer] with the text of Error.
+func (e APIError) LogValue() slog.Value { return slog.StringValue(e.Error()) }
+
+// Format prints the text of Error for every verb, %#v included.
+func (e APIError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
+
+// MarshalJSON writes the fields without Body, with each text cut as in Error.
+func (e APIError) MarshalJSON() ([]byte, error) {
+	type fields APIError // without this method
+	e.ErrCode, e.ErrText = banktext.Short(e.ErrCode), banktext.Short(e.ErrText)
+	e.ErrorDescription = banktext.Short(e.ErrorDescription)
+
+	return json.Marshal(fields(e))
 }
 
 // scrubURL returns err's chain without the request URL, the jar id or

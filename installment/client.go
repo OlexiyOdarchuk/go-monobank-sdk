@@ -291,6 +291,12 @@ const MaxResponseBytes = MaxPDFResponseBytes
 // decoded, Message is empty, and for a body that is not JSON (a gateway
 // page) it holds the first 64 bytes on one line. TraceID is the Trace-Id
 // response header, the reference to give support.
+//
+// fmt with every verb and slog print the text of Error, and encoding/json
+// writes the fields, with Message and TraceID cut as in Error. A type
+// that embeds *APIError gets its Format, LogValue and MarshalJSON too, so it
+// prints as the APIError alone: give it methods of its own, or keep the error
+// in a named field and return it from Unwrap.
 type APIError struct {
 	StatusCode int
 	Message    string `json:"message"`
@@ -325,6 +331,20 @@ func (e *APIError) Error() string {
 	}
 
 	return msg
+}
+
+// LogValue implements [slog.LogValuer] with the text of Error.
+func (e APIError) LogValue() slog.Value { return slog.StringValue(e.Error()) }
+
+// Format prints the text of Error for every verb, %#v included.
+func (e APIError) Format(f fmt.State, verb rune) { redact.Format(f, verb, e.LogValue()) }
+
+// MarshalJSON writes the fields, with Message and TraceID cut as in Error.
+func (e APIError) MarshalJSON() ([]byte, error) {
+	type fields APIError // without this method
+	e.Message, e.TraceID = banktext.Short(e.Message), banktext.Short(e.TraceID)
+
+	return json.Marshal(fields(e))
 }
 
 // Option is a functional option for [New].
