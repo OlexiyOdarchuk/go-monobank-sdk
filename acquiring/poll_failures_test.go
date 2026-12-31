@@ -260,6 +260,9 @@ func TestPollInvoice_noCommonTLSEndsIt(t *testing.T) {
 			err := poll(t, srv.URL, tc.client, time.Minute)
 			require.Error(t, err)
 			require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
+			// A client without a version hangs up before it sends anything, so the
+			// server may see the connection only after the call has ended.
+			assert.Eventually(t, func() bool { return conns.Load() > 0 }, 10*time.Second, time.Millisecond)
 			assert.EqualValues(t, 1, conns.Load())
 		})
 	}
