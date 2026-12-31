@@ -1460,11 +1460,12 @@ call is it known that the answer was taken, so whoever puts an `undocopt.Answer`
 defers its `Done`: it looks unless the body did not decode, `Missing` was called, or `Drop`. The
 name of the key may be data: the path ends in `?`, in the warn too, so two new fields of one type
 in one object are one report. Known are the names of the schema, compared as `encoding/json` does,
-those of `Registry.Unread` (in the spec, left out by the SDK on purpose) and an empty `errCode` or
-`errText`. Map keys, values of any form and what is inside a hidden field are not looked at.
-`testdata/undocumented/answers.json` has every field that the specs give for an answer, and a test
-checks each against the model that a call decodes it into. A receiver looks after its answer; the
-corporate one gives the body as it came and does not look.
+those of `Registry.Unread` (in the spec, left out by the SDK on purpose), and `errCode` and
+`errText` at the top. A hidden field is always shown as a string. Map keys and values of any form
+are not looked at. `testdata/undocumented/answers.json` has every field that the specs give for an
+answer, and a test checks each against the model that a call decodes it into; `endpoints.json` has
+its hash. A receiver looks after its answer; the corporate one gives the body as it came and does
+not look.
 
 A webhook receiver fills an `undoc.Delivery`, only after it has verified the signature (in
 `business` the access token and the signature), so a delivery the bank did not sign leaves

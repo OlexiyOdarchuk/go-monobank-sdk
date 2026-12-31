@@ -9,6 +9,7 @@
     "acquiring-portal": "3f5431fb6dc449347897fa32878fde2ef8af1079c5ffa5975351bfa41093b37c",
     "monobank": "ea10307c638f72e34cabcb0e682643a06ea99e8ac8e32203d2324b13f4608195"
   },
+  "answers": "17020c7324c65bdc056abfaa9f45e7067c4f23bf227b18d22a731166d2cea4c4",
   "routes": {
     "DELETE /api/merchant/wallet/card": [200, 400, 403, 405, 429, 500],
     "DELETE /ext/v1/payslip-imports": [204, 401, 404, 500],

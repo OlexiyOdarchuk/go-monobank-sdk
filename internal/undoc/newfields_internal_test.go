@@ -109,12 +109,13 @@ func TestNewFields_What(t *testing.T) {
 		"a lenient field left empty":    {`{"soft":[{"x":1}]}`, nil},
 		"an object for a list":          {`{"rows":{"x":1}}`, nil},
 		"a hidden name":                 {`{"gender_":1,"documentType":17}`, []string{"? integer", "? string"}},
-		"inside a hidden field":         {`{"rows":[{"gender":{"kind":"a","x":1}}]}`, nil},
-		"inside a new hidden field":     {`{"documentType":{"x":1}}`, []string{"? string"}},
+		"a hidden field in a row":       {`{"rows":[{"gender":{"kind":"a","x":1}}]}`, nil},
+		"a new hidden field, an object": {`{"documentType":{"x":1}}`, []string{"? string"}},
 		"a key that repeats":            {`{"x":1,"x":"a"}`, []string{"? integer", "? string"}},
 		"a key with other letters":      {`{"nаme":1}`, []string{"? integer"}}, // a Cyrillic letter
 		"more than are told of at once": {`{"a":1,"b":1.5,"c":true,"d":{},"e":[]}`, []string{"? integer", "? number", "? boolean", "? object"}},
 		"an empty error":                {`{"errCode":"","errText":"","rows":[{"errCode":""}]}`, []string{"rows[].? string"}},
+		"an error, letter case":         {`{"ERRCODE":"a","ErrTEXT":"a"}`, nil},
 		"no object":                     {`[1]`, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -209,6 +210,18 @@ func TestNewFields_OnceAnHour(t *testing.T) {
 	assert.False(t, l.at(start.Add(2*time.Hour), "GET", body, 0), "the hour is from the last look")
 	assert.True(t, l.at(start.Add(150*time.Minute), "GET", body, 0))
 	assert.True(t, l.at(start, "GET", body, 0), "a clock that went back")
+	waitIdle(t)
+}
+
+func TestNewFields_LongestBody(t *testing.T) {
+	ResetForTests()
+	t.Cleanup(ResetForTests)
+	Configure(&Settings{OnReport: func(*Report) {}})
+	l := &looker{r: fieldsRegistry()}
+	model, now := reflect.TypeFor[fieldsBody](), time.Date(2026, 12, 31, 10, 59, 0, 0, time.UTC)
+	const longest = 256<<10 - len(`{"x":1}`)
+	assert.False(t, l.at(now, "GET", model, longest+1))
+	assert.True(t, l.at(now, "GET", model, longest))
 	waitIdle(t)
 }
 

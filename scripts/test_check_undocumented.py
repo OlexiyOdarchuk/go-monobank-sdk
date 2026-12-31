@@ -171,7 +171,7 @@ class Tree(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text()), {"GET /a": ["b"]})
 
     def test_every_edit_by_hand_fails_the_check(self):
-        for name in (cu.GO_FILE, cu.SHARED + "/where.json", cu.SHARED + "/fields.json", cu.ENDPOINTS):
+        for name in (cu.GO_FILE, cu.SHARED + "/where.json", cu.SHARED + "/fields.json", cu.ENDPOINTS, cu.ANSWERS):
             path = self.root / name
             old = path.read_text()
             new = old.replace("/a", "/b").replace('"id"', '"ib"')
@@ -181,6 +181,12 @@ class Tree(unittest.TestCase):
                 self.assertEqual(self.run_main()[0], 1)
             path.write_text(old)
             self.assertEqual(self.run_main()[0], 0)
+
+    def test_emptied_answers_fail_the_check(self):
+        (self.root / cu.ANSWERS).write_text("{}\n")
+        code, out = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn(cu.ANSWERS, out)
 
     def test_a_new_pin_needs_a_new_table(self):
         self.pins({"one": "h2"})

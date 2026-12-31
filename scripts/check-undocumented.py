@@ -6,9 +6,10 @@ status is not in the spec. Both come from internal/undoc/endpoints_gen.go,
 which this script writes from the files:
 
   * testdata/undocumented/endpoints.json: every route of the published
-    specs with its documented statuses, and the hash of each spec it was
-    read from. The specs are the SOURCES of check-spec-drift.py; a route in
-    several specs has the statuses of all of them;
+    specs with its documented statuses, the hash of each spec it was
+    read from and the hash of answers.json. The specs are the SOURCES of
+    check-spec-drift.py; a route in several specs has the statuses of all
+    of them;
   * testdata/undocumented/answers.json, written with it: every field that the
     specs give for the successful answers of a route. A test of internal/undoc
     checks that the models know them all, so that none is reported as new;
@@ -17,9 +18,10 @@ which this script writes from the files:
     from edge/report/ of monobank-rs, which owns them.
 
 Usage:  check-undocumented.py             offline, run by CI: the Go file is
-                                          what the three files give, and the
+                                          what the three files give, the
                                           hashes are those of
-                                          testdata/spec-checksums.json
+                                          testdata/spec-checksums.json, and
+                                          answers.json has its own
         check-undocumented.py --upstream  the shared lists are those on the
                                           main branch of monobank-rs; run weekly
         check-undocumented.py --update    download the lists and the specs
@@ -34,6 +36,7 @@ endpoints.json, with the Go file written to match, pass it; only --update
 reads the specs again, and its diff shows the edit.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import pathlib
@@ -176,6 +179,10 @@ def pins() -> dict[str, str]:
     return {name: pin["sha256"] for name, pin in json.loads((ROOT / PINS).read_text()).items()}
 
 
+def sha256(path: str) -> str:
+    return hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
+
+
 def go_source() -> str:
     shared = read_shared()
     table = json.loads((ROOT / ENDPOINTS).read_text())["routes"]
@@ -189,6 +196,8 @@ def check() -> int:
     for name in sorted(hashes.keys() | pinned.keys()):
         if hashes.get(name) != pinned.get(name):
             problems.append(f"{ENDPOINTS} was not read from the {name} spec pinned in {PINS}")
+    if json.loads((ROOT / ENDPOINTS).read_text()).get("answers") != sha256(ANSWERS):
+        problems.append(f"{ANSWERS} is not the file that was written with {ENDPOINTS}")
     if go_source() != (ROOT / GO_FILE).read_text():
         problems.append(f"{GO_FILE} is not what {ENDPOINTS} and {SHARED}/ give")
     for problem in problems:
@@ -246,9 +255,10 @@ def update() -> int:
     try:
         table = download_specs()
         lines = ",\n".join(f"    {json.dumps(r)}: {json.dumps(s)}" for r, s in table["routes"].items())
-        (ROOT / ENDPOINTS).write_text(
-            f'{{\n  "specs": {json.dumps(table["specs"], indent=4)[:-1]}  }},\n  "routes": {{\n{lines}\n  }}\n}}\n')
         (ROOT / ANSWERS).write_text(json.dumps(table["answers"], indent=1) + "\n")
+        (ROOT / ENDPOINTS).write_text(
+            f'{{\n  "specs": {json.dumps(table["specs"], indent=4)[:-1]}  }},\n'
+            f'  "answers": "{sha256(ANSWERS)}",\n  "routes": {{\n{lines}\n  }}\n}}\n')
     except Exception as exc:  # noqa: BLE001 — any failure keeps the old statuses
         print(f"the statuses are kept as they were: {exc}")
         code = 1

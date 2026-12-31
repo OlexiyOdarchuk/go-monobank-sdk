@@ -39,7 +39,7 @@ monoKEP), business (corp-api for legal entities), acquiring, Покупка ча
 | `examples/` | Runnable programs, part of the root module. |
 | `skills/monobank/` | Agent Skill for this SDK (`SKILL.md`, `references/`). Its Go blocks are copies of the tests in `examples/skill/`. The release workflow packs it as `monobank-skill.zip`. |
 | `scripts/check-spec-drift.py` | Compares monobank's published specs with the hashes in `testdata/spec-checksums.json`. |
-| `scripts/check-undocumented.py` | Writes (`--update`) and checks the endpoint table of `internal/undoc`: the documented statuses from the published specs, and the lists shared with monobank-rs. CI runs the offline check, a weekly workflow `--upstream`. |
+| `scripts/check-undocumented.py` | Writes (`--update`) and checks the endpoint table of `internal/undoc`: the documented statuses from the published specs, the fields of the documented answers (`testdata/undocumented/answers.json`), and the lists shared with monobank-rs. CI runs the offline check, a weekly workflow `--upstream`. |
 | `scripts/check-skill.py` | Checks that the skill's Go blocks match `examples/skill/` and that the SDK names in its prose exist (`--write` refreshes the copies). CI runs it. |
 
 ### Goroutines started by the SDK

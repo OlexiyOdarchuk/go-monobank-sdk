@@ -56,8 +56,8 @@ body:
   - type: input
     id: field
     attributes:
-      label: Name of the new field
-      description: Only for the kind new-field. The report does not have it. Leave it empty if the name itself is personal data, such as an IBAN or a person's name.
+      label: Name or names of the new fields
+      description: Only for the kind new-field. The report does not have them. Leave out a name that itself is personal data, such as an IBAN or a person's name.
   - type: textarea
     id: context
     attributes:

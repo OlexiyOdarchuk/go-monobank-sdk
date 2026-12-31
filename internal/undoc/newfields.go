@@ -55,16 +55,23 @@ func (a Answer) newFields(p process, model reflect.Type, body []byte) {
 
 func looksAt(body []byte) bool { return len(body) > 0 && len(body) <= maxScan }
 
+// Looks reports whether the process looks for new fields at all: the
+// application asked for the reports, or a test captures them.
+func Looks() bool {
+	s := Current()
+
+	return s.OnReport != nil || s.Autoreport || isCapturing()
+}
+
 // lookDue reports whether an answer of key is to be looked at now, and with
 // take counts it as looked at. While a test captures the reports there is no
 // limit.
 func lookDue(key lookKey, now time.Time, take bool) bool {
-	s := Current()
-	mu.Lock()
-	defer mu.Unlock()
-	if capturing == nil && s.OnReport == nil && !s.Autoreport {
+	if !Looks() {
 		return false
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	last, ok := st.looks[key]
 	if capturing == nil && ok && now.Sub(last) < looksEvery && !now.Before(last) {
 		return false
@@ -152,7 +159,7 @@ func (f *fieldReader) object(n *node, path Path) error {
 }
 
 // isErrorKey reports whether key belongs to the bank's error in a success. The
-// SDK reads it in every answer, so one that is there but empty is not new.
+// SDK reads it in every answer, so it is not new, whatever its value.
 func isErrorKey(key string) bool {
 	return strings.EqualFold(key, "errCode") || strings.EqualFold(key, "errText")
 }

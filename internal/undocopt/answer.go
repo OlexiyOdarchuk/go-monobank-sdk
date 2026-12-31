@@ -132,7 +132,7 @@ func (a *Answer) Missing(path string, err error) error {
 // that keeps an Answer defers it: only at its end is it known that the call
 // takes the answer. One that did not decode or lacks a field is not looked at.
 func (a *Answer) Done() {
-	if a == nil || !a.good {
+	if a == nil || !a.good || !undoc.Looks() {
 		return
 	}
 	a.good = false
