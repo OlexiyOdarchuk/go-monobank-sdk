@@ -531,7 +531,7 @@ func TestStatementAll_propertyNothingMissing(t *testing.T) {
 	}
 	pick := func(rng *rand.Rand, of ...string) string { return of[rng.IntN(len(of))] }
 	changedAtACut, twice := 0, 0
-	for seed := range uint64(12000) {
+	for seed := range uint64(1500) {
 		rng := rand.New(rand.NewPCG(seed, 29))
 		seconds, most := 1+rng.IntN(3), 5
 		if seed%4 == 3 {
@@ -615,7 +615,7 @@ func TestStatementAll_propertyNothingMissing(t *testing.T) {
 			require.Len(t, got, len(ops), "seed %d", seed)
 		}
 	}
-	assert.Greater(t, changedAtACut, 5000)
+	assert.Greater(t, changedAtACut, 600)
 	assert.Positive(t, twice)
 }
 

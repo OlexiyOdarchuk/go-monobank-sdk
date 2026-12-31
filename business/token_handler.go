@@ -97,7 +97,8 @@ func (c TokenCredentials) MarshalJSON() ([]byte, error) {
 // TokenHandlerOptions configures [NewTokenHandler].
 //
 // [TokenHandlerOptions.LogValue] and [TokenHandlerOptions.Format] show how
-// many credentials there are, not the credentials.
+// many credentials there are, not the credentials. Do not keep the options
+// after the handler is built: their fields hold the credentials as they are.
 type TokenHandlerOptions struct {
 	// Credentials is required. Normally it is one pair; while you replace the
 	// secret it is two, see [TokenHandler]. Both fields of a pair have to be

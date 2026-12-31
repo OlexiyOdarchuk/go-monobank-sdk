@@ -167,6 +167,8 @@ func TestPayslipPDF_onlyAPDF(t *testing.T) {
 			assert.ErrorIs(t, err, monobank.ErrEmptyResponse)
 		} else {
 			assert.ErrorContains(t, err, "not a PDF")
+			var marked interface{ UnusableAnswer() }
+			assert.ErrorAs(t, err, &marked, "laravelmonobank answers 502")
 			assert.NotErrorIs(t, err, monobank.ErrEmptyResponse)
 		}
 	}

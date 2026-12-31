@@ -171,6 +171,13 @@ func (w *statementWalk) given(page StatementItems, whole bool) []bool {
 	if len(w.seen) == 0 {
 		return out
 	}
+	// Only the rows of the second where the last page was cut can be in seen.
+	for i, item := range page {
+		if item.Time.Unix() > w.lo {
+			page = page[:i]
+			break
+		}
+	}
 	for i, item := range page {
 		if key := keyOf(item); w.seen[key] > 0 {
 			w.seen[key]--
