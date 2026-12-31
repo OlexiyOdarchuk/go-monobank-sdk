@@ -215,7 +215,7 @@ func TestKnownAccountStaysKnownWhenALaterListLacksIt(t *testing.T) {
 			return func(context.Context) (*bank.ClientInfo, error) {
 				info := &bank.ClientInfo{ID: id}
 				for _, a := range accounts {
-					info.Jars = append(info.Jars, bank.Jar{ID: a})
+					info.Accounts = append(info.Accounts, bank.Account{AccountID: a})
 				}
 
 				return info, nil

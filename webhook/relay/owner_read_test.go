@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,8 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
@@ -230,29 +233,31 @@ func TestPanicOfTheOwnersReaderIsAFailedRead(t *testing.T) {
 	})
 }
 
-// Two checks wait for one read that fails, and both clients leave before it
-// ends. The failure is reported once.
+// Two checks wait for one read that fails, before or after both clients have
+// left. The failure is reported once.
 func TestFailedReadOfTheAccountCheckIsReportedOnce(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
-			time.Sleep(2 * time.Second)
+	for _, took := range []time.Duration{500 * time.Millisecond, 2 * time.Second} {
+		synctest.Test(t, func(t *testing.T) {
+			info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
+				time.Sleep(took)
 
-			return nil, errors.New("down")
-		}}
-		var log errs
-		r := newRelay(t, Options{Owner: info, OnError: log.add, API: &APIOptions{
-			IngressURL: "https://relay.example/mono/hook",
-			AccountCheck: &AccountCheck{
-				Options: []monobank.Option{monobank.WithHTTPClient(&http.Client{Transport: &fakeBank{}})},
-			},
-		}}, &attemptLog{answer: answerWith(ok200)})
-		for _, token := range []string{ownerToken, otherToken} {
-			go checkToken(r, token) // gives up after 1 s
-		}
-		time.Sleep(3 * time.Second)
-		assert.Equal(t, reportClientID+"\n", log.text())
-		assert.Equal(t, int32(1), info.reads.Load())
-	})
+				return nil, errors.New("down")
+			}}
+			var log errs
+			r := newRelay(t, Options{Owner: info, OnError: log.add, API: &APIOptions{
+				IngressURL: "https://relay.example/mono/hook",
+				AccountCheck: &AccountCheck{
+					Options: []monobank.Option{monobank.WithHTTPClient(&http.Client{Transport: &fakeBank{}})},
+				},
+			}}, &attemptLog{answer: answerWith(ok200)})
+			for _, token := range []string{ownerToken, otherToken} {
+				go checkToken(r, token) // gives up after 1 s
+			}
+			time.Sleep(3 * time.Second)
+			assert.Equal(t, reportClientID+"\n", log.text())
+			assert.Equal(t, int32(1), info.reads.Load())
+		})
+	}
 }
 
 // The owner's ids do not take places among the last 1024 of other people.
@@ -262,4 +267,119 @@ func TestOwnersAccountIsNotKeptAsSomeoneElses(t *testing.T) {
 	require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("card", "1", 1))))
 	require.NoError(t, r.Shutdown(t.Context()))
 	assert.False(t, r.owner.notOwner.has("card"))
+}
+
+const reportNoAccounts = "relay: the owner's accounts could not be read from client-info: the answer has no accounts; " +
+	"events of accounts not known yet are not relayed until a later read"
+
+// The owner has an account at least, so an answer without any is not a list
+// that an account can be missing from. What it does name counts.
+func TestClientInfoWithoutAccountsIsAFailedRead(t *testing.T) {
+	for name, answer := range map[string]*bank.ClientInfo{
+		"absent":    {},
+		"empty":     {Accounts: bank.Accounts{}},
+		"only jars": {ID: ownerID, Jars: bank.Jars{{ID: "jar"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) { return answer, nil }}
+				l := &attemptLog{answer: answerWith(ok200)}
+				var log errs
+				r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+				assert.False(t, relayed(t, r, l, stmt("card", "1", 1)))
+				assert.Equal(t, reportNoAccounts+"\n", log.text())
+				assert.Equal(t, len(answer.Jars) > 0, relayed(t, r, l, stmt("jar", "2", 1)))
+
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				info.answer = ownerInfo
+				assert.True(t, relayed(t, r, l, stmt("card", "3", 1)), "card is not kept as someone else's")
+			})
+		})
+	}
+}
+
+// The event of a jar that such an answer names is relayed.
+func TestJarOfClientInfoWithoutAccountsIsRelayed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		info := &fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) {
+			return &bank.ClientInfo{Jars: bank.Jars{{ID: "jar"}}}, nil
+		}}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		assert.True(t, relayed(t, r, l, stmt("jar", "1", 1)))
+		assert.Empty(t, log.text())
+	})
+}
+
+// The account-token check uses the clientId of such an answer if it has one,
+// and else reports the failure.
+func TestClientIDOfClientInfoWithoutAccounts(t *testing.T) {
+	for _, id := range []string{ownerID, ""} {
+		o := newOwner(&fakeInfo{answer: func(context.Context) (*bank.ClientInfo, error) { return &bank.ClientInfo{ID: id}, nil }})
+		got, ok, problem := o.clientID(t.Context())
+		assert.Equal(t, id, got)
+		assert.Equal(t, id != "", ok)
+		if ok {
+			assert.NoError(t, problem)
+		} else {
+			assert.EqualError(t, problem, reportClientID)
+		}
+	}
+}
+
+// ownReader is a reader of the caller's around the SDK's client.
+type ownReader struct {
+	*personal.Client
+	marked bool
+}
+
+func (o *ownReader) ClientInfo(ctx context.Context) (*bank.ClientInfo, error) {
+	o.marked = noretry.Is(ctx)
+
+	return o.Client.ClientInfo(ctx)
+}
+
+// One read is one request, also when the bank answers what the SDK's client
+// would repeat. A reader of the caller's own decides that itself.
+func TestReadIsOneRequest(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusTooManyRequests} {
+		for _, own := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				client := personal.New("tok",
+					monobank.WithBaseURL("http://127.0.0.1:1"),
+					monobank.WithRateLimiter(monobank.NewLimiter(time.Minute, 10)),
+					monobank.WithHTTPDoer(doerFunc(func(*http.Request) (*http.Response, error) {
+						calls++
+						rec := httptest.NewRecorder()
+						rec.WriteHeader(status)
+
+						return rec.Result(), nil
+					})))
+				reader := &ownReader{Client: client}
+				var owner ClientInfoReader = client
+				if own {
+					owner = reader
+				}
+				read := func() *Relay {
+					calls = 0
+
+					return newRelay(t, Options{Owner: owner}, &attemptLog{answer: answerWith(ok200)})
+				}
+
+				r := read()
+				require.NoError(t, r.Forward(t.Context(), delivery(t, stmt("card", "1", 1))))
+				require.NoError(t, r.Shutdown(t.Context()))
+				assert.Equal(t, own, calls > 1, "event: %d calls after HTTP %d", calls, status)
+
+				r = read()
+				_, ok, _ := r.owner.clientID(t.Context())
+				assert.False(t, ok)
+				assert.Equal(t, own, calls > 1, "check: %d calls after HTTP %d", calls, status)
+				assert.False(t, reader.marked)
+			})
+		}
+	}
 }

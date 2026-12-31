@@ -10,7 +10,9 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retrywait"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/personal"
 )
 
 const (
@@ -255,8 +257,10 @@ func (o *owner) read(ctx context.Context, r *ownerRead) {
 	info, err := readClientInfo(ctx, o.reader)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if err == nil {
+	if info != nil {
 		o.remember(info)
+	}
+	if err == nil {
 		for _, account := range r.asked {
 			if _, known := o.lookLocked(account); !known {
 				o.notOwner.add(account)
@@ -267,7 +271,10 @@ func (o *owner) read(ctx context.Context, r *ownerRead) {
 	close(r.done)
 }
 
-// readClientInfo calls reader; its error is what an event reports.
+// readClientInfo calls reader; its error is what an event reports. An
+// answer without accounts is returned with an error: the owner has one at
+// least, so it is no list that an account can be missing from, but the ids
+// it does name are the owner's.
 func readClientInfo(ctx context.Context, reader ClientInfoReader) (info *bank.ClientInfo, err error) {
 	defer func() {
 		// net/http recovers a panic of its own goroutines only.
@@ -276,6 +283,11 @@ func readClientInfo(ctx context.Context, reader ClientInfoReader) (info *bank.Cl
 				"events of accounts not known yet are not relayed until a later read: ClientInfo panicked: %v", p)
 		}
 	}()
+	// One read is one request: the bank allows one a minute. A reader of the
+	// caller's own may make other calls with the context, so it gets no mark.
+	if _, ok := reader.(*personal.Client); ok {
+		ctx = noretry.With(ctx)
+	}
 	info, err = reader.ClientInfo(ctx)
 	if err != nil {
 		// A client that was waiting to retry returns the deadline together
@@ -293,6 +305,10 @@ func readClientInfo(ctx context.Context, reader ClientInfoReader) (info *bank.Cl
 	}
 	if info == nil {
 		return nil, errors.New("relay: the owner's accounts could not be read from client-info: the answer is empty; " +
+			"events of accounts not known yet are not relayed until a later read")
+	}
+	if len(info.Accounts) == 0 {
+		return info, errors.New("relay: the owner's accounts could not be read from client-info: the answer has no accounts; " +
 			"events of accounts not known yet are not relayed until a later read")
 	}
 

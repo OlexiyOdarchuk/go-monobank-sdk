@@ -213,8 +213,8 @@ func TestClientInfoIsWaitedForUntilThreeSecondsAfterArrival(t *testing.T) {
 	})
 }
 
-// The owner's client retries a 429 by itself, so what it returns when the
-// 3 s run out holds both the deadline and the bank's answer. The report
+// A reader of the caller's own may retry a 429, so what it returns when the
+// time runs out holds both the deadline and the bank's answer. The report
 // names the answer: that is what the program's owner can act on.
 func TestUnreadableClientInfoNamesTheAnswerNotTheDeadline(t *testing.T) {
 	for name, retryAfter := range map[string]string{"pause refused": "20", "waiting for the limiter": ""} {
@@ -233,7 +233,7 @@ func TestUnreadableClientInfoNamesTheAnswerNotTheDeadline(t *testing.T) {
 					})))
 				l := &attemptLog{answer: answerWith(ok200)}
 				var log errs
-				r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+				r := newRelay(t, Options{Owner: &ownReader{Client: info}, OnError: log.add}, l)
 
 				assert.False(t, relayed(t, r, l, stmt("card", "1", -1)))
 				assert.Contains(t, log.text(), "HTTP 429")

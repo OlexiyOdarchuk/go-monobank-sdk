@@ -464,7 +464,7 @@ func (a *api) publish(next []registration, kept map[*target]bool) {
 }
 
 // removeFailing removes t if it has had no success for FailureTTL and has
-// lost lostToRemove events.
+// lost lostToRemove events, unless it was paused meanwhile.
 func (r *Relay) removeFailing(t *target) {
 	a := r.api
 	if err := a.lockChanges(r.ctx); err != nil {
@@ -473,7 +473,7 @@ func (r *Relay) removeFailing(t *target) {
 	removed := false
 	err := a.applyTargets(func(gs []registration) ([]registration, error) {
 		return slices.DeleteFunc(gs, func(g registration) bool {
-			if g.target == t && t.failedFor(a.failureTTL, time.Now()) {
+			if g.target == t && !g.off() && t.failedFor(a.failureTTL, time.Now()) {
 				removed = true
 			}
 

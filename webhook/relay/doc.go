@@ -85,7 +85,7 @@
 //   - 3 s have passed since it arrived, which a slow body or a wait for the
 //     bank's key may have taken already: the relay waits no longer. It
 //     starts no read with less than 100 ms of the 3 s left;
-//   - client-info could not be read;
+//   - client-info could not be read, or its answer had no accounts;
 //   - client-info was read less than a minute ago, and the account was not in
 //     it, or that read failed. It may be a jar made since.
 //
@@ -101,7 +101,8 @@
 // reported. An id once listed stays the owner's, also when a later
 // client-info lacks it.
 //
-// A read may take 5 s and goes on when its event no longer waits: a late
+// A read may take 5 s, and with a *personal.Client it is one request, not
+// repeated when it fails. It goes on when its event no longer waits: a late
 // answer serves the events that come after it.
 //
 // The reads share the token's limit of one client-info call a minute: if
@@ -447,7 +448,8 @@
 // [APIOptions.FailureTTL] (24 hours) after it began to fail, if at least
 // three events have been given up for it since then. The attempts of one
 // event count once, and an event lost to a pause, a full queue or Shutdown
-// does not count. One that gets no events is not failing. Both the time and
+// does not count. A paused target is not removed, and an attempt that fails
+// after the pause does not count. One that gets no events is not failing. Both the time and
 // the events count anew after a success, once it has answered the GET of a
 // new registration, or is no longer paused; the events also after a restart.
 //

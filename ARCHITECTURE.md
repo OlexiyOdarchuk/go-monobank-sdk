@@ -1109,10 +1109,14 @@ context or the time and also while a read is in progress. For another account th
 starts a read or joins the one in progress (`ownerRead`, one at a time), and waits for it
 until 3 s after the event arrived. An event with less than 100 ms of that left starts none.
 The read has a goroutine and a limit of its own (5 s), because the next one is a minute away:
-an answer that comes after its event has given up updates the ids all the same. What a read
+an answer that comes after its event has given up updates the ids all the same. With a
+`*personal.Client` it is one request (`internal/noretry`); a reader of the caller's own gets
+the context without that mark, because it may make other calls with it. What a read
 lists is added to the known ids: an id never changes owner, so an answer without it takes
 nothing away. What it does not list is someone else's only for events that arrived before the
-read began; a later one may be of a jar made since. An event whose account stays unknown (the
+read began; a later one may be of a jar made since. An answer without accounts is a failed
+read that tells nothing about the ids it lacks, but those it names, and its clientId, are
+used. An event whose account stays unknown (the
 time ran out, the read failed, or the last one was under a minute ago) is not relayed and is
 one report to `OnError`, without the id; one of an account known to be someone else's is
 silent. While the relay is stopping, the
@@ -1255,7 +1259,8 @@ reachable; those of the account and the admin have their own, which
 (`target.lost`): with the time alone, one lost event, a quiet day and one more were enough.
 The count is in memory only; the state file has the time. An event counts when it is given
 up, not at a failed attempt, so a short outage after a quiet day does not remove a target
-whose retries would succeed. Validation GETs are limited (`checkLimiter`): one in flight
+whose retries would succeed. A paused target is not removed, and an attempt that fails after
+the pause changes neither the time nor the count. Validation GETs are limited (`checkLimiter`): one in flight
 and 10 a minute per owner, 16 in flight in the relay; past that `429 RATE_LIMITED`, with
 nothing fetched or saved. The relay-wide limit of targets answers `409 TOO_MANY_TARGETS`,
 that of a key `409 KEY_FULL`. A stored target that the options no longer allow is held back
