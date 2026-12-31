@@ -42,6 +42,7 @@ func TestReturnOrder_statusOtherThanOK(t *testing.T) {
 		`{"status":" OK "}`:                  {" OK ", []string{"status "}},
 		`{"status":" ","message":"чекайте"}`: {"", []string{"no status"}},
 		`{"status":{},"message":"чекайте"}`:  {"", []string{"no status"}},
+		`{"status":["OK"]}`:                  {"", []string{"no status"}},
 	} {
 		got, err := answering(t, http.StatusOK, body).ReturnOrder(t.Context(), in)
 		require.ErrorIs(t, err, installment.ErrIncompleteResponse, body)
@@ -65,16 +66,16 @@ func TestConfirmReject_anotherOrder(t *testing.T) {
 	for name, call := range map[string]func(*installment.Client, context.Context, string) (*installment.OrderStateInfo, error){
 		"confirmed": (*installment.Client).ConfirmOrder, "cancelled": (*installment.Client).RejectOrder,
 	} {
-		c := answering(t, http.StatusOK, `{"order_id":" AB-other ","state":"SUCCESS","order_sub_state":"ACTIVE"}`)
+		c := answering(t, http.StatusOK, `{"order_id":"FA4A8249-336E-4E6D-9B85-79BC8BE62377","state":"SUCCESS","order_sub_state":"ACTIVE"}`)
 		got, err := call(c, t.Context(), "ab-mine")
 		require.ErrorIs(t, err, installment.ErrIncompleteResponse)
 		require.ErrorContains(t, err, "another order_id")
 		require.ErrorContains(t, err, "the bank may have "+name)
-		assert.NotContains(t, err.Error(), "AB-other")
+		assert.NotContains(t, err.Error(), "FA4A8249")
 		assert.NotContains(t, err.Error(), "ab-mine")
 		assert.Nil(t, got)
 
-		for _, same := range []string{"AB-other", "ab-OTHER", " AB-other "} { // a UUID has either case
+		for _, same := range []string{"FA4A8249-336E-4E6D-9B85-79BC8BE62377", "fa4a8249-336e-4e6d-9b85-79bc8be62377"} { // a UUID has either case
 			_, err = call(c, t.Context(), same)
 			require.NoError(t, err, same)
 		}
@@ -82,12 +83,12 @@ func TestConfirmReject_anotherOrder(t *testing.T) {
 }
 
 func TestOrderState_anotherOrder(t *testing.T) {
-	c := answering(t, http.StatusOK, `{"order_id":"AB-other","state":"SUCCESS","order_sub_state":"ACTIVE"}`)
-	got, err := c.OrderState(t.Context(), "ab-mine")
+	c := answering(t, http.StatusOK, `{"order_id":"o-1","state":"SUCCESS","order_sub_state":"ACTIVE"}`)
+	got, err := c.OrderState(t.Context(), "O-1") // not a UUID, so the case counts
 	require.EqualError(t, err, "installment: incomplete response: the answer has another order_id")
 	require.ErrorIs(t, err, installment.ErrIncompleteResponse)
 	assert.Nil(t, got)
-	_, err = c.OrderState(t.Context(), "ab-OTHER")
+	_, err = c.OrderState(t.Context(), "o-1")
 	require.NoError(t, err)
 }
 
@@ -122,6 +123,13 @@ func TestDailyReport_rows(t *testing.T) {
 		"odd fields": {`{"order_id":2,"invoice_number":5,"order_date":{},"pay_parts":"many","commission_percent":[],` +
 			`"operation_timestamp":false,"odb_contract_number":[1],"total_sum":1,"transferred_sum":1,"commission":0.5}`,
 			&installment.ReportOrder{OrderID: "2", InvoiceNumber: "5", TotalSum: uah(100), TransferredSum: uah(100), Commission: uah(50)}, "", nil},
+		"not an object": {`"SECRET"`, nil, "operation 2: not an object", installment.ErrIncompleteResponse},
+		"a number":      {`5`, nil, "operation 2: not an object", installment.ErrIncompleteResponse},
+		"null":          {`null`, nil, "operation 2: not an object", installment.ErrIncompleteResponse},
+		"no order_id": {`{"total_sum":1,"transferred_sum":1,"commission":1}`, nil,
+			"operation 2: no order_id", installment.ErrIncompleteResponse},
+		"order_id blank": {`{"order_id":" ","total_sum":1,"transferred_sum":1,"commission":1}`, nil,
+			"operation 2: no order_id", installment.ErrIncompleteResponse},
 		"no total_sum": {`{"order_id":"2","transferred_sum":1,"commission":1}`, nil,
 			"operation 2: no total_sum", installment.ErrIncompleteResponse},
 		"transferred_sum null": {`{"order_id":"2","total_sum":1,"transferred_sum":null,"commission":1}`, nil,
@@ -240,7 +248,7 @@ func TestResultCallback_isAnAddress(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{
-		"not a URL", "SECRET", "/callback", "https://", "https:///callback", "ftp://shop.example.com/", "https://shop.example.com/a b",
+		"not a URL", "SECRET", "shop.example.com/callback", "//shop.example.com/callback", "/callback", "https://", "https:///callback", "ftp://shop.example.com/", "https://shop.example.com/a b",
 		" https://shop.example.com/callback", "https://shop.example.com:0/", "https://user@shop.example.com/", "https://shop.example.com/#x",
 	} {
 		assertRefused(t, installment.ErrInvalidResultCallback, order(bad))
@@ -262,6 +270,31 @@ func TestResultCallback_isAnAddress(t *testing.T) {
 	sent, _ := send(t, order(""))
 	require.Len(t, sent, 1)
 	assert.NotContains(t, string(sent[0]), "result_callback")
+}
+
+// The states are those of the spec's table: goods given and the plan active,
+// the plan paid in full, the goods returned.
+func TestIsPaid(t *testing.T) {
+	for body, want := range map[string]bool{
+		`"state":"SUCCESS","order_sub_state":"ACTIVE"`:                       true,
+		`"state":"SUCCESS","order_sub_state":"DONE"`:                         true,
+		`"state":"SUCCESS","order_sub_state":"RETURNED"`:                     false,
+		`"state":"SUCCESS"`:                                                  false,
+		`"state":"SUCCESS","order_sub_state":""`:                             false,
+		`"state":"SUCCESS","order_sub_state":["ACTIVE"]`:                     false,
+		`"state":"SUCCESS","order_sub_state":"NEW_ONE"`:                      false,
+		`"state":"IN_PROCESS","order_sub_state":"WAITING_FOR_STORE_CONFIRM"`: false,
+		`"state":"IN_PROCESS","order_sub_state":"ACTIVE"`:                    false,
+		`"state":"FAIL","order_sub_state":"DONE"`:                            false,
+	} {
+		body = `{"order_id":"o",` + body + `}`
+		state, err := answering(t, http.StatusOK, body).OrderState(t.Context(), "o")
+		require.NoError(t, err, body)
+		assert.Equal(t, want, state.IsPaid(), body)
+		callback, err := installment.ParseCallback([]byte(body))
+		require.NoError(t, err, body)
+		assert.Equal(t, want, callback.IsPaid(), body)
+	}
 }
 
 // http is refused, but for a loopback host, unless the option allows it. The

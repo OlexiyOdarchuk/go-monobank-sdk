@@ -166,7 +166,10 @@ func readAccounts(ctx context.Context, cli *openbanking.Client, consentID string
 		AccountOptions: base,
 		WithBalance:    true,
 	})
-	if err != nil {
+	if errors.Is(err, openbanking.ErrUnreadableRow) {
+		// The other accounts and balances came beside this error.
+		fmt.Println("the list is not complete:", err)
+	} else if err != nil {
 		return err
 	}
 	if len(accounts) == 0 {

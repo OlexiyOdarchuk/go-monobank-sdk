@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/webhookurl"
 )
@@ -97,26 +98,7 @@ func checkProducts(products []Product) error {
 // isUUID reports whether s is 8-4-4-4-12 hexadecimal digits, in either
 // case, and not the nil UUID. Other spellings of a UUID (braces, a
 // urn:uuid: prefix, no hyphens) are not what format uuid means.
-func isUUID(s string) bool {
-	if len(s) != len(nilUUID) || s == nilUUID {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-				return false
-			}
-		}
-	}
-
-	return true
-}
+func isUUID(s string) bool { return s != nilUUID && sameid.IsUUID(s) }
 
 var errInsecureResultCallback = fmt.Errorf(
 	"%w: it must be https for non-loopback hosts (WithInsecureResultCallback allows http)", ErrInvalidResultCallback)

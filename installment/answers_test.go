@@ -427,7 +427,7 @@ func TestDecodeErrorsNameTheField(t *testing.T) {
 		{`{"orders":[{"order_id":"o","total_sum":1,"transferred_sum":1,"commission":true}]}`, report,
 			"installment: incomplete response: operation 1: commission: installment: invalid money value: not a decimal number"},
 		{`{"orders":"4149"}`, report, pre + `field "orders" is not a list`},
-		{`{"orders":[{"order_id":"o"},"4149"]}`, report, pre + `field "orders[1]" is not an object`},
+		{`{"orders":[{"order_id":"o"},"4149"]}`, report, "installment: incomplete response: operation 1: no total_sum; operation 2: not an object"},
 		{`{"order_id":4149}`, order, pre + `field "order_id" is not text; the operation may have been done`},
 		// Only the last value of a repeated key is looked at.
 		{`{"order_id":4149,"order_id":"i"}`, state, pre + "a field has a value of another type"},

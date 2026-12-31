@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/sameid"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -164,8 +164,7 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 	if isBlank(string(out.State)) {
 		return nil, incomplete(seen, "state", "no state")
 	}
-	// An order_id is a UUID, the same one in either case.
-	if !strings.EqualFold(strings.TrimSpace(out.OrderID), strings.TrimSpace(orderID)) {
+	if !sameid.Equal(out.OrderID, orderID) {
 		seen.Drop()
 
 		return nil, fmt.Errorf("%w: the answer has another order_id", ErrIncompleteResponse)
@@ -213,8 +212,8 @@ func readBeforeRepeat(err error, done string) error {
 //
 // Hand the goods over only when [Client.OrderState] says so
 // ([OrderStateInfo.IsWaitingForStoreConfirm]), and take the plan as active
-// only on the state that this answer has, SUCCESS: a nil error alone says
-// neither. An answer about another order_id is [ErrIncompleteResponse].
+// only when [OrderStateInfo.IsPaid] of this answer is true: a nil error alone
+// says neither, and SUCCESS is also the state of a returned order. An answer about another order_id is [ErrIncompleteResponse].
 //
 // An [*APIError] with a 4xx status other than 408 means the bank
 // refused the call.

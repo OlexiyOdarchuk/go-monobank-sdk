@@ -34,6 +34,8 @@ type QRCartIdentifierResponse struct {
 //     of a new cart (seen on 2026-12-24); the spec names only the 404.
 //   - No [Client.ConfirmOrder] call is needed: the order is confirmed
 //     automatically, and no WAITING_FOR_STORE_CONFIRM callback is sent.
+//     Hand the goods over at SUCCESS/ACTIVE, when [OrderStateInfo.IsPaid]
+//     is true.
 //   - The cart lives 15 minutes. If the code is not scanned, a
 //     FAIL/CONFIRM_TIME_EXPIRED callback ([SubConfirmTimeExpired]) is
 //     sent. If the client scanned it but did not confirm within 15

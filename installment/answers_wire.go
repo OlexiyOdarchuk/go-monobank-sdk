@@ -156,7 +156,7 @@ func (l *lostRows) err() error {
 
 // reportWire reads a [DailyReportResponse].
 type reportWire struct {
-	Orders []reportOrderWire `json:"orders"`
+	Orders []soft[*reportOrderWire] `json:"orders"`
 }
 
 type reportOrderWire struct {
@@ -181,24 +181,38 @@ func (w *reportOrderWire) order() ReportOrder {
 	}
 }
 
-// read returns the operations whose three amounts could be read.
+// lacks says what the operation cannot do without and does not have, nil if it
+// has all: its id and its three amounts. field is where.
+func (w *reportOrderWire) lacks() (field string, err error) {
+	if w == nil {
+		return "", errors.New("not an object")
+	}
+	if isBlank(string(w.OrderID)) {
+		return ".order_id", errors.New("no order_id")
+	}
+	for _, amount := range []struct {
+		name string
+		sum  *sum
+	}{{"total_sum", &w.TotalSum}, {"transferred_sum", &w.TransferredSum}, {"commission", &w.Commission}} {
+		if err := amount.sum.lost(amount.name); err != nil {
+			return "." + amount.name, err
+		}
+	}
+
+	return "", nil
+}
+
+// read returns the operations that lack nothing.
 func (w *reportWire) read() ([]ReportOrder, lostRows) {
 	var lost lostRows
 	orders := make([]ReportOrder, 0, len(w.Orders))
-rows:
-	for i := range w.Orders {
-		row := &w.Orders[i]
-		for _, amount := range []struct {
-			name string
-			sum  *sum
-		}{{"total_sum", &row.TotalSum}, {"transferred_sum", &row.TransferredSum}, {"commission", &row.Commission}} {
-			if err := amount.sum.lost(amount.name); err != nil {
-				lost.add("orders[]."+amount.name, fmt.Errorf("operation %d: %w", i+1, err))
+	for i, row := range w.Orders {
+		if field, err := row.v.lacks(); err != nil {
+			lost.add("orders[]"+field, fmt.Errorf("operation %d: %w", i+1, err))
 
-				continue rows
-			}
+			continue
 		}
-		orders = append(orders, row.order())
+		orders = append(orders, row.v.order())
 	}
 
 	return orders, lost

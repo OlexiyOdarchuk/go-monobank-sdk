@@ -50,6 +50,7 @@ internal/transport     HTTP transport of the SDK's own clients, time limits     
 internal/undoc         reports of undocumented API behaviour: names, types   internal
 internal/undocopt      gives the root client a package's models, for undoc   internal
 internal/useragent     the User-Agent of every request to the bank          -
+internal/sameid        compares the id of an answer with the one asked for
 internal/webhookurl    checks the address given to SetWebHook, SaveWebhook   -
 internal/webhookurltest  addresses for the tests of that check               -
 
@@ -150,7 +151,8 @@ known field at all, because an order not made through the API may lack `store_or
 After `ConfirmOrder`, `RejectOrder` and `ReturnOrder` the text of that error also says that the
 bank may have done the work and that the order has to be read before a repeat. A 200 of
 `ReturnOrder` with a status other than `OK` and an answer of `OrderState`, `ConfirmOrder` or
-`RejectOrder` about another order are that error too.
+`RejectOrder` about another order are that error too. Ids are compared by `internal/sameid`: two
+UUIDs without regard to case, any other text exactly.
 
 A list whose rows stand alone keeps the readable ones: `openbanking.Accounts` and `Balances`
 (`ErrUnreadableRow`), the operations of `installment.DailyReport` and the returns of `OrderData`
@@ -371,8 +373,8 @@ with `ErrRateLimited` wrapped around it for a 429.
 The jar endpoints are in no published spec, so an answer is checked only for what a jar
 cannot do without: `ByLongID` returns an error for one without `jarId`, `amount` or
 `currency`, `ByShortID` for one with none of its jar fields or with a blank id and no other, and a
-missing `jarAmount` shows in `SendInfo.HasJarAmount`. Every error about a 200 wraps an `*APIError`
-with that status.
+missing `jarAmount` shows in `SendInfo.HasJarAmount`. The error of a 200 that was read to its
+end wraps an `*APIError` with that status; that of one that broke off is the error of the read.
 
 Client-side throttling is opt-in (`monobank.WithRateLimiter`) and applies to every
 attempt, retries included. A token that cannot be one is refused before the wait, so it takes no

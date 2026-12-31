@@ -79,7 +79,8 @@ type CallbackHandlerOptions struct {
 	// when the bank sent it. As the spec's flow has it, when OrderState
 	// answers IN_PROCESS/WAITING_FOR_STORE_CONFIRM, hand over the goods,
 	// then call [Client.ConfirmOrder]; a QR cart is confirmed without
-	// that call, and its SUCCESS/ACTIVE is when to hand over. Record the
+	// that call, and its SUCCESS/ACTIVE is when to hand over
+	// ([OrderStateInfo.IsPaid]; SUCCESS alone is also a returned order). Record the
 	// handover once per order_id, so a callback that comes again does
 	// not hand over the goods a second time. When ConfirmOrder fails,
 	// keep the order and check it with OrderState again, as its godoc

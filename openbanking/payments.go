@@ -264,7 +264,8 @@ func (c *Client) CancelPayment(ctx context.Context, product PaymentProduct, paym
 //
 // After a 201 whose answer cannot be used or has an errCode, an errorCode or an
 // errorDescription the error is an [AcceptedError],
-// and the result has what could be read. Do not repeat the call then.
+// and the result has what could be read. Do not repeat the call then. A
+// scaRedirect link without an address is such an answer.
 //
 // Under [SCARedirect] the response carries Links.SCARedirect — send
 // the PSU there. Under [SCADecoupled] it does not: the PSU confirms

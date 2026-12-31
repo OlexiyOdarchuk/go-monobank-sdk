@@ -184,7 +184,8 @@ func (c *Client) CreateConsent(
 //
 // After a 201 whose answer cannot be used or has an errCode, an errorCode or an
 // errorDescription the error is an [AcceptedError],
-// and the result has what could be read. Do not repeat the call then.
+// and the result has what could be read. Do not repeat the call then. A
+// scaRedirect link without an address is such an answer.
 //
 // Track the outcome with [Client.ConsentStatus] — the consent becomes
 // usable at [ConsentValid].
