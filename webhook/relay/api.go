@@ -57,8 +57,8 @@ type APIOptions struct {
 	// refuses it as a target.
 	//
 	// Its host and port are written as for a target registered over HTTP: a
-	// DNS name in ASCII (its xn-- form) or an IP address in canonical form,
-	// and no empty port or one with a leading zero. Plain http, a private
+	// DNS name in ASCII (its xn-- form), without "_", or an IP address in
+	// canonical form, and no empty port or one with a leading zero. Plain http, a private
 	// address and any port are allowed. [New] also refuses an address with a
 	// backslash, text that is not UTF-8 or a path segment "." or "..".
 	IngressURL string
@@ -250,7 +250,7 @@ func checkIngressURL(raw string) error {
 		return fmt.Errorf("%w: it cannot be parsed", invalid)
 	}
 
-	if _, err := portAsWritten(u, invalid); err != nil {
+	if err := portAsWritten(u, invalid, "from 1 to 65535, without a leading zero", func(int) bool { return true }); err != nil {
 		return err
 	}
 	_, err = hostAsWritten(u, invalid)

@@ -76,14 +76,24 @@ func forbiddenAddr(addr netip.Addr) bool {
 	if addr.Is4() {
 		return inAny(forbiddenIPv4, addr)
 	}
+	if v4, ok := carriedIPv4(addr); ok {
+		return inAny(forbiddenIPv4, v4)
+	}
+
+	return !globalUnicast.Contains(addr) || inAny(forbiddenIPv6, addr)
+}
+
+// carriedIPv4 returns the IPv4 address that a nat64 or a sixToFour address
+// carries. The other bits of a sixToFour one do not count.
+func carriedIPv4(addr netip.Addr) (netip.Addr, bool) {
 	b := addr.As16()
 	switch {
 	case nat64.Contains(addr):
-		return inAny(forbiddenIPv4, netip.AddrFrom4([4]byte(b[12:16])))
+		return netip.AddrFrom4([4]byte(b[12:16])), true
 	case sixToFour.Contains(addr):
-		return inAny(forbiddenIPv4, netip.AddrFrom4([4]byte(b[2:6])))
+		return netip.AddrFrom4([4]byte(b[2:6])), true
 	default:
-		return !globalUnicast.Contains(addr) || inAny(forbiddenIPv6, addr)
+		return netip.Addr{}, false
 	}
 }
 
@@ -127,33 +137,27 @@ func checkTargetURL(raw, ingress string, allowPrivate bool) error {
 
 // checkPort checks the port of a target: in canonical form, 443 or above 1024.
 func checkPort(u *url.URL) error {
-	port, err := portAsWritten(u, errAddressForbidden)
-	if err != nil {
-		return err
-	}
-	if port != 443 && port <= 1024 && u.Port() != "" {
-		return fmt.Errorf("%w: the port must be 443 or from 1025 to 65535", errAddressForbidden)
-	}
-
-	return nil
+	return portAsWritten(u, errAddressForbidden, "443 or from 1025 to 65535",
+		func(port int) bool { return port == 443 || port > 1024 })
 }
 
-// portAsWritten returns the port of u, 0 if it has none. An error, which wraps
-// invalid, says that it is not in canonical form.
-func portAsWritten(u *url.URL, invalid error) (int, error) {
+// portAsWritten checks that u has no port, or one in canonical form that
+// allowed takes. An error wraps invalid and gives rule, what the port must be.
+func portAsWritten(u *url.URL, invalid error, rule string, allowed func(port int) bool) error {
 	if strings.HasSuffix(u.Host, ":") {
-		return 0, fmt.Errorf("%w: the port is empty", invalid)
+		return fmt.Errorf("%w: the port is empty", invalid)
 	}
 	p := u.Port()
 	if p == "" {
-		return 0, nil
+		return nil
 	}
 	n, err := strconv.Atoi(p)
-	if err != nil || p[0] == '0' || p[0] == '+' || n < 1 || n > 65535 {
-		return 0, fmt.Errorf("%w: the port must be from 1 to 65535, without a leading zero", invalid)
+	// A leading zero or a sign is not a port in canonical form.
+	if err != nil || p[0] == '0' || p[0] == '+' || n > 65535 || !allowed(n) {
+		return fmt.Errorf("%w: the port must be %s", invalid, rule)
 	}
 
-	return n, nil
+	return nil
 }
 
 // targetHost checks the host of a target: its form, and that an IP literal is
@@ -242,7 +246,8 @@ func validDNSName(host string) bool {
 // It is wider than sameURL, as servers take more than one spelling of a
 // path for the same: the scheme and the query do not count, nor a trailing
 // dot of the host, nor how the path is escaped, or slashes and dots in it
-// that change nothing.
+// that change nothing. An IPv6 address that carries an IPv4 one is the same
+// address in another form.
 func reachesIngress(u *url.URL, ingress string) bool {
 	v, err := url.Parse(ingress)
 	if err != nil {
@@ -258,7 +263,16 @@ func location(u *url.URL) string {
 		port = ""
 	}
 
-	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") + ":" + port + path.Clean("/"+u.Path)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if v4, ok := carriedIPv4(addr); ok {
+			addr = v4
+		}
+		host = addr.String()
+	}
+
+	return host + ":" + port + path.Clean("/"+u.Path)
 }
 
 // sameURL reports whether u is the URL raw as relay/1 compares URLs:
