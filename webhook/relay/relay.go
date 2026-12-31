@@ -434,7 +434,9 @@ func (*Relay) Sealed(relayseal.Seal) {}
 // ForwardRepeat is Forward for an event the handler has processed before. It
 // passes on only one that Forward did not pass on because of its counter of
 // relays, see [HopsHeader]. webhook.Handler calls it; the type of its second
-// parameter keeps it for this module.
+// parameter keeps it for this module. A type that embeds *Relay and has a
+// Forward of its own does not see such a repeat there, also when that Forward
+// pauses.
 func (r *Relay) ForwardRepeat(ctx context.Context, _ relayseal.Seal, d *webhook.RelayDelivery) error {
 	if r.held == nil || d == nil || !r.held.Has(recordKey(d)) {
 		return nil
