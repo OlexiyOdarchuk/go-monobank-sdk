@@ -329,6 +329,19 @@ func callAll(t *testing.T, csr string, reporting bool, answer answerFunc) map[st
 	synctest.Test(t, func(t *testing.T) {
 		a := &answerer{answer: answer}
 		own := calls(csr)
+		// These answers have to be about what was asked for.
+		own["acquiring.Client.InvoiceStatus"] = on(func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.InvoiceStatus(ctx, "SECRET"))
+		})
+		own["acquiring.Client.PollInvoice"] = on(func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.PollInvoice(ctx, "SECRET", acquiring.PollOptions{Timeout: 1}))
+		})
+		own["acquiring.Client.SplitReceiverByID"] = on(func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.SplitReceiverByID(ctx, "SECRET"))
+		})
+		own["acquiring.Client.SubscriptionStatus"] = on(func(ctx context.Context, c *acquiring.Client) error {
+			return errOf(c.SubscriptionStatus(ctx, "SECRET"))
+		})
 		for client, c := range reportingClients(t, a) {
 			v := reflect.ValueOf(c)
 			for i := range v.NumMethod() {

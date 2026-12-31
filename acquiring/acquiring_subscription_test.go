@@ -266,7 +266,7 @@ func TestSubscriptionList_omitsOptionalQueryParams(t *testing.T) {
 		assert.Empty(t, q.Get("status"))
 		assert.Empty(t, q.Get("limit"))
 		assert.Empty(t, q.Get("page"))
-		_, _ = w.Write([]byte(`{"pagination":{}}`))
+		_, _ = w.Write([]byte(`{"list":[],"pagination":{}}`))
 	})
 
 	_, err := c.SubscriptionList(context.Background(), SubscriptionListOptions{DateFrom: from})

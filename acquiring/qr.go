@@ -25,7 +25,7 @@ func (c *Client) QRList(ctx context.Context) ([]QR, error) {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readList(c, req, fieldList, false, func(rows []QR) *QRList { return &QRList{List: rows} })
+	return readList(c, req, askedFor{}, fieldList, true, func(rows []QR) *QRList { return &QRList{List: rows} })
 }
 
 // QRDetails returns the details of a single activated QR cash desk. The
@@ -46,7 +46,7 @@ func (c *Client) QRDetails(ctx context.Context, qrID string) (*QRDetails, error)
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return fetch(c, req, func(o object) (*QRDetails, error) {
+	return fetch(c, req, askedFor{field: "qrId", id: qrID}, func(o object) (*QRDetails, error) {
 		out, bad := decode[QRDetails](o)
 		if err := o.need(bad, "shortQrId"); err != nil {
 			return nil, err
@@ -95,5 +95,5 @@ func (c *Client) QRResetAmount(ctx context.Context, qrID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.sendWrite(req, qrID)
+	return c.sendWrite(req, askedFor{field: "qrId", id: qrID})
 }

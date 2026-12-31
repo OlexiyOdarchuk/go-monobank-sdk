@@ -362,7 +362,7 @@ var shownFields = map[string][]string{
 		"webhook/relay.target.delivered", "webhook/relay.target.dropped", "webhook/relay.target.inFlight",
 	},
 	"a request that failed and the bank's error text, as the error itself says": {
-		"acquiring.APIError.StatusCode", "acquiring.APIError.Text", "acquiring.FiscalCheck.StatusDescription",
+		"acquiring.FiscalCheck.StatusDescription",
 		"acquiring.InvoiceStatusResponse.ErrCode", "acquiring.InvoiceStatusResponse.FailureReason",
 		"acquiring.Mismatch.Reason", "acquiring.PaymentDirectResponse.ErrCode",
 		"acquiring.PaymentDirectResponse.FailureReason", "acquiring.SubscriptionStatusResponse.CancellationDesc",

@@ -111,7 +111,7 @@ func textArguments(csr string) map[string][]any {
 			&acquiring.SubscriptionEditRequest{SubscriptionID: "a", Action: acquiring.SubscriptionCancel},
 		},
 		"acquiring.Client.SyncPayment": {&acquiring.SyncPaymentRequest{
-			Amount: 100, Currency: 980, ApplePay: &acquiring.ApplePayPayload{Token: "a"},
+			Amount: 100, Currency: 980, ApplePay: &acquiring.ApplePayPayload{Token: "a", Exp: "0130"},
 		}},
 		"acquiring.Client.WalletPayment": {&acquiring.WalletPaymentRequest{
 			CardToken: "a", Amount: 100, Currency: 980, InitiationKind: acquiring.InitMerchant,
@@ -198,8 +198,8 @@ func anotherWay(method string) [][]any {
 			Amount: 100, Currency: 980, CardData: acquiring.CardData{PAN: "4444333322221111", Exp: "0130", CVV: "123"}, MerchantPaymInfo: info(),
 		}}},
 		"acquiring.Client.SyncPayment": {
-			{&acquiring.SyncPaymentRequest{Amount: 100, Currency: 980, CardData: &acquiring.SyncCardData{}}},
-			{&acquiring.SyncPaymentRequest{Amount: 100, Currency: 980, GooglePay: &acquiring.GooglePayPayload{}}},
+			{&acquiring.SyncPaymentRequest{Amount: 100, Currency: 980, CardData: &acquiring.SyncCardData{PAN: "4444333322221111", Exp: "0130", CVV: "123"}}},
+			{&acquiring.SyncPaymentRequest{Amount: 100, Currency: 980, GooglePay: &acquiring.GooglePayPayload{Exp: "0130"}}},
 		},
 		"acquiring.Client.WalletPayment": {
 			{&acquiring.WalletPaymentRequest{

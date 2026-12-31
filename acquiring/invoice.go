@@ -124,7 +124,7 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readWrite(c, req, new(CreateInvoiceResponse), "", fieldInvoiceID, fieldPageURL)
+	return readWrite(c, req, new(CreateInvoiceResponse), askedFor{}, fieldInvoiceID, fieldPageURL)
 }
 
 // InvoiceStatus returns the invoice's current state: status (created
@@ -135,6 +135,8 @@ func (c *Client) CreateInvoice(ctx context.Context, in *CreateInvoiceRequest) (*
 // service as the main mechanism for checking an invoice's status after
 // an operation" — prefer webhooks, and call this when you suspect you
 // missed one (see also [Client.PollInvoice]).
+//
+// An answer about another invoice is an error, and nothing comes with it.
 //
 // If an entry of the refund history cannot be read, the state comes with
 // the other entries and an error: do not decide on a refund by it. Without
@@ -155,7 +157,7 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return fetch(c, req, readInvoice)
+	return fetch(c, req, askedFor{field: fieldInvoiceID, id: invoiceID}, readInvoice)
 }
 
 // CancelInvoice refunds a paid invoice in full. For an amount your code
@@ -190,13 +192,14 @@ func (c *Client) InvoiceStatus(ctx context.Context, invoiceID string) (*InvoiceS
 // What each outcome means:
 //   - [ErrNilRequest], [ErrEmptyID] (an empty or blank InvoiceID) or
 //     [ErrInvalidAmount] (a negative Amount): nothing was sent.
-//   - nil error: read the response Status. processing means the refund
-//     was accepted and is not finished, success that it is done,
-//     failure that it failed.
+//   - nil error: that is not a refund yet, read the response Status.
+//     processing means the refund was accepted and is not finished, success
+//     that it is done, failure that it failed.
 //   - an [*monobank.APIError] with a 4xx status other than 408:
-//     the bank refused this attempt; WRONG_CANCEL_AMOUNT also covers a
-//     payment that was already cancelled. The refusal says nothing
-//     about an earlier attempt whose answer was lost.
+//     the bank refused this attempt. WRONG_CANCEL_AMOUNT is for a wrong
+//     amount and for a payment that was already cancelled, and does not
+//     tell which: it does not prove that the money was returned. The
+//     refusal says nothing about an earlier attempt whose answer was lost.
 //   - any other error, a timeout, a 408 or a 5xx included: the
 //     outcome is unknown. Do not resend automatically; a refund that is
 //     under way may not be listed yet. Check it later with
@@ -223,7 +226,7 @@ func (c *Client) CancelInvoice(ctx context.Context, in *CancelRequest) (*CancelR
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readWrite(c, req, new(CancelResponse), in.InvoiceID, fieldStatus)
+	return readWrite(c, req, new(CancelResponse), askedFor{field: fieldInvoiceID, id: in.InvoiceID}, fieldStatus)
 }
 
 // FinalizeInvoice finalizes (captures) a hold invoice in full: it
@@ -274,7 +277,7 @@ func (c *Client) FinalizeInvoice(ctx context.Context, in *FinalizeRequest) (*Fin
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readWrite(c, req, new(FinalizeResponse), in.InvoiceID, fieldStatus)
+	return readWrite(c, req, new(FinalizeResponse), askedFor{field: fieldInvoiceID, id: in.InvoiceID}, fieldStatus)
 }
 
 // CancelInvoicePartial refunds part of a paid invoice: exactly in.Amount,
@@ -413,7 +416,7 @@ func moveMoney[T any](ctx context.Context, c *Client, path string, in any, out *
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readWrite(c, req, out, invoiceID, fieldStatus)
+	return readWrite(c, req, out, askedFor{field: fieldInvoiceID, id: invoiceID}, fieldStatus)
 }
 
 // RemoveInvoice invalidates an unpaid invoice. After that the
@@ -441,7 +444,7 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	return c.sendWrite(req, invoiceID)
+	return c.sendWrite(req, askedFor{field: fieldInvoiceID, id: invoiceID})
 }
 
 // FiscalChecks returns the fiscal checks attached to an invoice
@@ -452,6 +455,9 @@ func (c *Client) RemoveInvoice(ctx context.Context, invoiceID string) error {
 // receiver with a cash register connected, in creation order, possibly
 // from different providers; [FiscalCheck.SplitReceiverID] names the
 // receiver of each check.
+//
+// The docs do not say what comes for an invoice without checks. An answer
+// without the list is an error, and null or [] is an empty list.
 // https://monobank.ua/api-docs/acquiring/extras/prro/get--api--merchant--invoice--fiscal-checks
 //
 // A slog JSON handler writes this slice as wire JSON. To keep the
@@ -473,7 +479,7 @@ func (c *Client) FiscalChecks(ctx context.Context, invoiceID string) ([]FiscalCh
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readList(c, req, "checks", false, func(rows []FiscalCheck) *FiscalChecksResponse { return &FiscalChecksResponse{Checks: rows} })
+	return readList(c, req, askedFor{field: fieldInvoiceID, id: invoiceID, rows: "checks"}, "checks", true, func(rows []FiscalCheck) *FiscalChecksResponse { return &FiscalChecksResponse{Checks: rows} })
 }
 
 // leavesOpen reports whether err of a request leaves open what the bank did.
@@ -555,6 +561,9 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 	o, err := parseAnswer(a.body, a.cut)
 	var out ReceiptResponse
 	if err == nil {
+		err = askedFor{field: fieldInvoiceID, id: invoiceID}.check(o)
+	}
+	if err == nil {
 		var bad map[string]error
 		out, bad = decode[ReceiptResponse](o)
 		// The spec does not require the file. With an email the letter is
@@ -587,7 +596,9 @@ func (c *Client) Receipt(ctx context.Context, invoiceID, email string) (*Receipt
 // the first fault gives the error, in this order: [ErrDestinationTooLong],
 // [ErrCommentTooLong], [ErrTooManyMetadata], [ErrInvalidDiscount], as for
 // [Client.CreateInvoice], and then [ErrEmptyRedirectURL], for
-// InitiationKind [InitClient] without a RedirectURL.
+// InitiationKind [InitClient] without a RedirectURL, and [ErrInvalidRequest],
+// for a CardData whose number, expiry or CVV has not the form of one. The error
+// names the field and not its value.
 // https://monobank.ua/api-docs/acquiring/methods/ia/post--api--merchant--invoice--payment-direct
 //
 // Check the response Status before TDSUrl; see [PaymentDirectResponse].
@@ -614,6 +625,9 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 	if err := checkRedirectURL(in.InitiationKind, in.RedirectURL); err != nil {
 		return nil, err
 	}
+	if err := checkCardData(in.CardData); err != nil {
+		return nil, err
+	}
 	body, err := marshalOrder(in, in.MerchantPaymInfo)
 	if err != nil {
 		return nil, err
@@ -624,7 +638,7 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readWrite(c, req, new(PaymentDirectResponse), "", fieldInvoiceID, fieldStatus)
+	return readWrite(c, req, new(PaymentDirectResponse), askedFor{}, fieldInvoiceID, fieldStatus)
 }
 
 // SyncPayment is a synchronous charge for Apple Pay/Google Pay and
@@ -640,8 +654,10 @@ func (c *Client) PaymentDirect(ctx context.Context, in *PaymentDirectRequest) (*
 // Destination: that is all the spec gives merchantPaymInfo here, and with
 // no basket the split guard of [ErrTestMode] has nothing to check. A zero
 // or negative Amount returns [ErrInvalidAmount] and nothing is sent. So do,
-// with [ErrInvalidRequest], a request without a Currency and one with none
-// or several of CardData, ApplePay and GooglePay: the spec asks for one.
+// with [ErrInvalidRequest], a request without a Currency, one with none
+// or several of CardData, ApplePay and GooglePay, since the spec asks for one,
+// and one whose number, expiry or CVV has not the form of one. The error names
+// the field and not its value.
 //
 // Set the X-Cms / X-Cms-Version headers with [WithCMS] if you build a
 // payment module for a CMS: the spec lists them on this operation too.
@@ -680,5 +696,5 @@ func (c *Client) SyncPayment(ctx context.Context, in *SyncPaymentRequest) (*Sync
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 
-	return readWrite(c, req, new(SyncPaymentResponse), "", fieldInvoiceID, fieldStatus)
+	return readWrite(c, req, new(SyncPaymentResponse), askedFor{}, fieldInvoiceID, fieldStatus)
 }

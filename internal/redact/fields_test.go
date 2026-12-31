@@ -377,11 +377,8 @@ func printed(t *testing.T, typ reflect.Type) map[string]string {
 		}
 	}
 	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d", "%t"}
-	if pointerOnly[typeKey(typ)] {
-		verbs = verbs[:6] // those that print the text of an error
-	}
 	values := []reflect.Value{p}
-	if !pointerOnly[typeKey(typ)] && !hasLock(typ) {
+	if !hasLock(typ) {
 		values = append(values, v)
 	}
 	for _, v := range values {
@@ -424,12 +421,6 @@ func hasWord(out, text string) bool {
 		}
 		from = start + 1
 	}
-}
-
-// pointerOnly are the errors that a user only has a pointer to, by their
-// typeKey: the value is no error and does not print as one.
-var pointerOnly = map[string]bool{
-	"acquiring.APIError": true,
 }
 
 // hasLock reports whether a value of typ may not be copied, as go vet checks:

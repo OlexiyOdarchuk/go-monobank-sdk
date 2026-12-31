@@ -718,8 +718,8 @@ dedupKey := event.InvoiceID + "|" + hex.EncodeToString(sum[:])
 підписку скасовано, але не показує, чи зроблено повернення. Не робіть
 повернення ще раз, доки банк не підтвердить результат.
 
-Відповідь 200 без потрібного поля теж дає помилку, `errors.Is` знаходить у ній
-`monobank.ErrEmptyResponse`. Для запису (рахунок, списання, повернення) вона
+Відповідь 200 без потрібного поля чи списку або про інший рахунок, підписку чи ключ, ніж
+просили, теж дає помилку, `errors.Is` знаходить у ній `monobank.ErrEmptyResponse`. Для запису (рахунок, списання, повернення) вона
 каже, що операцію могло бути виконано: це втрачена відповідь, правила ті самі.
 Так само, якщо відповідь обірвалася посередині або каже про помилку (див. нижче). `Statement`,
 `SubscriptionList`, `SubscriptionPayments` і `Wallet` пропускають рядок без
@@ -1515,7 +1515,7 @@ if err != nil { return err }
 stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
-// Задайте LocalPayment.Status: без нього рядок hold чи failure вважається збігом.
+// Задайте LocalPayment.Status: без нього рядок failure вважається збігом.
 // Повернення звіряються завжди: без LocalPayment.Refunded кожне з cancelList — розбіжність
 // "refund".
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }

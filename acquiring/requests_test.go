@@ -76,7 +76,7 @@ func TestSyncPayment_requiredFields(t *testing.T) {
 
 		return func(c *acquiring.Client) error { return errOf(c.SyncPayment(t.Context(), &in)) }
 	}
-	card, apple, google := &acquiring.SyncCardData{}, &acquiring.ApplePayPayload{}, &acquiring.GooglePayPayload{}
+	card, apple, google := docsSyncCard(), applePay(), &acquiring.GooglePayPayload{Token: "t", Exp: docsExp}
 	requireSent(t, pay(func(r *acquiring.SyncPaymentRequest) { r.CardData = card }))
 	requireSent(t, pay(func(r *acquiring.SyncPaymentRequest) { r.ApplePay = apple }))
 	requireSent(t, pay(func(r *acquiring.SyncPaymentRequest) { r.GooglePay = google }))
@@ -220,7 +220,7 @@ func TestBasket_freeLineHasATotal(t *testing.T) {
 		},
 		"/api/merchant/invoice/payment-direct": func(c *acquiring.Client) error {
 			return errOf(c.PaymentDirect(t.Context(), &acquiring.PaymentDirectRequest{
-				Amount: 100, InitiationKind: acquiring.InitMerchant, MerchantPaymInfo: info,
+				Amount: 100, CardData: docsCard(), InitiationKind: acquiring.InitMerchant, MerchantPaymInfo: info,
 			}))
 		},
 		"/api/merchant/wallet/payment": func(c *acquiring.Client) error {

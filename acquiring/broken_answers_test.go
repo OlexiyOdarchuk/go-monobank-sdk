@@ -53,7 +53,7 @@ func bothProtocols(t *testing.T, handler http.HandlerFunc) map[string]*acquiring
 }
 
 func paymentDirect(ctx context.Context, c *acquiring.Client) (*acquiring.PaymentDirectResponse, error) {
-	return c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 1, InitiationKind: acquiring.InitMerchant})
+	return c.PaymentDirect(ctx, &acquiring.PaymentDirectRequest{Amount: 1, CardData: docsCard(), InitiationKind: acquiring.InitMerchant})
 }
 
 func TestAnswers_connectionBreaksOff(t *testing.T) {
