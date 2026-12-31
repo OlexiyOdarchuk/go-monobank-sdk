@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,10 +56,12 @@ type APIOptions struct {
 	// of the webhook.Handler the relay is set on. Required. The relay
 	// refuses it as a target.
 	//
-	// [New] refuses one that may be read as another address: with a
-	// backslash or text that is not UTF-8; with a % in the host, or a
-	// character outside ASCII there that is not a letter, a digit or a mark,
-	// or is invisible or full-width; or with a path segment "." or "..".
+	// Its host and port are written as for a target registered over HTTP: a
+	// DNS name in ASCII (its xn-- form), without "_", or an IP address in
+	// canonical form, and no empty port or one with a leading zero. Plain
+	// http, a private address and any port are allowed. [New] also refuses an
+	// address with a backslash, text that is not UTF-8 or a path segment "."
+	// or "..".
 	IngressURL string
 
 	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
@@ -234,14 +237,35 @@ type api struct {
 // in the mapped form holds it only when it holds the whole range.
 var mappedRange = netip.MustParseAddr("::ffff:0:0")
 
+// checkIngressURL checks an [APIOptions.IngressURL]. Its host and port are
+// written as for a target registered over HTTP; plain http, a private address
+// and any port are the operator's choice.
+func checkIngressURL(raw string) error {
+	invalid, insecure := errors.New("IngressURL"), errors.New("insecure")
+	if err := webhookurl.Check(raw, invalid, insecure); err != nil && !errors.Is(err, insecure) {
+		return err
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		// Check has parsed it. The error of url.Parse quotes raw.
+		return fmt.Errorf("%w: it cannot be parsed", invalid)
+	}
+
+	if err := portAsWritten(u, invalid, "from 1 to 65535, without a leading zero", func(int) bool { return true }); err != nil {
+		return err
+	}
+	_, err = hostAsWritten(u, invalid)
+
+	return err
+}
+
 // newAPI checks o and reads the state file. static are the targets from
 // code, which the API lists and may change until the process ends.
 func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (*api, error) {
 	if o.IngressURL == "" {
 		return nil, fmt.Errorf("%w: IngressURL is empty", ErrInvalidAPIOptions)
 	}
-	insecure := errors.New("insecure")
-	if err := webhookurl.Check(o.IngressURL, errors.New("IngressURL"), insecure); err != nil && !errors.Is(err, insecure) {
+	if err := checkIngressURL(o.IngressURL); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidAPIOptions, err)
 	}
 	a := &api{

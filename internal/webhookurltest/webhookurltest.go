@@ -25,6 +25,7 @@ const (
 	backslash = "backslash"
 	notUTF8   = "UTF-8"
 	other     = "not a letter, a digit or a mark"
+	direction = "writing directions"
 )
 
 // Refused are the addresses that may be read as another address. The
@@ -104,6 +105,19 @@ var Refused = []Case{
 	{"not UTF-8 in the query", "https://example.com/s3cret?a=\xff", notUTF8, true},
 
 	{".. on loopback", "https://localhost/a/../s3cret", dots, true},
+	// RFC 5893, section 2, rules 1, 2 and 5.
+	{"Latin letter and Arabic-Indic digits", "https://a\u0661\u0662.example/s3cret", direction, false},
+	{"U+0660 alone", "https://\u0660.example/s3cret", direction, false},
+	{"U+0669 alone", "https://\u0669.example/s3cret", direction, false},
+	{"Latin letter and Rohingya digit", "https://a\U00010d30.example/s3cret", direction, false},
+	{"Latin letter and N'Ko digit", "https://a\u07c1.example/s3cret", direction, false},
+	{"Latin, then Hebrew", "https://ab\u05d3\u05d5.example/s3cret", direction, false},
+	{"Hebrew, then Latin", "https://\u05d3\u05d5ab.example/s3cret", direction, false},
+	{"Hebrew, then Latin, in the last label", "https://example.\u05d3b:8443/s3cret", direction, false},
+	{"Arabic and Cyrillic", "https://\u0628\u0438.example/s3cret", direction, false},
+	{"ASCII digit, then Hebrew", "https://1\u05d3.example/s3cret", direction, false},
+	{"hyphen, then Arabic", "https://-\u0628.example/s3cret", direction, false},
+	{"mark, then Hebrew", "https://\u05bc\u05d3.example/s3cret", direction, false},
 }
 
 // Allowed are addresses that look like the refused ones and are sent as they
@@ -141,7 +155,22 @@ var AllowedNonASCII = []Case{
 	{Name: "U+30FB in a Japanese name", URL: "https://ア\u30fbイ.example/s3cret"},
 	{Name: "U+3007 in a Chinese name", URL: "https://二\u3007.example/s3cret"},
 	{Name: "U+00B7 in a Catalan name", URL: "https://col\u00b7lega.example/s3cret"},
-	{Name: "digits of another script", URL: "https://a\u0661\u0662.example/s3cret"},
+	{Name: "digits of another script", URL: "https://a\u0967\u0968.example/s3cret"},
+	// RFC 5893, section 2: a label that begins with a right-to-left letter may
+	// have digits, a hyphen and marks, and the other labels may be Latin.
+	{Name: "Arabic letter and Arabic-Indic digits", URL: "https://\u0627\u0661\u0662.example/s3cret"},
+	{Name: "Hebrew name in a Latin domain", URL: "https://\u05d3\u05d5\u05d2\u05de\u05d4.example:8443/s3cret"},
+	{Name: "Latin name in a Hebrew domain", URL: "https://example.\u05d3\u05d5\u05d2\u05de\u05d4/s3cret"},
+	{Name: "Hebrew name with ASCII digits", URL: "https://\u05d3\u05d512\u05d2.example/s3cret"},
+	{Name: "Arabic name with ASCII digits", URL: "https://\u0628\u064612.example/s3cret"},
+	{Name: "Hebrew name with a hyphen", URL: "https://\u05d3\u05d5-\u05d2.example/s3cret"},
+	{Name: "Hebrew name with a mark", URL: "https://\u05d3\u05bc\u05d5.example/s3cret"},
+	{Name: "Arabic name with a mark at the end", URL: "https://\u0628\u064e.example/s3cret"},
+	{Name: "Arabic name with U+0640", URL: "https://\u0628\u0640\u0646.example/s3cret"},
+	{Name: "N'Ko digits, which are right-to-left", URL: "https://\u07c1\u07ca.example/s3cret"},
+	// U+06F0 to U+06F9 have the class of the ASCII digits.
+	{Name: "Latin letter and Persian digits", URL: "https://a\u06f1\u06f2.example/s3cret"},
+	{Name: "Persian digits alone", URL: "https://\u06f1\u06f2.example/s3cret"},
 	{Name: "Japanese and Chinese names", URL: "https://例え.中国/s3cret"},
 	{Name: "invisible, full-width and other characters in the path", URL: "https://example.com/a\u200b\uff0e\ufe0f\u24d4/s3cret"},
 }
