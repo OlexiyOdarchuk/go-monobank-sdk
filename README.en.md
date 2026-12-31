@@ -1517,6 +1517,9 @@ to end, and then returns `relay.ErrStateFileInUse`. In a deployment, stop the
 old process first (in Kubernetes, the `Recreate` strategy): if it is stopped
 only once the new one is ready, the new one does not start. The old process's
 `Shutdown` has to fit into these 30 seconds. Keep the file on a local disk.
+Its directory has to exist: without it `relay.New` returns an error. Give
+every process the same path: a state file reached through a symbolic or a
+hard link counts as another file for the lock.
 
 Once the ingress is live, `r.AdoptExisting(ctx, bankClient)` registers
 the previous webhook and switches the bank to the relay. An application
