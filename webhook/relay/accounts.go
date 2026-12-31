@@ -21,6 +21,9 @@ const (
 	// for the owner's accounts: the bank hangs up after 5 s, and the key
 	// may have taken part of that already.
 	accountsWait = 3 * time.Second
+	// minReadTime is how much of that has to be left for a read to start: a
+	// shorter one would most likely fail, and use up the read of the minute.
+	minReadTime = 500 * time.Millisecond
 	// notOwnerLimit is how many ids known not to be the owner's are
 	// remembered.
 	notOwnerLimit = 1024
@@ -29,7 +32,7 @@ const (
 // Why an event was not relayed although nobody could say whose account it is.
 // The text goes to OnError, so it names no account.
 var (
-	errAccountLate = errors.New("relay: an event was not relayed: 3 s after it arrived it was not known yet " +
+	errAccountLate = errors.New("relay: an event was not relayed: it was not known in time " +
 		"whether its account is the owner's")
 	errAccountNotDue = errors.New("relay: an event was not relayed: its account is not known, " +
 		"and client-info was read less than a minute ago")
@@ -82,27 +85,23 @@ func newAccounts(opts *Options, forwards bool) (*accounts, error) {
 // event without a readable account (a type the SDK does not know yet, an
 // account missing, repeated, not a string or empty) is passed on only by
 // a nil *accounts, and causes no read. arrived is when the delivery came
-// in.
-func (a *accounts) allow(ctx context.Context, e *event, arrived time.Time, report func(error)) bool {
+// in. When it cannot be told whose account it is, the answer is no and
+// problem says why, for the caller to report.
+func (a *accounts) allow(ctx context.Context, e *event, arrived time.Time) (ok bool, problem error) {
 	if a == nil {
-		return true
+		return true, nil
 	}
 	if !e.statementItem || !e.hasAccount || e.account == "" {
-		return false
+		return false, nil
 	}
 	if _, ok := a.extra[e.account]; ok {
-		return true
+		return true, nil
 	}
 	if a.owner == nil {
-		return false
+		return false, nil
 	}
 
-	ok, problem := a.owner.contains(ctx, e.account, arrived)
-	if problem != nil {
-		report(problem)
-	}
-
-	return ok
+	return a.owner.contains(ctx, e.account, arrived)
 }
 
 // owner holds the owner's account and jar ids from client-info, read
@@ -147,14 +146,12 @@ func (o *owner) look(account string) (owned, known bool) {
 // ran out, the list could not be read, or the last read was under 60 s
 // ago), the answer is no: the event is processed but not passed on, and
 // problem says why. It waits until 3 s after arrived at most, and starts no
-// read after that: such a read cannot succeed, and takes the place of the
-// next one, a minute later. problem is what the caller is to report, if
-// anything.
+// read with less than minReadTime left.
 func (o *owner) contains(ctx context.Context, account string, arrived time.Time) (ok bool, problem error) {
 	if owned, known := o.look(account); known {
 		return owned, nil
 	}
-	ctx, cancel := context.WithDeadline(ctx, arrived.Add(accountsWait))
+	ctx, cancel := context.WithDeadline(ctx, arrived.Add(accountsWait)) // or ctx's own, if it is earlier
 	defer cancel()
 	select {
 	case o.sem <- struct{}{}:
@@ -166,7 +163,7 @@ func (o *owner) contains(ctx context.Context, account string, arrived time.Time)
 		return owned, nil
 	}
 	// Also when sem was free: select picks either.
-	if ctx.Err() != nil {
+	if deadline, _ := ctx.Deadline(); ctx.Err() != nil || time.Until(deadline) < minReadTime {
 		return false, errAccountLate
 	}
 	now := time.Now()
@@ -238,18 +235,24 @@ func (r *recent) add(id string) {
 	}
 }
 
-// remember keeps what a read of client-info tells.
+// remember adds what a read of client-info tells to what is known. An id
+// never changes owner, so one that a later answer does not list, because it
+// is incomplete or a jar was closed, stays the owner's.
 func (o *owner) remember(info *bank.ClientInfo) {
-	ids := make(map[string]struct{}, len(info.Accounts)+len(info.Jars))
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.ids == nil {
+		o.ids = make(map[string]struct{}, len(info.Accounts)+len(info.Jars))
+	}
 	for _, acc := range info.Accounts {
-		ids[acc.AccountID] = struct{}{}
+		o.ids[acc.AccountID] = struct{}{}
 	}
 	for _, jar := range info.Jars {
-		ids[jar.ID] = struct{}{}
+		o.ids[jar.ID] = struct{}{}
 	}
-	o.mu.Lock()
-	o.ids, o.id = ids, info.ID
-	o.mu.Unlock()
+	if info.ID != "" {
+		o.id = info.ID
+	}
 }
 
 // knownID is the owner's clientId; "" until a read succeeded.

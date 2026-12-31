@@ -12,10 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 const (
-	reportLate   = "relay: an event was not relayed: 3 s after it arrived it was not known yet whether its account is the owner's"
+	reportLate   = "relay: an event was not relayed: it was not known in time whether its account is the owner's"
 	reportNotDue = "relay: an event was not relayed: its account is not known, " +
 		"and client-info was read less than a minute ago"
 )
@@ -202,4 +203,98 @@ func TestEmptyClientInfoIsReported(t *testing.T) {
 		assert.Equal(t, 1, log.count())
 		assert.Contains(t, log.text(), "could not be read from client-info")
 	})
+}
+
+// An id never changes owner, so a later list without it (an incomplete
+// answer, a closed jar) takes nothing away, the clientId included.
+func TestKnownAccountStaysKnownWhenALaterListLacksIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lists := func(id string, accounts ...string) func(context.Context) (*bank.ClientInfo, error) {
+			return func(context.Context) (*bank.ClientInfo, error) {
+				info := &bank.ClientInfo{ID: id}
+				for _, a := range accounts {
+					info.Jars = append(info.Jars, bank.Jar{ID: a})
+				}
+
+				return info, nil
+			}
+		}
+		info := &fakeInfo{answer: lists("owner", "one", "two")}
+		l := &attemptLog{answer: answerWith(ok200)}
+		var log errs
+		r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+		require.True(t, relayed(t, r, l, stmt("one", "1", 1)))
+		time.Sleep(time.Minute)
+		info.answer = lists("", "three")
+		require.False(t, relayed(t, r, l, stmt("theirs", "2", 1)))
+		require.Equal(t, int32(2), info.reads.Load())
+		for _, wait := range []time.Duration{0, time.Minute, 24 * time.Hour} {
+			time.Sleep(wait)
+			for _, account := range []string{"one", "two", "three"} {
+				assert.True(t, relayed(t, r, l, stmt(account, "after "+wait.String(), 1)), account)
+			}
+		}
+		id, ok, _ := r.accounts.owner.clientID(t.Context())
+		assert.True(t, ok)
+		assert.Equal(t, "owner", id)
+		assert.Equal(t, int32(2), info.reads.Load())
+		assert.Empty(t, log.text())
+	})
+}
+
+// A read needs 500 ms of the event's time: one with less left would most
+// likely fail, and use up the read of the minute.
+func TestNoClientInfoReadWithLittleTimeLeft(t *testing.T) {
+	for left, reads := range map[time.Duration]int32{500 * time.Millisecond: 1, 499 * time.Millisecond: 0} {
+		t.Run(left.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				info := &fakeInfo{answer: ownerInfo}
+				l := &attemptLog{answer: answerWith(ok200)}
+				var log errs
+				r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+				start := time.Now()
+				assert.Equal(t, reads == 1, forwardLate(t, r, l, stmt("jar", "1", 1), 3*time.Second-left))
+				assert.Zero(t, time.Since(start))
+				assert.Equal(t, reads, info.reads.Load())
+				if reads == 0 {
+					assert.Equal(t, reportLate+"\n", log.text())
+				}
+				assert.True(t, relayed(t, r, l, stmt("jar", "2", 1)))
+				assert.Equal(t, int32(1), info.reads.Load())
+			})
+		})
+	}
+}
+
+// Shutdown comes while client-info is being read. An event whose account
+// stays unknown is refused, so the bank repeats it for the next instance,
+// and is no loss to report; one of someone else's account is not refused.
+func TestEventOfAnUnknownAccountIsRefusedWhileStopping(t *testing.T) {
+	for name, tt := range map[string]struct {
+		answer func(context.Context) (*bank.ClientInfo, error)
+		want   error
+	}{
+		"not read":       {func(context.Context) (*bank.ClientInfo, error) { return nil, errors.New("down") }, webhook.ErrShuttingDown},
+		"someone else's": {ownerInfo, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				info := &fakeInfo{answer: func(ctx context.Context) (*bank.ClientInfo, error) {
+					time.Sleep(time.Second)
+
+					return tt.answer(ctx)
+				}}
+				l := &attemptLog{answer: answerWith(ok200)}
+				var log errs
+				r := newRelay(t, Options{Owner: info, OnError: log.add}, l)
+				got := make(chan error, 1)
+				go func() { got <- r.Forward(context.Background(), delivery(t, stmt("theirs", "1", 1))) }()
+				synctest.Wait()
+				shutdownNow(t, r)
+				require.ErrorIs(t, <-got, tt.want)
+				assert.Empty(t, log.text())
+				assert.Zero(t, l.count())
+			})
+		})
+	}
 }

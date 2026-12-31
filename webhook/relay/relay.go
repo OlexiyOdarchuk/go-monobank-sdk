@@ -460,11 +460,19 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		// The handler verified it, so this does not happen.
 		return nil
 	}
-	if !r.accounts.allow(ctx, &e, d.Arrived, r.reportError) {
+	ok, problem := r.accounts.allow(ctx, &e, d.Arrived)
+	if !ok && problem == nil {
 		return nil
 	}
 	if r.Stopping() {
+		// Also when it is unknown whose account it is: the bank delivers
+		// the event again, and the next instance may tell.
 		return webhook.ErrShuttingDown
+	}
+	if problem != nil {
+		r.reportError(problem)
+
+		return nil
 	}
 	key := recordKey(d)
 	// ctx alone is no limit for this wait: the handler's has no end, and the

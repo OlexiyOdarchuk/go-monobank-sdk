@@ -1092,10 +1092,12 @@ ids that a read showed to be someone else's, under a lock of their own (`owner.m
 for a look or a change only. An account in either set is answered at once, whatever the
 context or the time and also while a read is in progress. For another account the event
 waits for its turn to read (`owner.sem`, one read at a time) until 3 s after it arrived. No
-read starts after that, because it could not succeed and would use up the one read a
-minute. An event whose account stays unknown (the time ran out, the read failed, or the last
+read starts with less than 500 ms of that left, because it would most likely fail and would
+use up the one read a minute. What a read lists is added to the known ids: an id never
+changes owner, so an answer without it takes nothing away. An event whose account stays unknown (the time ran out, the read failed, or the last
 one was under a minute ago) is not relayed and is one report to `OnError`, without the id;
-one of an account known to be someone else's is silent. The account-token check reads the
+one of an account known to be someone else's is silent. While the relay is stopping, the
+former is refused with 503 like the event of a known account, and not reported. The account-token check reads the
 owner's clientId from the same place, under the same limit.
 
 `relay.Options.API` adds the relay's HTTP API (`Relay.APIHandler`, at the root of its own
@@ -1343,7 +1345,7 @@ again:
 
 ## Background work
 
-The SDK starts goroutines in four packages, at eight `go` statements.
+The SDK starts goroutines in four packages, at nine `go` statements.
 
 - In `ratelimit.go`, `NewKeyedLimiter` starts `sweep` only for a positive `idleTTL`.
   It evicts idle, full buckets with no waiters until `KeyedLimiter.Stop` closes its

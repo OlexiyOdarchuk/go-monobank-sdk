@@ -83,8 +83,8 @@
 // relayed when it cannot be told in time whose account it is:
 //
 //   - 3 s have passed since it arrived, which a slow body or a wait for the
-//     bank's key may have taken already: the relay waits no longer, and
-//     starts no read then;
+//     bank's key may have taken already: the relay waits no longer. It
+//     starts no read with less than 500 ms of the 3 s left;
 //   - client-info could not be read;
 //   - client-info was read less than a minute ago, and the account was not in
 //     it, or that read failed. It may be a jar made since.
@@ -96,7 +96,10 @@
 // read did not list is remembered (the last 1024 of them), so a shared card
 // does not cost a read a minute either. A shared card the relay has not met
 // yet can give a report for each event, until the next read a minute later
-// at most.
+// at most. Once [Relay.Shutdown] has been called, an event of an unknown
+// account is refused with 503 instead, for the next instance, and not
+// reported. An id once listed stays the owner's, also when a later
+// client-info lacks it.
 //
 // The reads share the token's limit of one client-info call a minute: if
 // your program read client-info less than a minute ago, the relay's read is
