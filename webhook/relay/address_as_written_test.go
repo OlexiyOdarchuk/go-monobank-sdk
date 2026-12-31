@@ -57,8 +57,36 @@ func TestNew_addressMayBeReadAsAnother(t *testing.T) {
 		})
 	}
 	for _, tc := range slices.Concat(webhookurltest.Allowed, webhookurltest.AllowedNonASCII) {
-		_, err := New(Options{AnyAccount: true, Targets: []Target{{URL: tc.URL}}, API: &APIOptions{IngressURL: tc.URL}})
+		_, err := New(Options{AnyAccount: true, Targets: []Target{{URL: tc.URL}}})
 		assert.NoError(t, err, tc.Name)
+	}
+	for _, tc := range webhookurltest.Allowed {
+		_, err := New(Options{AnyAccount: true, API: &APIOptions{IngressURL: tc.URL}})
+		assert.NoError(t, err, tc.Name)
+	}
+}
+
+// The relay's own address has an ASCII host, as a target registered over HTTP.
+func TestNew_ingressHostIsASCII(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"https://приклад.укр/s3cret":                 false,
+		"http://приклад.укр/s3cret":                  false,
+		"https://relay.bücher.example:8443/s3cret":   false,
+		"https://e\u212aample.com/s3cret":            false, // k in lower case
+		"https://\u0130ngress.example/s3cret":        false, // i in lower case
+		"https://xn--80aikifvh.xn--j1amh/s3cret":     true,
+		"https://relay.example/приклад/s3cret?a=укр": true,
+		"https://[2001:db8::1]:8443/s3cret":          true,
+	} {
+		_, err := New(Options{AnyAccount: true, API: &APIOptions{IngressURL: raw}})
+		if ok {
+			assert.NoError(t, err, raw)
+
+			continue
+		}
+		require.ErrorIs(t, err, ErrInvalidAPIOptions, raw)
+		assert.ErrorContains(t, err, "IngressURL: the host must be ASCII, a name in its xn-- form")
+		assert.NotContains(t, err.Error(), webhookurltest.Secret)
 	}
 }
 

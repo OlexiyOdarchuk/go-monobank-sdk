@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,12 +56,10 @@ type APIOptions struct {
 	// of the webhook.Handler the relay is set on. Required. The relay
 	// refuses it as a target.
 	//
-	// [New] refuses one that may be read as another address: with a
-	// backslash or text that is not UTF-8; with a % in the host, or a
-	// character outside ASCII there that is not a letter, a digit or a mark,
-	// or is invisible or full-width; with a part of the host that mixes
-	// left-to-right and right-to-left scripts; or with a path segment "." or
-	// "..".
+	// The host is ASCII, a name in its xn-- form, the same rule as for a
+	// target registered over HTTP. [New] also refuses an address with a
+	// backslash or text that is not UTF-8, with a % in the host, or with a
+	// path segment "." or "..".
 	IngressURL string
 
 	// BodyTimeout bounds the reading of the whole body; 0 means 10 s. When
@@ -236,14 +235,28 @@ type api struct {
 // in the mapped form holds it only when it holds the whole range.
 var mappedRange = netip.MustParseAddr("::ffff:0:0")
 
+// checkIngressURL checks an [APIOptions.IngressURL]. Plain http is the
+// operator's choice.
+func checkIngressURL(raw string) error {
+	invalid, insecure := errors.New("IngressURL"), errors.New("insecure")
+	if err := webhookurl.Check(raw, invalid, insecure); err != nil && !errors.Is(err, insecure) {
+		return err
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%w: it cannot be parsed", invalid) // the error of url.Parse quotes raw
+	}
+
+	return checkASCIIHost(u, invalid)
+}
+
 // newAPI checks o and reads the state file. static are the targets from
 // code, which the API lists and may change until the process ends.
 func newAPI(o *APIOptions, owner *owner, static []*target, report func(error)) (*api, error) {
 	if o.IngressURL == "" {
 		return nil, fmt.Errorf("%w: IngressURL is empty", ErrInvalidAPIOptions)
 	}
-	insecure := errors.New("insecure")
-	if err := webhookurl.Check(o.IngressURL, errors.New("IngressURL"), insecure); err != nil && !errors.Is(err, insecure) {
+	if err := checkIngressURL(o.IngressURL); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidAPIOptions, err)
 	}
 	a := &api{

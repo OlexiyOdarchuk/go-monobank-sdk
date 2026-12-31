@@ -142,6 +142,16 @@ func checkPort(u *url.URL) error {
 	return nil
 }
 
+// checkASCIIHost returns an error that wraps invalid if the host of u has a
+// character outside ASCII.
+func checkASCIIHost(u *url.URL, invalid error) error {
+	if strings.ContainsFunc(u.Host, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		return fmt.Errorf("%w: the host must be ASCII, a name in its xn-- form", invalid)
+	}
+
+	return nil
+}
+
 // targetHost returns the host of u in lower case after checking its form,
 // and its address if it is an IP literal.
 func targetHost(u *url.URL, allowPrivate bool) (netip.Addr, error) {
@@ -150,8 +160,8 @@ func targetHost(u *url.URL, allowPrivate bool) (netip.Addr, error) {
 	}
 	// Before ToLower, which makes two characters ASCII: U+212A is k and U+0130
 	// is i in lower case.
-	if strings.ContainsFunc(u.Host, func(r rune) bool { return r >= utf8.RuneSelf }) {
-		return netip.Addr{}, fmt.Errorf("%w: the host must be ASCII, a name in its xn-- form", errAddressForbidden)
+	if err := checkASCIIHost(u, errAddressForbidden); err != nil {
+		return netip.Addr{}, err
 	}
 	host := strings.ToLower(u.Hostname())
 	if strings.HasPrefix(u.Host, "[") {
