@@ -107,7 +107,8 @@ func Refusal(body []byte) string {
 
 // isTraceID reports whether name is traceId in one of its spellings.
 func isTraceID(name string) bool {
-	return strings.EqualFold(strings.NewReplacer("-", "", "_", "").Replace(name), "traceId")
+	// ReplaceAll copies nothing when there is nothing to replace.
+	return strings.EqualFold(strings.ReplaceAll(strings.ReplaceAll(name, "-", ""), "_", ""), "traceId")
 }
 
 // maxDepth is how deep encoding/json reads.
