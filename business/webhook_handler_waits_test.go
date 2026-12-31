@@ -38,6 +38,19 @@ func TestWebhookHandler_Waits(t *testing.T) {
 
 			return h
 		},
+		WithTokens: func(t *testing.T, hooks inprogresstest.Hooks, tokens *inprogresstest.Tokens) inprogresstest.Handler {
+			h, err := NewWebhookHandler(WebhookHandlerOptions{
+				SigningSecrets: []string{whhSecret},
+				Tokens:         func(context.Context) ([]string, error) { return []string{whhToken}, nil },
+				OnEvent:        func(ctx context.Context, _ *WebhookEvent) error { return hooks.OnEvent(ctx) },
+				OnUnparsed:     func(context.Context, *UnparsedWebhook) error { return nil },
+				OnError:        hooks.OnError,
+				DedupToken:     inprogresstest.TokenStore[ClaimState]{Tokens: tokens},
+			})
+			require.NoError(t, err)
+
+			return h
+		},
 		Signed: by(whhSecret, whhToken, same),
 		Forged: map[string]func(*testing.T) *http.Request{
 			"missing token":     by(whhSecret, whhToken, func(h http.Header) { h.Del("Authorization") }),

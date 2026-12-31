@@ -113,8 +113,8 @@ func serve(srv *http.Server, h *webhook.Handler) error {
 	}
 	stop() // a second signal ends the process at once
 
-	// Let the events in progress finish: give them more than the default
-	// EventTimeout of 30 s. Over HTTP/2 Shutdown does not wait for an event
+	// Let the events in progress finish: give them 10 s more than the default
+	// EventTimeout of 30 s, for the waits around the function. Over HTTP/2 Shutdown does not wait for an event
 	// whose connection the bank has closed; WaitForHandlers does.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()

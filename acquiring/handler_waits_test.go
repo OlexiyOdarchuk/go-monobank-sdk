@@ -36,6 +36,17 @@ func TestWebhookHandler_Waits(t *testing.T) {
 
 			return h
 		},
+		WithTokens: func(t *testing.T, hooks inprogresstest.Hooks, tokens *inprogresstest.Tokens) inprogresstest.Handler {
+			h, err := NewWebhookHandler(context.Background(), WebhookHandlerOptions{
+				Keys:       funcPubKeyProvider(func(context.Context) (*ServerKey, error) { return keyOf(signer), nil }),
+				OnEvent:    func(ctx context.Context, _ *InvoiceStatusResponse) error { return hooks.OnEvent(ctx) },
+				OnError:    hooks.OnError,
+				DedupToken: inprogresstest.TokenStore[ClaimState]{Tokens: tokens},
+			})
+			require.NoError(t, err)
+
+			return h
+		},
 		Signed: request(signer.Sign(t, body)),
 		Forged: map[string]func(*testing.T) *http.Request{
 			"missing": request(""),

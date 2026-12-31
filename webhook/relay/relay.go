@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/dedupclaim"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/keylock"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/relayseal"
@@ -34,8 +35,9 @@ const (
 	// recordCapacity is how many relayed events the in-memory record
 	// keeps, as many as monobank-rs's default deduper.
 	recordCapacity = 10_000
-	// recordAddTimeout bounds Record.Add, as the handler bounds its own.
-	recordAddTimeout = 2 * time.Second
+	// recordTimeout bounds a call of Record, as the handler bounds those of
+	// its deduper.
+	recordTimeout = dedupclaim.Timeout
 )
 
 // Configuration errors of [New].
@@ -125,11 +127,12 @@ type Options struct {
 	// be the store of the handler's DedupContext: the keys differ. Keep
 	// the keys at least webhook.Options.MaxEventAge (24 h).
 	//
-	// When Has fails, Forward returns the error and the handler answers
-	// 503, a temporary failure, so the bank delivers the event again.
-	// The same holds when the context of Forward ends while it waits for
-	// a concurrent delivery of the same event, which can hold the key
-	// for as long as a Has that ignores its context. When Add fails, the
+	// Has and Add each get a context that ends after 2 s. When Has fails,
+	// also because of that, Forward returns the error and the handler
+	// answers 503, a temporary failure, so the bank delivers the event
+	// again. The same holds when 3 s have passed since the event arrived and
+	// a concurrent delivery of it still holds the key, as one can for as
+	// long as a Has that ignores its context runs. When Add fails, the
 	// event is already queued; the error goes to OnError.
 	//
 	// Has and Add are not one atomic step: within the process Forward
@@ -162,8 +165,8 @@ type Options struct {
 	// Forward and the HTTP API call it holding no lock that other events or
 	// account-token checks need: while it runs only the call that reported
 	// waits for it, and it may itself use the Relay, such as its HTTP API. The
-	// one exception is by design: a repeat of the same event waits, until its
-	// context ends. Forward reports what it dropped and a failed Record.Add
+	// one exception is by design: a repeat of the same event waits, until 3 s
+	// after it arrived. Forward reports what it dropped and a failed Record.Add
 	// before the event is done, and a webhook.Handler, unless its NoDedup is
 	// set, holds a repeat for as long as Forward runs, so for the owner's
 	// client-info too. So the hook must not pass the event it is called for to
@@ -458,8 +461,8 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		return webhook.ErrShuttingDown
 	}
 	key := recordKey(d)
-	// ctx alone is no limit for this wait: the handler's lasts for
-	// EventTimeout, 30 s by default, and the bank hangs up after 5 s.
+	// ctx alone is no limit for this wait: the handler's has no end, and the
+	// bank hangs up after 5 s.
 	unlock, err := r.recordLocks.LockWithin(ctx, key, keylock.Left(d.Arrived))
 	if err != nil {
 		// Another delivery of the same event holds the key, and ctx or the
@@ -473,7 +476,9 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 		return nil
 	}
 	if r.record != nil {
-		seen, err := r.record.Has(ctx, key)
+		hctx, cancel := context.WithTimeout(ctx, recordTimeout)
+		seen, err := r.record.Has(hctx, key)
+		cancel()
 		if err != nil {
 			// A store that cannot answer now is a temporary failure: the
 			// handler answers 503, not 500.
@@ -513,7 +518,7 @@ func (r *Relay) Forward(ctx context.Context, d *webhook.RelayDelivery) error {
 	}
 	r.memory.Add(key)
 	if r.record != nil {
-		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordAddTimeout)
+		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 		err := r.record.Add(actx, key)
 		cancel()
 		if err != nil {

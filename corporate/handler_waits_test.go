@@ -12,6 +12,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/inprogress/inprogresstest"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 )
 
 func TestBankRequestHandler_Waits(t *testing.T) {
@@ -34,6 +35,17 @@ func TestBankRequestHandler_Waits(t *testing.T) {
 				OnRequest:    func(ctx context.Context, _ []byte) error { return hooks.OnEvent(ctx) },
 				OnError:      hooks.OnError,
 				DedupContext: hooks.Store,
+			})
+			require.NoError(t, err)
+
+			return h
+		},
+		WithTokens: func(t *testing.T, hooks inprogresstest.Hooks, tokens *inprogresstest.Tokens) inprogresstest.Handler {
+			h, err := NewBankRequestHandler(BankRequestOptions{
+				Keys:       &fakeKeys{keys: []*bank.ServerKey{signer.key}},
+				OnRequest:  func(ctx context.Context, _ []byte) error { return hooks.OnEvent(ctx) },
+				OnError:    hooks.OnError,
+				DedupToken: inprogresstest.TokenStore[webhook.ClaimState]{Tokens: tokens},
 			})
 			require.NoError(t, err)
 

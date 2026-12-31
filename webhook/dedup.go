@@ -33,7 +33,8 @@ func init() {
 //
 // Has and Add must not panic: the handler does not recover from a panic
 // in them, and a key whose Add panicked can be handled again by a
-// repeated delivery. Use [ContextDeduper] for a store that can fail.
+// repeated delivery. They get no context, so the handler cannot end a slow
+// one. Use [ContextDeduper] for a store that can fail or be slow.
 type Deduper interface {
 	// Has reports whether id was recorded by a previous Add.
 	Has(id string) bool
@@ -47,8 +48,8 @@ type Deduper interface {
 // [Options.DedupContext]; the handler uses it in the same order as
 // Deduper: Has before OnEvent, Add only after OnEvent succeeded.
 //
-// See [Options.DedupContext] for how the handler answers when Has or
-// Add fails.
+// Each call gets 2 s. See [Options.DedupContext] for how the handler answers
+// when Has or Add fails.
 //
 // Report a failure by returning an error, not by panicking: the handler
 // does not recover from a panic in Has or Add, and a key whose Add
@@ -87,15 +88,17 @@ const (
 // CONFLICT DO NOTHING). A claim that is neither completed nor released
 // should expire after a lease, so a replica that stopped inside
 // OnEvent does not hold the id forever. Make the lease longer than
-// [Options.EventTimeout] plus 2 s (32 s with the default), since
-// OnEvent may run that long after Claim and Complete then gets 2 s,
-// and shorter than Mono's first redelivery, 60 s later: a delivery
+// [Options.EventTimeout] plus 4 s (34 s with the default), since
+// Claim itself may take 2 s, OnEvent then runs that long and Complete
+// gets 2 s; with [Options.Relay], whose waits come before OnEvent, plus
+// 9 s (39 s). It should also be shorter than Mono's first redelivery, 60 s later: a delivery
 // that finds the claim expired runs OnEvent again. Complete marks the
 // id done for as long as redeliveries are possible; Release drops the
 // claim so that the next delivery runs OnEvent.
 //
-// Claim runs on the context OnEvent gets ([Options.EventTimeout]).
-// The handler calls Complete or Release only for an id it acquired,
+// Claim gets 2 s of its own, on a context that the request ending does
+// not cancel. When they run out it should return ctx.Err(), and the
+// delivery is answered 503. The handler calls Complete or Release only for an id it acquired,
 // once, on a context that the request ending does not cancel, bounded
 // by 2 s. Within one handler an id is held by one request at a time,
 // and a claim that expired and was acquired by someone else cannot be told
@@ -104,8 +107,10 @@ const (
 // Keep the lease under a minute: while it runs, redeliveries of
 // an id whose holder stopped get 503, and each counts toward Mono
 // disabling the webhook. A Claim that returns an error may still have
-// taken the id in the store (for example when the reply was lost); the
-// id then stays held until the lease ends. A transaction lost to either
+// taken the id in the store (for example when the reply was lost or
+// came after the 2 s). The handler does not release it, since the id may
+// be somebody else's, so it stays held until the lease ends; a
+// [TokenDeduper] can have it released. A transaction lost to either
 // case can be recovered from the account statement.
 //
 // See [Options.DedupClaim] for how the handler answers when a call
@@ -139,9 +144,17 @@ type ClaimDeduper interface {
 //
 // The handler treats that error as any other of Complete or Release: the event
 // is handled, the answer stays 200, and OnError gets the error.
+//
+// A Claim that fails may still have taken the id in the store, for example when
+// its 2 s ran out before the reply came. Return the token with the error then,
+// if the token was made before the store was asked: the handler answers 503 and
+// calls Release with that token, which frees the id if it was taken. The error
+// of this Release is not reported. Without a token the id stays held until the
+// lease ends.
 type TokenDeduper interface {
 	// Claim acquires id, or reports that it is done or held by someone
-	// else. The token counts only with ClaimAcquired.
+	// else. The token counts with ClaimAcquired and
+	// with an error.
 	Claim(ctx context.Context, id string) (state ClaimState, token string, err error)
 	// Complete marks id as processed if it is still held with token.
 	Complete(ctx context.Context, id, token string) error

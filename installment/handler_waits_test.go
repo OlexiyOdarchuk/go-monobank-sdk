@@ -27,6 +27,17 @@ func TestCallbackHandler_Waits(t *testing.T) {
 
 			return h
 		},
+		WithTokens: func(t *testing.T, hooks inprogresstest.Hooks, tokens *inprogresstest.Tokens) inprogresstest.Handler {
+			h, err := NewCallbackHandler(CallbackHandlerOptions{
+				Client:     cbClient(t),
+				OnEvent:    func(ctx context.Context, _ *OrderStateInfo) error { return hooks.OnEvent(ctx) },
+				OnError:    hooks.OnError,
+				DedupToken: inprogresstest.TokenStore[ClaimState]{Tokens: tokens},
+			})
+			require.NoError(t, err)
+
+			return h
+		},
 		Signed: request(cbSignature),
 		Forged: map[string]func(*testing.T) *http.Request{
 			"missing": request(""),

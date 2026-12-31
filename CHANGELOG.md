@@ -10,8 +10,8 @@
 ### Added
 
 - **`WaitForHandlers(ctx)` у `webhook.Handler`, `acquiring.WebhookHandler`,
-  `corporate.BankRequestHandler`, `installment.CallbackHandler` і `business.WebhookHandler` (#631)**
-  чекає, доки завершаться події, що вже обробляються. По HTTP/2 `http.Server.Shutdown` не чекає
+  `corporate.BankRequestHandler`, `corporate.SignatureCallbackHandler`,
+  `installment.CallbackHandler` і `business.WebhookHandler` (#631)** чекає, доки завершаться події, що вже обробляються. По HTTP/2 `http.Server.Shutdown` не чекає
   на подію, з’єднання якої банк закрив. Викликайте його після `http.Server.Shutdown`; relay, як і
   раніше, зупиняйте першим (`Relay.Shutdown`).
 - **`monobank.NotSent(err)` (#601).** `true`, лише коли запит точно не дійшов до банку: SDK
@@ -608,6 +608,12 @@
   тієї самої події разом, також у `webhook/relay`. Потім відповідь 503, `OnError` отримує помилку, і
   банк доставить подію знову. Раніше кожне очікування ключа мало власні 3 с, а повторна доставка
   чекала, доки банк закриє з’єднання.
+- **Увага: `Has` і `Claim` дедуплікатора та `Record.Has` у relay мають по 2 с (#631)**, як досі
+  `Add`, `Complete` і `Release`. Сховище, повільніше за 2 с, тепер дає 503 там, де раніше його
+  чекали до `EventTimeout`; `OnError` отримує помилку. `EventTimeout` тепер цілком належить
+  функції застосунку (`OnEvent` тощо), тому оренда ключа для `DedupClaim` і `DedupToken` має бути
+  довшою за `EventTimeout` плюс 4 с, а з relay плюс 9 с (було 2 с). `Claim` із токеном може
+  повернути токен разом із помилкою: обробник звільнить ключ, якщо сховище встигло його взяти.
 - **Увага: один типовий тайм-аут у всіх пакетах (#601).** 60 с на спробу й 10 с на зʼєднання; було
   30 с в `installment` і `openbanking` (`DefaultTimeout`), 15 с у `jar`, а зʼєднання чекало до 30 с.
   Власний `*http.Client` чи транспорт не змінюється. Якщо змінити `http.DefaultTransport` на місці

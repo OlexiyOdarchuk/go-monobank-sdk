@@ -6,9 +6,11 @@ package inprogresstest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,8 +19,14 @@ import (
 	"time"
 )
 
-// limit is how long a delivery waits for another one of the same event.
-const limit = 3 * time.Second
+const (
+	// limit is how long a delivery waits for another one of the same event.
+	limit = 3 * time.Second
+	// storeLimit is how long the deduper's store has for one call.
+	storeLimit = 2 * time.Second
+	// eventTimeout is the default EventTimeout.
+	eventTimeout = 30 * time.Second
+)
 
 // Handler is a webhook handler of this module.
 type Handler interface {
@@ -48,10 +56,72 @@ type Receiver struct {
 	// waits 2 s for its key, or for the tokens, when it comes over 30 s after
 	// the first one.
 	SlowKey func(t *testing.T, hooks Hooks) (Handler, *http.Request)
+	// WithTokens makes a handler like New, with [TokenStore] of tokens as its
+	// DedupToken.
+	WithTokens func(t *testing.T, hooks Hooks, tokens *Tokens) Handler
+}
+
+// Tokens is what the store of a token deduper does and saw.
+type Tokens struct {
+	// Token and Err are what Claim returns when its context ends.
+	Token string
+	Err   error
+
+	mu    sync.Mutex
+	calls []string
+}
+
+func (s *Tokens) called(ctx context.Context, name, token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	left := time.Duration(-1)
+	if at, ok := ctx.Deadline(); ok {
+		left = time.Until(at)
+	}
+	s.calls = append(s.calls, fmt.Sprintf("%s(%s) %v", name, token, left))
+}
+
+// Calls are the calls of the store: the name, the token and the time each had.
+func (s *Tokens) Calls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return slices.Clone(s.calls)
+}
+
+// TokenStore is a token deduper for the claim states S of one of the
+// packages.
+type TokenStore[S ~int] struct{ *Tokens }
+
+// Claim returns when ctx ends.
+func (s TokenStore[S]) Claim(ctx context.Context, _ string) (state S, token string, err error) {
+	s.called(ctx, "Claim", "")
+	<-ctx.Done()
+	if s.Err == nil {
+		return 1, s.Token, nil // acquired
+	}
+
+	return 0, s.Token, s.Err
+}
+
+// Complete notes the call.
+func (s TokenStore[S]) Complete(ctx context.Context, _, token string) error {
+	s.called(ctx, "Complete", token)
+
+	return nil
+}
+
+// Release notes the call. It fails, as when the claim was not taken.
+func (s TokenStore[S]) Release(ctx context.Context, _, token string) error {
+	s.called(ctx, "Release", token)
+
+	return errors.New("not held")
 }
 
 // Store is a context deduper of any of the packages.
 type Store struct {
+	// Checking, when set, runs at the start of Has, which returns its error.
+	Checking func(ctx context.Context) error
 	// Adding, when set, runs at the start of Add.
 	Adding func()
 
@@ -59,7 +129,12 @@ type Store struct {
 }
 
 // Has reports whether key was added.
-func (s *Store) Has(_ context.Context, key string) (bool, error) {
+func (s *Store) Has(ctx context.Context, key string) (bool, error) {
+	if s.Checking != nil {
+		if err := s.Checking(ctx); err != nil {
+			return false, err
+		}
+	}
 	_, ok := s.keys.Load(key)
 
 	return ok, nil
@@ -83,6 +158,10 @@ func (r Receiver) Check(t *testing.T) {
 		t.Run("limit after a slow key", r.slowKey)
 	}
 	t.Run("request ends first", r.requestEnds)
+	t.Run("a store that hangs", r.storeHangs)
+	t.Run("a slow store", r.storeSlow)
+	t.Run("a claim that may be taken", r.claimInDoubt)
+	t.Run("a claim taken late", r.claimLate)
 	t.Run("wait for the running", r.running)
 	t.Run("a new one during the wait", r.newOne)
 	t.Run("recording", r.recording)
@@ -274,6 +353,104 @@ func (r Receiver) requestEnds(t *testing.T) {
 		}
 		close(c.release)
 		want(t, "the first", <-first, http.StatusOK)
+	})
+}
+
+// A store that does not answer is given up after 2 s, and the next delivery is
+// processed.
+func (r Receiver) storeHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hang := true
+		var runs atomic.Int32
+		var errs []error
+		h := r.New(t, Hooks{
+			OnEvent: func(context.Context) error { runs.Add(1); return nil },
+			OnError: func(err error) { errs = append(errs, err) },
+			Store: &Store{Checking: func(ctx context.Context) error {
+				if !hang {
+					return nil
+				}
+				<-ctx.Done()
+
+				return ctx.Err()
+			}},
+		})
+		start := time.Now()
+		want(t, "status", <-serve(h, r.Signed(t)), http.StatusServiceUnavailable)
+		want(t, "answered after", time.Since(start), storeLimit)
+		want(t, "calls of the function", runs.Load(), 0)
+		if len(errs) != 1 || !errors.Is(errs[0], context.DeadlineExceeded) || !strings.HasPrefix(errs[0].Error(), r.Package+": ") {
+			t.Errorf("OnError got %v, want one error of the ended time", errs)
+		}
+		hang = false
+		want(t, "a repeat", <-serve(h, r.Signed(t)), http.StatusOK)
+		want(t, "calls of the function", runs.Load(), 1)
+	})
+}
+
+// The time of the store is not the function's, and the sender hanging up does
+// not end it.
+func (r Receiver) storeSlow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		req, hangUp := context.WithCancel(t.Context())
+		runs := 0
+		h := r.New(t, Hooks{
+			OnEvent: func(ctx context.Context) error {
+				runs++
+				at, _ := ctx.Deadline()
+				want(t, "time of the function", time.Until(at), eventTimeout)
+
+				return ctx.Err()
+			},
+			OnError: func(err error) { t.Error(err) },
+			Store: &Store{Checking: func(ctx context.Context) error {
+				hangUp()
+				time.Sleep(storeLimit - 1)
+
+				return ctx.Err()
+			}},
+		})
+		want(t, "status", <-serve(h, r.Signed(t).WithContext(req)), http.StatusOK)
+		want(t, "calls of the function", runs, 1)
+	})
+}
+
+// A Claim that fails may have taken the key. It is released only by a token.
+func (r Receiver) claimInDoubt(t *testing.T) {
+	for token, calls := range map[string][]string{
+		"":  {"Claim() 2s"},
+		"t": {"Claim() 2s", "Release(t) 2s"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			var errs []error
+			tokens := &Tokens{Token: token, Err: errors.New("no answer")}
+			h := r.WithTokens(t, Hooks{
+				OnEvent: func(context.Context) error { t.Error("the function ran"); return nil },
+				OnError: func(err error) { errs = append(errs, err) },
+			}, tokens)
+			want(t, "status", <-serve(h, r.Signed(t)), http.StatusServiceUnavailable)
+			if len(errs) != 1 || !errors.Is(errs[0], tokens.Err) {
+				t.Errorf("OnError got %v, want only the error of Claim", errs)
+			}
+			if !slices.Equal(tokens.Calls(), calls) {
+				t.Errorf("calls of the store with token %q: %q, want %q", token, tokens.Calls(), calls)
+			}
+		})
+	}
+}
+
+// A store that answers although its time has ended holds the key.
+func (r Receiver) claimLate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tokens := &Tokens{Token: "t"}
+		h := r.WithTokens(t, Hooks{
+			OnEvent: func(ctx context.Context) error { return ctx.Err() },
+			OnError: func(err error) { t.Error(err) },
+		}, tokens)
+		want(t, "status", <-serve(h, r.Signed(t)), http.StatusOK)
+		if calls := []string{"Claim() 2s", "Complete(t) 2s"}; !slices.Equal(tokens.Calls(), calls) {
+			t.Errorf("calls of the store: %q, want %q", tokens.Calls(), calls)
+		}
 	})
 }
 

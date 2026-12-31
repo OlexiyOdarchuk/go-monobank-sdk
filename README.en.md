@@ -288,7 +288,7 @@ This short program stops at once on SIGTERM. In production let the events in
 progress finish, as [`examples/webhook`](examples/webhook) does:
 
 - on SIGTERM call `http.Server.Shutdown` and then the handler's
-  `WaitForHandlers`, with one context for both that lasts longer than
+  `WaitForHandlers`, with one context for both that lasts 10 s longer than
   `EventTimeout` (30 s by default). `WaitForHandlers` waits for the events in
   progress: over HTTP/2 `Shutdown` does not wait for one whose connection the
   bank has closed. With a relay call `Relay.Shutdown` before both, with a
@@ -1306,8 +1306,9 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   (`ClaimDeduper`) or `DedupToken` (`TokenDeduper`, the same with a token by
   which the store knows its own lease): an atomic `Claim` in the shared store, then
   `Complete` or `Release`; a delivery held by another replica gets 503.
-  The store's lease must be longer than `EventTimeout` plus 2 s and
-  shorter than 60 s. An `OnEvent` error releases the key and answers 500;
+  The store's lease must be longer than `EventTimeout` plus 4 s (plus 9 s with a
+  relay) and shorter than 60 s. Each call of the store gets 2 s: when `Has` or
+  `Claim` takes longer, the answer is 503. An `OnEvent` error releases the key and answers 500;
   a panic releases it too and then goes on as a panic of the handler
   (`net/http` aborts the response: the connection on HTTP/1.x, the stream on HTTP/2).
 - `Options.Accounts` — ids of accounts and jars; `nil` passes every
@@ -1344,12 +1345,12 @@ guarantee letter is optional. An invalid date (expected `YYYY-MM-DD`) gives
   body: an error → 500 and another delivery. The older `OnUnknownType` returns
   no error; set at most one of them. Without either the answer is 200 and
   `OnError` gets `ErrUnknownType`.
-- `Options.EventTimeout` (30 s by default) bounds the deduper's check and
-  `OnEvent`. Their context keeps the request's values but is not
-  cancelled with it. The handler answers after `OnEvent`. When
-  stopping, call `http.Server.Shutdown`, then `WaitForHandlers`, and give them
-  more time than `EventTimeout`. Every webhook handler that checks a signature
-  has `WaitForHandlers`.
+- `Options.EventTimeout` (30 s by default) bounds `OnEvent`. Its context keeps
+  the request's values but is not cancelled with it. The time before `OnEvent`
+  is not part of it: up to 3 s after the delivery arrived for the waits and 2 s
+  for the deduper's check, with a relay up to 4 s more for its `Record`. The
+  handler answers after `OnEvent`. When stopping, call `http.Server.Shutdown`,
+  then `WaitForHandlers`, and give them 10 s more than `EventTimeout`. Every webhook and callback handler has `WaitForHandlers`.
 - A signature that fails while `X-Key-Id` differs from the cached key is
   answered 401 only after the key was fetched after the request arrived.
   While that is not possible (30 s after any key fetch, including right

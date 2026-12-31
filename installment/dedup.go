@@ -37,7 +37,8 @@ import (
 //
 // Has and Add must not panic: the handler does not recover from a panic
 // in them, and a key whose Add panicked can be handled again by a
-// repeated delivery. Use [ContextDeduper] for a store that can fail.
+// repeated delivery. They get no context, so the handler cannot end a slow
+// one. Use [ContextDeduper] for a store that can fail or be slow.
 type Deduper interface {
 	// Has reports whether key was recorded by a previous Add.
 	Has(key string) bool
@@ -93,14 +94,15 @@ const (
 // INSERT … ON CONFLICT DO NOTHING). A claim that is neither completed
 // nor released should expire after a lease, so a replica that stopped
 // inside OnEvent does not hold the key forever. Make the lease longer
-// than [CallbackHandlerOptions.EventTimeout] plus 2 s (32 s with the
-// default), since OnEvent may run that long after Claim and Complete
-// then gets 2 s: a callback that finds the claim expired runs OnEvent
+// than [CallbackHandlerOptions.EventTimeout] plus 4 s (34 s with the
+// default), since Claim itself may take 2 s, OnEvent then runs that long
+// and Complete gets 2 s: a callback that finds the claim expired runs OnEvent
 // again. Complete marks the key done; Release drops the claim so that
 // the next callback with the key runs OnEvent.
 //
-// Claim runs on the context OnEvent gets
-// ([CallbackHandlerOptions.EventTimeout]). The handler calls Complete
+// Claim gets 2 s of its own, on a context that the request ending does
+// not cancel. When they run out it should return ctx.Err(), and the
+// callback is answered 503. The handler calls Complete
 // or Release only for a key it acquired, once, on a context that the
 // request ending does not cancel, bounded by 2 s. Within one handler a
 // key is held by one request at a time, and a claim that expired and was
@@ -109,7 +111,9 @@ const (
 // Keep the lease short, tens of seconds: while it runs, a callback
 // whose key's holder stopped gets 503. A Claim that returns an error
 // may still have taken the key in the store (for example when the
-// reply was lost); the key then stays held until the lease ends. An
+// reply was lost or came after the 2 s). The handler does not release it,
+// since the key may be somebody else's, so it stays held until the lease
+// ends; a [TokenDeduper] can have it released. An
 // order whose callback is lost to either case can be checked with
 // [Client.OrderState].
 //
@@ -144,9 +148,17 @@ type ClaimDeduper interface {
 //
 // The handler treats that error as any other of Complete or Release: the event
 // is handled, the answer stays 200, and OnError gets the error.
+//
+// A Claim that fails may still have taken the key in the store, for example when
+// its 2 s ran out before the reply came. Return the token with the error then,
+// if the token was made before the store was asked: the handler answers 503 and
+// calls Release with that token, which frees the key if it was taken. The error
+// of this Release is not reported. Without a token the key stays held until the
+// lease ends.
 type TokenDeduper interface {
 	// Claim acquires key, or reports that it is done or held by someone
-	// else. The token counts only with ClaimAcquired.
+	// else. The token counts with ClaimAcquired and
+	// with an error.
 	Claim(ctx context.Context, key string) (state ClaimState, token string, err error)
 	// Complete marks key as processed if it is still held with token.
 	Complete(ctx context.Context, key, token string) error

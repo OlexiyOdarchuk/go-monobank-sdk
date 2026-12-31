@@ -71,3 +71,38 @@ func TestForward_WaitForTheSameEventEnds(t *testing.T) {
 		assert.Equal(t, 1, log.count())
 	})
 }
+
+// hangingRecord is a store whose Has returns when its context ends.
+type hangingRecord struct{ hang bool }
+
+func (h *hangingRecord) Has(ctx context.Context, _ string) (bool, error) {
+	if h.hang {
+		<-ctx.Done()
+	}
+
+	return false, ctx.Err()
+}
+func (*hangingRecord) Add(context.Context, string) error { return nil }
+
+func TestForward_RecordThatHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		record := &hangingRecord{hang: true}
+		log := &attemptLog{answer: answerWith(ok200)}
+		r, err := New(Options{Targets: []Target{{URL: "https://a.example/"}}, AnyAccount: true, Record: record})
+		require.NoError(t, err)
+		r.send = log.send
+		body := stmt("acc", "tx", 1)
+
+		start := time.Now()
+		err = r.Forward(t.Context(), delivery(t, body))
+		assert.Equal(t, 2*time.Second, time.Since(start))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		_, temporary := err.(*relayseal.Temporary) //nolint:errorlint // the type itself
+		assert.True(t, temporary, "the handler answers 503: %v", err)
+
+		record.hang = false
+		require.NoError(t, r.Forward(t.Context(), delivery(t, body)))
+		require.NoError(t, r.Shutdown(t.Context()))
+		assert.Equal(t, 1, log.count())
+	})
+}

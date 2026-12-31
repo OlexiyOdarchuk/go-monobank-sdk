@@ -2,9 +2,12 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -23,6 +26,17 @@ func TestHandler_Waits(t *testing.T) {
 				OnEvent:      func(ctx context.Context, _ *Response) error { return hooks.OnEvent(ctx) },
 				OnError:      hooks.OnError,
 				DedupContext: hooks.Store,
+			})
+			require.NoError(t, err)
+
+			return h
+		},
+		WithTokens: func(t *testing.T, hooks inprogresstest.Hooks, tokens *inprogresstest.Tokens) inprogresstest.Handler {
+			h, err := NewHandler(context.Background(), Options{
+				Keys:       &fakeKeyProvider{key: &bank.ServerKey{ID: "1", PubKey: &otherPrivKey().PublicKey}},
+				OnEvent:    func(ctx context.Context, _ *Response) error { return hooks.OnEvent(ctx) },
+				OnError:    hooks.OnError,
+				DedupToken: inprogresstest.TokenStore[ClaimState]{Tokens: tokens},
 			})
 			require.NoError(t, err)
 
@@ -57,4 +71,37 @@ func (k *rotatingKeys) ServerKey(context.Context) (*bank.ServerKey, error) {
 	}
 
 	return &bank.ServerKey{ID: strconv.Itoa(k.calls), PubKey: &otherPrivKey().PublicKey}, nil
+}
+
+// OnUnknownType cannot ask for another delivery, so it runs although the
+// store did not answer; a claim that may have been taken is released.
+func TestHandler_UnknownTypeWithAStoreThatHangs(t *testing.T) {
+	const body = `{"type":"NewType","data":{"x":1}}`
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		runs, errs := 0, 0
+		tokens := &inprogresstest.Tokens{Token: "t", Err: context.DeadlineExceeded}
+		h, err := NewHandler(context.Background(), Options{
+			Keys:    &fakeKeyProvider{key: &bank.ServerKey{ID: "1", PubKey: &otherPrivKey().PublicKey}},
+			OnEvent: func(context.Context, *Response) error { return nil },
+			OnUnknownType: func(ctx context.Context, _ []byte) {
+				runs++
+				require.NoError(t, ctx.Err())
+				require.Equal(t, 2*time.Second, time.Since(start))
+			},
+			OnError: func(err error) {
+				if errors.Is(err, context.DeadlineExceeded) {
+					errs++
+				}
+			},
+			DedupToken: inprogresstest.TokenStore[ClaimState]{Tokens: tokens},
+		})
+		require.NoError(t, err)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, signedPOST(body, signWith(t, otherPrivKey(), body), "1"))
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Equal(t, 1, runs)
+		require.Equal(t, 1, errs)
+		require.Equal(t, []string{"Claim() 2s", "Release(t) 2s"}, tokens.Calls())
+	})
 }
