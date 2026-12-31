@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,7 +71,7 @@ func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
 			"such a one after a lost one": {[]int{lost, cut}, 2, m.status == 204, false},
 		} {
 			t.Run(name+"/"+why, func(t *testing.T) {
-				deletes := 0
+				var deletes atomic.Int32 // a handler can outlive its dropped connection
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					_, _ = io.Copy(io.Discard, r.Body)
 					if r.Method != http.MethodDelete { // the state, which nobody knows
@@ -82,8 +83,7 @@ func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
 
 						return
 					}
-					deletes++
-					switch a := tc.answers[min(deletes, len(tc.answers))-1]; a {
+					switch a := tc.answers[min(int(deletes.Add(1)), len(tc.answers))-1]; a {
 					case lost:
 						panic(http.ErrAbortHandler)
 					case hang:
@@ -106,7 +106,7 @@ func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
 				err := m.call(t.Context(), monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(h), monobank.WithRetry(3, 1, 1))
 				h.CloseIdleConnections()
 				srv.Close()
-				assert.Equal(t, tc.deletes, deletes)
+				assert.EqualValues(t, tc.deletes, deletes.Load())
 				assert.False(t, monobank.NotSent(err))
 				if tc.done {
 					require.NoError(t, err)
