@@ -50,8 +50,9 @@ const futureSlack = int64(time.Hour / time.Second)
 // that time cannot be read or is outside the window; the walk goes on. So a
 // caller who stops at any error has not passed over a row. Such a row without a
 // time can come on two pages, and is then reported twice. When the range takes
-// more than one request, the text names the window of the row's page. A full page without any time ends the walk, as
-// nothing tells what is left of the window.
+// more than one request, the text names the window of the row's page. A full
+// page without any time ends the walk, as nothing tells what is left of the
+// window.
 func Range(ctx context.Context, from, to, now time.Time, fetch PageFetcher,
 	yield func(bank.Transaction, error) bool) (cont bool, err error) {
 

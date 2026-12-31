@@ -193,7 +193,7 @@ func (c *Client) posTransactionCancel(
 		// make the caller refund twice.
 		return &POSTransactionCancelResponse{}, nil
 	}
-	o, err := parseAnswer(a.body, a.cut)
+	o, err := parseAnswer[POSTransactionCancelResponse](a.body, a.cut)
 	if len(o) == 0 && err != nil {
 		report[POSTransactionCancelResponse](a, nil, err)
 

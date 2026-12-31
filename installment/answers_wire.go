@@ -152,7 +152,7 @@ func (l *lostRows) err() error {
 
 // reportWire reads a [DailyReportResponse].
 type reportWire struct {
-	Orders []soft[*reportOrderWire] `json:"orders"`
+	Orders []rowerr.Row[reportOrderWire] `json:"orders"`
 }
 
 type reportOrderWire struct {
@@ -180,9 +180,6 @@ func (w *reportOrderWire) order() ReportOrder {
 // lacks says what the operation cannot do without and does not have, nil if it
 // has all: its id and its three amounts. field is where.
 func (w *reportOrderWire) lacks() (field string, missing bool, err error) {
-	if w == nil {
-		return "", false, errors.New("not an object")
-	}
 	if isBlank(string(w.OrderID)) {
 		return ".order_id", true, errors.New("no order_id")
 	}
@@ -203,12 +200,16 @@ func (w *reportWire) read() ([]ReportOrder, lostRows) {
 	var lost lostRows
 	orders := make([]ReportOrder, 0, len(w.Orders))
 	for i, row := range w.Orders {
-		if field, missing, err := row.v.lacks(); err != nil {
+		field, missing, err := "", false, row.Err
+		if err == nil {
+			field, missing, err = row.Value.lacks()
+		}
+		if err != nil {
 			lost.add(i, "orders[]"+field, missing, fmt.Errorf("operation %d: %w", i+1, err))
 
 			continue
 		}
-		orders = append(orders, row.v.order())
+		orders = append(orders, row.Value.order())
 	}
 
 	return orders, lost
@@ -216,16 +217,16 @@ func (w *reportWire) read() ([]ReportOrder, lostRows) {
 
 // orderWire reads an [OrderShortInfo].
 type orderWire struct {
-	TotalSum        Money                      `json:"total_sum"`
-	Source          lenient.Text               `json:"source"`
-	InvoiceNumber   lenient.Text               `json:"invoice_number"`
-	InvoiceDate     lenient.Text               `json:"invoice_date"`
-	PointID         lenient.Text               `json:"point_id"`
-	StoreOrderID    lenient.Text               `json:"store_order_id"`
-	CreateTimestamp lenient.Text               `json:"create_timestamp"`
-	ReverseList     soft[[]soft[*reverseWire]] `json:"reverse_list"`
-	MaskedCard      lenient.Text               `json:"maskedCard"`
-	IBAN            lenient.Text               `json:"iban"`
+	TotalSum        Money                           `json:"total_sum"`
+	Source          lenient.Text                    `json:"source"`
+	InvoiceNumber   lenient.Text                    `json:"invoice_number"`
+	InvoiceDate     lenient.Text                    `json:"invoice_date"`
+	PointID         lenient.Text                    `json:"point_id"`
+	StoreOrderID    lenient.Text                    `json:"store_order_id"`
+	CreateTimestamp lenient.Text                    `json:"create_timestamp"`
+	ReverseList     soft[[]rowerr.Row[reverseWire]] `json:"reverse_list"`
+	MaskedCard      lenient.Text                    `json:"maskedCard"`
+	IBAN            lenient.Text                    `json:"iban"`
 }
 
 type reverseWire struct {
@@ -248,17 +249,17 @@ func (w *orderWire) read() (*OrderShortInfo, lostRows) {
 		info.ReverseList = make([]Reverse, 0, len(w.ReverseList.v))
 	}
 	for i, r := range w.ReverseList.v {
-		if r.v == nil {
-			lost.add(i, "reverse_list[]", false, fmt.Errorf("return %d: not an object", i+1))
+		if r.Err != nil {
+			lost.add(i, "reverse_list[]", false, fmt.Errorf("return %d: %w", i+1, r.Err))
 
 			continue
 		}
-		if err := r.v.Sum.lost("sum"); err != nil {
-			lost.add(i, "reverse_list[].sum", !r.v.Sum.came, fmt.Errorf("return %d: %w", i+1, err))
+		if err := r.Value.Sum.lost("sum"); err != nil {
+			lost.add(i, "reverse_list[].sum", !r.Value.Sum.came, fmt.Errorf("return %d: %w", i+1, err))
 
 			continue
 		}
-		info.ReverseList = append(info.ReverseList, Reverse{Sum: r.v.Sum.money, Timestamp: string(r.v.Timestamp)})
+		info.ReverseList = append(info.ReverseList, Reverse{Sum: r.Value.Sum.money, Timestamp: string(r.Value.Timestamp)})
 	}
 
 	return info, lost

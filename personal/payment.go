@@ -372,12 +372,12 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 // [*monobank.APIError] with a 4xx status other than 408 means the
 // bank refused this request. After any other error, a timeout, a 5xx or an
 // answer that cannot be decoded included, the payment may have been
-// created ([monobank.MayHaveBeenDone]). Repeating the call with the same ExternalID is then safe: the
-// bank refuses a repeated externalId of the same client for 24 hours
-// ("Повторний externalId того самого клієнта протягом 24 годин
-// відхиляється"), so there is no second payment within that time. The
-// refusal is a 400 with "duplicate externalId", or possibly one saying that
-// a payment already awaits confirmation, which the spec lists under 400 too
+// created ([monobank.MayHaveBeenDone]). Repeating the call with the same
+// ExternalID is then safe: the bank refuses a repeated externalId of the same
+// client for 24 hours ("Повторний externalId того самого клієнта протягом 24
+// годин відхиляється"), so there is no second payment within that time. The
+// refusal is a 400 with "duplicate externalId", or possibly one saying that a
+// payment already awaits confirmation, which the spec lists under 400 too
 // ("вже є платіж, що очікує підтвердження").
 //
 // A 4xx on a repeat refuses only the repeat: the earlier request may
@@ -480,10 +480,15 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 		return nil, outcomeUnknown(monobank.ErrEmptyResponse)
 	}
 	var out PaymentCreateResponse
-	err := jsonfield.Unmarshal(answer.body.Bytes(), &out)
+	err := lenient.Unmarshal(answer.body.Bytes(), &out)
 	seen.Decoded(&out, answer.body.Bytes(), err)
 	if err != nil {
-		return nil, outcomeUnknown(fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err))
+		err = outcomeUnknown(fmt.Errorf("decode response of POST /personal/payment/create (HTTP 200): %w", err))
+		if nofield.Beside(err, &out) && strings.TrimSpace(out.PaymentID) != "" {
+			return &out, err
+		}
+
+		return nil, err
 	}
 	if strings.TrimSpace(out.PaymentID) == "" {
 		return &out, outcomeUnknown(seen.Missing("paymentId", nofield.Error("the response has no paymentId")))
@@ -646,8 +651,9 @@ func (c *Client) PaymentStatus(ctx context.Context, paymentID string) (*PaymentS
 // could be read.
 //
 // An answer with an errCode, an errorCode or an errorDescription that is not
-// blank is an error. If it has the paymentId of this payment too, the
-// result comes with the error: the payment may be cancelled.
+// blank is an error, and so is one with a field that came twice. If it has the
+// paymentId of this payment too, the result comes with the error: the payment
+// may be cancelled.
 // https://api.monobank.ua/docs/index.html#tag/Platezhi-kliyenta/paths/~1personal~1payment~1cancel/post
 func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentStatus, error) {
 	if err := checkPaymentID(paymentID); err != nil {
@@ -673,10 +679,15 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 		return nil, maybeCancelled(monobank.ErrEmptyResponse)
 	}
 	var out PaymentStatus
-	err := jsonfield.Unmarshal(answer.body.Bytes(), lenient.Strict(&out))
+	err := lenient.Unmarshal(answer.body.Bytes(), &out)
 	seen.Decoded(&out, answer.body.Bytes(), err)
 	if err != nil {
-		return nil, maybeCancelled(fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err))
+		err = maybeCancelled(fmt.Errorf("decode response of POST /personal/payment/cancel (HTTP 200): %w", err))
+		if nofield.Beside(err, &out) && strings.TrimSpace(out.PaymentID) != "" && !ofAnotherPayment(&out, paymentID) {
+			return &out, err
+		}
+
+		return nil, err
 	}
 	if ofAnotherPayment(&out, paymentID) {
 		seen.Drop()

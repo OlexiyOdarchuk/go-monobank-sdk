@@ -396,6 +396,40 @@ func TestSubscriptionsAll_badRowsRepeated(t *testing.T) {
 	}
 }
 
+// A row with nothing to tell it from the others by does not show that the walk
+// moves on when an equal one was given before. Such rows are given all the same.
+func TestSubscriptionsAll_rowsWithoutAKeyRepeated(t *testing.T) {
+	pages := func(list, row string) (bodies []string) {
+		for i := range 30 {
+			bodies = append(bodies, `{"`+list+`":[`+row+`],"pagination":`+paging(i+1, i+2)+`}`)
+		}
+
+		return bodies
+	}
+	for name, row := range map[string]string{
+		"no date":         `{"status":"success","amount":1,"ccy":980}`,
+		"unreadable date": `{"status":"success","amount":1,"ccy":980,"chargedAt":"x"}`,
+	} {
+		cli, asked := countedPages(t, pages("payments", row)...)
+		rows := 0
+		var last error
+		for _, err := range cli.SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: time.Unix(statementFrom, 0)}) {
+			if last = err; err == nil {
+				rows++
+			}
+		}
+		require.ErrorContains(t, last, "10 pages in a row without a new row", name)
+		assert.Equal(t, 11, *asked, name)
+		assert.Equal(t, 11, rows, name)
+	}
+	// Two pages of such charges that differ are both new.
+	cli, asked := countedPages(t,
+		`{"payments":[{"status":"success","amount":1,"ccy":980}],"pagination":`+paging(1, 2)+`}`,
+		`{"payments":[{"status":"success","amount":2,"ccy":980}],"pagination":`+paging(2, 2)+`}`)
+	require.NoError(t, lastOf(cli.SubscriptionPaymentsAll(t.Context(), acquiring.SubscriptionPaymentsOptions{SubscriptionID: "s", DateFrom: time.Unix(statementFrom, 0)})))
+	assert.Equal(t, 2, *asked)
+}
+
 func lastOf[T any](seq iter.Seq2[T, error]) (last error) {
 	for _, err := range seq {
 		last = err

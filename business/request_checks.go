@@ -112,6 +112,15 @@ const documentInstead = "; for a person without one give documentType and docume
 // row is the start of the field name for a row of a list, and empty
 // otherwise. innHint ends the error of a tax number that is not one.
 func checkPerson(row, inn string, docType DocumentType, number, series, innHint string) error {
+	if err := checkOnePerson(row, inn, docType, number, series); err != nil {
+		return err
+	}
+
+	return checkPersonValues(row, inn, docType, number, series, innHint)
+}
+
+// checkOnePerson is the part of checkPerson that both and neither are for.
+func checkOnePerson(row, inn string, docType DocumentType, number, series string) error {
 	hasDocument := docType != "" || number != "" || series != ""
 	switch {
 	case inn != "" && hasDocument:
@@ -120,7 +129,7 @@ func checkPerson(row, inn string, docType DocumentType, number, series, innHint 
 		return fmt.Errorf("%w: %sinn or documentType and documentNumber is required", ErrInvalidRequest, row)
 	}
 
-	return checkPersonValues(row, inn, docType, number, series, innHint)
+	return nil
 }
 
 // checkPersonValues is the check for [Client.CreateContact] and
@@ -129,6 +138,20 @@ func checkPerson(row, inn string, docType DocumentType, number, series, innHint 
 // is not 10 digits, a control character, and a document without its type or
 // number when there is no tax number.
 func checkPersonValues(row, inn string, docType DocumentType, number, series, innHint string) error {
+	if err := checkPersonNamed(row, inn, docType, number, series, innHint); err != nil {
+		return err
+	}
+	if err := checkNoControl(row+"documentNumber", number); err != nil {
+		return err
+	}
+
+	return checkNoControl(row+"documentSeries", series)
+}
+
+// checkPersonNamed is checkPersonValues without the control characters of a
+// document's number and series: the search only reads, and the spec says nothing
+// of them.
+func checkPersonNamed(row, inn string, docType DocumentType, number, series, innHint string) error {
 	documentOnly := inn == "" && (docType != "" || number != "" || series != "")
 	for _, f := range []struct {
 		name, value string
@@ -144,6 +167,9 @@ func checkPersonValues(row, inn string, docType DocumentType, number, series, in
 		if err := checkNotBlank(row+f.name, f.value); err != nil {
 			return err
 		}
+		if f.name == "documentNumber" {
+			continue
+		}
 		if err := checkNoControl(row+f.name, f.value); err != nil {
 			return err
 		}
@@ -152,7 +178,7 @@ func checkPersonValues(row, inn string, docType DocumentType, number, series, in
 		return fmt.Errorf("%w: %sinn must be %d digits%s", ErrInvalidRequest, row, innLength, innHint)
 	}
 
-	return checkNoControl(row+"documentSeries", series)
+	return nil
 }
 
 // checkRegistry checks what both registry calls require of the registry

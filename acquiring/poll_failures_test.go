@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -186,6 +188,119 @@ func TestPollInvoice_localFailureEndsIt(t *testing.T) {
 		require.ErrorIs(t, err, monobank.ErrResponseTooLarge)
 		require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
 	})
+}
+
+// Neither will the other side speak TLS, or a version of it that both know.
+func TestPollInvoice_noCommonTLSEndsIt(t *testing.T) {
+	t.Parallel()
+	server := func(t *testing.T, conf *tls.Config) (*httptest.Server, *atomic.Int32) {
+		t.Helper()
+		var conns atomic.Int32
+		srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+		srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+		srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+			if s == http.StateNew {
+				conns.Add(1)
+			}
+		}
+		if srv.TLS = conf; conf != nil {
+			srv.StartTLS()
+		} else {
+			srv.Start()
+		}
+		t.Cleanup(srv.Close)
+
+		return srv, &conns
+	}
+	poll := func(t *testing.T, url string, conf *tls.Config, timeout time.Duration) error {
+		t.Helper()
+		hc := &http.Client{Transport: &http.Transport{TLSClientConfig: conf}}
+		_, err := acquiring.New("tok", monobank.WithBaseURL(url), monobank.WithHTTPClient(hc), monobank.WithRetry(1, 1, 1)).
+			PollInvoice(t.Context(), "p2_x", acquiring.PollOptions{Timeout: timeout, Interval: 500 * time.Millisecond})
+
+		return err
+	}
+	t.Run("plain HTTP", func(t *testing.T) {
+		t.Parallel()
+		srv, conns := server(t, nil)
+		err := poll(t, "https"+strings.TrimPrefix(srv.URL, "http"), nil, time.Minute)
+		require.ErrorIs(t, err, http.ErrSchemeMismatch)
+		require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
+		assert.EqualValues(t, 1, conns.Load())
+	})
+	t.Run("not HTTP either", func(t *testing.T) {
+		t.Parallel()
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = conn.Read(make([]byte, 1024))
+				_, _ = io.WriteString(conn, "220 mail.example ESMTP\r\n")
+				_ = conn.Close()
+			}
+		}()
+		err = poll(t, "https://"+l.Addr().String(), nil, time.Minute)
+		var record tls.RecordHeaderError
+		require.ErrorAs(t, err, &record)
+		require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
+	})
+	for name, tc := range map[string]struct{ server, client *tls.Config }{
+		"the server's is newer": {&tls.Config{MinVersion: tls.VersionTLS13}, &tls.Config{MaxVersion: tls.VersionTLS12}},   //nolint:gosec // the versions are the test
+		"the server's is older": {&tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11}, &tls.Config{}}, //nolint:gosec // as above
+		"the client has none":   {&tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS12}}, //nolint:gosec // as above
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv, conns := server(t, tc.server)
+			err := poll(t, srv.URL, tc.client, time.Minute)
+			require.Error(t, err)
+			require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
+			// A client without a version hangs up before it sends anything, so the
+			// server may see the connection only after the call has ended.
+			assert.Eventually(t, func() bool { return conns.Load() > 0 }, 10*time.Second, time.Millisecond)
+			assert.EqualValues(t, 1, conns.Load())
+		})
+	}
+	// Another alert may pass: the server's certificate is being replaced.
+	t.Run("another alert", func(t *testing.T) {
+		t.Parallel()
+		srv, conns := server(t, &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return nil, errors.New("not now") }}) //nolint:gosec // a test server
+		srv.TLS.Certificates = nil
+		err := poll(t, srv.URL, nil, 2*time.Second)
+		require.ErrorIs(t, err, acquiring.ErrPollTimeout)
+		assert.Greater(t, conns.Load(), int32(1))
+	})
+}
+
+// A server that selects a version the client did not offer.
+func TestPollInvoice_unofferedTLSVersionEndsIt(t *testing.T) {
+	t.Parallel()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Read(make([]byte, 4096))
+			// A ServerHello (RFC 5246, 7.4.1.3) of TLS 1.1 without a session or extensions.
+			hello := append([]byte{22, 3, 2, 0, 42, 2, 0, 0, 38, 3, 2}, make([]byte, 32)...)
+			_, _ = conn.Write(append(hello, 0, 0xc0, 0x13, 0))
+			_, _ = conn.Read(make([]byte, 64))
+			_ = conn.Close()
+		}
+	}()
+	_, err = acquiring.New("tok", monobank.WithBaseURL("https://"+l.Addr().String()), monobank.WithRetry(1, 1, 1)).
+		PollInvoice(t.Context(), "p2_x", acquiring.PollOptions{Timeout: 5 * time.Second})
+	require.ErrorContains(t, err, "protocol version")
+	require.NotErrorIs(t, err, acquiring.ErrPollTimeout)
 }
 
 // A certificate that does not verify now will not verify after a pause.

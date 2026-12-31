@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 )
@@ -36,8 +37,9 @@ type Answer struct {
 	out     any
 	strict  map[string]bool
 	dropped []Left
-	// all says that every field is strict, and once that none may be repeated.
-	all, once bool
+	// all says that every field is strict.
+	all bool
+	row bool // it is a row of a list
 }
 
 // Into returns an Answer that decodes into out, a pointer. strict are the
@@ -45,6 +47,8 @@ type Answer struct {
 // look empty: one that cannot be read is an error, as with encoding/json. In
 // an optional field with such a field in it, the whole of the former is left
 // out.
+//
+// A field of the model that is repeated is always an error, see [Repeated].
 func Into(out any, strict ...string) *Answer {
 	a := &Answer{out: out, strict: make(map[string]bool, len(strict))}
 	for _, path := range strict {
@@ -54,17 +58,16 @@ func Into(out any, strict ...string) *Answer {
 	return a
 }
 
-// Strict returns an Answer that leaves nothing out, as encoding/json, and
-// refuses a repeated field as [Answer.Once].
-func Strict(out any) *Answer { return &Answer{out: out, all: true, once: true} }
-
-// Once makes a field of the model that is repeated an error, see [Repeated]. It
-// is for an answer that tells an access, a status or the id of what was done.
-func (a *Answer) Once() *Answer {
-	a.once = true
+// IntoRow is [Into] for a row of a list, see [RepeatedInRow].
+func IntoRow(out any, strict ...string) *Answer {
+	a := Into(out, strict...)
+	a.row = true
 
 	return a
 }
+
+// Strict returns an Answer that leaves nothing out, as encoding/json.
+func Strict(out any) *Answer { return &Answer{out: out, all: true} }
 
 // Model is what the answer was decoded into.
 func (a *Answer) Model() any { return a.out }
@@ -77,10 +80,8 @@ func (a *Answer) Dropped() []Left { return a.dropped }
 func (a *Answer) UnmarshalJSON(data []byte) error {
 	a.dropped = nil
 	out := reflect.ValueOf(a.out).Elem()
-	if a.once {
-		if err := Repeated(data, a.out); err != nil {
-			return explained{err}
-		}
+	if err := (repeats{row: a.row}).in(data, reflect.TypeOf(a.out)); err != nil {
+		return explained{err}
 	}
 	fresh := reflect.New(out.Type())
 	if a.all {
@@ -205,7 +206,7 @@ func join(open, end byte, parts ...json.RawMessage) json.RawMessage {
 // field is the field of the struct t that encoding/json reads the key into:
 // of those with that name the shallowest.
 func field(t reflect.Type, key string) (found reflect.StructField, ok bool) {
-	for _, f := range reflect.VisibleFields(t) {
+	for _, f := range fieldsOf(t) {
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if name != "" && name != "-" && strings.EqualFold(name, key) && (!ok || len(f.Index) < len(found.Index)) {
 			found, ok = f, true
@@ -213,6 +214,18 @@ func field(t reflect.Type, key string) (found reflect.StructField, ok bool) {
 	}
 
 	return found, ok
+}
+
+var visible sync.Map // of reflect.Type to []reflect.StructField
+
+func fieldsOf(t reflect.Type) []reflect.StructField {
+	if known, ok := visible.Load(t); ok {
+		return known.([]reflect.StructField) //nolint:errcheck,forcetypeassert // only such are stored
+	}
+	fields := reflect.VisibleFields(t)
+	visible.Store(t, fields)
+
+	return fields
 }
 
 // each calls f for the members of an object or the elements of a list, in

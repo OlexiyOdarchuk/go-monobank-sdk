@@ -47,7 +47,12 @@ func TestPaymentAnswers_repeatedField(t *testing.T) {
 		require.ErrorContains(t, err, "may be cancelled")
 		assert.True(t, monobank.MayHaveBeenDone(err))
 		assert.NotContains(t, err.Error(), "MARK")
-		assert.Nil(t, out)
+		if field == "paymentId" {
+			assert.Nil(t, out)
+		} else { // the id came once
+			require.NotNil(t, out)
+			assert.Equal(t, "p-1", out.PaymentID)
+		}
 	}
 	const good = `{"paymentId":"p-1","status":"success","new":1,"new":2}`
 	_, err := answering(t, good).PaymentStatus(t.Context(), "p-1")

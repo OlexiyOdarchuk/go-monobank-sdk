@@ -28,7 +28,7 @@ func (a *ratesAnswer) UnmarshalJSON(data []byte) error {
 	a.rows = make(Rates, 0, len(raws))
 	for i, raw := range raws {
 		var rate Rate
-		in := lenient.Into(&rate, "currencyCodeA", "currencyCodeB")
+		in := lenient.IntoRow(&rate, "currencyCodeA", "currencyCodeB")
 		err := rowerr.NotObject(raw)
 		if err == nil {
 			err = in.UnmarshalJSON(raw)

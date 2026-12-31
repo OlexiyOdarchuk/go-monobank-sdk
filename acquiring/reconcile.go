@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"reflect"
 	"slices"
 	"sort"
@@ -87,7 +88,9 @@ var ErrPollTimeout = errors.New("acquiring: invoice did not reach a terminal sta
 //     the context is cancelled: compare it with [errors.Is];
 //   - the last observed status, nil if there was none, and any other error
 //     from InvoiceStatus that waiting does not help: a 4xx other than a
-//     408 and a rate limit, a 501 and a 505, an answer that cannot be used, a failure of the client
+//     408 and a rate limit, a 501 and a 505, an answer that cannot be used, a
+//     certificate that does not verify, a side that does not speak TLS or has
+//     no version of it in common with this one, a failure of the client
 //     itself. If only the refund history cannot be read, that status is the
 //     one just received.
 //
@@ -194,8 +197,9 @@ func (c *Client) PollInvoice(ctx context.Context, invoiceID string, opts PollOpt
 // 408, or an answer that the clients repeat a read after ([retry.Temporary]), or
 // a request that got no whole answer. pause is what the bank asked for, 0 if
 // it did not say. Another 4xx, a 501, a 505, an answer that cannot be
-// used, and a failure of the client itself (its rate limiter, a header)
-// would only repeat.
+// used, a failure of the client itself (its rate limiter, a header), a
+// certificate that does not verify and a side without a common TLS would only
+// repeat.
 func pauseAfter(err error, sent *notsent.Tracker) (pause time.Duration, ok bool) {
 	var apiErr *monobank.APIError
 	if errors.As(err, &apiErr) {
@@ -209,12 +213,36 @@ func pauseAfter(err error, sent *notsent.Tracker) (pause time.Duration, ok bool)
 	}
 	var unusable *answerError
 	var badCertificate *tls.CertificateVerificationError
-	if errors.As(err, &unusable) || errors.As(err, &badCertificate) || errors.Is(err, monobank.ErrResponseTooLarge) {
+	if errors.As(err, &unusable) || errors.As(err, &badCertificate) || noCommonTLS(err) || errors.Is(err, monobank.ErrResponseTooLarge) {
 		return 0, false
 	}
 	_, local := sent.NotSent(err)
 
 	return 0, !local
+}
+
+// noCommonTLS reports whether the other side does not speak TLS, or no version
+// of it that this one does. crypto/tls has no type for the latter: the alert's
+// type is not exported, and the others are plain texts.
+func noCommonTLS(err error) bool {
+	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok || errors.Is(err, http.ErrSchemeMismatch) {
+		return true
+	}
+	// Under the URL, whose text is the caller's.
+	if in, ok := errors.AsType[*url.Error](err); ok {
+		err = in.Err
+	}
+	for _, text := range []string{
+		"tls: protocol version not supported",
+		"tls: server selected unsupported protocol version",
+		"tls: no supported versions satisfy MinVersion and MaxVersion",
+	} {
+		if strings.Contains(err.Error(), text) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // onlyCause reports whether err is cause or wraps it with nothing beside it.

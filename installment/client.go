@@ -761,7 +761,7 @@ func ParseCallback(body []byte) (*OrderStateInfo, error) {
 	}
 	path, _ := undocumented().Models.RepeatedKey(body, reflect.TypeFor[OrderStateInfo](), undoc.FoldedKeys)
 	if path != "" {
-		return nil, fmt.Errorf("%w: parse callback: %s: repeated", ErrIncompleteResponse, path)
+		return nil, fmt.Errorf("%w: parse callback: %s", ErrIncompleteResponse, undoc.RepeatedReason(path, "repeated"))
 	}
 	info := out.info()
 	// {} and null decode without an error and leave info empty.
@@ -965,12 +965,16 @@ func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any
 	}
 	if err := refusal(body); err != nil {
 		if out != nil {
-			_ = decodeJSON(body, out) // the id may stand beside it
+			_ = decodeAnswer(body, out) // the id may stand beside it
 		}
 
 		return err
 	}
 	if out == nil {
+		if err := lenient.Repeated(body, new(struct{})); err != nil {
+			return fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
+		}
+
 		return nil
 	}
 	v := bytes.TrimSpace(body)
@@ -979,7 +983,7 @@ func (c *Client) readJSON(ctx context.Context, r io.Reader, path string, out any
 	}
 	if string(v) == "null" { // it would decode without an error and leave out empty
 		err = errEmptyBody
-	} else if err = decodeJSON(body, out); err != nil {
+	} else if err = decodeAnswer(body, out); err != nil {
 		readPart(body, out)
 		err = fmt.Errorf("%w: decode response: %w", ErrIncompleteResponse, err)
 	}

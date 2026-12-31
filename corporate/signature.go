@@ -362,7 +362,7 @@ func (c *Client) SignatureStatus(ctx context.Context, requestID string) (*Signat
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var wire signatureStatusWire
-	if err := c.do(req, c.authMaker.New(""), lenient.Into(&wire, strictStatus...).Once(), http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&wire, strictStatus...), http.StatusOK); err != nil {
 		return nil, err
 	}
 	out := wire.response()

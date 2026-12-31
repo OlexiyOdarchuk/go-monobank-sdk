@@ -113,7 +113,8 @@
 //
 // In an acquiring event, match the invoice id against the invoices the
 // application created, and check that the amount and currency are the ones
-// of that invoice.
+// of that invoice. For an invoice in EUR or USD they may not be: see the
+// note at [github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring.WebhookHandlerOptions.OnEvent].
 //
 // When a personal event triggers something of its own, check what it
 // depends on.

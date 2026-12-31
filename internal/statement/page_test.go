@@ -160,6 +160,17 @@ func TestRange_unreadableRowOutsideTheWindow(t *testing.T) {
 	}
 }
 
+// A row with a repeated field keeps its time, if that is not the one repeated.
+func TestPage_repeatedField(t *testing.T) {
+	page := pageOf(t, `{"id":"a","time":1700000009,"amount":1,"Amount":1}`, `{"id":"b","time":1700000009,"time":1700000009,"amount":1}`)
+	assert.Empty(t, page.Rows)
+	require.Len(t, page.lost, 2)
+	assert.True(t, page.lost[0].timed)
+	assert.EqualValues(t, 1700000009, page.lost[0].at.Unix())
+	assert.False(t, page.lost[1].timed)
+	require.EqualError(t, page.lost[0].Err, `field "amount" is repeated`)
+}
+
 // Nothing tells what is left of the window then, and the walk would not end.
 func TestRange_fullPageWithoutATime(t *testing.T) {
 	to := time.Unix(1_700_000_010, 0)

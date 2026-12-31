@@ -3,6 +3,7 @@ package openbanking
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -154,6 +155,16 @@ func (u *unreadable) add(i int, row, field string, missing bool, text string) {
 	u.rows = append(u.rows, &monobank.RowError{Index: i, Err: jsonfield.Unusable(fmt.Errorf("%w: %s%s", ErrUnreadableRow, row, text))})
 }
 
+// addRow takes a row that err says cannot be read as a whole.
+func (u *unreadable) addRow(i int, row string, err error) {
+	if errors.Is(err, rowerr.ErrNotObject) {
+		u.add(i, row, "", false, " is not an object")
+
+		return
+	}
+	u.rows = append(u.rows, &monobank.RowError{Index: i, Err: jsonfield.Unusable(fmt.Errorf("%w: %s: %w", ErrUnreadableRow, row, err))})
+}
+
 func (u *unreadable) err() error {
 	join := func(rows []*monobank.RowError) error {
 		return rowerr.JoinAt(rows, ErrUnreadableRow.Error()+": ", u.path, u.missing)
@@ -167,7 +178,7 @@ func (u *unreadable) err() error {
 }
 
 type accountsWire struct {
-	Accounts []lenientObject[struct {
+	Accounts []rowerr.Row[struct {
 		accountWire
 		ResourceID lenient.Text                    `json:"resourceId"`
 		Balances   lenientObject[[]balanceRowWire] `json:"balances"`
@@ -180,25 +191,25 @@ func (w *accountsWire) read() (*AccountsResponse, unreadable) {
 	for i, r := range w.Accounts {
 		row := fmt.Sprintf("accounts[%d]", i)
 		switch {
-		case r.value == nil:
-			lost.add(i, row, "", false, " is not an object")
+		case r.Err != nil:
+			lost.addRow(i, row, r.Err)
 
 			continue
-		case isBlank(string(r.value.ResourceID)):
+		case isBlank(string(r.Value.ResourceID)):
 			lost.add(i, row, ".resourceId", true, " has no resourceId")
 
 			continue
-		case r.value.Balances.odd:
+		case r.Value.Balances.odd:
 			if lost.path == "" {
 				lost.path = row + ".balances"
 			}
 			lost.more = cmp.Or(lost.more, fmt.Errorf("%w: %s.balances is not a list", ErrUnreadableRow, row))
 		}
 		account := AccountDetails{
-			ResourceID: string(r.value.ResourceID), IBAN: string(r.value.IBAN),
-			Currency: string(r.value.Currency), Product: string(r.value.Product),
+			ResourceID: string(r.Value.ResourceID), IBAN: string(r.Value.IBAN),
+			Currency: string(r.Value.Currency), Product: string(r.Value.Product),
 		}
-		if rows := r.value.Balances.value; rows != nil {
+		if rows := r.Value.Balances.value; rows != nil {
 			inner := unreadable{path: lost.path, missing: lost.missing}
 			account.Balances = readBalances(row+".", *rows, &inner)
 			lost.path, lost.missing = inner.path, inner.missing
@@ -251,7 +262,7 @@ func (w *balancesWire) lacks() error {
 	return lost.err()
 }
 
-type balanceRowWire = lenientObject[balanceWire]
+type balanceRowWire = rowerr.Row[balanceWire]
 
 type balanceWire struct {
 	BalanceAmount       lenientObject[amountWire] `json:"balanceAmount"`
@@ -265,15 +276,15 @@ func readBalances(of string, rows []balanceRowWire, lost *unreadable) []Balance 
 	out := make([]Balance, 0, len(rows))
 	for i, r := range rows {
 		row := fmt.Sprintf("%sbalances[%d]", of, i)
-		if r.value == nil {
-			lost.add(i, row, "", false, " is not an object")
+		if r.Err != nil {
+			lost.addRow(i, row, r.Err)
 
 			continue
 		}
-		amount, credit := r.value.BalanceAmount.value, r.value.CreditLimitIncluded
+		amount, credit := r.Value.BalanceAmount.value, r.Value.CreditLimitIncluded
 		switch {
 		case amount == nil:
-			lost.add(i, row, ".balanceAmount", !r.value.BalanceAmount.odd, noAmount)
+			lost.add(i, row, ".balanceAmount", !r.Value.BalanceAmount.odd, noAmount)
 		case !currencyPattern.MatchString(string(amount.Currency)):
 			lost.add(i, row, ".balanceAmount.currency", isBlank(string(amount.Currency)), noAmount)
 		case !amountPattern.MatchString(string(amount.Value)):
@@ -283,7 +294,7 @@ func readBalances(of string, rows []balanceRowWire, lost *unreadable) []Balance 
 		default:
 			out = append(out, Balance{
 				BalanceAmount:       Amount{Currency: string(amount.Currency), Value: string(amount.Value)},
-				BalanceType:         BalanceType(r.value.BalanceType),
+				BalanceType:         BalanceType(r.Value.BalanceType),
 				CreditLimitIncluded: credit.value != nil && *credit.value,
 			})
 		}

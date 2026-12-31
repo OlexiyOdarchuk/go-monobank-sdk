@@ -70,7 +70,7 @@ func (c *Client) RevokeGrant(ctx context.Context, requestID string) (*GrantRevok
 		return nil, fmt.Errorf("create request: %w", err)
 	}
 	var out GrantRevokeResponse
-	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out, "requestId").Once(), http.StatusOK); err != nil {
+	if err := c.do(req, c.authMaker.New(""), lenient.Into(&out, "requestId"), http.StatusOK); err != nil {
 		return nil, err
 	}
 	if err := requireField(seen, "requestId", out.RequestID); err != nil {

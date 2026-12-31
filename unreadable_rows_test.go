@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -65,6 +66,14 @@ func walkedRows[T any](t *testing.T, seq iter.Seq2[T, error]) (rows int, err err
 // In every list a row that cannot be read is an error with its number, and the
 // other rows come.
 func TestLists_unreadableRows(t *testing.T) {
+	// GrantsIter paces its requests: 10 a minute.
+	synctest.Test(t, checkUnreadableRows)
+}
+
+func checkUnreadableRows(t *testing.T) {
+	t.Helper()
+	// The clock starts in 2000.
+	time.Sleep(time.Until(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)))
 	const (
 		at    = "1700000100"
 		iban  = "UA293220010000026000000000001"
@@ -238,7 +247,8 @@ func TestLists_unreadableRows(t *testing.T) {
 				return len(out), err
 			}},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() { // no t.Run in a bubble
+			t.Log(name)
 			row := func(form, number string) string { return strings.ReplaceAll(form, "%", number) }
 			answer := func(rows ...string) string { return tc.before + strings.Join(rows, ",") + tc.after }
 
@@ -271,13 +281,53 @@ func TestLists_unreadableRows(t *testing.T) {
 			}
 			assert.False(t, monobank.MayHaveBeenDone(err), "a read")
 
+			// A row with a field that came twice is such a row, and one with a
+			// field that nobody knows is not.
+			key, _, _ := strings.Cut(strings.TrimPrefix(tc.good, `{"`), `"`)
+			twice := `{"` + strings.ToUpper(key) + `":null,` + strings.TrimPrefix(tc.good, "{")
+			news := `{"zzNew":"` + value + `","zzNew":{"a":1,"a":2},` + strings.TrimPrefix(tc.good, "{")
+			body = answer(row(tc.good, "1"), row(twice, "2"), row(news, "3"))
+			got, err = tc.call(t.Context())
+			assert.Equal(t, 2, got)
+			assert.Equal(t, []int{1}, rowErrorsIn(err), "%v", err)
+			require.ErrorContains(t, err, key)
+			require.ErrorContains(t, err, "repeated")
+			assert.NotContains(t, err.Error(), value)
+			if tc.sentinel != nil {
+				require.ErrorIs(t, err, tc.sentinel)
+			}
+
+			// An error code that is not read is one of these in a row, whether
+			// or not there is a row that cannot be read.
+			for _, field := range errorFields {
+				coded := `{"` + field + `":null,"` + field + `":"",` + strings.TrimPrefix(tc.good, "{")
+				body = answer(row(coded, "1"), row(tc.good, "2"))
+				got, err = tc.call(t.Context())
+				require.NoError(t, err, field)
+				assert.Equal(t, 2, got, field)
+				body = answer(row(coded, "1"), row(tc.bad, "2"), row(tc.good, "3"))
+				got, err = tc.call(t.Context())
+				assert.Equal(t, 2, got, field)
+				assert.Equal(t, []int{1}, rowErrorsIn(err), field)
+			}
+
 			// A list with no readable row is not an empty one.
 			body = answer(row(tc.bad, "1"))
 			got, err = tc.call(t.Context())
 			assert.Zero(t, got)
 			assert.Equal(t, []int{0}, rowErrorsIn(err))
-		})
+		}()
 	}
+}
+
+// A row of a statement with an optional field of another type is read field by
+// field, and an error code twice does not cost it there either.
+func TestStatement_unreadCodeBesideAnOddField(t *testing.T) {
+	bank := &replies{list: []reply{{http.StatusOK, `[{"id":"a","time":1700000100,"amount":1,"description":["x"],"errCode":"","errCode":null}]`, false}}}
+	from := time.Unix(1700000000, 0)
+	rows, err := personal.New("tok", monobank.WithHTTPDoer(bank)).Transactions(t.Context(), "0", from, from.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
 }
 
 // A list inside a single object: the object comes beside the error, but it is

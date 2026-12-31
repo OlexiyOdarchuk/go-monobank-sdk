@@ -114,10 +114,10 @@ func TestRefusal(t *testing.T) {
 		`{"errCode":"X","o":{"a":[}}`: false, `{"errCode":"X","o":{"a" null}}`: false, `{"errCode":"X","s":" }`: false,
 
 		`{"errCode":"X","a":0}`: false, `{"errCode":"X","a":false}`: false, `{"errCode":"X","a":"b"}`: false, `{"a":"b","errCode":"X"}`: false,
-		`{"errCode":"X","errCode":""}`: false, `{"errCode":""}`: false, `{"errCode":" "}`: false, `{"errCode":null}`: false, `{"errCode":{}}`: false,
+		`{"errCode":"X","errCode":""}`: true, `{"errCode":"X","errCode":null}`: true, `{"errCode":null,"errCode":""}`: false, `{"errCode":""}`: false, `{"errCode":" "}`: false, `{"errCode":null}`: false, `{"errCode":{}}`: false,
 		`{"errorCode":"X"}`: true, `{"errorDescription":"X"}`: true, `{"errorDescription":"Y","errorCode":"X","traceId":"t","a":[]}`: true,
 		`{"errorCode":"","errCode":"X"}`: true, `{"errorCode":"X","id":"a"}`: false, `{"id":"a","errorDescription":"X"}`: false,
-		`{"errorDescription":7}`: true, `{"errorDescription":" "}`: false, `{"errorCode":"X","errorCode":null}`: false,
+		`{"errorDescription":7}`: true, `{"errorDescription":" "}`: false, `{"errorCode":"X","errorCode":null}`: true,
 		`{"errCode":["X"]}`: true, `{"errCode":true}`: true, `{"errCode":false}`: false, `{"errCode":[{"a":" "}]}`: false, `{"errText":"no"}`: false, `{}`: false, ``: false, `null`: false, `"errCode"`: false,
 		`[{"errCode":"X"}]`: false, `{"errCode":"X"`: false, `{"errCode":"X"} x`: false, `{"errCode":"X"}{}`: false, `{"errCode" "X"}`: false,
 		`{"errCode":"X",}`: false, `{"errCode":"X","list":[}`: false, `<html>`: false,
@@ -167,7 +167,7 @@ func TestReadFailure(t *testing.T) {
 		`{"errCode":[null,[]," "],"errorCode":{"a":{"b":false}}}`:         {},
 		`{"errCode":true,"errorCode":[0],"errorDescription":{"a":["x"]}}`: {unread, unread, unread},
 		`{"errCode":0,"errorCode":-0.0,"errorDescription":1e3}`:           {text("0"), text("-0.0"), text("1e3")},
-		`{"errCode":"a","ERRCODE":null,"errorCode":true,"errorCode":"b"}`: {ErrorCode: text("b")},
+		`{"errCode":"a","ERRCODE":null,"errorCode":true,"errorCode":"b"}`: {ErrCode: text("a"), ErrorCode: text("b")},
 		`{"o":{"errorCode":"X"}}`:                                         {}, `[{"errorCode":"X"}]`: {}, `"errorCode"`: {}, ``: {}, `null`: {},
 		`{"errorCode":"X"`: {}, `{"errorCode":"X"} x`: {}, `<html>`: {},
 	} {

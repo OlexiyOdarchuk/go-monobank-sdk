@@ -197,6 +197,8 @@ callback підписано секретом самого магазину, то
 
 У події еквайрингу звірте `invoiceId` з тим, який повернув ваш `CreateInvoice`, і перевірте,
 що сума й валюта ті самі, що в рахунку. Самого `reference` замало.
+Для рахунку в EUR чи USD вони можуть відрізнятися: див. примітку в
+[`acquiring.WebhookHandlerOptions.OnEvent`](https://pkg.go.dev/github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring#WebhookHandlerOptions.OnEvent).
 
 Коли подія personal щось запускає, перевірте, від чого це залежить. Для благодійного
 заходу, де за донат дають квиток, це банка, на яку прийшли гроші, сума й коментар, а
