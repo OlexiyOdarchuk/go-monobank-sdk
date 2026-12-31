@@ -468,8 +468,9 @@ out, err := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
 if err != nil { return err }
 ```
 
-All mutating endpoints accept an `Idempotency-Key` — generate one with
-`business.NewIdempotencyKey()` per logical attempt. Retries with the same
+`PreparePayment`, `CreateSalaryRegistry` and `SubmitSalaryRegistryBatch` take an
+`Idempotency-Key` — generate one with `business.NewIdempotencyKey()` once per
+payment, registry or batch, not per attempt. Retries with the same
 key are guaranteed safe — the bank returns the same response without
 duplicating the operation. An empty key is refused locally with
 `ErrIdempotencyKeyRequired`, because the bank treats a missing header as

@@ -130,6 +130,12 @@ func TestWithTracer_spansUseRouteTemplates(t *testing.T) {
 		{"business registry status", "/ext/v1/payments/salary/registries/{id}/status", bizCall(func(c *business.Client) error {
 			return errOf(c.SalaryRegistryStatus(ctx, regID))
 		})},
+		{"business registry batch", "/ext/v2/payments/salary/registries", bizCall(func(c *business.Client) error {
+			return errOf(c.SubmitSalaryRegistryBatch(ctx, regID, &business.SubmitSalaryRegistryBatchRequest{
+				RegistryReference: "r", SenderIBAN: iban, SalaryRegistryType: "SALARY", From: "2026-01-01", To: "2026-01-31",
+				Recipients: business.SalaryRecipients{{INN: "1234567890", IBAN: iban, Amount: 1}},
+			}))
+		})},
 		{"business contact", "/ext/v1/salary-contacts/{id}", bizCall(func(c *business.Client) error {
 			return errOf(c.ContactByID(ctx, contactID))
 		})},

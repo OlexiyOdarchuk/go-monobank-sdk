@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -310,6 +311,9 @@ func (c *Client) SendPayslipsToMobile(ctx context.Context, period string) (*Send
 // A period that is not YYYY-MM is [ErrInvalidRequest], with no
 // request made, and so is an empty or blank identification. The spec sets
 // no limit on its length here.
+//
+// An answer that does not start as a PDF (%PDF-), such as JSON or an HTML page,
+// is an error, and an empty one wraps [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/generatePayslipPdfByIdentification
 func (c *Client) PayslipPDF(ctx context.Context, identification, period string) ([]byte, error) {
 	if err := checkPayslipPeriod(period); err != nil {
@@ -333,5 +337,15 @@ func (c *Client) PayslipPDF(ctx context.Context, identification, period string) 
 	if err := c.do(req, &body, http.StatusOK); err != nil {
 		return nil, err
 	}
+	if len(body) == 0 {
+		return nil, noFieldError("PDF")
+	}
+	if !bytes.HasPrefix(body, []byte("%PDF-")) {
+		return nil, errNotPDF
+	}
+
 	return body, nil
 }
+
+// errNotPDF does not repeat the body: it can hold personal data.
+var errNotPDF = errors.New("business: the answer is not a PDF")

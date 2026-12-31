@@ -45,23 +45,85 @@ func (t *Text) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ErrCode returns the errCode of body, "" if body is not one JSON object with
-// a code that says anything.
-func ErrCode(body []byte) string {
-	var answer struct {
-		ErrCode Text `json:"errCode"`
+// Failure is what an answer says of an error, in the fields that the APIs have
+// for it, without the spaces around: errCode (acquiring, a relay), errorCode
+// (corp-api) and errorDescription (personal, corporate, corp-api). A code is
+// read as [Text] is; a description that is no text is none.
+type Failure struct{ ErrCode, ErrorCode, ErrorDescription string }
+
+// Fields gives each of them that is not blank, under its name in the JSON.
+func (f Failure) Fields(yield func(name, value string) bool) {
+	for _, field := range [...][2]string{
+		{"errCode", f.ErrCode}, {"errorCode", f.ErrorCode}, {"errorDescription", f.ErrorDescription},
+	} {
+		if field[1] != "" && !yield(field[0], field[1]) {
+			return
+		}
 	}
-	if json.Unmarshal(body, &answer) != nil {
-		return ""
+}
+
+// First returns the first of [Failure.Fields], "" if there is none.
+func (f Failure) First() (name, value string) {
+	for name, value := range f.Fields {
+		return name, value
 	}
 
-	return strings.TrimSpace(string(answer.ErrCode))
+	return "", ""
+}
+
+// ReadFailure returns the Failure of body, an empty one if body is not one JSON
+// object.
+func ReadFailure(body []byte) Failure {
+	var answer failureFields
+	if json.Unmarshal(body, &answer) != nil {
+		return Failure{}
+	}
+
+	return answer.failure()
+}
+
+type failureFields struct {
+	ErrCode          Text        `json:"errCode"`
+	ErrorCode        Text        `json:"errorCode"`
+	ErrorDescription description `json:"errorDescription"`
+}
+
+func (f failureFields) failure() Failure {
+	return Failure{
+		ErrCode: strings.TrimSpace(string(f.ErrCode)), ErrorCode: strings.TrimSpace(string(f.ErrorCode)),
+		ErrorDescription: strings.TrimSpace(string(f.ErrorDescription)),
+	}
+}
+
+// field returns the one that encoding/json reads name into, nil if none.
+func (f *failureFields) field(name string) json.Unmarshaler {
+	switch {
+	case strings.EqualFold(name, "errCode"):
+		return &f.ErrCode
+	case strings.EqualFold(name, "errorCode"):
+		return &f.ErrorCode
+	case strings.EqualFold(name, "errorDescription"):
+		return &f.ErrorDescription
+	default:
+		return nil
+	}
+}
+
+// description is a JSON string, empty for any other type.
+type description string
+
+func (d *description) UnmarshalJSON(data []byte) error {
+	var s string
+	_ = json.Unmarshal(data, &s)
+	*d = description(s)
+
+	return nil
 }
 
 const space = " \t\r\n"
 
-// Refusal returns the errCode of a body that is one JSON object with an errCode
-// and nothing else to read, "" for any other. Beside it may be the errText, a
+// Refusal returns the first field of the [Failure] of a body that is one JSON
+// object with a Failure and nothing else to read, "" for any other. Beside it may be the errText, a
 // trace id, and keys with no value but empty ones at any depth: null, a blank
 // string, and a list or an object of these. It stops at the first key with a
 // value, so a long answer costs nothing.
@@ -74,21 +136,21 @@ func Refusal(body []byte) string {
 	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
 		return ""
 	}
-	var code Text
+	var failure failureFields
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
 			return ""
 		}
 		name, _ := key.(string)
-		isCode := strings.EqualFold(name, "errCode")
-		if isCode || strings.EqualFold(name, "errText") || isTraceID(name) {
+		field := failure.field(name)
+		if field != nil || strings.EqualFold(name, "errText") || isTraceID(name) {
 			var value json.RawMessage
 			if dec.Decode(&value) != nil {
 				return ""
 			}
-			if isCode {
-				_ = code.UnmarshalJSON(value)
+			if field != nil {
+				_ = field.UnmarshalJSON(value) // it never fails
 			}
 
 			continue
@@ -102,7 +164,9 @@ func Refusal(body []byte) string {
 		return ""
 	}
 
-	return strings.TrimSpace(string(code))
+	_, value := failure.failure().First()
+
+	return value
 }
 
 // isTraceID reports whether name is traceId in one of its spellings.

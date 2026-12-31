@@ -40,9 +40,9 @@ func (c *Client) Statement(ctx context.Context, account string, from, to time.Ti
 	direction StatementDirection, limit int) (StatementItems, error) {
 
 	// Refuse to construct a URL with the zero value of time.Time,
-	// which encodes to Unix=-6795364578 and silently asks the bank for
-	// a window stretching to the year -290308. A "to" of zero is
-	// allowed and means "up to now".
+	// which encodes to Unix=-62135596800 and silently asks the bank for
+	// a window that starts in the year 1. A "to" of zero is allowed and
+	// means "up to now".
 	if from.IsZero() || from.Unix() < 0 {
 		return nil, fmt.Errorf("%w: from must be a real (post-epoch) time", ErrInvalidTimeRange)
 	}

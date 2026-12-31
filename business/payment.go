@@ -82,7 +82,7 @@ var ErrInvalidRequest = errors.New("business: invalid request")
 // SenderIBAN, Receiver.IBAN, Receiver.EDRPOU, Receiver.Name and, when
 // UltimateDebit is set, its ID must not be empty or blank either.
 //
-// An answer with an errCode is an error. If it has the id too, the result comes
+// An answer with an errorCode or an errCode is an error. If it has the id too, the result comes
 // with the error: something may have been created.
 //
 // https://corp-api.monobank.ua/docs/#operation/prepare-payment

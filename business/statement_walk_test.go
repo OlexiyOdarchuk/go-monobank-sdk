@@ -2,11 +2,13 @@ package business
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -411,4 +413,55 @@ func TestStatementAll_breakAnywhere(t *testing.T) {
 		assert.Len(t, bank.requests(), before)
 	}
 	assert.Len(t, drain(seq, true).ids, len(bank.rows))
+}
+
+// A hold that closes with another amount between two pages keeps its id, its
+// time and the reverse flag, so it is the operation already given. Rows equal to
+// the letter are matched first: the other one of that id is then a new one.
+func TestStatementAll_holdClosedAtTheCut(t *testing.T) {
+	const hold = `{"id":"H","time":%d,"amount":-1000,"status":"PENDING"}`
+	at := func(row string) string { return fmt.Sprintf(row, t0+2) }
+	for name, tc := range map[string]struct {
+		next []string
+		want []string
+	}{
+		"closed": {[]string{at(`{"id":"H","time":%d,"amount":-900,"status":"DONE"}`)}, []string{"W 1", "H -1000"}},
+		"closed, another beside": {[]string{at(`{"id":"N","time":%d,"amount":5}`), at(`{"id":"H","time":%d,"amount":-900}`)},
+			[]string{"W 1", "H -1000", "N 5"}},
+		"closed, reversed": {[]string{at(`{"id":"H","time":%d,"amount":900,"reverse":true}`), at(`{"id":"H","time":%d,"amount":-900}`)},
+			[]string{"W 1", "H -1000", "H 900"}},
+		"not closed, another of the id first": {[]string{at(`{"id":"H","time":%d,"amount":-900}`), at(hold)},
+			[]string{"W 1", "H -1000", "H -900"}},
+		"closed, two of the id": {[]string{at(`{"id":"H","time":%d,"amount":-900}`), at(`{"id":"H","time":%d,"amount":-800}`)},
+			[]string{"W 1", "H -1000", "H -800"}},
+		"a later one": {[]string{at(`{"id":"H","time":%d,"amount":-900}`), fmt.Sprintf(`{"id":"H","time":%d,"amount":-800}`, t0+3)},
+			[]string{"W 1", "H -1000", "H -800"}},
+		"no id": {[]string{at(`{"id":" ","time":%d,"amount":-900}`)}, []string{"W 1", "H -1000", "  -900"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				rows := []string{fmt.Sprintf(`{"id":"W","time":%d,"amount":1}`, t0), at(hold)}
+				if calls++; calls > 1 {
+					rows = tc.next
+				}
+				// The bank includes the lower bound.
+				from, err := strconv.ParseInt(strings.Split(r.URL.Path, "/")[5], 10, 64)
+				assert.NoError(t, err)
+				rows = slices.DeleteFunc(slices.Clone(rows), func(row string) bool {
+					var at struct{ Time int64 }
+					assert.NoError(t, json.Unmarshal([]byte(row), &at))
+
+					return at.Time < from
+				})
+				_, _ = w.Write([]byte("[" + strings.Join(rows, ",") + "]"))
+			})
+			var got []string
+			for op, err := range c.StatementAll(context.Background(), "acc", time.Unix(t0, 0), time.Unix(t0+9, 0), 2) {
+				require.NoError(t, err)
+				got = append(got, fmt.Sprintf("%s %d", op.ID, op.Amount.Minor))
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }

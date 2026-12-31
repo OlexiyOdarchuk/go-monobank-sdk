@@ -82,8 +82,13 @@ func checkSalaryAmounts(recipients SalaryRecipients) error {
 // same key, which cannot create a second registry but may bring the same
 // answer.
 //
-// An answer with an errCode is an error. If it has the id too, the result comes
-// with the error: something may have been created.
+// An answer with an errorCode or an errCode is an error, and so is one with a
+// field of another type than the spec's, except CreateTimestamp: a number there
+// is kept as text and anything else is left out. If the answer has the id too,
+// the result comes with the error: something may have been created.
+//
+// An answer without a state is no error, which would hide the id: State is then
+// empty, and [Client.SalaryRegistryStatus] tells the state.
 // https://corp-api.monobank.ua/docs/#operation/create-salary-registries
 func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string,
 	in *CreateSalaryRegistryRequest) (*SalaryRegistryCreated, error) {
@@ -125,19 +130,22 @@ func (c *Client) CreateSalaryRegistry(ctx context.Context, idempotencyKey string
 	}
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
-	var out SalaryRegistryCreated
+	var out registryCreatedAnswer
 	if err := c.do(req, &out, http.StatusOK); err != nil {
-		if nofield.Beside(err, &out) && !blank(out.ID) {
-			return &out, err
+		// The id may stand beside an error code, or beside a field that did
+		// not decode: then it is in out already.
+		_ = nofield.Beside(err, &out)
+		if !blank(out.ID) {
+			return out.result(), err
 		}
 
 		return nil, err
 	}
-	if strings.TrimSpace(out.ID) == "" {
+	if blank(out.ID) {
 		return nil, noIDOfWrite(seen)
 	}
 
-	return &out, nil
+	return out.result(), nil
 }
 
 // SalaryRegistryTypes returns the list of available salary-registry
@@ -189,7 +197,7 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	var out SalaryRegistryStatus
+	var out registryStatusAnswer
 	if err := c.do(req, &out, http.StatusOK); err != nil {
 		return nil, err
 	}
@@ -197,7 +205,7 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 		return nil, seen.Missing("status", noFieldError("status"))
 	}
 
-	return &out, nil
+	return out.result(), nil
 }
 
 // SubmitSalaryRegistryBatch uploads up to [MaxSalaryBatchRecipients]
@@ -237,8 +245,13 @@ func (c *Client) SalaryRegistryStatus(ctx context.Context, id string) (*SalaryRe
 // [Client.FinalizeSalaryRegistry] and
 // [Client.SearchSalaryRegistryRecipients] work by RegistryReference.
 //
-// An answer with an errCode is an error. If it has the id too, the result comes
-// with the error: something may have been created.
+// An answer with an errorCode or an errCode is an error, and so is one with a
+// field of another type than the spec's, except CreateTimestamp: a number there
+// is kept as text and anything else is left out. If the answer has the id too,
+// the result comes with the error: something may have been created.
+//
+// An answer without a state is no error, which would hide the id: State is then
+// empty, and [Client.SalaryRegistryStatus] tells the state.
 // https://corp-api.monobank.ua/docs/#operation/submit-salary-registry-batch
 func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey string,
 	in *SubmitSalaryRegistryBatchRequest) (*SalaryRegistryBatchAccepted, error) {
@@ -281,19 +294,22 @@ func (c *Client) SubmitSalaryRegistryBatch(ctx context.Context, idempotencyKey s
 	}
 	req.Header.Set("Idempotency-Key", idempotencyKey)
 
-	var out SalaryRegistryBatchAccepted
+	var out batchAcceptedAnswer
 	if err := c.do(req, &out, http.StatusOK); err != nil {
-		if nofield.Beside(err, &out) && !blank(out.ID) {
-			return &out, err
+		// The id may stand beside an error code, or beside a field that did
+		// not decode: then it is in out already.
+		_ = nofield.Beside(err, &out)
+		if !blank(out.ID) {
+			return out.result(), err
 		}
 
 		return nil, err
 	}
-	if strings.TrimSpace(out.ID) == "" {
+	if blank(out.ID) {
 		return nil, noIDOfWrite(seen)
 	}
 
-	return &out, nil
+	return out.result(), nil
 }
 
 // FinalizeSalaryRegistry closes a registry uploaded with

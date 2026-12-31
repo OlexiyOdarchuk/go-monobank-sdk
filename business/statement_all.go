@@ -8,6 +8,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/nilctx"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/money"
 )
 
 // StatementAll lazily paginates operations within [from, to] on
@@ -44,7 +45,9 @@ import (
 // operation. Operations of that second that come back on the next page
 // are skipped: by id, amount and the reverse flag, since the spec does not
 // say that a reversal has an id of its own, or as a whole when they have no
-// id. One without an id whose status or other field changes between two
+// id. One with the same id, time and flag but another amount, a hold that closed
+// between the two pages, is skipped too: it comes once, with the amount it had
+// first. One without an id whose status or other field changes between two
 // pages can therefore come twice. A page whose times go down is not what the spec
 // promises, and the iterator then yields an error wrapping
 // [ErrStatementOrder] and stops rather than guess which operations it
@@ -143,6 +146,41 @@ func keyOf(item StatementItem) statementKey {
 	return key
 }
 
+// given tells which operations of page were yielded before. One that has not
+// changed is matched first. A hold may have closed with another amount since, so
+// what is left of seen is then matched without the amount, if it has an id.
+func (w *statementWalk) given(page StatementItems) []bool {
+	out := make([]bool, len(page))
+	if len(w.seen) == 0 {
+		return out
+	}
+	for i, item := range page {
+		if key := keyOf(item); w.seen[key] > 0 {
+			w.seen[key]--
+			out[i] = true
+		}
+	}
+	changed := make(map[statementKey]int)
+	for key, n := range w.seen {
+		if !blank(key.item.ID) {
+			key.item.Amount = money.Money{}
+			changed[key] += n
+		}
+	}
+	for i, item := range page {
+		if out[i] || blank(item.ID) {
+			continue
+		}
+		item.Amount = money.Money{}
+		if key := keyOf(item); changed[key] > 0 {
+			changed[key]--
+			out[i] = true
+		}
+	}
+
+	return out
+}
+
 func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 	limit := w.pageSize
 	for w.lo <= w.hi {
@@ -195,13 +233,13 @@ func (w *statementWalk) run(yield func(StatementItem, error) bool) {
 			}
 		}
 
-		for _, item := range page {
+		given := w.given(page)
+		for i, item := range page {
 			ts := item.Time.Unix()
 			if ts > w.hi {
 				break
 			}
-			if key := keyOf(item); w.seen[key] > 0 {
-				w.seen[key]--
+			if given[i] {
 				continue
 			}
 			if !yield(item, nil) {

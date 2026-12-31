@@ -463,8 +463,9 @@ out, err := cli.PreparePayment(ctx, key, &business.PaymentRequest{...})
 if err != nil { return err }
 ```
 
-Усі мутаційні endpoint-и приймають `Idempotency-Key` — генеруйте його через
-`business.NewIdempotencyKey()` на кожну логічну спробу. Повтор із тим самим
+`PreparePayment`, `CreateSalaryRegistry` і `SubmitSalaryRegistryBatch` приймають
+`Idempotency-Key` — генеруйте його через `business.NewIdempotencyKey()` один раз на
+платіж, реєстр чи частину реєстру, а не на кожну спробу. Повтор із тим самим
 ключем гарантовано безпечний — банк віддасть ту саму відповідь, не дублюючи
 операцію. Порожній ключ відхиляється локально (`ErrIdempotencyKeyRequired`),
 бо банк потрактує відсутність ключа як «дедуп не треба» і створить дубль.

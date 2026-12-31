@@ -62,6 +62,8 @@ func newRecorder(t *testing.T) (*business.Client, *recorder) {
 				`"totalEmployees":1,"totalSuccessEmployees":1,"totalFailedEmployees":0}}`))
 		case "/ext/v1/payslip-imports/send":
 			_, _ = w.Write([]byte(`{"result":{"status":"SENT","employeesSent":1}}`))
+		case "/ext/v1/payslips/pdf":
+			_, _ = w.Write([]byte("%PDF-1.7"))
 		default:
 			_, _ = w.Write([]byte(`{"id":"r-1","state":"SAVED"}`))
 		}

@@ -115,6 +115,9 @@ func TestRefusal(t *testing.T) {
 
 		`{"errCode":"X","a":0}`: "", `{"errCode":"X","a":false}`: "", `{"errCode":"X","a":"b"}`: "", `{"a":"b","errCode":"X"}`: "",
 		`{"errCode":"X","errCode":""}`: "", `{"errCode":""}`: "", `{"errCode":" "}`: "", `{"errCode":null}`: "", `{"errCode":{}}`: "",
+		`{"errorCode":"X"}`: "X", `{"errorDescription":"X"}`: "X", `{"errorDescription":"Y","errorCode":"X","traceId":"t","a":[]}`: "X",
+		`{"errorCode":"","errCode":"X"}`: "X", `{"errorCode":"X","id":"a"}`: "", `{"id":"a","errorDescription":"X"}`: "",
+		`{"errorDescription":7}`: "", `{"errorDescription":" "}`: "", `{"errorCode":"X","errorCode":null}`: "",
 		`{"errCode":["X"]}`: "", `{"errCode":true}`: "", `{"errText":"no"}`: "", `{}`: "", ``: "", `null`: "", `"errCode"`: "",
 		`[{"errCode":"X"}]`: "", `{"errCode":"X"`: "", `{"errCode":"X"} x`: "", `{"errCode":"X"}{}`: "", `{"errCode" "X"}`: "",
 		`{"errCode":"X",}`: "", `{"errCode":"X","list":[}`: "", `<html>`: "",
@@ -151,14 +154,33 @@ func TestRefusal_longString(t *testing.T) {
 	}
 }
 
-func TestErrCode(t *testing.T) {
-	for body, want := range map[string]string{
-		`{"errCode":"X","errText":"no"}`: "X", `{"errCode":7}`: "7", ` {"ERRCODE":" X "} `: "X",
-		`{"errCode":""}`: "", `{"errCode":" "}`: "", `{"errCode":null}`: "", `{"errCode":{}}`: "", `{"errorCode":"X"}`: "",
-		`{}`: "", ``: "", `null`: "", `"errCode"`: "", `[{"errCode":"X"}]`: "", `{"errCode":"X"`: "", `{"errCode":"X"} x`: "", `<html>`: "",
+func TestReadFailure(t *testing.T) {
+	for body, want := range map[string]Failure{
+		`{"errCode":"X","errText":"no"}`:                         {ErrCode: "X"},
+		`{"errorCode":7,"id":"a"}`:                               {ErrorCode: "7"},
+		` {"ERRORDESCRIPTION":" no way "} `:                      {ErrorDescription: "no way"},
+		`{"errCode":"a","errorCode":"b","errorDescription":"c"}`: {"a", "b", "c"},
+		`{"errCode":" ","errorCode":null,"errorDescription":""}`: {},
+		`{"errCode":{},"errorCode":[],"errorDescription":true}`:  {},
+		`{"errorDescription":7}`:                                 {}, // no text, as in monobank.APIError
+		`{"o":{"errorCode":"X"}}`:                                {}, `[{"errorCode":"X"}]`: {}, `"errorCode"`: {}, ``: {}, `null`: {},
+		`{"errorCode":"X"`: {}, `{"errorCode":"X"} x`: {}, `<html>`: {},
 	} {
-		if got := ErrCode([]byte(body)); got != want {
+		if got := ReadFailure([]byte(body)); got != want {
 			t.Errorf("%s: got %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestFailure_First(t *testing.T) {
+	for f, want := range map[Failure][2]string{
+		{}:                                      {"", ""},
+		{"a", "b", "c"}:                         {"errCode", "a"},
+		{ErrorCode: "b", ErrorDescription: "c"}: {"errorCode", "b"},
+		{ErrorDescription: "c"}:                 {"errorDescription", "c"},
+	} {
+		if name, value := f.First(); [2]string{name, value} != want {
+			t.Errorf("%q: got %q %q, want %q", f, name, value, want)
 		}
 	}
 }

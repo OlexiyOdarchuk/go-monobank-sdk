@@ -136,7 +136,7 @@ by 60 s and the connection by 10 s, in every package (`internal/transport`, deci
 empty body is an error, except for 204 and `HEAD`; endpoints that document no body do not
 decode. A `business` answer without the `id` of what the call made, or without the state of
 the payment or salary registry it asks about, is the same error. So is one without a balance
-or an amount, without the `id` of the contact or operation asked for, or without the result, the
+or an amount, without the currency of an account, without the `id` of the contact or operation asked for, or without the result, the
 status or a count of a payslip call, because a zero there would look like data. After a payslip
 upload or send, which take no idempotency key, that error and one of a 200 whose
 body cannot be read to the end or decoded also match `business.ErrOutcomeUnknown`. An `installment` answer
@@ -229,12 +229,20 @@ error only with nothing else beside it, which `lenient.Refusal` finds out: `errT
 `null`, a blank string, and a list or an object with nothing but these in it do not count. The same
 holds for a caller's own `Client.Do` into something that can show the code (`errcode.Shown`); into a
 model that cannot, any `errCode` is an error, and a decoding error of one that can names the code.
-An error status that the caller expects is the caller's to read. `jar` has a rule of its own: any
+In the calls of `business` a non-empty `errorCode` is an error in the same way (`StrictEither`,
+decision of 2026-12-31): corp-api documents its errors with that name. An error status that the caller expects is the caller's to read. `jar` has a rule of its own: any
 non-empty `errCode` in a 200 is an error.
+
+A `business` write that needs nothing from its answer, deletes included, takes an empty body or any
+whole JSON value without an error code for done. Anything else, such as a page of a proxy, is an
+error that says that the operation may have been done (decision of 2026-12-31, agreed with
+monobank-rs). `PayslipPDF` gives only a body that starts with `%PDF-`.
 
 A write that finds the id of what it made beside the `errCode` returns the result with the error, so
 that the id is not lost (`nofield.Beside`; in `acquiring` `readWrite`). Only `acquiring` has the id
 in the text too: a `tokenRequestId` or a `requestId` of monoKEP does not go into a log.
+`business.CreateSalaryRegistry` and `SubmitSalaryRegistryBatch` do the same when a field beside the id
+does not decode; their timestamps, and that of the status, are read leniently and never an error.
 
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.
@@ -399,7 +407,8 @@ wait between their own requests, because the bank allows one statement call a mi
 `business.StatementAll` pages the corp-api statement, which has no offset either, from the
 oldest operation to the newest. Each page continues from the second of the last row, and
 the rows of that second already given are skipped by a count of each (id, amount and the
-reverse flag, or the whole row when it has no id). The spec does not say whether the bounds
+reverse flag, or the whole row when it has no id). What is left of them is then matched without the
+amount, because a hold can close with another one between two pages. The spec does not say whether the bounds
 it is sent are included, so the walk asks for a second more on each side (not for one in the
 future when `to` is zero, unless one second is left) and drops what is there; when a page shows that the lower bound is included, that one is sent exactly. A page
 that is not oldest first, or a row outside the period, ends the walk with
@@ -410,7 +419,8 @@ older was hidden.
 
 `business.ContactsAll` and `SearchContactsAll` page by offset. A page may equal the one before
 it (the list moved, or contacts without an id are alike), so the walk goes on; the same page
-three times in a row is `monobank.ErrEmptyResponse`.
+three times in a row is `monobank.ErrEmptyResponse`, and so are ten pages in a row without a new
+contact while more are promised, as in `acquiring`, and an empty page with `hasMore` true.
 
 `acquiring.SubscriptionListAll` and `SubscriptionPaymentsAll` page by number, up to
 `totalPages`; monobank-rs has the same rules for repeated pages and rows. Another `currentPage`

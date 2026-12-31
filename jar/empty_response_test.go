@@ -39,6 +39,9 @@ func TestByLongID_errCodeIn200(t *testing.T) {
 		{"errCode only", `{"errCode":"NOT_FOUND"}`, "jar: 200 NOT_FOUND"},
 		{"with errText", `{"errCode":"NOT_FOUND","errText":"jar not found"}`, "jar: 200 NOT_FOUND: jar not found"},
 		{"errText not a string", `{"errCode":"NOT_FOUND","errText":123}`, "jar: 200 NOT_FOUND"},
+		{"errorCode", `{"errorCode":"NOT_FOUND","jarId":"abc123","amount":1,"currency":980}`, "jar: 200 NOT_FOUND"},
+		{"errorCode, blank errCode", `{"errorCode":"TMR","errCode":" "}`, "jar: rate limited: jar: 200 TMR"},
+		{"errorDescription with jar fields", `{"errorDescription":"later","jarId":"abc123","amount":1,"currency":980}`, "jar: 200: later"},
 		{"with jar fields", `{"errCode":"TMR","jarId":"abc123","amount":1}`, "jar: rate limited: jar: 200 TMR"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -57,7 +60,8 @@ func TestResponse200WithoutJarFields(t *testing.T) {
 		{"unknown fields only", `{"ok":true}`, noFields},
 		{"jar fields are null", `{"jarId":null,"amount":null,"extJarId":null,"jarAmount":null}`, noFields},
 		{"empty errCode only", `{"errCode":""}`, noFields},
-		{"errorDescription", `{"errorDescription":"Too many requests"}`, noFields + ": Too many requests"},
+		{"errorDescription", `{"errorDescription":"Too many requests"}`, "jar: 200: Too many requests"},
+		{"errorDescription that is not a text", `{"errorDescription":7}`, noFields},
 		// Reported as the errCode, which is the better reason; see errcode_type_test.go.
 		{"numeric errCode", `{"errCode":404,"errText":"not found"}`, "jar: 200 404: not found"},
 		{"errCode of no code type", `{"errCode":true,"errText":"not found"}`, "jar: errCode is neither a string nor a number: jar: 200: not found"},

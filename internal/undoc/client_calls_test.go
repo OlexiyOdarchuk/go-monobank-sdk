@@ -43,7 +43,7 @@ const (
 	statementJSON   = `[{"id":"SECRET","time":1700000000,"description":"SECRET","mcc":"5411","amount":-100,"operationAmount":-100,"currencyCode":980,"counterEdrpou":123}]`
 	paymentJSON     = `{"paymentId":"SECRET","externalId":"SECRET","status":"ENUM(success)","amount":10000,"ccy":980,"legs":[{"maskedPan":"SECRET","amount":1,"status":"success"}]}`
 	providerJSON    = `{"contactPerson":"SECRET","email":"SECRET","status":"ENUM(Approved)"}`
-	businessAccJSON = `{"iban":"SECRET","balance":12.5}`
+	businessAccJSON = `{"iban":"SECRET","currency":980,"balance":12.5}`
 	businessRowJSON = `{"id":"SECRET","time":1700000000,"amount":100,"currencyCode":"980","status":"ENUM(DONE)","counterName":"SECRET"}`
 	contactJSON     = `{"id":"SECRET","leClientID":5,"fullName":"SECRET","inn":"SECRET","documentType":"ENUM(ID_CARD)","iban":"SECRET"}`
 	contactsJSON    = `{"hasMore":false,"contacts":[` + contactJSON + `]}`

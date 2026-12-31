@@ -44,6 +44,10 @@ func TestRouteTemplate(t *testing.T) {
 		"/ext/v2/payments/credit-transfers/p1/status":        "/ext/v2/payments/{product}/{payment}/status",
 		"/new/Thing42/items/":                                "/new/{id}/items/",
 		"/ext/v1/payments/salary/registries/r-1/status":      "/ext/v1/payments/salary/registries/{id}/status",
+		"/ext/v2/payments/salary/registries":                 "/ext/v2/payments/salary/registries",
+		"/proxy/ext/v2/payments/salary/registries":           "/proxy/ext/v2/payments/salary/registries",
+		"/ext/v2/payments/salary/registries/finalize":        "/ext/v2/payments/salary/registries/finalize",
+		"/ext/v2/payments/instant-transfers/p1":              "/ext/v2/payments/{product}/{payment}",
 		"/ext/v2/consents/account-access/c-1/authorisations": "/ext/v2/consents/account-access/{consent}/authorisations",
 	}
 	for in, want := range cases {

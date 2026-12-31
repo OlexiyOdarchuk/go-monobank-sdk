@@ -623,6 +623,21 @@
 
 ### Changed
 
+- **Увага: `business` не приймає за успіх відповіді, з якими щось не так (#663).** Помилкою тепер є:
+  - відповідь 2xx із непорожнім `errorCode`, хай що стоїть поруч: `monobank.APIError` із цим кодом,
+    як і для `errCode`;
+  - відповідь `PayslipPDF`, що не починається з `%PDF-`: JSON, сторінка HTML, порожнє тіло;
+  - рахунок без `currency` в `Accounts` і `Account`, як і без `iban` чи `balance`;
+  - тіло, що не є одним цілим JSON (наприклад, сторінка HTML), у відповіді на запис без результату:
+    `CreateContact`, `DeleteContact`, `DeleteContactsBatch`, `FinalizeSalaryRegistry`,
+    `SaveWebhook`, `DeletePayslips`, `DeleteImport`. Помилка каже, що операцію могло бути виконано.
+    Порожнє тіло й будь-який цілий JSON без коду помилки — успіх, як і раніше.
+- **Увага: `business.Client.ContactsAll` і `SearchContactsAll` закінчує помилка, що відповідає
+  `monobank.ErrEmptyResponse`, після десяти сторінок поспіль без нового контакту, коли банк обіцяє
+  ще, і після порожньої сторінки з `hasMore: true` (#663).** Раніше перший обхід міг не
+  закінчитися ніколи, а другий закінчувався мовчки. Не видаляйте контакти всередині циклу: спершу
+  зберіть їхні ID.
+
 - **Увага: `acquiring.Client.SubscriptionListAll` і `SubscriptionPaymentsAll` перевіряють, що
   отримали сторінку, яку просили (#655).** Обхід закінчує помилка, що відповідає
   `monobank.ErrEmptyResponse`: за іншого `currentPage`, а коли `totalPages` обіцяє ще — за тієї
@@ -2650,6 +2665,15 @@
   використовує геш ДСТУ 7564 із заданим `HashType`.
 
 ### Fixed
+
+- **`business`: зарплатний реєстр не губить ID через інше поле (#663).** `CreateSalaryRegistry` і
+  `SubmitSalaryRegistryBatch` повертають результат з ID разом із помилкою, коли інше поле відповіді
+  має не той тип. `CreateTimestamp`, а також `UpdatedAt` у `SalaryRegistryStatus`, помилки більше не
+  дають: число лишається текстом, решта типів — порожньо.
+- `business.Client.StatementAll` віддає один раз холд, який закрився з іншою сумою між двома
+  сторінками, розрізаними на його секунді (#663).
+- Помилки, журнал і трейси `SubmitSalaryRegistryBatch` називають шлях
+  `/ext/v2/payments/salary/registries`, а не шаблон Open Banking (#663).
 
 - **`nil` замість контексту більше не дає паніки (#652).** Кожен метод клієнтів, що приймає
   контекст, а також `Limiter.Wait`, `KeyedLimiter.Wait` і `WaitKey`, `Warm` та `WaitForHandlers`

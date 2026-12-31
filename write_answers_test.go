@@ -223,6 +223,10 @@ func TestEveryWrite_answers(t *testing.T) {
 		if name == "acquiring.POSTransactionCancelWithResponse" {
 			empty = ok // the spec gives its 200 no body
 		}
+		page := unusable
+		if strings.HasPrefix(name, "business.") && status == http.StatusOK {
+			page = noted // no JSON (decision of 2026-12-31 in #663)
+		}
 		for kind, tc := range map[string]struct {
 			list []reply
 			want string
@@ -233,12 +237,14 @@ func TestEveryWrite_answers(t *testing.T) {
 			"blank id":         {[]reply{{0, `{"id":" "}`, false}}, okOrNoted},
 			"errCode":          {[]reply{{0, `{"errCode":"X","errText":"no"}`, false}}, errCode},
 			"errCode, cut":     {[]reply{{0, `{"errCode":7}`, true}}, errCode},
+			"errorCode":        {[]reply{{0, `{"errorCode":"X","id":"a"}`, false}}, errCode},
+			"errorDescription": {[]reply{{0, `{"errorDescription":"no","id":"a"}`, false}}, errCode},
 			"null errCode":     {[]reply{{0, `{"errCode":null}`, false}}, noErrCode},
 			"blank errCode":    {[]reply{{0, `{"errCode":" "}`, false}}, noErrCode},
 			"errCode in text":  {[]reply{{0, `"errCode"`, false}}, noErrCode},
 			"errCode in list":  {[]reply{{0, `[{"errCode":"X"}]`, false}}, noErrCode},
 			"empty":            {[]reply{{0, "", false}}, empty},
-			"page":             {[]reply{{0, "<html>", false}}, unusable},
+			"page":             {[]reply{{0, "<html>", false}}, page},
 			"lost":             {[]reply{{lost, "", false}}, noted},
 			"lost, then a 403": {[]reply{{lost, "", false}, {403, "", false}}, noted},
 			"lost, then a 429": {[]reply{{lost, "", false}, {429, "", false}}, noted},

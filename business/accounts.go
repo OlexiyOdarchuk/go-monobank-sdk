@@ -13,8 +13,8 @@ import (
 // Accounts returns every account of the company, one row per account
 // (a company may hold several accounts in the same currency).
 //
-// A row without an iban or a balance, or with null for it, is an error
-// wrapping [monobank.ErrEmptyResponse] that names the row, counting from
+// A row without an iban, a currency or a balance, or with null for it, is an
+// error wrapping [monobank.ErrEmptyResponse] that names the row, counting from
 // 1: a balance nobody sent is not returned as 0.
 // https://corp-api.monobank.ua/docs/#operation/get-all-accounts
 func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
@@ -45,8 +45,8 @@ func (c *Client) Accounts(ctx context.Context) (Accounts, error) {
 // full list via [Client.Accounts].
 // An empty or blank IBAN returns [ErrInvalidRequest] before sending.
 //
-// An answer without the iban or the balance, or with null for it, is an
-// error wrapping [monobank.ErrEmptyResponse].
+// An answer without the iban, the currency or the balance, or with null for it,
+// is an error wrapping [monobank.ErrEmptyResponse].
 // https://corp-api.monobank.ua/docs/#operation/get-account
 func (c *Client) Account(ctx context.Context, iban string) (*Account, error) {
 	if err := checkPathID("iban", iban); err != nil {

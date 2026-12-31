@@ -958,22 +958,22 @@ func incomplete(seen *undocopt.Answer, path, missing string) error {
 	return seen.Missing(path, fmt.Errorf("%w: %s", ErrIncompleteResponse, missing))
 }
 
-// refusal is the error of an answer with an errCode, whatever stands beside it,
-// nil for any other.
+// refusal is the error of an answer with an errCode, an errorCode or an
+// errorDescription, whatever stands beside it, nil for any other.
 func refusal(body []byte) error {
-	if code := lenient.ErrCode(body); code != "" {
-		return errCodeError(code)
+	if name, value := lenient.ReadFailure(body).First(); value != "" {
+		return errCodeError{name, value}
 	}
 
 	return nil
 }
 
-// errCodeError is the error of an answer with an errCode, which it is. The
-// call has decoded into its model what stands beside the code.
-type errCodeError string
+// errCodeError is the error of [refusal]: the name of the field and its value.
+// The call has decoded into its model what stands beside it.
+type errCodeError struct{ name, value string }
 
-func (code errCodeError) Error() string {
-	return ErrIncompleteResponse.Error() + ": the answer has errCode " + banktext.Line(string(code))
+func (e errCodeError) Error() string {
+	return ErrIncompleteResponse.Error() + ": the answer has " + e.name + " " + banktext.Line(e.value)
 }
 
 func (errCodeError) Unwrap() error { return ErrIncompleteResponse }
