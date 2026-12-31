@@ -288,9 +288,13 @@ type LocalPayment struct {
 	// invoice, in minor units of the payment's currency; nil means that
 	// you know of none. It is compared with the sum of the row's
 	// CancelList, so a refund made outside your system (in the web
-	// cabinet, or by the bank) shows up as a "refund" mismatch. If you do
-	// not keep track of refunds, skip the mismatches with that Reason. Its
-	// currency is compared like that of Amount.
+	// cabinet, or by the bank) shows up as a "refund" mismatch. Its currency
+	// is compared like that of Amount.
+	//
+	// So without Refunded one refund in the statement makes
+	// [Reconciliation.Clean] false. If you do not keep track of refunds, do not
+	// ask Clean: check that OnlyRemote and OnlyLocal are empty and that
+	// Mismatches has only the Reason "refund".
 	Refunded *money.Money
 }
 
@@ -512,7 +516,7 @@ func readDate(text string) (time.Time, bool) {
 }
 
 // withMoments returns a copy of row whose dates are equal as texts if they are
-// the same moment.
+// the same moment, and whose CancelList is nil when it is empty.
 func withMoments(row *StatementInvoice) *StatementInvoice {
 	inUTC := func(text string) string {
 		if t, ok := readDate(text); ok {
@@ -523,7 +527,7 @@ func withMoments(row *StatementInvoice) *StatementInvoice {
 	}
 	out := *row
 	out.Date = inUTC(row.Date)
-	out.CancelList = slices.Clone(row.CancelList)
+	out.CancelList = append([]StatementRefund(nil), row.CancelList...)
 	for i := range out.CancelList {
 		out.CancelList[i].Date = inUTC(out.CancelList[i].Date)
 	}

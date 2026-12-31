@@ -457,3 +457,17 @@ func TestReconcileStatement_copiesInTwoZones(t *testing.T) {
 	assert.True(t, reconcileOne(acquiring.LocalPayment{Amount: uah(4200), Refunded: &refunded}, second, hold).Clean(),
 		"the refund of an explained row is that of the paid one")
 }
+
+// An empty cancelList says the same as none.
+func TestReconcileStatement_copiesWithAndWithoutACancelList(t *testing.T) {
+	row := acquiring.StatementInvoice{
+		InvoiceID: "inv-1", Date: "2026-05-13T10:00:00Z", Status: acquiring.StatusSuccess, Amount: uah(4200), Currency: currency.UAH,
+	}
+	empty := row
+	empty.CancelList = []acquiring.StatementRefund{}
+	rows := []acquiring.StatementInvoice{row, empty}
+
+	rec := acquiring.ReconcileStatement(rows, map[string]acquiring.LocalPayment{"inv-1": {Amount: uah(4200)}})
+	assert.True(t, rec.Clean(), "%+v", rec)
+	assert.Len(t, acquiring.ReconcileStatement(rows, nil).OnlyRemote, 1)
+}
