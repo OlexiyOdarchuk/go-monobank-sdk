@@ -231,8 +231,8 @@ func TestClient_Do_unmarkedGetIsReplayedByTransport(t *testing.T) {
 
 // replayCases are requests that differ in what net/http looks at when
 // it decides to send one again: the method, an idempotency header and
-// the body. replayed is what the transport does with the request
-// without the mark, which pins down the rules DisableReplay relies on.
+// the body. replayed is whether an unmarked one is sent again below the
+// client: a read is, and of the writes only a POST with a key and no body.
 // A marked request must reach the server once in every case.
 var replayCases = []struct {
 	name     string
@@ -246,10 +246,10 @@ var replayCases = []struct {
 	{"HEAD", http.MethodHead, "", "", true, false},
 	{"OPTIONS", http.MethodOptions, "", "", true, false},
 	{"DELETE", http.MethodDelete, "", "", false, false},
-	{"DELETE with Idempotency-Key", http.MethodDelete, "Idempotency-Key", "", true, false},
+	{"DELETE with Idempotency-Key", http.MethodDelete, "Idempotency-Key", "", false, false},
 	{"POST with a body", http.MethodPost, "", `{"a":1}`, false, false},
-	{"POST with Idempotency-Key and a body", http.MethodPost, "Idempotency-Key", `{"a":1}`, true, false},
-	{"PUT with X-Idempotency-Key and a body", http.MethodPut, "X-Idempotency-Key", `{"a":1}`, true, false},
+	{"POST with Idempotency-Key and a body", http.MethodPost, "Idempotency-Key", `{"a":1}`, false, false},
+	{"PUT with X-Idempotency-Key and a body", http.MethodPut, "X-Idempotency-Key", `{"a":1}`, false, false},
 	{"POST, no body", http.MethodPost, "", "", false, false},
 	{"POST with Idempotency-Key, no body", http.MethodPost, "Idempotency-Key", "", true, true},
 }
@@ -299,8 +299,7 @@ func TestClient_Do_markedRequestIsNotReplayedByTransport(t *testing.T) {
 	}
 }
 
-// Without the mark net/http replays exactly the requests it deems
-// replayable. A mark that changed any other request would show here.
+// Without the mark net/http replays what replayCases say.
 func TestClient_Do_unmarkedRequestReplayRules(t *testing.T) {
 	srv := newDropServer(t, false)
 	for _, tc := range replayCases {

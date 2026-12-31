@@ -3,6 +3,7 @@ package monobank_test
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	monobank "github.com/OlexiyOdarchuk/go-monobank-sdk/v2"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/h2test"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/refusedtest"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/openbanking"
 )
@@ -129,6 +131,60 @@ func TestDeletes_repeatedAfterALostAnswer(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A delete is repeated only by the SDK's own retries, and every attempt is
+// counted.
+func TestDeletes_everyAttemptIsCounted(t *testing.T) {
+	const id = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	faults := maps.Clone(h2test.Faults)
+	faults["closed"] = h2test.CloseAfterRequest
+	for fault, f := range faults {
+		for name, call := range map[string]func(...monobank.Option) error{
+			"DeleteContact": func(o ...monobank.Option) error { return business.New("tok", o...).DeleteContact(t.Context(), id) },
+			"DeleteContactsBatch": func(o ...monobank.Option) error {
+				return business.New("tok", o...).DeleteContactsBatch(t.Context(), []string{id})
+			},
+		} {
+			t.Run(fault+"/"+name, func(t *testing.T) {
+				for attempts, want := range map[int]int{1: 1, 3: 2} {
+					srv := h2test.New(t, f)
+					began := 0
+					err := call(monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client(t)), monobank.WithRetry(attempts, 1, 1),
+						monobank.WithRequestHook(func(*http.Request) { began++ }))
+					if attempts == 1 {
+						require.Error(t, err)
+						assert.False(t, monobank.NotSent(err))
+					} else {
+						require.NoError(t, err)
+					}
+					assert.Len(t, srv.Requests(), want)
+					assert.Equal(t, want, began, "attempts of the client")
+				}
+			})
+		}
+	}
+}
+
+// The same on a connection that was in use before.
+func TestDeletes_repeatedOnAUsedConnection(t *testing.T) {
+	const id = "3f1b2c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+	var deletes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if deletes.Add(1) == 2 {
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	defer srv.Close()
+	attempts := 0
+	c := business.New("tok", monobank.WithBaseURL(srv.URL), monobank.WithHTTPClient(srv.Client()), monobank.WithRetry(3, 1, 1),
+		monobank.WithRequestHook(func(*http.Request) { attempts++ }))
+	for range 2 {
+		require.NoError(t, c.DeleteContact(t.Context(), id))
+	}
+	assert.EqualValues(t, 3, deletes.Load())
+	assert.Equal(t, 3, attempts)
 }
 
 // A repeat that did not connect leaves open what the attempt before it did.

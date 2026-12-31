@@ -33,6 +33,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/readpost"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/retry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/transport"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/undocopt"
 )
 
@@ -170,7 +171,9 @@ type APIError struct {
 	// (or asked for none). A wait longer than the maxDelay of
 	// [WithRetry] (30 s by default) is not slept: the error is returned
 	// at once, and the caller decides whether to come back after
-	// RetryAfter.
+	// RetryAfter. A longer wait than 24 hours is given as 24 hours. A date in
+	// Retry-After is measured from the Date of the same answer, or from the
+	// local clock if there is none.
 	RetryAfter time.Duration
 
 	// TraceID is the Trace-Id header of the response, or empty: quote it to
@@ -390,10 +393,6 @@ type Client struct {
 	// [New] rather than mutating in place.
 	optErr error
 
-	// connections reports whether what c.http reports of its connections can
-	// be relied on, see [notsent.Reports]. nil means no.
-	connections func() bool
-
 	logger *slog.Logger
 	onReq  func(*http.Request)
 	onResp func(*http.Response, error)
@@ -482,6 +481,10 @@ func (c *Client) SetBaseURL(uri string) {
 //
 //	cli := personal.New(token, monobank.WithRateLimiter(klim))
 //	defer cli.Close()
+//
+// A limiter may serve several clients. Close of any of them stops its sweeper
+// for all: the limiter keeps the pace, and no longer drops the buckets of keys
+// not in use.
 //
 // Without Close, the sweeper goroutine of [KeyedLimiter] stays alive
 // until the process exits (a leak in tests, but normal in long-running
@@ -576,17 +579,19 @@ func (c Client) StatementPacing() time.Duration {
 // is not safe to repeat sends its request once and says so in its
 // godoc. Context cancellation exits immediately.
 //
-// Below this loop net/http's transport may repeat a request by itself.
-// Do stops that for a write via POST or PATCH that, once the request
-// hooks have run, has neither an Idempotency-Key nor an
-// X-Idempotency-Key header and is sent without [WithUnsafeRetries]. With
-// a body, such a request
-// reaches the transport with a nil GetBody; without one, its context
-// carries an [net/http/httptrace.ClientTrace], and a stopped repeat is
-// an error that is not [context.Canceled]. The two layers do not decide
-// alike in two cases: with only an X-Idempotency-Key, or with a key set
-// by a request hook, this loop sends the request once, while the
-// transport may still repeat it.
+// Below this loop net/http's transport may repeat a request by itself. Do
+// leaves it the reads. A write, a delete too, is repeated only by the SDK's own
+// retries, and every attempt is counted. Such a request reaches the transport with a nil
+// GetBody or with an [net/http/httptrace.ClientTrace] in its context, and a
+// stopped repeat is an error that is not [context.Canceled]. A POST or PATCH
+// with an idempotency key and no body is left to the transport on HTTP/1.1,
+// and so is a request of which nothing was sent yet.
+//
+// Do works on a copy of req for each attempt and leaves req as it is, but for
+// its body, which it closes. An attempt starts from the headers and the context
+// of the call, with the headers of the [auth.Authorizer]; what a request hook
+// changed is for its attempt alone. If a next attempt cannot be prepared, the
+// error wraps the reason and the failure of the attempt before.
 //
 // The method is exported so sub-packages (bank, personal, corporate,
 // business, acquiring) share one HTTP plumbing (retry, base-URL
@@ -651,13 +656,15 @@ type progress struct {
 }
 
 func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes []int) error {
+	if req != nil && req.Body != nil {
+		// Whatever ends the call, and after its last attempt: GetBody may reopen
+		// this very body.
+		defer req.Body.Close()
+	}
 	if c.optErr != nil {
 		return c.optErr
 	}
 	if c.userAgentErr != nil {
-		if req != nil && req.Body != nil {
-			_ = req.Body.Close()
-		}
 		return c.userAgentErr
 	}
 	if req == nil {
@@ -666,28 +673,19 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	if c.baseURL == nil {
 		return ErrInvalidURL
 	}
+	if req.URL == nil {
+		return fmt.Errorf("%w: the request has none", ErrInvalidURL)
+	}
 	if check := basecheck.From(req.Context()); check != nil {
 		if err := check(c.baseURL); err != nil {
-			if req.Body != nil {
-				_ = req.Body.Close()
-			}
 			return err
 		}
 	}
 	if err := checkRequestHeaders(req); err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
-		}
 		return err
 	}
 	if err := c.checkToken(req); err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
-		}
 		return err
-	}
-	if req.Header == nil {
-		req.Header = make(http.Header)
 	}
 	if len(expectedStatusCodes) == 0 {
 		expectedStatusCodes = []int{http.StatusOK}
@@ -706,21 +704,10 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// prefix, added after authorization (see addPathPrefix).
 	host := *c.baseURL
 	host.Path, host.RawPath = "", ""
-	route := host.ResolveReference(target)
-	req.URL = route
-	if req.Header.Get("Content-Type") == "" && req.Body != nil && req.Body != http.NoBody {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if req.Header.Get("Accept") == "" {
-		req.Header.Set("Accept", "application/json")
-	}
-	if req.Header.Get("User-Agent") == "" {
-		ua := c.userAgent
-		if ua == "" {
-			ua = UserAgent()
-		}
-		req.Header.Set("User-Agent", ua)
-	}
+	// call is what every attempt starts from, with a copy of it. Its headers may
+	// be the map of req, so they are replaced and never changed.
+	call := *req
+	call.URL = host.ResolveReference(target)
 
 	// Read the body once and set GetBody so retries can re-read it.
 	// http.NewRequest sets GetBody itself for
@@ -728,16 +715,14 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// case of an arbitrary io.Reader.
 	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
 		buf, err := io.ReadAll(req.Body)
-		_ = req.Body.Close()
 		if err != nil {
 			return fmt.Errorf("read request body: %w", err)
 		}
-		req.GetBody = func() (io.ReadCloser, error) {
+		call.GetBody = func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(buf)), nil
 		}
-		req.Body = io.NopCloser(bytes.NewReader(buf))
 		if req.ContentLength == 0 {
-			req.ContentLength = int64(len(buf))
+			call.ContentLength = int64(len(buf))
 		}
 	}
 
@@ -747,7 +732,7 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	//
 	// The rules of the repeats are asked now too: a key that a hook sets may be
 	// a new one for each attempt, which protects from nothing.
-	r := rules{marked: noretry.Is(req.Context()), retry: c.shouldRetry(req)}
+	r := rules{marked: noretry.Is(req.Context()), read: readpost.Is(req), retry: c.shouldRetry(req)}
 	r.again = r.retry && repeatable(req)
 	r.ownWords = lostanswer.MayRepeat(req)
 	r.repeat = r.again || r.retry && r.ownWords
@@ -766,16 +751,12 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	if keyfetch.Is(req) {
 		limiter = nil
 	}
+	ctx := req.Context()
 	if routeKey != "" || p.errorMessage != nil || p.header != nil || errcode.IsMarked(req.Context()) || watched != nil || r.marked ||
 		basecheck.From(req.Context()) != nil || notsent.Tracked(req.Context()) {
-		ctx := errmessage.With(limitkey.With(req.Context(), ""), nil)
+		ctx = errmessage.With(limitkey.With(ctx, ""), nil)
 		ctx = undocopt.With(basecheck.With(answerheader.Capture(ctx, nil), nil), nil)
 		ctx = noretry.Without(notsent.Untrack(errcode.Without(ctx)))
-		own := req.WithContext(ctx)
-		if readpost.Is(req) {
-			readpost.Mark(own) // the mark is for one *http.Request
-		}
-		req = own
 	}
 
 	// limiter.Wait is called inside attemptFn so retries also consume
@@ -784,21 +765,21 @@ func (c *Client) do(p *progress, req *http.Request, v any, expectedStatusCodes [
 	// exactly the situation a client-side throttle should smooth out.
 	attemptFn := func() error {
 		if limiter != nil {
-			ctx := req.Context()
+			waitCtx := ctx
 			if routeKey != "" {
-				ctx = limitkey.With(ctx, routeKey)
+				waitCtx = limitkey.With(ctx, routeKey)
 			}
-			if err := limiter.Wait(ctx); err != nil {
+			if err := limiter.Wait(waitCtx); err != nil {
 				p.stage = "the client's rate limiter failed"
 
 				return &retry.Final{Err: err}
 			}
 		}
 
-		return c.attempt(p, req, route, v, expectedStatusCodes, r)
+		return c.attempt(p, &call, call.Clone(ctx), v, expectedStatusCodes, r)
 	}
 
-	err = c.retry.Run(req.Context(), attemptFn)
+	err = c.retry.Run(ctx, attemptFn)
 	// Once for a call, after its last attempt and every hook of it.
 	if p.report != nil {
 		p.report()
@@ -843,12 +824,41 @@ func repeatable(req *http.Request) bool {
 	return readOnly(req.Method) || readpost.Is(req) || req.Header.Get("Idempotency-Key") != ""
 }
 
-// keylessPost reports whether req is a POST or PATCH that has no
-// idempotency key. Both spellings of the key count, because net/http
-// honors both.
-func keylessPost(req *http.Request) bool {
-	return (req.Method == http.MethodPost || req.Method == http.MethodPatch) &&
-		req.Header.Get("Idempotency-Key") == "" && req.Header.Get("X-Idempotency-Key") == ""
+// sealed returns req as an attempt sends it: net/http's transport, which has
+// retries of its own below this client's, may repeat only a read, so that every
+// other attempt is one that this client counts. Asked after the hooks, because
+// they may set a key. req itself is not changed. Call cancel once the answer is
+// read.
+func (c *Client) sealed(req *http.Request, r rules) (send *http.Request, cancel context.CancelFunc) {
+	if !r.marked && (r.read || readOnly(req.Method)) {
+		return req, func() {}
+	}
+	// net/http honors both spellings.
+	keyed := req.Header.Get("Idempotency-Key") != "" || req.Header.Get("X-Idempotency-Key") != ""
+	hasBody := req.Body != nil && req.Body != http.NoBody
+	post := req.Method == http.MethodPost || req.Method == http.MethodPatch
+	var replace bool
+	switch {
+	case hasBody:
+		// Without a key the guard leaves the transport the repeat of a request of
+		// which nothing was sent.
+		replace = r.marked || keyed || post && !c.unsafeRetries
+	case post:
+		// An empty body would show on the wire.
+		replace = r.marked && keyed
+	case req.Method == http.MethodDelete:
+		replace = r.marked || keyed
+	default:
+		replace = r.marked
+	}
+	if replace {
+		send = req.WithContext(req.Context())
+		noretry.DisableReplay(send)
+
+		return send, func() {}
+	}
+
+	return noretry.Guard(req)
 }
 
 // readOnly reports whether a request with method asks for no change, so
@@ -896,6 +906,7 @@ func checkHeaderFields(kind string, headers http.Header) error {
 // rules are what a call allows, asked before its first attempt.
 type rules struct {
 	marked bool // by [noretry.With]: sent once
+	read   bool // a POST marked by [readpost.Mark]
 	retry  bool // after a transient status
 	repeat bool // after a request that got no answer too
 	again  bool // after an answer that broke off too
@@ -905,14 +916,14 @@ type rules struct {
 	ownWords bool
 }
 
-// attempt sends req once. route is the request URL without the base URL's
-// path prefix. A failure worth another attempt is a [*retry.Transient]: a
+// attempt sends req, its own copy of call, once. The URL of call is without
+// the base URL's path prefix. A failure worth another attempt is a [*retry.Transient]: a
 // transient status if r.retry, a failure of the network if r.repeat
 // (r.again if the answer broke off), and a failure to connect whatever the
 // request, one that is sent once included, if the transport can be relied
 // on to report it.
 func (c *Client) attempt(
-	p *progress, req *http.Request, route *url.URL, v any, expectedStatusCodes []int, r rules,
+	p *progress, call, req *http.Request, v any, expectedStatusCodes []int, r rules,
 ) error {
 	if p.undo != nil {
 		p.undo()
@@ -920,19 +931,24 @@ func (c *Client) attempt(
 	}
 	p.earlier, p.pending, p.told = p.earlier || p.pending, false, false
 	p.attempt++
-	p.report = nil
-	// Reset the body before each attempt — http.Transport fully
-	// consumes Body during the previous Do.
+	c.setDefaultHeaders(req)
+	// A reader of its own: the transport consumes and closes it.
 	if req.GetBody != nil {
 		body, err := req.GetBody()
 		if err != nil {
-			return fmt.Errorf("get request body: %w", err)
+			return retry.NotPrepared(fmt.Errorf("get request body: %w", err))
 		}
 		req.Body = body
 	}
+	given := false // to the transport, which then closes the body
+	defer func() {
+		if !given && req.Body != nil {
+			_ = req.Body.Close()
+		}
+	}()
 
-	if err := c.authorize(req, route); err != nil {
-		return err
+	if err := c.authorize(call, req); err != nil {
+		return retry.NotPrepared(err)
 	}
 
 	if c.onReq != nil {
@@ -945,14 +961,11 @@ func (c *Client) attempt(
 		}
 	}
 	if err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
-		}
 		// Complete the hook pair, including tracing spans.
 		if c.onResp != nil {
 			c.onResp(nil, &attemptError{err: err, req: req})
 		}
-		return err
+		return retry.NotPrepared(err)
 	}
 	if c.logger != nil {
 		c.logger.Debug("monobank: sending request",
@@ -960,34 +973,28 @@ func (c *Client) attempt(
 			slog.String("url", templateURL(req.URL)))
 	}
 
-	// net/http's transport has retries of its own below this client's.
-	// Checked here, after the hooks, because they may set the key.
-	send := req
-	keyless := keylessPost(req)
-	switch hasBody := req.Body != nil && req.Body != http.NoBody; {
-	case !r.marked && (c.unsafeRetries || readpost.Is(req) || !keyless):
-		// The transport may repeat it.
-	case hasBody || !keyless:
-		// A copy, so that a next attempt can reopen the body.
-		send = req.WithContext(req.Context())
-		noretry.DisableReplay(send)
-	default:
-		guarded, cancel := noretry.Guard(req)
-		// Deferred before the response body is closed, so it runs after.
-		defer cancel()
-		send = guarded
-	}
-
+	send, cancel := c.sealed(req, r)
+	// Deferred before the response body is closed, so it runs after.
+	defer cancel()
 	send, conn := notsent.Watch(send)
 
 	start := time.Now()
 	notsent.Reached(p.ctx)
-	resp, rawErr := c.http.Do(send)
-	p.call.Attempted(rawErr, conn, c.connections)
+	p.report = nil
+	given = true
+	resp, rawErr := c.send(send)
+	// Before the hook and the logger, which may panic. The hook may put another
+	// body in place of this one.
+	defer func() {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+	}()
 	// Here, where the outcome of each attempt is known: the retry loop
 	// returns only the last one.
-	unconnected := rawErr != nil && conn.Failed() && c.connections != nil && c.connections()
-	write := !readOnly(req.Method) && !readpost.Is(req)
+	unconnected := conn.None(rawErr, c.http)
+	p.call.Attempted(unconnected)
+	write := !readOnly(req.Method) && !r.read
 	if write && !unconnected && (rawErr != nil || !notsent.Refusal(resp.StatusCode)) {
 		notsent.Unsettled(p.ctx)
 	}
@@ -996,7 +1003,7 @@ func (c *Client) attempt(
 	p.pending = open
 	rawErr = noretry.GuardError(send, rawErr)
 	dur := time.Since(start)
-	err = redactError(rawErr, req.URL)
+	err = transportError(rawErr, req.URL)
 
 	if c.onResp != nil {
 		hookErr := err
@@ -1028,8 +1035,7 @@ func (c *Client) attempt(
 
 		return err
 	}
-	defer resp.Body.Close()
-	p.answered(c, req, route, resp)
+	p.answered(c, req, call.URL, resp)
 
 	if !slices.Contains(expectedStatusCodes, resp.StatusCode) {
 		// The status is what matters here, so a longer body is cut, not
@@ -1153,7 +1159,7 @@ type answerError struct {
 }
 
 // readBody reads the body of a response with an expected status into v
-// (see [Client.Do] for the modes). Its errors go through [redactError],
+// (see [Client.Do] for the modes). Its errors go through [transportError],
 // as transport errors do. write says that the request changes something.
 func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v any, write bool) *answerError {
 	limit := c.maxResponseSize()
@@ -1181,7 +1187,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			}
 			// The bank says "done" with the whole answer: the part that did not
 			// come could have held an error.
-			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
+			return &answerError{doing: "read response body", cause: transportError(err, req.URL), cut: body.cut()}
 		}
 		if errcode.Refusal(b, success) != "" {
 			return &answerError{refusal: b}
@@ -1190,7 +1196,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 	case *[]byte:
 		b, err := io.ReadAll(body)
 		if err != nil && !(write && jsonfield.Whole(b)) {
-			return &answerError{doing: "read response body", cause: redactError(err, req.URL), cut: body.cut()}
+			return &answerError{doing: "read response body", cause: transportError(err, req.URL), cut: body.cut()}
 		}
 		if errcode.Refusal(b, p.strict && success) != "" {
 			return &answerError{refusal: b}
@@ -1228,7 +1234,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			if part, ok := v.(interface{ WholeAnswer() bool }); ok && part.WholeAnswer() {
 				again = false
 			}
-			return &answerError{doing: "copy response body", cause: redactError(err, req.URL), cut: again}
+			return &answerError{doing: "copy response body", cause: transportError(err, req.URL), cut: again}
 		}
 		return nil
 	default:
@@ -1242,7 +1248,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 			// What came before a break counts only if it is whole.
 			b, err := io.ReadAll(body)
 			if err != nil && !jsonfield.Whole(b) {
-				return &answerError{doing: doing, cause: redactError(err, req.URL), cut: body.cut()}
+				return &answerError{doing: doing, cause: transportError(err, req.URL), cut: body.cut()}
 			}
 			in = bytes.NewReader(b)
 		}
@@ -1262,7 +1268,7 @@ func (c *Client) readBody(p *progress, req *http.Request, resp *http.Response, v
 				}
 			}
 
-			return &answerError{doing: doing, cause: redactError(jsonfield.NotJSON(err), req.URL), cut: again}
+			return &answerError{doing: doing, cause: transportError(jsonfield.NotJSON(err), req.URL), cut: again}
 		}
 		if errcode.Refusal(value, success && (p.strict || !errcode.Shown(v))) != "" {
 			return &answerError{refusal: value}
@@ -1405,18 +1411,65 @@ func (c *Client) checkToken(req *http.Request) error {
 	return nil
 }
 
-// authorize sets req.URL from route and authorizes req for one attempt.
+// setDefaultHeaders sets the headers that the call did not.
+func (c *Client) setDefaultHeaders(req *http.Request) {
+	if req.Header == nil {
+		req.Header = make(http.Header)
+	}
+	if req.Header.Get("Content-Type") == "" && req.Body != nil && req.Body != http.NoBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if req.Header.Get("Accept") == "" {
+		req.Header.Set("Accept", "application/json")
+	}
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", cmp.Or(c.userAgent, UserAgent()))
+	}
+}
+
+// errNoAnswer is of an [HTTPDoer] that returns nothing at all.
+var errNoAnswer = errors.New("the HTTP client returned neither a response nor an error")
+
+// send gives req to the HTTP client. A response has a body, and there is an
+// error if there is no response.
+func (c *Client) send(req *http.Request) (resp *http.Response, err error) {
+	if h, ok := c.http.(*http.Client); ok {
+		return transport.Do(h, req)
+	}
+	resp, err = c.http.Do(req)
+	switch {
+	case resp == nil && err == nil:
+		return nil, errNoAnswer
+	case resp != nil && resp.Body == nil:
+		// A copy: the answer may be one that the doer keeps.
+		answer := *resp
+		answer.Body = http.NoBody
+		resp = &answer
+	}
+
+	return resp, err
+}
+
+// transportError is err, of sending a request to reqURL or of reading its
+// answer, as the caller gets it.
+func transportError(err error, reqURL *url.URL) error {
+	return redact.Cut(redactError(err, reqURL))
+}
+
+// authorize authorizes req for one attempt.
 // It runs on every attempt, after the limiter wait and the backoff that
 // came before it: the corporate signature carries X-Time, and the bank
 // refuses one that is too old. The authorizer sees the path without the
-// base URL's prefix; the prefix goes on afterwards, onto a fresh copy
-// of route, so a retry does not add it twice.
-func (c *Client) authorize(req *http.Request, route *url.URL) error {
-	u := *route
-	req.URL = &u
+// base URL's prefix; the prefix goes on afterwards. call keeps the headers for
+// the next attempt, as [auth.Authorizer] promises: one that sets an id if there
+// is none gives a call one id.
+func (c *Client) authorize(call, req *http.Request) error {
 	if c.auth != nil && *c.auth != nil {
 		if err := (*c.auth).SetAuth(req); err != nil {
 			return fmt.Errorf("SetAuth: %w", err)
+		}
+		if _, public := (*c.auth).(auth.Public); !public {
+			call.Header = req.Header.Clone()
 		}
 	}
 

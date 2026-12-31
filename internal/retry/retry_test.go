@@ -3,6 +3,7 @@ package retry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -234,6 +235,74 @@ func TestBackoff_respectsMax(t *testing.T) {
 	// attempt=10 with base=1s would be 1024s; max caps it at 5s.
 	got := Backoff(time.Second, 5*time.Second, 10)
 	assert.LessOrEqual(t, got, 5*time.Second)
+}
+
+// A date is measured from the Date of the same answer: only the bank's clock
+// counts then. A Date that says nothing is as none.
+func TestParseHint_dateOfTheAnswer(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) string { return now.Add(d).Format(http.TimeFormat) }
+	const hour = time.Hour
+	for name, tc := range map[string]struct {
+		retryAfter, date string
+		want             time.Duration
+	}{
+		"no Date":                         {at(90 * time.Second), "", 90 * time.Second},
+		"same clock":                      {at(90 * time.Second), at(0), 90 * time.Second},
+		"bank's clock behind":             {at(-5*time.Minute + 2*time.Second), at(-5 * time.Minute), 2 * time.Second},
+		"bank's clock ahead":              {at(5*time.Minute + 2*time.Second), at(5 * time.Minute), 2 * time.Second},
+		"past by the bank's clock":        {at(5 * time.Minute), at(6 * time.Minute), 0},
+		"the same second":                 {at(5 * time.Minute), at(5 * time.Minute), 0},
+		"Date in another form":            {at(time.Minute), now.Add(30 * time.Second).Format(time.ANSIC), 30 * time.Second},
+		"unreadable Date":                 {at(time.Minute), "yesterday", time.Minute},
+		"Date a day off, still read":      {at(24*hour + time.Minute), at(24 * hour), time.Minute},
+		"Date a day back, still read":     {at(-24*hour + time.Minute), at(-24 * hour), time.Minute},
+		"Date more than a day ahead":      {at(time.Minute), at(24*hour + time.Second), time.Minute},
+		"Date more than a day back":       {at(time.Minute), at(-24*hour - time.Second), time.Minute},
+		"Date of the epoch":               {at(time.Minute), "Thu, 01 Jan 1970 00:00:00 GMT", time.Minute},
+		"Date of the year 1":              {at(time.Minute), "Mon, 01 Jan 0001 00:00:00 GMT", time.Minute},
+		"Date of the year 9999":           {at(time.Minute), "Fri, 31 Dec 9999 23:59:59 GMT", time.Minute},
+		"wait over the cap, with Date":    {at(48 * hour), at(-hour), MaxHint},
+		"wait over the cap, without Date": {at(48 * hour), "", MaxHint},
+		"seconds do not need it":          {"7", at(-hour), 7 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := http.Header{"Retry-After": {tc.retryAfter}}
+			if tc.date != "" {
+				h.Set("Date", tc.date)
+			}
+			assert.Equal(t, tc.want, parseHint(h, now))
+		})
+	}
+}
+
+// A next attempt that could not be prepared keeps the failure before it.
+func TestRun_notPrepared(t *testing.T) {
+	down, stop := errors.New("down"), errors.New("stop")
+	p := Policy{MaxAttempts: 3, Sleep: func(context.Context, time.Duration) error { return nil }}
+	n := 0
+	err := p.Run(t.Context(), func() error {
+		if n++; n == 2 {
+			return NotPrepared(stop)
+		}
+
+		return &Transient{RetryAfter: NoHint, Cause: down}
+	})
+	require.EqualError(t, err, "stop while preparing to retry: down")
+	require.ErrorIs(t, err, down)
+	require.ErrorIs(t, err, stop)
+	assert.Equal(t, stop, p.Run(t.Context(), func() error { return NotPrepared(stop) }), "the first attempt")
+
+	// A wait that failed inside says so itself.
+	n = 0
+	err = p.Run(t.Context(), func() error {
+		if n++; n == 2 {
+			return NotPrepared(fmt.Errorf("sign: %w", &Final{Err: stop}))
+		}
+
+		return &Transient{RetryAfter: NoHint, Cause: down}
+	})
+	require.EqualError(t, err, "stop while waiting to retry: down")
 }
 
 func FuzzParseHint(f *testing.F) {

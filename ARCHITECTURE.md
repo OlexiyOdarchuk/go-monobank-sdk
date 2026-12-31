@@ -123,7 +123,9 @@ port outside 1..65535 (`internal/baseurl`): `jar.New` and `installment.New` retu
 the others return it from every request. `Client.Do` takes a path on that URL and refuses a
 target with a host of its own. An `X-Token` that is blank, has a space at either end or a
 character a header cannot carry is refused before the first request. No client follows
-redirects, because the APIs do not redirect: a 3xx answer is an error. A caller's
+redirects, because the APIs do not redirect: a 3xx answer is an error. `http.Client` would fail
+on a `Location` that cannot be parsed and lose the answer, so `internal/transport` drops such a
+header on the way. A caller's
 `*http.Client` is copied with its own `CheckRedirect`, and the caller's value is left as
 is; a custom `monobank.HTTPDoer` that is not an `*http.Client` keeps its own policy.
 
@@ -204,7 +206,7 @@ asked for, none was got and nothing was written (`notsent.Connection`). A call t
 is sent once, and any other write, is repeated after a failed connection only with the
 standard transport, because another one may not report its connections: an `*http.Client`
 whose `Transport` is nil or an `*http.Transport` itself, without a `TLSNextProto` of the
-caller's (`notsent.Reports`; decision of 2026-12-30). A protocol added with
+caller's (`notsent.Reports`, asked for each attempt; decision of 2026-12-30). A protocol added with
 `RegisterProtocol` cannot be seen from outside.
 Such an attempt, like one answered with 429 or another refusal, does not count as carried out
 where `business` and `openbanking` read a 4xx on a repeated `DELETE`. `internal/repeated` has
@@ -248,8 +250,12 @@ or string before the break is enough for such a call (`jsonfield.Whole`). A 4xx 
 `Idempotency-Key` that may have been carried out says so and asks for the same key. A `Retry-After` within the cap is
 slept; a longer one ends the retries, and the error carries the wait
 (`APIError.RetryAfter`). A pause that would last until the context's deadline or longer is
-not begun either. That error, and the one of a context that ends or a rate limiter that
-fails before a retry, wraps both the reason and the last failure. `POST` and
+not begun either. That error, and the one of a context that ends, a rate limiter that
+fails or an attempt that cannot be prepared (the authorizer, the body, a header) before a retry,
+wraps both the reason and the last failure. A `Retry-After` date is measured from the `Date` of the
+same answer, so that a wrong local clock does not matter; one that cannot be read or is more than
+24 h from the local clock is as none. The text of a failure of the transport is cut like the bank's,
+after 512 characters (`redact.Cut`). `POST` and
 `PATCH` are retried only with an `Idempotency-Key` header or `WithUnsafeRetries`, because
 a 502 can arrive after the bank has already done the work, and a second attempt would be a
 second payment. Three POSTs only read and are retried like a `GET`:
@@ -293,15 +299,16 @@ how. The `DELETE`s
 in `business` and `openbanking` are retried, and
 a 4xx on a repeated attempt is read as "already done" per endpoint (see their godoc).
 
-The rule for `POST` and `PATCH` holds below the client too: one that has no
-`Idempotency-Key` or `X-Idempotency-Key` header and no `WithUnsafeRetries` is not repeated
-by the transport either. With a body it goes through `noretry.DisableReplay`, at the same
-cost; `installment`, whose API has no idempotency key, does this for each request it sends,
-reads included: their repeats are counted by its own retries (see below). Without a body
-it goes through `noretry.Guard`, marked or not, which leaves the
+A write, a delete too, is repeated only by the client's own retries, and every attempt is counted.
+A `POST` or `PATCH` with a body and without a key or `WithUnsafeRetries`, and a write with a key,
+goes through `noretry.DisableReplay`, at the same cost; `installment`, whose API has no idempotency key, does this for each request it sends,
+reads included: their repeats are counted by its own retries (see below). Any other write
+goes through `noretry.Guard`, and so does a `POST` or `PATCH` without a body unless it is marked and
+has a key. The guard leaves the
 request on the wire as it is and stops a second HTTP/2 attempt through
-`net/http/httptrace`. On HTTP/1.1 the guard does nothing, so an idempotency key that a
-caller's `RoundTripper` adds makes a body-less `POST` repeatable there, marked or not. The
+`net/http/httptrace`; one of which nothing was sent may still take another connection. On HTTP/1.1
+the guard does nothing, so an idempotency key, one that a
+caller's `RoundTripper` adds included, makes a body-less `POST` repeatable there. The
 clients of `webhook/relay` and `jar` are outside this rule. In `jar` the one `POST`,
 `ByShortID`, is treated as a read, so it is a safe request and is repeated on purpose (see
 below).
@@ -479,6 +486,10 @@ one.
   client, so concurrent calls do not mix. The root client takes this and the
   other values for one call (`basecheck`, `errmessage`, `limitkey`) out of the context before any
   hook runs, so they do not apply to a request that a hook makes with it.
+- Each attempt of `Client.Do` has a request of its own, a clone of the call's: what a request hook
+  changed, a context with a time limit too, is not in the next attempt, and the caller's request
+  stays as it was. Only the headers of the `auth.Authorizer` stay for the call, because an
+  authorizer may set an id once (`openbanking.RequestIDAuth`). (Decision of 2026-12-31.)
 - The test-certificate desk has its own server in the spec, so `RequestTestCertificate` refuses the
   production host (`internal/basecheck`). A 201 without a body is a success, as the spec requires
   no field there. `TestCertificateStatus` is a `POST` that only reads and is retried like a read

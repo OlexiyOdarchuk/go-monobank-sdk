@@ -253,7 +253,7 @@ func TestWithResponseHook_transportErrorCarriesRequest(t *testing.T) {
 	require.Error(t, hookErr)
 	require.True(t, errors.As(hookErr, &withReq))
 	assert.Same(t, sent, withReq.Request())
-	assert.Same(t, req, withReq.Request())
+	assert.NotSame(t, req, withReq.Request(), "an attempt has a request of its own")
 	assert.ErrorIs(t, hookErr, cause)
 	assert.Equal(t, err.Error(), hookErr.Error())
 }

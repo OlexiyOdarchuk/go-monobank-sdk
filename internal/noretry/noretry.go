@@ -17,8 +17,9 @@
 // The root client's loop is not the only one that repeats a request:
 // net/http's transport sends a GET again by itself after a reused
 // connection breaks. [DisableReplay] closes that one, and [Guard] does
-// the same for a body-less POST or PATCH without changing how it looks
-// on the wire.
+// the same for a write without an idempotency key, without changing how it
+// looks on the wire. The root client uses one of the two for every write, so
+// that its own loop makes, and counts, every repeat.
 package noretry
 
 import (
@@ -61,9 +62,9 @@ func Is(ctx context.Context) bool {
 }
 
 // DisableReplay makes net/http's transport put req on the wire at most
-// once. Call it just before the request is sent, on a marked request or
-// on a POST or PATCH with a body that the retry rules do not allow to
-// repeat; [Guard] is for one without a body and without a key.
+// once. Call it just before the request is sent, on a marked request, on a
+// write with an idempotency key, or on a POST or PATCH with a body that the
+// retry rules do not allow to repeat; [Guard] is for the other writes.
 //
 // Below the root client's retry loop, http.Transport has a retry of its
 // own: when a reused keep-alive connection fails before the first byte
@@ -99,11 +100,11 @@ func Is(ctx context.Context) bool {
 // empty DATA frame. net/http gives no way to keep the zero length: it
 // writes one only for a nil body or http.NoBody, and those are what the
 // HTTP/2 transport repeats. The client uses [Guard] for one
-// without an idempotency key, marked or not, so only a marked one with a
+// that is not marked or has no idempotency key, so only a marked one with a
 // key is sealed.
 //
-// Other body-less methods are left alone: the SDK sends no body-less
-// PUT, and TRACE must not carry a body at all. The mark alone does not
+// Other body-less methods are left alone: a body-less PUT goes through
+// [Guard] unless it is marked, and the SDK marks none; TRACE must not carry a body at all. The mark alone does not
 // cover them.
 //
 // Limits. This works with a caller's http.Client and Transport. A
