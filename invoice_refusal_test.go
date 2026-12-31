@@ -30,6 +30,10 @@ func TestInvoiceAnswers_errCodeWithoutAnInvoice(t *testing.T) {
 		`{"errCode":"Q7","errorDescription":""}`: refusal,
 		`{"errCode":"Q7","errText":"t","message":"m","traceId":"t","trace_id":"t","Trace-Id":"t","list":[]}`: refusal,
 
+		`{"errCode":"Q7","errorDescription":"d"}`: refusal,
+		`{"errCode":"Q7","errorCode":"Q7"}`:       refusal,
+		`{"errCode":"Q6","errorCode":"Q7","errorDescription":"d","message":"m","TraceID":"t","errCode":"Q7"}`: refusal,
+
 		// One code, and whatever else.
 		`{"errCode":"Q7","failureReason":"r"}`:                                  refusal,
 		`{"errCode":"Q7","other":1}`:                                            refusal,
