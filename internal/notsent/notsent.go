@@ -42,8 +42,10 @@ type key struct{}
 type Tracker struct {
 	reached   atomic.Bool
 	unsettled atomic.Bool
-	sent      atomic.Int32
-	last      atomic.Pointer[report] // nil until something is reported
+	// pending is what [Attempted] said of the last attempt, earlier whether it
+	// was true of one before.
+	pending, earlier, cut atomic.Bool
+	last                  atomic.Pointer[report] // nil until something is reported
 }
 
 // report is one call that ended with err.
@@ -97,7 +99,6 @@ func Report(ctx context.Context, err error, why string) {
 func Reached(ctx context.Context) {
 	if t := from(ctx); t != nil {
 		t.reached.Store(true)
-		t.sent.Add(1)
 	}
 }
 
@@ -123,18 +124,33 @@ func Unsettled(ctx context.Context) {
 // effect. false says nothing of attempts that nobody told the tracker of.
 func (t *Tracker) Unsettled() bool { return t.unsettled.Load() }
 
-// Unconnected says that the attempt [Reached] was called for got no
-// connection, so the server has not seen it (see [Connection]).
-func Unconnected(ctx context.Context) {
+// Attempted says how an attempt to change something ended: whether it may
+// have been carried out. That is so after an answer that was lost or broke
+// off, a 408, a 5xx and a success; not after another 4xx, 429 included, nor
+// without a connection.
+func Attempted(ctx context.Context, mayBeDone bool) {
 	if t := from(ctx); t != nil {
-		t.sent.Add(-1)
+		t.cut.Store(false)
+		if t.pending.Swap(mayBeDone) {
+			t.earlier.Store(true)
+		}
 	}
 }
 
-// Sent returns how many attempts of the tracked call may have reached the
-// server: those given to the transport, without the [Unconnected] ones. A
-// repeat that the transport makes by itself is not counted.
-func (t *Tracker) Sent() int { return int(t.sent.Load()) }
+// EarlierMayBeDone reports whether an attempt before the last one may have
+// been carried out.
+func (t *Tracker) EarlierMayBeDone() bool { return t.earlier.Load() }
+
+// CutErrorBody says that the body of the last answer, an error, did not
+// arrive whole.
+func CutErrorBody(ctx context.Context) {
+	if t := from(ctx); t != nil {
+		t.cut.Store(true)
+	}
+}
+
+// ErrorBodyCut reports what [CutErrorBody] said of the last attempt.
+func (t *Tracker) ErrorBodyCut() bool { return t.cut.Load() }
 
 // NotSent reports whether err, which the tracked call returned, is or wraps
 // the error reported last, and the transport was never reached; why is the

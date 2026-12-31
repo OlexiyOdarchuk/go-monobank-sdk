@@ -23,6 +23,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/baseurl"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/jsonfield"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/redact"
@@ -242,7 +243,11 @@ var ErrResponseTooLarge = errors.New("installment: response body too large")
 // out as well. The methods that change an order say what to do then, and
 // this error of [Client.ConfirmOrder], [Client.RejectOrder] and
 // [Client.ReturnOrder] says it in its text: read the state of the order
-// before repeating the call.
+// before repeating the call. Of the other calls that create or cancel something
+// it says that the operation may have been done. An [*APIError] with a 2xx status,
+// one the spec does not name, says the same. An answer whose JSON object came
+// whole before the connection broke is no error. A call that only reads is repeated after an answer that broke
+// off, see [WithRetry].
 //
 // The text of an answer that does not decode names the field, never its
 // value.
@@ -752,7 +757,7 @@ func (c *Client) scrubURL(err error, path string) error {
 // A temporary failure is repeated as [WithRetry] says, unless ctx is marked
 // with [noretry.With]: every method that creates or changes something marks
 // it, and TestEveryWriteIsSentOnceOrRepeatable of the root package has the
-// list. The errors of read are not repeated.
+// list. Of the errors of read only a body that broke off is repeated.
 func (c *Client) post(ctx context.Context, path, accept string, in any, wantStatus []int, read func(*http.Response) error) error {
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -797,12 +802,17 @@ func (c *Client) attempt(
 	}
 	defer resp.Body.Close()
 	if slices.Contains(wantStatus, resp.StatusCode) {
-		return read(resp)
+		err := read(resp)
+		if cut, ok := err.(*retry.Transient); ok && ctx.Err() != nil { //nolint:errorlint // made by readBody
+			return cut.Cause // the caller ended the call
+		}
+
+		return err
 	}
 
 	// An error answer is JSON or a gateway page, never a PDF.
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxJSONResponseBytes))
-	if readErr != nil {
+	if readErr != nil && !isSuccess(resp.StatusCode) {
 		err = fmt.Errorf("installment: read response body: %w", c.scrubURL(readErr, path))
 	} else {
 		err = decodeAPIError(resp, path, respBody)
@@ -813,6 +823,8 @@ func (c *Client) attempt(
 
 	return err
 }
+
+func isSuccess(status int) bool { return status >= 200 && status < 300 }
 
 // isTransientStatus reports whether a read is worth asking for again after
 // this status: the limit, and the 5xx that a server or a gateway in front of
@@ -846,17 +858,12 @@ func (c *Client) doJSONLimit(ctx context.Context, path string, in, out any, limi
 // readJSON decodes the body of a response to path into out, or discards it
 // when out is nil.
 func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error {
-	if out == nil {
-		// Nothing is read from the body, so its size is not a reason to fail.
-		if _, err := io.Copy(io.Discard, io.LimitReader(r, limit)); err != nil {
-			return fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(err, path))
-		}
-
-		return nil
-	}
 	body, err := c.readResponse(r, path, limit)
-	if err != nil {
+	if err != nil && !jsonfield.Whole(body) { // whole JSON before a break is enough
 		return err
+	}
+	if out == nil {
+		return nil
 	}
 	// null would decode without an error and leave out empty.
 	if v := bytes.TrimSpace(body); len(v) == 0 || string(v) == "null" {
@@ -872,11 +879,15 @@ func (c *Client) readJSON(r io.Reader, path string, out any, limit int64) error 
 // readResponse reads the body of a response to path that has the
 // expected status, so its errors wrap [ErrIncompleteResponse]. It reads
 // one byte more than limit to tell a body of exactly limit bytes from a
-// longer one, which a bare io.LimitReader would return cut short.
+// longer one, which a bare io.LimitReader would return cut short. The error of
+// a body that broke off is a [*retry.Transient], beside the part that came.
 func (c *Client) readResponse(r io.Reader, path string, limit int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(err, path))
+		return b, &retry.Transient{
+			RetryAfter: retry.NoHint,
+			Cause:      fmt.Errorf("%w: read response body: %w", ErrIncompleteResponse, c.scrubURL(err, path)),
+		}
 	}
 	if int64(len(b)) > limit {
 		return nil, fmt.Errorf("%w: %w: more than %d bytes", ErrIncompleteResponse, ErrResponseTooLarge, limit)

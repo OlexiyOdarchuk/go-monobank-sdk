@@ -350,7 +350,8 @@ func (p *PaymentStatus) UnmarshalJSON(data []byte) error {
 //
 // The request is sent once, without the client's automatic retries, and
 // [monobank.WithUnsafeRetries] does not turn them back on. An
-// [*monobank.APIError] with a 4xx status means the bank refused this
+// [*monobank.APIError] with a 4xx status other than 408 and 429 means the bank
+// refused this
 // request. After any other error, a timeout, a 5xx or an answer that
 // cannot be decoded included, the payment may have been created.
 // Repeating the call with the same ExternalID is then safe: the bank
@@ -426,11 +427,12 @@ func (c *Client) CreatePayment(ctx context.Context, p PaymentCreateRequest) (*Pa
 
 	var answer paymentAnswer
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/create", false, p, &answer); err != nil {
-		if answer.received {
+		switch {
+		case !answer.received:
+			return nil, err
+		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
 			return nil, outcomeUnknown(err)
 		}
-
-		return nil, err
 	}
 	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
 		return nil, outcomeUnknown(monobank.ErrEmptyResponse)
@@ -580,11 +582,12 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentS
 	}
 	var answer paymentAnswer
 	if err := c.postPayment(noretry.With(ctx), "/personal/payment/cancel", false, paymentIDRequest{paymentID}, &answer); err != nil {
-		if answer.received {
+		switch {
+		case !answer.received:
+			return nil, err
+		case !jsonfield.Whole(answer.body.Bytes()): // whole JSON is enough
 			return nil, maybeCancelled(err)
 		}
-
-		return nil, err
 	}
 	if len(bytes.TrimSpace(answer.body.Bytes())) == 0 {
 		return nil, maybeCancelled(monobank.ErrEmptyResponse)

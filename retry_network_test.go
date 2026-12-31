@@ -397,7 +397,7 @@ func TestNetworkFailure_couldNotConnectIsSettled(t *testing.T) {
 	ctx, call := notsent.Track(t.Context())
 	require.Error(t, c.Do(callClass{method: http.MethodPost, body: true}.request(t, ctx), nil))
 	assert.False(t, call.Unsettled())
-	assert.Zero(t, call.Sent())
+	assert.False(t, call.EarlierMayBeDone())
 }
 
 // A transport of the caller's that reads the body before it connects, to sign

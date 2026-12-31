@@ -117,8 +117,8 @@
 //     its ID if it is known, and comes with what could be read of the
 //     answer. Treat it as a lost response, see "Unknown outcomes". The
 //     same goes for an answer that broke off, or was longer than
-//     [monobank.WithMaxResponseSize], unless a whole JSON value came before
-//     that.
+//     [monobank.WithMaxResponseSize], unless a whole JSON object, list
+//     or string came before that.
 //   - A write whose 200 has no body in the docs, such as
 //     [Client.RemoveInvoice], needs nothing, and an empty body or a 204 is a
 //     success. An errCode in the body is an error with the same text and
