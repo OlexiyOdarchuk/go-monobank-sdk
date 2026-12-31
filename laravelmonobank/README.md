@@ -54,7 +54,7 @@ func Balance(r *web.Request) *web.Response {
   Покупки частинами, задані обидві змінні еквайрингу, `MONOBANK_ACQUIRING_TOKEN`
   дорівнює `MONOBANK_PERSONAL_TOKEN` (тестовий токен на місці бойового: оплати не
   списують гроші), секрет шляху вебхука коротший за 32 символи, або маршрут вебхука
-  змонтовано без `OnEvent`, секрету чи його змінних.
+  змонтовано без `OnEvent`, секрету, його змінних чи обов'язкових опцій.
   Повідомлення називає змінну й ніколи її значення. На старті пакет не звертається до
   банку.
 - Будь-яке поле `Config` можна змінити в коді: `laravelmonobank.New(func(cfg
@@ -71,6 +71,7 @@ func Balance(r *web.Request) *web.Response {
 |---|---|---|---|
 | `GET`, `POST /webhooks/monobank/personal/<секрет>` | `MONOBANK_PERSONAL_WEBHOOK_PATH_SECRET` | `webhook.Handler` | `monobank.webhooks.personal` |
 | `POST /webhooks/monobank/acquiring/<секрет>` | `MONOBANK_ACQUIRING_WEBHOOK_PATH_SECRET` | `acquiring.WebhookHandler` | `monobank.webhooks.acquiring` |
+| `POST /webhooks/monobank/business` | немає | `business.WebhookHandler` | `monobank.webhooks.business` |
 | `POST /webhooks/monobank/installment` | немає | `installment.CallbackHandler` | `monobank.webhooks.installment` |
 
 ```go
@@ -99,6 +100,10 @@ laravelmonobank.New(func(cfg *laravelmonobank.Config) {
 опціях вебхука, для всього тіла: 0 означає 10 с, від'ємне значення вимикає власну межу
 обробника. Діє та межа, що спливає раніше.
 
+Обробник corp-api читає кожне тіло сам, і JSON теж, тож для нього діють його `BodyTimeout` і
+`MaxBodyBytes`, а підписане тіло, яке не є правильним JSON, потрапляє в `OnUnparsed`. Власна межа
+Laravel на розмір тіла (типово 2 МіБ) діє поверх них.
+
 Шлях для `personal.Client.SetWebHook` чи `WebHookURL` рахунку дають
 `laravelmonobank.From(ctx).PersonalWebhookPath()` і `AcquiringWebhookPath()`. Вони
 повертають `laravelmonobank.WebhookPath`. `fmt` і текстовий обробник `slog` друкують його
@@ -119,6 +124,66 @@ err = client.SetWebHook(ctx, "https://example.com"+path.Reveal())
 
 Повну адресу з хостом дає й `urls.Route(ctx, laravelmonobank.PersonalWebhookRoute,
 secret)`.
+
+Вебхук платежів corp-api монтується, коли задано `cfg.BusinessWebhook.OnEvent`; разом із
+ним обов'язкові `SigningSecrets`, `Tokens` і `OnUnparsed`. Коли задано лише частину з цих
+чотирьох, застосунок не стартує. Секрету в адресі немає: обробник звіряє Bearer-токен, який видав
+ваш застосунок, і підпис HMAC. `MONOBANK_BUSINESS_TOKEN` маршруту не потрібен.
+
+Адресу, за якою банк отримує токени, пакет не монтує: її обслуговує застосунок, найпростіше
+через `business.NewTokenHandler`. Обидві частини зручно тримати у власному пакеті Laravel,
+який читає секрети з `.env` і сам додає `laravelmonobank`.
+
+У `laravel.Options.Packages` додайте `Payments{}`, а `laravelmonobank.New(…)`, якщо він там уже
+є, приберіть і перенесіть його налаштування у функцію нижче. Laravel виконує пакет кожного типу
+лише раз і другий мовчки пропускає: маршруту corp-api тоді не буде, і банк отримає 404.
+
+```go
+// app/payments/package.go
+type Payments struct{}
+
+func (Payments) Register(app *laravel.Registrar) error {
+	env := app.Env()
+	tokens, err := business.NewTokenHandler(business.TokenHandlerOptions{
+		Credentials: []business.TokenCredentials{{
+			Login:       env.String("PAYMENTS_LOGIN"),
+			TokenSecret: env.String("PAYMENTS_TOKEN_SECRET"), // щонайменше 32 байти
+		}},
+		OnError: reportError,
+	})
+	if err != nil {
+		return err
+	}
+	app.Bare(func(route *routing.Router, _ *config.Config) {
+		route.Post("/webhooks/monobank/business/token", web.WrapHandler(tokens))
+	})
+	app.Packages(laravelmonobank.New(func(cfg *laravelmonobank.Config) {
+		cfg.BusinessWebhook = business.WebhookHandlerOptions{
+			SigningSecrets: []string{env.String("PAYMENTS_SIGNING_SECRET")},
+			Tokens:         tokens.Tokens,
+			OnEvent:        savePayment,
+			OnUnparsed:     saveUnparsed,
+			OnError:        reportError,
+		}
+	}))
+
+	return nil
+}
+```
+
+- Логін і обидва секрети — ті самі тексти, що в `Login`, `TokenSecret` і `SigningSecret`
+  виклику `business.Client.SaveWebhook`. `HookURL` дає `urls.Route(ctx,
+  laravelmonobank.BusinessWebhookRoute)`, а `TokenURL` — адреса вашого маршруту токенів.
+  Банк звертається по токен, поки триває `SaveWebhook`, тож спершу запустіть
+  застосунок з обома маршрутами.
+- Маршрут токенів має бути «голим» (`app.Bare`), як у прикладі: у групі `web` CSRF відповів би
+  банку 403.
+- Збережіть подію в `OnEvent`, а підписане тіло, яке SDK не прочитав, в `OnUnparsed` і лише
+  тоді поверніть `nil`: після 200 банк подію не повторює. Які платежі вважати отриманими,
+  описує godoc `business.WebhookEvent`.
+- Помилка `Tokens` чи дедуплікатора дає банку 503, помилка `OnEvent` чи `OnUnparsed` — 500.
+  Причину отримує лише `OnError`, пакет її в журнал не пише. Вона містить текст помилки
+  вашого сховища, тож перед записом у журнал перевірте, що в ньому немає токенів.
 
 Callback Покупки частинами монтується, коли задано `cfg.InstallmentCallback.OnEvent`;
 адресу маршруту передайте в `result_callback` замовлення (її дає

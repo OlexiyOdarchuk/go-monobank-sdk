@@ -10,6 +10,7 @@ import (
 
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/acquiring"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/bank"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/business"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/installment"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/webhook"
 	laravel "go.laravel.com"
@@ -32,6 +33,13 @@ const (
 	AcquiringWebhookRoute = "monobank.webhooks.acquiring"
 )
 
+// BusinessWebhookRoute is the name of the route of corp-api payment
+// webhooks, for urls.Route without parameters, to build the HookURL of
+// business.Client.SaveWebhook:
+//
+//	url, err := urls.Route(ctx, laravelmonobank.BusinessWebhookRoute)
+const BusinessWebhookRoute = "monobank.webhooks.business"
+
 // InstallmentCallbackRoute is the name of the route of Покупка частинами
 // callbacks, for urls.Route without parameters, to build an order's
 // result_callback:
@@ -45,13 +53,18 @@ const (
 	// installmentCallbackPath has no secret segment: a callback is signed
 	// with the store's own secret, so one that verifies is this store's.
 	installmentCallbackPath = "/webhooks/monobank/installment"
+	// businessWebhookPath has no secret segment: the handler checks
+	// the access token the application issued and the signature with the
+	// secret the application gave to the bank.
+	businessWebhookPath = "/webhooks/monobank/business"
 )
 
 // buildWebhooks builds the handler of each webhook route that cfg mounts,
 // and refuses a route that would answer the bank 200 and lose its events,
 // has no secret path, or could not fetch the key or check the signature.
 func (m *Monobank) buildWebhooks(cfg *Config) error {
-	return errors.Join(m.buildPersonalWebhook(cfg), m.buildAcquiringWebhook(cfg), m.buildInstallmentCallback(cfg))
+	return errors.Join(m.buildPersonalWebhook(cfg), m.buildAcquiringWebhook(cfg), m.buildInstallmentCallback(cfg),
+		m.buildBusinessWebhook(cfg))
 }
 
 // webhookSecret returns the route's path secret, or why the route cannot be
@@ -140,6 +153,23 @@ func (m *Monobank) buildInstallmentCallback(cfg *Config) error {
 	return nil
 }
 
+// buildBusinessWebhook builds the handler of the business route when
+// cfg.BusinessWebhook.OnEvent is set. Options set without it are refused:
+// the bank does not repeat an event that got a 404.
+func (m *Monobank) buildBusinessWebhook(cfg *Config) error {
+	opts := cfg.BusinessWebhook
+	if opts.OnEvent == nil && len(opts.SigningSecrets) == 0 && opts.Tokens == nil && opts.OnUnparsed == nil {
+		return nil
+	}
+	handler, err := business.NewWebhookHandler(opts)
+	if err != nil {
+		return fmt.Errorf("laravelmonobank: business webhook: %w", err)
+	}
+	m.businessWebhook = handler
+
+	return nil
+}
+
 // mountWebhooks adds the webhook routes as bare routes: without the web
 // group's session and CSRF check, which would answer the bank's POST 403,
 // and without the API group's middleware, such as an application's own
@@ -152,7 +182,8 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 	personalHandler, personalSecret := m.personalWebhook, heldSecret(m.personalWebhookSecret)
 	acquiringHandler, acquiringSecret := m.acquiringWebhook, heldSecret(m.acquiringWebhookSecret)
 	installmentHandler := m.installmentCallback
-	if personalHandler == nil && acquiringHandler == nil && installmentHandler == nil {
+	businessHandler := m.businessWebhook
+	if personalHandler == nil && acquiringHandler == nil && installmentHandler == nil && businessHandler == nil {
 		return
 	}
 	app.Bare(func(route *routing.Router, _ *config.Config) {
@@ -166,6 +197,12 @@ func (m *Monobank) mountWebhooks(app *laravel.Registrar) {
 		if acquiringHandler != nil {
 			route.Post(acquiringWebhookPrefix+"{secret}", secretRoute(acquiringSecret, acquiringHandler)).
 				Name(AcquiringWebhookRoute)
+		}
+		if businessHandler != nil {
+			// Handle and not Post, which parses a JSON body first: Laravel's
+			// 400 for one it refuses would be final, and neither OnUnparsed
+			// nor OnError would hear of the event.
+			route.Handle("POST "+businessWebhookPath, businessHandler).Name(BusinessWebhookRoute)
 		}
 		if installmentHandler != nil {
 			route.Post(installmentCallbackPath, web.WrapHandler(installmentHandler)).Name(InstallmentCallbackRoute)

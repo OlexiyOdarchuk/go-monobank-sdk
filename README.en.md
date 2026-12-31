@@ -1539,8 +1539,8 @@ stmt, err := cli.Statement(ctx, from, time.Time{}, "")
 if err != nil { return err }
 rec := acquiring.ReconcileStatement(stmt, local) // local: map[invoiceID]LocalPayment
 // Set LocalPayment.Status: without it a hold or failure row passes as a match.
-// Refunds are checked only with LocalPayment.Refunded set; when there were none,
-// Refunded: &money.Money{} reports every one in cancelList.
+// Refunds are always checked: without LocalPayment.Refunded every one in cancelList is a
+// "refund" mismatch.
 if !rec.Clean() { /* rec.OnlyRemote / OnlyLocal / Mismatches */ }
 
 // 3. Basket builder with validation (the classic mistakes: missing code, or

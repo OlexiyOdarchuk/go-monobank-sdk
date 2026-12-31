@@ -37,6 +37,10 @@ func (d *deadlines) SetReadDeadline(at time.Time) error {
 // application sets another or none.
 func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 	signer := monobanktest.NewAcquiringWebhookSigner(t)
+	businessHeader := map[string]string{}
+	for name, values := range businessDelivery(t, businessPath, businessSigningSecret, businessAccessToken).Header {
+		businessHeader[name] = values[0]
+	}
 	routes := []struct {
 		path, body string
 		header     map[string]string
@@ -44,6 +48,7 @@ func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 		{personalPath, personalBody, map[string]string{"X-Sign": personalSign, "X-Key-Id": personalKeyID}},
 		{acquiringPath, acquiringBody, map[string]string{"X-Sign": signer.Sign(t, []byte(acquiringBody))}},
 		{installmentPath, installmentBody, map[string]string{installment.HeaderSignature: installmentSignature}},
+		{businessPath, businessBody, businessHeader},
 	}
 	for name, tt := range map[string]struct{ laravel, route time.Duration }{
 		"nothing set":                      {},
@@ -73,6 +78,8 @@ func TestTheBodyTimeoutOfTheRoutes(t *testing.T) {
 					cfg.PersonalWebhook.OnEvent = func(context.Context, *webhook.Response) error { return nil }
 					cfg.AcquiringWebhook.BodyTimeout = tt.route
 					cfg.AcquiringWebhook.OnEvent = func(context.Context, *acquiring.InvoiceStatusResponse) error { return nil }
+					cfg.BusinessWebhook = businessOptions(t, new(runs))
+					cfg.BusinessWebhook.BodyTimeout = tt.route
 					cfg.InstallmentCallback.BodyTimeout = tt.route
 					cfg.InstallmentCallback.OnEvent = func(context.Context, *installment.OrderStateInfo) error { return nil }
 				})},
