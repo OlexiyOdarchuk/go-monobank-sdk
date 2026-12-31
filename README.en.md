@@ -929,8 +929,8 @@ changes the numbers, `jar.WithRetry(1, 0, 0)` turns retries off.
   `openbanking`; if no connection could be made, nothing was sent, so any request is. For
   writes the last part holds only with the standard transport
   (`*http.Transport`): another one, a wrapper included, may not report its
-  connections. If the bank accepted a write but its answer cannot be used, the
-  error says that the operation may have been done: check the state before you
+  connections. If the outcome of a write is unknown (its answer was lost or
+  cannot be used, a 408, a 5xx), the error says that the operation may have been done: check the state before you
   repeat it.
   `installment` has its own client and `installment.WithRetry` with the same
   numbers: it repeats only the calls that read and sends those that create or

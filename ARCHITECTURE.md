@@ -208,6 +208,14 @@ the rules (decision of 2026-12-30): after an attempt that may have been carried 
 these calls is a lost answer or a 5xx, a 404 with an empty body or a JSON object means "already gone", and any other 4xx leaves the outcome open.
 `DeleteContactsBatch` takes every such 4xx for an unknown outcome, and `openbanking` reads the state.
 
+The error of a call that changes something says once that the operation may have been done
+(#633, agreed with monobank-rs on 2026-12-31) after a lost answer, a time-out after sending, a
+408, a 5xx, a success status that was not expected and an answer that cannot be used. A 4xx,
+429 included, is a refusal: it says so only after an earlier attempt of the first kind, and so
+does a failure to connect. Never when `NotSent` is true. `progress.withOutcome` of the root client
+adds it; the deletes of `internal/repeated` word their 4xx themselves. A whole 200 with a non-empty
+`errCode` is an error of a method that returns only an error, in every package.
+
 An answer that breaks off is a failure of the network too, so the same calls are repeated, but
 for the deletes.
 For a call that changes something, an unusable answer with an expected status (broken off, over

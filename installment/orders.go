@@ -11,6 +11,7 @@ import (
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/banktext"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/lenient"
 	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/noretry"
+	"github.com/OlexiyOdarchuk/go-monobank-sdk/v2/internal/notsent"
 )
 
 // CreateOrder creates an installment order. It returns order_id; the
@@ -153,30 +154,33 @@ func (c *Client) stateCall(ctx context.Context, path, orderID string) (*OrderSta
 	return &out, nil
 }
 
-// accepted reports whether err is of an answer with a success status, the
-// expected one or another, that does not say what became of the call.
-func accepted(err error) bool {
+// mayHaveWorked reports whether err, of a call that changes something, leaves
+// open that the bank did it: the answer was lost, cannot be used or is not a
+// refusal.
+func mayHaveWorked(err error) bool {
 	var answer *APIError
+	var none noAnswer
 
-	return errors.Is(err, ErrIncompleteResponse) || errors.As(err, &answer) && isSuccess(answer.StatusCode)
+	return errors.Is(err, ErrIncompleteResponse) || errors.As(err, &answer) && unclear(answer.StatusCode) ||
+		errors.As(err, &none) && !notsent.IsNotSent(err)
 }
 
 // mayBeDone adds to err, of a call that creates or cancels something, that the
 // bank may have done it.
 func mayBeDone(err error) error {
-	if !accepted(err) {
+	if !mayHaveWorked(err) {
 		return err
 	}
 
 	return fmt.Errorf("%w; the operation may have been done", err)
 }
 
-// readBeforeRepeat adds to the error of an [accepted] call that changes
-// an order that the bank may have done the work, so that a caller who sees
+// readBeforeRepeat adds to the error of a call that changes an order, if it
+// [mayHaveWorked], that the bank may have done the work, so that a caller who sees
 // only the text does not repeat the call. Other errors are returned as they
 // are.
 func readBeforeRepeat(err error, done string) error {
-	if !accepted(err) {
+	if !mayHaveWorked(err) {
 		return err
 	}
 

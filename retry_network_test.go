@@ -114,7 +114,7 @@ func TestNetworkFailure_repeatedPerClass(t *testing.T) {
 			err := c.Do(cc.request(t, t.Context()), nil)
 
 			require.ErrorIs(t, err, reset)
-			require.EqualError(t, err, "connection reset")
+			assert.Equal(t, cc.write(), strings.Contains(err.Error(), mayBeDoneNote), err.Error())
 			require.Len(t, bodies, cc.afterNetwork)
 			for _, b := range bodies {
 				assert.Equal(t, cc.wantBody(), b)
