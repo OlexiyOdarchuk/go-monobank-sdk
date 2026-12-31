@@ -87,15 +87,14 @@
 // meant for this store. [InstallmentCallbackRoute] builds the address with
 // urls.Route.
 //
-// Laravel reads a JSON body before the SDK's handler runs, so only
-// Laravel's limit applies to it: SERVER_BODY_TIMEOUT, how long a body may go
-// without new data (60 s by default, 0 disables it), not the total time. A
-// body the handler reads itself is also limited by BodyTimeout in the
-// webhook's options, for the whole body: 0 means 10 s, a negative value no
-// limit of the handler's own. The limit that ends first applies. The business
-// handler reads every body itself, so its BodyTimeout and MaxBodyBytes apply,
-// and a signed body that is not valid JSON reaches OnUnparsed. Laravel's own
-// limit of a body's size, 2 MiB by default, applies too.
+// The SDK's handler reads the body itself, JSON too, before Laravel parses
+// it: a signed body that is not valid JSON reaches the handler's OnUnparsed
+// where it has one, and a request with the right address gets the handler's
+// answer. MaxBodyBytes in the webhook's options limits the size (1 MiB unless
+// it is set), and BodyTimeout the reading of the whole body: 0 means 10 s, a
+// negative value no limit of the handler's own. Laravel's
+// SERVER_BODY_TIMEOUT, how long a body may go without new data (60 s by
+// default, 0 disables it), applies too, and the earlier one ends the read.
 //
 // The bank gets 200 for an event OnEvent handled or a repeat of one, 401 for
 // a missing or wrong signature (or access token), 500 when OnEvent returned
