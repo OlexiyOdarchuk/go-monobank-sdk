@@ -45,6 +45,9 @@ const completeAnswer = `"id":"i","invoiceId":"i","pageUrl":"https://a.example","
 	"authorisationIds":["a"],"authorisationId":"a","scaStatus":"received","access":{},"balances":[],"transactions":{}`
 
 var ofItsOwn = map[string]string{
+	"installment.ReturnOrder":           `"status":"OK"`,
+	"installment.GuaranteeLetterData":   `"header":{"request_id":"r"}`,
+	"installment.GuaranteeLetterDataV2": `"header":{"request_id":"r"}`,
 	"acquiring.MonoPayKeyImport":        `"result":{"keyId":"k"}`,
 	"acquiring.Receipt":                 `"file":"JVBERi0="`,
 	"business.Account":                  `"currency":980`,
@@ -56,9 +59,6 @@ var ofItsOwn = map[string]string{
 	"business.SendPayslipsToMobile":     `"result":{"status":"ok","employeesSent":1}`,
 	"openbanking.Consent":               `"consentType":"detailed","recurringIndicator":true,"validTo":"2026-01-02","frequencyPerDay":4`,
 	"business.UploadPayslips":           `"result":{"status":"ok","batchStats":{"employeesInBatch":2,"successInBatch":1,"failedInBatch":1},"overallStats":{"totalEmployees":2,"totalSuccessEmployees":1,"totalFailedEmployees":1}}`,
-	"installment.ReturnOrder":           `"status":"OK"`,
-	"installment.GuaranteeLetterData":   `"header":{"request_id":"r"}`,
-	"installment.GuaranteeLetterDataV2": `"header":{"request_id":"r"}`,
 }
 
 // errorFields are the fields in which the APIs say what went wrong. A 2xx with

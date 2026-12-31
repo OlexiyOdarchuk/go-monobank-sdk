@@ -487,15 +487,6 @@ one.
 - Amounts are integer minor units. `money.Money` pairs them with an ISO 4217 code.
   `installment` has its own `Money`, because its API sends hryvnias as a JSON decimal;
   where corp-api sends a decimal balance, an accessor converts it to `money.Money`.
-- A currency code is 1 to 999 (decision of 2026-12-31, shared with monobank-rs). `currency.Parse` has the
-  rule, and `internal/ccy` applies it to the numbers in answers and requests. A code in the range that
-  the SDK does not know is read. In an answer 0 is no currency, as if none had come, and another number is a
-  value that cannot be read: an error of the call in `bank.Client.Rates`, `business.Accounts` and
-  `jar.ByLongID`; a row left out and reported in the statements of `personal` and `corporate` and in the
-  lists of `acquiring`; code 0 in the accounts and jars of `ClientInfo`, `personal.PaymentStatus`,
-  `jar.ByShortID`, the statement of `business`, the T2P status and the answers to a payment, which stay
-  useful without it. A webhook event with such a number goes to `OnUnparsed`. The filter of the relay
-  follows its own protocol, 0 to 999.
   The bank's signature of an `installment` guarantee letter covers the values as they came, so
   its types keep the text of every value, a number included, and an amount that is not exact
   costs its `Money`, not the letter (`installment/decode.go`).
@@ -512,6 +503,15 @@ one.
   tagged with the operation's currency. `SetAccountCurrency` sets `Amount`, `Balance`
   and commission from the account in either case, and cashback only if decoding
   tagged it.
+- A currency code is 1 to 999 (decision of 2026-12-31, shared with monobank-rs). `currency.Parse` has the
+  rule, and `internal/ccy` applies it to the numbers in answers and requests. A code in the range that
+  the SDK does not know is read. In an answer 0 is no currency, as if none had come, and another number is a
+  value that cannot be read: an error of the call in `bank.Client.Rates`, `business.Accounts` and
+  `jar.ByLongID`; a row left out and reported in the statements of `personal` and `corporate` and in the
+  lists of `acquiring`; code 0 in the accounts and jars of `ClientInfo`, `personal.PaymentStatus`,
+  `jar.ByShortID`, the statement of `business`, the T2P status and the answers to a payment, which stay
+  useful without it. A webhook event with such a number goes to `OnUnparsed`. The filter of the relay
+  follows its own protocol, 0 to 999.
 - `Rates.Convert` goes through the hryvnia when the table has no row for the pair. That is
   an estimate, not a rate of the bank, as its godoc says; it is rounded once.
 - A 200 without what the call was made for is an error wrapping
